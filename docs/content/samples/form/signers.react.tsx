@@ -173,7 +173,7 @@ function SignerLegend({ person }: { person: Person }) {
         Anyone: {fields.filter((field) => field.assignment.kind === 'anyone').length}
       </span>
       <output className="readout">
-        {people[person].name} fills in the fields in their color, and anyone's
+        {people[person].name} fills in the fields in their color, and anyone’s
       </output>
     </div>
   );
