@@ -478,6 +478,69 @@ describe('placing and moving fields for anyone', () => {
     }
   });
 
+  it('the day of signing is one signer’s, as a signature is: never placed for anyone, never given to anyone', async () => {
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    try {
+      const { form, sent } = sender;
+      form.setDesignAssignment(ANYONE);
+      // No ghost, and a click places nothing.
+      const count = form.list().length;
+      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeUndefined();
+      sender.pointer('down', { x: 120, y: 500 });
+      sender.pointer('up', { x: 120, y: 500 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(form.list()).toHaveLength(count);
+      // A plain date can be anyone's to fill in: a text field placed for anyone.
+      const shared = await sender.place('form-text', { x: 120, y: 300 });
+      expect(shared).toMatchObject({ assignment: ANYONE, purpose: null });
+
+      // For nobody the tool places again: a form without groups has its day of signing.
+      form.setDesignGroup(null);
+      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeDefined();
+      const dated = await sender.place('form-date-signed', { x: 120, y: 500 });
+      expect(dated).toMatchObject({ purpose: 'date-signed', assignment: UNASSIGNED });
+
+      // Given to anyone afterwards, or made the day of signing while anyone's: refused before
+      // anything is sent, whichever write asks.
+      const before = sent.length;
+      expect(await refusalOf(form.assign([shared.ref, dated.ref], ANYONE))).toBe('invalid-input');
+      expect(await refusalOf(form.update(dated.ref, { assignment: ANYONE }))).toBe('invalid-input');
+      expect(await refusalOf(form.update(shared.ref, { purpose: 'date-signed' }))).toBe(
+        'invalid-input',
+      );
+      expect(
+        await refusalOf(
+          form.create({
+            kind: 'text',
+            name: 'signed_on',
+            purpose: 'date-signed',
+            assignment: ANYONE,
+            widgets: [{ page: sender.page, rect: { x: 40, y: 600, width: 100, height: 24 } }],
+          }),
+        ),
+      ).toBe('invalid-input');
+      expect(sent).toHaveLength(before);
+      expect(form.get(dated.ref)).toMatchObject({ assignment: UNASSIGNED });
+
+      // The settings offer neither: anyone on the day of signing, that purpose on anyone's field.
+      const optionsOf = (field: FormField, key: string) =>
+        (
+          form.getFieldSettings(field.ref)!.properties.find((property) => property.key === key) as
+            | { options?: readonly unknown[] }
+            | undefined
+        )?.options ?? [];
+      expect(optionsOf(form.get(shared.ref)!, 'assignment')).toContainEqual(ANYONE);
+      expect(optionsOf(form.get(dated.ref)!, 'assignment')).not.toContainEqual(ANYONE);
+      expect(optionsOf(form.get(dated.ref)!, 'purpose')).toContain('date-signed');
+      expect(optionsOf(form.get(shared.ref)!, 'purpose')).not.toContain('date-signed');
+      // Its other settings change as any field's do, and so does a way out of a file that has one.
+      await form.update(dated.ref, { required: true });
+      expect(form.get(dated.ref)).toMatchObject({ required: true });
+    } finally {
+      await sender.destroy();
+    }
+  });
+
   it('what is no assignment is refused before anything changes, and an assignment goes on as it is', async () => {
     const sender = await boot(ANYONE_FIELDS_PDF.slice(), { token: ANYONE_FIELD_TOKENS.sender });
     try {

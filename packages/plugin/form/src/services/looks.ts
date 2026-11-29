@@ -213,15 +213,29 @@ export function createWidgetLooks({
     };
   };
 
+  /** A row's live drawing, and the field it draws the row of. */
+  const drawings = new WeakMap<
+    WidgetAnnotation,
+    { field: FormField; painter: (box: Box) => readonly SceneNode[] }
+  >();
+
   /**
    * How the painter draws `row` of `field` live, upright in a box (where a gesture has it);
-   * `null` for a field it doesn't draw, or a mark in the box, which only its picture shows.
+   * `null` for a field it doesn't draw, or a mark in the box, which only its picture shows. The
+   * same function while the row and its field are the ones it was made for: the annotation
+   * plugin reads another function as another drawing, and makes the lent record again.
    */
   const painterIn = (
     row: WidgetAnnotation,
     field: FormField,
-  ): ((box: Box) => readonly SceneNode[]) | null =>
-    paints(field) && !row.hasMark ? (box) => paintIn(row, field, box, 0, true) ?? [] : null;
+  ): ((box: Box) => readonly SceneNode[]) | null => {
+    if (!paints(field) || row.hasMark) return null;
+    const kept = drawings.get(row);
+    if (kept?.field === field) return kept.painter;
+    const painter = (box: Box): readonly SceneNode[] => paintIn(row, field, box, 0, true) ?? [];
+    drawings.set(row, { field, painter });
+    return painter;
+  };
 
   return {
     listShownWidgets: (pageObjectNumber: number) => shownOn(pageObjectNumber),

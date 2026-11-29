@@ -40,7 +40,7 @@ import type {
   FormFieldResult,
   FormGroupMoveResult,
 } from '../contract';
-import { fieldByRef, fieldKeyOf, widgetRowOf } from '../model';
+import { anyoneRefusalOf, fieldByRef, fieldKeyOf, takesAnyone, widgetRowOf } from '../model';
 import type { FormContext, FormServices } from '../services';
 import { widgetDuplicateOf, type DuplicatePlacement } from './duplicate';
 import { isMerged, nextChoiceOf } from './new-widget';
@@ -121,6 +121,18 @@ export function createFieldWrites(
     }
   };
 
+  /**
+   * Refuse, before anything shows, a field that would be for anyone and can't be: a signature
+   * field, or the day of signing (`takesAnyone`).
+   */
+  const assertTakesAnyone = (
+    field: Parameters<typeof takesAnyone>[0],
+    assignment: FieldAssignment | undefined,
+  ): void => {
+    if (assignment?.kind !== 'anyone' || takesAnyone(field)) return;
+    throw new PluginError('invalid-input', 'form', anyoneRefusalOf(field));
+  };
+
   /** Refuse up front without `doc.forms.modify`, and without `doc.forms.script` when it writes scripts. */
   const allow = (operation: string, scripts = false): void => {
     ctx.assertAllowed(MODIFY, operation);
@@ -162,6 +174,7 @@ export function createFieldWrites(
     if (typeof draft.groupId === 'string') groups.assertMaySet(draft.groupId, 'form.create');
     if (draft.assignment !== undefined) groups.assertMayAssign(draft.assignment, 'form.create');
     checkFacts(draft, draft.kind);
+    assertTakesAnyone(draft, draft.assignment);
     // The field, then each widget, in the draft's order.
     const count = 1 + (draft.widgets?.length ?? 0);
     const [objectNumber, ...widgetObjectNumbers] =
@@ -372,13 +385,7 @@ export function createFieldWrites(
     allow(operation);
     groups.assertMayAssign(assignment, operation);
     const moved = fieldsOf(refs);
-    if (assignment.kind === 'anyone' && moved.some((field) => field.kind === 'signature')) {
-      throw new PluginError(
-        'invalid-input',
-        'form',
-        'a signature field is signed by one signer, so it is never for anyone',
-      );
-    }
+    for (const field of moved) assertTakesAnyone(field, assignment);
     return reassign(
       moved,
       (field) => !assignmentsEqual(field.assignment, assignment),
@@ -421,6 +428,17 @@ export function createFieldWrites(
           }
         }
         checkFacts(patch, field?.kind);
+        // Who it is for and what it is for, as the patch leaves them: one that names neither
+        // changes neither, so a file that has such a field can still be put right.
+        if (field && (patch.assignment !== undefined || patch.purpose !== undefined)) {
+          assertTakesAnyone(
+            {
+              kind: field.kind,
+              purpose: patch.purpose === undefined ? field.purpose : patch.purpose,
+            },
+            patch.assignment ?? (patch.groupId === undefined ? field.assignment : undefined),
+          );
+        }
         const change = stage('update', { type: 'forms.update', field: ref, patch });
         return { field: (await answer<'forms.update'>(change, options)).field };
       },

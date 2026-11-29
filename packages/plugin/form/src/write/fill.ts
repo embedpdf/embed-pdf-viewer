@@ -252,15 +252,14 @@ export function createFill(
   const finish = async (begun: Begun): Promise<Sent> => {
     const { request, hold } = begun;
     const plan = request.scripts;
-    // A widget's action runs its own script; a value's scripts are the form's fields'.
-    const pipeline = !plan
-      ? null
-      : plan.kind === 'activate'
-        ? scripting.controller()
-        : scripting.scriptsFor(fields.view());
     if (!plan) return send(begun, request.ops, null);
-    if (!pipeline) return finishUnscripted(begun, plan);
+    // What checks a value is the form's to say (its scripts, a field's own format): a form not
+    // read yet says nothing, so it is read before the check is chosen.
     if (!fields.view().snapshot) await fields.settled();
+    // A widget's action runs its own script; a value's scripts are the form's fields'.
+    const pipeline =
+      plan.kind === 'activate' ? scripting.controller() : scripting.scriptsFor(fields.view());
+    if (!pipeline) return finishUnscripted(begun, plan);
     try {
       // The ops are set inside the realm transaction: the next one reads the form with them.
       return await pipeline.transaction(async (scripts) => {

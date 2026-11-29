@@ -29,7 +29,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { FORM_DEFAULTS, type FormConfig } from '../src/contract';
 import { formPlugin } from '../src/form.plugin';
-import { FormToken } from '../src/host-contract';
+import { FormToken, type FormHostCapability } from '../src/host-contract';
 
 let engine: Engine;
 /** The fixture's own fields, which the tests leave alone. */
@@ -108,6 +108,8 @@ interface BootOptions {
   readonly locale?: string;
   /** The day the host's calendar says; {@link TODAY} unless a test says another. */
   readonly today?: { year: number; month: number; day: number };
+  /** What the app does the moment the document is open, before the form's fields are read. */
+  readonly early?: (form: FormHostCapability) => Promise<void>;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
@@ -147,6 +149,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   const doc = inner as DocumentHandle | null;
   if (!doc) throw new Error('the document did not open');
   const form = kernel.capability(FormToken);
+  await options.early?.(form);
   const annotation = kernel.capability(AnnotationToken);
   const interaction = kernel.capability(InteractionToken);
   const history = kernel.capability(HistoryToken);
@@ -659,6 +662,53 @@ describe('what a field is for, on a real engine', () => {
     }
   });
 
+  it('a lent field stays the record it was when only another field’s paint changes, and draws its own new value', async () => {
+    // A field on each of two pages: a page's items are made again only when one of its records is.
+    const author = await engine.open(
+      { kind: 'bytes', id: `author-${Math.random()}`, bytes: CHANGE_FIXTURE_PDF.slice() },
+      { scope: ['*'] },
+    );
+    const [first, second] = (await author.pages.list()).pages.map((page) => page.ref);
+    expect(second).toBeDefined();
+    const rect = { x: 40, y: 40, width: 160, height: 24 };
+    await author.forms.create({
+      kind: 'text',
+      name: 'who',
+      purpose: 'name',
+      widgets: [{ page: first!, rect }],
+    });
+    await author.forms.create({ kind: 'text', name: 'plain', widgets: [{ page: second!, rect }] });
+    const bytes = await author.download();
+    await author.close();
+
+    const designer = await boot(bytes, { config: { fields: { placeholder: '#64748b' } } });
+    try {
+      const { form, annotation, interaction, page } = designer;
+      const other = designer.widgetOf(form.get(ref('plain'))!).page;
+      await form.ensureLoaded(other);
+      interaction.activateTool('form-edit');
+      const itemOf = (name: string, on: PageRef) =>
+        annotation
+          .listPageItems(on)
+          .find((item) => item.id === annotationKey(designer.widgetOf(form.get(ref(name))!)));
+      const drawnText = () => JSON.stringify(itemOf('plain', other)?.lentScene?.() ?? null);
+      await vi.waitFor(() => expect(itemOf('plain', other)?.lentScene).toBeDefined());
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.color).toBe('#64748b'));
+      const before = itemOf('plain', other);
+      // The placeholders' color changes: the lender lists its fields again, the same rows. The
+      // field with a placeholder is painted anew; the one without is the record it was.
+      form.updateSettings({ fields: { placeholder: 'tomato' } });
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.color).toBe('tomato'));
+      expect(itemOf('plain', other)).toBe(before);
+      // Its own field changes: what the lender draws live is the field as it is now.
+      expect(drawnText()).not.toContain('Dana');
+      await form.setValue(ref('plain'), { value: 'Dana' });
+      await vi.waitFor(() => expect(drawnText()).toContain('Dana'));
+    } finally {
+      designer.destroy();
+    }
+  });
+
   it('a signature box with a mark drawn in it shows no placeholder, while filling and in design mode', async () => {
     const signer = await boot(
       await formWith([{ kind: 'signature', name: 'sign', purpose: 'signature', required: true }]),
@@ -792,6 +842,67 @@ describe('the date of signing', () => {
       expect(await later.truth()).toMatchObject({ dated: '26/11/2026', plain: '2026-11-26' });
     } finally {
       later.destroy();
+    }
+  });
+
+  it('a required day of signing is never still to fill in, whoever it is for', async () => {
+    // As another tool or the engine's own API may write them: required, and one for anyone.
+    const bytes = await formWith([
+      signedOn('mine', { required: true }),
+      signedOn('everyones', { required: true, groupId: undefined, assignment: { kind: 'anyone' } }),
+      { name: 'who', purpose: 'name', groupId: 'buyer', required: true },
+    ]);
+    const buyer = await boot(bytes, BUYER);
+    try {
+      const { form } = buyer;
+      const missing = () => form.validate().missing.map((field) => field.name);
+      expect(form.get(ref('everyones'))).toMatchObject({
+        assignment: { kind: 'anyone' },
+        required: true,
+        value: '',
+      });
+      // Nobody types a day of signing, so nobody is asked for one: only the name is missing.
+      expect(missing()).toEqual(['who']);
+      const result = await form.prefill();
+      expect(result.skipped).toEqual([
+        { ref: form.get(ref('everyones'))!.ref, reason: 'for-anyone' },
+      ]);
+      // The one for anyone is still empty, and the signer isn't stuck on it.
+      expect(await buyer.truth()).toMatchObject({
+        mine: '2026-11-26',
+        everyones: '',
+        who: 'Dana Smith',
+      });
+      expect(form.validate()).toMatchObject({ valid: true, missing: [] });
+    } finally {
+      buyer.destroy();
+    }
+  });
+
+  it('a form without groups has its day of signing: nobody’s field is the person’s who fills it in', async () => {
+    const bytes = await formWith([
+      { name: 'dated', purpose: 'date-signed', readOnly: true, required: true },
+      { name: 'who', purpose: 'name', required: true },
+    ]);
+    // No group and no scope by group: the right to fill in the form is for every field.
+    const person = await boot(bytes, {
+      scope: ['doc.open', 'doc.render', 'doc.download', 'doc.forms.read', 'doc.forms.fill'],
+      identity: DANA,
+    });
+    try {
+      const { form } = person;
+      expect(form.get(ref('dated'))).toMatchObject({ assignment: { kind: 'unassigned' } });
+      expect(person.boxOf('dated')).toMatchObject({
+        canFill: true,
+        hint: 'Filled in when you sign',
+      });
+      expect(form.validate().missing.map((field) => field.name)).toEqual(['who']);
+      const result = await form.prefill();
+      expect(result.applied).toEqual([form.get(ref('dated'))!.ref, form.get(ref('who'))!.ref]);
+      expect(await person.truth()).toMatchObject({ dated: '2026-11-26', who: 'Dana Smith' });
+      expect(form.validate()).toMatchObject({ valid: true, missing: [] });
+    } finally {
+      person.destroy();
     }
   });
 
@@ -1048,6 +1159,47 @@ describe('a date is checked and shown the same with the document’s scripts on 
       session.destroy();
     }
   });
+
+  it.each([
+    ['on', true],
+    ['off', false],
+  ])(
+    'a value written the moment the document opens is checked too, with the scripts %s',
+    async (_scripts, scripts) => {
+      const bytes = await formWith([
+        { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' } },
+        { name: 'other', format: { kind: 'date', pattern: 'dd/mm/yyyy' } },
+      ]);
+      const early: { read: boolean; soon?: string; date?: string } = { read: true };
+      const rejected: string[] = [];
+      const session = await boot(bytes, {
+        scripts,
+        early: async (form) => {
+          form.onValidationRejected(({ field }) => rejected.push(field.name));
+          // The form's fields aren't read yet: the write waits for them, then is checked.
+          early.read = form.get(ref('day')) !== null;
+          const [soon, date] = await Promise.all([
+            form.setValue(ref('day'), { value: 'soon' }),
+            form.setValue(ref('other'), { value: '5/3/26' }),
+          ]);
+          early.soon = soon.status;
+          early.date = date.status;
+        },
+      });
+      try {
+        expect(early).toEqual({ read: false, soon: 'rejected', date: 'applied' });
+        expect(rejected).toEqual(['day']);
+        expect(await session.truth()).toMatchObject({ day: '', other: '5/3/26' });
+        // The text that is no date never reached the engine; the date went with what it shows.
+        expect(session.sent.flat()).toEqual([
+          { type: 'forms.setValue', field: expect.anything(), value: { value: '5/3/26' } },
+          { type: 'forms.setAppearanceText', field: expect.anything(), text: '05/03/2026' },
+        ]);
+      } finally {
+        session.destroy();
+      }
+    },
+  );
 
   it('with `validation: "none"` nothing is checked or formatted, dates included', async () => {
     const bytes = await formWith([

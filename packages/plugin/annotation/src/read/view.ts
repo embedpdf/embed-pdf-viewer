@@ -166,12 +166,15 @@ export function createView(
 
   /**
    * A lent record as the model has it, cached per shown row, the confirmed row it was made from,
-   * and the accent, the placeholder and the outline its lender gives it.
+   * and everything its lender paints over it: the drawing, the accent, the placeholder and the
+   * outline. The drawing is a function, so it is the same one or another one: a lender hands out
+   * the one it handed out while it draws the same.
    */
   const lent = new WeakMap<
     Annotation,
     {
       truth: Annotation | undefined;
+      painter: LentPaint['painter'] | null;
       accent: RecordAccent | null;
       placeholder: RecordPlaceholder | null;
       outline: RecordOutline | null;
@@ -184,16 +187,16 @@ export function createView(
     lender: AnnotationLender,
   ): ModelAnnotation => {
     const paint = paintOf(shown, lender);
+    const drawing = paint.painter ?? null;
     const accent = paint.accent ?? null;
     const placeholder = paint.placeholder ?? null;
     const outline = paint.outline ?? null;
-    const painter: Pick<ModelAnnotation, 'painter'> = paint.painter
-      ? { painter: paint.painter }
-      : {};
+    const painter: Pick<ModelAnnotation, 'painter'> = drawing ? { painter: drawing } : {};
     const cached = lent.get(shown);
     if (
       cached &&
       cached.truth === truth &&
+      cached.painter === drawing &&
       sameAccent(cached.accent, accent) &&
       samePlaceholder(cached.placeholder, placeholder) &&
       sameOutline(cached.outline, outline)
@@ -236,7 +239,7 @@ export function createView(
     if (accent) record = { ...record, accent };
     if (placeholder) record = { ...record, placeholder };
     if (outline) record = { ...record, outline };
-    lent.set(shown, { truth, accent, placeholder, outline, record });
+    lent.set(shown, { truth, painter: drawing, accent, placeholder, outline, record });
     return record;
   };
 

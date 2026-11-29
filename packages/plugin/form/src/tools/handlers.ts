@@ -20,7 +20,7 @@ import {
 } from '@embedpdf/plugin-interaction/contract/host';
 
 import type { FormHostCapability } from '../host-contract';
-import { UNASSIGNED, type Box } from '../model';
+import { takesAnyone, UNASSIGNED, type Box } from '../model';
 import { FORM_TOOL_BY_ID, type FormToolDefinition } from './definitions';
 
 type Vec = { x: number; y: number };
@@ -98,9 +98,12 @@ export function toolDraft(
   return { ...draft, assignment } as FormFieldDraft;
 }
 
-/** Whether a tool's field may be one anyone fills in: any but a signature field. */
+/**
+ * Whether a tool's field may be one anyone fills in: any but a signature field and the day of
+ * signing (`takesAnyone`), a tool of the app's own that places either among them.
+ */
 export const placesForAnyone = (tool: FormToolDefinition): boolean =>
-  tool.fieldKind !== 'signature';
+  takesAnyone({ kind: tool.fieldKind, purpose: tool.field?.purpose });
 
 /** {@link toolDraft}'s field, as the tool's kind starts one. */
 function kindDraft(
@@ -173,8 +176,8 @@ export function createPlaceHandler(
     annotation?.getResolvedTool(tool.id)?.upright ?? tool.upright;
   /**
    * The active tool, when it is a field tool and the user may design the form. While fields are
-   * placed for anyone, the signature tool is off: no ghost, and the press goes on to the other
-   * handlers.
+   * placed for anyone, the signature tool and the Date signed tool are off: no ghost, and the
+   * press goes on to the other handlers.
    */
   const placingTool = (): FormToolDefinition | null => {
     const tool = tools.get(interaction.getActiveToolId());
