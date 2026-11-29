@@ -166,7 +166,7 @@ export function withPurposeAndFormat<Field extends Record<string, unknown>>(fiel
  * `null` for any other tree. It reads a tree as it comes, a response not
  * yet checked included, so it takes nothing about its shape for granted.
  */
-function loneScriptOf(tree: PdfActionTree<unknown>): string | null {
+export function loneScriptOf(tree: PdfActionTree<unknown>): string | null {
   const root = tree.root as { type?: unknown; script?: unknown; next?: unknown } | null;
   if (tree.incomplete !== false || !root || root.type !== 'javascript') return null;
   if (!Array.isArray(root.next) || root.next.length > 0) return null;

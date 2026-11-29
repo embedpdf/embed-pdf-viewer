@@ -277,6 +277,8 @@ export namespace FormField {
         importedBy: string | null;
         widgets: CloudPDF.FormWidget[];
         hasImage: boolean;
+        /** Whether the push button is an image field, which a person fills with a picture: it has a widget, and every widget's press runs Acrobat's import-icon script (`event.target.buttonImportIcon()`) and nothing else. */
+        takesImage: boolean;
     }
 
     export namespace FormFieldPushbutton {

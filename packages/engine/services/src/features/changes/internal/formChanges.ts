@@ -3,6 +3,7 @@ import {
   allowsFieldWrite,
   allowsSomeFieldWrite,
   annotationKey,
+  assertTakesImage,
   assignmentAfter,
   assignmentsEqual,
   authorizeCapability,
@@ -72,6 +73,7 @@ import {
   writeCalculationOrder,
   type OrderChange,
 } from '../../forms/internal/calculationOrder';
+import { PageIndexLookup, readButtonPresses } from '../../forms/internal/buttonImage';
 import { acquireFormModel } from '../../forms/internal/formModelCache';
 import { formMutationMeta, redrawnByValue } from '../../forms/internal/formMutationMeta';
 import { readFieldAt } from '../../forms/internal/readFormSnapshot';
@@ -806,10 +808,11 @@ export function revertForm(
 /**
  * The second chance of a field update's undo: each property that still holds
  * what the update set goes back, through an ordinary update. A rename goes
- * back only while no sibling has taken the old name, and the scripts only
- * when all of them can ({@link scriptsCanGoBack}). Who fills the field in is
- * one property, `assignment`: a field another update gave to someone since
- * stays theirs.
+ * back only while no sibling has taken the old name, the scripts only when
+ * all of them can ({@link scriptsCanGoBack}), and an image field only while
+ * every widget's press is free for its script ({@link canTakeImage}). Who
+ * fills the field in is one property, `assignment`: a field another update
+ * gave to someone since stays theirs.
  */
 function revertProperties(
   ctx: ChangeContext,
@@ -825,7 +828,8 @@ function revertProperties(
     (key) =>
       valuesEqual(now[key], left[key]) &&
       (key !== 'name' || nameIsFree(ctx, current.field.name, String(restore.name))) &&
-      (key !== 'actions' || scriptsCanGoBack(left.actions, restore.actions)),
+      (key !== 'actions' || scriptsCanGoBack(left.actions, restore.actions)) &&
+      (key !== 'takesImage' || restore.takesImage !== true || canTakeImage(ctx, current)),
   );
   if (holds.length === 0) return leftAlone(ctx, 'forms.update');
   const done = writeUpdate(ctx, current, pick(restore, holds) as FormFieldPatch);
@@ -847,6 +851,30 @@ function scriptsCanGoBack(left: unknown, restore: unknown): boolean {
   return Object.keys((left ?? {}) as FieldActionsPatch).every(
     (event) => before[event as FieldScriptEvent] !== undefined,
   );
+}
+
+/**
+ * Whether a push button can be made an image field again: no widget's press
+ * runs another action since, and each can be reached. An update that says
+ * so is refused otherwise, and its undo would fail where it should leave
+ * the property alone.
+ */
+function canTakeImage(ctx: ChangeContext, target: ReadField): boolean {
+  const docPtr = ctx.session.requireDocPtr();
+  const presses = readButtonPresses(
+    ctx.runtime,
+    docPtr,
+    target.field.widgets,
+    new PageIndexLookup(ctx.runtime, docPtr),
+  );
+  const placed = presses.filter((press) => press !== null);
+  try {
+    assertTakesImage(placed, presses.length - placed.length);
+    return true;
+  } catch (error) {
+    if (EngineError.is(error) && error.code === EngineErrorCode.InvalidArg) return false;
+    throw error;
+  }
 }
 
 /** Whether the field `fullName` could be renamed to `segment`: no sibling holds that name. */
@@ -1351,6 +1379,8 @@ function propertiesOf(field: FormField<PdfCoordinates>): FormFieldPatch {
         defaultValue: hasDefault ? field.defaultValue : null,
         options: options(field.options),
       };
+    case 'pushbutton':
+      return { ...base, takesImage: field.takesImage };
     default:
       return base;
   }

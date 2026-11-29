@@ -16,6 +16,7 @@ import { reload, type MirrorReload } from '@embedpdf/core';
 import {
   annotationKey,
   assignmentsEqual,
+  isImportIconScript,
   reorderPart,
   type AnnotationRef,
   type DocumentEvent,
@@ -431,13 +432,13 @@ export const hasArea = (row: WidgetAnnotation): boolean =>
 export const shownOnScreen = (row: WidgetAnnotation): boolean =>
   !row.hidden && !row.noView && hasArea(row);
 
-/** Acrobat's image field press: a script that asks for a picture, and nothing else. */
-const IMPORTS_ICON = /^\s*event\.target\.buttonImportIcon\(\s*\)\s*;?\s*$/;
-
-/** Whether an action tree is Acrobat's import-icon script alone. */
+/**
+ * Whether an action tree is Acrobat's image field press alone: a script that asks for a picture
+ * (the engine's reading of it, `isImportIconScript`), and nothing after it.
+ */
 const importsIcon = (tree: PdfActionTree): boolean =>
   tree.root?.type === 'javascript' &&
-  IMPORTS_ICON.test(tree.root.script) &&
+  isImportIconScript(tree.root.script) &&
   tree.root.next.length === 0;
 
 /**

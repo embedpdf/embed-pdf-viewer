@@ -22429,6 +22429,10 @@
               },
               "hasImage": {
                 "type": "boolean"
+              },
+              "takesImage": {
+                "type": "boolean",
+                "description": "Whether the push button is an image field, which a person fills with a picture: it has a widget, and every widget's press runs Acrobat's import-icon script (`event.target.buttonImportIcon()`) and nothing else."
               }
             },
             "required": [
@@ -22454,7 +22458,8 @@
               "importedBy",
               "widgets",
               "kind",
-              "hasImage"
+              "hasImage",
+              "takesImage"
             ],
             "additionalProperties": false
           },
@@ -23257,6 +23262,10 @@
               "kind": {
                 "type": "string",
                 "enum": ["pushbutton"]
+              },
+              "takesImage": {
+                "type": "boolean",
+                "description": "Make the push button an image field: the engine writes Acrobat's import-icon script as each widget's activation action. It needs a widget, and can't go beside a widget's `actions.activate` or `actions.mouseUp`."
               }
             },
             "required": ["name", "kind"],
@@ -23427,6 +23436,10 @@
               }
             ],
             "nullable": true
+          },
+          "takesImage": {
+            "type": "boolean",
+            "description": "A push button's: `true` makes it an image field, writing Acrobat's import-icon script as the activation action of each widget whose press does nothing, and is refused while a widget's press runs another action. `false` takes the script off each widget whose press is exactly it."
           }
         },
         "additionalProperties": false

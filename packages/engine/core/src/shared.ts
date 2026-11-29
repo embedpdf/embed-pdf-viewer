@@ -755,6 +755,21 @@ export {
   type FormFieldFormatWritable,
 } from './forms/format';
 export { checkedPlaceholder, isFieldPlaceholder } from './forms/placeholder';
+export {
+  assertTakesImage,
+  assertTakesImageDraft,
+  IMPORT_ICON_SCRIPT,
+  imageFieldWidgetActions,
+  importIconAction,
+  isImportIconScript,
+  pressImportsIcon,
+  pressWriteOf,
+  takesImageOf,
+  takesImageWriteOf,
+  type WidgetPress,
+  type PressEvent,
+  type PressWrite,
+} from './forms/takesImage';
 export { checkedPurpose, isFieldPurpose } from './forms/purpose';
 export {
   assignmentAfter,

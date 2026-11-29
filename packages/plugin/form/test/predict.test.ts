@@ -88,6 +88,7 @@ const send: FormField = {
   name: 'send',
   kind: 'pushbutton',
   hasImage: false,
+  takesImage: false,
   valueEntry: { kind: 'none' },
   defaultValueEntry: { kind: 'none' },
   widgets: [formWidget(31, PAGE)],

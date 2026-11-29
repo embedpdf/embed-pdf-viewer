@@ -94,6 +94,8 @@ const button = (
     ref: { kind: 'objectNumber', objectNumber },
     name: `button-${objectNumber}`,
     kind: 'pushbutton',
+    hasImage: false,
+    takesImage: false,
     valueEntry: { kind: 'none' },
     defaultValueEntry: { kind: 'none' },
     widgets: [formWidget(objectNumber + 100, PAGE)],

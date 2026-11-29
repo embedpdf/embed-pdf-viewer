@@ -37,6 +37,7 @@ const BUTTON = {
   filledAt: null,
   importedBy: null,
   hasImage: true,
+  takesImage: false,
   widgets: [],
 } as const;
 

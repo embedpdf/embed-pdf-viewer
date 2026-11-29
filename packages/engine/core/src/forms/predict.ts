@@ -10,7 +10,8 @@
  * appearance names, and a `/V` an ancestor field holds (a cleared value then
  * reads as an empty string, not as none). Scripts written through `actions`
  * are left to that read too, with the format they give the field; a `format`
- * write is worked out here, its two scripts included.
+ * write is worked out here, its two scripts included, and so is a
+ * `takesImage` write, with the press script of each widget.
  */
 import { assignmentAfter, draftAssignment, groupIdOfAssignment } from './assignment';
 import type { FormFieldOptionInput, FormFieldDraft, WidgetPlacement } from './draft';
@@ -26,6 +27,12 @@ import {
 import type { FormFieldPatch } from './patch';
 import { checkedPlaceholder } from './placeholder';
 import { checkedPurpose } from './purpose';
+import {
+  assertTakesImage,
+  assertTakesImageDraft,
+  widgetActionsAfter,
+  takesImageWriteOf,
+} from './takesImage';
 import type { FormFieldValue } from './value';
 import type { FormValueEntry } from './value-entry';
 import { standingRectOf } from './widgets';
@@ -211,13 +218,18 @@ export function formFieldOfDraft(
   context: FieldDraftContext,
 ): FieldWithWidgets {
   const placements = draft.widgets ?? [];
-  const rows = placements.map((placement, at) =>
-    widgetRowOfPlacement(draft, placement, {
+  // An image field is its widgets' press script, which a read gives back.
+  const namedTakesImage = takesImageWriteOf(draft, draft.kind);
+  assertTakesImageDraft(namedTakesImage, placements);
+  const takesImage = namedTakesImage ?? false;
+  const rows = placements.map((placement, at) => {
+    const row = widgetRowOfPlacement(draft, placement, {
       ref: context.widgets[at]!,
       field: context.objectNumber,
       nm: context.widgetNames?.[at],
-    }),
-  );
+    });
+    return takesImage ? { ...row, actions: widgetActionsAfter(row.actions, true) } : row;
+  });
   const widgets: FormFieldWidget[] = rows.map((row) =>
     formWidget(objectNumberOf(row.ref), row.page),
   );
@@ -329,7 +341,7 @@ export function formFieldOfDraft(
     }
     case 'pushbutton':
       // A created button holds no image: `setButtonImage()` puts one in.
-      field = { ...base, kind: 'pushbutton', hasImage: false, widgets };
+      field = { ...base, kind: 'pushbutton', hasImage: false, takesImage, widgets };
       break;
     default:
       field = { ...base, kind: draft.kind, widgets };
@@ -399,7 +411,38 @@ export function formFieldAfter<C extends Coordinates>(
     }
   }
   const after = { ...current, field: field as FormField<C> };
+  const takesImage = takesImageWriteOf(patch, field.kind);
+  if (takesImage !== undefined) return withTakesImage(after, takesImage);
   return redraw ? redrawn(after.field, after) : after;
+}
+
+/**
+ * A push button after a `takesImage` write: the fact, and each widget's
+ * press as the write leaves it. `true` is checked against every widget
+ * first, so one refused leaves them all as they were. `current.widgets`
+ * holds a row for each widget a page shows: a widget of the field without
+ * one is on no page.
+ */
+function withTakesImage<C extends Coordinates>(
+  current: FieldWithWidgets<C>,
+  takesImage: boolean,
+): FieldWithWidgets<C> {
+  if (current.field.kind !== 'pushbutton') return current;
+  const own = new Set(current.field.widgets.map((widget) => widget.objectNumber));
+  const isOwn = (row: WidgetAnnotation<C>) => own.has(objectNumberOf(row.ref));
+  const rows = current.widgets.filter(isOwn);
+  if (takesImage) {
+    assertTakesImage(
+      rows.map((row) => row.actions),
+      current.field.widgets.length - rows.length,
+    );
+  }
+  const widgets = current.widgets.map((row) => {
+    if (!isOwn(row)) return row;
+    const actions = widgetActionsAfter(row.actions, takesImage);
+    return actions === (row.actions ?? null) ? row : { ...row, actions };
+  });
+  return { field: { ...current.field, takesImage }, widgets };
 }
 
 const FLAGS = [

@@ -223,9 +223,9 @@ export interface ListBoxField<C extends Coordinates = PageCoordinates> extends F
 }
 
 /**
- * A push button: a trigger, which holds no value, or an image (an image
- * field, its widgets' `layout` showing it). Never written by `setValue()`;
- * its image is set with `setButtonImage()`.
+ * A push button: a trigger, which holds no value, or an image field, which
+ * a person fills with a picture (`takesImage`). Never written by
+ * `setValue()`; its image is set with `setButtonImage()`.
  */
 export interface PushButtonField<C extends Coordinates = PageCoordinates> extends FormFieldBase<C> {
   kind: 'pushbutton';
@@ -234,6 +234,14 @@ export interface PushButtonField<C extends Coordinates = PageCoordinates> extend
    * one `setButtonImage()` put in or another app made.
    */
   hasImage: boolean;
+  /**
+   * Whether it is an image field, which a person fills with a picture: it
+   * has a widget, and every widget's press runs Acrobat's import-icon
+   * script (`event.target.buttonImportIcon()`) and nothing else, as its
+   * activation action or on mouse up. Read from those scripts, as Acrobat
+   * decides it: a button that only shows an image, a logo say, is none.
+   */
+  takesImage: boolean;
 }
 
 /**

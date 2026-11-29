@@ -111,6 +111,20 @@ const list =
     ...extra,
   });
 
+/** A push button with `places` icon-only widgets, side by side. */
+const button =
+  (extra: Partial<Extract<FormFieldDraft, { kind: 'pushbutton' }>> = {}, places = 1) =>
+  (page: PageRef, name: string): FormFieldDraft => ({
+    kind: 'pushbutton',
+    name,
+    widgets: Array.from({ length: places }, (_, at) => ({
+      page,
+      rect: box(72 + at * 130),
+      layout: 'image' as const,
+    })),
+    ...extra,
+  });
+
 const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => FormFieldDraft }[] =
   [
     { name: 'text, as little as it takes', draft: text() },
@@ -240,6 +254,9 @@ const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => 
         widgets: [{ page, rect: box(72), caption: 'Go' }],
       }),
     },
+    { name: 'image field', draft: button({ takesImage: true }) },
+    { name: 'image field in two places', draft: button({ takesImage: true }, 2) },
+    { name: 'push button that takes no image by name', draft: button({ takesImage: false }) },
   ];
 
 const value = (written: FormFieldValue): FormOp => ({ type: 'setValue', value: written });
@@ -575,6 +592,31 @@ const CASES: readonly PredictionCase[] = [
   },
   // ── widgets ──
   {
+    name: 'update: a button made an image field, in each of its places',
+    draft: button({}, 2),
+    op: { type: 'update', patch: { takesImage: true } },
+  },
+  {
+    name: 'update: an image field made a button',
+    draft: button({ takesImage: true }, 2),
+    op: { type: 'update', patch: { takesImage: false } },
+  },
+  {
+    name: 'update: the fact a push button already has',
+    draft: button({ takesImage: true }),
+    op: { type: 'update', patch: { takesImage: true, required: true } },
+  },
+  {
+    name: 'update: no image for a button that takes none',
+    draft: button(),
+    op: { type: 'update', patch: { takesImage: false } },
+  },
+  {
+    name: 'update: an image field renamed stays one',
+    draft: button({ takesImage: true }),
+    op: { type: 'update', patch: { name: 'renamed_photo' } },
+  },
+  {
     name: 'widget: an underline border',
     draft: text(),
     op: { type: 'updateWidget', patch: { borderStyle: 'underline' } },
@@ -710,6 +752,27 @@ const REFUSALS: readonly PredictionCase[] = [
     name: 'a pattern that would end its script',
     draft: text(),
     op: { type: 'update', patch: { format: { kind: 'date', pattern: 'd");app.alert("m' } } },
+  },
+  {
+    name: 'an image field whose widget already does something on a press',
+    draft: (page, name) => ({
+      kind: 'pushbutton',
+      name,
+      widgets: [
+        { page, rect: box(72), actions: { activate: { type: 'named', name: 'NextPage' } } },
+      ],
+    }),
+    op: { type: 'update', patch: { takesImage: true } },
+  },
+  {
+    name: 'an image field with no widget',
+    draft: (_page, name) => ({ kind: 'pushbutton', name }),
+    op: { type: 'update', patch: { takesImage: true } },
+  },
+  {
+    name: 'a text field that takes an image',
+    draft: text(),
+    op: { type: 'update', patch: { takesImage: true } as FormFieldPatch },
   },
   {
     name: 'a format beside a script for the same event',

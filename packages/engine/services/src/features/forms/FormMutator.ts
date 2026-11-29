@@ -19,6 +19,8 @@ import type {
   WidgetPlacement,
 } from '@embedpdf/engine-core/runtime';
 import {
+  assertTakesImage,
+  assertTakesImageDraft,
   assignmentAfter,
   checkedPlaceholder,
   checkedPurpose,
@@ -34,10 +36,13 @@ import {
   formFieldAfter,
   formWidget,
   groupIdOfAssignment,
+  imageFieldWidgetActions,
   isAtDefault,
   placedWidgetOf,
+  pressWriteOf,
   reorderedList,
   scriptsOfFormat,
+  takesImageWriteOf,
   valueEntriesEqual,
   type FormValueEntry,
   type ToggleFieldWidget,
@@ -56,7 +61,13 @@ import { acquireFormModel } from './internal/formModelCache';
 import { assertFieldNotLocked, readFieldLocks } from './internal/signatureLocks';
 import { formMutationMeta, redrawnByValue } from './internal/formMutationMeta';
 import { bakeWidgetAppearance, clearWidgetMark } from '../signature/internal/appearance';
-import { readWidgetIcon, setWidgetIcon } from './internal/buttonImage';
+import {
+  PageIndexLookup,
+  readButtonPresses,
+  readWidgetIcon,
+  setWidgetIcon,
+  writeWidgetPress,
+} from './internal/buttonImage';
 import { exactBuffer, pictureFormatOf } from '../annotations/internal/pictureFormat';
 import { drawingFor } from '../annotations/internal/write/stampDrawing';
 import {
@@ -379,12 +390,15 @@ export class FormMutator {
     const pageIndexes = placements.map((placement) => this.preflightPlacement(placement));
     const onStates = placements.map((placement) => onStateOf(draft.kind, placement));
     // The default is checked against the draft before anything is written,
-    // and so are who fills it in, the purpose, the placeholder and the format.
+    // and so are who fills it in, the purpose, the placeholder, the format
+    // and whether it takes an image.
     defaultEntryOfDraft(draft);
     const assignment = draftAssignment(draft);
     const purpose = checkedPurpose(draft.purpose);
     const placeholder = checkedPlaceholder(draft.placeholder);
     const format = formatWriteOf(draft, draft.kind) ?? null;
+    const takesImage = takesImageWriteOf(draft, draft.kind);
+    assertTakesImageDraft(takesImage, placements);
     if ('maxLength' in draft && draft.maxLength !== undefined) {
       if (!Number.isInteger(draft.maxLength) || draft.maxLength <= 0) {
         throw new EngineError(
@@ -437,7 +451,10 @@ export class FormMutator {
         this.runtime,
         docPtr,
         pageIndexes[at]!,
-        placement,
+        // An image field is the import-icon script on each widget's press.
+        takesImage
+          ? { ...placement, actions: imageFieldWidgetActions(placement.actions) }
+          : placement,
         widgetObjectNumbers?.[at],
         fontWriteContext(this.runtime, this.session, this.fonts),
       );
@@ -687,6 +704,14 @@ export class FormMutator {
     const placeholder =
       patch.placeholder === undefined ? undefined : checkedPlaceholder(patch.placeholder);
     const format = formatWriteOf(patch, before.kind);
+    // Each widget's press, read before any write: `true` is refused while one
+    // of them runs another action, or can't be reached.
+    const takesImage = takesImageWriteOf(patch, before.kind);
+    const presses = takesImage === undefined ? [] : this.pressesOf(before);
+    if (takesImage) {
+      const placed = presses.filter((press) => press !== null);
+      assertTakesImage(placed, presses.length - placed.length);
+    }
     // Checked against the field as the patch leaves it, before anything is written.
     if ('defaultValue' in patch && patch.defaultValue !== undefined) {
       formFieldAfter({ field: before, widgets: [] }, patch);
@@ -769,6 +794,17 @@ export class FormMutator {
     if (patch.actions) {
       writeFieldScripts(this.runtime, docPtr, fieldObjectNumber, before.actions, patch.actions);
     }
+    // An image field is the import-icon script on each widget's press: `true`
+    // writes it where the press is free, `false` takes it off where the press
+    // is exactly it. A widget that has what the write asks is left alone.
+    if (takesImage !== undefined) {
+      before.widgets.forEach((widget, at) => {
+        const press = presses[at];
+        if (!press || !widget.ref) return;
+        const write = pressWriteOf(press, takesImage);
+        if (write.kind !== 'keep') writeWidgetPress(this.runtime, this.session, widget.ref, write);
+      });
+    }
     const calculationOrder = this.followCalculateScript(
       fieldObjectNumber,
       patch.actions?.calculate,
@@ -776,6 +812,17 @@ export class FormMutator {
 
     this.session.invalidateDerived();
     return { field: this.readBackField(fieldObjectNumber), calculationOrder };
+  }
+
+  /** Each widget's press as it reads now, in the field's widget order; `null` for one that can't be opened. */
+  private pressesOf(field: FormField<PdfCoordinates>): ReturnType<typeof readButtonPresses> {
+    const docPtr = this.session.requireDocPtr();
+    return readButtonPresses(
+      this.runtime,
+      docPtr,
+      field.widgets,
+      new PageIndexLookup(this.runtime, docPtr),
+    );
   }
 
   /**
@@ -890,7 +937,8 @@ export class FormMutator {
    * after the first write rolls the page and the form back. A push button's
    * new place gets the field's image, as a text field's shows its value;
    * its layout is the placement's, so a caption box holds the image
-   * without showing it.
+   * without showing it. An image field's new place gets the import-icon
+   * script as its press too (`imageFieldWidgetActions`), so the field stays one.
    */
   addWidget(
     ref: FormFieldRef,
@@ -910,7 +958,11 @@ export class FormMutator {
     const resolved = resolveFieldRef(this.runtime, model, ref);
     this.assertWritable(resolved);
     const before = readFieldAt(this.runtime, model, resolved.fieldIndex, docPtr);
-    const fitted = placedWidgetOf(fitWidgetToFamily(before.kind, placement));
+    const placed = placedWidgetOf(fitWidgetToFamily(before.kind, placement));
+    const fitted =
+      before.kind === 'pushbutton' && before.takesImage
+        ? { ...placed, actions: imageFieldWidgetActions(placed.actions) }
+        : placed;
     const pageIndex = this.preflightPlacement(fitted);
     const onState = onStateOf(before.kind, fitted);
     // Read before a merged field splits below: the drawing is its own object
@@ -1227,6 +1279,7 @@ const PATCH_FAMILY_MEMBERS: Partial<Record<FormFieldKind, readonly string[]>> = 
   radio: ['radiosInUnison', 'noToggleToOff'],
   combobox: ['edit', 'defaultValue', 'options', 'format'],
   listbox: ['multiSelect', 'options', 'defaultValue'],
+  pushbutton: ['takesImage'],
 };
 
 /**

@@ -35,6 +35,7 @@ import {
 } from '../forms/format';
 import { isFieldPlaceholder } from '../forms/placeholder';
 import { isFieldPurpose } from '../forms/purpose';
+import { PRESS_EVENTS, pressImportsIcon, takesImageOf } from '../forms/takesImage';
 import { annotationKey } from '../identity/annotationKey';
 import type { PageRef } from '../identity/PageRef';
 
@@ -83,7 +84,26 @@ export function fieldActionsOf(
   return actions;
 }
 
-/** A widget row as a create places it: on its mapped page, with its look and actions. */
+/**
+ * `field` with `takesImage` as the rows it is made again from say it: a
+ * push button takes an image when every one of `rows` has the import-icon
+ * script as its press. Read from the rows themselves, so a field a version
+ * older than the fact exported has it too, and a copy of some of a
+ * button's widgets is what those widgets make it.
+ */
+export function fieldOfRows(field: FormField, rows: readonly WidgetAnnotation[]): FormField {
+  if (field.kind !== 'pushbutton') return field;
+  const takesImage = takesImageOf(rows.map((row) => row.actions));
+  return field.takesImage === takesImage ? field : { ...field, takesImage };
+}
+
+/**
+ * A widget row as a create places it: on its mapped page, with its look and
+ * actions. Without the right to write scripts (`mayScript`), an image
+ * field's press still comes along, as the create's `takesImage`
+ * ({@link fieldDraftOf}), or as the script a widget added to an image field
+ * gets: the import-icon script is then no loss to report.
+ */
 export function widgetPlacementOf(
   field: FormField,
   row: WidgetAnnotation,
@@ -92,9 +112,12 @@ export function widgetPlacementOf(
   dropped: FormImportDrop[],
 ): WidgetPlacement {
   const actions: WidgetActionsPatch = {};
+  const asFact =
+    !mayScript && field.kind === 'pushbutton' && field.takesImage && pressImportsIcon(row.actions);
   for (const event of WIDGET_ACTION_EVENTS) {
     const tree = row.actions?.[event];
     if (!tree) continue;
+    if (asFact && (PRESS_EVENTS as readonly string[]).includes(event)) continue;
     const write = actionWriteOf(tree);
     const drop = (reason: FormImportDropReason) =>
       dropped.push({ ref: field.ref, widget: row.ref, field: `actions.${event}`, reason });
@@ -144,9 +167,12 @@ export function widgetFlagsOf(row: WidgetAnnotation): WidgetFlags {
  * `actions` and `widgets` given. A date or a time format goes in as `format`
  * when its format script isn't among `actions` (it was left out for want of
  * the right to write scripts); with the script there, the copy has the
- * format through it, as its original does. Not checked against the create
- * schema: `where` names the field in the refusal of a kind the engine
- * doesn't model, which no create makes.
+ * format through it, as its original does. An image field goes in as
+ * `takesImage` the same way: when no widget carries a press action, which
+ * is how `widgetPlacementOf` leaves an image field's widgets without the
+ * right to write scripts. Not checked against the create schema: `where`
+ * names the field in the refusal of a kind the engine doesn't model, which
+ * no create makes.
  */
 export function fieldDraftOf(
   field: FormField,
@@ -212,8 +238,16 @@ export function fieldDraftOf(
         options: options(field.options),
         ...(hasDefault ? { defaultValue: field.defaultValue } : {}),
       };
+    case 'pushbutton': {
+      // The press scripts are carried or left out together, so a create never
+      // gets `takesImage` beside a press action of one of its widgets.
+      const pressFree = widgets.every((widget) =>
+        PRESS_EVENTS.every((event) => widget.actions?.[event] === undefined),
+      );
+      const asFact = field.takesImage && widgets.length > 0 && pressFree;
+      return { ...base, kind: 'pushbutton', ...(asFact ? { takesImage: true } : {}) };
+    }
     case 'checkbox':
-    case 'pushbutton':
     case 'signature':
       return { ...base, kind: field.kind };
     default:

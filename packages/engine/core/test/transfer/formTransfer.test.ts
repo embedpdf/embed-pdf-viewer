@@ -229,6 +229,67 @@ describe('planFormImport', () => {
     expect(plan(bundle).calculationOrder).toEqual([0]);
   });
 
+  test('an image field travels as the fact: no right to write scripts, and the script written once', () => {
+    const imports = tree({ type: 'javascript', script: 'event.target.buttonImportIcon();' });
+    const button = (name: string, number: number, widgets: number[], takesImage?: boolean) =>
+      ({
+        ...textField(name, number, widgets),
+        kind: 'pushbutton',
+        valueEntry: { kind: 'none' },
+        hasImage: false,
+        ...(takesImage === undefined ? {} : { takesImage }),
+      }) as unknown as FormField;
+    const photo = button('photo', 10, [11, 12], true);
+    // Exported by a version older than the fact: the rows say it.
+    const older = button('older', 20, [21]);
+    const half = button('half', 30, [31, 32], false);
+    const bundle = bundleOf(
+      [photo, older, half],
+      [
+        widgetRow(11, photo.ref, { actions: { activate: imports }, layout: 'image' }),
+        widgetRow(12, photo.ref, { actions: { mouseUp: imports }, layout: 'image' }),
+        widgetRow(21, older.ref, { actions: { activate: imports }, layout: 'image' }),
+        widgetRow(31, half.ref, { actions: { activate: imports }, layout: 'image' }),
+        widgetRow(32, half.ref, { layout: 'image' }),
+      ],
+    );
+    const pressOf = (create: { draft: { widgets?: { actions?: unknown }[] } }) =>
+      create.draft.widgets!.map((widget) => widget.actions);
+
+    const bare = plan(bundle, { mayScript: false });
+    expect(bare.creates.map(({ draft }) => [draft.name, 'takesImage' in draft])).toEqual([
+      ['photo', true],
+      ['older', true],
+      ['half', false],
+    ]);
+    expect(bare.creates[0]!.draft).toMatchObject({ kind: 'pushbutton', takesImage: true });
+    expect(bare.creates.flatMap(pressOf)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    // The one script that is no fact is left out, and said.
+    expect(bare.dropped).toEqual([
+      {
+        ref: half.ref,
+        widget: widgetRef(31),
+        field: 'actions.activate',
+        reason: 'script-not-allowed',
+      },
+    ]);
+
+    // With the right, each press comes along as it stands and no create names the fact.
+    const scripted = plan(bundle);
+    expect(scripted.dropped).toEqual([]);
+    expect(scripted.creates.some(({ draft }) => 'takesImage' in draft)).toBe(false);
+    expect(pressOf(scripted.creates[0]!)).toEqual([
+      { activate: { type: 'javascript', script: 'event.target.buttonImportIcon();' } },
+      { mouseUp: { type: 'javascript', script: 'event.target.buttonImportIcon();' } },
+    ]);
+  });
+
   test('refuses a field whose data a create would refuse, naming it', () => {
     const bad = textField('bad', 10, [], { maxLength: -1 });
     const refused = (() => {
@@ -306,6 +367,7 @@ describe('formExportRowsOf', () => {
         ...textField(name, number, [], { noExport }),
         kind: 'pushbutton',
         hasImage: true,
+        takesImage: false,
       }) as unknown as FormField;
     const { fields } = formExportRowsOf(
       snapshotOf([button('photo', 10, true), button('logo', 20, false)], []),

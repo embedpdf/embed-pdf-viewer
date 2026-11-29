@@ -24,7 +24,7 @@ import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
 import { readUtf16String, readUtf8String } from '../../../runtime/memory/strings';
 import { ActionReadBudgetTracker, readActionModel } from '../../actions/ActionModelReader';
-import { PageIndexLookup, readButtonHasImage } from './buttonImage';
+import { PageIndexLookup, readButtonHasImage, readButtonTakesImage } from './buttonImage';
 import {
   readFieldAssignment,
   readFieldAttribution,
@@ -266,6 +266,9 @@ export function readFieldAt(
         ...base,
         kind: 'pushbutton',
         hasImage: readButtonHasImage(runtime, docPtr, widgets, pages),
+        // Each widget's press decides, as in Acrobat; the button's name, its
+        // layout and whether it holds an image say nothing.
+        takesImage: readButtonTakesImage(runtime, docPtr, widgets, pages),
         widgets,
       };
     }
