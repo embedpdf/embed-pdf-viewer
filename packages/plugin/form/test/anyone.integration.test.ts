@@ -250,7 +250,7 @@ describe('a field anyone fills in, while filling', () => {
       expect(dana.boxOf('reference')).toMatchObject({
         yours: true,
         disabled: false,
-        accent: { color: CYAN, strength: 0.16, anyone: true },
+        accent: { color: CYAN, strength: 0.16, setting: 'form.fields.anyoneTintColor' },
         label: 'reference, Anyone',
       });
       await form.setValue(ref('reference'), { value: 'PO-7' });
@@ -264,7 +264,7 @@ describe('a field anyone fills in, while filling', () => {
       expect(dana.boxOf('reference')!.accent).toEqual({
         color: '#0ea5e9',
         strength: 0.16,
-        base: true,
+        setting: 'form.fields.tintColor',
       });
       form.updateSettings({ fields: { tintColor: null } });
       expect(dana.boxOf('reference')!.accent).toBeNull();
@@ -314,7 +314,7 @@ describe('a field anyone fills in, while filling', () => {
         // The empty one stays open for the next signer.
         expect(signer.boxOf('notes')).toMatchObject({
           yours: true,
-          accent: { color: CYAN, anyone: true },
+          accent: { color: CYAN, setting: 'form.fields.anyoneTintColor' },
         });
       } finally {
         await signer.destroy();
@@ -453,7 +453,7 @@ describe('placing and moving fields for anyone', () => {
       const point = { x: 120, y: 300 };
       const ghost = sender.ghostAt('form-name', point)!;
       expect(ghost).toMatchObject({
-        accent: { color: CYAN, strength: 0.16, anyone: true },
+        accent: { color: CYAN, strength: 0.16, setting: 'form.fields.anyoneTintColor' },
         ghostOpacity: 0.5,
       });
       const placed = await sender.place('form-name', point);
@@ -473,6 +473,115 @@ describe('placing and moving fields for anyone', () => {
       // For nobody, it places again.
       form.setDesignGroup(null);
       expect(sender.ghostAt('form-signature', { x: 120, y: 500 })).toBeDefined();
+    } finally {
+      await sender.destroy();
+    }
+  });
+
+  it('the day of signing is one signer’s, as a signature is: never placed for anyone, never given to anyone', async () => {
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    try {
+      const { form, sent } = sender;
+      form.setDesignAssignment(ANYONE);
+      // No ghost, and a click places nothing.
+      const count = form.list().length;
+      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeUndefined();
+      sender.pointer('down', { x: 120, y: 500 });
+      sender.pointer('up', { x: 120, y: 500 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(form.list()).toHaveLength(count);
+      // A plain date can be anyone's to fill in: a text field placed for anyone.
+      const shared = await sender.place('form-text', { x: 120, y: 300 });
+      expect(shared).toMatchObject({ assignment: ANYONE, purpose: null });
+
+      // For nobody the tool places again: a form without groups has its day of signing.
+      form.setDesignGroup(null);
+      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeDefined();
+      const dated = await sender.place('form-date-signed', { x: 120, y: 500 });
+      expect(dated).toMatchObject({ purpose: 'date-signed', assignment: UNASSIGNED });
+
+      // Given to anyone afterwards, or made the day of signing while anyone's: refused before
+      // anything is sent, whichever write asks.
+      const before = sent.length;
+      expect(await refusalOf(form.assign([shared.ref, dated.ref], ANYONE))).toBe('invalid-input');
+      expect(await refusalOf(form.update(dated.ref, { assignment: ANYONE }))).toBe('invalid-input');
+      expect(await refusalOf(form.update(shared.ref, { purpose: 'date-signed' }))).toBe(
+        'invalid-input',
+      );
+      expect(
+        await refusalOf(
+          form.create({
+            kind: 'text',
+            name: 'signed_on',
+            purpose: 'date-signed',
+            assignment: ANYONE,
+            widgets: [{ page: sender.page, rect: { x: 40, y: 600, width: 100, height: 24 } }],
+          }),
+        ),
+      ).toBe('invalid-input');
+      expect(sent).toHaveLength(before);
+      expect(form.get(dated.ref)).toMatchObject({ assignment: UNASSIGNED });
+
+      // The settings offer neither: anyone on the day of signing, that purpose on anyone's field.
+      const optionsOf = (field: FormField, key: string) =>
+        (
+          form.getFieldSettings(field.ref)!.properties.find((property) => property.key === key) as
+            | { options?: readonly unknown[] }
+            | undefined
+        )?.options ?? [];
+      expect(optionsOf(form.get(shared.ref)!, 'assignment')).toContainEqual(ANYONE);
+      expect(optionsOf(form.get(dated.ref)!, 'assignment')).not.toContainEqual(ANYONE);
+      expect(optionsOf(form.get(dated.ref)!, 'purpose')).toContain('date-signed');
+      expect(optionsOf(form.get(shared.ref)!, 'purpose')).not.toContain('date-signed');
+      // Its other settings change as any field's do, and so does a way out of a file that has one.
+      await form.update(dated.ref, { required: true });
+      expect(form.get(dated.ref)).toMatchObject({ required: true });
+    } finally {
+      await sender.destroy();
+    }
+  });
+
+  it('what is no assignment is refused before anything changes, and an assignment goes on as it is', async () => {
+    const sender = await boot(ANYONE_FIELDS_PDF.slice(), { token: ANYONE_FIELD_TOKENS.sender });
+    try {
+      const { form, sent } = sender;
+      // A misspelt kind from JavaScript, and a group with no id: neither is an assignment.
+      const misspelt = { kind: 'anyoen' } as never;
+      const noGroup = { kind: 'group' } as never;
+      const before = sent.length;
+      expect(form.canAssign(misspelt)).toBe(false);
+      expect(form.canAssign(noGroup)).toBe(false);
+      expect(await refusalOf(form.assign([ref('dana_name')], misspelt))).toBe('invalid-input');
+      expect(await refusalOf(form.assign([ref('dana_name')], noGroup))).toBe('invalid-input');
+      expect(await refusalOf(form.update(ref('dana_name'), { assignment: misspelt }))).toBe(
+        'invalid-input',
+      );
+      expect(
+        await refusalOf(
+          form.create({ kind: 'text', name: 'misspelt', assignment: misspelt, widgets: [] }),
+        ),
+      ).toBe('invalid-input');
+      // The designer's choice keeps what it was: a field placed for a typo would be nobody's.
+      form.setDesignAssignment(ANYONE);
+      let refused: unknown;
+      try {
+        form.setDesignAssignment(misspelt);
+      } catch (error) {
+        refused = error;
+      }
+      expect(refused).toMatchObject({ code: 'invalid-input' });
+      expect(form.getDesignAssignment()).toEqual(ANYONE);
+      form.setDesignAssignment(UNASSIGNED);
+      // Nothing was sent, and the field is still Dana's.
+      expect(sent).toHaveLength(before);
+      expect(form.get(ref('dana_name'))).toMatchObject({ groupId: 'dana', assignment: GROUP_DANA });
+      // A group's assignment goes to the engine as the assignment it is, as anyone's does.
+      await form.assign([ref('sender_note')], GROUP_DANA);
+      expect((sent.at(-1)![0] as { patch?: unknown }).patch).toEqual({ assignment: GROUP_DANA });
+      expect(form.get(ref('sender_note'))).toMatchObject({
+        groupId: 'dana',
+        assignment: GROUP_DANA,
+      });
     } finally {
       await sender.destroy();
     }
@@ -502,7 +611,7 @@ describe('placing and moving fields for anyone', () => {
       expect(whose(form.get(ref('sender_note'))!)).toMatchObject({ assignment: UNASSIGNED });
 
       await form.moveToGroup([ref('reference')], 'ada');
-      // A group goes as 3.4 sent it, in the released member, from any assignment.
+      // The shorthand names a group's id, and that is what goes on, from any assignment.
       expect((sent.at(-1)![0] as { patch?: unknown }).patch).toEqual({ groupId: 'ada' });
       expect(whose(form.get(ref('reference'))!)).toMatchObject({
         groupId: 'ada',

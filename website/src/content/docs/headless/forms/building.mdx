@@ -145,9 +145,11 @@ form.setDesignGroup('buyer'); // back to Dana's
   <Fw only={['react', 'vue', 'svelte']}>`designAssignment` and `designGroup`</Fw><Fw only="angular">`form.designAssignment()` and `form.designGroup()`</Fw>, the group's id, or `null` while
   the fields are for anyone or for nobody.
   <Fw only={['react', 'vue', 'svelte']}>`onDesignGroupChanged`</Fw><Fw only="angular">`designGroupChanged$`</Fw> carries `{ groupId, assignment }`.
-- **The signature tool places nothing meanwhile.** One signer signs a signature field, so it is
-  never for anyone: the tool shows no field before you click, and a click goes on to the other
-  tools. Turn its button off while the design assignment is anyone.
+- **The signature tool and the Date signed tool place nothing meanwhile.** A signature and the
+  day it was made are one signer's, so neither is ever for anyone: the tool shows no field
+  before you click, and a click goes on to the other tools. Turn their buttons off while the
+  design assignment is anyone. For nobody they place as usual, so a form without groups has its
+  signature and its date. A date anyone may settle is a plain date field.
 - **It shows in a color of its own,** `fields.anyoneTintColor`, a cyan at first: in design
   mode, before you click, and on every signer's page. Screen readers read "Anyone" after its
   name, in the viewer's language.
@@ -182,7 +184,11 @@ Or move every selected field in one call, which is one step to undo:
 reads it once. `assign(fields, assignment)` gives them an assignment, as one step to undo: it
 leaves out the fields that have it already, shows the rest in their new color at once, and
 resolves `{ fields }` as they are now. It refuses `{ kind: 'anyone' }` with `invalid-input` when
-one of the fields is a signature field, and moves nothing then. `moveToGroup(fields, groupId)` is
+one of the fields is a signature field or a `date-signed` field, and moves nothing then; so do
+`update()` and `create()`, and `update()` refuses the purpose `date-signed` on a field anyone
+fills in. What is no assignment, such as a
+misspelt `kind`, is refused the same way, by `update()`, `create()` and `setDesignAssignment()`
+too, and `canAssign()` answers `false` for it. `moveToGroup(fields, groupId)` is
 short for `assign()` with that group, or with nobody for `null`.
 
 ## What a field is for

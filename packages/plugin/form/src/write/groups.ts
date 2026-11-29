@@ -10,6 +10,7 @@ import { assignmentOfGroup, groupIdOfAssignment } from '@embedpdf/engine-core/ru
 import type { FormCapability, FormGroupInput } from '../contract';
 import { setDesignAssignment, setGroups, type NamedGroup } from '../model';
 import type { FormContext, FormServices } from '../services';
+import { checkedAssignment } from '../services/groups';
 
 /** The app's list as the state holds it: each id once (the first entry of an id is the group). */
 function namedGroupsOf(groups: readonly FormGroupInput[]): readonly NamedGroup[] {
@@ -34,15 +35,19 @@ export function createGroupWrites(ctx: FormContext, { groups }: Pick<FormService
       getDesignGroup: () => groupIdOfAssignment(ctx.state.get().designAssignment),
       getDesignAssignment: () => ctx.state.get().designAssignment,
       setDesignGroup: (groupId) => {
+        const named = checkedAssignment(assignmentOfGroup(groupId));
         // Nobody's takes no right of its own: whoever may design the form names it.
         if (groupId !== null) groups.assertMaySet(groupId, 'form.setDesignGroup');
-        ctx.state.update(setDesignAssignment, assignmentOfGroup(groupId));
+        ctx.state.update(setDesignAssignment, named);
       },
       setDesignAssignment: (assignment) => {
-        if (assignment.kind !== 'unassigned') {
-          groups.assertMayAssign(assignment, 'form.setDesignAssignment');
+        // What is no assignment (a misspelt kind) is refused before it is stored: a field
+        // placed for it would be nobody's, with nothing said.
+        const named = checkedAssignment(assignment);
+        if (named.kind !== 'unassigned') {
+          groups.assertMayAssign(named, 'form.setDesignAssignment');
         }
-        ctx.state.update(setDesignAssignment, assignment);
+        ctx.state.update(setDesignAssignment, named);
       },
       canSetGroup: groups.maySet,
       canAssign: groups.mayAssign,

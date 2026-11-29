@@ -8,7 +8,7 @@
  * imports.
  */
 import type { PixelRect } from './page-pixels';
-import { EPDF_VARIABLES, mixAccent, paint } from './theme';
+import { EPDF_VARIABLES, mixAccent, paint, paintSetting } from './theme';
 
 // ── colors and looks ─────────────────────────────────────────────────────────
 
@@ -49,18 +49,20 @@ export function formColorsOf(settings: FormColorSettings, accent: string): FormC
 
 /**
  * A field's tint: its group's color, any CSS color (a `var()` of the app's
- * included), the form's `fields.anyoneTintColor` for a field anyone fills in
- * (`anyone`), or its `fields.tintColor` for a field in no group (`base`), and
- * how strongly it shows, from 0 to 1. The structural twin of the form plugin's
- * `accent` on a box and the annotation plugin's on a lent record.
+ * included), the form's `fields.anyoneTintColor` for a field anyone fills in,
+ * or its `fields.tintColor` for a field in no group, and how strongly it
+ * shows, from 0 to 1. The structural twin of the form plugin's `accent` on a
+ * box and the annotation plugin's on a lent record.
  */
 export interface FieldAccent {
   readonly color: string;
   readonly strength: number;
-  /** The color is `fields.tintColor`, which `--epdf-form-field-tint-color` wins over. */
-  readonly base?: boolean;
-  /** The color is `fields.anyoneTintColor`, which `--epdf-form-field-anyone-tint-color` wins over. */
-  readonly anyone?: boolean;
+  /**
+   * The setting the color is the value of, by its path (`'form.fields.tintColor'`,
+   * `'form.fields.anyoneTintColor'`): that setting's CSS variable wins over the color. Left
+   * out for a group's color, which is no setting.
+   */
+  readonly setting?: string;
 }
 
 /** A group's color as a field shows it: what fills its box, and its edge. */
@@ -74,18 +76,15 @@ export type FieldTint = {
 /**
  * A field's tint as it shows: a fill of the accent's color, as strong as it
  * says, and an edge of the color itself. `--epdf-form-field-tint` wins over
- * the strength of the fill, `--epdf-form-field-anyone-tint-color` over the
- * color of a field anyone fills in (`anyone`), and `--epdf-form-field-tint-color`
- * over the color of a field in no group (`base`). No field has an accent while
- * the form's `fields.tint` setting is 0, which is what turns the colors off.
+ * the strength of the fill. A color that is a setting's value (`setting`) gives
+ * way to that setting's CSS variable: `--epdf-form-field-anyone-tint-color` for
+ * a field anyone fills in, `--epdf-form-field-tint-color` for a field in no
+ * group. No field has an accent while the form's `fields.tint` setting is 0,
+ * which is what turns the colors off.
  */
 export function fieldTintOf(accent: FieldAccent): FieldTint {
   const strength = paint('form-field-tint', accent.strength);
-  const color = accent.anyone
-    ? paint('form-field-anyone-tint-color', accent.color)
-    : accent.base
-      ? paint('form-field-tint-color', accent.color)
-      : accent.color;
+  const color = paintSetting(accent.setting, accent.color);
   return {
     fill: `color-mix(in srgb, ${color} calc(${strength} * 100%), transparent)`,
     edge: color,

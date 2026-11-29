@@ -16,7 +16,6 @@ import { reload, type MirrorReload } from '@embedpdf/core';
 import {
   annotationKey,
   assignmentsEqual,
-  groupIdOfAssignment,
   reorderPart,
   type AnnotationRef,
   type DocumentEvent,
@@ -602,15 +601,32 @@ export const UNASSIGNED: FieldAssignment = Object.freeze({ kind: 'unassigned' })
 /** Anyone's: every signer may fill the field in. */
 export const ANYONE: FieldAssignment = Object.freeze({ kind: 'anyone' });
 
+/** What a field is and what it is for, as a field, a draft or a tool says them. */
+interface KindAndPurpose {
+  readonly kind: FormField['kind'];
+  readonly purpose?: string | null | undefined;
+}
+
 /**
- * An assignment as a change says it: in the released `groupId` wherever that can (a group's id,
- * `null` for nobody), so the plugin sends what 3.4 sent for what 3.4 could do, and as
- * `assignment` only for anyone. The engine takes either from any assignment.
+ * Whether the field is the day its signer signed (the purpose `date-signed`). Nobody types it:
+ * it is written for the signer, so nobody is asked for it.
  */
-export const patchOfAssignment = (
-  assignment: FieldAssignment,
-): { groupId: string | null } | { assignment: FieldAssignment } =>
-  assignment.kind === 'anyone' ? { assignment } : { groupId: groupIdOfAssignment(assignment) };
+export const isSigningDate = (field: { readonly purpose?: string | null | undefined }): boolean =>
+  field.purpose === 'date-signed';
+
+/**
+ * Whether a field can be one anyone fills in. A signature field can't, and neither can the day
+ * of signing: each belongs to one signing, and a field for anyone is every signer's. A group's
+ * and nobody's are both one party: a form without groups has one, whoever fills it in.
+ */
+export const takesAnyone = (field: KindAndPurpose): boolean =>
+  field.kind !== 'signature' && !isSigningDate(field);
+
+/** Why {@link takesAnyone} says no, as a refused write says it. */
+export const anyoneRefusalOf = (field: KindAndPurpose): string =>
+  field.kind === 'signature'
+    ? 'a signature field is signed by one signer, so it is never for anyone'
+    : 'the day of signing is one signer’s, so a `date-signed` field is never for anyone';
 
 /**
  * The plugin's session state: the box the cursor is in, who fields placed with a tool are for

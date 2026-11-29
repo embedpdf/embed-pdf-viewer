@@ -26,6 +26,7 @@ import {
   fieldForWidget,
   fieldKeyOf,
   isImageField,
+  isSigningDate,
   widgetRowOf,
 } from '../model';
 import type { FormContext, FormServices } from '../services';
@@ -189,14 +190,18 @@ export function createFieldReads(
 
   // The page order is an input too: moving a page moves its fields in the list.
   // Only the fields the user may fill in count: another signer's empty field
-  // isn't theirs to fill.
+  // isn't theirs to fill. The day of signing never counts: nobody types it, so
+  // nobody is asked for it, whoever it is for.
   const validate = memo(
     () => [fields.view(), ctx.document(), rights.key()],
     (index): FormValidation => {
       const missing = (index.snapshot?.fields ?? [])
         .filter(
           (field) =>
-            field.required && isEmpty(field, isImageField(index, field)) && rights.mayFill(field),
+            field.required &&
+            !isSigningDate(field) &&
+            isEmpty(field, isImageField(index, field)) &&
+            rights.mayFill(field),
         )
         .map((field) => ({ field, place: placeOf(field) }))
         .sort(

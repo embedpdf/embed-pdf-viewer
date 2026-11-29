@@ -20,7 +20,7 @@ import {
 } from '@embedpdf/plugin-interaction/contract/host';
 
 import type { FormHostCapability } from '../host-contract';
-import { patchOfAssignment, UNASSIGNED, type Box } from '../model';
+import { takesAnyone, UNASSIGNED, type Box } from '../model';
 import { FORM_TOOL_BY_ID, type FormToolDefinition } from './definitions';
 
 type Vec = { x: number; y: number };
@@ -78,9 +78,9 @@ export function placedOnPage(
 /**
  * The field a palette tool places: one widget at `widget`, named like
  * `text_1`, for `assignment`, who the palette places for (the form's design
- * assignment): in a group (`groupId`, as 3.4 placed it), or anyone's
- * (`assignment`), but never anyone's for a signature field, which one signer
- * signs. Nobody's, where it starts, names none, and the field is in no group.
+ * assignment): a group's or anyone's, said as it is (`assignment`), but never
+ * anyone's for a signature field, which one signer signs. Nobody's, where it
+ * starts, names none, and the field is in no group.
  * A radio button stands for `'Choice1'` and a dropdown or a list starts with
  * two options, as in Acrobat; rename and change them in a settings panel.
  * What the tool gives its fields (`tool.field`: a purpose, a format, a flag)
@@ -95,12 +95,15 @@ export function toolDraft(
   const draft = { ...kindDraft(tool, name, widget), ...tool.field } as FormFieldDraft;
   if (assignment.kind === 'unassigned') return draft;
   if (assignment.kind === 'anyone' && !placesForAnyone(tool)) return draft;
-  return { ...draft, ...patchOfAssignment(assignment) } as FormFieldDraft;
+  return { ...draft, assignment } as FormFieldDraft;
 }
 
-/** Whether a tool's field may be one anyone fills in: any but a signature field. */
+/**
+ * Whether a tool's field may be one anyone fills in: any but a signature field and the day of
+ * signing (`takesAnyone`), a tool of the app's own that places either among them.
+ */
 export const placesForAnyone = (tool: FormToolDefinition): boolean =>
-  tool.fieldKind !== 'signature';
+  takesAnyone({ kind: tool.fieldKind, purpose: tool.field?.purpose });
 
 /** {@link toolDraft}'s field, as the tool's kind starts one. */
 function kindDraft(
@@ -173,8 +176,8 @@ export function createPlaceHandler(
     annotation?.getResolvedTool(tool.id)?.upright ?? tool.upright;
   /**
    * The active tool, when it is a field tool and the user may design the form. While fields are
-   * placed for anyone, the signature tool is off: no ghost, and the press goes on to the other
-   * handlers.
+   * placed for anyone, the signature tool and the Date signed tool are off: no ghost, and the
+   * press goes on to the other handlers.
    */
   const placingTool = (): FormToolDefinition | null => {
     const tool = tools.get(interaction.getActiveToolId());

@@ -88,7 +88,7 @@ describe('the field tools', () => {
         name: 'text_1',
         widgets: [WIDGET],
         purpose,
-        groupId: 'buyer',
+        assignment: buyer,
       });
     }
     expect(toolDraft(FORM_TOOL_BY_ID.get('form-date-signed')!, 'text_1', WIDGET)).toEqual({

@@ -4,8 +4,9 @@
  * person starts, so the values are real ones from then on: they show, they count as filled in,
  * and the person changes them unless the field is read-only. One change, so one step to undo.
  * A text field and a dropdown take such a value; another kind of field has none to prefill. A
- * field anyone fills in is left (`'for-anyone'`): a name, an address or a day of signing is one
- * signer's, and the first to open the document would put theirs there for everyone.
+ * field anyone fills in is left (`'for-anyone'`): a name or an address is one signer's, and the
+ * first to open the document would put theirs there for everyone. So is a day of signing that
+ * another tool made anyone's: this plugin never makes one (`takesAnyone`).
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef, FormFieldValue } from '@embedpdf/engine-core/runtime';

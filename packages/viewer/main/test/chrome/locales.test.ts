@@ -4,17 +4,24 @@
  * annotation kinds do; Arabic and Hebrew read right to left; readers of Traditional Chinese get
  * the Traditional pack, never Simplified; and the app's `strings` change a language, or add one
  * that reads the way its code says. The keys the Translations page names are the English pack's.
+ * Every pack also has the plugins' own strings the viewer shows as they are, so none of them
+ * falls back to English: what the form plugin writes itself, and the labels of the field tools
+ * the viewer has no command of its own for.
  * Dates, times and numbers are written in the language shown, in the region of the reader.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { KINDS, propertiesOf } from '@embedpdf/core-annotation';
+import { FORM_TOOLS } from '@embedpdf/plugin-form';
+import type { Locale, TranslationDictionary } from '@embedpdf/plugin-i18n';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { KINDS, propertiesOf } from '@embedpdf/core-annotation';
-import type { Locale, TranslationDictionary } from '@embedpdf/plugin-i18n';
-
+// EmbedPDF's own strings and the lookup the viewer's translator runs: the i18n plugin's own.
+import { en as embedpdfStrings } from '../../../../plugin/i18n/src/strings/en';
+import { translate } from '../../../../plugin/i18n/src/translate';
+import { TOOL_ICONS } from '../../../chrome/src/config/commands';
 import {
   LOCALE_LOADERS,
   directionOf,
@@ -121,6 +128,24 @@ describe('the language packs', () => {
           expect({ code, key, empty: value.trim() === '' }).toEqual({ code, key, empty: false });
         }
       }
+    }
+  });
+
+  it('have the plugins’ own strings the viewer shows as they are, so none falls back to English', async () => {
+    // The form plugin writes these itself (what an empty field is for, the day of signing's
+    // hint, "Anyone"), and the form layer shows them as they come.
+    const written = [...stringsOf(embedpdfStrings.form, 'form.').keys()];
+    // A field tool the viewer has no command of its own for is called what the plugin calls it.
+    const unnamed = FORM_TOOLS.map((tool) => tool.id).filter((id) => !(id in TOOL_ICONS));
+    expect(written).toContain('form.purposes.name');
+    expect(unnamed).toContain('form-name');
+    const keys = [...written, ...unnamed.map((id) => `commands.tool.${id}`)];
+    for (const pack of await packs()) {
+      const { code } = pack;
+      // The language alone, with no English behind it: its pack, then EmbedPDF's strings in it.
+      const sources = { locale: code, fallbackLocale: code, locales: { [code]: pack } };
+      const missing = keys.filter((key) => !translate(sources, key).found);
+      expect({ code, missing }).toEqual({ code, missing: [] });
     }
   });
 

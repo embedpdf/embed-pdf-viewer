@@ -839,16 +839,11 @@ export interface RecordAccent {
   /** How strong the fill shows: from `0`, not at all, to `1`. */
   readonly strength: number;
   /**
-   * The color is the lender's own tint for a record in no group (a form's `fields.tintColor`),
-   * not a group's: a renderer lets that setting's CSS variable win over it.
+   * The setting the color is the value of, by its path (a form's `'form.fields.tintColor'`),
+   * for a color that is one and not one the lender worked out (a group's): a renderer lets what
+   * overrides that setting win over the color, as the setting's CSS variable does on the web.
    */
-  readonly base?: boolean;
-  /**
-   * The color is the lender's tint for a record anyone fills in (a form's
-   * `fields.anyoneTintColor`), not a group's: a renderer lets that setting's CSS variable win
-   * over it.
-   */
-  readonly anyone?: boolean;
+  readonly setting?: string;
 }
 
 /**

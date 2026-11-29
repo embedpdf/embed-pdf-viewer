@@ -152,6 +152,17 @@ export const zhTW: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: '表單設計',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': '姓名欄位',
+        'form-email': '電子郵件欄位',
+        'form-organization': '組織欄位',
+        'form-organization-title': '職稱欄位',
+        'form-date-signed': '簽署日期欄位',
+        'form-initials': '姓名縮寫欄位',
+        'form-image': '影像欄位',
+      },
       redact: {
         mark: '標記為要編修',
         applyAll: '套用編修',
@@ -471,6 +482,17 @@ export const zhTW: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: '姓名',
+        email: '電子郵件',
+        organization: '組織',
+        'organization-title': '職稱',
+        'date-signed': '簽署日期',
+        signature: '簽名',
+        initials: '姓名縮寫',
+      },
       // What the day of signing tells the person whose date it is, as its tooltip: the form
       // plugin's string, here so it reads the same in every language the viewer has.
       hints: { 'date-signed': '簽署時填入' },

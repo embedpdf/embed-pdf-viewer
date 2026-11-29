@@ -245,6 +245,29 @@ export function paint(name: EpdfSettingVariable, settingValue: string | number):
   return `var(--epdf-${name}, ${followed ? paint(followed, css) : css})`;
 }
 
+/** The variable that overrides each setting, by the setting's path (`'form.fields.tint'`). */
+const VARIABLE_OF_SETTING: ReadonlyMap<string, EpdfSettingVariable> = new Map(
+  (Object.entries(EPDF_VARIABLES) as [EpdfVariable, EpdfVariableDefinition][]).flatMap(
+    ([name, definition]) =>
+      definition.setting === undefined
+        ? []
+        : [[definition.setting, name as EpdfSettingVariable] as const],
+  ),
+);
+
+/**
+ * The CSS value for a value that came from a setting, by the setting's path: {@link paint} with
+ * the variable that overrides that setting, so the variable wins. A path no variable overrides,
+ * and no path, give the value as it is.
+ *
+ * `paintSetting('form.fields.tintColor', '#0ea5e9')` is
+ * `var(--epdf-form-field-tint-color, #0ea5e9)`.
+ */
+export function paintSetting(setting: string | undefined, value: string | number): string {
+  const name = setting === undefined ? undefined : VARIABLE_OF_SETTING.get(setting);
+  return name === undefined ? String(value) : paint(name, value);
+}
+
 /**
  * The default of a translucent part, such as "the accent at 35%": the accent it
  * follows, variables included, mixed with transparent. Use it as the setting's

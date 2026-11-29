@@ -11,13 +11,11 @@ import type {
   Id,
   Model,
   RecordAccent,
-  RecordPlaceholder,
   Rect,
   RenderItem,
   SceneNode,
   KindName,
   LentPaint,
-  RecordOutline,
   TextEndAnchor,
   Quad,
   Point,
@@ -145,35 +143,38 @@ export interface AnnotationLender {
    */
   isPending(record: AnnotationRef): boolean;
   /**
-   * How the lender draws the record live: the record upright in `box` (its box, or where a
-   * gesture has it), in page space; `null` for one it doesn't draw. A record with a painter
-   * draws live while a gesture reshapes it, as a square does.
+   * What the lender paints over a record, all of it at once ({@link LentPaint}): how it draws
+   * the record live (`painter`: the record upright in a box, its own or where a gesture has it,
+   * in page space; a record with one draws live while a gesture reshapes it, as a square does),
+   * the color it shows in beside its own look (`accent`: a form field's tint), what it shows
+   * while it holds nothing (`placeholder`: what an empty form field is for), and its edge when
+   * it has no border of its own and no accent (`outline`: so a form field with no look shows in
+   * design mode). `null` for a record it paints nothing over. Read again whenever
+   * {@link records} hands out a new object, and what it answers then is what shows: the accent,
+   * the placeholder and the outline are compared by what they say, the `painter` as the function
+   * it is. So hand out the same function while it draws the record the same, and another one
+   * when it draws it another way; a new function every time is right, and makes the record again
+   * every time.
    */
-  painter(record: Annotation): ((box: Rect) => readonly SceneNode[]) | null;
+  paintOf?(record: Annotation): LentPaint | null;
   /**
-   * The color a record shows in beside its own look, and how strong (a form field's group's);
-   * `null` for a record without one. Read again whenever {@link records} hands out a new object.
-   */
-  accentOf?(record: Annotation): RecordAccent | null;
-  /**
-   * What a record shows while it holds nothing (what an empty form field is for), written in
-   * its frame; `null` for a record without one. Read again whenever {@link records} hands out a
-   * new object.
-   */
-  placeholderOf?(record: Annotation): RecordPlaceholder | null;
-  /**
-   * The edge a record shows when it has no border of its own and no accent (a form field in
-   * design mode, so a field with no look shows); `null` for a record without one. Read again
-   * whenever {@link records} hands out a new object.
-   */
-  outlineOf?(record: Annotation): RecordOutline | null;
-  /**
-   * What the lender paints over the record one of its tools would place on `page`, as it paints
-   * over the made one: its live drawing (from the tool's live defaults), accent, outline and
-   * placeholder. The tool's ghost and the drag that places one paint it, so a placed record and
-   * its tool's ghost can't look two ways. `null` for a tool the lender doesn't place.
+   * The same for the record one of the lender's tools would place on `page`: its live drawing
+   * (from the tool's live defaults), accent, outline and placeholder. The tool's ghost and the
+   * drag that places one paint it, so a placed record and its tool's ghost can't look two ways.
+   * `null` for a tool the lender doesn't place.
    */
   toolPaintOf?(toolId: string, page: PageRef): LentPaint | null;
+  /**
+   * How the lender draws the record live, for a lender without {@link paintOf}, which says it
+   * as its `painter`: one that has `paintOf` is not asked for this.
+   */
+  painter?(record: Annotation): ((box: Rect) => readonly SceneNode[]) | null;
+  /**
+   * The color a record shows in beside its own look, and how strong, for a lender without
+   * {@link paintOf}, which says it as its `accent`: one that has `paintOf` is not asked for
+   * this. Read again whenever {@link records} hands out a new object.
+   */
+  accentOf?(record: Annotation): RecordAccent | null;
   /** Its records' pictures on a page, at rest, in every state, each with its record's picture version. */
   renderAppearances(
     page: PageRef,

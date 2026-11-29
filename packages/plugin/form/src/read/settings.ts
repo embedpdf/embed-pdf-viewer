@@ -26,7 +26,7 @@ import type {
   FormGroup,
   FormPurpose,
 } from '../contract';
-import { ANYONE, canonicalKey, fieldByKey, UNASSIGNED } from '../model';
+import { ANYONE, canonicalKey, fieldByKey, takesAnyone, UNASSIGNED } from '../model';
 import type { FormServices } from '../services';
 
 /** What every field has. */
@@ -152,8 +152,8 @@ function groupSetting(
 
 /**
  * Who fills the field in, whole: nobody, each of the document's groups, and anyone, those the
- * user may give it, and the field's own; anyone never on a signature field, which one signer
- * signs. Nothing while there is no other to choose.
+ * user may give it, and the field's own; anyone never on a signature field or the day of
+ * signing, which are one signer's (`takesAnyone`). Nothing while there is no other to choose.
  */
 function assignmentSetting(
   field: FormField,
@@ -163,7 +163,7 @@ function assignmentSetting(
   const candidates: FieldAssignment[] = [
     UNASSIGNED,
     ...groups.map((group): FieldAssignment => ({ kind: 'group', groupId: group.id })),
-    ...(field.kind === 'signature' ? [] : [ANYONE]),
+    ...(takesAnyone(field) ? [ANYONE] : []),
   ];
   const options = candidates.filter(
     (assignment) => assignmentsEqual(assignment, field.assignment) || mayAssign(assignment),
@@ -185,13 +185,17 @@ function assignmentSetting(
 
 /**
  * What the field is for, among the purposes the plugin knows, and the field's own when it is
- * another word.
+ * another word. A field anyone fills in isn't offered the day of signing, which is one signer's.
  */
 function purposeSetting(
   field: FormField,
   purposes: readonly FormPurpose[],
 ): readonly FormFieldSetting[] {
-  const options = purposes.map((purpose) => purpose.id);
+  const options = purposes
+    .map((purpose) => purpose.id)
+    .filter(
+      (purpose) => field.assignment.kind !== 'anyone' || takesAnyone({ kind: field.kind, purpose }),
+    );
   if (field.purpose !== null && !options.includes(field.purpose)) options.push(field.purpose);
   return [
     {
