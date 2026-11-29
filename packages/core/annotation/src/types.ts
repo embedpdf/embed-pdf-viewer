@@ -971,9 +971,13 @@ export interface RenderItem {
    */
   rot?: number;
   /**
-   * Mix-blend-mode the annotation composites with against the page (highlights
-   * multiply). The vector painter reads blend per scene node; the baked /AP image
-   * has no scene, so it reads this. Undefined = normal compositing.
+   * Mix-blend-mode the item composites with against the page (highlights
+   * multiply), from its style, for whatever is drawn in its frame: the baked
+   * /AP image, a live drawing, a tool's ghost or a drawing in progress. A
+   * painter puts it on the frame, never only on what is inside: a frame can
+   * group its contents (a turned one, one raised above the page's later
+   * layers), and a blend inside a group stops at the group. Undefined = normal
+   * compositing.
    */
   blend?: Exclude<BlendMode, 'normal'>;
 }
