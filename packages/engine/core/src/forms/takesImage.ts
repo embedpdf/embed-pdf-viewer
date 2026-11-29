@@ -8,7 +8,7 @@
  * predicts a write with the same functions the engine writes it with.
  */
 import type { FormFieldKind } from './field';
-import { loneScriptOf, scriptTreeOf } from './format';
+import { loneScriptOf } from './format';
 import type {
   PdfActionTree,
   PdfActionWrite,
@@ -213,30 +213,23 @@ export function assertTakesImage(
   for (const press of presses) pressWriteOf(press, true);
 }
 
+/**
+ * What a `takesImage` write does to one widget ({@link pressWriteOf}), as a
+ * patch of its actions: the import-icon script as its activation action, the
+ * event that holds the script emptied, or nothing. The engine writes this
+ * patch, and a prediction reads the widget's actions after it
+ * (`widgetActionsAfter`).
+ */
+export function pressPatchOf(write: PressWrite): WidgetActionsPatch<never> {
+  if (write.kind === 'write') return { activate: importIconAction() };
+  if (write.kind === 'remove') return { [write.event]: null };
+  return {};
+}
+
 function noWidget(): EngineError {
   return new EngineError(
     EngineErrorCode.InvalidArg,
     "'takesImage' needs a widget: the script that makes an image field is its widgets' press",
     { details: { field: 'takesImage' } },
   );
-}
-
-/**
- * A widget's actions after a `takesImage` write ({@link pressWriteOf}), as
- * a read gives them: the script as its activation action, the script gone,
- * or the actions as they were. `null` when no event is left, as a widget
- * without actions reads.
- */
-export function widgetActionsAfter<Actions extends object>(
-  actions: Actions | null | undefined,
-  takesImage: boolean,
-): Actions | null {
-  const press = (actions ?? {}) as WidgetPress;
-  const write = pressWriteOf(press, takesImage);
-  if (write.kind === 'keep') return actions ?? null;
-  if (write.kind === 'write') {
-    return { ...press, activate: scriptTreeOf(IMPORT_ICON_SCRIPT) } as unknown as Actions;
-  }
-  const { [write.event]: _removed, ...kept } = press;
-  return Object.keys(kept).length > 0 ? (kept as unknown as Actions) : null;
 }

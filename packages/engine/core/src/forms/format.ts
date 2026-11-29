@@ -13,11 +13,12 @@ import {
   STANDARD_TIME_PATTERNS,
 } from './datePattern';
 import type { FormFieldKind } from './field';
-import type {
-  FieldActionsPatch,
-  FieldScriptWrite,
-  PdfActionTree,
-  PdfFieldActions,
+import {
+  actionReadOf,
+  type FieldActionsPatch,
+  type FieldScriptWrite,
+  type PdfActionTree,
+  type PdfFieldActions,
 } from '../dto/PdfAction';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -333,9 +334,5 @@ export function formatWriteOf(
  * complete. What a format write leaves in the field's `actions`.
  */
 export function scriptTreeOf(script: string): PdfActionTree<never> {
-  return {
-    root: { type: 'javascript', subtype: 'JavaScript', script, next: [] },
-    incomplete: false,
-    warnings: [],
-  };
+  return actionReadOf({ type: 'javascript', script });
 }

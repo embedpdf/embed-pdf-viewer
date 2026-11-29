@@ -1,7 +1,7 @@
 import {
   EngineError,
   EngineErrorCode,
-  importIconAction,
+  pressPatchOf,
   takesImageOf,
   WIDGET_ACTION_EVENTS,
   type AnnotationRef,
@@ -175,12 +175,7 @@ export function writeWidgetPress(
 ): void {
   const annotPtr = openAnnotRaw(runtime, session, widget);
   try {
-    writeWidgetActions(
-      runtime,
-      session.requireDocPtr(),
-      annotPtr,
-      write.kind === 'write' ? { activate: importIconAction() } : { [write.event]: null },
-    );
+    writeWidgetActions(runtime, session.requireDocPtr(), annotPtr, pressPatchOf(write));
   } finally {
     runtime.fn.FPDFPage_CloseAnnot(annotPtr);
   }

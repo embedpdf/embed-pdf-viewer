@@ -90,12 +90,14 @@ export type {
   WidgetActionsPatch,
 } from './dto/PdfAction';
 export {
+  actionReadOf,
   actionWriteOf,
   decodeSubmitFormFlags,
   encodeSubmitFormFlags,
   fieldScriptOf,
   isFieldScript,
   needsScriptRight,
+  widgetActionsAfter,
   widgetActionsOf,
   writesScripts,
   WIDGET_ACTION_EVENTS,
@@ -767,6 +769,7 @@ export {
   importIconAction,
   isImportIconScript,
   pressImportsIcon,
+  pressPatchOf,
   pressWriteOf,
   takesImageOf,
   takesImageWriteOf,

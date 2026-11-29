@@ -1,8 +1,9 @@
 import type { ConformanceTestRunner } from './runMetadataConformance';
 import type { WidgetAnnotation, WidgetPatch } from '../annotation/kinds/widget';
+import type { PdfActionWrite, WidgetActionsPatch } from '../dto/PdfAction';
 import type { DocumentHandle } from '../engine/DocumentHandle';
 import type { Engine } from '../engine/Engine';
-import type { FormFieldDraft } from '../forms/draft';
+import type { FormFieldDraft, WidgetPlacement } from '../forms/draft';
 import type { FormFieldDisplay } from '../forms/effects';
 import type { FormField } from '../forms/field';
 import type { FormFieldPatch } from '../forms/patch';
@@ -14,6 +15,7 @@ import {
   widgetsAfterDisplay,
   type FieldWithWidgets,
 } from '../forms/predict';
+import { IMPORT_ICON_SCRIPT, imageFieldWidgetActions, takesImageOf } from '../forms/takesImage';
 import type { FormFieldValue } from '../forms/value';
 import { widgetAfterPatch } from '../forms/widgets';
 import type { PageBox } from '../geometry/pageSpace';
@@ -43,7 +45,16 @@ interface PredictionCase {
   readonly draft: (page: PageRef, name: string) => FormFieldDraft;
   /** Writes that put the field in the state the case starts from. */
   readonly before?: readonly FormOp[];
-  readonly op: FormOp;
+  /** The op, or what makes it from the page and the field as it reads before it. */
+  readonly op: FormOp | ((page: PageRef, current: FieldWithWidgets) => FormOp);
+}
+
+/** A widget added to a field: the field, a state it is put in first, and the new widget's placement. */
+interface AddedWidgetCase {
+  readonly name: string;
+  readonly draft: (page: PageRef, name: string) => FormFieldDraft;
+  readonly before?: readonly FormOp[];
+  readonly placement: (page: PageRef) => WidgetPlacement;
 }
 
 const box = (x: number, y = 600, width = 120, height = 24): PageBox => ({ x, y, width, height });
@@ -124,6 +135,169 @@ const button =
     })),
     ...extra,
   });
+
+/* ── a widget's actions ─────────────────────────────────────────────────── */
+
+const script = (source: string): PdfActionWrite => ({ type: 'javascript', script: source });
+const NEXT_PAGE: PdfActionWrite = { type: 'named', name: 'NextPage' };
+const RESET_ALL: PdfActionWrite = { type: 'reset-form', fields: null, exclude: false };
+const TERMS: PdfActionWrite = { type: 'uri', uri: 'https://example.com/terms' };
+const SUBMIT_URL = 'https://example.com/submit';
+const fieldNamed = (name: string) => ({ kind: 'name' as const, name });
+
+/** A widget update that writes `patch` to the widget's actions. */
+const actions = (patch: WidgetActionsPatch | null): FormOp => ({
+  type: 'updateWidget',
+  patch: { actions: patch },
+});
+
+/** Every type of action a write makes, and the shapes each has. */
+const WRITTEN_ACTIONS: readonly {
+  name: string;
+  action: (page: PageRef, current: FieldWithWidgets) => PdfActionWrite;
+}[] = [
+  { name: 'a script', action: () => script('app.alert("Hello");') },
+  {
+    name: 'a go-to at a spot',
+    action: (page) => ({
+      type: 'goto',
+      destination: { kind: 'xyz', page, x: 10, y: 20, zoom: null },
+    }),
+  },
+  {
+    name: 'a go-to that fits the page',
+    action: (page) => ({ type: 'goto', destination: { kind: 'fit', page } }),
+  },
+  { name: 'a web address', action: () => TERMS },
+  { name: 'a viewer command', action: () => NEXT_PAGE },
+  {
+    name: 'hiding two fields',
+    action: () => ({
+      type: 'hide',
+      targets: [fieldNamed('other'), fieldNamed('billing.name')],
+      hide: true,
+    }),
+  },
+  {
+    name: 'showing a field',
+    action: () => ({ type: 'hide', targets: [fieldNamed('other')], hide: false }),
+  },
+  { name: 'a reset of every field', action: () => RESET_ALL },
+  {
+    name: 'a reset of all but one field',
+    action: () => ({ type: 'reset-form', fields: [fieldNamed('kept')], exclude: true }),
+  },
+  {
+    name: 'a reset of no field',
+    action: () => ({ type: 'reset-form', fields: [], exclude: false }),
+  },
+  {
+    name: 'a submit with nothing but its address',
+    action: () => ({ type: 'submit-form', url: SUBMIT_URL, fields: null }),
+  },
+  {
+    name: 'a submit of some fields as XFDF',
+    action: () => ({
+      type: 'submit-form',
+      url: SUBMIT_URL,
+      fields: [fieldNamed('secret')],
+      exclude: true,
+      format: 'xfdf',
+      includeNoValueFields: true,
+      canonicalFormat: true,
+    }),
+  },
+  {
+    name: 'a submit as an HTML form by GET',
+    action: () => ({
+      type: 'submit-form',
+      url: SUBMIT_URL,
+      fields: null,
+      format: 'html',
+      method: 'get',
+      submitCoordinates: true,
+    }),
+  },
+  {
+    name: 'a submit of the whole PDF',
+    action: () => ({ type: 'submit-form', url: SUBMIT_URL, fields: null, format: 'pdf' }),
+  },
+  // The edges of each type: a read gives each as it was written.
+  {
+    name: 'a go-to that fits a rectangle',
+    action: (page) => ({
+      type: 'goto',
+      destination: { kind: 'fitR', page, x: 10, y: 20, width: 200, height: 100 },
+    }),
+  },
+  {
+    name: 'a go-to that keeps the place and sets the zoom',
+    action: (page) => ({
+      type: 'goto',
+      destination: { kind: 'xyz', page, x: null, y: null, zoom: 2 },
+    }),
+  },
+  {
+    name: 'a go-to that fits the width of what the page holds',
+    action: (page) => ({ type: 'goto', destination: { kind: 'fitBH', page, y: null } }),
+  },
+  {
+    name: 'hiding a field named by its object number',
+    action: (_page, current) => ({
+      type: 'hide',
+      targets: [
+        {
+          kind: 'objectNumber',
+          objectNumber:
+            current.field.ref.kind === 'objectNumber' ? current.field.ref.objectNumber : 0,
+        },
+      ],
+      hide: true,
+    }),
+  },
+  {
+    name: 'a reset of every field, said as all but none named',
+    action: () => ({ type: 'reset-form', fields: null, exclude: true }),
+  },
+  {
+    name: 'a reset of all but an empty list',
+    action: () => ({ type: 'reset-form', fields: [], exclude: true }),
+  },
+  {
+    name: 'a submit of an empty list',
+    action: () => ({ type: 'submit-form', url: SUBMIT_URL, fields: [] }),
+  },
+  {
+    name: 'a submit with every flag',
+    action: () => ({
+      type: 'submit-form',
+      url: SUBMIT_URL,
+      fields: [fieldNamed('a'), fieldNamed('b')],
+      exclude: true,
+      includeNoValueFields: true,
+      format: 'fdf',
+      method: 'get',
+      submitCoordinates: true,
+      includeAppendSaves: true,
+      includeAnnotations: true,
+      canonicalFormat: true,
+      exclNonUserAnnots: true,
+      exclFKey: true,
+      embedForm: true,
+    }),
+  },
+  { name: 'an empty script', action: () => script('') },
+  { name: 'a script with a line break and a quote', action: () => script('var a = "x";\nrun(a);') },
+  { name: 'a viewer command of another app', action: () => ({ type: 'named', name: 'Print' }) },
+  { name: 'an empty list of next actions', action: () => ({ ...NEXT_PAGE, next: [] }) },
+  {
+    name: 'actions that run one after another',
+    action: () => ({
+      ...script('first();'),
+      next: [NEXT_PAGE, { ...script('third();'), next: [RESET_ALL] }],
+    }),
+  },
+];
 
 const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => FormFieldDraft }[] =
   [
@@ -257,6 +431,68 @@ const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => 
     { name: 'image field', draft: button({ takesImage: true }) },
     { name: 'image field in two places', draft: button({ takesImage: true }, 2) },
     { name: 'push button that takes no image by name', draft: button({ takesImage: false }) },
+    {
+      name: 'image field whose widget does something on focus',
+      draft: (page, name) => ({
+        kind: 'pushbutton',
+        name,
+        takesImage: true,
+        widgets: [{ page, rect: box(72), layout: 'image', actions: { focus: NEXT_PAGE } }],
+      }),
+    },
+    {
+      name: 'push button whose widget has actions on three events',
+      draft: (page, name) => ({
+        kind: 'pushbutton',
+        name,
+        widgets: [
+          {
+            page,
+            rect: box(72),
+            caption: 'Go',
+            actions: { activate: RESET_ALL, focus: script('focused();'), mouseUp: NEXT_PAGE },
+          },
+        ],
+      }),
+    },
+    {
+      name: 'push button made an image field by its press script alone',
+      draft: (page, name) => ({
+        kind: 'pushbutton',
+        name,
+        widgets: [
+          {
+            page,
+            rect: box(72),
+            layout: 'image',
+            actions: { activate: script(IMPORT_ICON_SCRIPT) },
+          },
+          {
+            page,
+            rect: box(202),
+            layout: 'image',
+            actions: { mouseUp: script(IMPORT_ICON_SCRIPT) },
+          },
+        ],
+      }),
+    },
+    {
+      name: 'text field whose widget goes to a page when entered',
+      draft: (page, name) => ({
+        kind: 'text',
+        name,
+        widgets: [
+          {
+            page,
+            rect: box(72),
+            actions: {
+              cursorEnter: { type: 'goto', destination: { kind: 'fitH', page, y: 100 } },
+              blur: TERMS,
+            },
+          },
+        ],
+      }),
+    },
   ];
 
 const value = (written: FormFieldValue): FormOp => ({ type: 'setValue', value: written });
@@ -677,6 +913,159 @@ const CASES: readonly PredictionCase[] = [
   },
 ];
 
+/** A widget's actions: every type a write makes, and how a patch of them is read. */
+const ACTION_CASES: readonly PredictionCase[] = [
+  ...WRITTEN_ACTIONS.map(
+    ({ name, action }): PredictionCase => ({
+      name: `actions: ${name}, on a press`,
+      draft: button(),
+      op: (page, current) => actions({ activate: action(page, current) }),
+    }),
+  ),
+  {
+    name: 'actions: one on every event of a widget',
+    draft: text(),
+    op: actions({
+      activate: script('activate();'),
+      cursorEnter: script('cursorEnter();'),
+      cursorExit: script('cursorExit();'),
+      mouseDown: script('mouseDown();'),
+      mouseUp: script('mouseUp();'),
+      focus: script('focus();'),
+      blur: script('blur();'),
+      pageOpen: script('pageOpen();'),
+      pageClose: script('pageClose();'),
+      pageVisible: script('pageVisible();'),
+      pageInvisible: script('pageInvisible();'),
+    }),
+  },
+  {
+    name: 'actions: one event written, another kept',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE, focus: script('focused();') })],
+    op: actions({ focus: TERMS }),
+  },
+  {
+    name: 'actions: an event written over what it had',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE, focus: script('focused();') })],
+    op: actions({ activate: RESET_ALL, blur: script('left();') }),
+  },
+  {
+    name: 'actions: one event emptied, another kept',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE, focus: script('focused();') })],
+    op: actions({ activate: null }),
+  },
+  {
+    name: 'actions: the last event emptied reads as none',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE })],
+    op: actions({ activate: null }),
+  },
+  {
+    name: 'actions: an event emptied that held nothing',
+    draft: text(),
+    op: actions({ blur: null }),
+  },
+  {
+    name: 'actions: every one removed',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE, focus: script('focused();') })],
+    op: actions(null),
+  },
+  {
+    name: 'actions: none to remove',
+    draft: text(),
+    op: actions(null),
+  },
+  {
+    name: 'actions: as they read, sent back beside another change',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE, focus: script('focused();') })],
+    op: (_page, current) => ({
+      type: 'updateWidget',
+      patch: { actions: current.widgets[0]!.actions, interiorColor: '#eeeeee' },
+    }),
+  },
+  // A push button takes an image by its widgets' press, so the press a widget
+  // update leaves decides the field's fact.
+  {
+    name: 'actions: an image field whose press is written by hand is a button',
+    draft: button({ takesImage: true }),
+    op: actions({ activate: NEXT_PAGE }),
+  },
+  {
+    name: 'actions: a button given the import script as its press is an image field',
+    draft: button(),
+    op: actions({ activate: script(IMPORT_ICON_SCRIPT) }),
+  },
+  {
+    name: 'actions: an image field stays one when another event is written',
+    draft: button({ takesImage: true }),
+    op: actions({ focus: script('focused();') }),
+  },
+  {
+    name: 'actions: an image field with its press emptied is a button',
+    draft: button({ takesImage: true }),
+    op: actions({ activate: null }),
+  },
+  {
+    name: 'actions: an image field with every action removed is a button',
+    draft: button({ takesImage: true }),
+    op: actions(null),
+  },
+];
+
+/** A widget added to a field (`forms.addWidget`), with the actions its placement names. */
+const ADDED_WIDGETS: readonly AddedWidgetCase[] = [
+  {
+    name: 'with actions on two events',
+    draft: text(),
+    placement: (page) => ({
+      page,
+      rect: box(72, 540),
+      actions: { activate: NEXT_PAGE, blur: script('left();') },
+    }),
+  },
+  {
+    name: 'with none, beside a widget that has some',
+    draft: text(),
+    before: [actions({ activate: NEXT_PAGE })],
+    placement: (page) => ({ page, rect: box(72, 540) }),
+  },
+  {
+    name: 'of an image field: it gets the press script',
+    draft: button({ takesImage: true }),
+    placement: (page) => ({ page, rect: box(72, 540), layout: 'image' }),
+  },
+  {
+    name: 'of an image field, with an action on focus beside the press script',
+    draft: button({ takesImage: true }),
+    placement: (page) => ({
+      page,
+      rect: box(72, 540),
+      layout: 'image',
+      actions: { focus: script('focused();') },
+    }),
+  },
+  {
+    name: 'of an image field, with a press of its own: the field is a button',
+    draft: button({ takesImage: true }),
+    placement: (page) => ({
+      page,
+      rect: box(72, 540),
+      layout: 'image',
+      actions: { activate: NEXT_PAGE },
+    }),
+  },
+  {
+    name: 'of a button: no press script',
+    draft: button(),
+    placement: (page) => ({ page, rect: box(72, 540), layout: 'image' }),
+  },
+];
+
 /** A write the engine refuses: the prediction refuses it too, with the same code. */
 const REFUSALS: readonly PredictionCase[] = [
   { name: 'a text field takes no checked', draft: text(), op: value({ checked: true }) },
@@ -858,15 +1247,18 @@ export function runFormPredictionConformance(
           return { ...current, widgets: widgetsAfterDisplay(current.widgets, op.display) };
         case 'update':
           return formFieldAfter(current, op.patch);
-        case 'updateWidget':
-          return {
-            ...current,
-            widgets: current.widgets.map((row, at) =>
-              at === 0 ? widgetAfterPatch(row, op.patch) : row,
-            ),
-          };
+        case 'updateWidget': {
+          const widgets = current.widgets.map((row, at) =>
+            at === 0 ? widgetAfterPatch(row, op.patch) : row,
+          );
+          return { field: withFactOfRows(current.field, widgets), widgets };
+        }
       }
     };
+
+    /** The op a case names, made from the field as it reads when it needs it. */
+    const opOf = (scenario: PredictionCase, current: FieldWithWidgets): FormOp =>
+      typeof scenario.op === 'function' ? scenario.op(page, current) : scenario.op;
 
     for (const scenario of CREATES) {
       test(`create: ${scenario.name}`, async () => {
@@ -890,8 +1282,9 @@ export function runFormPredictionConformance(
         const { field: created } = await doc.forms.create(scenario.draft(page, `field_${named++}`));
         for (const op of scenario.before ?? []) await run(created.ref, op);
         const current = await read(created.ref);
-        const predicted = codeOf(() => predict(current, scenario.op));
-        const actual = await run(created.ref, scenario.op).then(
+        const op = opOf(scenario, current);
+        const predicted = codeOf(() => predict(current, op));
+        const actual = await run(created.ref, op).then(
           () => 'applied',
           (error: unknown) => (error as { code?: string }).code ?? 'unknown',
         );
@@ -900,18 +1293,70 @@ export function runFormPredictionConformance(
       });
     }
 
-    for (const scenario of CASES) {
+    for (const scenario of [...CASES, ...ACTION_CASES]) {
       test(scenario.name, async () => {
         const { field: created } = await doc.forms.create(scenario.draft(page, `field_${named++}`));
         for (const op of scenario.before ?? []) await run(created.ref, op);
         const current = await read(created.ref);
-        const predicted = predict(current, scenario.op);
-        await run(created.ref, scenario.op);
+        const op = opOf(scenario, current);
+        const predicted = predict(current, op);
+        await run(created.ref, op);
         const actual = await read(created.ref);
         expect(differences(predicted, actual)).toEqual([]);
       });
     }
+
+    for (const scenario of ADDED_WIDGETS) {
+      test(`a widget added ${scenario.name}`, async () => {
+        const { field: created } = await doc.forms.create(scenario.draft(page, `field_${named++}`));
+        for (const op of scenario.before ?? []) await run(created.ref, op);
+        const current = await read(created.ref);
+        const placement = scenario.placement(page);
+        await doc.forms.addWidget(created.ref, placement);
+        const actual = await read(created.ref);
+        const added = actual.widgets[actual.widgets.length - 1]!;
+        // The new widget as a create of a field of that kind places it. An image
+        // field's gets the press script, as the engine places it.
+        const takesImage = current.field.kind === 'pushbutton' && current.field.takesImage;
+        const made = formFieldOfDraft(
+          {
+            kind: current.field.kind,
+            name: current.field.name,
+            widgets: [
+              takesImage
+                ? { ...placement, actions: imageFieldWidgetActions(placement.actions) }
+                : placement,
+            ],
+          } as FormFieldDraft,
+          {
+            objectNumber: created.ref.kind === 'objectNumber' ? created.ref.objectNumber : 0,
+            // What the placement can't say: the number and the name the engine gives.
+            widgets: [added.ref as AnnotationRef],
+            widgetNames: [added.nm ?? ''],
+          },
+        );
+        const widgets = [...current.widgets, ...made.widgets];
+        const field = {
+          ...current.field,
+          widgets: [...current.field.widgets, ...made.field.widgets],
+        } as FormField;
+        const predicted = { field: withFactOfRows(field, widgets), widgets };
+        expect(differences(predicted, actual)).toEqual([]);
+      });
+    }
   });
+}
+
+/**
+ * `field` with the fact its widgets' rows give it: a push button takes an
+ * image when every widget's press is the import-icon script. A widget's
+ * actions are its row's, so a write of them moves the field's fact with no
+ * write to the field.
+ */
+function withFactOfRows(field: FormField, widgets: readonly WidgetAnnotation[]): FormField {
+  if (field.kind !== 'pushbutton') return field;
+  const takesImage = takesImageOf(widgets.map((row) => row.actions));
+  return field.takesImage === takesImage ? field : { ...field, takesImage };
 }
 
 /** The code `run` refuses with, or `'applied'`. */

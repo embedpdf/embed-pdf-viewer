@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'vitest';
 
-import type { PdfActionNode, PdfActionTree } from '../../src/dto/PdfAction';
+import {
+  widgetActionsAfter,
+  type PdfActionNode,
+  type PdfActionTree,
+} from '../../src/dto/PdfAction';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { withButtonImage } from '../../src/forms/buttonImage';
 import { draftWritesScripts, type FormFieldDraft } from '../../src/forms/draft';
@@ -14,13 +18,13 @@ import {
 import {
   assertTakesImage,
   assertTakesImageDraft,
-  widgetActionsAfter,
   IMPORT_ICON_SCRIPT,
   imageFieldWidgetActions,
   importIconAction,
   isImportIconScript,
   pressHasAction,
   pressImportsIcon,
+  pressPatchOf,
   pressWriteOf,
   takesImageOf,
   takesImageWriteOf,
@@ -285,20 +289,26 @@ describe('a write of the fact', () => {
     expect(refused(() => assertTakesImage([], 1))).toEqual(OVER_THE_FACT);
   });
 
-  test("a widget's actions after it read as the engine leaves them", () => {
-    expect(widgetActionsAfter(null, true)).toEqual({ activate: IMPORTS_AS_READ });
-    expect(widgetActionsAfter({ focus: BEEPS }, true)).toEqual({
+  test("the write is a patch of the widget's actions, which the engine writes and a prediction reads", () => {
+    expect(pressPatchOf({ kind: 'write' })).toEqual({ activate: importIconAction() });
+    expect(pressPatchOf({ kind: 'remove', event: 'mouseUp' })).toEqual({ mouseUp: null });
+    expect(pressPatchOf({ kind: 'keep' })).toEqual({});
+    /** A widget's actions after the write, as a read gives them. */
+    const after = (actions: Parameters<typeof pressWriteOf>[0], takesImage: boolean) =>
+      widgetActionsAfter(actions as never, pressPatchOf(pressWriteOf(actions, takesImage)));
+    expect(after(null, true)).toEqual({ activate: IMPORTS_AS_READ });
+    expect(after({ focus: BEEPS } as never, true)).toEqual({
       focus: BEEPS,
       activate: IMPORTS_AS_READ,
     });
     const has = { mouseUp: IMPORTS, focus: BEEPS };
-    expect(widgetActionsAfter(has, true)).toBe(has);
-    expect(widgetActionsAfter(has, false)).toEqual({ focus: BEEPS });
+    expect(after(has as never, true)).toBe(has);
+    expect(after(has as never, false)).toEqual({ focus: BEEPS });
     // No event left reads as a widget without actions.
-    expect(widgetActionsAfter({ activate: IMPORTS }, false)).toBe(null);
+    expect(after({ activate: IMPORTS }, false)).toBe(null);
     const other = { activate: BEEPS };
-    expect(widgetActionsAfter(other, false)).toBe(other);
-    expect(widgetActionsAfter(undefined, false)).toBe(null);
+    expect(after(other, false)).toBe(other);
+    expect(after(undefined, false)).toBe(null);
   });
 
   test('a widget added to an image field gets the script, unless its placement names a press', () => {
