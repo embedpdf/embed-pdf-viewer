@@ -97,11 +97,11 @@ export function writeOfPlainValue(field: FormField, value: FormPlainValue): Form
 }
 
 /**
- * Whether a field holds nothing a required check would accept. An image field (`imageField`,
- * `isImageField`) is empty while it holds no image; any other push button holds no value at all,
- * so it never is.
+ * Whether a field holds nothing a required check would accept. An image field (`isImageField`)
+ * is empty while it holds no image; any other push button holds no value at all, so it never
+ * is, whatever picture it shows.
  */
-export function isEmpty(field: FormField, imageField = false): boolean {
+export function isEmpty(field: FormField): boolean {
   switch (field.kind) {
     case 'text':
     case 'combobox':
@@ -115,7 +115,7 @@ export function isEmpty(field: FormField, imageField = false): boolean {
     case 'signature':
       return field.valueEntry.kind === 'none';
     case 'pushbutton':
-      return imageField && !field.hasImage;
+      return isImageField(field) && !field.hasImage;
     default:
       return false;
   }
@@ -198,10 +198,7 @@ export function createFieldReads(
       const missing = (index.snapshot?.fields ?? [])
         .filter(
           (field) =>
-            field.required &&
-            !isSigningDate(field) &&
-            isEmpty(field, isImageField(index, field)) &&
-            rights.mayFill(field),
+            field.required && !isSigningDate(field) && isEmpty(field) && rights.mayFill(field),
         )
         .map((field) => ({ field, place: placeOf(field) }))
         .sort(

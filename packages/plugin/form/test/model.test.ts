@@ -111,7 +111,6 @@ const placed = (box: { x: number; y: number; width: number; height: number }) =>
   rect: box,
   look: LOOK,
   hasMark: false,
-  imageBox: false,
 });
 const BOXES: PageWidgets = { 4: placed({ x: 10, y: 20, width: 200, height: 24 }) };
 
@@ -507,6 +506,7 @@ describe('what an empty box shows', () => {
   const HEBREW = '\u05e9\u05dd \u05de\u05dc\u05d0';
   /** A text field with nothing in it. */
   const empty = (over: Parameters<typeof text>[0] = {}) => text({ value: '', ...over });
+  /** An image field with nothing in it: a push button that takes an image. */
   const imageButton = (over: object = {}) =>
     ({
       ...empty(),
@@ -537,16 +537,18 @@ describe('what an empty box shows', () => {
     expect(placeholderOf(sign, 'Signature', false)).toBe('Sign here');
     expect(placeholderOf(sign, 'Signature', true)).toBe(null);
     // An image field is empty while it holds no image.
-    expect(placeholderOf(imageButton({ placeholder: 'Your photo' }), null, false, true)).toBe(
+    expect(placeholderOf(imageButton({ placeholder: 'Your photo' }), null, false)).toBe(
       'Your photo',
     );
     expect(
-      placeholderOf(imageButton({ placeholder: 'Your photo', hasImage: true }), null, false, true),
+      placeholderOf(imageButton({ placeholder: 'Your photo', hasImage: true }), null, false),
     ).toBe(null);
   });
 
   test('a text field, a dropdown, a signature field and an image field show one; no other kind', () => {
-    const of = (kind: string) => ({ ...empty(), kind }) as unknown as FormField;
+    // A push button that takes no image, as every kind but an image field's reads.
+    const of = (kind: string) =>
+      ({ ...empty(), kind, hasImage: false, takesImage: false }) as unknown as FormField;
     expect(['text', 'combobox', 'signature'].map((kind) => showsPlaceholder(of(kind)))).toEqual([
       true,
       true,
@@ -557,11 +559,15 @@ describe('what an empty box shows', () => {
         showsPlaceholder(of(kind)),
       ),
     ).toEqual([false, false, false, false, false]);
-    expect(showsPlaceholder(imageButton(), true)).toBe(true);
+    expect(showsPlaceholder(imageButton())).toBe(true);
+    // A button that only shows a picture is no image field, whatever its picture.
+    expect(showsPlaceholder(imageButton({ takesImage: false, hasImage: true }))).toBe(false);
     // The engine keeps one with every kind; a kind that shows none shows none of its own either.
     const box = { ...radio(), value: 'Off', placeholder: 'Pick one' } as FormField;
     expect(placeholderOf(box, 'Name', false)).toBe(null);
-    expect(placeholderOf(imageButton({ placeholder: 'Press' }), null, false, false)).toBe(null);
+    expect(
+      placeholderOf(imageButton({ takesImage: false, placeholder: 'Press' }), null, false),
+    ).toBe(null);
   });
 
   test('a box shows it only while its field is the user’s to fill in', () => {
@@ -577,16 +583,17 @@ describe('what an empty box shows', () => {
 
 describe('where a placeholder sits', () => {
   test('a field of typed text keeps its own alignment; a signature and an image field centre it', () => {
-    expect(placeholderAlignOf(text(), false, 'right')).toBe('right');
-    expect(placeholderAlignOf(text(), false, 'left')).toBe('left');
-    expect(placeholderAlignOf(signature(), false, 'left')).toBe('center');
-    const button = { ...text(), kind: 'pushbutton' } as unknown as FormField;
-    expect(placeholderAlignOf(button, true, 'left')).toBe('center');
+    expect(placeholderAlignOf(text(), 'right')).toBe('right');
+    expect(placeholderAlignOf(text(), 'left')).toBe('left');
+    expect(placeholderAlignOf(signature(), 'left')).toBe('center');
+    const button = (takesImage: boolean) =>
+      ({ ...text(), kind: 'pushbutton', hasImage: false, takesImage }) as unknown as FormField;
+    expect(placeholderAlignOf(button(true), 'left')).toBe('center');
     // A push button that isn't an image field keeps its alignment (it has no placeholder anyway).
-    expect(placeholderAlignOf(button, false, 'left')).toBe('left');
+    expect(placeholderAlignOf(button(false), 'left')).toBe('left');
     // Design mode passes none: a lent field of typed text follows its record.
-    expect(placeholderAlignOf(text(), false, undefined)).toBeUndefined();
-    expect(placeholderAlignOf(signature(), false, undefined)).toBe('center');
+    expect(placeholderAlignOf(text(), undefined)).toBeUndefined();
+    expect(placeholderAlignOf(signature(), undefined)).toBe('center');
   });
 });
 

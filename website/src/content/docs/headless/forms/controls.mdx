@@ -245,7 +245,9 @@ An empty signature field's control is a button. A click makes the field the
 
 ### Image fields
 
-An [image field](building#image-fields)'s box is `control: 'image'`. With the signature plugin,
+An [image field](building#image-fields)'s box is `control: 'image'`: every box of a push button
+that takes an image (`takesImage`). Any other push button's box is `control: 'button'`, one that
+only shows a picture, such as a logo, among them. With the signature plugin,
 the layer's control is a button: a press makes the field the
 [target](signatures#sign-here-in-a-form), as a signature box's does, empty or filled, and runs no
 script. Without the signature plugin the box is only its picture. Your own control for it calls

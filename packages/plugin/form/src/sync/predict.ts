@@ -3,6 +3,11 @@
  * form: `predictFormOp`, the fields mirror's `predict` (the view replays it
  * op by op), and `undoLookOf`, what undoing a change looks like. Both follow
  * the engine's own rules (engine-core's form prediction helpers). Pure.
+ *
+ * A push button's `takesImage` is read from its boxes' press. The engine's
+ * helpers leave a box's actions as a read gives them, so every op that
+ * writes a box's press, or adds or takes away a box, leaves the button
+ * saying what the engine will read from its boxes (`withTakesImageRead`).
  */
 import type { PredictedOp } from '@embedpdf/core';
 import {
@@ -11,6 +16,7 @@ import {
   fieldAfterValue,
   formFieldAfter,
   formFieldOfDraft,
+  imageFieldWidgetActions,
   planFormCopies,
   reorderedList,
   widgetAfterPatch,
@@ -32,6 +38,7 @@ import {
   fieldKeyOf,
   fieldKeyOfRef,
   indexFields,
+  isImageField,
   removeField,
   removeWidgets,
   reorderWidgetRows,
@@ -39,6 +46,7 @@ import {
   upsertWidgets,
   widgetRowOf,
   withCalculationOrder,
+  withTakesImageRead,
   type FieldIndex,
   type FieldKey,
 } from '../model';
@@ -166,7 +174,11 @@ function predictOnce(index: FieldIndex, op: PredictedOp): FieldIndex {
       }
       case 'forms.updateWidget': {
         const row = rowOfRef(index, op.widget);
-        return row ? upsertWidgets(index, [widgetAfterPatch(row, op.patch)]) : index;
+        if (!row) return index;
+        return withTakesImageRead(
+          upsertWidgets(index, [widgetAfterPatch(row, op.patch)]),
+          fieldForWidget(index, widgetNumber(row)),
+        );
       }
       case 'forms.deleteWidget': {
         const row = rowOfRef(index, op.widget);
@@ -176,7 +188,7 @@ function predictOnce(index: FieldIndex, op: PredictedOp): FieldIndex {
         const gone = removeWidgets(index, [{ objectNumber: number, page: row.page } as FormWidget]);
         if (!field) return gone;
         const widgets = field.widgets.filter((widget) => widget.objectNumber !== number);
-        return upsertFields(gone, [{ ...field, widgets } as FormField]);
+        return withTakesImageRead(upsertFields(gone, [{ ...field, widgets } as FormField]), field);
       }
       case 'forms.reorderWidgets': {
         if (!index.snapshot) return index;
@@ -327,7 +339,9 @@ function copiedFields(
  * `forms.addWidget`, once it names its widget's number: the widget as a
  * create of a field of that kind places it, last among the field's. One that
  * splits a merged field (the field's own widget moves to a new number) shows
- * when the engine answers.
+ * when the engine answers. An image field's new widget gets the press its
+ * others have, unless its placement names a press of its own
+ * (`imageFieldWidgetActions`): then the button takes no image.
  */
 function addedWidget(
   index: FieldIndex,
@@ -341,8 +355,11 @@ function addedWidget(
     'options' in field
       ? { options: field.options.map(({ label, value }) => ({ label, value })) }
       : {};
+  const placement = isImageField(field)
+    ? { ...op.placement, actions: imageFieldWidgetActions(op.placement.actions) }
+    : op.placement;
   const made = formFieldOfDraft(
-    { kind: field.kind, name: field.name, ...options, widgets: [op.placement] } as FormFieldDraft,
+    { kind: field.kind, name: field.name, ...options, widgets: [placement] } as FormFieldDraft,
     {
       objectNumber: field.ref.objectNumber,
       widgets: [{ kind: 'objectNumber', page: op.placement.page, objectNumber: op.objectNumber }],
@@ -351,9 +368,12 @@ function addedWidget(
   const [widget] = made.field.widgets;
   const [row] = made.widgets;
   if (!widget || !row) return index;
-  return upsertWidgets(
-    upsertFields(index, [{ ...field, widgets: [...field.widgets, widget] } as FormField]),
-    [row],
+  return withTakesImageRead(
+    upsertWidgets(
+      upsertFields(index, [{ ...field, widgets: [...field.widgets, widget] } as FormField]),
+      [row],
+    ),
+    field,
   );
 }
 
