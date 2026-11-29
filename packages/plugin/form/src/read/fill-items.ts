@@ -30,8 +30,10 @@
  * (`placeholderOf`): the field's own placeholder, the text its author wrote, as written; else
  * its purpose's label, in the viewer's language; else nothing. The layer paints it, and the
  * painting is never written into the PDF. A box with a mark drawn in it shows none: the mark is
- * what it holds, though its field stays empty until it is signed. The day of signing tells the
- * person whose date it is that it is filled in when they sign (`hint`).
+ * what it holds, though its field stays empty until it is signed. Nor does a box an armed
+ * stamp's preview sits in (the signature plugin's mark over a field it goes into): the preview
+ * shows what a click puts there. The day of signing tells the person whose date it is that it is
+ * filled in when they sign (`hint`).
  */
 import type { RecordAccent } from '@embedpdf/core-annotation';
 import {
@@ -111,6 +113,7 @@ interface FormWidgetItemBase extends WidgetPlace {
    * signature field and an image field: the field's own placeholder (`field.placeholder`, the
    * text its author wrote, shown as written), else the label of the field's purpose, in the
    * viewer's language. `null` for a field that holds something, a box with a mark drawn in it,
+   * a box an armed stamp's preview sits in (the annotation plugin's `getImageGhost(page).into`),
    * another kind of field, one that isn't `yours`, and one with neither: no placeholder of its
    * own, and no purpose or a purpose the plugin has no label for.
    */
@@ -277,6 +280,11 @@ export interface WidgetDress {
   readonly purposeLabel?: string | null;
   /** What the day of signing tells the person whose date it is, in the viewer's language. */
   readonly signingDateHint?: string | null;
+  /**
+   * An armed stamp's preview sits in this box, where a click puts the stamp: the box shows no
+   * placeholder under it.
+   */
+  readonly previewed?: boolean;
 }
 
 const UNDRESSED: WidgetDress = Object.freeze({});
@@ -317,7 +325,10 @@ export function projectWidget(
     empty: isEmpty(field),
     purpose: field.purpose,
     format: takesFormat(field.kind) ? (field as { format: FormFieldFormat | null }).format : null,
-    placeholder: yours ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark) : null,
+    placeholder:
+      yours && !dress.previewed
+        ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark)
+        : null,
     placeholderAlign: placeholderAlignOf(field, widget.look.textAlign),
     hint: canFill && field.purpose === 'date-signed' ? (dress.signingDateHint ?? null) : null,
     accent: yours ? (dress.tint ?? null) : null,
@@ -422,6 +433,11 @@ export interface WidgetDressSources {
   readonly purposeLabelOf?: (purpose: string | null) => string | null;
   /** What the day of signing tells the person whose date it is. */
   readonly signingDateHint?: string | null;
+  /**
+   * The widget an armed stamp's preview sits in on this page, by its object number, or `null`:
+   * what the annotation plugin's ghost says it goes into.
+   */
+  readonly previewedWidget?: number | null;
 }
 
 /**
@@ -430,7 +446,7 @@ export interface WidgetDressSources {
  * session may fill it in, or sign it (`mayFill`, its permissions alone), and
  * each dressed from `sources`: a radio button's place in its group, who fills
  * the field in (its group's label, or Anyone's) and its tint, its purpose's
- * label, the signing date's hint.
+ * label, the signing date's hint, and whether an armed stamp's preview sits in it.
  * Widgets whose page has not loaded (or that are direct objects with no join
  * key) are skipped; the projection runs again when the page's widgets land.
  */
@@ -461,6 +477,7 @@ export function fillItems(
           tint: sources.tintOf?.(field) ?? null,
           purposeLabel: sources.purposeLabelOf?.(field.purpose) ?? null,
           signingDateHint: sources.signingDateHint ?? null,
+          previewed: sources.previewedWidget === widget.objectNumber,
         },
       );
       if (item) items.push(item);

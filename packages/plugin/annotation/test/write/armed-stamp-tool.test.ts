@@ -132,6 +132,29 @@ describe('the armed stamp’s preview in a box', () => {
     expect(annotation.getImageGhost(PAGE)).toEqual(atPointer);
   });
 
+  it('says what it goes into while a sibling names it, and not at the pointer', async () => {
+    const { harness, arm } = await connected();
+    await arm();
+    const annotation = harness.capability;
+    const widget = { kind: 'objectNumber', page: PAGE, objectNumber: 9 } as const;
+    const box = { x: 100, y: 200, width: 120, height: 60 };
+
+    annotation.hoverGhostIn({ page: PAGE, box, rot: 0, into: widget });
+    expect(annotation.getImageGhost(PAGE)?.into).toBe(widget);
+
+    // A place that names nothing: a ghost in a box, over nothing in particular.
+    annotation.hoverGhostIn({ page: PAGE, box, rot: 0 });
+    expect(annotation.getImageGhost(PAGE)).not.toBeNull();
+    expect(annotation.getImageGhost(PAGE)?.into).toBeUndefined();
+
+    // Back at the pointer, it goes into nothing.
+    annotation.hoverGhostIn({ page: PAGE, box, rot: 0, into: widget });
+    annotation.hoverGhostIn(null);
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    expect(annotation.getImageGhost(PAGE)).not.toBeNull();
+    expect(annotation.getImageGhost(PAGE)?.into).toBeUndefined();
+  });
+
   it('goes with a disarm and with a tool change', async () => {
     const { harness, interaction, arm } = await connected();
     const annotation = harness.capability;

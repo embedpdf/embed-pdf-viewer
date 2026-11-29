@@ -435,7 +435,9 @@ export interface AnnotationHostCapability extends AnnotationCapability {
    * Show the armed stamp's ghost in a box instead of at the pointer: where a sibling plugin's
    * click there puts the stamp (the signature plugin's mark, fitted into a field). The handler
    * that would take the click calls it on hover, as `hoverGhostAt`'s does; `null` gives the
-   * ghost back to the pointer. A new or dropped arm and a tool change clear it.
+   * ghost back to the pointer. A place that names what the stamp goes into (`into`) shows on
+   * the ghost (`getImageGhost(page).into`), so the plugin that draws it leaves out what the
+   * stamp will cover. A new or dropped arm and a tool change clear it.
    */
   hoverGhostIn(place: ImageGhostPlace | null): void;
   /**

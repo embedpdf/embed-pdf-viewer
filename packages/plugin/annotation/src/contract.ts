@@ -297,14 +297,21 @@ export interface ImageGhost {
   readonly rot: number;
   /** How opaque it paints (0–1); `--epdf-ghost-opacity` wins over it. */
   readonly opacity: number;
+  /**
+   * What the ghost sits in, when a sibling plugin's click puts the stamp into something that is
+   * already on the page (the signature plugin's mark into a form field's box): its address, so
+   * whoever draws it can leave out what the stamp will cover, such as a field's placeholder.
+   * Absent for a ghost at the pointer.
+   */
+  readonly into?: AnnotationRef;
 }
 
 /**
  * Where the armed stamp's ghost shows in place of the pointer: the box a sibling plugin's click
- * would put the stamp in (the signature plugin's mark in a field), and its turn, as
- * {@link ImageGhost} has them.
+ * would put the stamp in (the signature plugin's mark in a field), its turn, and what it goes
+ * into (`into`), as {@link ImageGhost} has them.
  */
-export type ImageGhostPlace = Pick<ImageGhost, 'page' | 'box' | 'rot'>;
+export type ImageGhostPlace = Pick<ImageGhost, 'page' | 'box' | 'rot' | 'into'>;
 
 /**
  * One clickable link area on a page (page space): a standalone link

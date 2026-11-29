@@ -3,7 +3,8 @@
  * which box is an image field's (the button's `takesImage`), and the click follows it. Over an
  * image field the mark goes in as its picture and the tool disarms. Over a button that only
  * shows a picture, a logo, nothing is filled: the click is the stamp tool's, so the mark lands
- * on the page as a stamp and the logo stays as it was.
+ * on the page as a stamp and the logo stays as it was. While the mark hovers a field it goes
+ * into, its preview sits in the field's box and the box shows no placeholder under it.
  */
 import { createKernel, type Engine } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
@@ -63,23 +64,40 @@ async function boot() {
     const { rect } = form.listWidgets(page).find((item) => item.annotObjectNumber === number)!;
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   };
+  const pointer = (phase: 'move' | 'down' | 'up', point: { x: number; y: number }) =>
+    interaction.dispatchPointer({
+      phase,
+      viewport: { x: 0, y: 0 },
+      page: { ref: page, point },
+      modifiers: { shift: false, alt: false, ctrl: false, meta: false },
+    });
   const click = (point: { x: number; y: number }) => {
-    for (const phase of ['move', 'down', 'up'] as const) {
-      interaction.dispatchPointer({
-        phase,
-        viewport: { x: 0, y: 0 },
-        page: { ref: page, point },
-        modifiers: { shift: false, alt: false, ctrl: false, meta: false },
-      });
-    }
+    for (const phase of ['move', 'down', 'up'] as const) pointer(phase, point);
   };
+  const hover = (point: { x: number; y: number }) => pointer('move', point);
   /** The stamps on the page, as the annotation plugin holds them. */
   const stamps = () =>
     annotation.listPageItems(page).flatMap((item) => {
       const placed = item.source === 'ghost' ? undefined : item.annotation;
       return placed?.subtype === 'stamp' ? [placed] : [];
     });
-  return { kernel, form, stamp, signature, page, middleOf, click, stamps };
+  /** The box of a field as the form layer draws it. */
+  const boxOf = (name: string) =>
+    form.listWidgets(page).find((item) => form.get(item.fieldRef)?.name === name)!;
+  return {
+    kernel,
+    form,
+    annotation,
+    interaction,
+    stamp,
+    signature,
+    page,
+    middleOf,
+    click,
+    hover,
+    stamps,
+    boxOf,
+  };
 }
 
 describe('an armed mark over push buttons', () => {
@@ -133,6 +151,58 @@ describe('an armed mark over push buttons', () => {
         signature.placeMark({ assetId: asset.id }, { field: ref('logo') }),
       ).rejects.toMatchObject({ code: 'invalid-input' });
       expect(form.get(ref('logo'))).toMatchObject({ hasImage: true, takesImage: false });
+    } finally {
+      await session.kernel.destroy();
+    }
+  });
+
+  it('shows its preview in a field it goes into, and that box shows no placeholder under it', async () => {
+    const session = await boot();
+    try {
+      const { form, annotation, interaction, stamp, page, middleOf, hover, boxOf } = session;
+      // An image field with its author's placeholder, and a signature field with its purpose's.
+      await form.update(ref('Image10_af_image'), { placeholder: 'Your initials' });
+      await form.create({
+        kind: 'signature',
+        name: 'sign',
+        purpose: 'signature',
+        widgets: [{ page, rect: { x: 300, y: 300, width: 160, height: 40 } }],
+      });
+      await vi.waitFor(() => expect(form.get(ref('sign'))).not.toBeNull());
+      const words = () => [boxOf('Image10_af_image').placeholder, boxOf('sign').placeholder];
+      expect(words()).toEqual(['Your initials', 'Signature']);
+
+      const { library } = await stamp.createLibrary('Dana Smith', {
+        kind: SIGNATURES_LIBRARY_KIND,
+      });
+      const { asset } = await stamp.createAsset({
+        libraryId: library.id,
+        name: 'initials',
+        source: BANDS_PNG,
+      });
+      await stamp.armAsset(asset.id);
+      // Under the stamp tool the fields show as they do while filling, placeholders included.
+      expect(words()).toEqual(['Your initials', 'Signature']);
+
+      // Over the image field: the preview sits in its box, and its words stand down.
+      hover(middleOf('Image10_af_image'));
+      expect(annotation.getImageGhost(page)?.into).toEqual(boxOf('Image10_af_image').ref);
+      expect(words()).toEqual([null, 'Signature']);
+      // Over the signature field: the same, and the image field says what it is for again.
+      hover(middleOf('sign'));
+      expect(annotation.getImageGhost(page)?.into).toEqual(boxOf('sign').ref);
+      expect(words()).toEqual(['Your initials', null]);
+      // Over the logo, a button that takes no mark from anyone: the preview is the pointer's.
+      hover(middleOf('logo'));
+      expect(annotation.getImageGhost(page)?.into).toBeUndefined();
+      expect(words()).toEqual(['Your initials', 'Signature']);
+
+      // Leaving the stamp tool over a field takes the preview with it.
+      hover(middleOf('sign'));
+      expect(words()).toEqual(['Your initials', null]);
+      interaction.activateTool('pointer');
+      expect(stamp.getArmedAsset()).toBeNull();
+      expect(words()).toEqual(['Your initials', 'Signature']);
     } finally {
       await session.kernel.destroy();
     }
