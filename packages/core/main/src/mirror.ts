@@ -173,6 +173,11 @@ interface MirrorCell<V> {
   readonly status: ResourceStatus;
 }
 
+/** A value that is drawn, which may itself be null or undefined. */
+interface Drawn<V> {
+  readonly value: V;
+}
+
 /** The pages to read next, each once, and the changes kept until that read lands. */
 interface PagesWanted {
   readonly pages: Map<string, PageRef>;
@@ -297,9 +302,10 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
    * The value as it is drawn while a change waits: with what the change shows
    * in the place of its event, and every event confirmed since folded over
    * that, so what the engine confirmed later is drawn later, whoever made it.
-   * Null when no change waits: the value itself is drawn.
+   * Null when no change waits: the value itself is drawn. Held in a box, since
+   * a mirror's value may itself be null or undefined.
    */
-  let drawn: V | null = null;
+  let drawn: Drawn<V> | null = null;
   /**
    * Changes of this session whose events wait for the full load that runs:
    * shown over what is drawn until it lands. `after`: the full loads started
@@ -353,7 +359,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   const view = (): V => {
     const value = cell.read().value;
     if (!spec.predict) return value;
-    const from = drawn ?? value;
+    const from = drawn ? drawn.value : value;
     const version = env.changes.version();
     if (
       viewMemo &&
@@ -434,13 +440,13 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     const since: DocumentEvent[] = [];
     foldedSince = since;
     let next: V;
-    let nextDrawn: V | null;
+    let nextDrawn: Drawn<V> | null;
     try {
       const merge = await spec.loadPages!(env.doc, pages, env.lifetime);
       foldedSince = null;
       if (!cell.live) return;
       next = merge(base);
-      nextDrawn = drawnBase === null ? null : merge(drawnBase);
+      nextDrawn = drawnBase && { value: merge(drawnBase.value) };
     } catch (error) {
       foldedSince = null;
       if (isPluginError(error, 'instance-closed') || !cell.live) return;
@@ -466,11 +472,11 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
         const change = readFor(result, event);
         if (!change) continue;
         waitingOn.add(change.opId);
-        nextDrawn = drawOver(nextDrawn ?? next, change);
+        nextDrawn = { value: drawOver(nextDrawn ? nextDrawn.value : next, change) };
         continue;
       }
       next = result;
-      if (nextDrawn !== null) nextDrawn = foldDrawn(nextDrawn, event);
+      if (nextDrawn) nextDrawn = { value: foldDrawn(nextDrawn.value, event) };
     }
     // What the read brought holds the changes it was for, but one that waits for the next read too.
     for (const opId of request.keptFor) if (!waitingOn.has(opId)) waiting.delete(opId);
@@ -496,20 +502,22 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       if (spec.onDemand && !started) return;
       const change = readFor(result, event);
       if (!change) return;
-      drawn = drawOver(drawn ?? cell.read().value, change);
+      drawn = { value: drawOver(drawn ? drawn.value : cell.read().value, change) };
       keptVersion += 1;
       env.notify();
       return;
     }
     if (spec.predict && folded.add(event)) keptVersion += 1;
     // What is drawn takes the event too, before anything is told the value changed.
-    const before = drawn;
-    if (drawn !== null) {
-      drawn = foldDrawn(drawn, event);
+    let redrawn = false;
+    if (drawn) {
+      const next = foldDrawn(drawn.value, event);
+      redrawn = next !== drawn.value;
+      drawn = { value: next };
       keptVersion += 1;
     }
     const written = commit(result, { cause: 'event', event, pages: null });
-    if (!written && drawn !== before) env.notify();
+    if (redrawn && !written) env.notify();
   };
 
   env.onDocumentEvent((event) => {
@@ -523,12 +531,28 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       queued.push(event);
       keepUntilLoaded(event);
     } else {
-      // An event that starts a page reload is not one that arrived while it ran.
-      const since = foldedSince;
+      // Noted before it is folded: whoever is told of it may send the next event at once,
+      // and that one arrived after it. An event that starts a page reload finds none running.
+      foldedSince?.push(event);
       applyEvent(event);
-      since?.push(event);
     }
   });
+
+  /**
+   * Fold the events that waited for a full load, in the order they arrived. One that
+   * arrives meanwhile (whoever is told of a change may send it at once) waits behind them.
+   */
+  const replayQueued = (skips: (event: DocumentEvent) => boolean): void => {
+    const pending = queued ?? [];
+    try {
+      for (let index = 0; index < pending.length; index += 1) {
+        const event = pending[index]!;
+        if (!skips(event)) applyEvent(event);
+      }
+    } finally {
+      queued = null;
+    }
+  };
 
   const loadOnce = async (): Promise<void> => {
     if (spec.readable && !spec.readable()) {
@@ -542,18 +566,20 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     try {
       loaded = await spec.load(env.doc, env.lifetime);
     } catch (error) {
-      const pending = queued ?? [];
-      queued = null;
-      if (!cell.live || isPluginError(error, 'instance-closed')) return;
+      if (!cell.live || isPluginError(error, 'instance-closed')) {
+        queued = null;
+        return;
+      }
       cell.write({ ...cell.read(), status: statusOfFailure(error) });
-      for (const event of pending) applyEvent(event);
+      replayQueued(() => false);
       // The value holds the changes whose events waited: they are no longer shown over it.
       releaseLoadedBy(load + 1);
       throw error;
     }
-    const pending = queued ?? [];
-    queued = null;
-    if (!cell.live) return;
+    if (!cell.live) {
+      queued = null;
+      return;
+    }
     const previous = cell.read().value;
     // The load holds every change that waited for a read. What waits from here on, the replay finds.
     waiting.clear();
@@ -562,11 +588,10 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     cell.write({ value: loaded.value, status: 'ready' });
     announce({ cause: 'load', event: null, pages: 'all', previous, next: loaded.value });
     const cursor = loaded.cursor ?? null;
-    for (const event of pending) {
+    replayQueued((event) => {
       const serverId = 'origin' in event ? event.origin.serverSequence : null;
-      if (cursor !== null && serverId !== null && serverId <= cursor) continue;
-      applyEvent(event);
-    }
+      return cursor !== null && serverId !== null && serverId <= cursor;
+    });
     releaseLoadedBy(load);
   };
 

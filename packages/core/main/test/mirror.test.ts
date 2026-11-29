@@ -393,6 +393,8 @@ async function loadedWithPageReads(
     event.type === 'annotations.restored'
       ? reload({ pages: [event.page] })
       : foldRecords(records, event),
+  /** What the plugin does when the mirror tells it of a change: it may send an event at once. */
+  onChanged?: (change: MirrorChange<Records>, emit: (event: DocumentEvent) => void) => void,
 ) {
   const loads: Deferred<{ value: Records }>[] = [];
   const pageReads: { pages: number[]; read: Deferred<Records> }[] = [];
@@ -412,6 +414,7 @@ async function loadedWithPageReads(
       const records = await read.promise;
       return () => records;
     },
+    onChanged: (change) => onChanged?.(change, (event) => ctx.emitDocumentEvent(event)),
   });
   ctx.connect({ api: null });
   loads[0]!.resolve({ value });
@@ -460,6 +463,24 @@ describe('a page reload', () => {
     pageRead.resolve({ b: 'B' });
     await mirror.settled();
     expect(mirror.get()).toEqual({ a: 'A+', b: 'B' });
+  });
+
+  it('keeps the order of an event and one that is sent as soon as the mirror tells of it', async () => {
+    // Whoever hears that a was updated deletes it at once: the delete arrives inside the update.
+    const { ctx, mirror, pageReads } = await loadedWithPageReads(
+      { a: 'A' },
+      undefined,
+      (change, emit) => {
+        if (change.event?.type === 'annotations.updated') emit(deleted('a'));
+      },
+    );
+    ctx.emitDocumentEvent(restored());
+    ctx.emitDocumentEvent(upserted('a', 'A2'));
+    expect(mirror.get()).toEqual({});
+    // The engine made the read after both: a is gone in it.
+    pageReads[0]!.read.resolve({ b: 'B' });
+    await mirror.settled();
+    expect(mirror.get()).toEqual({ b: 'B' });
   });
 
   it('reads again what an event asks for once it is folded over what the read brought', async () => {
@@ -620,5 +641,29 @@ describe('a page reload', () => {
     pageReads[0]!.read.resolve({ a: 'A', b: 'B' });
     await mirror.settled();
     expect(mirror.get()).toEqual({ a: 'A', b: 'B' });
+  });
+});
+
+describe('a full load', () => {
+  it('keeps the order of the events that waited for it and one that is sent as soon as it lands', async () => {
+    // Whoever hears that the load landed deletes a at once: after the update that waited.
+    let reacts = false;
+    const { ctx, mirror, loads } = await loadedWithPageReads(
+      { a: 'A' },
+      undefined,
+      (change, emit) => {
+        if (!reacts || change.cause !== 'load') return;
+        reacts = false;
+        emit(deleted('a'));
+      },
+    );
+    const refreshed = mirror.refresh();
+    ctx.emitDocumentEvent(upserted('a', 'A2'));
+    reacts = true;
+    // The engine made the load before the update.
+    loads[1]!.resolve({ value: { a: 'A' } });
+    await refreshed;
+    await mirror.settled();
+    expect(mirror.get()).toEqual({});
   });
 });

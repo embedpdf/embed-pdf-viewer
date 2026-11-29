@@ -8,7 +8,8 @@
  * first, as both engines publish it), a read is made, a read's answer lands
  * or a page read fails. In one kind of run the stream also loses events and
  * the app refreshes, which read everything; in the other, another session
- * updates and deletes records meanwhile.
+ * updates and deletes records meanwhile, now and then at the very moment the
+ * mirror tells of a change, so its event arrives inside the one being told.
  *
  * An update's and a delete's event carries the record. An undo's names only
  * the page, so the mirror reads the page again and draws the undo until that
@@ -163,6 +164,9 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
   let answered = 0;
   const reads: Read[] = [];
   let version = 0;
+  let react = (): void => {};
+  /** Set once the steps are over: only answers and reads are left. */
+  let quiet = false;
 
   const ctx = createTestContext({
     doc: {
@@ -189,6 +193,7 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
     load: async () => ({ value: await ask(null) }),
     fold,
     predict: applyOp,
+    onChanged: () => react(),
     loadPages: async (_doc, pages) => {
       const numbers = pages.map((page) => page.objectNumber);
       const read = await ask(numbers);
@@ -213,6 +218,15 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
     reads.splice(reads.indexOf(read), 1);
     if (fails) read.fail(new Error('offline'));
     else read.land(read.made!);
+  };
+
+  /** The other session writes at once when the mirror tells of a change. */
+  let reacting = false;
+  react = () => {
+    if (!options.others || reacting || quiet || !rng.chance(0.15)) return;
+    reacting = true;
+    otherSession();
+    reacting = false;
   };
 
   /** The user makes a change: it shows at once. */
@@ -346,6 +360,7 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
   }
 
   // The engine answers everything, and every read lands.
+  quiet = true;
   for (let rounds = 0; rounds < 200; rounds += 1) {
     while (answered < calls.length) {
       answer();

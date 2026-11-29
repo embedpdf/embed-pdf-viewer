@@ -208,7 +208,9 @@ export function foldFormEvent(
    queued. When the load lands, the queued events are replayed in arrival
    order, skipping those the snapshot already contains
    (`origin.serverId <= cursor`). Replaying confirmed records in order is
-   idempotent, so engines without a cursor replay everything.
+   idempotent, so engines without a cursor replay everything. An event that
+   arrives while they are replayed (whoever hears of a change may send one at
+   once) waits behind them.
 4. **Degrade on failure.** A failed load keeps the previous value, applies the
    queued events to it, and reports `forbidden` (a `permission-denied`
    rejection) or `error` through `getStatus()`. The mirror stays live. A

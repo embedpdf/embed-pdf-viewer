@@ -431,6 +431,43 @@ describe('when a change leaves the view', () => {
     expect(notes.view()).toBe(notes.get());
   });
 
+  for (const gone of [null, undefined]) {
+    it(`a value of ${gone} is drawn while its change waits for a page read`, async () => {
+      const { ctx, answer } = await loaded();
+      const pageRead = deferred<(value: string | null | undefined) => string | null | undefined>();
+      // One note, or nothing once it is deleted. The engine says only which page a delete
+      // touched, so the page is read again.
+      const note = ctx.mirror<string | null | undefined>({
+        name: 'note',
+        initial: () => gone,
+        load: async () => ({ value: 'one' }),
+        fold: (value, event) =>
+          event.type === 'annotations.deleted' ? reload({ pages: [page] }) : value,
+        predict: (value, op) => (op.type === 'annotations.delete' ? gone : value),
+        loadPages: () => pageRead.promise,
+      });
+      await note.refresh();
+      ctx.changes.stage({
+        label: { key: 'note.delete' },
+        ops: [{ type: 'annotations.delete', ref: ref(1) } as ChangeOp],
+      });
+      expect(note.view()).toBe(gone);
+      answer(0, (opId) => [
+        { type: 'annotations.deleted', page, origin: own(opId) } as unknown as DocumentEvent,
+      ]);
+      await tick();
+      // Confirmed, and its page read is on its way: the note stays gone.
+      expect(ctx.changes.listPending()).toEqual([]);
+      expect(note.get()).toBe('one');
+      expect(note.view()).toBe(gone);
+
+      pageRead.resolve(() => gone);
+      await note.settled();
+      expect(note.get()).toBe(gone);
+      expect(note.view()).toBe(gone);
+    });
+  }
+
   it('a change that made two page reads: kept until the last one lands', async () => {
     const { ctx, notes, answer, pageLoads } = await loaded({
       pageReads: true,

@@ -5,7 +5,9 @@
  * engine writes (an update or a delete, whose event carries the record; an
  * undo, whose event names only the page, so the mirror reads it again; new
  * bytes, or a stream that lost events, which read everything again), an
- * event arrives, a read is made, or a read's answer lands or fails.
+ * event arrives, a read is made, or a read's answer lands or fails. Now and
+ * then whoever is told that the mirror changed makes the engine write at
+ * once, so that write's event arrives inside the one being told.
  *
  * The engine keeps the promises both real engines keep: events arrive in the
  * order of the writes, each after its write; a read is made at some point
@@ -101,6 +103,9 @@ async function play(seed: number, steps: number, options: { failures: boolean })
   const outbox: DocumentEvent[] = [];
   const reads: Read[] = [];
   let version = 0;
+  let react = (): void => {};
+  /** Set once the engine goes quiet: nothing writes any more. */
+  let quiet = false;
 
   const ctx = createTestContext({ id: 'probe' });
   const ask = (pages: readonly number[] | null) =>
@@ -110,6 +115,7 @@ async function play(seed: number, steps: number, options: { failures: boolean })
     initial: () => ({}),
     load: async () => ({ value: await ask(null) }),
     fold,
+    onChanged: () => react(),
     loadPages: async (_doc, pages) => {
       const numbers = pages.map((page) => page.objectNumber);
       const read = await ask(numbers);
@@ -174,6 +180,15 @@ async function play(seed: number, steps: number, options: { failures: boolean })
   };
   /** Every promise that can go on, goes on: the mirror waits on nothing else. */
   const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+  /** A write made at once by whoever is told of a change, when no earlier event is on its way. */
+  let reacting = false;
+  react = () => {
+    if (reacting || quiet || outbox.length > 0 || !rng.chance(0.15)) return;
+    reacting = true;
+    write();
+    arrive();
+    reacting = false;
+  };
 
   for (let step = 0; step < steps; step += 1) {
     const move = rng.below(10);
@@ -189,6 +204,7 @@ async function play(seed: number, steps: number, options: { failures: boolean })
   }
 
   // The engine goes quiet: every event arrives, every read lands, in any order.
+  quiet = true;
   while (outbox.length) {
     arrive();
     await tick();
