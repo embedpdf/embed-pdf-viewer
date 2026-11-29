@@ -356,6 +356,7 @@ const BUTTON = {
   defaultValueEntry: { kind: 'none' },
   groupId: null,
   assignment: { kind: 'unassigned' },
+  lockedBy: null,
   purpose: null,
   placeholder: null,
   createdBy: null,
