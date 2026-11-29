@@ -354,6 +354,57 @@ describe('when a change leaves the view', () => {
     expect(notes.view()).toBe(notes.get());
   });
 
+  it('an undo and a redo, twice, while the first page read runs: the last one shows as each read lands', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    const restoredBy = (opId: string) =>
+      ({ type: 'annotations.restored', page, origin: own(opId) }) as unknown as DocumentEvent;
+    // Undo, redo, undo, redo, each confirmed: the first undo's read is on its way throughout.
+    for (const [index, text] of ['uno', 'one', 'uno', 'one'].entries()) {
+      ctx.changes.stage({ label: { key: 'history.step' }, ops: [write(1, text)] });
+      answer(index, (opId) =>
+        text === 'uno' ? [restoredBy(opId)] : [updated(1, text, own(opId))],
+      );
+      await tick();
+      expect(notes.view()).toEqual({ 1: text, 2: 'two' });
+    }
+    // The engine made the first read before the first redo. The second undo's read comes next.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await tick();
+    expect(pageLoads).toHaveLength(2);
+    expect(notes.view()).toEqual({ 1: 'one', 2: 'two' });
+
+    pageLoads[1]!.resolve((value) => ({ ...value, 1: 'one' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('a change confirmed while a page read runs is in the confirmed value at once', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // Another change, answered while the undo's page read runs.
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'dos')] });
+    answer(1, (opId) => [updated(2, 'dos', own(opId))]);
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'dos' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'dos' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
   it('a change that made two page reads: kept until the last one lands', async () => {
     const { ctx, notes, answer, pageLoads } = await loaded({
       pageReads: true,
@@ -389,6 +440,32 @@ describe('when a change leaves the view', () => {
     await refreshing;
     // The queued event folded over the load, then the change left the view.
     expect(notes.get()).toEqual({ 1: 'uno', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('an event that waited for a load, then asks for a page read: kept until that read lands', async () => {
+    const { ctx, notes, answer, loads, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.updated' ? reload({ pages: [page] }) : value,
+    });
+    const refreshing = notes.refresh();
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [updated(1, 'uno', own(opId))]);
+    await tick();
+    expect(ctx.changes.listPending()).toEqual([]);
+    // The engine made the load before the change.
+    loads[1]!.resolve({ 1: 'one', 2: 'two' });
+    // The refresh is done once its load has landed: it doesn't wait for the page read.
+    await refreshing;
+    await tick();
+    // The event asks for its page now, and the change has left the queue: it still shows.
+    expect(pageLoads).toHaveLength(1);
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'two' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
     expect(notes.view()).toBe(notes.get());
   });
 
