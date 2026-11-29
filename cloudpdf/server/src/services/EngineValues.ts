@@ -27,9 +27,12 @@ const RULES = {
 type Input = keyof typeof RULES | 'fonts';
 
 /**
- * One number per kind for the fields its answers have. Raise a kind's number
- * in the change that adds a field to its answers, so answers with the field
- * get new URLs.
+ * One number per kind for the fields its answers have, so answers with a
+ * release's fields get new URLs. A number moves once per release: compare it
+ * with the last release tag (`git show v<x.y.z>:<this file>`). Equal, and the
+ * change that adds a field raises it by one; already above, and the release
+ * has its raise: the change adds its field to that release's note and keeps
+ * the number. See "Who raises one" in docs/conventions/api-evolution.md.
  */
 const FIELDS: Readonly<Record<CachedReadKind, number>> = {
   manifest: 1,
@@ -43,17 +46,13 @@ const FIELDS: Readonly<Record<CachedReadKind, number>> = {
   annotations: 1,
   annotationsAll: 1,
   annotationsExport: 1,
-  // 2: a field's purpose and format (3.4). 3: whether a field is for anyone, and a
-  // fill names nobody, so `filledBy`, `filledByName` and `filledAt` read `null`.
-  // 4: a push button's hasImage, a widget's layout, a push button's image in a bundle
-  // (3.5, after 3 was already served without them). 5: a field's `assignment` in
-  // place of `forAnyone` (3.5, after 4 may have been served with `forAnyone`, which a
-  // client of this version would read as no field anyone fills in). 6: a field's
-  // placeholder (3.5). 7: the signature that locked a field (`lockedBy`), which
-  // answers cached under 6 lack, so a client of this version would read a locked
-  // field as open; and whether a push button takes an image (3.5).
-  form: 7,
-  formExport: 7,
+  // 2 (3.4): a field's purpose and format. 3 (3.5): who fills a field in
+  // (`assignment`, and a fill that names nobody reads `filledBy`, `filledByName` and
+  // `filledAt` as `null`), a push button's `hasImage` and `takesImage`, a widget's
+  // layout, a push button's image in a bundle, a field's placeholder, and the
+  // signature that locked a field (`lockedBy`).
+  form: 3,
+  formExport: 3,
   metadata: 1,
   outline: 1,
   attachments: 1,
