@@ -13,13 +13,22 @@ import {
   type PendingChange,
 } from '@embedpdf/core';
 import {
+  assignmentOfGroup,
+  assignmentsEqual,
+  checkedPlaceholder,
+  checkedPurpose,
   draftWritesScripts,
+  formatWriteOf,
   planFormCopies,
   writesScripts,
   type AnnotationRef,
   type ChangeItem,
   type ChangeOp,
+  type FieldAssignment,
   type FormField,
+  type FormFieldKind,
+  type FormFieldPatch,
+  type FormFieldRef,
   type FormImportDrop,
   type WidgetAnnotation,
   type WidgetPlacement,
@@ -32,13 +41,14 @@ import type {
   FormFieldResult,
   FormGroupMoveResult,
 } from '../contract';
-import { fieldByRef, fieldKeyOf, widgetRowOf } from '../model';
+import { anyoneRefusalOf, fieldByRef, fieldKeyOf, takesAnyone, widgetRowOf } from '../model';
 import type { FormContext, FormServices } from '../services';
-import { createObjectNumbers } from '../services/object-numbers';
-import { undoLookOf } from '../sync/predict';
 import { widgetDuplicateOf, type DuplicatePlacement } from './duplicate';
 import { isMerged, nextChoiceOf } from './new-widget';
 import { nextInLine } from './next-in-line';
+import { checkedAssignment } from '../services/groups';
+import { createObjectNumbers } from '../services/object-numbers';
+import { undoLookOf } from '../sync/predict';
 
 /**
  * A widget's look, as `addWidget()` copies it from the field's last widget onto the new one:
@@ -56,6 +66,7 @@ const LOOK = [
   'textAlign',
   'caption',
   'checkStyle',
+  'layout',
   'rotation',
 ] as const;
 
@@ -90,6 +101,45 @@ export function createFieldWrites(
   { fields, enqueue, groups }: Pick<FormServices, 'fields' | 'enqueue' | 'groups'>,
 ) {
   const numbers = createObjectNumbers(ctx);
+
+  /**
+   * Refuse, before anything shows, a write whose purpose, placeholder or format the engine
+   * would refuse for what it says: a purpose that is no purpose, a placeholder that is none
+   * (an empty one, or one with white space at an end: never trimmed here), a format a field of
+   * `kind` can't have (`invalid-input`). `kind` is `undefined` for a field the form doesn't
+   * show yet, which is the engine's to answer. An engine that takes none of them (a CloudPDF
+   * server older than the version they arrived in) refuses the change itself (`unsupported`):
+   * the plugin can't know that before it asks.
+   */
+  const checkFacts = (
+    write: {
+      readonly purpose?: unknown;
+      readonly placeholder?: unknown;
+      readonly format?: unknown;
+      readonly actions?: unknown;
+    },
+    kind: FormFieldKind | undefined,
+  ): void => {
+    try {
+      checkedPurpose(write.purpose);
+      checkedPlaceholder(write.placeholder);
+      if (kind !== undefined) formatWriteOf(write as Parameters<typeof formatWriteOf>[0], kind);
+    } catch (error) {
+      throw toPluginError('form', error);
+    }
+  };
+
+  /**
+   * Refuse, before anything shows, a field that would be for anyone and can't be: a signature
+   * field, or the day of signing (`takesAnyone`).
+   */
+  const assertTakesAnyone = (
+    field: Parameters<typeof takesAnyone>[0],
+    assignment: FieldAssignment | undefined,
+  ): void => {
+    if (assignment?.kind !== 'anyone' || takesAnyone(field)) return;
+    throw new PluginError('invalid-input', 'form', anyoneRefusalOf(field));
+  };
 
   /** Refuse up front without `doc.forms.modify`, and without `doc.forms.script` when it writes scripts. */
   const allow = (operation: string, scripts = false): void => {
@@ -130,6 +180,9 @@ export function createFieldWrites(
     allow('form.create', draftWritesScripts(draft));
     // No group (`null`, or none named) takes form design alone, checked above.
     if (typeof draft.groupId === 'string') groups.assertMaySet(draft.groupId, 'form.create');
+    if (draft.assignment !== undefined) groups.assertMayAssign(draft.assignment, 'form.create');
+    checkFacts(draft, draft.kind);
+    assertTakesAnyone(draft, draft.assignment);
     // The field, then each widget, in the draft's order.
     const count = 1 + (draft.widgets?.length ?? 0);
     const [objectNumber, ...widgetObjectNumbers] =
@@ -279,25 +332,34 @@ export function createFieldWrites(
     return duplicateResultOf(items, copy.copies, copy.dropped);
   };
 
-  const moveToGroup: FormCapability['moveToGroup'] = async (refs, groupId, options) => {
-    allow('form.moveToGroup');
-    // Out of every group (`null`) takes form design alone, checked above.
-    if (groupId !== null) groups.assertMaySet(groupId, 'form.moveToGroup');
+  /** The fields `refs` name, in their order; `not-found` for one the form doesn't have. */
+  const fieldsOf = (refs: readonly FormFieldRef[]): FormField[] => {
     const index = fields.view();
-    const moved = refs.map((ref) => {
+    return refs.map((ref) => {
       const field = fieldByRef(index, ref);
       if (!field) throw new PluginError('not-found', 'form', 'no form field has this ref');
       return field;
     });
-    // A field already in the group has nothing to change; a field named twice moves once.
+  };
+
+  /**
+   * Change who fills fields in, as one change and one step to undo: each field `moves` says has
+   * something to change gets `patchOf`'s patch, once however often it is named. Resolves the
+   * fields as they are now, in the order given.
+   */
+  const reassign = async (
+    moved: readonly FormField[],
+    moves: (field: FormField) => boolean,
+    patchOf: (field: FormField) => FormFieldPatch,
+    options?: OperationOptions,
+  ): Promise<FormGroupMoveResult> => {
     const moving = new Map<string, FormField>();
-    for (const field of moved) if (field.groupId !== groupId) moving.set(fieldKeyOf(field), field);
-    if (moving.size === 0) return { fields: moved } satisfies FormGroupMoveResult;
-    // One change, so one step to undo.
+    for (const field of moved) if (moves(field)) moving.set(fieldKeyOf(field), field);
+    if (moving.size === 0) return { fields: moved };
     const change = stageAll(
       'update',
       [...moving.values()].map(
-        (field): ChangeOp => ({ type: 'forms.update', field: field.ref, patch: { groupId } }),
+        (field): ChangeOp => ({ type: 'forms.update', field: field.ref, patch: patchOf(field) }),
       ),
     );
     let items: readonly ChangeItem[];
@@ -310,9 +372,44 @@ export function createFieldWrites(
     for (const item of items) {
       if (item.type === 'forms.update') answered.set(fieldKeyOf(item.field), item.field);
     }
-    return {
-      fields: moved.map((field) => answered.get(fieldKeyOf(field)) ?? field),
-    } satisfies FormGroupMoveResult;
+    return { fields: moved.map((field) => answered.get(fieldKeyOf(field)) ?? field) };
+  };
+
+  /**
+   * Give fields an assignment, as one change and one step to undo: `assign()`, and
+   * `moveToGroup()` with its group's. What is no assignment (a misspelt kind) is refused
+   * before anything changes; nobody's takes form design alone, checked first; a field that
+   * has it already has nothing to change. Each op carries `patch`, what the caller named, as
+   * it was named: the engine reads either member, and its cloud adapter says an assignment
+   * as a `groupId` to a server older than assignments.
+   */
+  const assignAs = async (
+    operation: string,
+    refs: readonly FormFieldRef[],
+    assignment: FieldAssignment,
+    patch: FormFieldPatch,
+    options?: OperationOptions,
+  ): Promise<FormGroupMoveResult> => {
+    allow(operation);
+    groups.assertMayAssign(assignment, operation);
+    const moved = fieldsOf(refs);
+    for (const field of moved) assertTakesAnyone(field, assignment);
+    return reassign(
+      moved,
+      (field) => !assignmentsEqual(field.assignment, assignment),
+      () => patch,
+      options,
+    );
+  };
+
+  const moveToGroup: FormCapability['moveToGroup'] = async (refs, groupId, options) => {
+    const named = checkedAssignment(assignmentOfGroup(groupId));
+    return assignAs('form.moveToGroup', refs, named, { groupId }, options);
+  };
+
+  const assign: FormCapability['assign'] = async (refs, assignment, options) => {
+    const named = checkedAssignment(assignment);
+    return assignAs('form.assign', refs, named, { assignment: named }, options);
   };
 
   return {
@@ -323,15 +420,32 @@ export function createFieldWrites(
       duplicate,
       duplicateWidgets,
       moveToGroup,
+      assign,
       update: async (ref, patch, options) => {
         allow('form.update', writesScripts(patch.actions));
-        // A field's own group, given back unchanged, is no change, and taking it out of its
-        // group (`null`) takes form design alone, checked above.
-        if (
-          typeof patch.groupId === 'string' &&
-          patch.groupId !== fieldByRef(fields.view(), ref)?.groupId
-        ) {
+        const field = fieldByRef(fields.view(), ref);
+        // A field's own group or assignment, given back unchanged, is no change, and nobody's
+        // (`groupId: null`, `{ kind: 'unassigned' }`) takes form design alone, checked above.
+        if (typeof patch.groupId === 'string' && patch.groupId !== field?.groupId) {
           groups.assertMaySet(patch.groupId, 'form.update');
+        }
+        if (patch.assignment !== undefined) {
+          const named = checkedAssignment(patch.assignment);
+          if (!(field && assignmentsEqual(field.assignment, named))) {
+            groups.assertMayAssign(named, 'form.update');
+          }
+        }
+        checkFacts(patch, field?.kind);
+        // Who it is for and what it is for, as the patch leaves them: one that names neither
+        // changes neither, so a file that has such a field can still be put right.
+        if (field && (patch.assignment !== undefined || patch.purpose !== undefined)) {
+          assertTakesAnyone(
+            {
+              kind: field.kind,
+              purpose: patch.purpose === undefined ? field.purpose : patch.purpose,
+            },
+            patch.assignment ?? (patch.groupId === undefined ? field.assignment : undefined),
+          );
         }
         const change = stage('update', { type: 'forms.update', field: ref, patch });
         return { field: (await answer<'forms.update'>(change, options)).field };

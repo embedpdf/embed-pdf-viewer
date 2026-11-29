@@ -30,7 +30,13 @@ import {
   type FormWidgetLook,
   type PageWidgets,
 } from '../src/model';
-import { fillItems, projectWidget } from '../src/read/fill-items';
+import {
+  fillItems,
+  placeholderAlignOf,
+  placeholderOf,
+  projectWidget,
+  showsPlaceholder,
+} from '../src/read/fill-items';
 
 const text = (over: Partial<Extract<FormField, { kind: 'text' }>> = {}): FormField => ({
   ref: { kind: 'objectNumber', objectNumber: 4 },
@@ -46,6 +52,7 @@ const text = (over: Partial<Extract<FormField, { kind: 'text' }>> = {}): FormFie
   assignment: { kind: 'unassigned' },
   lockedBy: null,
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,
@@ -103,6 +110,8 @@ const placed = (box: { x: number; y: number; width: number; height: number }) =>
   rotation: 0 as const,
   rect: box,
   look: LOOK,
+  hasMark: false,
+  imageBox: false,
 });
 const BOXES: PageWidgets = { 4: placed({ x: 10, y: 20, width: 200, height: 24 }) };
 
@@ -406,6 +415,7 @@ const signature = (over: Partial<Extract<FormField, { kind: 'signature' }>> = {}
   assignment: { kind: 'unassigned' },
   lockedBy: null,
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,
@@ -422,6 +432,15 @@ describe('signature widgets', () => {
   test('an unsigned signature field projects a "signature" fill item', () => {
     const item = projectWidget(signature(), 9, BOXES[4]!, true, true);
     expect(item).toMatchObject({ control: 'signature', signed: false, label: 'Sign here' });
+  });
+
+  test('a box with a mark drawn in it shows no placeholder, and its field stays empty', () => {
+    const box = BOXES[4]!;
+    const field = signature({ purpose: 'signature' });
+    const project = (hasMark: boolean) =>
+      projectWidget(field, 9, { ...box, hasMark }, true, true, { purposeLabel: 'Signature' });
+    expect(project(false)).toMatchObject({ empty: true, placeholder: 'Signature' });
+    expect(project(true)).toMatchObject({ empty: true, placeholder: null, signed: false });
   });
 
   test('a /V on the field marks the item signed', () => {
@@ -444,6 +463,7 @@ describe('signature widgets', () => {
     expect(widgetAt(index, boxes, { x: 60, y: 60 })).toMatchObject({
       annotObjectNumber: 9,
       field: { name: 'sig' },
+      imageBox: false,
     });
     expect(widgetAt(index, boxes, { x: 10, y: 10 })).toMatchObject({ annotObjectNumber: 4 });
     expect(widgetAt(index, boxes, { x: 500, y: 500 })).toBeNull();
@@ -464,6 +484,7 @@ const radio = (over: Partial<Extract<FormField, { kind: 'radio' }>> = {}): FormF
   assignment: { kind: 'unassigned' },
   lockedBy: null,
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,
@@ -482,11 +503,94 @@ const radio = (over: Partial<Extract<FormField, { kind: 'radio' }>> = {}): FormF
   ...over,
 });
 
+describe('what an empty box shows', () => {
+  const HEBREW = '\u05e9\u05dd \u05de\u05dc\u05d0';
+  /** A text field with nothing in it. */
+  const empty = (over: Parameters<typeof text>[0] = {}) => text({ value: '', ...over });
+  const imageButton = (over: object = {}) =>
+    ({ ...empty(), kind: 'pushbutton', hasImage: false, ...over }) as unknown as FormField;
+
+  test("the field's own placeholder, else its purpose's label, else nothing", () => {
+    expect(placeholderOf(empty({ placeholder: 'NL12 ABCD' }), null, false)).toBe('NL12 ABCD');
+    // Its own wins over the label of its purpose, and is shown as its author wrote it.
+    expect(placeholderOf(empty({ purpose: 'name', placeholder: HEBREW }), 'Name', false)).toBe(
+      HEBREW,
+    );
+    expect(placeholderOf(empty({ purpose: 'name' }), 'Name', false)).toBe('Name');
+    expect(placeholderOf(empty(), null, false)).toBe(null);
+    // A purpose the plugin has no label for leaves the field's own.
+    expect(placeholderOf(empty({ purpose: 'acme:po', placeholder: 'PO-0001' }), null, false)).toBe(
+      'PO-0001',
+    );
+  });
+
+  test('a field that holds something shows none, and neither does a box with a mark in it', () => {
+    const filled = text({ value: 'Dana', placeholder: 'Your name' });
+    expect(placeholderOf(filled, 'Name', false)).toBe(null);
+    const sign = signature({ placeholder: 'Sign here' });
+    expect(placeholderOf(sign, 'Signature', false)).toBe('Sign here');
+    expect(placeholderOf(sign, 'Signature', true)).toBe(null);
+    // An image field is empty while it holds no image.
+    expect(placeholderOf(imageButton({ placeholder: 'Your photo' }), null, false, true)).toBe(
+      'Your photo',
+    );
+    expect(
+      placeholderOf(imageButton({ placeholder: 'Your photo', hasImage: true }), null, false, true),
+    ).toBe(null);
+  });
+
+  test('a text field, a dropdown, a signature field and an image field show one; no other kind', () => {
+    const of = (kind: string) => ({ ...empty(), kind }) as unknown as FormField;
+    expect(['text', 'combobox', 'signature'].map((kind) => showsPlaceholder(of(kind)))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(
+      ['checkbox', 'radio', 'listbox', 'pushbutton', 'unknown'].map((kind) =>
+        showsPlaceholder(of(kind)),
+      ),
+    ).toEqual([false, false, false, false, false]);
+    expect(showsPlaceholder(imageButton(), true)).toBe(true);
+    // The engine keeps one with every kind; a kind that shows none shows none of its own either.
+    const box = { ...radio(), value: 'Off', placeholder: 'Pick one' } as FormField;
+    expect(placeholderOf(box, 'Name', false)).toBe(null);
+    expect(placeholderOf(imageButton({ placeholder: 'Press' }), null, false, false)).toBe(null);
+  });
+
+  test('a box shows it only while its field is the user’s to fill in', () => {
+    const field = empty({ placeholder: 'NL12 ABCD', purpose: 'name' });
+    const project = (fillable: boolean) =>
+      projectWidget(field, 4, BOXES[4]!, fillable, true, { purposeLabel: 'Name' });
+    expect(project(true)).toMatchObject({ yours: true, placeholder: 'NL12 ABCD' });
+    expect(project(false)).toMatchObject({ yours: false, placeholder: null });
+    const locked = projectWidget({ ...field, readOnly: true }, 4, BOXES[4]!, true, true);
+    expect(locked).toMatchObject({ yours: false, placeholder: null });
+  });
+});
+
+describe('where a placeholder sits', () => {
+  test('a field of typed text keeps its own alignment; a signature and an image field centre it', () => {
+    expect(placeholderAlignOf(text(), false, 'right')).toBe('right');
+    expect(placeholderAlignOf(text(), false, 'left')).toBe('left');
+    expect(placeholderAlignOf(signature(), false, 'left')).toBe('center');
+    const button = { ...text(), kind: 'pushbutton' } as unknown as FormField;
+    expect(placeholderAlignOf(button, true, 'left')).toBe('center');
+    // A push button that isn't an image field keeps its alignment (it has no placeholder anyway).
+    expect(placeholderAlignOf(button, false, 'left')).toBe('left');
+    // Design mode passes none: a lent field of typed text follows its record.
+    expect(placeholderAlignOf(text(), false, undefined)).toBeUndefined();
+    expect(placeholderAlignOf(signature(), false, undefined)).toBe('center');
+  });
+});
+
 describe('radio buttons', () => {
   const box = BOXES[4]!;
 
   test("each button is named by its group's tooltip and its own option, and says where it comes", () => {
-    expect(projectWidget(radio(), 21, box, true, true, { position: 1, size: 2 })).toMatchObject({
+    expect(
+      projectWidget(radio(), 21, box, true, true, { inGroup: { position: 1, size: 2 } }),
+    ).toMatchObject({
       control: 'toggle',
       kind: 'radio',
       label: 'Plan: monthly',
@@ -495,7 +599,9 @@ describe('radio buttons', () => {
       inGroup: { position: 1, size: 2 },
     });
     // The option is the button's export value: its /Opt entry over its on-state name.
-    expect(projectWidget(radio(), 22, box, true, true, { position: 2, size: 2 })).toMatchObject({
+    expect(
+      projectWidget(radio(), 22, box, true, true, { inGroup: { position: 2, size: 2 } }),
+    ).toMatchObject({
       label: 'Plan: Pay yearly',
       checked: true,
       inGroup: { position: 2, size: 2 },

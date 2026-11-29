@@ -131,6 +131,13 @@ export interface FormFieldBase<C extends Coordinates = PageCoordinates> {
    */
   purpose: string | null;
   /**
+   * The text the form's author wrote to show in the field while it is
+   * empty, such as an example of what to type. It is never the field's
+   * value. The engine keeps it and reads nothing into it. `null` for a
+   * field with none.
+   */
+  placeholder: string | null;
+  /**
    * The user who created the field, as the creating session's identity
    * named them; `null` for a field another tool made, or an anonymous
    * session.

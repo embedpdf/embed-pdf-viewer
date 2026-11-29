@@ -23,6 +23,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
         defaultValue?: string | undefined;
@@ -44,6 +45,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
     }
@@ -59,6 +61,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
         radiosInUnison?: boolean | undefined;
@@ -76,6 +79,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
         edit?: boolean | undefined;
@@ -106,6 +110,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
         multiSelect?: boolean | undefined;
@@ -135,6 +140,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
     }
@@ -150,6 +156,7 @@ export namespace FormFieldDraft {
         groupId?: (string | null) | undefined;
         assignment?: CloudPDF.FieldAssignment | undefined;
         purpose?: (string | null) | undefined;
+        placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
     }

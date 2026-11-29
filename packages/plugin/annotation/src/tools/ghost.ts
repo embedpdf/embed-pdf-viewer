@@ -6,6 +6,7 @@ import {
   resolveClickPlacement,
   unmadeItem,
   type Draft,
+  type LentPaint,
   type Model,
   type Point,
   type RenderItem,
@@ -15,10 +16,16 @@ import {
 import type { Rotation } from '@embedpdf/core-geometry';
 import type { PageRef } from '@embedpdf/engine-core/runtime';
 
-import type { ImageGhost } from '../contract';
-import { setGhostAt, setPlacing, type ForeignPlacement, type GhostPointer } from '../model';
+import type { ImageGhost, ImageGhostPlace } from '../contract';
+import {
+  setGhostAt,
+  setGhostIn,
+  setPlacing,
+  type ForeignPlacement,
+  type GhostPointer,
+} from '../model';
 import type { AnnotationContext, AnnotationServices } from '../services';
-import type { ResolvedTool } from './definitions';
+import { ARMED_STAMP_TOOL_ID, type ResolvedTool } from './definitions';
 import { viewEnv } from '../services/geometry';
 import { annotationOfTool, iconPlaceAt, isIconPlaceKind } from '../write/placement';
 import type { Stamps } from '../write/stamps';
@@ -63,14 +70,35 @@ function stillAClick(draft: Draft | null, placing: ForeignPlacement | null): boo
  * A sibling plugin's gesture with one of this plugin's tools (the form
  * palette's drag-to-place) reports itself through `previewPlacement`, and
  * once it is a drag it paints as a drawing in progress, the same way.
+ *
+ * A lender's tool (a form field tool) paints what the lender paints over the
+ * record it will be (`toolPaintOf`): its live drawing, accent, outline and
+ * placeholder, through the same render path as a lent record, so the ghost is
+ * the field it places, see-through.
+ *
+ * A sibling plugin whose click takes the armed stamp somewhere else (the
+ * signature plugin puts a mark into a field) shows it there with
+ * `hoverGhostIn`: the armed stamp's ghost then sits in that box instead of at
+ * the pointer, until the sibling gives the pointer back, the stamp is armed
+ * again or dropped, or the tool changes.
  */
 export function createGhost(
   ctx: Pick<AnnotationContext, 'state'>,
-  { store, geometry, tools }: Pick<AnnotationServices, 'store' | 'geometry' | 'tools'>,
+  {
+    store,
+    geometry,
+    tools,
+    lending,
+  }: Pick<AnnotationServices, 'store' | 'geometry' | 'tools' | 'lending'>,
   stamps: Pick<Stamps, 'armed'>,
 ) {
   const clearGhost = (): void => {
     ctx.state.update(setGhostAt, null);
+  };
+
+  /** Show the armed stamp's ghost in a box instead of at the pointer; `null` gives it back. */
+  const hoverGhostIn = (place: ImageGhostPlace | null): void => {
+    ctx.state.update(setGhostIn, place);
   };
 
   /** Whether a click with `tool` places something: an armed stamp, an icon, or its click default. */
@@ -129,6 +157,10 @@ export function createGhost(
     return placedShape(annotation, placement);
   };
 
+  /** What the lender paints over what `tool` places on `page`, when the tool is one of its own. */
+  const lentPaintOf = (tool: ResolvedTool, page: PageRef): LentPaint | undefined =>
+    lending.lender()?.toolPaintOf?.(tool.id, page) ?? undefined;
+
   /**
    * What the ghost and a sibling plugin's placement paint on a page, at the
    * view the page shows: the click's annotation at the pointer (`ghost`), and
@@ -147,8 +179,10 @@ export function createGhost(
     ) {
       const shape = clickShape(tool, ghostAt, model);
       if (shape) {
+        const annotation = annotationOfTool(model, tool);
+        const lent = lentPaintOf(tool, ghostAt.page);
         items.push({
-          ...unmadeItem(GHOST_ID, annotationOfTool(model, tool), shape, 'ghost', view),
+          ...unmadeItem(GHOST_ID, annotation, shape, 'ghost', view, undefined, lent),
           ghostOpacity: tool.ghost.opacity,
         });
       }
@@ -167,7 +201,10 @@ export function createGhost(
       });
       const annotation = annotationOfTool(model, placingTool);
       const shape = placement && placedShape(annotation, placement);
-      if (shape) items.push(unmadeItem(PLACING_ID, annotation, shape, 'draft', view));
+      const lent = lentPaintOf(placingTool, placing.page);
+      if (shape) {
+        items.push(unmadeItem(PLACING_ID, annotation, shape, 'draft', view, undefined, lent));
+      }
     }
     return items;
   };
@@ -175,18 +212,31 @@ export function createGhost(
   /**
    * The armed stamp's ghost: its image in the box a click would place it in
    * (`fitStampBox` with the tool's upright turn, as the stamp placement fits
-   * it). The same object while nothing it depends on changes.
+   * it), or in the box a sibling's click would put it in (`ghostIn`). The same
+   * object while nothing it depends on changes.
    */
   let imageGhost: {
     ghostAt: GhostPointer;
     armed: object;
     value: ImageGhost | null;
   } | null = null;
+  let placedGhost: { place: ImageGhostPlace; value: ImageGhost | null } | null = null;
   const getImageGhost = (page: PageRef): ImageGhost | null => {
-    const { ghostAt, placing } = ctx.state.get();
+    const { ghostAt, ghostIn, placing } = ctx.state.get();
     const armed = stamps.armed();
-    if (!ghostAt || !armed || ghostAt.page.objectNumber !== page.objectNumber) return null;
-    if (!stillAClick(store.model().draft, placing)) return null;
+    if (!armed || !stillAClick(store.model().draft, placing)) return null;
+    if (ghostIn) {
+      if (ghostIn.page.objectNumber !== page.objectNumber) return null;
+      if (placedGhost?.place !== ghostIn) {
+        const tool = tools.get(ARMED_STAMP_TOOL_ID);
+        placedGhost = {
+          place: ghostIn,
+          value: tool?.ghost ? { ...ghostIn, opacity: tool.ghost.opacity } : null,
+        };
+      }
+      return placedGhost.value;
+    }
+    if (!ghostAt || ghostAt.page.objectNumber !== page.objectNumber) return null;
     if (imageGhost?.ghostAt !== ghostAt || imageGhost.armed !== armed) {
       const tool = tools.get(ghostAt.toolId);
       const size = geometry.sizeOf(page.objectNumber);
@@ -207,6 +257,7 @@ export function createGhost(
 
   const api = {
     hoverGhostAt,
+    hoverGhostIn,
     clearGhost,
     previewPlacement: (
       toolId: string,

@@ -153,9 +153,18 @@ export function createWidgetLooks({
     rotation: number | null | undefined,
     now = false,
   ): readonly SceneNode[] | null => {
-    const view = fields.view();
-    const field = fieldForWidget(view, numberOf(row.ref));
-    if (!field) return null;
+    const field = fieldForWidget(fields.view(), numberOf(row.ref));
+    return field ? paintIn(row, field, box, rotation, now) : null;
+  };
+
+  /** {@link paint} with the field given: one the view has, or one a tool would place. */
+  const paintIn = (
+    row: WidgetAnnotation,
+    field: FormField,
+    box: Box,
+    rotation: number | null | undefined,
+    now: boolean,
+  ): readonly SceneNode[] | null => {
     const text = formatted.textOf(field);
     const shown: ShownValue = text === null ? {} : { text };
     const painted = paintFontsOf(row, widgetText(row, field, shown));
@@ -204,6 +213,30 @@ export function createWidgetLooks({
     };
   };
 
+  /** A row's live drawing, and the field it draws the row of. */
+  const drawings = new WeakMap<
+    WidgetAnnotation,
+    { field: FormField; painter: (box: Box) => readonly SceneNode[] }
+  >();
+
+  /**
+   * How the painter draws `row` of `field` live, upright in a box (where a gesture has it);
+   * `null` for a field it doesn't draw, or a mark in the box, which only its picture shows. The
+   * same function while the row and its field are the ones it was made for: the annotation
+   * plugin reads another function as another drawing, and makes the lent record again.
+   */
+  const painterIn = (
+    row: WidgetAnnotation,
+    field: FormField,
+  ): ((box: Box) => readonly SceneNode[]) | null => {
+    if (!paints(field) || row.hasMark) return null;
+    const kept = drawings.get(row);
+    if (kept?.field === field) return kept.painter;
+    const painter = (box: Box): readonly SceneNode[] => paintIn(row, field, box, 0, true) ?? [];
+    drawings.set(row, { field, painter });
+    return painter;
+  };
+
   return {
     listShownWidgets: (pageObjectNumber: number) => shownOn(pageObjectNumber),
     getWidgetPainting: (ref: AnnotationRef) => sceneOf(numberOf(ref)),
@@ -213,15 +246,11 @@ export function createWidgetLooks({
       return lookOf(fields.view(), number) !== lookOf(fields.get(), number);
     },
     /**
-     * How the painter draws a widget row live, upright in a box (where a gesture has it); `null`
-     * for one whose field it doesn't draw, or with a mark in it, which only its picture shows.
+     * How the painter draws `row` of `field` live, upright in a box (where a gesture has it): a
+     * placed widget and its field, or the ones a tool would place, as `forms.create` makes
+     * them. `null` for a field it doesn't draw, or a mark in the box, which only its picture shows.
      */
-    painterOf: (row: WidgetAnnotation): ((box: Box) => readonly SceneNode[]) | null => {
-      const field = fieldForWidget(fields.view(), numberOf(row.ref));
-      return field && paints(field) && !row.hasMark
-        ? (box) => paint(row, box, 0, true) ?? []
-        : null;
-    },
+    painterIn,
     getTextEditorLayout: (ref: AnnotationRef, text: string): TextEditorLayout | null => {
       const view = fields.view();
       const number = numberOf(ref);

@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, runInInjectionContext, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ReactiveFormsModule } from '@angular/forms';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +27,7 @@ import {
   EpdfKernelHost,
   type EmbedPdfFeature,
 } from '@embedpdf/angular/runtime';
-import { withInteraction } from '@embedpdf/angular/interaction';
+import { InteractionToken, withInteraction } from '@embedpdf/angular/interaction';
 import { withRender } from '@embedpdf/angular/render';
 import { EpdfForm, EpdfFormLayer, FormToken, toFieldRef, withForm } from '@embedpdf/angular/form';
 import { EpdfSignature, withSignature } from '@embedpdf/angular/signature';
@@ -194,6 +194,26 @@ describe('<epdf-form-layer> over fields made from code', () => {
         (node) => node.componentInstance instanceof FormPage,
       );
       expect((shell.componentInstance as FormPage).presses).toBe(0);
+
+      // Under a tool that neither fills nor designs (zoom, a stamp, a pen), the controls still
+      // show, their edges too, but the layer is inert: no pointer and no input, so the tool works
+      // over them. Back on the pointer, they take input again.
+      const interaction = kernelOf(fixture).capability(InteractionToken);
+      const agree = () =>
+        element(fixture).querySelector<HTMLElement>('[role="checkbox"][aria-label="agree"]')!;
+      expect(agree().closest('[inert]')).toBeNull();
+      interaction.activateTool('zoom');
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(agree().closest('[inert]')).not.toBeNull();
+      });
+      expect(host.getLayerMode()).toBe('show');
+      expect(agree().style.boxShadow).toContain('#ea580c');
+      interaction.activateTool('pointer');
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(agree().closest('[inert]')).toBeNull();
+      });
     },
   );
 });
@@ -635,6 +655,62 @@ describe('EpdfForm', () => {
       await fixture.whenStable();
       expect(billing.name.disabled).toBe(true);
       expect(input.disabled).toBe(true);
+    },
+  );
+
+  it(
+    'has the Building forms page’s methods: a field’s settings, a box added and its look changed',
+    { timeout: 45_000 },
+    async () => {
+      const bytes = new Uint8Array(await readFile(resolve(fixtures, 'hello_world.pdf')));
+      const fixture = await mount(
+        viewerHost({
+          template: '',
+          config: {
+            engine: realEngine,
+            initialDocuments: [{ source: { kind: 'bytes', id: 'blank', bytes } }],
+          },
+          features: [withInteraction(), withForm()],
+        }),
+      );
+      await vi.waitFor(() => expect(kernelOf(fixture).tryCapability(FormToken)).toBeTruthy(), {
+        timeout: 20_000,
+      });
+      await kernelOf(fixture).capability(FormToken).refresh();
+      // The service an app injects, not the plugin's capability.
+      const form = fixture.debugElement.injector.get(EpdfForm);
+      const viewer = fixture.debugElement.injector.get(EpdfKernelHost);
+      const page = viewer.kernel()!.documents.getPage(0, 'blank')!.ref;
+      const at = (y: number, size = 20) => ({ page, rect: { x: 72, y, width: 160, height: size } });
+      const { field: text } = await form.create({ kind: 'text', name: 'iban', widgets: [at(100)] });
+      const { field: box } = await form.create({
+        kind: 'checkbox',
+        name: 'agree',
+        widgets: [{ page, rect: { x: 72, y: 140, width: 16, height: 16 } }],
+      });
+
+      // getFieldSettings() describes a field for a panel: a text field's placeholder, with how
+      // its text is written and the most characters it takes; a checkbox has no such setting.
+      const placeholderOf = (ref: typeof text.ref) =>
+        form.getFieldSettings(ref)?.properties.find((each) => each.key === 'placeholder');
+      expect(placeholderOf(text.ref)).toMatchObject({ control: 'text', trimmed: true });
+      const setting = placeholderOf(text.ref);
+      expect(setting && 'maxLength' in setting && setting.maxLength).toBeGreaterThan(0);
+      expect(placeholderOf(box.ref)).toBeUndefined();
+      // It is a read: a computed that calls it follows the field.
+      const held = runInInjectionContext(fixture.debugElement.injector, () =>
+        computed(() => form.getFieldSettings(text.ref)?.values['placeholder'] ?? null),
+      );
+      expect(held()).toBeNull();
+      await form.update(text.ref, { placeholder: 'NL12 ABCD 0123 4567 89' });
+      await fixture.whenStable();
+      expect(held()).toBe('NL12 ABCD 0123 4567 89');
+
+      // addWidget() shows the checkbox in one more place, and updateWidget() changes that box.
+      const added = await form.addWidget(box.ref);
+      expect(added.field.widgets).toHaveLength(2);
+      const restyled = await form.updateWidget(added.widget.ref, { color: '#ff0000' });
+      expect(restyled.widget.color).toBe('#ff0000');
     },
   );
 });

@@ -223,6 +223,7 @@ export type {
   MeasureFromRatioOptions,
   FormFieldRef,
   FormField,
+  FieldAssignment,
   FieldSignatureLock,
   FormFieldFormat,
   FormFieldFormatWritable,

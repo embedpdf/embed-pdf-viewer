@@ -36,6 +36,8 @@ interface FormFieldPatchBase {
   assignment?: FieldAssignment;
   /** What the field's value means; `null` takes the purpose away. */
   purpose?: string | null;
+  /** The text shown in the field while it is empty; `null` takes the placeholder away. */
+  placeholder?: string | null;
   /**
    * The field's scripts, by event (JavaScript only): a script sets one,
    * `null` removes it, an event left out keeps what it has. Adding a

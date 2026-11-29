@@ -150,6 +150,17 @@ export const pl: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: 'Projektowanie formularza',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': 'Pole imienia i nazwiska',
+        'form-email': 'Pole adresu e-mail',
+        'form-organization': 'Pole organizacji',
+        'form-organization-title': 'Pole stanowiska',
+        'form-date-signed': 'Pole daty podpisania',
+        'form-initials': 'Pole inicjałów',
+        'form-image': 'Pole obrazu',
+      },
       redact: {
         mark: 'Oznacz do zaczernienia',
         applyAll: 'Zastosuj zaczernienia',
@@ -475,13 +486,33 @@ export const pl: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: 'Imię i nazwisko',
+        email: 'E-mail',
+        organization: 'Organizacja',
+        'organization-title': 'Stanowisko',
+        'date-signed': 'Data podpisania',
+        signature: 'Podpis',
+        initials: 'Inicjały',
+      },
+      // What the day of signing tells the person whose date it is, as its tooltip: the form
+      // plugin's string, here so it reads the same in every language the viewer has.
+      hints: { 'date-signed': 'Wypełniane przy podpisywaniu' },
+      // What a field anyone fills in reads as after its name: the form plugin's string too.
+      anyone: 'Każdy',
       settings: {
         name: 'Nazwa',
         tooltip: 'Etykietka narzędzia',
+        placeholder: 'Tekst zastępczy',
         required: 'Wymagane',
         readOnly: 'Tylko do odczytu',
         noExport: 'Nie eksportuj',
         group: 'Wypełnia',
+        assignment: 'Wypełnia',
+        purpose: 'Przeznaczenie',
+        format: 'Format',
         defaultValue: 'Wartość domyślna',
         maxLength: 'Maksymalna długość',
         multiline: 'Wiele wierszy',

@@ -15,14 +15,17 @@
 import { reload, type MirrorReload } from '@embedpdf/core';
 import {
   annotationKey,
+  assignmentsEqual,
   reorderPart,
   type AnnotationRef,
   type DocumentEvent,
+  type FieldAssignment,
   type FormField,
   type FormFieldRef,
   type FormSnapshot,
   type FormWidget,
   type PageRef,
+  type PdfActionTree,
   type WidgetAnnotation,
 } from '@embedpdf/engine-core/runtime';
 
@@ -401,10 +404,14 @@ export const placeOf = (row: WidgetAnnotation): WidgetPlace => ({
   rect: row.rect,
 });
 
-/** One widget on its page: its address, where it is and its look. */
+/** One widget on its page: its address, where it is, its look, and whether it holds a mark. */
 export interface PageWidget extends WidgetPlace {
   readonly ref: AnnotationRef;
   readonly look: FormWidgetLook;
+  /** A mark is drawn in the box: a signature field's, drawn without signing. */
+  readonly hasMark: boolean;
+  /** The box is an image field's: it shows its button's image alone and does nothing of its own (`isImageBox`). */
+  readonly imageBox: boolean;
 }
 
 /** One page's widgets: widget annotation object number → where it is and how it looks. */
@@ -423,6 +430,43 @@ export const hasArea = (row: WidgetAnnotation): boolean =>
  */
 export const shownOnScreen = (row: WidgetAnnotation): boolean =>
   !row.hidden && !row.noView && hasArea(row);
+
+/** Acrobat's image field press: a script that asks for a picture, and nothing else. */
+const IMPORTS_ICON = /^\s*event\.target\.buttonImportIcon\(\s*\)\s*;?\s*$/;
+
+/** Whether an action tree is Acrobat's import-icon script alone. */
+const importsIcon = (tree: PdfActionTree): boolean =>
+  tree.root?.type === 'javascript' &&
+  IMPORTS_ICON.test(tree.root.script) &&
+  tree.root.next.length === 0;
+
+/**
+ * Whether a widget is an image box: a push button's box that shows its image alone
+ * (`layout: 'image'`) and does nothing of its own. Every event of the box's actions (`activate`,
+ * `mouseUp`, `mouseDown`, `cursorEnter`, `cursorExit`, `focus`, `blur` and the page events) is
+ * empty, but a press (`activate` or `mouseUp`) may hold Acrobat's import-icon script
+ * (`event.target.buttonImportIcon()`), which every image field Acrobat makes has. So an icon-only
+ * print or submit button stays a button. Never by the field's name, nor by whether it holds an
+ * image.
+ */
+export function isImageBox(row: WidgetAnnotation): boolean {
+  if (row.fieldKind !== 'pushbutton' || row.layout !== 'image') return false;
+  for (const [event, tree] of Object.entries(row.actions ?? {})) {
+    if (!tree) continue;
+    if ((event === 'activate' || event === 'mouseUp') && importsIcon(tree)) continue;
+    return false;
+  }
+  return true;
+}
+
+/** Whether a field is an image field: a push button one of whose boxes is an image box. */
+export function isImageField(index: FieldIndex, field: FormField): boolean {
+  if (field.kind !== 'pushbutton') return false;
+  return field.widgets.some((widget) => {
+    const row = widgetRowOf(index, widget.objectNumber);
+    return row !== null && isImageBox(row);
+  });
+}
 
 /** The widgets one page shows, from the form's widget rows. */
 export function pageWidgetsOf(index: FieldIndex, pageObjectNumber: number): PageWidgets {
@@ -443,6 +487,8 @@ export function pageWidgetsOf(index: FieldIndex, pageObjectNumber: number): Page
         fontSize: row.fontSize ?? null,
         textAlign: row.textAlign ?? 'left',
       },
+      hasMark: row.hasMark,
+      imageBox: isImageBox(row),
     };
   }
   return widgets;
@@ -501,6 +547,8 @@ export function widgetRowOf(index: FieldIndex, annotObjectNumber: number): Widge
 export interface WidgetHit extends WidgetPlace {
   readonly annotObjectNumber: number;
   readonly field: FormField;
+  /** The box is an image field's: it shows its button's image alone and does nothing of its own (`isImageBox`). */
+  readonly imageBox: boolean;
 }
 
 export const boxContains = (box: Box, point: { x: number; y: number }): boolean =>
@@ -517,14 +565,14 @@ export function widgetAt(
 ): WidgetHit | null {
   if (!widgets) return null;
   let best: WidgetHit | null = null;
-  for (const [key, { box, rotation, rect }] of Object.entries(widgets)) {
+  for (const [key, { box, rotation, rect, imageBox }] of Object.entries(widgets)) {
     // Where it stands is what the point is on: a quarter turn keeps its area.
     if (!boxContains(rect, point)) continue;
     const annotObjectNumber = Number(key);
     const field = fieldForWidget(index, annotObjectNumber);
     if (!field) continue;
     if (!best || rect.width * rect.height < best.rect.width * best.rect.height) {
-      best = { annotObjectNumber, field, box, rotation, rect };
+      best = { annotObjectNumber, field, box, rotation, rect, imageBox };
     }
   }
   return best;
@@ -547,22 +595,55 @@ export interface NamedGroup {
 
 const NO_NAMED_GROUPS: readonly NamedGroup[] = Object.freeze([]);
 
+/** Nobody's: the assignment of a field in no group, and where the design assignment starts. */
+export const UNASSIGNED: FieldAssignment = Object.freeze({ kind: 'unassigned' });
+
+/** Anyone's: every signer may fill the field in. */
+export const ANYONE: FieldAssignment = Object.freeze({ kind: 'anyone' });
+
+/** What a field is and what it is for, as a field, a draft or a tool says them. */
+interface KindAndPurpose {
+  readonly kind: FormField['kind'];
+  readonly purpose?: string | null | undefined;
+}
+
 /**
- * The plugin's session state: the box the cursor is in, the group that fields placed with a
- * tool go in, and who the app says this document's groups are. A write in flight shows in the
- * mirror's view.
+ * Whether the field is the day its signer signed (the purpose `date-signed`). Nobody types it:
+ * it is written for the signer, so nobody is asked for it.
+ */
+export const isSigningDate = (field: { readonly purpose?: string | null | undefined }): boolean =>
+  field.purpose === 'date-signed';
+
+/**
+ * Whether a field can be one anyone fills in. A signature field can't, and neither can the day
+ * of signing: each belongs to one signing, and a field for anyone is every signer's. A group's
+ * and nobody's are both one party: a form without groups has one, whoever fills it in.
+ */
+export const takesAnyone = (field: KindAndPurpose): boolean =>
+  field.kind !== 'signature' && !isSigningDate(field);
+
+/** Why {@link takesAnyone} says no, as a refused write says it. */
+export const anyoneRefusalOf = (field: KindAndPurpose): string =>
+  field.kind === 'signature'
+    ? 'a signature field is signed by one signer, so it is never for anyone'
+    : 'the day of signing is one signer’s, so a `date-signed` field is never for anyone';
+
+/**
+ * The plugin's session state: the box the cursor is in, who fields placed with a tool are for
+ * (a group, anyone or nobody), and who the app says this document's groups are. A write in
+ * flight shows in the mirror's view.
  */
 export interface FormModel {
   readonly focused: FocusedWidget | null;
-  /** The group a field placed with a tool goes in; `null` when it names none. */
-  readonly designGroup: string | null;
+  /** Who a field placed with a tool is for; nobody (`unassigned`) at first. */
+  readonly designAssignment: FieldAssignment;
   /** The groups the app named, in its order, each id once. */
   readonly groups: readonly NamedGroup[];
 }
 
 export const initialFormModel = (): FormModel => ({
   focused: null,
-  designGroup: null,
+  designAssignment: UNASSIGNED,
   groups: NO_NAMED_GROUPS,
 });
 
@@ -577,7 +658,9 @@ export function setGroups(state: FormModel, groups: readonly NamedGroup[]): Form
   return same ? state : { ...state, groups };
 }
 
-/** Name the group that fields placed with a tool go in; the same group changes nothing. */
-export function setDesignGroup(state: FormModel, groupId: string | null): FormModel {
-  return state.designGroup === groupId ? state : { ...state, designGroup: groupId };
+/** Say who fields placed with a tool are for; the same assignment changes nothing. */
+export function setDesignAssignment(state: FormModel, assignment: FieldAssignment): FormModel {
+  return assignmentsEqual(state.designAssignment, assignment)
+    ? state
+    : { ...state, designAssignment: Object.freeze({ ...assignment }) };
 }

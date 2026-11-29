@@ -35,6 +35,7 @@ const textField: FormField = {
   assignment: { kind: 'unassigned' },
   lockedBy: null,
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,

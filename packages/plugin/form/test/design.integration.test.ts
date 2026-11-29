@@ -435,14 +435,21 @@ describe('design through lending', () => {
       expect(settings.properties.map((each) => each.key)).toEqual([
         'name',
         'alternateName',
+        // What it shows while it is empty: a text field has room for one.
+        'placeholder',
         'required',
         'readOnly',
         'noExport',
+        // Who fills it in, whole: nobody, or anyone, while the user may make such a field.
+        'assignment',
+        // What the field is for, and the shape of a text field's value: new with the engine's two facts.
+        'purpose',
         'defaultValue',
         'maxLength',
         'multiline',
         'password',
         'comb',
+        'format',
       ]);
       // Each label has its translation key, as a panel reads it.
       for (const setting of settings.properties) {

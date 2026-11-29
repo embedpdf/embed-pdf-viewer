@@ -66,10 +66,10 @@ import {
   type ShownWidget,
   type WidgetPainting,
 } from '@embedpdf/plugin-form/contract/host';
-import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 import { RenderToken } from '@embedpdf/plugin-render/contract/host';
 import { SignatureToken } from '@embedpdf/plugin-signature/contract';
 import {
+  autocompleteOf,
   bindFieldFocus,
   claimClick,
   createFieldControlPress,
@@ -77,6 +77,7 @@ import {
   createTextFieldEditor,
   fieldControlFor,
   fieldControlPlaceOf,
+  fieldPlaceholderStyleOf,
   FORM_CONTROL_FILL,
   formColorsOf,
   isClickClaimed,
@@ -103,6 +104,7 @@ export type { FieldControlFrame } from '@embedpdf/web';
 
 import { NativeListBox } from './form-listbox';
 import { FormFocusRing } from './form-focus-ring';
+import { INERT } from './inert';
 import { usePaintsPagePart } from './page-layers';
 import {
   shallowArray,
@@ -257,7 +259,9 @@ function WidgetBox({
   const wrap = useIsolated<HTMLDivElement>(onPress, !embedded);
   const frame = rectInPixels(item.box, page.transform);
   const widget = item.annotationRef;
-  const takesInput = !item.disabled && !embedded;
+  // While the layer only shows its controls (an `inert` layer), no box lends the cursor a way in.
+  const filling = useSelector(FormHostToken, (host) => host.getLayerMode() === 'fill');
+  const takesInput = !item.disabled && !embedded && filling;
   const radio = item.control === 'toggle' && item.kind === 'radio';
   useEffect(
     () =>
@@ -277,7 +281,7 @@ function WidgetBox({
         }}
         style={{
           ...widgetBoxStyleOf(
-            { look: item.look, accent: item.accent },
+            { look: item.look, accent: item.accent, yours: item.yours },
             { left: 0, top: 0, width: frame.width, height: frame.height },
             colors,
             { edge },
@@ -307,6 +311,25 @@ function WidgetBox({
     >
       {children}
     </div>
+  );
+}
+
+/**
+ * What an empty field shows for its purpose: the layer's paint over the field's picture, never
+ * the field's value. Mounted only for a box that has a placeholder, so a form without purposes
+ * draws what it drew before. Its color is the form's `fields.placeholder`.
+ */
+function FieldPlaceholder({ item, page }: { item: FormWidgetItem; page: PageContextValue }) {
+  const color = useSelector(FormHostToken, (form) => form.getSettings().fields.placeholder);
+  const frame = rectInPixels(item.box, page.transform);
+  return (
+    <span
+      aria-hidden="true"
+      data-epdf-placeholder=""
+      style={fieldPlaceholderStyleOf(item, frame, color)}
+    >
+      {item.placeholder}
+    </span>
   );
 }
 
@@ -342,6 +365,11 @@ const TextControl = React.memo(function TextControl({ item, page, colors }: Cont
     value: draft,
     maxLength: item.maxLength ?? undefined,
     'aria-label': item.label,
+    // What the field is for: the browser may offer the person's saved value, and a screen
+    // reader hears what an empty box asks for.
+    autoComplete: autocompleteOf(item.purpose),
+    'aria-placeholder': item.placeholder ?? undefined,
+    'aria-description': item.hint ?? undefined,
     disabled: item.disabled,
     onFocus: editor.focus,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -355,12 +383,22 @@ const TextControl = React.memo(function TextControl({ item, page, colors }: Cont
   return (
     // A click runs the widget's action too, as in Acrobat: the editor's
     // focus click bubbles here, a read-only field's lands here directly.
-    <WidgetBox item={item} page={page} colors={colors} onClick={activate}>
+    <WidgetBox
+      item={item}
+      page={page}
+      colors={colors}
+      onClick={activate}
+      title={item.hint ?? undefined}
+    >
       {item.multiline ? (
         <textarea {...editorProps} />
       ) : (
         <input {...editorProps} type={item.password ? 'password' : 'text'} />
       )}
+      {/* Above the editor, which is opaque while focused; gone with the first character typed. */}
+      {item.placeholder !== null && draft === '' ? (
+        <FieldPlaceholder item={item} page={page} />
+      ) : null}
     </WidgetBox>
   );
 });
@@ -418,12 +456,19 @@ const ComboControl = React.memo(function ComboControl({
   const activate = useWidgetActivation(item.annotationRef);
   const [focused, setFocused] = useState(false);
   return (
-    <WidgetBox item={item} page={page} colors={colors} onClick={activate}>
+    <WidgetBox
+      item={item}
+      page={page}
+      colors={colors}
+      onClick={activate}
+      title={item.hint ?? undefined}
+    >
       {/* Controlled, never made again on a change: a new select would drop the focus to the page
           while the old one never reports its blur. */}
       <select
         value={item.selected[0] ?? ''}
         aria-label={item.label}
+        aria-description={item.hint ?? undefined}
         disabled={item.disabled}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -444,6 +489,7 @@ const ComboControl = React.memo(function ComboControl({
           </option>
         ))}
       </select>
+      {item.placeholder !== null ? <FieldPlaceholder item={item} page={page} /> : null}
       <FormFocusRing visible={focused} color={colors.focus} />
     </WidgetBox>
   );
@@ -561,6 +607,47 @@ const SignatureControl = React.memo(function SignatureControl({
           }}
         />
       ) : null}
+      {item.placeholder !== null ? <FieldPlaceholder item={item} page={page} /> : null}
+    </WidgetBox>
+  );
+});
+
+/**
+ * An image field's box: with the signature plugin, a press makes the field the target, where
+ * the next mark the person picks goes in as its picture, empty or filled, as a signature box's
+ * press does. It runs no script. Without the signature plugin, the box is only its picture.
+ */
+const ImageControl = React.memo(function ImageControl({
+  item,
+  page,
+  colors,
+}: ControlProps<'image'>) {
+  const signature = useOptionalCapability(SignatureToken);
+  const actionable = signature !== null && !item.disabled;
+  return (
+    <WidgetBox
+      item={item}
+      page={page}
+      colors={colors}
+      focusable={actionable}
+      style={{ cursor: actionable ? 'pointer' : 'default' }}
+    >
+      {actionable ? (
+        <button
+          type="button"
+          aria-label={item.label}
+          data-has-image={item.hasImage ? '' : undefined}
+          onClick={() => signature.setTarget(item.fieldRef)}
+          style={{
+            ...FORM_CONTROL_FILL,
+            padding: 0,
+            border: 0,
+            background: 'transparent',
+            cursor: 'inherit',
+          }}
+        />
+      ) : null}
+      {item.placeholder !== null ? <FieldPlaceholder item={item} page={page} /> : null}
     </WidgetBox>
   );
 });
@@ -635,6 +722,8 @@ function nativeControlOf(
       return <ButtonControl key={key} item={item} page={page} colors={colors} />;
     case 'signature':
       return <SignatureControl key={key} item={item} page={page} colors={colors} />;
+    case 'image':
+      return <ImageControl key={key} item={item} page={page} colors={colors} />;
   }
 }
 
@@ -732,18 +821,18 @@ function sameCustomControl(before: CustomControlProps, after: CustomControlProps
  * them in with. Put it above the page's picture (`<RenderLayer>`, and
  * `<AnnotationLayer>` when the annotation plugin is registered); while it's
  * there, the render layer leaves the fields out of the page's picture. The
- * controls show while the active tool fills forms (the `pointer` and `pan`
- * tools do), and stand down in design mode, where fields are boxes you
- * select and move. `controls` draws some boxes with components of yours,
- * which show and stand down with the layer's own.
+ * controls take input while the active tool fills forms (the `pointer` and
+ * `pan` tools do), and stand down in design mode, where fields are boxes you
+ * select and move. Under any other tool (a stamp, a pen) they show but are
+ * `inert`, so the tool works over them (the form plugin's `getLayerMode()`).
+ * `controls` draws some boxes with components of yours, which show, take
+ * input and stand down with the layer's own.
  */
 export function FormLayer({ controls }: FormLayerProps) {
   const page = usePage();
   const form = useCapability(FormHostToken);
   const colors = useFormColors();
-  const active = useSelector(InteractionToken, (interaction) =>
-    interaction.activeToolEnables('form-fill'),
-  );
+  const mode = useSelector(FormHostToken, (host) => host.getLayerMode());
   usePaintsPagePart(page.ref, 'formFields');
 
   useEffect(() => {
@@ -756,7 +845,7 @@ export function FormLayer({ controls }: FormLayerProps) {
     shallowArray,
   );
   const looks = useFieldLooks(page);
-  const shown = active ? items : NO_ITEMS;
+  const shown = mode === 'design' ? NO_ITEMS : items;
   // The boxes a control of the app's draws, by widget: each draws its field's picture itself.
   const custom = useMemo(() => {
     const drawn = new Map<string, FieldControl>();
@@ -779,7 +868,10 @@ export function FormLayer({ controls }: FormLayerProps) {
   );
 
   return (
-    <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+    <div
+      style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
+      {...(mode === 'show' ? INERT : {})}
+    >
       <FieldPictures page={page} looks={pictures} />
       {shown.map((item) => {
         const key = `${item.key}:${item.annotObjectNumber}`;

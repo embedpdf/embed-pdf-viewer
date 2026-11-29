@@ -3,11 +3,10 @@
  * app made up). The engine keeps it with the field and reads nothing into
  * it; what a purpose does is its reader's to decide.
  */
-import { EngineError } from '../errors/EngineError';
-import { EngineErrorCode } from '../errors/EngineErrorCode';
+import { checkedFieldText, FIELD_TEXT_MAX_LENGTH, isFieldText } from './fieldText';
 
 /** The most characters a purpose has. */
-export const FIELD_PURPOSE_MAX_LENGTH = 256;
+export const FIELD_PURPOSE_MAX_LENGTH = FIELD_TEXT_MAX_LENGTH;
 
 /**
  * Whether `purpose` is one a field takes: 1 to 256 characters, with no white
@@ -16,13 +15,7 @@ export const FIELD_PURPOSE_MAX_LENGTH = 256;
  * stored cut short.
  */
 export function isFieldPurpose(purpose: unknown): purpose is string {
-  return (
-    typeof purpose === 'string' &&
-    purpose.length >= 1 &&
-    purpose.length <= FIELD_PURPOSE_MAX_LENGTH &&
-    purpose.trim() === purpose &&
-    !purpose.includes('\u0000')
-  );
+  return isFieldText(purpose);
 }
 
 /**
@@ -31,14 +24,5 @@ export function isFieldPurpose(purpose: unknown): purpose is string {
  * refused with `InvalidArg`, not trimmed.
  */
 export function checkedPurpose(purpose: unknown): string | null {
-  if (purpose === undefined || purpose === null) return null;
-  if (!isFieldPurpose(purpose)) {
-    throw new EngineError(
-      EngineErrorCode.InvalidArg,
-      "a field's purpose is 1 to 256 characters with no space at its start or end and no NUL " +
-        'character, or null for none',
-      { details: { field: 'purpose' } },
-    );
-  }
-  return purpose;
+  return checkedFieldText(purpose, 'purpose');
 }

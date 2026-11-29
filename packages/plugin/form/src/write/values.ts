@@ -54,8 +54,11 @@ export function createValueWrites(
     operation: string,
     options?: OperationOptions,
   ): Promise<FormSetValueResult> => {
+    // Who may write a value, and what checks it (the form's scripts, the field's own format),
+    // is in the form's fields: a write made before they are read waits for them, as a batch does.
+    if (!fields.view().snapshot) await fields.settled();
     const known = fieldByRef(fields.view(), ref);
-    // A field the form doesn't show yet is the engine's to answer (`not-found`).
+    // A field the form doesn't have is the engine's to answer (`not-found`).
     if (known) rights.assertMayFill(known, operation);
     const { result } = await fill(
       {
@@ -78,11 +81,12 @@ export function createValueWrites(
   /**
    * Plain values for several fields, as one change with one recalculation. A value its field
    * can't take, or a field the session may not fill in, fails on its own; the rest go together,
-   * and fail together when the engine refuses them.
+   * and fail together when the engine refuses them. `operation` is the verb a refusal names.
    */
   const fillPlain = async (
     entries: readonly { readonly ref: FormFieldRef; readonly value: FormFieldValue }[],
     options?: OperationOptions,
+    operation = 'form.setValues',
   ): Promise<{
     applied: FormFieldRef[];
     failed: { ref: FormFieldRef; error: PluginErrorInfo }[];
@@ -95,7 +99,7 @@ export function createValueWrites(
       try {
         const field = fieldByRef(index, entry.ref);
         if (!field) throw new PluginError('not-found', 'form', 'no form field has this ref');
-        rights.assertMayFill(field, 'form.setValues');
+        rights.assertMayFill(field, operation);
         fieldValueWriteOf(field, entry.value);
         accepted.push({ ref: field.ref, value: entry.value });
       } catch (error) {
@@ -167,6 +171,8 @@ export function createValueWrites(
   };
 
   return {
+    /** Several fields' plain values as one change, for the verbs that write them (write/prefill.ts). */
+    fillPlain,
     /** A text field's write, for the text being typed (write/typing.ts). */
     setText: (ref: FormFieldRef, text: string): Promise<FormSetValueResult> =>
       commit(ref, { value: text }, 'form.setValue'),

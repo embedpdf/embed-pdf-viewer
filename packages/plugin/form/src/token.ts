@@ -11,7 +11,9 @@ export const FormToken = createCapabilityToken<FormCapability>('form', {
   promises: {
     setValue: true,
     setValues: true,
+    setButtonImage: true,
     importValues: true,
+    prefill: true,
     reset: true,
     activateWidget: true,
     export: true,
@@ -23,6 +25,7 @@ export const FormToken = createCapabilityToken<FormCapability>('form', {
     duplicateWidgets: true,
     update: true,
     moveToGroup: true,
+    assign: true,
     delete: true,
     removeWidget: true,
     updateWidget: true,

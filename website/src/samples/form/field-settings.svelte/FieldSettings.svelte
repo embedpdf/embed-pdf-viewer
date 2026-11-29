@@ -4,11 +4,20 @@
   import { useInteraction } from '@embedpdf/svelte/interaction';
   import { useAnnotation } from '@embedpdf/svelte/annotation';
   import { toFieldRef, useForm, useFormState } from '@embedpdf/svelte/form';
+  import type { FormFieldSettings } from '@embedpdf/svelte/form';
 
   const form = useForm();
   const annotation = useAnnotation();
   const interaction = useInteraction();
   const formState = useFormState();
+
+  /** A field's Placeholder setting, as the form describes it: `null` for a kind that shows none. */
+  function placeholderSettingOf(settings: FormFieldSettings | null) {
+    for (const setting of settings?.properties ?? []) {
+      if (setting.key === 'placeholder') return setting;
+    }
+    return null;
+  }
 
   // On load: design mode, with the name field selected.
   let started = false;
@@ -25,6 +34,7 @@
 
 {#if formState.selectedField}
   {@const field = formState.selectedField}
+  {@const placeholder = placeholderSettingOf(form.getFieldSettings(field.ref))}
   <div class="panel">
     <label class="setting">
       Name
@@ -46,6 +56,18 @@
           void form.update(field.ref, { alternateName: event.currentTarget.value || null })}
       />
     </label>
+    {#if placeholder}
+      <label class="setting">
+        Placeholder
+        <input
+          class="input"
+          maxlength={placeholder.maxLength}
+          value={field.placeholder ?? ''}
+          onblur={(event) =>
+            void form.update(field.ref, { placeholder: event.currentTarget.value.trim() || null })}
+        />
+      </label>
+    {/if}
     <label class="check">
       <input
         type="checkbox"

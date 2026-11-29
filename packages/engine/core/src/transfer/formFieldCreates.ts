@@ -33,6 +33,7 @@ import {
   takesFormat,
   type FormFieldFormatWritable,
 } from '../forms/format';
+import { isFieldPlaceholder } from '../forms/placeholder';
 import { isFieldPurpose } from '../forms/purpose';
 import { annotationKey } from '../identity/annotationKey';
 import type { PageRef } from '../identity/PageRef';
@@ -164,6 +165,7 @@ export function fieldDraftOf(
     // Who filled the field in; its writer decides whether it keeps that.
     assignment: field.assignment,
     ...(isFieldPurpose(field.purpose) ? { purpose: field.purpose } : {}),
+    ...(isFieldPlaceholder(field.placeholder) ? { placeholder: field.placeholder } : {}),
     ...(Object.keys(actions).length > 0 ? { actions } : {}),
     widgets,
   };

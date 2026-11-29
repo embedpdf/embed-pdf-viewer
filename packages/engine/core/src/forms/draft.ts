@@ -99,6 +99,13 @@ interface FormFieldDraftBase {
    */
   purpose?: string | null;
   /**
+   * The text to show in the field while it is empty, such as an example of
+   * what to type: 1 to 256 characters with no space at its start or end.
+   * It is kept with the field and is never its value. Left out or `null`,
+   * the field has none.
+   */
+  placeholder?: string | null;
+  /**
    * The field's scripts, by event (JavaScript only). A `calculate` script
    * puts the field at the end of the form's calculation order. Writing a
    * script takes `doc.forms.script` too.

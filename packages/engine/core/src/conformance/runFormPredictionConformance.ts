@@ -140,6 +140,12 @@ const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => 
     { name: 'text unassigned by name', draft: text({ assignment: { kind: 'unassigned' } }) },
     { name: 'text with a purpose', draft: text({ purpose: 'email' }) },
     { name: 'text with no purpose by name', draft: text({ purpose: null }) },
+    { name: 'text with a placeholder', draft: text({ placeholder: 'NL12 ABCD 0123 4567 89' }) },
+    {
+      name: 'text with a placeholder in Hebrew and a purpose',
+      draft: text({ placeholder: '\u05e9\u05dd \u05de\u05dc\u05d0', purpose: 'name' }),
+    },
+    { name: 'text with no placeholder by name', draft: text({ placeholder: null }) },
     {
       name: 'text with a date format',
       draft: text({ format: { kind: 'date', pattern: 'dd/mm/yyyy' }, purpose: 'date-signed' }),
@@ -202,6 +208,15 @@ const CREATES: readonly { name: string; draft: (page: PageRef, name: string) => 
         kind: 'signature',
         name,
         purpose: 'signature',
+        widgets: [{ page, rect: box(72, 500, 160, 48) }],
+      }),
+    },
+    {
+      name: 'signature field with a placeholder',
+      draft: (page, name) => ({
+        kind: 'signature',
+        name,
+        placeholder: 'Sign here',
         widgets: [{ page, rect: box(72, 500, 160, 48) }],
       }),
     },
@@ -470,6 +485,21 @@ const CASES: readonly PredictionCase[] = [
     op: { type: 'update', patch: { purpose: null } },
   },
   {
+    name: 'update: a placeholder',
+    draft: text(),
+    op: { type: 'update', patch: { placeholder: 'name@example.com' } },
+  },
+  {
+    name: 'update: another placeholder, beside a purpose',
+    draft: text({ placeholder: 'name@example.com', purpose: 'email' }),
+    op: { type: 'update', patch: { placeholder: '\u{1f642} \u05d3\u05d5\u05d0\u05e8' } },
+  },
+  {
+    name: 'update: the placeholder taken away',
+    draft: text({ placeholder: 'name@example.com' }),
+    op: { type: 'update', patch: { placeholder: null } },
+  },
+  {
     name: 'update: a date format',
     draft: text(),
     op: { type: 'update', patch: { format: { kind: 'date', pattern: 'yyyy-mm-dd' } } },
@@ -640,6 +670,11 @@ const REFUSALS: readonly PredictionCase[] = [
     name: 'a purpose with space around it',
     draft: text(),
     op: { type: 'update', patch: { purpose: ' email ' } },
+  },
+  {
+    name: 'a placeholder with space around it',
+    draft: text(),
+    op: { type: 'update', patch: { placeholder: ' name@example.com ' } },
   },
   {
     name: 'an assignment and a groupId in one update',

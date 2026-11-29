@@ -33,6 +33,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -75,6 +76,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -123,6 +125,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -172,6 +175,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -221,6 +225,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -269,6 +274,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -304,6 +310,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -338,6 +345,7 @@ export namespace FormField {
         assignment: CloudPDF.FieldAssignment;
         lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;

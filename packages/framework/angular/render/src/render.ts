@@ -38,6 +38,7 @@ export class EpdfRender extends pluginService({
   token: RenderToken,
   methods: [
     'canRender',
+    'canRenderThumbnail',
     'renderPage',
     'renderThumbnail',
     'renderPages',
@@ -45,6 +46,8 @@ export class EpdfRender extends pluginService({
     'getRenderEpoch',
     'invalidate',
     'getPictureState',
+    'handOverPictures',
+    'getPicturePainter',
     'canSnapshot',
     'getSnapshot',
     'clearSnapshot',

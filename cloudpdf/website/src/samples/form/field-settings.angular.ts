@@ -67,6 +67,18 @@ const forms: OpenInput = { kind: 'grant', grant: 'shr_eBRW5E3MpolzD8G36Alp30EF' 
                 (blur)="form.update(field.ref, { alternateName: tooltip.value || null })"
               />
             </label>
+            @if (placeholderSetting(field); as placeholder) {
+              <label class="setting">
+                Placeholder
+                <input
+                  #typed
+                  class="input"
+                  [maxLength]="placeholder.maxLength"
+                  [value]="field.placeholder ?? ''"
+                  (blur)="form.update(field.ref, { placeholder: typed.value.trim() || null })"
+                />
+              </label>
+            }
             <label class="check">
               <input
                 #required
@@ -115,6 +127,14 @@ export class App {
         if (widget) this.annotation.selection.select([widget]);
       });
     });
+  }
+
+  /** A field's Placeholder setting, as the form describes it: `null` for a kind that shows none. */
+  protected placeholderSetting(field: FormField) {
+    for (const setting of this.form.getFieldSettings(field.ref)?.properties ?? []) {
+      if (setting.key === 'placeholder') return setting;
+    }
+    return null;
   }
 
   protected rename(field: FormField, value: string) {

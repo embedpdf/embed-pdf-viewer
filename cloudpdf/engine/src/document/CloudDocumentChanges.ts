@@ -90,8 +90,8 @@ export class CloudDocumentChanges {
       });
     }
     // A kind of op the server doesn't have yet is refused here, alone, and so
-    // is a field's purpose or format, a field anyone fills in, or a widget's
-    // layout, on its way to a server older than them.
+    // is a field's purpose, format or placeholder, a field anyone fills in,
+    // or a widget's layout, on its way to a server older than them.
     const lacking = isUndoChange(change)
       ? null
       : (opsTheServerLacks(
@@ -268,7 +268,7 @@ function changeRequestOf(changes: readonly SentChange[]): {
 /**
  * What an op writes of a field, or expects of one: a create's draft, an
  * update's patch, and what an update or a delete expects. They are what can
- * name a field's purpose or format.
+ * name a field's purpose, format or placeholder.
  */
 function fieldWritesOf(
   op: Extract<Change, { ops: unknown }>['ops'][number],

@@ -1254,6 +1254,52 @@ describe('the destination rule', () => {
   });
 });
 
+describe('an image field', () => {
+  const INITIALS: FormFieldRef = { kind: 'fqn', name: 'initials' };
+
+  it('takes the mark as its picture through the form, in every mode: it never signs or asks', async () => {
+    const doc = await openDoc();
+    const stamp = stampStub(artwork);
+    try {
+      for (const mode of ['sign', 'visual', 'ask'] as const) {
+        const setButtonImage = vi.fn(async () => ({ field: {} }));
+        const { signature } = makeSignature(
+          doc,
+          { mode },
+          {
+            stamp,
+            form: {
+              getFieldForWidget: () => null,
+              // A push button: the field an image field is.
+              get: (ref: FormFieldRef) =>
+                ref === INITIALS ? { groupId: null, kind: 'pushbutton' } : { groupId: null },
+              setButtonImage,
+            },
+          },
+        );
+        const seen: SignatureChange[] = [];
+        collectEvents(signature, seen);
+        signature.setTarget(INITIALS);
+        const result = await signature.placeMark(
+          { assetId: 'people:signature' },
+          { field: INITIALS },
+        );
+        expect(result).toEqual({ status: 'filled', field: INITIALS });
+        // The asset's bytes, as the stamp plugin has them, through the form's own write.
+        expect(setButtonImage).toHaveBeenCalledWith(INITIALS, { source: artwork }, undefined);
+        expect(seen.some((event) => event.type === 'filled')).toBe(true);
+        expect(seen.some((event) => event.type === 'ask')).toBe(false);
+        // A field that took its mark is no longer the target.
+        expect(signature.getTarget()).toBeNull();
+      }
+      // Nothing was signed.
+      expect((await doc.signatures.list()).signatures[0]!.signed).toBe(false);
+    } finally {
+      await doc.close();
+    }
+  });
+});
+
 describe('the armed mark over a field', () => {
   const sample = (pageObjectNumber: number, point: { x: number; y: number }): PointerSample =>
     ({
@@ -1271,13 +1317,25 @@ describe('the armed mark over a field', () => {
       sig: signatureField(),
       text: signatureField({ kind: 'text', name: 'name' } as Partial<FormField>),
       signed: signatureField({ valueEntry: { kind: 'unsupported' } }),
+      // Another person's signature field: its box is `disabled` for this user.
+      theirs: signatureField({ name: 'their_signature' } as Partial<FormField>),
     };
+    const objectNumberOf = (at: string) => (at === 'theirs' ? 10 : 9);
     let where: keyof typeof hits | 'nothing' = 'sig';
     const form = {
       getWidgetAt: () =>
         where === 'nothing'
           ? null
-          : { annotObjectNumber: 9, field: hits[where], box: { x: 0, y: 0, width: 1, height: 1 } },
+          : {
+              annotObjectNumber: objectNumberOf(where),
+              field: hits[where],
+              box: { x: 0, y: 0, width: 1, height: 1 },
+              imageBox: false,
+            },
+      listWidgets: () => [
+        { annotObjectNumber: 9, disabled: false },
+        { annotObjectNumber: 10, disabled: true },
+      ],
     } as never;
     const handler = createArmedMarkHandler('doc-1', signature, form, stamp as never);
     expect(handler.enabledFor({ id: 'stamp', enables: new Set() } as never)).toBe(true);
@@ -1300,6 +1358,12 @@ describe('the armed mark over a field', () => {
     where = 'signed';
     expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(true);
     expect(placeMark).toHaveBeenCalledTimes(1);
+    // Another person's field takes no mark from this user, by the image boxes' rule: consumed,
+    // nothing written (no refused write to log), and the mark stays armed.
+    where = 'theirs';
+    expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(true);
+    expect(placeMark).toHaveBeenCalledTimes(1);
+    expect(stamp.disarm).toHaveBeenCalledTimes(1);
 
     // A plain stamp (any other library) never captures.
     stamp.getArmedAsset.mockReturnValue({ id: 'std:Approved', libraryId: 'std', name: 'Approved' });
@@ -1307,6 +1371,136 @@ describe('the armed mark over a field', () => {
     expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
     stamp.getArmedAsset.mockReturnValue(null as never);
     expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
+  });
+
+  it('fills an image box the user fills in, consumes one they may not, and leaves an action button a stamp', () => {
+    const placeMark = vi.fn(async () => {});
+    const signature = { placeMark, getSignature: () => null } as never;
+    const stamp = stampStub(artwork);
+    const button = (objectNumber: number, name: string) =>
+      signatureField({
+        ref: { kind: 'objectNumber', objectNumber },
+        name,
+        kind: 'pushbutton',
+        hasImage: false,
+        widgets: [{ objectNumber, page: toPageRef(3) }],
+      } as Partial<FormField>);
+    const box = { x: 0, y: 0, width: 1, height: 1 };
+    const hits = {
+      mine: { annotObjectNumber: 9, field: button(9, 'initials'), imageBox: true },
+      theirs: { annotObjectNumber: 10, field: button(10, 'their_initials'), imageBox: true },
+      reset: { annotObjectNumber: 11, field: button(11, 'reset'), imageBox: false },
+    };
+    // Their initials' box is `disabled` for this user, as the press reads it.
+    const disabled: Record<number, boolean> = { 9: false, 10: true, 11: false };
+    let where: keyof typeof hits = 'theirs';
+    const form = {
+      getWidgetAt: () => ({ ...hits[where], box, rotation: 0, rect: box }),
+      listWidgets: () =>
+        Object.entries(disabled).map(([objectNumber, off]) => ({
+          annotObjectNumber: Number(objectNumber),
+          disabled: off,
+        })),
+    } as never;
+    const handler = createArmedMarkHandler('doc-1', signature, form, stamp as never);
+
+    // An image box that isn't theirs: consumed, nothing placed, the mark stays armed.
+    expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(true);
+    expect(placeMark).not.toHaveBeenCalled();
+    expect(stamp.disarm).not.toHaveBeenCalled();
+
+    // An action button: declined, the click places a stamp.
+    where = 'reset';
+    expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
+    expect(placeMark).not.toHaveBeenCalled();
+
+    // Their own image box: the mark goes in as its picture, the tool disarms.
+    where = 'mine';
+    expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(true);
+    expect(placeMark).toHaveBeenCalledWith(
+      { assetId: 'people:signature' },
+      { field: hits.mine.field.ref },
+    );
+    expect(stamp.disarm).toHaveBeenCalledWith('doc-1');
+  });
+
+  it('shows what a click does: the mark in a field it goes into, no preview and a no over one it doesn’t, the pointer’s elsewhere', () => {
+    const signature = { placeMark: vi.fn(), getSignature: () => null } as never;
+    const stamp = stampStub(artwork);
+    const hover = (point: { x: number; y: number }) =>
+      ({ ...sample(3, point), phase: 'move' }) as PointerSample;
+    // Dana's signature field (9), 200 × 50, and Ada's (10), not hers: `disabled` for her.
+    const box = { x: 100, y: 200, width: 200, height: 50 };
+    const look = { border: null, borderWidth: 1, borderStyle: 'solid' as const };
+    const items = [
+      { annotObjectNumber: 9, disabled: false, control: 'signature', box, rotation: 0, look },
+      { annotObjectNumber: 10, disabled: true, control: 'signature', box, rotation: 0, look },
+    ];
+    let where: 9 | 10 | null = 9;
+    const form = {
+      getWidgetAt: () =>
+        where === null
+          ? null
+          : {
+              annotObjectNumber: where,
+              field: signatureField({ ref: { kind: 'objectNumber', objectNumber: where } }),
+              box,
+              rotation: 0,
+              rect: box,
+              imageBox: false,
+            },
+      listWidgets: () => items,
+    } as never;
+    const places: unknown[] = [];
+    const cursors: Array<string | null> = [];
+    // The armed mark is twice as wide as it is tall.
+    const annotation = {
+      getArmedStamp: () => ({ width: 120, height: 60 }),
+      hoverGhostIn: (place: unknown) => places.push(place),
+    } as never;
+    const interaction = {
+      claimCursor: (_token: string, cursor: string | null) => cursors.push(cursor),
+    } as never;
+    const handler = createArmedMarkHandler(
+      'doc-1',
+      signature,
+      form,
+      stamp as never,
+      annotation,
+      interaction,
+    );
+
+    // Over Dana's field: the mark sits in it, fitted whole and centred (100 × 50 in 200 × 50).
+    handler.onHover!(hover({ x: 150, y: 220 }));
+    expect(places.at(-1)).toEqual({
+      page: toPageRef(3),
+      box: { x: 150, y: 200, width: 100, height: 50 },
+      rot: 0,
+    });
+    expect(cursors.at(-1)).toBeNull();
+    // The same box on the next move: the same place, so nothing paints again.
+    const first = places.at(-1);
+    handler.onHover!(hover({ x: 160, y: 225 }));
+    expect(places.at(-1)).toBe(first);
+
+    // Over Ada's: no preview in the field, and the cursor says no.
+    where = 10;
+    handler.onHover!(hover({ x: 150, y: 220 }));
+    expect(places.at(-1)).toBeNull();
+    expect(cursors.at(-1)).toBe('not-allowed');
+
+    // Anywhere else: the preview goes back to the pointer, and so does the cursor.
+    where = null;
+    handler.onHover!(hover({ x: 20, y: 20 }));
+    expect(places.at(-1)).toBeNull();
+    expect(cursors.at(-1)).toBeNull();
+
+    // A stamp that isn't a person's mark never snaps into a field.
+    where = 9;
+    stamp.getArmedAsset.mockReturnValue({ id: 'std:Approved', libraryId: 'std', name: 'Approved' });
+    handler.onHover!(hover({ x: 150, y: 220 }));
+    expect(places.at(-1)).toBeNull();
+    expect(cursors.at(-1)).toBeNull();
   });
 });
 

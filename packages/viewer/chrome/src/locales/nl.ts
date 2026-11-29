@@ -150,6 +150,17 @@ export const nl: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: 'Formulierontwerp',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': 'Naamveld',
+        'form-email': 'E-mailveld',
+        'form-organization': 'Organisatieveld',
+        'form-organization-title': 'Functieveld',
+        'form-date-signed': 'Veld voor de datum van ondertekening',
+        'form-initials': 'Veld voor initialen',
+        'form-image': 'Afbeeldingsveld',
+      },
       redact: {
         mark: 'Markeren voor redactie',
         applyAll: 'Redacties toepassen',
@@ -471,13 +482,33 @@ export const nl: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: 'Naam',
+        email: 'E-mail',
+        organization: 'Organisatie',
+        'organization-title': 'Functie',
+        'date-signed': 'Datum van ondertekening',
+        signature: 'Handtekening',
+        initials: 'Initialen',
+      },
+      // What the day of signing tells the person whose date it is, as its tooltip: the form
+      // plugin's string, here so it reads the same in every language the viewer has.
+      hints: { 'date-signed': 'Ingevuld wanneer u ondertekent' },
+      // What a field anyone fills in reads as after its name: the form plugin's string too.
+      anyone: 'Iedereen',
       settings: {
         name: 'Naam',
         tooltip: 'Knopinfo',
+        placeholder: 'Tijdelijke aanduiding',
         required: 'Vereist',
         readOnly: 'Alleen-lezen',
         noExport: 'Niet exporteren',
         group: 'In te vullen door',
+        assignment: 'In te vullen door',
+        purpose: 'Doel',
+        format: 'Notatie',
         defaultValue: 'Standaardwaarde',
         maxLength: 'Maximale lengte',
         multiline: 'Meerdere regels',

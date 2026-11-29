@@ -3,23 +3,67 @@
  * kind describes its look: which settings the field's kind has, how each is
  * edited, and its value. `update()` writes them. While the document has
  * groups, a field's group is one of them: the choices are the groups the
- * user may put a field in, and the one the field is in.
+ * user may put a field in, and the one the field is in. So are what the field
+ * is for (its purpose: the ones the plugin knows, and the field's own) and,
+ * for a text field and a dropdown, the shape of its value (its format: a date
+ * or a time with a pattern). A field whose box shows a placeholder has that
+ * too, beside its tooltip: the text its author wants shown while it is empty.
  */
 import { memoByKey } from '@embedpdf/core';
-import type { FormField, FormFieldRef } from '@embedpdf/engine-core/runtime';
+import {
+  assignmentsEqual,
+  FIELD_PLACEHOLDER_MAX_LENGTH,
+  STANDARD_DATE_PATTERNS,
+  STANDARD_TIME_PATTERNS,
+  takesFormat,
+  type FieldAssignment,
+  type FormField,
+  type FormFieldRef,
+} from '@embedpdf/engine-core/runtime';
 
-import type { FormCapability, FormFieldSetting, FormFieldSettings, FormGroup } from '../contract';
-import { canonicalKey, fieldByKey } from '../model';
+import type {
+  FormCapability,
+  FormFieldSetting,
+  FormFieldSettings,
+  FormGroup,
+  FormPurpose,
+} from '../contract';
+import { showsPlaceholder } from './fill-items';
+import { ANYONE, canonicalKey, fieldByKey, isImageField, takesAnyone, UNASSIGNED } from '../model';
 import type { FormServices } from '../services';
 
-/** What every field has. */
-const COMMON: readonly FormFieldSetting[] = [
+/** How every field is named, for code and for people. */
+const NAMES: readonly FormFieldSetting[] = [
   { key: 'name', control: 'text', label: 'Name', labelKey: 'form.settings.name' },
   { key: 'alternateName', control: 'text', label: 'Tooltip', labelKey: 'form.settings.tooltip' },
+];
+
+/**
+ * What an empty field shows, as its author writes it. `update()` refuses text with white space
+ * at an end, an empty one, and one longer than the engine keeps, so the setting says how a
+ * panel writes what was typed (`trimmed`) and where its input stops (`maxLength`, the engine's
+ * own limit).
+ */
+const PLACEHOLDER: FormFieldSetting = {
+  key: 'placeholder',
+  control: 'text',
+  label: 'Placeholder',
+  labelKey: 'form.settings.placeholder',
+  trimmed: true,
+  maxLength: FIELD_PLACEHOLDER_MAX_LENGTH,
+};
+
+/** The flags every field has. */
+const FLAGS: readonly FormFieldSetting[] = [
   { key: 'required', control: 'flag', label: 'Required', labelKey: 'form.settings.required' },
   { key: 'readOnly', control: 'flag', label: 'Read-only', labelKey: 'form.settings.readOnly' },
   { key: 'noExport', control: 'flag', label: "Don't export", labelKey: 'form.settings.noExport' },
 ];
+
+/** What every field has. */
+const COMMON: readonly FormFieldSetting[] = [...NAMES, ...FLAGS];
+/** The same for a field whose box shows a placeholder: that too, next to its tooltip. */
+const COMMON_WITH_PLACEHOLDER: readonly FormFieldSetting[] = [...NAMES, PLACEHOLDER, ...FLAGS];
 
 const DEFAULT_VALUE = { label: 'Default value', labelKey: 'form.settings.defaultValue' } as const;
 const OPTIONS: FormFieldSetting = {
@@ -133,6 +177,89 @@ function groupSetting(
   ];
 }
 
+/**
+ * Who fills the field in, whole: nobody, each of the document's groups, and anyone, those the
+ * user may give it, and the field's own; anyone never on a signature field or the day of
+ * signing, which are one signer's (`takesAnyone`). Nothing while there is no other to choose.
+ */
+function assignmentSetting(
+  field: FormField,
+  groups: readonly FormGroup[],
+  mayAssign: (assignment: FieldAssignment) => boolean,
+): readonly FormFieldSetting[] {
+  const candidates: FieldAssignment[] = [
+    UNASSIGNED,
+    ...groups.map((group): FieldAssignment => ({ kind: 'group', groupId: group.id })),
+    ...(takesAnyone(field) ? [ANYONE] : []),
+  ];
+  const options = candidates.filter(
+    (assignment) => assignmentsEqual(assignment, field.assignment) || mayAssign(assignment),
+  );
+  if (!options.some((assignment) => assignmentsEqual(assignment, field.assignment))) {
+    options.push(field.assignment);
+  }
+  if (options.length < 2) return [];
+  return [
+    {
+      key: 'assignment',
+      control: 'assignment',
+      label: 'Filled in by',
+      labelKey: 'form.settings.assignment',
+      options,
+    },
+  ];
+}
+
+/**
+ * What the field is for, among the purposes the plugin knows, and the field's own when it is
+ * another word. A field anyone fills in isn't offered the day of signing, which is one signer's.
+ */
+function purposeSetting(
+  field: FormField,
+  purposes: readonly FormPurpose[],
+): readonly FormFieldSetting[] {
+  const options = purposes
+    .map((purpose) => purpose.id)
+    .filter(
+      (purpose) => field.assignment.kind !== 'anyone' || takesAnyone({ kind: field.kind, purpose }),
+    );
+  if (field.purpose !== null && !options.includes(field.purpose)) options.push(field.purpose);
+  return [
+    {
+      key: 'purpose',
+      control: 'choice',
+      label: 'Purpose',
+      labelKey: 'form.settings.purpose',
+      options,
+      free: false,
+    },
+  ];
+}
+
+const FORMAT_KINDS = Object.freeze(['date', 'time'] as const);
+const FORMAT_PATTERNS = Object.freeze({
+  date: STANDARD_DATE_PATTERNS,
+  time: STANDARD_TIME_PATTERNS,
+});
+
+/**
+ * The shape of a text field's or a dropdown's value: a date or a time, with the patterns
+ * Acrobat offers for each. Nothing for another kind.
+ */
+function formatSetting(field: FormField): readonly FormFieldSetting[] {
+  if (!takesFormat(field.kind)) return [];
+  return [
+    {
+      key: 'format',
+      control: 'format',
+      label: 'Format',
+      labelKey: 'form.settings.format',
+      kinds: FORMAT_KINDS,
+      patterns: FORMAT_PATTERNS,
+    },
+  ];
+}
+
 /** Each setting's value, as the field holds it. */
 function valuesOf(
   field: FormField,
@@ -148,15 +275,33 @@ function valuesOf(
   return values;
 }
 
-export function createFieldSettings({ fields, groups }: Pick<FormServices, 'fields' | 'groups'>) {
+export function createFieldSettings({
+  fields,
+  groups,
+  purposes,
+}: Pick<FormServices, 'fields' | 'groups' | 'purposes'>) {
   const settingsByKey = memoByKey(
-    (key: string) => [fieldByKey(fields.view(), key), groups.list()] as const,
-    (_key, field, listed): FormFieldSettings | null => {
+    (key: string) => {
+      const view = fields.view();
+      const field = fieldByKey(view, key);
+      return [
+        field,
+        groups.list(),
+        purposes.list(),
+        groups.mayAssign(ANYONE),
+        // An image field is one by its boxes, which change without the field.
+        field ? isImageField(view, field) : false,
+      ] as const;
+    },
+    (_key, field, listed, known, _mayAssignAnyone, imageField): FormFieldSettings | null => {
       if (!field) return null;
       const properties = [
-        ...COMMON,
+        ...(showsPlaceholder(field, imageField) ? COMMON_WITH_PLACEHOLDER : COMMON),
         ...groupSetting(field, listed, groups.maySet),
+        ...assignmentSetting(field, listed, groups.mayAssign),
+        ...purposeSetting(field, known),
         ...familySettings(field),
+        ...formatSetting(field),
       ];
       return { properties, values: valuesOf(field, properties) };
     },

@@ -1322,6 +1322,7 @@ function propertiesOf(field: FormField<PdfCoordinates>): FormFieldPatch {
     groupId: field.groupId,
     assignment: field.assignment,
     purpose: field.purpose,
+    placeholder: field.placeholder,
     actions: scriptsOf(field),
   };
   // A format a write can't make (`other`) is left out, as a script a write

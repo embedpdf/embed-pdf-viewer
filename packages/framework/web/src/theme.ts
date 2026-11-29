@@ -188,6 +188,13 @@ export const EPDF_VARIABLES = {
   },
   'form-field-color': { setting: 'form.fields.color', default: '#1f2a44' },
   'form-field-tint': { setting: 'form.fields.tint', default: '0.16' },
+  // Off until the setting gives a color: a field in no group has no tint.
+  'form-field-tint-color': { setting: 'form.fields.tintColor', default: 'transparent' },
+  'form-field-anyone-tint-color': { setting: 'form.fields.anyoneTintColor', default: '#0891b2' },
+  'form-field-placeholder': {
+    setting: 'form.fields.placeholder',
+    default: 'rgb(31 42 68 / 0.55)',
+  },
 
   // ── parts you style yourself: CSS only ──
   'scrollbar-thumb': { default: 'rgb(0 0 0 / 0.4)' },
@@ -236,6 +243,29 @@ export function paint(name: EpdfSettingVariable, settingValue: string | number):
   // A translucent part meets its accent inside its default instead: see mixAccent().
   const followed = definition.accentPercent === undefined ? definition.follows : undefined;
   return `var(--epdf-${name}, ${followed ? paint(followed, css) : css})`;
+}
+
+/** The variable that overrides each setting, by the setting's path (`'form.fields.tint'`). */
+const VARIABLE_OF_SETTING: ReadonlyMap<string, EpdfSettingVariable> = new Map(
+  (Object.entries(EPDF_VARIABLES) as [EpdfVariable, EpdfVariableDefinition][]).flatMap(
+    ([name, definition]) =>
+      definition.setting === undefined
+        ? []
+        : [[definition.setting, name as EpdfSettingVariable] as const],
+  ),
+);
+
+/**
+ * The CSS value for a value that came from a setting, by the setting's path: {@link paint} with
+ * the variable that overrides that setting, so the variable wins. A path no variable overrides,
+ * and no path, give the value as it is.
+ *
+ * `paintSetting('form.fields.tintColor', '#0ea5e9')` is
+ * `var(--epdf-form-field-tint-color, #0ea5e9)`.
+ */
+export function paintSetting(setting: string | undefined, value: string | number): string {
+  const name = setting === undefined ? undefined : VARIABLE_OF_SETTING.get(setting);
+  return name === undefined ? String(value) : paint(name, value);
 }
 
 /**

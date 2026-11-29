@@ -754,6 +754,11 @@ export {
   type FormFieldFormat,
   type FormFieldFormatWritable,
 } from './forms/format';
+export {
+  checkedPlaceholder,
+  FIELD_PLACEHOLDER_MAX_LENGTH,
+  isFieldPlaceholder,
+} from './forms/placeholder';
 export { checkedPurpose, isFieldPurpose } from './forms/purpose';
 export {
   assignmentAfter,

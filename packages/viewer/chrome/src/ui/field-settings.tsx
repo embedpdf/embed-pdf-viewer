@@ -22,6 +22,15 @@ const inputClass = 'border-border bg-surface text-fg w-full rounded-md border px
 
 const NO_GROUPS: readonly FormGroup[] = Object.freeze([]);
 
+/**
+ * The settings the sidebar draws. The form plugin also describes what a field is for (its
+ * purpose), the shape of its value (its format) and who fills it in, whole (its assignment,
+ * anyone included); the sidebar leaves those three out until the viewer has its own way to set
+ * them, so it shows what it showed, the field's group among it.
+ */
+const NOT_DRAWN: ReadonlySet<string> = new Set(['purpose', 'format', 'assignment']);
+const drawn = (spec: FormFieldSetting): boolean => !NOT_DRAWN.has(spec.key);
+
 /** One option of a dropdown or a list, as its settings hold it. */
 interface Option {
   readonly label: string;
@@ -45,7 +54,7 @@ export function FieldSettings({ field }: { field: FormField }) {
 
   return (
     <div>
-      {settings.properties.map((spec) => (
+      {settings.properties.filter(drawn).map((spec) => (
         <SettingControl
           key={`${spec.key}:${spec.control}`}
           fieldKey={JSON.stringify(field.ref)}
@@ -88,16 +97,23 @@ function SettingControl({
           {label(spec)}
         </label>
       );
-    case 'text':
+    case 'text': {
+      // A trimmed text is written without the white space at its ends, and as none when
+      // nothing is left, and one with a limit stops there: the description says so, and
+      // `update()` refuses anything else.
+      const trimmed = 'trimmed' in spec;
       return (
         <Setting label={label(spec)}>
           <CommittedInput
             key={fieldKey}
             value={typeof value === 'string' ? value : ''}
-            onCommit={onChange}
+            {...('maxLength' in spec ? { maxLength: spec.maxLength } : {})}
+            {...(trimmed ? { fit: (text: string) => text.trim() } : {})}
+            onCommit={(text) => onChange(trimmed && text === '' ? null : text)}
           />
         </Setting>
       );
+    }
     case 'number':
       return (
         <Setting label={label(spec)}>
@@ -187,20 +203,33 @@ function Setting({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-/** A text input that writes on blur or Enter, and keeps what's typed until then. */
+/**
+ * A text input that writes on blur or Enter, and keeps what's typed until then. `fit` says what
+ * is written of what was typed (the text without the white space at its ends, say): the input
+ * shows that once it is written, and what it held when nothing changed.
+ */
 function CommittedInput({
   value,
   onCommit,
+  fit,
   ...input
 }: {
   value: string;
   onCommit: (value: string) => void;
+  fit?: (typed: string) => string;
 } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [draft, setDraft] = useState<string | null>(null);
   useEffect(() => setDraft(null), [value]);
   const commit = () => {
-    if (draft === null || draft === value) return;
-    onCommit(draft);
+    if (draft === null) return;
+    const text = fit ? fit(draft) : draft;
+    if (text === value) {
+      // Nothing to write; what was typed around it goes.
+      if (fit) setDraft(null);
+      return;
+    }
+    if (fit) setDraft(text);
+    onCommit(text);
   };
   return (
     <input

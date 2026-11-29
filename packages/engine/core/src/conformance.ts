@@ -254,6 +254,14 @@ export {
   type FieldLocksSigning,
 } from './conformance/runFieldLocksConformance';
 export {
+  FIELD_PLACEHOLDER_PDF,
+  FIELD_PLACEHOLDER_SIGNED_PDF,
+  FIELD_PLACEHOLDER_TOKENS,
+  runFieldPlaceholderConformance,
+  type FieldPlaceholderConformanceOptions,
+  type FieldPlaceholderToken,
+} from './conformance/runFieldPlaceholderConformance';
+export {
   FIELD_PURPOSE_FORMAT_PDF,
   FIELD_PURPOSE_FORMAT_TOKENS,
   runFieldPurposeFormatConformance,

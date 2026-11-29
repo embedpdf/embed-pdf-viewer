@@ -150,6 +150,17 @@ export const zhCN: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: '表单设计',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': '姓名字段',
+        'form-email': '电子邮件字段',
+        'form-organization': '组织字段',
+        'form-organization-title': '职位字段',
+        'form-date-signed': '签署日期字段',
+        'form-initials': '姓名首字母字段',
+        'form-image': '图像字段',
+      },
       redact: {
         mark: '标记涂黑',
         applyAll: '应用涂黑',
@@ -469,13 +480,33 @@ export const zhCN: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: '姓名',
+        email: '电子邮件',
+        organization: '组织',
+        'organization-title': '职位',
+        'date-signed': '签署日期',
+        signature: '签名',
+        initials: '姓名缩写',
+      },
+      // What the day of signing tells the person whose date it is, as its tooltip: the form
+      // plugin's string, here so it reads the same in every language the viewer has.
+      hints: { 'date-signed': '签名时填写' },
+      // What a field anyone fills in reads as after its name: the form plugin's string too.
+      anyone: '任何人',
       settings: {
         name: '名称',
         tooltip: '工具提示',
+        placeholder: '占位符',
         required: '必填',
         readOnly: '只读',
         noExport: '不导出',
         group: '填写人',
+        assignment: '填写人',
+        purpose: '用途',
+        format: '格式',
         defaultValue: '默认值',
         maxLength: '最大长度',
         multiline: '多行',

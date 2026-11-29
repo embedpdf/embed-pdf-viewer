@@ -67,6 +67,8 @@ export class EpdfDocuments extends pluginService({
     'canOpenFiles',
     'openAll',
     'retry',
+    'identify',
+    'declineIdentity',
     'rename',
     'unlock',
     'close',

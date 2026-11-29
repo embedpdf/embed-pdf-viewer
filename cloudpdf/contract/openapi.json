@@ -21724,6 +21724,10 @@
                 "type": "string",
                 "nullable": true
               },
+              "placeholder": {
+                "type": "string",
+                "nullable": true
+              },
               "createdBy": {
                 "type": "string",
                 "nullable": true
@@ -21809,6 +21813,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -21874,6 +21879,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
               },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
@@ -21958,6 +21966,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22019,6 +22028,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
+              },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
               },
@@ -22072,6 +22084,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22133,6 +22146,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
               },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
@@ -22212,6 +22228,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22275,6 +22292,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
               },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
@@ -22342,6 +22362,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22406,6 +22427,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
+              },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
               },
@@ -22450,6 +22474,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22510,6 +22535,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
+              },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
               },
@@ -22551,6 +22579,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22610,6 +22639,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormField/anyOf/0/properties/placeholder"
+              },
               "createdBy": {
                 "$ref": "#/components/schemas/FormField/anyOf/0/properties/createdBy"
               },
@@ -22654,6 +22686,7 @@
               "assignment",
               "lockedBy",
               "purpose",
+              "placeholder",
               "createdBy",
               "createdAt",
               "filledBy",
@@ -22947,6 +22980,12 @@
                 "maxLength": 256,
                 "nullable": true
               },
+              "placeholder": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "nullable": true
+              },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
               },
@@ -23019,6 +23058,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
+              },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
               },
@@ -23062,6 +23104,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
               },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
@@ -23112,6 +23157,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
               },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
@@ -23187,6 +23235,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
+              },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
               },
@@ -23246,6 +23297,9 @@
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
               },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
+              },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
               },
@@ -23289,6 +23343,9 @@
               },
               "purpose": {
                 "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/purpose"
+              },
+              "placeholder": {
+                "$ref": "#/components/schemas/FormFieldDraft/anyOf/0/properties/placeholder"
               },
               "actions": {
                 "$ref": "#/components/schemas/FieldActionsPatch"
@@ -23340,6 +23397,12 @@
             "$ref": "#/components/schemas/FieldAssignment"
           },
           "purpose": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "nullable": true
+          },
+          "placeholder": {
             "type": "string",
             "minLength": 1,
             "maxLength": 256,
