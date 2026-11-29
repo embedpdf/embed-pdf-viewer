@@ -135,8 +135,8 @@ export interface FormSettings {
      */
     readonly anyoneTintColor: string | null;
     /**
-     * What an empty field shows for its purpose ({@link FormWidgetItem} `placeholder`): the
-     * color of that text, a CSS color.
+     * What an empty field shows ({@link FormWidgetItem} `placeholder`: the field's own
+     * placeholder, else its purpose's label): the color of that text, a CSS color.
      */
     readonly placeholder: string;
   };
@@ -180,7 +180,8 @@ export interface FormPurpose {
   readonly id: string;
   /**
    * What it is called, for people, in the viewer's language: what an empty field of this
-   * purpose shows, and what a settings panel lists it as.
+   * purpose shows while it has no placeholder of its own, and what a settings panel lists it
+   * as.
    */
   readonly label: string;
 }
@@ -330,7 +331,10 @@ export type FormFieldFlagSetting =
 /**
  * One setting of a field, as a settings panel draws it: `key` names it in
  * `update()`'s patch, and `control` says how it is edited. `text`: a line of
- * text. `flag`: on or off. `number`: a whole number from `min`, or none
+ * text; one that is `trimmed` is written without the white space at its ends,
+ * and as none (`null`) when nothing is left, since `update()` refuses such
+ * text and never trims it, and one with a `maxLength` takes no more
+ * characters than that, the limit to give its input. `flag`: on or off. `number`: a whole number from `min`, or none
  * (`null`). `choice`: one of `options`, or any text when `free`. `choices`:
  * any of `options`. `options`: the field's options, each a label and a value.
  * `options` of a `choice` or `choices` are the field's own values, the
@@ -350,7 +354,10 @@ export type FormFieldFlagSetting =
  * none of them (`null`) takes the purpose away. `format`: the shape of a text field's or a
  * dropdown's value, `{ kind, pattern }` or none (`null`), as `update()` takes
  * it; `kinds` are the ones to offer and `patterns` the ones Acrobat offers for
- * each.
+ * each. `placeholder`: the text the field's author wants shown while it is
+ * empty, a `trimmed` text of `maxLength` characters at most, on a field whose
+ * box shows one (a text field, a dropdown, a signature field, an image
+ * field); its value is the field's `placeholder`, `null` for none.
  *
  * `label` is the English name and `labelKey` its translation key
  * (`form.settings.tooltip`): a panel shows `t(setting.labelKey, { fallback:
@@ -362,6 +369,24 @@ export type FormFieldSetting =
       readonly control: 'text';
       readonly label: string;
       readonly labelKey: string;
+    }
+  | {
+      readonly key: 'placeholder';
+      readonly control: 'text';
+      readonly label: string;
+      readonly labelKey: string;
+      /**
+       * How a panel writes what was typed: without the white space at its ends, and as none
+       * (`null`) when nothing is left.
+       */
+      readonly trimmed: true;
+      /**
+       * The most characters the text takes, counted as a string's `length` counts them, which
+       * is how an input's `maxLength` counts: `update()` rejects a longer text. The setting's
+       * own limit, never the field's `maxLength`, which is a setting of a text field with its
+       * own key.
+       */
+      readonly maxLength: number;
     }
   | {
       readonly key: FormFieldFlagSetting;

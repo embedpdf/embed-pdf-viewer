@@ -21,6 +21,7 @@
  * with the `tools` setting ({@link resolveFormTools}).
  */
 import {
+  checkedPlaceholder,
   checkedPurpose,
   formatWriteOf,
   type FormFieldKind,
@@ -63,7 +64,7 @@ export interface FormToolDefinition {
   cursor: string;
   /**
    * What every field the tool places starts with, over what its kind starts with: a purpose,
-   * a format, a flag. Left out, the field has its kind's own start.
+   * a placeholder, a format, a flag. Left out, the field has its kind's own start.
    */
   field?: FormToolField;
 }
@@ -218,14 +219,17 @@ export const FORM_TOOL_BY_ID: ReadonlyMap<string, FormToolDefinition> = new Map(
 );
 
 /**
- * Refuse a tool whose `field` names a purpose or a format no field of its kind can have, with
- * the engine's own reason: what the engine would refuse at every click.
+ * Refuse a tool whose `field` names a purpose, a placeholder or a format no field of its kind
+ * can have, with the engine's own reason: what the engine would refuse at every click.
  */
 function checkField(tool: FormToolDefinition): void {
-  const field = tool.field as { purpose?: unknown; format?: unknown } | undefined;
+  const field = tool.field as
+    | { purpose?: unknown; placeholder?: unknown; format?: unknown }
+    | undefined;
   if (!field) return;
   try {
     if (field.purpose !== undefined) checkedPurpose(field.purpose);
+    if (field.placeholder !== undefined) checkedPlaceholder(field.placeholder);
     formatWriteOf({ format: field.format }, tool.fieldKind);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
@@ -239,8 +243,8 @@ function checkField(tool: FormToolDefinition): void {
  * which has to be listed before it; an entry without it changes the tool that has its id. What
  * an entry gives goes over what the tool had: `field` and `defaults` member by member,
  * `clickCreate` whole. Throws for an entry that names no tool, for one that `extends` under the
- * id of a tool there is (it would replace that tool unasked), and for a `field` whose purpose
- * or format a field of the tool's kind can't have.
+ * id of a tool there is (it would replace that tool unasked), and for a `field` whose purpose,
+ * placeholder or format a field of the tool's kind can't have.
  */
 export function resolveFormTools(
   entries: readonly FormToolInput[] = [],

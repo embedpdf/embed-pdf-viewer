@@ -510,6 +510,7 @@ export const en: Locale = {
       settings: {
         name: 'Name',
         tooltip: 'Tooltip',
+        placeholder: 'Placeholder',
         required: 'Required',
         readOnly: 'Read-only',
         noExport: "Don't export",

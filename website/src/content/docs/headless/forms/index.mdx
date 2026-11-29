@@ -250,7 +250,7 @@ A field shows in two layers, one over the other.
 
 While a user fills in the form, the viewer paints only the fields they fill in: the tint, an
 edge in `fields.border` on a field with no border of its own and no tint, and
-[what an empty field is for](forms/controls#placeholders). Every other field looks as the PDF
+[what an empty field shows](forms/controls#placeholders). Every other field looks as the PDF
 has it and takes no input: another person's, a read-only one, a signature field that's signed,
 the date of signing, which the Date signed tool makes read-only, and a field a signature locked,
 whoever signed. So does every field `fillable` leaves out. In
@@ -499,7 +499,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `fields.tint`       | How strongly a field shows its [tint](#a-fields-look-and-its-tint), from `0`, not at all, to `1` | `0.16`                       | `--epdf-form-field-tint`       |
 | `fields.tintColor`  | The tint of a field in no group, a CSS color. `null` leaves such a field untinted. See [A field's look and its tint](#a-fields-look-and-its-tint) | `null`                       | `--epdf-form-field-tint-color` |
 | `fields.anyoneTintColor` | The tint of a field anyone fills in, a CSS color. `null` gives it `fields.tintColor`. See [Fields anyone fills in](#fields-anyone-fills-in) | `'#0891b2'` | `--epdf-form-field-anyone-tint-color` |
-| `fields.placeholder` | What an empty field shows for its [purpose](forms/building#what-a-field-is-for): the color of that text | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
+| `fields.placeholder` | What an empty field shows, its own [placeholder](forms/building#a-fields-placeholder) or its [purpose's](forms/building#what-a-field-is-for) label: the color of that text | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
 | `tools`             | Your own field tools. [Make your own field tool](forms/building#make-your-own-field-tool) | `[]`                         | —                              |
 
 Scripts need JavaScript on in the actions plugin. Without it, `'scripts'` still checks a

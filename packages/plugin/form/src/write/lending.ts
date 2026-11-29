@@ -14,8 +14,8 @@
  * `fields.anyoneTintColor` for a field anyone fills in, else `fields.tintColor`
  * for a field in no group that takes a value. One with no
  * border of its own and no tint carries an outline in `fields.border`, so every
- * field shows. An empty one carries what it is for as its placeholder, as the
- * form layer shows it.
+ * field shows. An empty one carries its placeholder, as the form layer shows
+ * it: its own, else its purpose's label.
  *
  * The lender says all of it in one call (`paintOf`). A field tool's ghost is
  * painted the same way (`toolPaintOf`): the field the tool's click would
@@ -88,7 +88,8 @@ export function createWidgetLender(
   ) => Promise<{ ops: readonly ChangeOp[]; copies: readonly AnnotationRef[] }>,
 ): AnnotationLender {
   // Listed again when a group's color, the tint, a purpose's label or the placeholders' color
-  // changes: the records' accents and placeholders are read then.
+  // changes: the records' accents and placeholders are read then. A field's own placeholder is
+  // in the field, so a change of it lists them again with the fields.
   const records = memo(
     () =>
       [
@@ -174,8 +175,9 @@ export function createWidgetLender(
   }
 
   /**
-   * What an empty box is for, in the placeholder color, where the form layer puts it: centred in
-   * a signature field and an image field, as the record aligns its text in any other.
+   * What an empty box shows (`placeholderOf`: the field's own placeholder, else its purpose's
+   * label), in the placeholder color, where the form layer puts it: centred in a signature
+   * field and an image field, as the record aligns its text in any other.
    */
   function placeholderIn(field: FormField, row: WidgetAnnotation): RecordPlaceholder | null {
     const imageField = imageFieldOf(field, row);

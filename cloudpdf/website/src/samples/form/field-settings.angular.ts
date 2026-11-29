@@ -67,6 +67,15 @@ const forms: OpenInput = { kind: 'grant', grant: 'shr_eBRW5E3MpolzD8G36Alp30EF' 
                 (blur)="form.update(field.ref, { alternateName: tooltip.value || null })"
               />
             </label>
+            <label class="setting">
+              Placeholder
+              <input
+                #placeholder
+                class="input"
+                [value]="field.placeholder ?? ''"
+                (blur)="form.update(field.ref, { placeholder: placeholder.value.trim() || null })"
+              />
+            </label>
             <label class="check">
               <input
                 #required

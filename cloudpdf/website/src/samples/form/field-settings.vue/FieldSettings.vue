@@ -58,6 +58,19 @@ function rename(field: FormField, event: FocusEvent) {
         "
       />
     </label>
+    <label class="setting">
+      Placeholder
+      <input
+        :key="`${field.name}:placeholder`"
+        class="input"
+        :value="field.placeholder ?? ''"
+        @blur="
+          form.update(field.ref, {
+            placeholder: ($event.target as HTMLInputElement).value.trim() || null,
+          })
+        "
+      />
+    </label>
     <label class="check">
       <input
         type="checkbox"

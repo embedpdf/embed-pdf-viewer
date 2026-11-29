@@ -83,8 +83,8 @@ export function placedOnPage(
  * starts, names none, and the field is in no group.
  * A radio button stands for `'Choice1'` and a dropdown or a list starts with
  * two options, as in Acrobat; rename and change them in a settings panel.
- * What the tool gives its fields (`tool.field`: a purpose, a format, a flag)
- * goes over what its kind starts with.
+ * What the tool gives its fields (`tool.field`: a purpose, a placeholder, a
+ * format, a flag) goes over what its kind starts with.
  */
 export function toolDraft(
   tool: FormToolDefinition,

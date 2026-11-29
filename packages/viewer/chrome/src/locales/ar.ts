@@ -507,6 +507,7 @@ export const ar: Locale = {
       settings: {
         name: 'الاسم',
         tooltip: 'تلميح الأداة',
+        placeholder: 'العنصر النائب',
         required: 'مطلوب',
         readOnly: 'للقراءة فقط',
         noExport: 'عدم التصدير',

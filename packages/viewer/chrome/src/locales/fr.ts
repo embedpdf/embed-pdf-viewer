@@ -506,6 +506,7 @@ export const fr: Locale = {
       settings: {
         name: 'Nom',
         tooltip: 'Info-bulle',
+        placeholder: 'Espace réservé',
         required: 'Obligatoire',
         readOnly: 'Lecture seule',
         noExport: 'Ne pas exporter',

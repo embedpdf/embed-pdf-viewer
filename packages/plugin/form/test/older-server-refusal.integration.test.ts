@@ -1,12 +1,12 @@
 /**
- * A server older than a field's purpose and format, as the cloud engine meets one: a change that
- * names either is refused with `NotImplemented` before anything is sent, with what it needs in
- * `details`, and so is an import of a bundle in which a field has a purpose. The plugin can't
- * know that before it asks, so the refusal is what an app meets,
- * and it is clean: the verb rejects `unsupported` with the engine's details, the field the view
- * showed is taken back, the engine holds nothing new, and nothing is left to undo. The engine
- * here is the real local one behind a door that refuses such a change the way the cloud engine
- * does.
+ * A server older than a field's purpose and format, or than its placeholder, as the cloud
+ * engine meets one: a change that names one of them is refused with `NotImplemented` before
+ * anything is sent, with what it needs in `details`, and so is an import of a bundle in which a
+ * field has a purpose or a placeholder. The plugin can't know that before it asks, so the
+ * refusal is what an app meets, and it is clean: the verb rejects `unsupported` with the
+ * engine's details, the field the view showed is taken back, the engine holds nothing new, and
+ * nothing is left to undo. The engine here is the real local one behind a door that refuses
+ * such a change the way the cloud engine does.
  */
 import { createKernel, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
@@ -39,28 +39,32 @@ afterAll(async () => {
 
 const ref = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 
+/** The facts of a field an older server lacks, each with the version it arrived in. */
+const FACTS = { purpose: '3.4', format: '3.4', placeholder: '3.5' } as const;
+type Fact = keyof typeof FACTS;
+
 /** The fact of a field an older server lacks that this op names, as the cloud engine finds it. */
-function factNamedBy(op: ChangeOp): 'purpose' | 'format' | null {
+function factNamedBy(op: ChangeOp): Fact | null {
   const write =
     op.type === 'forms.create' ? op.draft : op.type === 'forms.update' ? op.patch : undefined;
-  for (const fact of ['purpose', 'format'] as const) {
+  for (const fact of Object.keys(FACTS) as Fact[]) {
     if (write && (write as Record<string, unknown>)[fact] !== undefined) return fact;
   }
   return null;
 }
 
 /** The cloud engine's refusal of a fact the server is too old for. */
-const refusal = (fact: 'purpose' | 'format') =>
+const refusal = (fact: Fact) =>
   new EngineError(
     EngineErrorCode.NotImplemented,
-    `a field's ${fact} needs a server of version 3.4, and this server is 3.3`,
-    { details: { field: fact, needs: '3.4', serverVersion: '3.3' } },
+    `a field's ${fact} needs a server of version ${FACTS[fact]}, and this server is 3.3`,
+    { details: { field: fact, needs: FACTS[fact], serverVersion: '3.3' } },
   );
 
 /**
- * The engine as a client of an older server has it: a change that names a purpose or a format
- * is refused before it goes anywhere, and so is an import of a bundle in which a field has a
- * purpose; every other change goes through. `refused` counts the refusals and `passed` the
+ * The engine as a client of an older server has it: a change that names a purpose, a format or
+ * a placeholder is refused before it goes anywhere, and so is an import of a bundle in which a
+ * field has a purpose or a placeholder; every other change goes through. `refused` counts the refusals and `passed` the
  * changes that went on.
  */
 function olderServer(inner: Engine, seen: { refused: number; passed: number }): Engine {
@@ -84,10 +88,13 @@ function olderServer(inner: Engine, seen: { refused: number; passed: number }): 
             get(forms, key) {
               if (key === 'import') {
                 return (bundle: FormBundle, options: unknown) => {
-                  // Such a server would make the field without its purpose, and not say so.
-                  if (bundle.fields.some(({ data }) => (data.purpose ?? null) !== null)) {
-                    seen.refused += 1;
-                    return Promise.reject(refusal('purpose'));
+                  // Such a server would make the field without its purpose or its placeholder,
+                  // and not say so.
+                  for (const fact of ['purpose', 'placeholder'] as const) {
+                    if (bundle.fields.some(({ data }) => (data[fact] ?? null) !== null)) {
+                      seen.refused += 1;
+                      return Promise.reject(refusal(fact));
+                    }
                   }
                   return forms.import(bundle, options as never);
                 };
@@ -121,7 +128,7 @@ function olderServer(inner: Engine, seen: { refused: number; passed: number }): 
   });
 }
 
-describe('a server that refuses a field’s purpose and format, after the fact', () => {
+describe('a server that refuses a field’s purpose, format or placeholder, after the fact', () => {
   it('create(), update(), a tool and import() leave nothing behind, and say why', async () => {
     // A form made where both are known, with one field that has a purpose already.
     const author = await engine.open(
@@ -243,6 +250,118 @@ describe('a server that refuses a field’s purpose and format, after the fact',
       expect(seen.passed).toBe(1);
       expect(history.canUndo()).toBe(true);
       stop();
+    } finally {
+      logged.mockRestore();
+      kernel.destroy();
+    }
+  });
+
+  it('a placeholder is refused the same way: create(), update(), a tool and import()', async () => {
+    // A form made where placeholders are known, with one field that has one already.
+    const author = await engine.open(
+      { kind: 'bytes', id: 'placeholder-author', bytes: CHANGE_FIXTURE_PDF.slice() },
+      { scope: ['*'] },
+    );
+    const first = (await author.pages.list()).pages[0]!.ref;
+    await author.forms.create({
+      kind: 'text',
+      name: 'iban',
+      placeholder: 'NL12 ABCD 0123 4567 89',
+      widgets: [{ page: first, rect: { x: 40, y: 40, width: 160, height: 24 } }],
+    });
+    const bytes = await author.download();
+    await author.close();
+
+    const seen = { refused: 0, passed: 0 };
+    const older = olderServer(engine, seen);
+    const kernel = createKernel({
+      engine: older,
+      plugins: [
+        interactionPlugin(),
+        annotationPlugin(),
+        formPlugin({
+          tools: [{ id: 'form-hinted', extends: 'form-text', field: { placeholder: 'Type here' } }],
+        }),
+        historyPlugin(),
+      ],
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const needs = { field: 'placeholder', needs: '3.5', serverVersion: '3.3' };
+    try {
+      await kernel.documents.open({ kind: 'bytes', id: 'older-placeholder', bytes }, {
+        scope: ['*'],
+      } as never);
+      const form = kernel.capability(FormToken);
+      const interaction = kernel.capability(InteractionToken);
+      const history = kernel.capability(HistoryToken);
+      await form.refresh();
+      const page = kernel.documents.getPage(0)!.ref as PageRef;
+      await form.ensureLoaded(page);
+      const truth = async () =>
+        (await (older as unknown as { truth(): DocumentHandle }).truth().forms.list()).fields.map(
+          (field) => `${field.name}:${field.placeholder}`,
+        );
+      const before = await truth();
+      const names = () => form.list().map((field) => field.name);
+      const fieldsBefore = names();
+
+      // create(): rejects `unsupported`, with what the engine said it needs.
+      const widgets = [{ page, rect: { x: 40, y: 100, width: 160, height: 24 } }];
+      await expect(
+        form.create({ kind: 'text', name: 'who', placeholder: 'Your name', widgets }),
+      ).rejects.toMatchObject({
+        code: 'unsupported',
+        capability: 'form',
+        message: "a field's placeholder needs a server of version 3.5, and this server is 3.3",
+        details: needs,
+      });
+      expect(names()).toEqual(fieldsBefore);
+
+      // update(): the same for a text and for none, and the field is as it was.
+      for (const placeholder of ['Another', null]) {
+        await expect(form.update(ref('iban'), { placeholder })).rejects.toMatchObject({
+          code: 'unsupported',
+          details: needs,
+        });
+      }
+      expect(form.get(ref('iban'))).toMatchObject({ placeholder: 'NL12 ABCD 0123 4567 89' });
+      expect(history.canUndo()).toBe(false);
+
+      // A tool whose field has a placeholder: the press places a field the server then refuses.
+      interaction.activateTool('form-hinted');
+      const sample = (phase: 'down' | 'up') => ({
+        phase,
+        viewport: { x: 0, y: 0 },
+        page: { ref: page, point: { x: 120, y: 300 } },
+        modifiers: { shift: false, alt: false, ctrl: false, meta: false },
+      });
+      interaction.dispatchPointer(sample('down'));
+      interaction.dispatchPointer(sample('up'));
+      await vi.waitFor(() => expect(seen.refused).toBe(4));
+      await vi.waitFor(() => expect(names()).toEqual(fieldsBefore));
+      await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(1));
+      expect(logged.mock.calls[0]![1]).toMatchObject({ code: 'unsupported', details: needs });
+
+      // import(): a bundle in which a field has a placeholder is refused whole.
+      const bundle = await form.export();
+      expect(bundle.fields.map(({ data }) => data.placeholder)).toContain('NL12 ABCD 0123 4567 89');
+      await expect(form.import(bundle)).rejects.toMatchObject({
+        code: 'unsupported',
+        details: needs,
+      });
+      expect(names()).toEqual(fieldsBefore);
+      expect(history.canUndo()).toBe(false);
+
+      // The engine holds what it held, and a write that names none goes through.
+      expect(await truth()).toEqual(before);
+      expect(seen).toEqual({ refused: 5, passed: 0 });
+      await form.update(ref('iban'), { required: true });
+      expect(seen.passed).toBe(1);
+      // What the box shows is the plugin's to work out: it needs nothing of the server.
+      interaction.activateTool('pointer');
+      expect(
+        form.listWidgets(page).find((item) => form.get(item.fieldRef)?.name === 'iban'),
+      ).toMatchObject({ placeholder: 'NL12 ABCD 0123 4567 89' });
     } finally {
       logged.mockRestore();
       kernel.destroy();

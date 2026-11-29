@@ -30,7 +30,13 @@ import {
   type FormWidgetLook,
   type PageWidgets,
 } from '../src/model';
-import { fillItems, placeholderAlignOf, projectWidget } from '../src/read/fill-items';
+import {
+  fillItems,
+  placeholderAlignOf,
+  placeholderOf,
+  projectWidget,
+  showsPlaceholder,
+} from '../src/read/fill-items';
 
 const text = (over: Partial<Extract<FormField, { kind: 'text' }>> = {}): FormField => ({
   ref: { kind: 'objectNumber', objectNumber: 4 },
@@ -492,6 +498,72 @@ const radio = (over: Partial<Extract<FormField, { kind: 'radio' }>> = {}): FormF
     { ...formWidget(22, toPageRef(3)), onState: '1', exportValue: 'Pay yearly', checked: true },
   ],
   ...over,
+});
+
+describe('what an empty box shows', () => {
+  const HEBREW = '\u05e9\u05dd \u05de\u05dc\u05d0';
+  /** A text field with nothing in it. */
+  const empty = (over: Parameters<typeof text>[0] = {}) => text({ value: '', ...over });
+  const imageButton = (over: object = {}) =>
+    ({ ...empty(), kind: 'pushbutton', hasImage: false, ...over }) as unknown as FormField;
+
+  test("the field's own placeholder, else its purpose's label, else nothing", () => {
+    expect(placeholderOf(empty({ placeholder: 'NL12 ABCD' }), null, false)).toBe('NL12 ABCD');
+    // Its own wins over the label of its purpose, and is shown as its author wrote it.
+    expect(placeholderOf(empty({ purpose: 'name', placeholder: HEBREW }), 'Name', false)).toBe(
+      HEBREW,
+    );
+    expect(placeholderOf(empty({ purpose: 'name' }), 'Name', false)).toBe('Name');
+    expect(placeholderOf(empty(), null, false)).toBe(null);
+    // A purpose the plugin has no label for leaves the field's own.
+    expect(placeholderOf(empty({ purpose: 'acme:po', placeholder: 'PO-0001' }), null, false)).toBe(
+      'PO-0001',
+    );
+  });
+
+  test('a field that holds something shows none, and neither does a box with a mark in it', () => {
+    const filled = text({ value: 'Dana', placeholder: 'Your name' });
+    expect(placeholderOf(filled, 'Name', false)).toBe(null);
+    const sign = signature({ placeholder: 'Sign here' });
+    expect(placeholderOf(sign, 'Signature', false)).toBe('Sign here');
+    expect(placeholderOf(sign, 'Signature', true)).toBe(null);
+    // An image field is empty while it holds no image.
+    expect(placeholderOf(imageButton({ placeholder: 'Your photo' }), null, false, true)).toBe(
+      'Your photo',
+    );
+    expect(
+      placeholderOf(imageButton({ placeholder: 'Your photo', hasImage: true }), null, false, true),
+    ).toBe(null);
+  });
+
+  test('a text field, a dropdown, a signature field and an image field show one; no other kind', () => {
+    const of = (kind: string) => ({ ...empty(), kind }) as unknown as FormField;
+    expect(['text', 'combobox', 'signature'].map((kind) => showsPlaceholder(of(kind)))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(
+      ['checkbox', 'radio', 'listbox', 'pushbutton', 'unknown'].map((kind) =>
+        showsPlaceholder(of(kind)),
+      ),
+    ).toEqual([false, false, false, false, false]);
+    expect(showsPlaceholder(imageButton(), true)).toBe(true);
+    // The engine keeps one with every kind; a kind that shows none shows none of its own either.
+    const box = { ...radio(), value: 'Off', placeholder: 'Pick one' } as FormField;
+    expect(placeholderOf(box, 'Name', false)).toBe(null);
+    expect(placeholderOf(imageButton({ placeholder: 'Press' }), null, false, false)).toBe(null);
+  });
+
+  test('a box shows it only while its field is the user’s to fill in', () => {
+    const field = empty({ placeholder: 'NL12 ABCD', purpose: 'name' });
+    const project = (fillable: boolean) =>
+      projectWidget(field, 4, BOXES[4]!, fillable, true, { purposeLabel: 'Name' });
+    expect(project(true)).toMatchObject({ yours: true, placeholder: 'NL12 ABCD' });
+    expect(project(false)).toMatchObject({ yours: false, placeholder: null });
+    const locked = projectWidget({ ...field, readOnly: true }, 4, BOXES[4]!, true, true);
+    expect(locked).toMatchObject({ yours: false, placeholder: null });
+  });
 });
 
 describe('where a placeholder sits', () => {

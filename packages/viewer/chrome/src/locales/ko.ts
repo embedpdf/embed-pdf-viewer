@@ -499,6 +499,7 @@ export const ko: Locale = {
       settings: {
         name: '이름',
         tooltip: '도구 설명',
+        placeholder: '자리 표시자',
         required: '필수',
         readOnly: '읽기 전용',
         noExport: '내보내지 않음',

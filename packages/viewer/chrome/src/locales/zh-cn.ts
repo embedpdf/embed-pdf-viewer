@@ -499,6 +499,7 @@ export const zhCN: Locale = {
       settings: {
         name: '名称',
         tooltip: '工具提示',
+        placeholder: '占位符',
         required: '必填',
         readOnly: '只读',
         noExport: '不导出',
