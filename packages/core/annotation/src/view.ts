@@ -44,7 +44,6 @@ import {
   anchorModeOf,
   type ViewEnv,
 } from './anchor';
-import { blendFor } from './kinds/styles';
 import { isDrag, placedShape } from './placement';
 import {
   calloutBox,
@@ -227,7 +226,6 @@ export function unmadeItem(
       source,
       selected: false,
       rot: geomRotation(geometry),
-      blend: blendFor(style),
     },
     anchoredScale(anchorModeOf({ annotation }), view),
   );
@@ -292,7 +290,6 @@ export function pageItems(model: Model, page: PageRef, view?: ViewEnv): RenderIt
           ...(model.hovered === id ? { hovered: true } : {}),
           rot: geomRotation(geometry),
           ...(ap.rot ? { apRot: ap.rot } : {}),
-          blend: blendFor(style),
         },
         anchoredScale(anchorModeOf(record), view),
       ),

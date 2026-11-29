@@ -74,6 +74,7 @@ export class EpdfCommands extends pluginService({
   methods: [
     'execute',
     'canExecute',
+    'getRefusal',
     'resolveCommand',
     'listCommands',
     'searchCommands',
@@ -88,6 +89,11 @@ export class EpdfCommands extends pluginService({
     'disableCategory',
     'enableCategory',
     'setDisabledCategories',
+    'getDisabledCommands',
+    'isCommandDisabled',
+    'disableCommand',
+    'enableCommand',
+    'setDisabledCommands',
   ],
   events: ['onExecuted', 'onExecutionFailed'],
 }) {

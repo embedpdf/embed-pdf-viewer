@@ -501,6 +501,7 @@ export const de: Locale = {
       settings: {
         name: 'Name',
         tooltip: 'QuickInfo',
+        placeholder: 'Platzhalter',
         required: 'Erforderlich',
         readOnly: 'Schreibgeschützt',
         noExport: 'Nicht exportieren',

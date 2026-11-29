@@ -501,6 +501,7 @@ export const sv: Locale = {
       settings: {
         name: 'Namn',
         tooltip: 'Knappbeskrivning',
+        placeholder: 'Platshållare',
         required: 'Obligatoriskt',
         readOnly: 'Skrivskyddat',
         noExport: 'Exportera inte',

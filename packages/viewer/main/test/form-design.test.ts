@@ -229,6 +229,118 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('designing a form', () =
     expect(await selectedField(tab)).toBe(second!.name);
   });
 
+  it('writes a placeholder as it is typed, without the space around it, and takes it away when emptied', async () => {
+    const name = (await selectedField(tab))!;
+    // The selected field's Placeholder, next to its Tooltip: Playwright looks into the shadow root.
+    const input = tab
+      .locator('[data-epdf-panel="form-design"] section', { hasText: 'Placeholder' })
+      .locator('input');
+    const held = () =>
+      tab.evaluate(
+        (field) =>
+          window.element.viewer.get('form').get({ kind: 'fqn', name: field })?.placeholder ?? null,
+        name,
+      );
+    /** Whether a field on the page shows `text` as its placeholder: what the layer paints. */
+    const painted = (text: string) =>
+      tab.evaluate(
+        (words) =>
+          [...window.element.shadowRoot!.querySelectorAll('[data-epdf-placeholder]')].some(
+            (element) => element.textContent === words,
+          ),
+        text,
+      );
+    expect(await held()).toBe(null);
+    expect(await input.inputValue()).toBe('');
+
+    await input.fill('  Family name, as in your passport  ');
+    await input.press('Enter');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder !== null,
+      'the placeholder',
+    );
+    expect(await held()).toBe('Family name, as in your passport');
+    await frames(tab);
+    // The input shows what was written, and the field shows it while it is designed.
+    expect(await input.inputValue()).toBe('Family name, as in your passport');
+    expect(await painted('Family name, as in your passport')).toBe(true);
+
+    // Only space typed in changes nothing, and the input goes back to what the field has.
+    await input.fill('   Family name, as in your passport ');
+    await input.press('Enter');
+    await frames(tab);
+    expect(await input.inputValue()).toBe('Family name, as in your passport');
+    expect(await held()).toBe('Family name, as in your passport');
+
+    // Emptied, the field has none.
+    await input.fill('  ');
+    await input.press('Enter');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder === null,
+      'no placeholder',
+    );
+    await frames(tab);
+    expect(await input.inputValue()).toBe('');
+    expect(await painted('Family name, as in your passport')).toBe(false);
+    // One step back for each write: the placeholder is there again.
+    await execute(tab, 'history:undo');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder !== null,
+      'the placeholder again',
+    );
+    expect(await held()).toBe('Family name, as in your passport');
+    await execute(tab, 'history:undo');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder === null,
+      'the field as it was',
+    );
+  });
+
+  it('stops the Placeholder input at the most characters one takes, and saves a longer paste cut to it', async () => {
+    const input = tab
+      .locator('[data-epdf-panel="form-design"] section', { hasText: 'Placeholder' })
+      .locator('input');
+    // The limit the form plugin's description names for this field's placeholder.
+    const limit = await tab.evaluate(() => {
+      const form = window.element.viewer.get('form');
+      const setting = form
+        .getFieldSettings(form.getSelectedField().ref)
+        .properties.find((each: { key: string }) => each.key === 'placeholder');
+      return setting.maxLength as number;
+    });
+    expect(limit).toBeGreaterThan(0);
+    expect(await input.evaluate((element: HTMLInputElement) => element.maxLength)).toBe(limit);
+
+    // Text put in at once at the caret, as a paste arrives: the browser keeps what fits.
+    await input.focus();
+    await tab.keyboard.insertText('a'.repeat(limit + 44));
+    expect(await input.inputValue()).toBe('a'.repeat(limit));
+    await input.press('Enter');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder !== null,
+      'the placeholder',
+    );
+    expect(
+      await tab.evaluate(() => window.element.viewer.get('form').getSelectedField().placeholder),
+    ).toBe('a'.repeat(limit));
+    // Typing on changes nothing: the input is full.
+    await input.press('End');
+    await tab.keyboard.type('bcd');
+    expect(await input.inputValue()).toBe('a'.repeat(limit));
+
+    await execute(tab, 'history:undo');
+    await until(
+      tab,
+      () => window.element.viewer.get('form').getSelectedField()?.placeholder === null,
+      'the field as it was',
+    );
+  });
+
   it("shows the field's look in the Style sidebar, and its settings only in Form design", async () => {
     await execute(tab, 'panel:style');
     await until(

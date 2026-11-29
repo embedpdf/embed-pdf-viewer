@@ -5,6 +5,7 @@
  * raster at its own box and turn. Every item carries both, so a framework
  * layer paints from data and decides no placement of its own.
  */
+import { blendFor } from './kinds/styles';
 import { normalizeDeg, rectCenter, rotatePoint } from './rect';
 import type { Rect, RenderItem, Shape } from './types';
 
@@ -44,15 +45,23 @@ export function rasterInFrame(frame: TurnedBox, raster: Rect, rotation: number):
 }
 
 /**
- * The item with where it draws: its frame, and the engine's raster inside it.
- * `scale` is how large the page draws the item relative to its own size: below
- * 1 only for a body that keeps its size on screen (`anchoredScale`).
+ * The item with where it draws and how it blends there: its frame, the
+ * engine's raster inside it, and the blend of its style (`blend`). Every item
+ * gets its blend here, made or not made yet, so none is drawn without the
+ * blend a painter puts on its frame. `scale` is how large the page draws the
+ * item relative to its own size: below 1 only for a body that keeps its size
+ * on screen (`anchoredScale`).
  */
-export function placed(item: Omit<RenderItem, 'frame' | 'raster'>, scale = 1): RenderItem {
+export function placed(
+  item: Omit<RenderItem, 'frame' | 'raster' | 'blend'>,
+  scale = 1,
+): RenderItem {
   const frame = { box: item.box, rotation: frameRotationOf(item.geometry, item.rot), scale };
+  const blend = blendFor(item.style);
   return {
     ...item,
     frame,
     raster: item.apBox ? rasterInFrame(frame, item.apBox, item.apRot ?? 0) : null,
+    ...(blend ? { blend } : {}),
   };
 }

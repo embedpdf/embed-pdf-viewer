@@ -193,5 +193,24 @@ describe('the field tools', () => {
     expect(() =>
       resolveFormTools([{ id: 'form-padded', extends: 'form-text', field: { purpose: ' x ' } }]),
     ).toThrowError(/tool 'form-padded': a field's purpose is 1 to 256 characters/);
+    expect(() =>
+      resolveFormTools([{ id: 'form-hint', extends: 'form-text', field: { placeholder: ' x ' } }]),
+    ).toThrowError(/tool 'form-hint': a field's placeholder is 1 to 256 characters/);
+  });
+
+  it('a tool gives its fields a placeholder, over the tool it extends, and keeps the rest', () => {
+    const tools = resolveFormTools([
+      { id: 'form-iban', extends: 'form-text', field: { placeholder: 'NL12 ABCD 0123 4567 89' } },
+      // A built-in tool with a purpose takes one too: its purpose stays.
+      { id: 'form-email', field: { placeholder: 'name@example.com' } },
+      { id: 'form-iban-be', extends: 'form-iban', field: { placeholder: 'BE68 5390 0754 7034' } },
+    ]);
+    expect(tools.get('form-iban')!.field).toEqual({ placeholder: 'NL12 ABCD 0123 4567 89' });
+    expect(tools.get('form-email')!.field).toEqual({
+      purpose: 'email',
+      placeholder: 'name@example.com',
+    });
+    expect(tools.get('form-iban-be')!.field).toEqual({ placeholder: 'BE68 5390 0754 7034' });
+    expect(FORM_TOOL_BY_ID.get('form-email')!.field).toEqual({ purpose: 'email' });
   });
 });

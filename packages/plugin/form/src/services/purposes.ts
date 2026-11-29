@@ -1,10 +1,11 @@
 /**
  * What a field is for, as the plugin reads it. A field's `purpose` is a word in the PDF, and the
  * engine reads nothing into it; this is where the well-known words get their meaning: the name
- * an empty field shows (its placeholder, in the viewer's language through the i18n plugin when
- * it is there), and the value the session already has for it (`prefill()`): the identity's
- * name, email address, organization and title, and today's date for the day of signing. Any
- * other word is kept and read back as it is: it has no name here, and no value.
+ * an empty field shows while its author wrote it no placeholder (in the viewer's language
+ * through the i18n plugin when it is there), and the value the session already has for it
+ * (`prefill()`): the identity's name, email address, organization and title, and today's date
+ * for the day of signing. Any other word is kept and read back as it is: it has no name here,
+ * and no value.
  */
 import { memo } from '@embedpdf/core';
 import { formatDate } from '@embedpdf/core-acrojs';

@@ -505,6 +505,7 @@ export const pl: Locale = {
       settings: {
         name: 'Nazwa',
         tooltip: 'Etykietka narzędzia',
+        placeholder: 'Tekst zastępczy',
         required: 'Wymagane',
         readOnly: 'Tylko do odczytu',
         noExport: 'Nie eksportuj',

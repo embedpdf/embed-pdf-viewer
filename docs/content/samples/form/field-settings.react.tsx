@@ -6,6 +6,7 @@ import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
 import { interactionPlugin, useInteraction } from '@embedpdf/react/interaction';
 import { AnnotationLayer, annotationPlugin, useAnnotation } from '@embedpdf/react/annotation';
 import { FormLayer, formPlugin, toFieldRef, useForm, useFormState } from '@embedpdf/react/form';
+import type { FormFieldSettings } from '@embedpdf/react/form';
 import { localEngine } from '@embedpdf/engine';
 
 import './field-settings.css';
@@ -43,6 +44,14 @@ function useDesignForm() {
   }, [form, annotation, interaction, status]);
 }
 
+/** A field's Placeholder setting, as the form describes it: `null` for a kind that shows none. */
+function placeholderSettingOf(settings: FormFieldSettings | null) {
+  for (const setting of settings?.properties ?? []) {
+    if (setting.key === 'placeholder') return setting;
+  }
+  return null;
+}
+
 /** What a settings panel shows for the selected field, and changes with `update()`. */
 function FieldSettings() {
   useDesignForm();
@@ -50,6 +59,8 @@ function FieldSettings() {
   const { selectedField: field } = useFormState();
 
   if (!field) return <p className="panel hint">Select a field on the page.</p>;
+  // A field whose box shows a placeholder has the setting, with the most characters it takes.
+  const placeholder = placeholderSettingOf(form.getFieldSettings(field.ref));
 
   return (
     <div className="panel">
@@ -76,6 +87,20 @@ function FieldSettings() {
           }
         />
       </label>
+      {placeholder && (
+        <label className="setting">
+          Placeholder
+          <input
+            key={`${field.name}:placeholder`}
+            className="input"
+            maxLength={placeholder.maxLength}
+            defaultValue={field.placeholder ?? ''}
+            onBlur={(event) =>
+              void form.update(field.ref, { placeholder: event.target.value.trim() || null })
+            }
+          />
+        </label>
+      )}
       <label className="check">
         <input
           type="checkbox"

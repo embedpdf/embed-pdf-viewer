@@ -26,11 +26,12 @@
  * the PDF.
  *
  * A widget's `purpose` and `format` are its field's, as the engine reads them: what the value
- * means, and what shape it has. Its `placeholder` is what an empty field shows for its purpose,
- * the purpose's label; the layer paints it, and it is never written into the PDF either. A box
- * with a mark drawn in it shows none: the mark is what it holds, though its field stays empty
- * until it is signed. The day of signing tells the person whose date it is that it is filled
- * in when they sign (`hint`).
+ * means, and what shape it has. Its `placeholder` is what an empty field shows, by one rule
+ * (`placeholderOf`): the field's own placeholder, the text its author wrote, as written; else
+ * its purpose's label, in the viewer's language; else nothing. The layer paints it, and the
+ * painting is never written into the PDF. A box with a mark drawn in it shows none: the mark is
+ * what it holds, though its field stays empty until it is signed. The day of signing tells the
+ * person whose date it is that it is filled in when they sign (`hint`).
  */
 import type { RecordAccent } from '@embedpdf/core-annotation';
 import {
@@ -100,11 +101,12 @@ interface FormWidgetItemBase extends WidgetPlace {
    */
   format: FormFieldFormat | null;
   /**
-   * What the box shows while its field is empty and `yours`: the label of the field's purpose,
-   * in the viewer's language, on a text field, a dropdown and a signature field. `null` for a
-   * field that holds something, a box with a mark drawn in it, another kind of field, one with
-   * no purpose, one whose purpose is a word the plugin has no label for, and one that isn't
-   * `yours`.
+   * What the box shows while its field is empty and `yours`, on a text field, a dropdown, a
+   * signature field and an image field: the field's own placeholder (`field.placeholder`, the
+   * text its author wrote, shown as written), else the label of the field's purpose, in the
+   * viewer's language. `null` for a field that holds something, a box with a mark drawn in it,
+   * another kind of field, one that isn't `yours`, and one with neither: no placeholder of its
+   * own, and no purpose or a purpose the plugin has no label for.
    */
   placeholder: string | null;
   /**
@@ -204,11 +206,23 @@ const ownedLabel = (name: string, owner: string | null): string =>
   owner === null ? name : `${name}, ${owner}`;
 
 /**
- * What a box shows while its field is empty: the label of the field's purpose, for a field
- * whose box has room for a few words (a text field, a dropdown, a signature field, an image
- * field: `imageField`). `null` for a field that holds something, a box with a mark drawn in it
- * (`hasMark`: a signature field is empty until it is signed, and the mark is in its box before
- * that), another kind of field, and a purpose without a label.
+ * Whether a field's box has room for a few words, so it shows a placeholder while it is empty:
+ * a text field, a dropdown, a signature field and an image field (`imageField`). The engine
+ * keeps a placeholder with every kind of field; these are the ones that show it.
+ */
+export const showsPlaceholder = (field: FormField, imageField = false): boolean =>
+  field.kind === 'text' ||
+  field.kind === 'combobox' ||
+  field.kind === 'signature' ||
+  (field.kind === 'pushbutton' && imageField);
+
+/**
+ * What a box shows while its field is empty, the one rule for filling, for design mode and for
+ * a tool's ghost: the field's own placeholder, the text its author wrote, as written; else the
+ * label of its purpose (`purposeLabel`, in the viewer's language); else nothing. `null` too for
+ * a field that holds something, a box with a mark drawn in it (`hasMark`: a signature field is
+ * empty until it is signed, and the mark is in its box before that), and a kind of field that
+ * shows none ({@link showsPlaceholder}).
  */
 export function placeholderOf(
   field: FormField,
@@ -216,13 +230,9 @@ export function placeholderOf(
   hasMark: boolean,
   imageField = false,
 ): string | null {
-  if (purposeLabel === null || hasMark || !isEmpty(field, imageField)) return null;
-  return field.kind === 'text' ||
-    field.kind === 'combobox' ||
-    field.kind === 'signature' ||
-    (field.kind === 'pushbutton' && imageField)
-    ? purposeLabel
-    : null;
+  const text = field.placeholder ?? purposeLabel;
+  if (text === null || hasMark || !isEmpty(field, imageField)) return null;
+  return showsPlaceholder(field, imageField) ? text : null;
 }
 
 /**

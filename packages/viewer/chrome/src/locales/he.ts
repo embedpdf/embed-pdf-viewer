@@ -500,6 +500,7 @@ export const he: Locale = {
       settings: {
         name: 'שם',
         tooltip: 'תיאור כלי',
+        placeholder: 'מציין מיקום',
         required: 'חובה',
         readOnly: 'לקריאה בלבד',
         noExport: 'אל תייצא',
