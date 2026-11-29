@@ -12,7 +12,7 @@ export const nl: EmbedpdfStrings = {
     },
     view: { rotateClockwise: 'Rechtsom draaien', rotateCounterclockwise: 'Linksom draaien' },
     selection: { copy: 'Kopiëren' },
-    annotation: { delete: 'Verwijderen' },
+    annotation: { delete: 'Verwijderen', disarmStamp: 'Stempel annuleren' },
     history: { undo: 'Ongedaan maken', redo: 'Opnieuw' },
     document: { download: 'Downloaden', print: 'Afdrukken' },
     snapshot: { copy: 'Kopiëren', save: 'Afbeelding opslaan', clear: 'Momentopname wissen' },

@@ -91,6 +91,7 @@ export const sv: Locale = {
       },
       annotate: {
         cancelCreation: 'Avbryt ritningen',
+        disarmStamp: 'Avbryt stämpeln',
         highlight: 'Markera',
         strikeout: 'Stryk över',
         underline: 'Stryk under',

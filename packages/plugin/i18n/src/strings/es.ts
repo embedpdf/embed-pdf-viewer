@@ -17,7 +17,7 @@ export const es: EmbedpdfStrings = {
     },
     view: { rotateClockwise: 'Girar a la derecha', rotateCounterclockwise: 'Girar a la izquierda' },
     selection: { copy: 'Copiar' },
-    annotation: { delete: 'Eliminar' },
+    annotation: { delete: 'Eliminar', disarmStamp: 'Cancelar sello' },
     history: { undo: 'Deshacer', redo: 'Rehacer' },
     document: { download: 'Descargar', print: 'Imprimir' },
     snapshot: { copy: 'Copiar', save: 'Guardar imagen', clear: 'Descartar instantánea' },

@@ -13,7 +13,7 @@ export const en = {
       rotateCounterclockwise: 'Rotate counterclockwise',
     },
     selection: { copy: 'Copy' },
-    annotation: { delete: 'Delete' },
+    annotation: { delete: 'Delete', disarmStamp: 'Cancel stamp' },
     history: { undo: 'Undo', redo: 'Redo' },
     document: { download: 'Download', print: 'Print' },
     snapshot: { copy: 'Copy', save: 'Save image', clear: 'Clear snapshot' },

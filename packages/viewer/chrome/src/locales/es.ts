@@ -90,6 +90,7 @@ export const es: Locale = {
       },
       annotate: {
         cancelCreation: 'Cancelar dibujo',
+        disarmStamp: 'Cancelar sello',
         highlight: 'Resaltar',
         strikeout: 'Tachar',
         underline: 'Subrayar',

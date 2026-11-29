@@ -87,6 +87,7 @@ export const en: Locale = {
       },
       annotate: {
         cancelCreation: 'Cancel drawing',
+        disarmStamp: 'Cancel stamp',
         highlight: 'Highlight',
         strikeout: 'Strikeout',
         underline: 'Underline',

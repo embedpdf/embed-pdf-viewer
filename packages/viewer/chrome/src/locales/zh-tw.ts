@@ -92,6 +92,7 @@ export const zhTW: Locale = {
       },
       annotate: {
         cancelCreation: '取消繪製',
+        disarmStamp: '取消圖章',
         highlight: '螢光標示',
         strikeout: '刪除線',
         underline: '底線',

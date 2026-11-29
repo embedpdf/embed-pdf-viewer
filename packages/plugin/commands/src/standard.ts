@@ -44,7 +44,8 @@ export function createStandardCommands(
     ...createStageCommands(),
     ...createInteractionCommands(),
     ...createSelectionCommands(platform),
-    ...createAnnotationCommands(),
+    // The annotation plugin's list as it was at 3.2: its Escape for an armed stamp came later.
+    ...createAnnotationCommands().filter((command) => command.id === 'annotation:delete'),
     ...createRenderCommands(platform),
     ...createDocumentCommands(platform),
   ];

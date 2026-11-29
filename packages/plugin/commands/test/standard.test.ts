@@ -52,6 +52,12 @@ describe('createStandardCommands', () => {
     expect(items.filter((item): item is CommandFamily => 'prefix' in item)).toHaveLength(1);
   });
 
+  it('keeps a command its owner added after 3.2 out: the armed stamp’s Escape', () => {
+    const ids = createStandardCommands(platform()).map((item) => ('id' in item ? item.id : ''));
+    expect(ids).toContain('annotation:delete');
+    expect(ids).not.toContain('annotation:disarm-stamp');
+  });
+
   it('hands a list the part of the browser it needs', async () => {
     const browser = platform();
     const copy = createStandardCommands(browser).find(

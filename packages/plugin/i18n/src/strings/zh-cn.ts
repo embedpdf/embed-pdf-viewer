@@ -7,7 +7,7 @@ export const zhCN: EmbedpdfStrings = {
     page: { next: '下一页', previous: '上一页', first: '第一页', last: '最后一页' },
     view: { rotateClockwise: '顺时针旋转', rotateCounterclockwise: '逆时针旋转' },
     selection: { copy: '复制' },
-    annotation: { delete: '删除' },
+    annotation: { delete: '删除', disarmStamp: '取消图章' },
     history: { undo: '撤销', redo: '重做' },
     document: { download: '下载', print: '打印' },
     snapshot: { copy: '复制', save: '保存图像', clear: '清除快照' },

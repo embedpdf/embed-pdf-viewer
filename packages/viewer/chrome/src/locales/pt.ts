@@ -90,6 +90,7 @@ export const pt: Locale = {
       },
       annotate: {
         cancelCreation: 'Cancelar desenho',
+        disarmStamp: 'Cancelar carimbo',
         highlight: 'Realçar',
         strikeout: 'Tachar',
         underline: 'Sublinhar',

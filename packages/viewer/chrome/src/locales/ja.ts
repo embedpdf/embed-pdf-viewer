@@ -90,6 +90,7 @@ export const ja: Locale = {
       },
       annotate: {
         cancelCreation: '描画をキャンセル',
+        disarmStamp: 'スタンプをキャンセル',
         highlight: 'ハイライト',
         strikeout: '取り消し線',
         underline: '下線',

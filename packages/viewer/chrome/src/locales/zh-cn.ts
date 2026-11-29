@@ -90,6 +90,7 @@ export const zhCN: Locale = {
       },
       annotate: {
         cancelCreation: '取消绘制',
+        disarmStamp: '取消图章',
         highlight: '高亮',
         strikeout: '删除线',
         underline: '下划线',

@@ -4,11 +4,13 @@
  * active at the arm (the default tool when that one is gone). Leaving the stamp tool for another
  * drops the stamp, and the tool picked stays.
  */
-import { createTestContext } from '@embedpdf/core/testing';
+import { createTestCommandContext, createTestContext } from '@embedpdf/core/testing';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import type { InteractionHostCapability } from '@embedpdf/plugin-interaction/contract/host';
 import { describe, expect, it } from 'vitest';
 
+import { createAnnotationCommands } from '../../src/commands';
+import { AnnotationToken } from '../../src/contract';
 import { annotationHarness, PAGE } from '../harness';
 
 /** The real interaction plugin, built on a context of its own as the kernel builds it. */
@@ -110,6 +112,42 @@ describe('the armed stamp and its tool', () => {
     harness.capability.stamps.disarm();
     expect(armed()).toBe(false);
     expect(tool()).toBe('stamp');
+  });
+});
+
+describe('Escape with a stamp armed', () => {
+  const disarm = createAnnotationCommands().find((item) => item.id === 'annotation:disarm-stamp')!;
+
+  it('puts the stamp away and goes back to the tool it was armed from, as a disarm does', async () => {
+    const { harness, interaction, arm, tool, armed } = await connected();
+    const context = createTestCommandContext(new Map([[AnnotationToken, harness.capability]]));
+    interaction.activateTool('ink');
+    // Nothing armed yet: the key isn't the command's.
+    expect(disarm.enabled?.(context)).toBe(false);
+
+    await arm();
+    expect(tool()).toBe('stamp');
+    expect(disarm.enabled?.(context)).toBe(true);
+    void disarm.run?.(context);
+    expect(armed()).toBe(false);
+    expect(tool()).toBe('ink');
+    // Put away: a second Escape is not the command's, and changes no tool.
+    expect(disarm.enabled?.(context)).toBe(false);
+  });
+
+  it('takes the preview a sibling put in a box with it', async () => {
+    const { harness, arm } = await connected();
+    const annotation = harness.capability;
+    const context = createTestCommandContext(new Map([[AnnotationToken, annotation]]));
+    await arm();
+    annotation.hoverGhostIn({
+      page: PAGE,
+      box: { x: 100, y: 200, width: 120, height: 60 },
+      rot: 0,
+    });
+    expect(annotation.getImageGhost(PAGE)).not.toBeNull();
+    void disarm.run?.(context);
+    expect(annotation.getImageGhost(PAGE)).toBeNull();
   });
 });
 

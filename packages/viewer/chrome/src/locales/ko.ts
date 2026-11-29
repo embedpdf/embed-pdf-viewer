@@ -90,6 +90,7 @@ export const ko: Locale = {
       },
       annotate: {
         cancelCreation: '그리기 취소',
+        disarmStamp: '스탬프 취소',
         highlight: '강조 표시',
         strikeout: '취소선',
         underline: '밑줄',

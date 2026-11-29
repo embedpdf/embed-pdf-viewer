@@ -1,14 +1,15 @@
 /**
- * @embedpdf/plugin-annotation/commands — the annotation plugin's command:
- * delete the selected annotations. The tools have their commands from the
- * interaction plugin (`tool:<id>`). Each framework's `/annotation` has the
- * list ready as `annotationCommands`. The i18n plugin has its label.
+ * @embedpdf/plugin-annotation/commands — the annotation plugin's commands:
+ * delete the selected annotations, and put an armed stamp away. The tools have
+ * their commands from the interaction plugin (`tool:<id>`). Each framework's
+ * `/annotation` has the list ready as `annotationCommands`. The i18n plugin
+ * has their labels.
  */
 import type { CommandDefinition } from '@embedpdf/core';
 
 import { AnnotationToken } from './contract';
 
-/** The annotation plugin's commands: `annotation:delete`. */
+/** The annotation plugin's commands: `annotation:delete` and `annotation:disarm-stamp`. */
 export function createAnnotationCommands(): readonly CommandDefinition[] {
   return [
     {
@@ -29,6 +30,19 @@ export function createAnnotationCommands(): readonly CommandDefinition[] {
           selected.every(({ ref }) => annotation.canDelete(ref) && annotation.isEditable(ref))
         );
       },
+    },
+    {
+      // Escape puts an armed stamp away, a person's signature mark among them, and the tool goes
+      // back to the one from before the arm, as it does when the mark goes into a field. It
+      // takes the key only while a stamp is armed, so Escape stays every other command's. It
+      // has no category: a command that is turned off still takes its key, and Escape belongs
+      // to whatever else is open.
+      id: 'annotation:disarm-stamp',
+      labelKey: 'commands.annotation.disarmStamp',
+      label: 'Cancel stamp',
+      shortcut: 'Escape',
+      run: (context) => context.get(AnnotationToken).stamps.disarm(),
+      enabled: (context) => context.tryGet(AnnotationToken)?.stamps.isArmed() ?? false,
     },
   ];
 }
