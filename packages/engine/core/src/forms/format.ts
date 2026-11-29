@@ -13,11 +13,12 @@ import {
   STANDARD_TIME_PATTERNS,
 } from './datePattern';
 import type { FormFieldKind } from './field';
-import type {
-  FieldActionsPatch,
-  FieldScriptWrite,
-  PdfActionTree,
-  PdfFieldActions,
+import {
+  actionReadOf,
+  type FieldActionsPatch,
+  type FieldScriptWrite,
+  type PdfActionTree,
+  type PdfFieldActions,
 } from '../dto/PdfAction';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -166,7 +167,7 @@ export function withPurposeAndFormat<Field extends Record<string, unknown>>(fiel
  * `null` for any other tree. It reads a tree as it comes, a response not
  * yet checked included, so it takes nothing about its shape for granted.
  */
-function loneScriptOf(tree: PdfActionTree<unknown>): string | null {
+export function loneScriptOf(tree: PdfActionTree<unknown>): string | null {
   const root = tree.root as { type?: unknown; script?: unknown; next?: unknown } | null;
   if (tree.incomplete !== false || !root || root.type !== 'javascript') return null;
   if (!Array.isArray(root.next) || root.next.length > 0) return null;
@@ -333,9 +334,5 @@ export function formatWriteOf(
  * complete. What a format write leaves in the field's `actions`.
  */
 export function scriptTreeOf(script: string): PdfActionTree<never> {
-  return {
-    root: { type: 'javascript', subtype: 'JavaScript', script, next: [] },
-    incomplete: false,
-    warnings: [],
-  };
+  return actionReadOf({ type: 'javascript', script });
 }

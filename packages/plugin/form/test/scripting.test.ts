@@ -80,6 +80,7 @@ const pushbutton = (fieldObjectNumber: number, name: string): FormField => ({
   name,
   kind: 'pushbutton',
   hasImage: false,
+  takesImage: false,
   origin: 'acroform',
   readOnly: false,
   required: false,

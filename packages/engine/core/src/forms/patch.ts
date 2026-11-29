@@ -97,9 +97,19 @@ export interface ListBoxFieldPatch extends FormFieldPatchBase {
   defaultValue?: string[] | null;
 }
 
-/** A push button: only the settings every field has. Its captions are its widgets'. */
+/** A push button: the settings every field has, and whether it takes an image. Its captions are its widgets'. */
 export interface PushButtonFieldPatch extends FormFieldPatchBase {
   kind?: 'pushbutton';
+  /**
+   * Whether it is an image field. `true` writes Acrobat's import-icon
+   * script as the activation action of each widget whose press does
+   * nothing, and fails with `InvalidArg` when a widget's press already
+   * runs another action, or the button has no widget. `false` takes the
+   * script off each widget whose press is exactly it, and leaves any other
+   * action alone. It takes no `doc.forms.script`. The image itself stays
+   * as it is.
+   */
+  takesImage?: boolean;
 }
 
 /** A signature field: only the settings every field has. Signing is `doc.signatures`'. */

@@ -508,7 +508,13 @@ describe('what an empty box shows', () => {
   /** A text field with nothing in it. */
   const empty = (over: Parameters<typeof text>[0] = {}) => text({ value: '', ...over });
   const imageButton = (over: object = {}) =>
-    ({ ...empty(), kind: 'pushbutton', hasImage: false, ...over }) as unknown as FormField;
+    ({
+      ...empty(),
+      kind: 'pushbutton',
+      hasImage: false,
+      takesImage: true,
+      ...over,
+    }) as unknown as FormField;
 
   test("the field's own placeholder, else its purpose's label, else nothing", () => {
     expect(placeholderOf(empty({ placeholder: 'NL12 ABCD' }), null, false)).toBe('NL12 ABCD');

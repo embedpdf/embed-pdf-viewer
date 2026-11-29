@@ -133,6 +133,11 @@ A [date or a time format](/docs/engine/forms/authoring#dates-and-times) comes al
 again from the pattern, as `format` does, and lists neither in `dropped`. A keystroke script
 that isn't the format's own is still left out and listed.
 
+An [image field](/docs/engine/forms/authoring#an-image-field) comes along without
+`doc.forms.script` as well. The engine then writes the press script of each of its widgets again,
+as `takesImage` does, and lists none of them in `dropped`. A button with that script on some of
+its widgets only is no image field: without `doc.forms.script` its script is left out and listed.
+
 ### The calculation order
 
 The fields with a calculate script join the end of the form's

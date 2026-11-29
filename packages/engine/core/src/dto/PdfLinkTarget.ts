@@ -1,4 +1,4 @@
-import type { PdfActionNode, PdfActionTree } from './PdfAction';
+import { actionReadOf, type PdfActionTree } from './PdfAction';
 import type { PageDestination } from './PdfDestination';
 
 /**
@@ -59,11 +59,11 @@ export type PdfLinkTargetWritable<Destination = PageDestination> =
 export function actionTreeOf<Destination>(
   target: PdfLinkTargetWritable<Destination>,
 ): PdfActionTree<Destination> {
-  const root: PdfActionNode<Destination> =
+  return actionReadOf(
     target.kind === 'uri'
-      ? { type: 'uri', subtype: 'URI', uri: target.uri, isMap: false, next: [] }
+      ? { type: 'uri', uri: target.uri }
       : target.kind === 'goto'
-        ? { type: 'goto', subtype: 'GoTo', destination: target.destination, next: [] }
-        : { type: 'named', subtype: 'Named', name: target.name, next: [] };
-  return { root, incomplete: false, warnings: [] };
+        ? { type: 'goto', destination: target.destination }
+        : { type: 'named', name: target.name },
+  );
 }

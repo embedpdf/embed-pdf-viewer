@@ -88,6 +88,7 @@ import {
   bundleImageTheServerLacks,
   bundlePlaceholderTheServerLacks,
   bundlePurposeTheServerLacks,
+  bundleTakesImageTheServerLacks,
   fieldFactsTheServerLacks,
   widgetLayoutTheServerLacks,
 } from './fieldFacts';
@@ -275,12 +276,13 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
         // A server older than purposes or placeholders would drop one without
         // saying so, one older than fields anyone fills in would make such a
         // field an unassigned one, and one older than button images would
-        // drop those.
+        // drop those and make an image field a button.
         const lacking =
           bundlePurposeTheServerLacks(this.http.serverVersion, manifest) ??
           bundlePlaceholderTheServerLacks(this.http.serverVersion, manifest) ??
           bundleAnyoneTheServerLacks(this.http.serverVersion, manifest) ??
-          bundleImageTheServerLacks(this.http.serverVersion, manifest);
+          bundleImageTheServerLacks(this.http.serverVersion, manifest) ??
+          bundleTakesImageTheServerLacks(this.http.serverVersion, manifest);
         if (lacking) throw lacking;
         const body: FormImportBody = {
           bundle: manifest,

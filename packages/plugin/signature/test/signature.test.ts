@@ -1383,6 +1383,7 @@ describe('the armed mark over a field', () => {
         name,
         kind: 'pushbutton',
         hasImage: false,
+        takesImage: false,
         widgets: [{ objectNumber, page: toPageRef(3) }],
       } as Partial<FormField>);
     const box = { x: 0, y: 0, width: 1, height: 1 };

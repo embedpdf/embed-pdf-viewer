@@ -33,7 +33,7 @@ may depend on both sides being the same version.
 | Add an endpoint                                                     | Yes                         | A client checks the server's version before calling it.                                                                                                                                                                                               |
 | Add an optional request field                                       | Yes                         | The server accepts requests without it. Older servers refuse it (request schemas are strict), so a client sends it only to a server that has it.                                                                                                      |
 | Add a request header                                                | Yes, behind a version check | A browser asks the server's CORS configuration before it sends a header the server hasn't allowed, and an older server's doesn't list the new one, so the browser blocks the whole request. A client sends a new header only to a server that has it. |
-| Add a response field                                                | Yes                         | Older clients drop it. On a cached kind, also raise that kind's `FIELDS` number (see [Engine values](#engine-values)), so bodies with the field get new URLs.                                                                                         |
+| Add a response field                                                | Yes                         | Older clients drop it. On a cached kind, that kind's `FIELDS` number is one above the last release's (see [Who raises one](#who-raises-one)), so bodies with the field get new URLs.                                                                  |
 | Add a value to a set (an enum, a union's kinds)                     | Only with a catch-all       | The set documents what older clients read an unknown value as, like an annotation's `unsupported` kind. A set without one is closed.                                                                                                                  |
 | Add a kind of change op or result item                              | Yes, with its version       | The kind says the version it arrived in, and neither side sends it to an older side (see [Adding a change kind](#adding-a-change-kind)). The set of kinds stays closed: it is closed per version.                                                     |
 | Rename, remove or retype a field; change what one means             | No                          | First choice: expand and contract. Add the new field beside the old one and send both until the next major. Otherwise, a version change.                                                                                                              |
@@ -322,8 +322,8 @@ the fields that kind returns, and lists which rules each kind reads
 (`cloudpdf/server/src/services/EngineValues.ts`):
 
 ```ts
-// One number per rule. Raise a rule's number in the pull request that changes
-// what the rule gives for the same document and the same request.
+// One number per rule, raised once per release whose code changes what the
+// rule gives for the same document and the same request.
 const RULES = {
   drawing: DRAWING_VERSION, // how pages, annotations and fields are drawn
   pageText: PAGE_TEXT_VERSION, // engine-core text/charmap.ts (toPageText)
@@ -332,7 +332,7 @@ const RULES = {
   signaturePolicy: SIGNATURE_POLICY_VERSION, // engine-core signature/protection.ts (what a signature allows after it)
 };
 
-// One number per kind. Raise it in the pull request that adds a field to the
+// One number per kind, raised once per release that adds a field to the
 // kind's responses.
 const FIELDS = {
   render: 1,
@@ -403,11 +403,33 @@ compares them with another server's.
 #### Who raises one
 
 The engineer who changes what the server gives, in the pull request that
-changes it, the way a database migration is added. Review asks one question:
-for the same document and the same request, could a reader tell the new
-response from the old one? If so, raise the number. Byte differences no reader
-can tell apart, like another compression level, raise nothing, and neither
-does a change that only makes the server faster.
+changes it. Review asks one question: for the same document and the same
+request, could a reader tell the new response from the old one? If not, the
+change raises nothing. Byte differences no reader can tell apart, like another
+compression level, raise nothing, and neither does a change that only makes the
+server faster.
+
+If a reader could tell, the number is one above the last release's, and only
+one: a number moves once per release, never once per pull request. An engine
+value has to tell one release's answers from the next release's, and every
+change of a release ships together. Compare the number with the last release
+tag first:
+
+```bash
+git show v3.4.0:cloudpdf/server/src/services/EngineValues.ts
+```
+
+- **Equal to the release's:** the pull request raises it by one, and starts the
+  note beside the number for the coming release.
+- **Already above it:** the coming release has its raise. The pull request
+  keeps the number and adds its change to that release's note.
+- **A merge where both sides raised it:** the number stays one above the
+  release's, and the notes are merged.
+
+The same holds for every rule's number (`PAGE_TEXT_VERSION`,
+`SIGNATURE_POLICY_VERSION`, …) and for a kind's shape. Answers cached under an
+unreleased number live only on a server that runs the main branch, whose cache
+is cleared rather than outrun with another raise.
 
 For the renderer, the answer comes from a check rather than a judgment: render
 the test PDFs with the old and the new runtime and compare them pixel for

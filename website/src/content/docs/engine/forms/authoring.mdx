@@ -141,8 +141,9 @@ submits the form or opens a web address needs `doc.forms.script` too.
 
 ### A button with an image
 
-A push button can show an image: someone's initials, a second signature, a photo. Acrobat calls
-it an image field. Give its widget the layout `'image'`, then put the image in with
+A push button can show an image: someone's initials, a second signature, a photo. One that a
+person fills with a picture is an image field, as Acrobat calls it. Create it with
+`takesImage: true`, give its widget the layout `'image'`, then put the image in with
 `setButtonImage()`:
 
 ```ts
@@ -150,8 +151,10 @@ const { field } = await doc.forms.create({
   kind: 'pushbutton',
   name: 'initials_page_1',
   required: true,
+  takesImage: true,
   widgets: [{ page: page.ref, rect: { x: 480, y: 740, width: 72, height: 36 }, layout: 'image' }],
 });
+field.takesImage; // true
 
 const { field: filled } = await doc.forms.setButtonImage(field.ref, png);
 filled.hasImage; // true
@@ -190,12 +193,49 @@ caption and the layout.
   filling in stays valid after it, in the engine's
   [analysis](/docs/engine/forms/signatures#how-changes-are-judged) and in Acrobat.
 - **One undo** puts back the image the field had before, or none.
-- **Other PDF apps see an image field.** The image is each widget's icon (`/MK /I`), and the
-  engine draws the widget's look from it, as Acrobat writes one. A button made in Acrobat with an
-  icon reads with its layout and `hasImage: true`.
+- **Other PDF apps see the image.** It is each widget's icon (`/MK /I`), and the engine draws the
+  widget's look from it, as Acrobat writes one. A button made in Acrobat with an icon reads with
+  its layout and `hasImage: true`.
 
 It resolves what `update()` resolves: the field as it is now, `widgets`, the rows of its widgets,
 and `meta`.
+
+#### An image field
+
+A PDF has no image field of its own. Acrobat's is a push button whose press runs one script,
+`event.target.buttonImportIcon()`, which asks for a picture and puts it in the button. That
+script is what makes a button an image field, and `takesImage` is how the engine reads and
+writes it:
+
+```ts
+field.takesImage; // true: every widget's press is that script
+
+await doc.forms.update(field.ref, { takesImage: false }); // a button again
+await doc.forms.update(field.ref, { takesImage: true }); // and an image field
+```
+
+- **Reading.** `takesImage` is `true` when the button has a widget and every widget's press runs
+  that script and nothing else, as its `activate` action or on `mouseUp`. Anything else is
+  `false`: no script, another script, the script with more after it, or a widget without it. So a
+  button that only shows an image, such as a logo, is no image field, and neither is one that
+  submits the form. Its other events (`focus`, `cursorEnter` and so on) don't count either way.
+- **Writing.** `takesImage: true` in `create()` or `update()` writes the script as each widget's
+  `activate` action, as Acrobat writes it, so a click on the field in Acrobat asks for a picture.
+  `takesImage: false` takes the script off each widget whose press is exactly it, and leaves any
+  other action alone. A field that already is what you ask for is left as it is.
+- **A widget you [add later](#add-a-widget)** to an image field gets the script too.
+- **Permission.** It needs `doc.forms.modify` alone, not `doc.forms.script`: the engine writes one
+  fixed script, as it does for a [format](#dates-and-times).
+- **It never overwrites an action.** `takesImage: true` fails with `InvalidArg` when a widget's
+  press already runs another action: remove that action first, with
+  [`updateWidget()`](#widget-actions). It also fails when the button has no widget, when the same
+  `create()` names an `activate` or `mouseUp` action for a widget, and on any other kind of field.
+- **The image is its own fact.** `takesImage` says the field is one a person fills with a picture,
+  and `hasImage` that it holds one now. Setting either leaves the other as it is, and
+  `setButtonImage()` puts an image in any push button.
+- **It travels with the field.** A [copy](#copy-a-field) and an
+  [import](import-export#copy-the-design) of an image field make an image field, without
+  `doc.forms.script` too.
 
 ### The widget's look
 
@@ -568,6 +608,8 @@ button's `exportValue` in the same object; a checkbox widget gets `'Yes'` when y
 A push button that holds an [image](#a-button-with-an-image) puts it in the new place too, as a
 text field shows its value there. Where it shows is the new place's own `layout`, which you give
 here: without one the place shows its caption alone and keeps the image without showing it.
+The new place of an [image field](#an-image-field) gets its press script too, so the field stays
+one, unless you give the place an `activate` or `mouseUp` action of its own.
 For a second place of the same initials:
 
 ```ts
@@ -591,7 +633,8 @@ const { fields } = await doc.forms.copy([field.ref], {
 
 A copy has its original's settings (its `purpose`, `placeholder` and `format` too), scripts,
 default value and value, and each widget's place, look, flags and actions. A push button's copy
-has its image, which counts as its value. Its name is the original's with the next free number:
+has its image, which counts as its value, and an image field's copy is an image field. Its name
+is the original's with the next free number:
 `email` becomes `email_2`, `text_1` becomes `text_2`, `billing.name` becomes `billing.name_2`. A
 radio group's copy keeps its buttons' values. It has its original's assignment, which you must be allowed to
 give: its group, which you must be allowed to put fields in, anyone, which takes
@@ -815,7 +858,8 @@ Writing a script, or a widget action that submits the form or opens a web addres
 `doc.forms.script`: it runs for everyone who fills the form in (see
 [Scripts in forms](/docs/engine/concepts/permissions#scripts-in-forms)). Removing one doesn't, and
 widget actions that go to a page, reset the form or show and hide fields need `doc.forms.modify`
-alone. So does a field's [`format`](#dates-and-times): the engine writes its scripts itself.
+alone. So do a field's [`format`](#dates-and-times) and a push button's
+[`takesImage`](#an-image-field): the engine writes their scripts itself.
 Putting an image in a push button is filling it in: [`setButtonImage()`](#a-button-with-an-image)
 needs `doc.forms.fill`, or `fields:fill` for the field's group. See [Permissions](/docs/engine/concepts/permissions).
 

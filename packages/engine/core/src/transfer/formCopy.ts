@@ -9,6 +9,7 @@ import { fieldMatches } from './formExport';
 import {
   fieldActionsOf,
   fieldDraftOf,
+  fieldOfRows,
   holdsValue,
   widgetFlagsOf,
   widgetPlacementOf,
@@ -180,18 +181,19 @@ export function planFormCopies(input: {
   const sources: FormField[] = [];
   const copied = new Set<string>();
   input.fields.forEach((ref, index) => {
-    const field = form.fields.find((candidate) => fieldMatches(candidate, ref));
-    if (!field) {
+    const source = form.fields.find((candidate) => fieldMatches(candidate, ref));
+    if (!source) {
       throw new EngineError(
         EngineErrorCode.NotFound,
         `copy: no form field ${encodeFieldRefKey(ref)}`,
         { details: { item: index } },
       );
     }
-    const rows = field.widgets.flatMap((widget) => {
+    const rows = source.widgets.flatMap((widget) => {
       const row = widget.ref ? rowByKey.get(annotationKey(widget.ref)) : undefined;
       return row && (!only || only.has(annotationKey(row.ref))) ? [row] : [];
     });
+    const field = fieldOfRows(source, rows);
     for (const row of rows) copied.add(annotationKey(row.ref));
     if (only && rows.length === 0) {
       throw new EngineError(
@@ -212,7 +214,7 @@ export function planFormCopies(input: {
     );
     const value =
       input.values && field.kind !== 'signature' && holdsValue(field) ? fieldValueOf(field) : null;
-    sources.push(field);
+    sources.push(source);
     creates.push({
       source: index,
       draft: fieldDraftOf(field, name, actions, widgets, `copy: field ${index}`),
