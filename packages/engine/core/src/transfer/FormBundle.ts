@@ -20,6 +20,7 @@ import type { WidgetAnnotation } from '../annotation/kinds/widget';
 import type { FormField } from '../forms/field';
 import { withWidgetLayout } from '../annotation/kinds/widget/layout';
 import { withAssignment } from '../forms/assignment';
+import { withLockedBy } from '../forms/lockedBy';
 import { withButtonImage } from '../forms/buttonImage';
 import { withPurposeAndFormat } from '../forms/format';
 import { withPlaceholder } from '../forms/placeholder';
@@ -96,8 +97,9 @@ const WIDGET_ROW_FIELDS = ['data', 'resources'] as const;
  * `bundle` with every row whole. A bundle written before a field had a
  * `purpose` and a `format` (a file kept from an earlier version, an export
  * from an older server) holds fields without them: each gets both, as a
- * read gives them (`withPurposeAndFormat`), and its `assignment` from its
- * group when it is older than that too (`withAssignment`). One written before a push button
+ * read gives them (`withPurposeAndFormat`), its `assignment` from its group
+ * when it is older than that too (`withAssignment`), and no lock when it
+ * names none (`withLockedBy`). One written before a push button
  * had `hasImage` and a widget its `layout` gets those as such a read gives
  * them too (`withButtonImage`, `withWidgetLayout`), and one written before
  * a field had a `placeholder` gets none (`withPlaceholder`). A bundle that
@@ -110,7 +112,7 @@ export function completeFormBundle<
   },
 >(bundle: Bundle): Bundle {
   const fields = completedRows(bundle.fields, (data) =>
-    withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(data)))),
+    withLockedBy(withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(data))))),
   );
   const widgets = bundle.widgets && completedRows(bundle.widgets, withWidgetLayout);
   if (fields === bundle.fields && widgets === bundle.widgets) return bundle;

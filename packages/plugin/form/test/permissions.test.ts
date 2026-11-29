@@ -30,6 +30,7 @@ const field = (
   alternateName: null,
   mappingName: null,
   groupId: null,
+  lockedBy: null,
   purpose: null,
   placeholder: null,
   createdBy: null,

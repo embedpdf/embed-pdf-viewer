@@ -248,6 +248,12 @@ export {
   type AnyoneFieldsSigning,
 } from './conformance/runAnyoneFieldsConformance';
 export {
+  FIELD_LOCKS_PDF,
+  runFieldLocksConformance,
+  type FieldLocksConformanceOptions,
+  type FieldLocksSigning,
+} from './conformance/runFieldLocksConformance';
+export {
   FIELD_PLACEHOLDER_PDF,
   FIELD_PLACEHOLDER_SIGNED_PDF,
   FIELD_PLACEHOLDER_TOKENS,

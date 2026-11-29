@@ -49,7 +49,9 @@ const FIELDS: Readonly<Record<CachedReadKind, number>> = {
   // (3.5, after 3 was already served without them). 5: a field's `assignment` in
   // place of `forAnyone` (3.5, after 4 may have been served with `forAnyone`, which a
   // client of this version would read as no field anyone fills in). 6: a field's
-  // placeholder (3.5). 7: whether a push button takes an image (3.5).
+  // placeholder (3.5). 7: the signature that locked a field (`lockedBy`), which
+  // answers cached under 6 lack, so a client of this version would read a locked
+  // field as open; and whether a push button takes an image (3.5).
   form: 7,
   formExport: 7,
   metadata: 1,

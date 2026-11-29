@@ -52,6 +52,7 @@ const text = (
   mappingName: null,
   groupId: null,
   assignment: { kind: 'unassigned' },
+  lockedBy: null,
   purpose: null,
   placeholder: null,
   createdBy: null,
