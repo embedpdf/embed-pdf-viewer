@@ -548,6 +548,14 @@ remember(stage.getViewpoint()))` runs on every kernel change; for a one-off
    }
    ```
 
+   - `scripts/check-methods.mjs`, part of `test`, holds `methods` to the
+     page: it fails on a method a page's Methods table names that the page's
+     service doesn't have. React, Vue and Svelte hand over the whole
+     capability, so there a new method of a plugin is there at once; here it
+     is missing until its name is in `methods`. A namespace's methods and the
+     Stage's (`stage/src/stage-ref.ts`, written out one by one) are held to
+     their pages the same way. A method left out on purpose is named in the
+     script's `LEFT_OUT`, with the reason.
    - `settings()`, `getSettings()`, `updateSettings()`, `resetSettings()` and
      `settingsChanged$` come by themselves when the plugin declares settings,
      and work before any document opens. Don't list `getSettings` in `methods`.

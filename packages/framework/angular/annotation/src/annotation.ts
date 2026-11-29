@@ -125,6 +125,7 @@ export class EpdfAnnotation extends pluginService({
     'canDelete',
     'canDuplicate',
     'isMovable',
+    'isEditable',
     'cancel',
   ],
   events: [

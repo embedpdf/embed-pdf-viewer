@@ -142,6 +142,7 @@ export class EpdfStageRef {
 
   readonly goToPage = this.binding.method('goToPage');
   readonly goToDestination = this.binding.method('goToDestination');
+  readonly getCurrentDestination = this.binding.method('getCurrentDestination');
   readonly goToFirstPage = this.binding.method('goToFirstPage');
   readonly goToLastPage = this.binding.method('goToLastPage');
   readonly nextPage = this.binding.method('nextPage');
@@ -160,6 +161,8 @@ export class EpdfStageRef {
   readonly getSettings = this.binding.method('getSettings');
   readonly updateSettings = this.binding.method('updateSettings');
   readonly resetSettings = this.binding.method('resetSettings');
+  readonly lockSettings = this.binding.method('lockSettings');
+  readonly getLock = this.binding.method('getLock');
   readonly setResponsiveRules = this.binding.method('setResponsiveRules');
   readonly listActiveRules = this.binding.method('listActiveRules');
   readonly matchesRule = this.binding.method('matchesRule');

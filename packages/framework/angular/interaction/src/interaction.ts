@@ -43,6 +43,7 @@ export class EpdfInteraction extends pluginService({
     'listTools',
     'getTool',
     'hasTool',
+    'canUseTool',
     'activateTool',
     'activateDefaultTool',
     'pushTool',
