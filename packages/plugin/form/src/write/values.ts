@@ -18,20 +18,12 @@ import {
   type FormFieldValue,
 } from '@embedpdf/engine-core/runtime';
 
+import { throwIfCancelled } from './cancelled';
 import type { FormCapability, FormSetValueResult } from '../contract';
 import { fieldByRef } from '../model';
 import { writeOfPlainValue } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
 import { failedFill, type Fills } from './fill';
-
-/** A batch that stops when its caller cancels it. */
-function throwIfCancelled(options?: OperationOptions): void {
-  if (options?.signal?.aborted) {
-    throw new PluginError('operation-cancelled', 'form', 'operation cancelled', {
-      cause: options.signal.reason,
-    });
-  }
-}
 
 const setValueOp = (field: FormFieldRef, value: FormFieldValue): ChangeOp => ({
   type: 'forms.setValue',

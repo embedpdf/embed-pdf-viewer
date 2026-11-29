@@ -354,8 +354,9 @@ placeholder: type one, and the selected field shows it.
 ## Image fields
 
 An image field holds a picture the person puts in: their initials, a second signature, a photo.
-It's what Acrobat's Image field tool makes: a push button whose box shows its picture alone, and
-that does nothing else when pressed. Two tools place one:
+It's what Acrobat's Image field tool makes: a push button whose press asks for a picture. The
+engine reads that as a fact of the button, `takesImage`, and that fact alone makes a push button
+an image field. Two tools place one:
 
 | Tool            | Places                                                | A click makes |
 | :-------------- | :---------------------------------------------------- | :------------ |
@@ -365,27 +366,38 @@ that does nothing else when pressed. Two tools place one:
 `form-signature` places its field with the purpose `signature` too, so an empty one says
 "Signature". Before you click, each tool shows the field it places, see-through: an empty box in
 the color of the [group you place for](#place-fields-for-a-signer), with "Initials" or
-"Signature" in it.
+"Signature" in it. A [tool of your own](#make-your-own-field-tool) that `extends` one of the two
+places an image field as well: `takesImage: true` is part of what its `field` starts with.
 
-From code, a push button whose box has `layout: 'image'` is an image field:
+From code, a push button with `takesImage: true` is an image field. Give its box
+`layout: 'image'`, so it shows the picture alone:
 
 ```ts
 await form.create({
   kind: 'pushbutton',
   name: 'initials_1',
   purpose: 'initials',
+  takesImage: true,
   widgets: [{ page: page.ref, rect: { x: 400, y: 700, width: 72, height: 36 }, layout: 'image' }],
 });
 ```
 
-- **A button that does something stays a button.** The box shows a picture alone
-  (`layout: 'image'`), and no action is set on any of the box's events. The one action allowed
-  is Acrobat's own on a press, which asks for a picture (`event.target.buttonImportIcon()`).
-  So an icon-only print or submit button keeps its action.
-- **Never by its name, nor by its picture.** A field named `_af_image` with a caption is a
-  button, and an image field without a picture yet is still an image field.
-- **One more place shows the same picture.** [`addWidget()`](#one-more-button-for-a-group) copies
-  the last box's look, its `layout` among it.
+- **It's an image field in Acrobat too.** `takesImage: true` writes the press Acrobat's own
+  image fields have, on every box of the button, so a click on the field in Acrobat asks for a
+  picture. `form.update(ref, { takesImage })` switches a button either way. See
+  [An image field](/docs/engine/forms/authoring#an-image-field).
+- **A button that only shows a picture is a button.** A logo or a photo kept in a button whose
+  box shows its picture alone (`layout: 'image'`) has `takesImage: false`. Nobody fills it in:
+  it has no tint and no placeholder, [`validate()`](../forms#check-required-fields) never asks
+  for it, and `setButtonImage()` refuses it. A print or submit button that shows a picture is a
+  button too, and keeps its action.
+- **Never by its name, its layout or its picture.** A field named `_af_image` is a button until
+  its press says otherwise, and an image field without a picture yet is still an image field.
+- **Every box, or none.** A button is an image field only when every one of its boxes has that
+  press, and then every box is an image box. A box whose press you change with
+  `updateWidget()`, or that you delete, changes what its button is at once.
+- **One more place shows the same picture.** [`addWidget()`](#one-more-button-for-a-group) gives
+  an image field's new place the press, with the last box's look, its `layout` among it.
 
 How people fill one in is on [Filling forms](../forms#image-fields).
 
@@ -543,7 +555,8 @@ if in a row, at the same size and the same spacing, starting a new column where 
 looks like the field's last button, and a radio group's new choice gets the next free `Choice<n>`.
 Pass what you want instead: `form.addWidget(plan.ref, { rect, exportValue: 'yearly' })` takes
 everything an entry of `create()`'s `widgets` takes. An [image field](#image-fields)'s new place
-shows its picture, as its last box does.
+shows its picture, as its last box does, and the field stays an image field, unless you give the
+place an `activate` or `mouseUp` action of its own.
 
 ## Copy fields
 

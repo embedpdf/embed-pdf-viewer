@@ -1270,9 +1270,11 @@ describe('an image field', () => {
             stamp,
             form: {
               getFieldForWidget: () => null,
-              // A push button: the field an image field is.
+              // A push button that takes an image: the field an image field is.
               get: (ref: FormFieldRef) =>
-                ref === INITIALS ? { groupId: null, kind: 'pushbutton' } : { groupId: null },
+                ref === INITIALS
+                  ? { groupId: null, kind: 'pushbutton', takesImage: true }
+                  : { groupId: null },
               setButtonImage,
             },
           },
@@ -1293,6 +1295,52 @@ describe('an image field', () => {
         expect(signature.getTarget()).toBeNull();
       }
       // Nothing was signed.
+      expect((await doc.signatures.list()).signatures[0]!.signed).toBe(false);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('is the only push button a mark goes into: any other is refused, and nothing is written', async () => {
+    const LOGO: FormFieldRef = { kind: 'fqn', name: 'logo' };
+    const doc = await openDoc();
+    const stamp = stampStub(artwork);
+    try {
+      for (const mode of ['sign', 'visual', 'ask'] as const) {
+        const setButtonImage = vi.fn(async () => ({ field: {} }));
+        const { signature } = makeSignature(
+          doc,
+          { mode },
+          {
+            stamp,
+            form: {
+              getFieldForWidget: () => null,
+              // A button that shows a picture and takes none: a logo.
+              get: (ref: FormFieldRef) =>
+                ref === LOGO
+                  ? {
+                      groupId: null,
+                      kind: 'pushbutton',
+                      name: 'logo',
+                      hasImage: true,
+                      takesImage: false,
+                    }
+                  : { groupId: null },
+              setButtonImage,
+            },
+          },
+        );
+        const seen: SignatureChange[] = [];
+        collectEvents(signature, seen);
+        await expect(
+          signature.placeMark({ assetId: 'people:signature' }, { field: LOGO }),
+        ).rejects.toMatchObject({ code: 'invalid-input' });
+        expect(setButtonImage).not.toHaveBeenCalled();
+        expect(seen.some((event) => event.type === 'filled' || event.type === 'ask')).toBe(false);
+        // The target is whatever the app names: the write is what refuses.
+        signature.setTarget(LOGO);
+        expect(signature.getTarget()).toEqual(LOGO);
+      }
       expect((await doc.signatures.list()).signatures[0]!.signed).toBe(false);
     } finally {
       await doc.close();
@@ -1373,27 +1421,33 @@ describe('the armed mark over a field', () => {
     expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
   });
 
-  it('fills an image box the user fills in, consumes one they may not, and leaves an action button a stamp', () => {
+  it('fills an image box the user fills in, consumes one they may not, and leaves an action button and a logo a stamp', () => {
     const placeMark = vi.fn(async () => {});
     const signature = { placeMark, getSignature: () => null } as never;
     const stamp = stampStub(artwork);
-    const button = (objectNumber: number, name: string) =>
-      signatureField({
+    /** A push button and the hit on its box: an image box exactly when the button takes an image. */
+    const hitOn = (objectNumber: number, name: string, takesImage: boolean, hasImage = false) => ({
+      annotObjectNumber: objectNumber,
+      field: signatureField({
         ref: { kind: 'objectNumber', objectNumber },
         name,
         kind: 'pushbutton',
-        hasImage: false,
-        takesImage: false,
+        hasImage,
+        takesImage,
         widgets: [{ objectNumber, page: toPageRef(3) }],
-      } as Partial<FormField>);
+      } as Partial<FormField>),
+      imageBox: takesImage,
+    });
     const box = { x: 0, y: 0, width: 1, height: 1 };
     const hits = {
-      mine: { annotObjectNumber: 9, field: button(9, 'initials'), imageBox: true },
-      theirs: { annotObjectNumber: 10, field: button(10, 'their_initials'), imageBox: true },
-      reset: { annotObjectNumber: 11, field: button(11, 'reset'), imageBox: false },
+      mine: hitOn(9, 'initials', true),
+      theirs: hitOn(10, 'their_initials', true),
+      reset: hitOn(11, 'reset', false),
+      // A picture in a button nobody fills in.
+      logo: hitOn(12, 'logo', false, true),
     };
     // Their initials' box is `disabled` for this user, as the press reads it.
-    const disabled: Record<number, boolean> = { 9: false, 10: true, 11: false };
+    const disabled: Record<number, boolean> = { 9: false, 10: true, 11: false, 12: false };
     let where: keyof typeof hits = 'theirs';
     const form = {
       getWidgetAt: () => ({ ...hits[where], box, rotation: 0, rect: box }),
@@ -1414,6 +1468,13 @@ describe('the armed mark over a field', () => {
     where = 'reset';
     expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
     expect(placeMark).not.toHaveBeenCalled();
+
+    // A button that only shows a picture: declined too, so the stamp lands on the page and the
+    // picture stays.
+    where = 'logo';
+    expect(handler.onPointerDown(sample(3, { x: 0.5, y: 0.5 }))).toBe(false);
+    expect(placeMark).not.toHaveBeenCalled();
+    expect(stamp.disarm).not.toHaveBeenCalled();
 
     // Their own image box: the mark goes in as its picture, the tool disarms.
     where = 'mine';

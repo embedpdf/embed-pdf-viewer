@@ -182,10 +182,12 @@ export type FormWidgetItem = FormWidgetItemBase &
       }
     | { control: 'button' }
     /**
-     * An image field's box: a push button's box that shows its image alone and does nothing of
-     * its own (`layout: 'image'`, no action but Acrobat's import-icon script). `hasImage`: the
-     * field holds an image, which the box shows. With the signature plugin, a press makes the
-     * field the target; it runs no script.
+     * An image field's box: a box of a push button that takes an image (the field's
+     * `takesImage`, the engine's reading of Acrobat's import-icon script on every box's press).
+     * Every box of such a button is one, and no box of any other button: a button that only
+     * shows a picture is `control: 'button'`. `hasImage`: the field holds an image, which the
+     * box shows. With the signature plugin, a press makes the field the target; it runs no
+     * script.
      */
     | { control: 'image'; hasImage: boolean }
     /**
@@ -207,14 +209,14 @@ const ownedLabel = (name: string, owner: string | null): string =>
 
 /**
  * Whether a field's box has room for a few words, so it shows a placeholder while it is empty:
- * a text field, a dropdown, a signature field and an image field (`imageField`). The engine
+ * a text field, a dropdown, a signature field and an image field (`isImageField`). The engine
  * keeps a placeholder with every kind of field; these are the ones that show it.
  */
-export const showsPlaceholder = (field: FormField, imageField = false): boolean =>
+export const showsPlaceholder = (field: FormField): boolean =>
   field.kind === 'text' ||
   field.kind === 'combobox' ||
   field.kind === 'signature' ||
-  (field.kind === 'pushbutton' && imageField);
+  isImageField(field);
 
 /**
  * What a box shows while its field is empty, the one rule for filling, for design mode and for
@@ -228,36 +230,32 @@ export function placeholderOf(
   field: FormField,
   purposeLabel: string | null,
   hasMark: boolean,
-  imageField = false,
 ): string | null {
   const text = field.placeholder ?? purposeLabel;
-  if (text === null || hasMark || !isEmpty(field, imageField)) return null;
-  return showsPlaceholder(field, imageField) ? text : null;
+  if (text === null || hasMark || !isEmpty(field)) return null;
+  return showsPlaceholder(field) ? text : null;
 }
 
 /**
  * Where a box's placeholder sits across it: where the value will. A field of typed text keeps
  * its own alignment (`textAlign`, the field's `/Q`); a signature field and an image field
- * (`imageField`) centre it, as the mark and the picture are centred. The form layer and design
- * mode both read it; design mode passes no `textAlign`, so a lent field of typed text follows
- * its record's alignment as it is restyled.
+ * (`isImageField`) centre it, as the mark and the picture are centred. The form layer and
+ * design mode both read it; design mode passes no `textAlign`, so a lent field of typed text
+ * follows its record's alignment as it is restyled.
  */
 export function placeholderAlignOf<Align extends 'left' | 'center' | 'right' | undefined>(
   field: FormField,
-  imageField: boolean,
   textAlign: Align,
 ): 'center' | Align {
-  return field.kind === 'signature' || (field.kind === 'pushbutton' && imageField)
-    ? 'center'
-    : textAlign;
+  return field.kind === 'signature' || isImageField(field) ? 'center' : textAlign;
 }
 
 /**
  * Whether the field still takes a value: it holds one (a push button doesn't, but an image
- * field, `imageField`, holds its image), it isn't read-only, nor a signed signature.
+ * field, `isImageField`, holds its image), it isn't read-only, nor a signed signature.
  */
-export const takesValue = (field: FormField, imageField = false): boolean =>
-  (field.kind !== 'pushbutton' || imageField) &&
+export const takesValue = (field: FormField): boolean =>
+  (field.kind !== 'pushbutton' || isImageField(field)) &&
   !field.readOnly &&
   !(field.kind === 'signature' && field.valueEntry.kind !== 'none');
 
@@ -273,8 +271,6 @@ export interface WidgetDress {
   readonly purposeLabel?: string | null;
   /** What the day of signing tells the person whose date it is, in the viewer's language. */
   readonly signingDateHint?: string | null;
-  /** The field is an image field (`isImageField`): it takes an image as its value. */
-  readonly imageField?: boolean;
 }
 
 const UNDRESSED: WidgetDress = Object.freeze({});
@@ -299,8 +295,7 @@ export function projectWidget(
   const owner = dress.owner ?? null;
   const inGroup = dress.inGroup ?? null;
   // `fillable` holds `canFill`: the session may fill it in, and people do by hand.
-  const imageField = dress.imageField ?? false;
-  const yours = fillable && takesValue(field, imageField);
+  const yours = fillable && takesValue(field);
   const base: FormWidgetItemBase = {
     key,
     fieldRef: field.ref,
@@ -312,13 +307,11 @@ export function projectWidget(
     canFill,
     yours,
     required: field.required,
-    empty: isEmpty(field, imageField),
+    empty: isEmpty(field),
     purpose: field.purpose,
     format: takesFormat(field.kind) ? (field as { format: FormFieldFormat | null }).format : null,
-    placeholder: yours
-      ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark, imageField)
-      : null,
-    placeholderAlign: placeholderAlignOf(field, imageField, widget.look.textAlign),
+    placeholder: yours ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark) : null,
+    placeholderAlign: placeholderAlignOf(field, widget.look.textAlign),
     hint: canFill && field.purpose === 'date-signed' ? (dress.signingDateHint ?? null) : null,
     accent: yours ? (dress.tint ?? null) : null,
     box: widget.box,
@@ -387,7 +380,7 @@ export function projectWidget(
         selected: field.selectedValues,
       };
     case 'pushbutton':
-      return widget.imageBox
+      return isImageField(field)
         ? { ...base, control: 'image', hasImage: field.hasImage }
         : { ...base, control: 'button' };
     case 'signature':
@@ -461,7 +454,6 @@ export function fillItems(
           tint: sources.tintOf?.(field) ?? null,
           purposeLabel: sources.purposeLabelOf?.(field.purpose) ?? null,
           signingDateHint: sources.signingDateHint ?? null,
-          imageField: isImageField(index, field),
         },
       );
       if (item) items.push(item);

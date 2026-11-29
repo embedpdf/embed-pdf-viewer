@@ -434,3 +434,214 @@ describe('design ops', () => {
     }
   });
 });
+
+describe('whether a push button takes an image, before the engine answers', () => {
+  const widgetRef = (objectNumber: number) =>
+    ({ kind: 'objectNumber', page: PAGE, objectNumber }) as const;
+  /** Acrobat's image field press, as a read gives it and as a write names it. */
+  const IMPORTS = {
+    root: {
+      type: 'javascript',
+      subtype: 'JavaScript',
+      script: 'event.target.buttonImportIcon();',
+      next: [],
+    },
+    incomplete: false,
+    warnings: [],
+  };
+  const IMPORT_WRITE = { type: 'javascript', script: 'event.target.buttonImportIcon();' } as const;
+  const PRINTS = { type: 'named', name: 'Print' } as const;
+  const button = (objectNumber: number, name: string, takesImage: boolean, boxes: number[]) =>
+    ({
+      ...send,
+      ref: { kind: 'objectNumber', objectNumber },
+      name,
+      takesImage,
+      widgets: boxes.map((box) => formWidget(box, PAGE)),
+    }) as FormField;
+  const box = (objectNumber: number, actions: object | null) =>
+    row(objectNumber, { fieldKind: 'pushbutton', layout: 'image', actions } as never);
+  /** An image field with two boxes, a button with the script on one box of two, and a logo. */
+  const buttons = (): FieldIndex =>
+    indexFields({
+      formKind: 'acroform',
+      needsAppearances: false,
+      fields: [
+        button(40, 'initials', true, [41, 42]),
+        button(50, 'mixed', false, [51, 52]),
+        button(60, 'logo', false, [61]),
+      ],
+      widgets: [
+        box(41, { activate: IMPORTS }),
+        box(42, { mouseUp: IMPORTS, focus: IMPORTS }),
+        box(51, { activate: IMPORTS }),
+        box(52, null),
+        box(61, null),
+      ],
+      calculationOrder: [],
+    } as unknown as FormSnapshot);
+  const takesImage = (index: FieldIndex, objectNumber: number) =>
+    (field(index, objectNumber) as { takesImage?: boolean }).takesImage;
+  const patched = (index: FieldIndex, objectNumber: number, actions: unknown) =>
+    predictFormOp(index, {
+      type: 'forms.updateWidget',
+      widget: widgetRef(objectNumber),
+      patch: { actions } as never,
+    });
+
+  test('a box whose press goes, or does something else, makes the button a button', () => {
+    expect(takesImage(patched(buttons(), 41, { activate: null }), 40)).toBe(false);
+    expect(takesImage(patched(buttons(), 42, { mouseUp: PRINTS }), 40)).toBe(false);
+    // Every action of the box taken away.
+    expect(takesImage(patched(buttons(), 41, null), 40)).toBe(false);
+    // The script on both events of a press is not the script alone.
+    expect(takesImage(patched(buttons(), 41, { mouseUp: IMPORT_WRITE }), 40)).toBe(false);
+    // The script with something after it.
+    expect(
+      takesImage(patched(buttons(), 41, { activate: { ...IMPORT_WRITE, next: [PRINTS] } }), 40),
+    ).toBe(false);
+  });
+
+  test('the script on the box that lacked it makes the button an image field', () => {
+    const next = patched(buttons(), 52, { activate: IMPORT_WRITE });
+    expect(takesImage(next, 50)).toBe(true);
+    // The box states its press as a read gives it: one script, nothing after it.
+    expect(widgetRowOf(next, 52)?.actions?.activate).toMatchObject({
+      root: { type: 'javascript', script: IMPORT_WRITE.script, next: [] },
+      incomplete: false,
+    });
+    // It moved from one press event to the other: still the script alone.
+    expect(takesImage(patched(buttons(), 41, { activate: null, mouseUp: IMPORT_WRITE }), 40)).toBe(
+      true,
+    );
+  });
+
+  test('a write that names no press leaves the button what it was', () => {
+    // An event that is no press: the box keeps its press.
+    const hovered = patched(buttons(), 41, { cursorEnter: PRINTS });
+    expect(takesImage(hovered, 40)).toBe(true);
+    expect(widgetRowOf(hovered, 41)?.actions?.activate).toEqual(IMPORTS);
+    // The actions a read gave, sent back as they were.
+    expect(takesImage(patched(buttons(), 42, { mouseUp: IMPORTS, focus: IMPORTS }), 40)).toBe(true);
+    // A move: the field is the same object, so nothing that reads it runs again.
+    const before = buttons();
+    const moved = predictFormOp(before, {
+      type: 'forms.updateWidget',
+      widget: widgetRef(41),
+      patch: { rect: { x: 50, y: 50, width: 10, height: 10 } },
+    });
+    expect(field(moved, 40)).toBe(field(before, 40));
+    expect(takesImage(moved, 40)).toBe(true);
+  });
+
+  test('a box that goes changes it, and undoing shows the button as it was', () => {
+    const before = buttons();
+    const op: PredictedOp = { type: 'forms.deleteWidget', widget: widgetRef(52) };
+    const after = predictFormOp(before, op);
+    expect(takesImage(after, 50)).toBe(true);
+    const undone = undoLookOf(before, [op]).reduce(predictFormOp, after);
+    expect(takesImage(undone, 50)).toBe(false);
+    // A press taken away, and put back by the undo.
+    const pressGone: PredictedOp = {
+      type: 'forms.updateWidget',
+      widget: widgetRef(41),
+      patch: { actions: { activate: null } },
+    };
+    const button = predictFormOp(before, pressGone);
+    expect(takesImage(button, 40)).toBe(false);
+    expect(takesImage(undoLookOf(before, [pressGone]).reduce(predictFormOp, button), 40)).toBe(
+      true,
+    );
+  });
+
+  test('a new box of an image field gets its press; one with a press of its own makes it a button', () => {
+    const placement = { page: PAGE, rect: { x: 0, y: 40, width: 30, height: 10 } };
+    const added = predictFormOp(buttons(), {
+      type: 'forms.addWidget',
+      field: { kind: 'objectNumber', objectNumber: 40 },
+      placement,
+      objectNumber: 43,
+    });
+    expect(field(added, 40).widgets.map((widget) => widget.objectNumber)).toEqual([41, 42, 43]);
+    expect(takesImage(added, 40)).toBe(true);
+    expect(widgetRowOf(added, 43)?.actions?.activate).toMatchObject({
+      root: { type: 'javascript', script: IMPORT_WRITE.script, next: [] },
+    });
+    const own = predictFormOp(buttons(), {
+      type: 'forms.addWidget',
+      field: { kind: 'objectNumber', objectNumber: 40 },
+      placement: { ...placement, actions: { activate: PRINTS } },
+      objectNumber: 43,
+    });
+    expect(takesImage(own, 40)).toBe(false);
+    // A button's new box gets no script, and the button stays one.
+    const plain = predictFormOp(buttons(), {
+      type: 'forms.addWidget',
+      field: { kind: 'objectNumber', objectNumber: 60 },
+      placement,
+      objectNumber: 62,
+    });
+    expect(takesImage(plain, 60)).toBe(false);
+    expect(widgetRowOf(plain, 62)?.actions ?? null).toBeNull();
+  });
+
+  test('a created button is an image field by the fact, or by the press its boxes are placed with', () => {
+    const rect = { x: 0, y: 40, width: 30, height: 10 };
+    const created = (draft: object, numbers: number[]) =>
+      predictFormOp(buttons(), {
+        type: 'forms.create',
+        draft: { kind: 'pushbutton', name: 'new', ...draft } as never,
+        objectNumber: 90,
+        widgetObjectNumbers: numbers,
+      });
+    expect(
+      takesImage(created({ takesImage: true, widgets: [{ page: PAGE, rect }] }, [91]), 90),
+    ).toBe(true);
+    // As a copy of an image field carries it: the press on every box, and no fact.
+    const press = { actions: { activate: IMPORT_WRITE } };
+    expect(
+      takesImage(
+        created(
+          {
+            widgets: [
+              { page: PAGE, rect, ...press },
+              { page: PAGE, rect, ...press },
+            ],
+          },
+          [91, 92],
+        ),
+        90,
+      ),
+    ).toBe(true);
+    expect(
+      takesImage(
+        created(
+          {
+            widgets: [
+              { page: PAGE, rect, ...press },
+              { page: PAGE, rect },
+            ],
+          },
+          [91, 92],
+        ),
+        90,
+      ),
+    ).toBe(false);
+    expect(takesImage(created({ widgets: [{ page: PAGE, rect }] }, [91]), 90)).toBe(false);
+  });
+
+  test('a copy of an image field is an image field at once, and a copy of a button a button', () => {
+    const copied = (objectNumber: number, numbers: number[]) =>
+      predictFormOp(buttons(), {
+        type: 'forms.copy',
+        fields: [{ kind: 'objectNumber', objectNumber }],
+        offset: { x: 20, y: 20 },
+        objectNumbers: numbers,
+      });
+    const image = copied(40, [90, 91, 92]);
+    expect(field(image, 90)).toMatchObject({ kind: 'pushbutton', name: 'initials_2' });
+    expect(takesImage(image, 90)).toBe(true);
+    expect(takesImage(copied(50, [90, 91, 92]), 90)).toBe(false);
+    expect(takesImage(copied(60, [90, 91]), 90)).toBe(false);
+  });
+});

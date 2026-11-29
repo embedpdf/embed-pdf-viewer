@@ -515,6 +515,7 @@ describe('what a field is for', () => {
           kind: 'pushbutton',
           name: 'initials',
           purpose: 'initials',
+          takesImage: true,
           widgets: [{ page: ref, rect: { x: 72, y: 100, width: 72, height: 36 }, layout: 'image' }],
         });
         page.value = makePageContext(

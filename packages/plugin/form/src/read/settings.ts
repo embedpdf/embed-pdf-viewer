@@ -29,7 +29,7 @@ import type {
   FormPurpose,
 } from '../contract';
 import { showsPlaceholder } from './fill-items';
-import { ANYONE, canonicalKey, fieldByKey, isImageField, takesAnyone, UNASSIGNED } from '../model';
+import { ANYONE, canonicalKey, fieldByKey, takesAnyone, UNASSIGNED } from '../model';
 import type { FormServices } from '../services';
 
 /** How every field is named, for code and for people. */
@@ -284,19 +284,12 @@ export function createFieldSettings({
     (key: string) => {
       const view = fields.view();
       const field = fieldByKey(view, key);
-      return [
-        field,
-        groups.list(),
-        purposes.list(),
-        groups.mayAssign(ANYONE),
-        // An image field is one by its boxes, which change without the field.
-        field ? isImageField(view, field) : false,
-      ] as const;
+      return [field, groups.list(), purposes.list(), groups.mayAssign(ANYONE)] as const;
     },
-    (_key, field, listed, known, _mayAssignAnyone, imageField): FormFieldSettings | null => {
+    (_key, field, listed, known): FormFieldSettings | null => {
       if (!field) return null;
       const properties = [
-        ...(showsPlaceholder(field, imageField) ? COMMON_WITH_PLACEHOLDER : COMMON),
+        ...(showsPlaceholder(field) ? COMMON_WITH_PLACEHOLDER : COMMON),
         ...groupSetting(field, listed, groups.maySet),
         ...assignmentSetting(field, listed, groups.mayAssign),
         ...purposeSetting(field, known),
