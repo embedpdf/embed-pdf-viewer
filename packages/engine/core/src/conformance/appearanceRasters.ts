@@ -1,3 +1,4 @@
+import type { PageRaster } from '../dto/PageRender';
 import { isLocalPage } from '../engine/LocalPageHandle';
 import type { PageHandle } from '../engine/PageHandle';
 import { annotationKey } from '../identity/annotationKey';
@@ -16,6 +17,19 @@ export interface Raster {
   rgba: Uint8Array;
 }
 
+/** A raw raster's pixels, without its row padding. */
+function rasterOf(raster: PageRaster): Raster {
+  const bytes = new Uint8Array(raster.data);
+  const rgba = new Uint8Array(raster.width * raster.height * 4);
+  for (let y = 0; y < raster.height; y++) {
+    rgba.set(
+      bytes.subarray(y * raster.stride, y * raster.stride + raster.width * 4),
+      y * raster.width * 4,
+    );
+  }
+  return { width: raster.width, height: raster.height, rgba };
+}
+
 /** Every normal appearance on a page, by annotation key, rendered at scale 1 in one call. */
 export async function appearanceRasters(page: PageHandle): Promise<Map<string, Raster>> {
   const rasters = new Map<string, Raster>();
@@ -25,15 +39,7 @@ export async function appearanceRasters(page: PageHandle): Promise<Map<string, R
     });
     for (const { ref, mode, raster } of appearances) {
       if (mode !== 'normal') continue;
-      const bytes = new Uint8Array(raster.data);
-      const rgba = new Uint8Array(raster.width * raster.height * 4);
-      for (let y = 0; y < raster.height; y++) {
-        rgba.set(
-          bytes.subarray(y * raster.stride, y * raster.stride + raster.width * 4),
-          y * raster.width * 4,
-        );
-      }
-      rasters.set(annotationKey(ref), { width: raster.width, height: raster.height, rgba });
+      rasters.set(annotationKey(ref), rasterOf(raster));
     }
     return rasters;
   }
@@ -65,16 +71,7 @@ export async function appearanceRaster(
     });
     const found = appearances.find((a) => annotationKey(a.ref) === key && a.mode === 'normal');
     if (!found) throw new Error(`no appearance rendered for ${key}`);
-    const { raster } = found;
-    const bytes = new Uint8Array(raster.data);
-    const rgba = new Uint8Array(raster.width * raster.height * 4);
-    for (let y = 0; y < raster.height; y++) {
-      rgba.set(
-        bytes.subarray(y * raster.stride, y * raster.stride + raster.width * 4),
-        y * raster.width * 4,
-      );
-    }
-    return { width: raster.width, height: raster.height, rgba };
+    return rasterOf(found.raster);
   }
   const { appearances } = await page[from].renderAppearances({
     format: 'png',
@@ -85,6 +82,48 @@ export async function appearanceRaster(
     throw new Error(`no appearance image rendered for ${key}`);
   }
   return decodePng(found.image.source.bytes);
+}
+
+/**
+ * Every appearance a page draws for its annotations or for its form, one
+ * line each: whose it is, the mode and the state it draws, its size, and a
+ * number that changes with its pixels. Two pages that look the same give the
+ * same lines.
+ */
+export async function appearanceLines(
+  page: PageHandle,
+  from: 'annotations' | 'forms',
+): Promise<string[]> {
+  const lineOf = (ref: AnnotationRef, mode: string, state: string | null, raster: Raster) =>
+    `${annotationKey(ref)} ${mode} ${state ?? '-'} ${raster.width}x${raster.height} ${digestOf(raster.rgba)}`;
+  const lines: string[] = [];
+  if (isLocalPage(page)) {
+    const { appearances } = await page[from].renderAppearancesRaw({
+      viewport: { kind: 'scale', scale: 1 },
+    });
+    for (const { ref, mode, state, raster } of appearances) {
+      lines.push(lineOf(ref, mode, state, rasterOf(raster)));
+    }
+  } else {
+    const { appearances } = await page[from].renderAppearances({
+      format: 'png',
+      viewport: { kind: 'scale', scale: 1 },
+    });
+    for (const { ref, mode, state, image } of appearances) {
+      if (image.source.kind !== 'bytes') continue;
+      lines.push(lineOf(ref, mode, state, await decodePng(image.source.bytes)));
+    }
+  }
+  return lines.sort();
+}
+
+/** A number that changes with `bytes` (FNV-1a, 32 bits), in hex. */
+function digestOf(bytes: Uint8Array): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) {
+    hash = Math.imul(hash ^ bytes[i]!, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
 /** `raster` turned a quarter turn clockwise. */
