@@ -21,6 +21,7 @@ const BASE = {
   groupId: null,
   assignment: { kind: 'unassigned' },
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,

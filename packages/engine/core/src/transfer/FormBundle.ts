@@ -22,6 +22,7 @@ import { withWidgetLayout } from '../annotation/kinds/widget/layout';
 import { withAssignment } from '../forms/assignment';
 import { withButtonImage } from '../forms/buttonImage';
 import { withPurposeAndFormat } from '../forms/format';
+import { withPlaceholder } from '../forms/placeholder';
 import type { FormFieldRef } from '../identity/FormFieldRef';
 import { encodePageKey } from '../identity/PageRef';
 import type { Coordinates, PageCoordinates } from '../pageSpace/coordinates';
@@ -98,8 +99,9 @@ const WIDGET_ROW_FIELDS = ['data', 'resources'] as const;
  * read gives them (`withPurposeAndFormat`), and its `assignment` from its
  * group when it is older than that too (`withAssignment`). One written before a push button
  * had `hasImage` and a widget its `layout` gets those as such a read gives
- * them too (`withButtonImage`, `withWidgetLayout`). A bundle that has them
- * all comes back as it is.
+ * them too (`withButtonImage`, `withWidgetLayout`), and one written before
+ * a field had a `placeholder` gets none (`withPlaceholder`). A bundle that
+ * has them all comes back as it is.
  */
 export function completeFormBundle<
   Bundle extends {
@@ -108,7 +110,7 @@ export function completeFormBundle<
   },
 >(bundle: Bundle): Bundle {
   const fields = completedRows(bundle.fields, (data) =>
-    withAssignment(withButtonImage(withPurposeAndFormat(data))),
+    withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(data)))),
   );
   const widgets = bundle.widgets && completedRows(bundle.widgets, withWidgetLayout);
   if (fields === bundle.fields && widgets === bundle.widgets) return bundle;

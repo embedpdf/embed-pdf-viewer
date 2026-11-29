@@ -20,6 +20,7 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 import {
   assignmentAfter,
+  checkedPlaceholder,
   checkedPurpose,
   defaultEntryOfDraft,
   draftAssignment,
@@ -73,6 +74,7 @@ import {
   stampFieldCreation,
   writeFieldForAnyone,
   writeFieldGroup,
+  writeFieldPlaceholder,
   writeFieldPurpose,
 } from './internal/fieldAttribution';
 import { writeFieldScripts } from './internal/fieldScripts';
@@ -377,10 +379,11 @@ export class FormMutator {
     const pageIndexes = placements.map((placement) => this.preflightPlacement(placement));
     const onStates = placements.map((placement) => onStateOf(draft.kind, placement));
     // The default is checked against the draft before anything is written,
-    // and so are who fills it in, the purpose and the format.
+    // and so are who fills it in, the purpose, the placeholder and the format.
     defaultEntryOfDraft(draft);
     const assignment = draftAssignment(draft);
     const purpose = checkedPurpose(draft.purpose);
+    const placeholder = checkedPlaceholder(draft.placeholder);
     const format = formatWriteOf(draft, draft.kind) ?? null;
     if ('maxLength' in draft && draft.maxLength !== undefined) {
       if (!Number.isInteger(draft.maxLength) || draft.maxLength <= 0) {
@@ -426,6 +429,9 @@ export class FormMutator {
       writeFieldForAnyone(this.runtime, docPtr, fieldObjectNumber, true);
     }
     if (purpose !== null) writeFieldPurpose(this.runtime, docPtr, fieldObjectNumber, purpose);
+    if (placeholder !== null) {
+      writeFieldPlaceholder(this.runtime, docPtr, fieldObjectNumber, placeholder);
+    }
     placements.forEach((placement, at) => {
       const widgetObjectNumber = createUnattachedWidget(
         this.runtime,
@@ -678,6 +684,8 @@ export class FormMutator {
     // a group reads as `false`, and goes once the field is taken out of it.
     const storedForAnyone = readForAnyoneEntry(this.runtime, model, resolved.fieldIndex);
     const purpose = patch.purpose === undefined ? undefined : checkedPurpose(patch.purpose);
+    const placeholder =
+      patch.placeholder === undefined ? undefined : checkedPlaceholder(patch.placeholder);
     const format = formatWriteOf(patch, before.kind);
     // Checked against the field as the patch leaves it, before anything is written.
     if ('defaultValue' in patch && patch.defaultValue !== undefined) {
@@ -732,6 +740,9 @@ export class FormMutator {
       writeFieldForAnyone(this.runtime, docPtr, fieldObjectNumber, forAnyone);
     if (purpose !== undefined && purpose !== before.purpose) {
       writeFieldPurpose(this.runtime, docPtr, fieldObjectNumber, purpose);
+    }
+    if (placeholder !== undefined && placeholder !== before.placeholder) {
+      writeFieldPlaceholder(this.runtime, docPtr, fieldObjectNumber, placeholder);
     }
     // A format replaces the field's format and keystroke scripts, and `null`
     // removes both. The format the field already has is no change, so its
@@ -1206,6 +1217,7 @@ const PATCH_BASE_MEMBERS = [
   'groupId',
   'assignment',
   'purpose',
+  'placeholder',
   'actions',
 ];
 

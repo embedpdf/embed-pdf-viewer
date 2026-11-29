@@ -31,6 +31,7 @@ const field = (
   mappingName: null,
   groupId: null,
   purpose: null,
+  placeholder: null,
   createdBy: null,
   createdAt: null,
   filledBy: null,

@@ -24,6 +24,7 @@ import {
   type FormFieldFormatWritable,
 } from './format';
 import type { FormFieldPatch } from './patch';
+import { checkedPlaceholder } from './placeholder';
 import { checkedPurpose } from './purpose';
 import type { FormFieldValue } from './value';
 import type { FormValueEntry } from './value-entry';
@@ -238,6 +239,7 @@ export function formFieldOfDraft(
     groupId: groupIdOfAssignment(assignment),
     assignment,
     purpose: checkedPurpose(draft.purpose),
+    placeholder: checkedPlaceholder(draft.placeholder),
     createdBy: context.createdBy ?? null,
     createdAt: context.createdAt ?? null,
     filledBy: null,
@@ -360,6 +362,7 @@ export function formFieldAfter<C extends Coordinates>(
   field.assignment = assignmentAfter(patch, field);
   field.groupId = groupIdOfAssignment(field.assignment);
   if (patch.purpose !== undefined) field.purpose = checkedPurpose(patch.purpose);
+  if (patch.placeholder !== undefined) field.placeholder = checkedPlaceholder(patch.placeholder);
   if (field.kind === 'text' || field.kind === 'combobox') {
     // The format the field already has is no change: its scripts stay as they are.
     const format = formatWriteOf(patch, field.kind);

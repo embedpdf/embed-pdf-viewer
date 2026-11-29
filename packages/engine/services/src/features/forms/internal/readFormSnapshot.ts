@@ -25,7 +25,12 @@ import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 import { readUtf16String, readUtf8String } from '../../../runtime/memory/strings';
 import { ActionReadBudgetTracker, readActionModel } from '../../actions/ActionModelReader';
 import { PageIndexLookup, readButtonHasImage } from './buttonImage';
-import { readFieldAssignment, readFieldAttribution, readFieldPurpose } from './fieldAttribution';
+import {
+  readFieldAssignment,
+  readFieldAttribution,
+  readFieldPlaceholder,
+  readFieldPurpose,
+} from './fieldAttribution';
 
 // Mirrors EPDF_FORMFIELD_FAMILY_* in public/epdf_form.h.
 export const FAMILY_BY_CODE: Record<number, FormFieldKind> = {
@@ -180,6 +185,7 @@ export function readFieldAt(
     groupId: groupIdOfAssignment(assignment),
     assignment,
     purpose: readFieldPurpose(runtime, model, fieldIndex),
+    placeholder: readFieldPlaceholder(runtime, model, fieldIndex),
     ...readFieldAttribution(runtime, model, fieldIndex),
     // Deprecated: a fill records nobody (see fieldAttribution.ts).
     filledBy: null,

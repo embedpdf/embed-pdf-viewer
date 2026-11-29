@@ -32,6 +32,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -73,6 +74,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -120,6 +122,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -168,6 +171,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -216,6 +220,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -263,6 +268,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -297,6 +303,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;
@@ -330,6 +337,7 @@ export namespace FormField {
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
         purpose: string | null;
+        placeholder: string | null;
         createdBy: string | null;
         createdAt: string | null;
         filledBy: string | null;

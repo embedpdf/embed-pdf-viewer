@@ -65,7 +65,7 @@ it to `import()` as you kept it. A field written before fields had a
 [`format`](/docs/engine/forms/authoring#dates-and-times) gets both: `purpose: null`, and the
 format its scripts give. One written before a field's
 [`assignment`](/docs/engine/forms/groups#who-fills-a-field-in) reads it from its group: that
-group's, or `unassigned`.
+group's, or `unassigned`. One written before a field's `placeholder` reads `placeholder: null`.
 
 ## Copy the design
 
@@ -90,8 +90,8 @@ writing leaves the document exactly as it was, with no new fields and no events.
 
 Each field is made as [`create()`](/docs/engine/forms/authoring) makes it, with every setting
 the bundle has: its widgets with their place, look, flags and actions, its options, its default,
-its purpose, its format, its scripts. Parent fields are made bare from the names, as a create
-makes them.
+its purpose, its placeholder, its format, its scripts. Parent fields are made bare from the
+names, as a create makes them.
 
 ### Pages
 

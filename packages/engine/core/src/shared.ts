@@ -754,6 +754,7 @@ export {
   type FormFieldFormat,
   type FormFieldFormatWritable,
 } from './forms/format';
+export { checkedPlaceholder, isFieldPlaceholder } from './forms/placeholder';
 export { checkedPurpose, isFieldPurpose } from './forms/purpose';
 export {
   assignmentAfter,
