@@ -328,6 +328,32 @@ describe('when a change leaves the view', () => {
     errors.mockRestore();
   });
 
+  it('a change confirmed while a page read runs: shown over the change the read is for', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    // An undo: the engine says only which page it changed, so the page is read again.
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // The redo, confirmed before the undo's read lands.
+    ctx.changes.stage({ label: { key: 'history.redo' }, ops: [write(1, 'one')] });
+    answer(1, (opId) => [updated(1, 'one', own(opId))]);
+    await tick();
+    expect(ctx.changes.listPending()).toEqual([]);
+    expect(notes.view()).toEqual({ 1: 'one', 2: 'two' });
+
+    // The engine made the read before the redo.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
   it('a change that made two page reads: kept until the last one lands', async () => {
     const { ctx, notes, answer, pageLoads } = await loaded({
       pageReads: true,

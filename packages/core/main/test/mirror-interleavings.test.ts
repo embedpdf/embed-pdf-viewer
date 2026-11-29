@@ -14,7 +14,7 @@
  * after a later write, and answers land in any order.
  *
  * Once the engine is quiet and every read has landed, the mirror holds the
- * engine's records.
+ * engine's records, and it folded every event once.
  */
 import type { DocumentEvent, PageRef } from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
@@ -100,6 +100,8 @@ async function play(seed: number, steps: number, options: { failures: boolean })
   const deletedOnce: Record_[] = [];
   const outbox: DocumentEvent[] = [];
   const reads: Read[] = [];
+  /** How often each event that arrived was folded. */
+  const folds = new Map<DocumentEvent, number>();
   let version = 0;
 
   const ctx = createTestContext({ id: 'probe' });
@@ -109,7 +111,10 @@ async function play(seed: number, steps: number, options: { failures: boolean })
     name: 'records',
     initial: () => ({}),
     load: async () => ({ value: await ask(null) }),
-    fold,
+    fold: (value, each) => {
+      folds.set(each, (folds.get(each) ?? 0) + 1);
+      return fold(value, each);
+    },
     loadPages: async (_doc, pages) => {
       const numbers = pages.map((page) => page.objectNumber);
       const read = await ask(numbers);
@@ -206,7 +211,7 @@ async function play(seed: number, steps: number, options: { failures: boolean })
     void mirror.refresh().catch(() => {});
     await tick();
   }
-  return { mirror, truth, reads };
+  return { mirror, truth, reads, folds: [...folds.values()] };
 }
 
 describe('the reads of a mirror, interleaved with events', () => {
@@ -214,11 +219,12 @@ describe('the reads of a mirror, interleaved with events', () => {
     for (const seed of Array.from({ length: 250 }, (_, index) => index + 1)) {
       it(`holds the engine's records once it is quiet (seed ${seed}${failures ? ', reads fail' : ''})`, async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const { mirror, truth, reads } = await play(seed, 80, { failures });
+        const { mirror, truth, reads, folds } = await play(seed, 80, { failures });
         errors.mockRestore();
         expect(reads).toEqual([]);
         expect(mirror.getStatus()).toBe('ready');
         expect(mirror.get()).toEqual(truth);
+        expect(folds.filter((count) => count !== 1)).toEqual([]);
       });
     }
   }

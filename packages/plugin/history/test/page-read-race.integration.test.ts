@@ -168,10 +168,43 @@ describe('delete, undo, redo', () => {
       }
       expect(gate.held()).toBe(1);
       await booted.step('redo');
+      // The redo is confirmed and the undo's read hasn't landed: the square is gone already.
+      expect(booted.view()).toEqual(without);
       gate.release();
       await booted.quiet();
 
       expect(await booted.truth()).toEqual(without);
+      expect(booted.view()).toEqual(without);
+    } finally {
+      await booted.destroy();
+    }
+  });
+
+  it('shows a delete by hand over the undo while its page read is on its way', async () => {
+    const booted = await boot();
+    try {
+      const { annotation, history, gate } = booted;
+      const created = await annotation.create(0, {
+        subtype: 'square',
+        box: { x: 100, y: 100, width: 60, height: 40 },
+      });
+      await booted.quiet();
+      history.clear();
+      await annotation.delete(created.annotation.ref);
+      await booted.quiet();
+      const without = await booted.truth();
+
+      gate.hold();
+      await booted.step('undo');
+      for (let tries = 0; tries < 50 && gate.held() === 0; tries += 1) {
+        await new Promise((go) => setTimeout(go, 5));
+      }
+      // Not a redo: the user deletes the square that came back.
+      await annotation.delete(created.annotation.ref);
+      expect(await booted.truth()).toEqual(without);
+      expect(booted.view()).toEqual(without);
+      gate.release();
+      await booted.quiet();
       expect(booted.view()).toEqual(without);
     } finally {
       await booted.destroy();

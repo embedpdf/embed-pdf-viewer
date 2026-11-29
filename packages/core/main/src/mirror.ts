@@ -19,22 +19,20 @@
  *   1. The mirror subscribes to the event stream when it is created.
  *   2. The first load starts once the plugin is connected, or, for a mirror
  *      `onDemand`, when something asks for it (`ensureLoaded()`, `refresh()`).
- *   3. Events that arrive while a load runs are queued, then replayed after
- *      the loaded value lands, skipping events the snapshot already contains
- *      (`origin.serverId <= cursor`). Replaying confirmed records in arrival
- *      order is idempotent, so engines without a cursor replay everything.
+ *   3. Events that arrive while a read runs, a full load or a page reload,
+ *      are queued, then replayed after what it read lands, skipping events
+ *      a full load's snapshot already contains (`origin.serverId <= cursor`).
+ *      Replaying confirmed records in arrival order is idempotent, so engines
+ *      without a cursor replay everything.
  *   4. A failed load keeps the previous value, applies the queued events to
- *      it, and reports `error` (or `forbidden`) through `getStatus()`.
+ *      it, and reports `error` (or `forbidden`) through `getStatus()`. A
+ *      failed page reload applies them too and is reported, and a full load
+ *      follows.
  *   5. `stream.desynced` and `document.versioned` reload; `fold` never sees
  *      them. A `fold` that throws is reported and also reloads.
- *   6. One read runs at a time, a full load or a page reload. What is asked
- *      for while it runs is read after it: everything once, or the pages
- *      together.
- *   7. Events that arrive while a page reload runs are folded at once, and
- *      again over the pages it read: the engine may have made the read
- *      before an event's write. A failed page reload is reported, and a
- *      full load follows.
- *   8. The value lives in a leased store cell, revoked when the instance
+ *   6. One read runs at a time. What is asked for while it runs is read
+ *      after it: everything once, or the pages together.
+ *   7. The value lives in a leased store cell, revoked when the instance
  *      closes, so it is reactive and a closed instance cannot write it.
  */
 import {
@@ -273,10 +271,8 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   let wanted: 'all' | PagesWanted | null = null;
   /** Whether the read that runs is a full load. */
   let loadingAll = false;
-  /** Non-null while a full load runs: the events to replay after it lands. */
+  /** Non-null while a read runs: the events to replay after it lands. */
   let queued: DocumentEvent[] | null = null;
-  /** Non-null while a page read runs: the events folded meanwhile, to fold again over what it read. */
-  let foldedMeanwhile: DocumentEvent[] | null = null;
   /** How many full loads have started: a load clears what was kept before it started. */
   let fullLoads = 0;
 
@@ -292,7 +288,9 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   /** Keep the change an event belongs to until a read lands, when it's one of ours. */
   const keepUntilRead = (event: DocumentEvent, after: number): string | null => {
     const opId = changeIdOf(event);
-    const change = opId !== null && spec.predict ? env.changes.find(opId) : undefined;
+    if (opId === null || !spec.predict) return null;
+    // An answered change has left the queue: one that is kept already is kept on.
+    const change = env.changes.find(opId) ?? kept.get(opId)?.change;
     if (!change) return null;
     kept.set(change.opId, { change, after });
     keptVersion += 1;
@@ -367,49 +365,42 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     });
   };
 
-  /**
-   * Fold an event that arrived while a page read ran over what the read
-   * brought: the engine may have made the read before the event's write.
-   */
-  const foldAgain = (value: V, event: DocumentEvent): V => {
-    try {
-      const result = spec.fold(value, event);
-      // The read it asked for comes next.
-      return isReload(result) ? value : result;
-    } catch (error) {
-      env.report(error);
-      wantAll();
-      return value;
-    }
-  };
-
   const reloadPages = async (request: PagesWanted): Promise<void> => {
     const pages = [...request.pages.values()];
-    const meanwhile: DocumentEvent[] = [];
-    foldedMeanwhile = meanwhile;
+    queued = [];
     let previous: V;
     let next: V;
     try {
       const merge = await spec.loadPages!(env.doc, pages, env.lifetime);
-      foldedMeanwhile = null;
-      if (!cell.live) return;
+      if (!cell.live) {
+        queued = null;
+        return;
+      }
       previous = cell.read().value;
       next = merge(previous);
     } catch (error) {
-      foldedMeanwhile = null;
+      const pending = queued ?? [];
+      queued = null;
       if (isPluginError(error, 'instance-closed') || !cell.live) return;
       env.report(error);
+      for (const event of pending) applyEvent(event);
       // What a page read couldn't read, a full load does.
       wantAll();
       return;
     }
-    for (const event of meanwhile) next = foldAgain(next, event);
+    const pending = queued ?? [];
+    queued = null;
     cell.write({ ...cell.read(), value: next });
     announce({ cause: 'load', event: null, pages, previous, next });
+    // The changes this read was for, and those whose events waited for it.
+    const held = [...request.keptFor, ...pending.map(changeIdOf)];
+    for (const event of pending) applyEvent(event);
     // A change the next read is for too stays until that read lands.
     const coming = wanted;
     if (coming === 'all') return;
-    release(request.keptFor.filter((opId) => !coming?.keptFor.includes(opId)));
+    release(
+      held.filter((opId): opId is string => opId !== null && !coming?.keptFor.includes(opId)),
+    );
   };
 
   const applyEvent = (event: DocumentEvent): void => {
@@ -441,12 +432,11 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       return;
     }
     if (queued) {
-      // Folded once the running load lands: shown until then.
+      // Folded once the read that runs lands: shown until then.
       queued.push(event);
-      keepUntilRead(event, fullLoads - 1);
+      keepUntilRead(event, loadingAll ? fullLoads - 1 : fullLoads);
     } else {
       applyEvent(event);
-      foldedMeanwhile?.push(event);
     }
   });
 

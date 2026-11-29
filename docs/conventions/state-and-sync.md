@@ -204,17 +204,20 @@ export function foldFormEvent(
    folding confirmed events, until `ensureLoaded()` or `refresh()` asks for
    its first load, for data nothing needs when a document opens. A resync or a
    fold's `reload()` before then reads nothing; the first load reads it all.
-3. **Queue during a load.** Events that arrive while a full load runs are
-   queued. When the load lands, the queued events are replayed in arrival
-   order, skipping those the snapshot already contains
-   (`origin.serverId <= cursor`). Replaying confirmed records in order is
-   idempotent, so engines without a cursor replay everything.
+3. **Queue during a read.** Events that arrive while a read runs, a full
+   load or a page reload, are queued. When what it read lands, the queued
+   events are replayed over it in arrival order, so a read the engine made
+   before an event's write never undoes it. A full load skips the events its
+   snapshot already contains (`origin.serverId <= cursor`). Replaying
+   confirmed records in order is idempotent, so engines without a cursor, and
+   every page reload, replay everything. Each event is folded once: when it
+   arrives, or after the read it waited for.
 4. **Degrade on failure.** A failed load keeps the previous value, applies the
    queued events to it, and reports `forbidden` (a `permission-denied`
    rejection) or `error` through `getStatus()`. The mirror stays live. A
-   failed page reload is reported and followed by a full load: what the page
-   read couldn't read, the full load does, and only its failure sets the
-   status.
+   failed page reload applies the queued events too, is reported, and is
+   followed by a full load: what the page read couldn't read, the full load
+   does, and only its failure sets the status.
 5. **Resync.** `stream.desynced` and `document.versioned` start a full reload.
    `fold` never sees them.
 6. **Throwing folds.** A `fold` that throws is reported and starts a full
@@ -234,10 +237,11 @@ The kernel tests each step in `packages/core/main/test/mirror.test.ts`.
 
 `fold` returns `reload()` to read everything again, or `reload({ pages })` to
 read only some pages through `loadPages`. Without `loadPages`, a page-scoped
-request reloads everything. Events that arrive while a page reload runs are
-folded at once, and folded again over the pages it read: the engine may have
-made the read before an event's write, and the read must not undo it. The
-annotation records mirror
+request reloads everything. A page reload follows the same steps as a full
+load: the events that arrive while it runs wait, and are replayed over the
+pages it read. Until then `get()` is the value from before the read, and
+`view()` shows this session's changes among them, in the order they were
+made. The annotation records mirror
 (`packages/plugin/annotation/src/sync/records.ts`) re-reads only the pages a
 redaction or a flatten touched:
 

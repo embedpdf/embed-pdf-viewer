@@ -17,8 +17,8 @@ import { bytesInput, immediateEngine, makeHandle } from './helpers';
  * connect, queue and replay past the cursor, degrade on failure, reload on
  * resync events and throwing folds, coalesce reloads, respect `readable`,
  * load on demand when asked to, and stop writing when the instance closes.
- * Then the page reload: one read at a time, the events that arrive while it
- * runs, and a read that fails.
+ * Then the page reload: one read at a time, the events that wait for it, and
+ * a read that fails.
  */
 
 type Records = Readonly<Record<string, string>>;
@@ -384,9 +384,20 @@ const restored = (page = pageRef(3)) =>
  * the records the engine held when it made the read, which replace the
  * mirror's: `pageReads[n].read.resolve(records)`.
  */
-async function loadedWithPageReads(value: Records) {
+async function loadedWithPageReads(
+  value: Records,
+  fold: (records: Records, event: DocumentEvent) => Records | ReturnType<typeof reload> = (
+    records,
+    event,
+  ) =>
+    event.type === 'annotations.restored'
+      ? reload({ pages: [event.page] })
+      : foldRecords(records, event),
+) {
   const loads: Deferred<{ value: Records }>[] = [];
   const pageReads: { pages: number[]; read: Deferred<Records> }[] = [];
+  /** How often each event was folded. */
+  const folds = new Map<DocumentEvent, number>();
   const ctx = createTestContext({ id: 'probe' });
   const mirror: Mirror<Records> = ctx.mirror<Records>({
     name: 'records',
@@ -396,10 +407,10 @@ async function loadedWithPageReads(value: Records) {
       loads.push(read);
       return read.promise;
     },
-    fold: (records, event) =>
-      event.type === 'annotations.restored'
-        ? reload({ pages: [event.page] })
-        : foldRecords(records, event),
+    fold: (records, event) => {
+      folds.set(event, (folds.get(event) ?? 0) + 1);
+      return fold(records, event);
+    },
     loadPages: async (_doc, pages) => {
       const read = deferred<Records>();
       pageReads.push({ pages: pages.map((page) => page.objectNumber), read });
@@ -410,11 +421,11 @@ async function loadedWithPageReads(value: Records) {
   ctx.connect({ api: null });
   loads[0]!.resolve({ value });
   await settle();
-  return { ctx, mirror, loads, pageReads };
+  return { ctx, mirror, loads, pageReads, folds };
 }
 
 describe('a page reload', () => {
-  it('folds the events that arrived while it ran over what it read', async () => {
+  it('replays the events that arrived while it ran over what it read', async () => {
     const { ctx, mirror, pageReads } = await loadedWithPageReads({ a: 'A', b: 'B' });
     // Delete b, undo, redo: the engine made the undo's read before the redo, and it lands after.
     ctx.emitDocumentEvent(deleted('b'));
@@ -424,6 +435,48 @@ describe('a page reload', () => {
     pageReads[0]!.read.resolve({ a: 'A', b: 'B' });
     await mirror.settled();
     expect(mirror.get()).toEqual({ a: 'A' });
+  });
+
+  it('folds each event that arrived while it ran once, after it landed', async () => {
+    const { ctx, mirror, pageReads, folds } = await loadedWithPageReads({ a: 'A' });
+    const undo = restored();
+    const update = upserted('a', 'A2');
+    ctx.emitDocumentEvent(undo);
+    ctx.emitDocumentEvent(update);
+    // The event waits for the read, as it does for a full load.
+    expect(mirror.get()).toEqual({ a: 'A' });
+    pageReads[0]!.read.resolve({ a: 'A', b: 'B' });
+    await mirror.settled();
+    expect(mirror.get()).toEqual({ a: 'A2', b: 'B' });
+    expect([folds.get(undo), folds.get(update)]).toEqual([1, 1]);
+  });
+
+  it('reads again what an event asks for only once the read has landed', async () => {
+    // A record names the page it goes to. When that page is deleted, the record's own page
+    // (3) is read again; a mirror that holds no such record has nothing to read.
+    const pageDeleted = (objectNumber: number) =>
+      ({
+        type: 'pages.deleted',
+        gone: objectNumber,
+        origin: origin(null),
+      }) as unknown as DocumentEvent;
+    const { ctx, mirror, pageReads } = await loadedWithPageReads({}, (records, event) => {
+      if (event.type === 'annotations.restored') return reload({ pages: [event.page] });
+      const gone = (event as unknown as { gone?: number }).gone;
+      return Object.values(records).includes(`to page ${gone}`)
+        ? reload({ pages: [pageRef(3)] })
+        : records;
+    });
+    // An undo brings a link to page 9 back, and page 9 is deleted while the link's page is read.
+    ctx.emitDocumentEvent(restored());
+    ctx.emitDocumentEvent(pageDeleted(9));
+    pageReads[0]!.read.resolve({ link: 'to page 9' });
+    await settle();
+    // Over what the read brought, the deletion finds the link: its page is read again.
+    expect(pageReads.map((each) => each.pages)).toEqual([[3], [3]]);
+    pageReads[1]!.read.resolve({ link: 'to nowhere' });
+    await mirror.settled();
+    expect(mirror.get()).toEqual({ link: 'to nowhere' });
   });
 
   it('runs alone: the pages asked for meanwhile are read after it, together', async () => {
