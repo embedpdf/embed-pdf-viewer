@@ -698,15 +698,13 @@ export function runChangeConformance(
     };
 
     /**
-     * A document's state, for the round trip of a `type` op. A write to an annotation or to a
-     * form field also changes what its page draws, so its state is what the document holds and
-     * what it shows: a field's value back under the drawing of the value it had after would
-     * read right and look wrong.
+     * A document's state, for a round trip: what it holds and what it draws. A field's value
+     * back under the drawing of the value it had after would read right and look wrong.
      */
-    const stateOf = async (doc: DocumentHandle, type: ChangeOp['type']) =>
-      type.startsWith('annotations.') || type.startsWith('forms.')
-        ? { facts: await factsOf(doc), looks: await looksOf(doc) }
-        : { facts: await factsOf(doc) };
+    const stateOf = async (doc: DocumentHandle) => ({
+      facts: await factsOf(doc),
+      looks: await looksOf(doc),
+    });
 
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -774,21 +772,21 @@ export function runChangeConformance(
         await withDocument(async (doc) => {
           const numbers = await take(doc, 4);
           if (trip.setup) await doc.apply({ ops: trip.setup(numbers) });
-          const before = await stateOf(doc, type);
+          const before = await stateOf(doc);
 
           const applied = await doc.apply({ ops: trip.ops(numbers) });
           expect(applied.meta.undoable).toBe(true);
           expect(applied.items.map((item) => item.type)).toEqual([type]);
-          const after = await stateOf(doc, type);
+          const after = await stateOf(doc);
           expect(same(after, before)).toBe(false);
 
           const undo = await doc.apply({ undoOf: applied.meta.opId });
           expect(undo.meta.undoable).toBe(true);
           expect(undo.items.some((item) => isSkippedItem(item) || 'skipped' in item)).toBe(false);
-          expect(await stateOf(doc, type)).toEqual(before);
+          expect(await stateOf(doc)).toEqual(before);
 
           await doc.apply({ undoOf: undo.meta.opId });
-          expect(await stateOf(doc, type)).toEqual(after);
+          expect(await stateOf(doc)).toEqual(after);
         });
       });
     }
@@ -1317,6 +1315,24 @@ export function runChangeConformance(
         expect(appliedOfType(undo, 'pages.rotate').pages).toEqual([PAGE]);
         const { pages } = await doc.pages.list();
         expect(pages.map((page) => page.rotation)).toEqual([0, 180]);
+      });
+    });
+
+    test("reading a page's drawings after its delete was undone leaves the undo's undo to delete it", async () => {
+      await withDocument(async (doc) => {
+        const deleted = await doc.apply({ ops: [{ type: 'pages.delete', pages: [PAGE] }] });
+        const undo = await doc.apply({ undoOf: deleted.meta.opId });
+        expect(await pageOrderOf(doc)).toEqual([PAGE, EMPTY_PAGE]);
+
+        // Nothing drew the page before, and its square, notes and field hold no appearance:
+        // each is drawn from memory here for the first time. That is a read, so the page is
+        // still as the undo left it.
+        const [drawn] = await looksOf(doc);
+        expect(drawn!.annotations.length > 0 && drawn!.form.length > 0).toBe(true);
+
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(redo.items.map((item) => item.type)).toEqual(['pages.delete']);
+        expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
       });
     });
 
