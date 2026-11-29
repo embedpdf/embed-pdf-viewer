@@ -8,4 +8,4 @@ The day of signing's hint, `form.hints.date-signed` ("Filled in when you sign"),
 
 The sidebar leaves a field's new `assignment` setting out too, and keeps showing its group; the setting's label, `form.settings.assignment`, and what a field anyone fills in reads as after its name, `form.anyone`, are in every language the viewer has.
 
-What an empty field shows for its purpose (`form.purposes.name` and the six others) is in every language the viewer has too, and so are the labels of the seven field tools the viewer has no command of its own for (`commands.tool.form-name`, `form-email`, `form-organization`, `form-organization-title`, `form-date-signed`, `form-initials`, `form-image`): what a button an app adds for one is called.
+What an empty field shows for its purpose (`form.purposes.name` and the six others) is in every language the viewer has too, and so are the labels of the eight field tools the viewer has no command of its own for (`commands.tool.signer-signature`, `signer-initials`, `signer-date-signed`, `signer-name`, `signer-email`, `signer-organization`, `signer-organization-title`, `form-image`): what a button an app adds for one is called.

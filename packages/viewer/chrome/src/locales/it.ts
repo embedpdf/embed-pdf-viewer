@@ -153,12 +153,13 @@ export const it: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'Campo nome',
-        'form-email': 'Campo email',
-        'form-organization': 'Campo organizzazione',
-        'form-organization-title': 'Campo qualifica',
-        'form-date-signed': 'Campo data della firma',
-        'form-initials': 'Campo iniziali',
+        'signer-signature': 'Campo firma',
+        'signer-name': 'Campo nome',
+        'signer-email': 'Campo email',
+        'signer-organization': 'Campo organizzazione',
+        'signer-organization-title': 'Campo qualifica',
+        'signer-date-signed': 'Campo data della firma',
+        'signer-initials': 'Campo iniziali',
         'form-image': 'Campo immagine',
       },
       redact: {

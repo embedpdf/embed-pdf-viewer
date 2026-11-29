@@ -138,7 +138,18 @@ describe('the language packs', () => {
     // A field tool the viewer has no command of its own for is called what the plugin calls it.
     const unnamed = FORM_TOOLS.map((tool) => tool.id).filter((id) => !(id in TOOL_ICONS));
     expect(written).toContain('form.purposes.name');
-    expect(unnamed).toContain('form-name');
+    // Every signing tool is one of them, the signature one too: `form-signature` has the
+    // viewer's own command, `signer-signature` none.
+    expect(unnamed).toEqual([
+      'form-image',
+      'signer-signature',
+      'signer-initials',
+      'signer-date-signed',
+      'signer-name',
+      'signer-email',
+      'signer-organization',
+      'signer-organization-title',
+    ]);
     const keys = [...written, ...unnamed.map((id) => `commands.tool.${id}`)];
     for (const pack of await packs()) {
       const { code } = pack;

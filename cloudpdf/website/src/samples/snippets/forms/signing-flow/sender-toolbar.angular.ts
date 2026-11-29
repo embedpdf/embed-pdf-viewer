@@ -32,6 +32,6 @@ export class SenderToolbar {
   protected readonly tools = [
     { id: 'form-text', label: 'Text' },
     { id: 'form-checkbox', label: 'Checkbox' },
-    { id: 'form-signature', label: 'Signature' },
+    { id: 'signer-signature', label: 'Signature' },
   ];
 }

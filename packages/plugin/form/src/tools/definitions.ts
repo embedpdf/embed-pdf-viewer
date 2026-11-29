@@ -15,10 +15,19 @@
  * so the annotation draw handler can't wake up for them.
  *
  * A tool can give its fields more than a kind: `field` is what every field it
- * places starts with, such as a purpose or a date format. The tools for the
- * values a person fills in (their name, their email address, the day they
- * sign) are text tools with a purpose. An app changes a tool or adds its own
- * with the `tools` setting ({@link resolveFormTools}).
+ * places starts with, such as a purpose or a date format. An app changes a
+ * tool or adds its own with the `tools` setting ({@link resolveFormTools}).
+ *
+ * The built-in tools are two families, each with one rule, told apart by
+ * their ids:
+ *
+ * - **Form tools, `form-…`,** make a form. The field is part of the document:
+ *   a box of its own ({@link FIELD_CHROME}), and not required.
+ * - **Signing tools, `signer-…`,** prepare a document for signing. The
+ *   document has its own lines, so the field has no border and no background
+ *   of its own ({@link SIGNING_CHROME}): the viewer's paint shows it, and the
+ *   PDF draws nothing for an empty one. It has a purpose and is required,
+ *   but for the day of signing, which is written for the signer.
  */
 import {
   checkedPlaceholder,
@@ -58,9 +67,9 @@ export interface FormToolDefinition {
    * decides (an app may change it); this is its value without it.
    */
   upright: boolean;
-  /** Seed drawing defaults, the widget's appearance fields: a placed field is
-   *  visible (white box, gray border) and restylable per tool through the
-   *  shared style panel. */
+  /** Seed drawing defaults, the widget's appearance fields: the look a placed
+   *  field has in the PDF (a form tool's a white box with a gray border, a
+   *  signing tool's none), restylable per tool through the shared style panel. */
   defaults: WidgetAppearance;
   cursor: string;
   /**
@@ -83,10 +92,22 @@ export const FORM_DESIGN_TAG = 'form-design';
  */
 export const PLACE_TAGS = ['form-place', 'annotation-edit', FORM_DESIGN_TAG] as const;
 
+/** A form tool's field: a box of its own, which every PDF app shows and which prints. */
 const FIELD_CHROME: WidgetAppearance = {
   interiorColor: '#ffffff',
   color: '#6b7280',
   strokeWidth: 1,
+};
+
+/**
+ * A signing tool's field: no border (`/MK /BC`) and no background (`/MK /BG`) of its own, each
+ * said as `null`. It names no border width: a border without a color isn't drawn, whatever its
+ * width. In design mode and for the person who fills it in, the field shows by the viewer's
+ * paint: its tint, else an edge in `fields.border`, and what it is for.
+ */
+const SIGNING_CHROME: WidgetAppearance = {
+  color: null,
+  interiorColor: null,
 };
 
 export const FORM_TOOLS: readonly FormToolDefinition[] = [
@@ -160,21 +181,49 @@ export const FORM_TOOLS: readonly FormToolDefinition[] = [
     cursor: 'crosshair',
     field: { purpose: 'signature' },
   },
-  // Image fields, as Acrobat's Image field tool makes them: a push button that takes an image
+  // An image field, as Acrobat's Image field tool makes one: a push button that takes an image
   // (`takesImage`, its press asks for a picture) and shows it alone (`layout: 'image'`). The
   // person puts the picture in.
-  imageTool('form-initials', { width: 72, height: 36 }, 'initials'),
-  imageTool('form-image', { width: 120, height: 90 }),
-  // The values a person fills in: a text field that says what it is for. `prefill()` writes
-  // the first four from the session's identity; the tool's id is `form-` and the purpose.
-  valueTool('name'),
-  valueTool('email'),
-  valueTool('organization'),
-  valueTool('organization-title'),
-  // The day of signing is written for the signer, not typed: a read-only date field, in a
-  // pattern that reads the same in every country.
   {
-    ...valueTool('date-signed'),
+    id: 'form-image',
+    fieldKind: 'pushbutton',
+    visualKind: 'widget-button',
+    clickCreate: { width: 120, height: 90 },
+    upright: true,
+    defaults: { ...FIELD_CHROME, layout: 'image' },
+    cursor: 'crosshair',
+    field: { takesImage: true },
+  },
+
+  // ── Signing tools: the tool's id is `signer-` and its field's purpose ──
+  // The signature field `form-signature` places, for a document that has its own line to sign
+  // on.
+  {
+    id: 'signer-signature',
+    fieldKind: 'signature',
+    visualKind: 'widget-box',
+    clickCreate: { width: 160, height: 48 },
+    upright: true,
+    defaults: SIGNING_CHROME,
+    cursor: 'crosshair',
+    field: { purpose: 'signature', required: true },
+  },
+  // The person's initials: an image field, as `form-image` places one.
+  {
+    id: 'signer-initials',
+    fieldKind: 'pushbutton',
+    visualKind: 'widget-button',
+    clickCreate: { width: 72, height: 36 },
+    upright: true,
+    defaults: { ...SIGNING_CHROME, layout: 'image' },
+    cursor: 'crosshair',
+    field: { takesImage: true, purpose: 'initials', required: true },
+  },
+  // The day of signing is written for the signer, not typed: a read-only date field, in a
+  // pattern that reads the same in every country. Nobody is asked for it, so it is the one
+  // signing field that isn't required.
+  {
+    ...signerValueTool('date-signed'),
     clickCreate: { width: 100, height: 24 },
     field: {
       purpose: 'date-signed',
@@ -182,40 +231,27 @@ export const FORM_TOOLS: readonly FormToolDefinition[] = [
       readOnly: true,
     },
   },
+  // The values a person fills in, which `prefill()` writes from the session's identity.
+  signerValueTool('name'),
+  signerValueTool('email'),
+  signerValueTool('organization'),
+  signerValueTool('organization-title'),
 ];
 
 /**
- * An image field's tool: a push button that takes an image (`takesImage`), in a box that shows
- * the image alone, with a purpose or none.
+ * A signing tool for a value the person fills in: the text field `form-text` places, with the
+ * purpose, required, and a signing field's look.
  */
-function imageTool(
-  id: string,
-  clickCreate: { width: number; height: number },
-  purpose?: string,
-): FormToolDefinition {
+function signerValueTool(purpose: string): FormToolDefinition {
   return {
-    id,
-    fieldKind: 'pushbutton',
-    visualKind: 'widget-button',
-    clickCreate,
-    upright: true,
-    defaults: { ...FIELD_CHROME, layout: 'image' },
-    cursor: 'crosshair',
-    field: { takesImage: true, ...(purpose ? { purpose } : {}) },
-  };
-}
-
-/** A text tool whose fields have a purpose: what `form-text` places, and the purpose. */
-function valueTool(purpose: string): FormToolDefinition {
-  return {
-    id: `form-${purpose}`,
+    id: `signer-${purpose}`,
     fieldKind: 'text',
     visualKind: 'widget-text',
     clickCreate: { width: 160, height: 24 },
     upright: true,
-    defaults: { ...FIELD_CHROME, fontSize: 12 },
+    defaults: { ...SIGNING_CHROME, fontSize: 12 },
     cursor: 'crosshair',
-    field: { purpose },
+    field: { purpose, required: true },
   };
 }
 
