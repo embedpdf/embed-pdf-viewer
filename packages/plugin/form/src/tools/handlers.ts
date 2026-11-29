@@ -125,13 +125,17 @@ function kindDraft(
           { label: 'Option 2', value: 'Option 2' },
         ],
       };
-    case 'pushbutton':
-      // An image field shows its image alone: a caption would only show if its layout changed.
+    case 'pushbutton': {
+      // A caption says what a press does. An image field's press takes a picture, and a box
+      // that shows its image alone would show no caption: neither gets one.
+      const takesImage = (tool.field as { takesImage?: boolean } | undefined)?.takesImage === true;
+      const captioned = !takesImage && widget.layout !== 'image';
       return {
         kind: 'pushbutton',
         name,
-        widgets: [widget.layout === 'image' ? widget : { ...widget, caption: 'Button' }],
+        widgets: [captioned ? { ...widget, caption: 'Button' } : widget],
       };
+    }
     default:
       return { kind: tool.fieldKind, name, widgets: [widget] };
   }

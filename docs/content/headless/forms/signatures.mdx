@@ -48,7 +48,8 @@ a mark from a signature library:
   the mark goes in as its picture, in place of any picture it holds;
 - **over a signed field, or a signature or image field that isn't theirs**, nothing happens and
   the mark stays armed;
-- **anywhere else**, the mark is placed as a stamp, even over a button that does something.
+- **anywhere else**, the mark is placed as a stamp, even over a button that does something or
+  one that only shows a picture, such as a logo.
 
 A mark that goes into a field is disarmed, and the tool goes back to the one people had before
 they armed it, so the fields take input again. A mark placed as a stamp stays armed for the next.
@@ -73,6 +74,8 @@ every mode `placeMark()` puts the mark in as its picture, through
 [`form.setButtonImage()`](../forms#image-fields). It's filling in, so it takes the right to fill
 the field in, never signs or asks, and is one step to undo. It resolves `'filled'` and fires
 <Fw only={['react', 'vue', 'svelte']}>`onFilled`</Fw><Fw only="angular">`filled$`</Fw>, as `fillField()` does.
+No other push button takes a mark: `placeMark()` rejects `invalid-input` for one, a button that
+only shows a picture among them.
 
 <Example name="signature/click-to-sign" />
 

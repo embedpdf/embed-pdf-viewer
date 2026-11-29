@@ -95,9 +95,18 @@ export function createPlacement(
       const placed = await annotations.stamps.place({ source: mark.source }, target, options);
       return { status: 'placed', annotation: placed.annotation.ref };
     }
-    // An image field (a push button) is no signature: whatever the mode, the mark goes in as its
-    // picture. It never signs or asks.
-    if (form.get(target.field)?.kind === 'pushbutton') {
+    // An image field (a push button that takes an image, `takesImage`) is no signature: whatever
+    // the mode, the mark goes in as its picture. It never signs or asks. No other push button
+    // takes a mark: one that only shows a picture is a button.
+    const field = form.get(target.field);
+    if (field?.kind === 'pushbutton') {
+      if (!field.takesImage) {
+        throw new PluginError(
+          'invalid-input',
+          'signature',
+          `'${field.name}' is a push button that takes no image, so no mark goes into it`,
+        );
+      }
       await fillImageField(target.field, mark, options);
       return { status: 'filled', field: target.field };
     }

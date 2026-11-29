@@ -262,6 +262,14 @@ export {
   type FieldPlaceholderToken,
 } from './conformance/runFieldPlaceholderConformance';
 export {
+  IMAGE_FIELD_PDF,
+  IMAGE_FIELD_SIGNED_PDF,
+  IMAGE_FIELD_TOKENS,
+  runImageFieldConformance,
+  type ImageFieldConformanceOptions,
+  type ImageFieldToken,
+} from './conformance/runImageFieldConformance';
+export {
   FIELD_PURPOSE_FORMAT_PDF,
   FIELD_PURPOSE_FORMAT_TOKENS,
   runFieldPurposeFormatConformance,

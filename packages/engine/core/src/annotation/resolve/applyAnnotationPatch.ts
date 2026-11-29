@@ -1,5 +1,9 @@
 import type { AttachmentFileInfo } from '../../dto/Attachment';
-import type { PdfAnnotationActions } from '../../dto/PdfAction';
+import {
+  widgetActionsAfter,
+  type PdfAnnotationActions,
+  type WidgetActionsPatch,
+} from '../../dto/PdfAction';
 import { actionTreeOf } from '../../dto/PdfLinkTarget';
 import {
   DEFAULT_RICH_TEXT_BODY,
@@ -58,6 +62,12 @@ export function readValueOf(name: string, value: unknown, current: unknown): unk
         description: written.description ?? null,
       } satisfies AttachmentFileInfo;
     }
+    case 'actions':
+      // A widget's, the one kind that writes its actions: each event as a read gives it.
+      return widgetActionsAfter(
+        current as PdfAnnotationActions<unknown> | null | undefined,
+        value as WidgetActionsPatch<unknown>,
+      );
     default:
       return value;
   }

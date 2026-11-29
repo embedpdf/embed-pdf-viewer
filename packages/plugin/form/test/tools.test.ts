@@ -47,34 +47,72 @@ describe('the field tools', () => {
     });
   });
 
-  it('places an image field: a push button whose box shows its image alone, with no caption', () => {
+  it('places an image field: a push button that takes an image, in a box that shows it alone, with no caption', () => {
     const initials = FORM_TOOL_BY_ID.get('form-initials')!;
     const image = FORM_TOOL_BY_ID.get('form-image')!;
     expect(initials).toMatchObject({
       fieldKind: 'pushbutton',
       clickCreate: { width: 72, height: 36 },
       defaults: { layout: 'image' },
-      field: { purpose: 'initials' },
     });
+    expect(initials.field).toEqual({ takesImage: true, purpose: 'initials' });
     expect(image).toMatchObject({
       fieldKind: 'pushbutton',
       clickCreate: { width: 120, height: 90 },
       defaults: { layout: 'image' },
     });
-    expect(image).not.toHaveProperty('field');
+    expect(image.field).toEqual({ takesImage: true });
     const placed = { ...WIDGET, layout: 'image' as const };
     expect(toolDraft(initials, 'pushbutton_1', placed)).toEqual({
       kind: 'pushbutton',
       name: 'pushbutton_1',
       widgets: [placed],
+      takesImage: true,
       purpose: 'initials',
     });
-    // A button that isn't an image field keeps its caption.
-    expect(toolDraft(FORM_TOOL_BY_ID.get('form-button')!, 'pushbutton_2', WIDGET)).toEqual({
+    expect(toolDraft(image, 'pushbutton_2', placed)).toEqual({
       kind: 'pushbutton',
       name: 'pushbutton_2',
+      widgets: [placed],
+      takesImage: true,
+    });
+    // A button that isn't an image field keeps its caption.
+    expect(toolDraft(FORM_TOOL_BY_ID.get('form-button')!, 'pushbutton_3', WIDGET)).toEqual({
+      kind: 'pushbutton',
+      name: 'pushbutton_3',
       widgets: [{ ...WIDGET, caption: 'Button' }],
     });
+  });
+
+  it('an app’s tool made from an image tool places an image field; `takesImage` is a push button’s', () => {
+    const tools = resolveFormTools([
+      { id: 'form-photo', extends: 'form-image', field: { purpose: 'photo' } },
+      // An image field in a box that shows a caption too: it still gets none of the tool's.
+      { id: 'form-badge', extends: 'form-image', defaults: { layout: 'caption-below' } },
+      // An app may make a plain picture button of it.
+      { id: 'form-logo', extends: 'form-image', field: { takesImage: false } },
+    ]);
+    expect(tools.get('form-photo')!.field).toEqual({ takesImage: true, purpose: 'photo' });
+    expect(toolDraft(tools.get('form-photo')!, 'pushbutton_1', WIDGET)).toMatchObject({
+      takesImage: true,
+      purpose: 'photo',
+    });
+    const below = { ...WIDGET, layout: 'caption-below' as const };
+    expect(toolDraft(tools.get('form-badge')!, 'pushbutton_2', below)).toEqual({
+      kind: 'pushbutton',
+      name: 'pushbutton_2',
+      widgets: [below],
+      takesImage: true,
+    });
+    expect(toolDraft(tools.get('form-logo')!, 'pushbutton_3', WIDGET)).toMatchObject({
+      takesImage: false,
+    });
+    // The engine's own refusal: no other kind of field takes an image.
+    expect(() =>
+      resolveFormTools([
+        { id: 'form-picture-text', extends: 'form-text', field: { takesImage: true } as never },
+      ]),
+    ).toThrow(/form-picture-text.*takesImage/);
   });
 
   it('a value tool is the text tool with a purpose: the same size, look and kind', () => {

@@ -62,7 +62,9 @@ function fitToKind<T extends Record<string, unknown>>(
 /**
  * `forms.updateWidget`: the row a widget patch leaves, as an annotation
  * patch leaves it (a move keeps the look), checked against the widget's
- * kind first. A new box or turn moves where it stands (`standingRectOf`).
+ * kind first. A new box or turn moves where it stands (`standingRectOf`),
+ * and written actions read as a read gives them (`widgetActionsAfter`): each
+ * written event as its tree, an event the patch leaves out kept.
  */
 export function widgetAfterPatch<C extends Coordinates>(
   row: WidgetAnnotation<C>,

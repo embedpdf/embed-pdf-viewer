@@ -377,6 +377,93 @@ export function actionWriteOf<Destination>(
   return nodeWriteOf(tree.root);
 }
 
+/** The `/S` name the engine writes for each type a write makes: what a read reports as `subtype`. */
+const WRITTEN_SUBTYPE = {
+  javascript: 'JavaScript',
+  goto: 'GoTo',
+  uri: 'URI',
+  named: 'Named',
+  hide: 'Hide',
+  'reset-form': 'ResetForm',
+  'submit-form': 'SubmitForm',
+} as const satisfies Record<PdfActionWrite<unknown>['type'], string>;
+
+/**
+ * The read of a written action: the tree a read gives once the engine wrote
+ * `action`, the inverse of {@link actionWriteOf}. Every node has the
+ * `subtype` the engine writes, a `uri` is no map, and a submit's payload
+ * holds every flag, the ones the write left out as their defaults. The tree
+ * is complete and has no warnings.
+ */
+export function actionReadOf<Destination>(
+  action: PdfActionWrite<Destination>,
+): PdfActionTree<Destination> {
+  return { root: nodeReadOf(action), incomplete: false, warnings: [] };
+}
+
+function nodeReadOf<Destination>(action: PdfActionWrite<Destination>): PdfActionNode<Destination> {
+  const common = {
+    subtype: WRITTEN_SUBTYPE[action.type],
+    next: (action.next ?? []).map(nodeReadOf),
+  };
+  switch (action.type) {
+    case 'javascript':
+      return { type: 'javascript', script: action.script, ...common };
+    case 'goto':
+      return { type: 'goto', destination: action.destination, ...common };
+    case 'uri':
+      return { type: 'uri', uri: action.uri, isMap: false, ...common };
+    case 'named':
+      return { type: 'named', name: action.name, ...common };
+    case 'hide':
+      return { type: 'hide', targets: action.targets, hide: action.hide, ...common };
+    case 'reset-form':
+      return { type: 'reset-form', fields: action.fields, exclude: action.exclude, ...common };
+    case 'submit-form':
+      return {
+        type: 'submit-form',
+        payload: {
+          url: action.url,
+          fields: action.fields,
+          ...decodeSubmitFormFlags(encodeSubmitFormFlags(action)),
+        },
+        ...common,
+      };
+  }
+}
+
+/**
+ * A widget's actions after a write of `patch`, as a read gives them. An
+ * action sets its event's tree ({@link actionReadOf}), `null` removes it,
+ * and an event left out keeps what the widget has; a `null` patch removes
+ * every event. A read's own tree in the patch is never written: its event
+ * keeps what the widget has. `null` when no event is left, as a widget
+ * without actions reads. A patch that changes nothing gives `current`
+ * itself.
+ */
+export function widgetActionsAfter<Destination>(
+  current: PdfAnnotationActions<Destination> | null | undefined,
+  patch: WidgetActionsPatch<Destination> | PdfAnnotationActions<Destination> | null,
+): PdfAnnotationActions<Destination> | null {
+  if (patch === null) return null;
+  const after: PdfAnnotationActions<Destination> = { ...current };
+  let changed = false;
+  for (const event of WIDGET_ACTION_EVENTS) {
+    const written: PdfActionWrite<Destination> | PdfActionTree<Destination> | null | undefined =
+      patch[event];
+    if (written === undefined) continue;
+    if (written === null) {
+      if (after[event] !== undefined) changed = true;
+      delete after[event];
+    } else if (!('root' in written)) {
+      after[event] = actionReadOf(written);
+      changed = true;
+    }
+  }
+  const result = changed ? after : (current ?? {});
+  return Object.keys(result).length > 0 ? result : null;
+}
+
 /**
  * A widget's read actions as a patch writes them: `null` for an event
  * without one. An event whose actions a write can't make is left out, so

@@ -771,8 +771,10 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    * (`canFill`), and one change with one step to undo: the box says it holds a picture at once
    * (`empty` is `false`), and shows it once the engine has drawn it. Fires `onFieldUpdated`.
    * Resolves the field as it is now. Rejects `permission-denied` for a field you may not fill in,
-   * `invalid-input` for a field that is no push button or a source that is no picture,
-   * `not-found`, `operation-cancelled`.
+   * `invalid-input` for a field that is no image field (a push button whose `takesImage` is
+   * `false` among them: one that only shows a picture is a button) or a source that is no
+   * picture, `not-found`, `operation-cancelled`. Cancelled while its picture loads, it writes
+   * nothing.
    */
   setButtonImage(
     ref: FormFieldRef,

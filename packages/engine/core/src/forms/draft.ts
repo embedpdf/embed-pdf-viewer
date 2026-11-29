@@ -45,7 +45,8 @@ export interface WidgetPlacement<
 /**
  * Whether creating a field from `draft` takes `doc.forms.script`: a script
  * among its actions, or a widget action that holds JavaScript, a submit or a
- * link.
+ * link. A `format` and `takesImage` take none: the engine writes their
+ * scripts itself, each one fixed wording.
  */
 export function draftWritesScripts(draft: {
   readonly actions?: FieldActionsPatch;
@@ -189,14 +190,22 @@ export interface SignatureFieldDraft<
 
 /**
  * A push button: no value, only widgets, each with its `caption` and
- * usually an `activate` action (reset the form, go to a page, submit). A
- * widget whose `layout` shows an image makes it an image field, whose
- * image `setButtonImage()` puts in.
+ * usually an `activate` action (reset the form, go to a page, submit).
+ * With `takesImage` it is an image field, whose image `setButtonImage()`
+ * puts in and whose widgets' `layout` shows.
  */
 export interface PushButtonFieldDraft<
   C extends Coordinates = PageCoordinates,
 > extends FormFieldDraftBase {
   kind: 'pushbutton';
+  /**
+   * Make it an image field, which a person fills with a picture: the
+   * engine writes Acrobat's import-icon script as each widget's activation
+   * action, so it takes no `doc.forms.script`. It needs a widget, and
+   * can't go beside a widget's `actions.activate` or `actions.mouseUp`.
+   * Left out or `false`, the button is a button.
+   */
+  takesImage?: boolean;
   widgets?: WidgetPlacement<C>[];
 }
 

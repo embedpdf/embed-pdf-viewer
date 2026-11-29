@@ -26,6 +26,8 @@ export interface FormFieldPatch {
     multiSelect?: boolean | undefined;
     options?: FormFieldPatch.Options.Item[] | undefined;
     format?: (CloudPDF.FormFieldFormatWritable | null) | undefined;
+    /** A push button's: `true` makes it an image field, writing Acrobat's import-icon script as the activation action of each widget whose press does nothing, and is refused while a widget's press runs another action. `false` takes the script off each widget whose press is exactly it. */
+    takesImage?: boolean | undefined;
 }
 
 export namespace FormFieldPatch {

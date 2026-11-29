@@ -10,6 +10,7 @@ import { fieldMatches } from './formExport';
 import {
   fieldActionsOf,
   fieldDraftOf,
+  fieldOfRows,
   holdsValue,
   widgetFlagsOf,
   widgetPlacementOf,
@@ -93,12 +94,16 @@ export function planFormImport(input: {
   const claimed = new Set<string>();
   const creates: PlannedFormField[] = [];
 
-  bundle.fields.forEach(({ data: field }, index) => {
-    const rows = field.widgets.flatMap((widget) => {
+  bundle.fields.forEach(({ data }, index) => {
+    const rows = data.widgets.flatMap((widget) => {
       const row = widget.ref ? rowByKey.get(annotationKey(widget.ref)) : undefined;
       return row === undefined ? [] : [row];
     });
     for (const row of rows) owned.add(row);
+    const field = fieldOfRows(
+      data,
+      rows.map((row) => bundle.widgets[row]!.data),
+    );
     if (field.kind === 'unknown') {
       dropped.push({ ref: field.ref, reason: 'unsupported-kind' });
       return;

@@ -17,6 +17,7 @@ import {
   annotationKey,
   assignmentsEqual,
   reorderPart,
+  takesImageOf,
   type AnnotationRef,
   type DocumentEvent,
   type FieldAssignment,
@@ -25,7 +26,6 @@ import {
   type FormSnapshot,
   type FormWidget,
   type PageRef,
-  type PdfActionTree,
   type WidgetAnnotation,
 } from '@embedpdf/engine-core/runtime';
 
@@ -281,7 +281,11 @@ function foldFormFacts(index: FieldIndex, event: DocumentEvent): FieldIndex | Mi
     case 'forms.widgetRestored':
       return upsertWidgets(event.field ? upsertFields(index, [event.field]) : index, event.widgets);
     case 'forms.widgetUpdated':
-      return upsertWidgets(index, [event.widget]);
+      // The event carries the box alone, and a box's press is part of what its button is.
+      return withTakesImageRead(
+        upsertWidgets(index, [event.widget]),
+        fieldForWidget(index, widgetNumber(event.widget)),
+      );
     case 'forms.widgetsReordered':
       return reorderWidgetRows(index, event.page, event.order);
     case 'forms.deleted':
@@ -410,8 +414,6 @@ export interface PageWidget extends WidgetPlace {
   readonly look: FormWidgetLook;
   /** A mark is drawn in the box: a signature field's, drawn without signing. */
   readonly hasMark: boolean;
-  /** The box is an image field's: it shows its button's image alone and does nothing of its own (`isImageBox`). */
-  readonly imageBox: boolean;
 }
 
 /** One page's widgets: widget annotation object number → where it is and how it looks. */
@@ -431,41 +433,31 @@ export const hasArea = (row: WidgetAnnotation): boolean =>
 export const shownOnScreen = (row: WidgetAnnotation): boolean =>
   !row.hidden && !row.noView && hasArea(row);
 
-/** Acrobat's image field press: a script that asks for a picture, and nothing else. */
-const IMPORTS_ICON = /^\s*event\.target\.buttonImportIcon\(\s*\)\s*;?\s*$/;
-
-/** Whether an action tree is Acrobat's import-icon script alone. */
-const importsIcon = (tree: PdfActionTree): boolean =>
-  tree.root?.type === 'javascript' &&
-  IMPORTS_ICON.test(tree.root.script) &&
-  tree.root.next.length === 0;
+/**
+ * Whether a field is an image field, which a person fills with a picture: a push button that
+ * takes an image (`takesImage`). That is the engine's reading of the button's boxes, each of
+ * whose press runs Acrobat's import-icon script and nothing else, and it is the one rule: a box
+ * is an image box when its field is an image field, so no place judges a box and another its
+ * field. Never by a box's layout, by the field's name, or by whether it holds an image: a logo
+ * kept in a button that shows its image alone is a button.
+ */
+export const isImageField = (field: FormField): boolean =>
+  field.kind === 'pushbutton' && field.takesImage;
 
 /**
- * Whether a widget is an image box: a push button's box that shows its image alone
- * (`layout: 'image'`) and does nothing of its own. Every event of the box's actions (`activate`,
- * `mouseUp`, `mouseDown`, `cursorEnter`, `cursorExit`, `focus`, `blur` and the page events) is
- * empty, but a press (`activate` or `mouseUp`) may hold Acrobat's import-icon script
- * (`event.target.buttonImportIcon()`), which every image field Acrobat makes has. So an icon-only
- * print or submit button stays a button. Never by the field's name, nor by whether it holds an
- * image.
+ * `index` with a push button's `takesImage` as the engine reads it from the button's boxes
+ * (`takesImageOf`): each box's press, by its row. For a change that names a box and not its
+ * field: a box's new press, and a box that came or went, change what its button is. A box no
+ * row shows is on no page, where the engine can't read a press either: the button takes none.
  */
-export function isImageBox(row: WidgetAnnotation): boolean {
-  if (row.fieldKind !== 'pushbutton' || row.layout !== 'image') return false;
-  for (const [event, tree] of Object.entries(row.actions ?? {})) {
-    if (!tree) continue;
-    if ((event === 'activate' || event === 'mouseUp') && importsIcon(tree)) continue;
-    return false;
-  }
-  return true;
-}
-
-/** Whether a field is an image field: a push button one of whose boxes is an image box. */
-export function isImageField(index: FieldIndex, field: FormField): boolean {
-  if (field.kind !== 'pushbutton') return false;
-  return field.widgets.some((widget) => {
-    const row = widgetRowOf(index, widget.objectNumber);
-    return row !== null && isImageBox(row);
-  });
+export function withTakesImageRead(index: FieldIndex, field: FormField | null): FieldIndex {
+  // The field as `index` holds it: the caller may name it from the form before the change.
+  const held = field && fieldByKey(index, fieldKeyOf(field));
+  if (held?.kind !== 'pushbutton') return index;
+  const takesImage = takesImageOf(
+    held.widgets.map((widget) => widgetRowOf(index, widget.objectNumber)?.actions ?? null),
+  );
+  return takesImage === held.takesImage ? index : upsertFields(index, [{ ...held, takesImage }]);
 }
 
 /** The widgets one page shows, from the form's widget rows. */
@@ -488,7 +480,6 @@ export function pageWidgetsOf(index: FieldIndex, pageObjectNumber: number): Page
         textAlign: row.textAlign ?? 'left',
       },
       hasMark: row.hasMark,
-      imageBox: isImageBox(row),
     };
   }
   return widgets;
@@ -547,7 +538,10 @@ export function widgetRowOf(index: FieldIndex, annotObjectNumber: number): Widge
 export interface WidgetHit extends WidgetPlace {
   readonly annotObjectNumber: number;
   readonly field: FormField;
-  /** The box is an image field's: it shows its button's image alone and does nothing of its own (`isImageBox`). */
+  /**
+   * The box is an image field's: its button takes an image (the field's `takesImage`). Every
+   * box of such a button is one, and no box of any other button.
+   */
   readonly imageBox: boolean;
 }
 
@@ -565,14 +559,14 @@ export function widgetAt(
 ): WidgetHit | null {
   if (!widgets) return null;
   let best: WidgetHit | null = null;
-  for (const [key, { box, rotation, rect, imageBox }] of Object.entries(widgets)) {
+  for (const [key, { box, rotation, rect }] of Object.entries(widgets)) {
     // Where it stands is what the point is on: a quarter turn keeps its area.
     if (!boxContains(rect, point)) continue;
     const annotObjectNumber = Number(key);
     const field = fieldForWidget(index, annotObjectNumber);
     if (!field) continue;
     if (!best || rect.width * rect.height < best.rect.width * best.rect.height) {
-      best = { annotObjectNumber, field, box, rotation, rect, imageBox };
+      best = { annotObjectNumber, field, box, rotation, rect, imageBox: isImageField(field) };
     }
   }
   return best;
