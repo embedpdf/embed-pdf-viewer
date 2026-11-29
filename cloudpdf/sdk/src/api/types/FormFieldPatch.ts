@@ -12,6 +12,7 @@ export interface FormFieldPatch {
     groupId?: (string | null) | undefined;
     assignment?: CloudPDF.FieldAssignment | undefined;
     purpose?: (string | null) | undefined;
+    placeholder?: (string | null) | undefined;
     actions?: CloudPDF.FieldActionsPatch | undefined;
     kind?: FormFieldPatch.Kind | undefined;
     defaultValue?: (FormFieldPatch.DefaultValue | null) | undefined;

@@ -14,6 +14,7 @@ import { withButtonImage } from './buttonImage';
 import { withPurposeAndFormat, type FormFieldFormat, type FormFieldFormatWritable } from './format';
 import type { FormFieldPatch } from './patch';
 import type { FormField, FormFieldOption, FormFieldWidget, ToggleFieldWidget } from './field';
+import { FIELD_PLACEHOLDER_MAX_LENGTH, isFieldPlaceholder, withPlaceholder } from './placeholder';
 import { FIELD_PURPOSE_MAX_LENGTH, isFieldPurpose } from './purpose';
 import type { FormKind, FormSnapshot } from './snapshot';
 import type { FormFieldValue } from './value';
@@ -119,6 +120,15 @@ const FieldPurposeSchema = z.string().min(1).max(FIELD_PURPOSE_MAX_LENGTH).refin
   message: 'a purpose has no space at its start or its end, and no NUL character',
 });
 
+/** A field's placeholder as a create or an update names it: see `isFieldPlaceholder`. */
+const FieldPlaceholderSchema = z
+  .string()
+  .min(1)
+  .max(FIELD_PLACEHOLDER_MAX_LENGTH)
+  .refine(isFieldPlaceholder, {
+    message: 'a placeholder has no space at its start or its end, and no NUL character',
+  });
+
 /**
  * Who fills a field in, by its `kind`. Closed: a client that doesn't know
  * an assignment couldn't tell who may fill the field in. No `.describe()`:
@@ -149,6 +159,7 @@ const FormFieldBaseShape = {
   groupId: z.string().nullable(),
   assignment: FieldAssignmentSchema,
   purpose: z.string().nullable(),
+  placeholder: z.string().nullable(),
   createdBy: z.string().nullable(),
   createdAt: IsoDateTimeSchema.nullable(),
   filledBy: z.string().nullable(),
@@ -225,7 +236,7 @@ export const FormFieldDTOSchema: z.ZodType<FormField> = withCatchAll(
   ]) as unknown as z.ZodType<FormField>,
   'unknown',
   (field) => ({ ...field, rawValue: typeof field.rawValue === 'string' ? field.rawValue : '' }),
-  (field) => withAssignment(withButtonImage(withPurposeAndFormat(field))),
+  (field) => withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(field)))),
 ).describe(
   'A form field, by its `family`. A newer server can add families: read one your client ' +
     "doesn't know as `unknown`, keeping the fields every field has, with `rawValue` an empty " +
@@ -290,6 +301,7 @@ const FormFieldDraftBaseShape = {
   groupId: z.string().min(1).max(256).nullable().optional(),
   assignment: FieldAssignmentSchema.optional(),
   purpose: FieldPurposeSchema.nullable().optional(),
+  placeholder: FieldPlaceholderSchema.nullable().optional(),
   actions: FieldActionsPatchSchema.optional(),
   widgets: z.array(WidgetPlacementSchema).optional(),
 };
@@ -350,6 +362,7 @@ const FormFieldPatchBaseShape = {
   groupId: z.string().min(1).max(256).nullable().optional(),
   assignment: FieldAssignmentSchema.optional(),
   purpose: FieldPurposeSchema.nullable().optional(),
+  placeholder: FieldPlaceholderSchema.nullable().optional(),
   actions: FieldActionsPatchSchema.optional(),
 };
 

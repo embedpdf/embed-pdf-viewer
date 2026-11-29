@@ -79,6 +79,17 @@ export const BUTTON_IMAGE_AND_LAYOUT_SINCE = '3.5';
  */
 export const FIELD_ASSIGNMENT_SINCE = '3.5';
 
+/**
+ * The version a form field's `placeholder` arrived in on the wire: in the
+ * draft of a create, the patch of an update and what it expects, as a
+ * route's body and as a change op. A client sends none to an older server,
+ * whose request schemas refuse a member they don't know, nor a bundle with
+ * a field that has one, which an older server would import without it.
+ * Reading needs no such check: an older server's field is read without one
+ * (`FormFieldDTOSchema`).
+ */
+export const FIELD_PLACEHOLDER_SINCE = '3.5';
+
 const isOlder = (version: ApiVersion, than: ApiVersion): boolean =>
   version.major < than.major || (version.major === than.major && version.minor < than.minor);
 

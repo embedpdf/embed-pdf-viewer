@@ -1,4 +1,9 @@
-import { EngineError, EngineErrorCode, isFieldPurpose } from '@embedpdf/engine-core/runtime';
+import {
+  EngineError,
+  EngineErrorCode,
+  isFieldPlaceholder,
+  isFieldPurpose,
+} from '@embedpdf/engine-core/runtime';
 import type { AnnotationActor, FieldAssignment, IsoDateTime } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
@@ -8,15 +13,16 @@ import { formatPdfDate, pdfDateToIso } from '../../../shared/pdf-date';
 import { EMBD_METADATA_SCHEMA_VERSION } from '../../annotations/internal/write/writeEmbedMetadata';
 
 /**
- * Who made a field, the group it belongs to and what its value means, kept
- * in the field's own `/EMBD_Metadata` the way an annotation keeps its author
- * and group:
+ * Who made a field, the group it belongs to, what its value means and what
+ * it shows while empty, kept in the field's own `/EMBD_Metadata` the way an
+ * annotation keeps its author and group:
  *
  *   /EMBD_Metadata <<
  *     /SchemaVersion 1
  *     /GroupID      (buyer)                     % who fills it in
  *     /ForAnyone    true                        % or: every signer fills it in
  *     /Purpose      (email)                     % what its value means
+ *     /Placeholder  (name@example.com)          % the author's text for the empty field
  *     /CreatedBy    (u-17)                      % the creating session's user
  *     /CreatedAt    (D:20261008104200+00'00')
  *     /ImportedBy   (u-9)                       % set only by a restoring import
@@ -33,8 +39,8 @@ import { EMBD_METADATA_SCHEMA_VERSION } from '../../annotations/internal/write/w
  * The engine stamps the attribution from the session's identity, never from
  * what a caller sends. An anonymous session names nobody: it stamps no
  * creation. The assignment (`/GroupID`, `/ForAnyone`) is what the caller
- * sets, with the authority to set it, and so is the purpose, which the
- * engine keeps and reads nothing into.
+ * sets, with the authority to set it, and so are the purpose and the
+ * placeholder, which the engine keeps and reads nothing into.
  */
 export interface FieldAttribution {
   readonly createdBy: string | null;
@@ -46,6 +52,7 @@ const KEY_SCHEMA_VERSION = 'SchemaVersion';
 const KEY_GROUP_ID = 'GroupID';
 const KEY_FOR_ANYONE = 'ForAnyone';
 const KEY_PURPOSE = 'Purpose';
+const KEY_PLACEHOLDER = 'Placeholder';
 const KEY_CREATED_BY = 'CreatedBy';
 const KEY_CREATED_AT = 'CreatedAt';
 const KEY_IMPORTED_BY = 'ImportedBy';
@@ -199,6 +206,38 @@ export function writeFieldPurpose(
   purpose: string | null,
 ): void {
   writeAttribution(runtime, docPtr, fieldObjectNumber, [[KEY_PURPOSE, purpose]]);
+}
+
+/**
+ * The placeholder of field `fieldIndex` of a loaded form model; `null` with
+ * none. An entry that is no placeholder a write takes (another tool's, or
+ * one with space around it) reads as none, so every placeholder read can be
+ * written back.
+ */
+export function readFieldPlaceholder(
+  runtime: PdfRuntimeModule,
+  model: Ptr,
+  fieldIndex: number,
+): string | null {
+  const { fn, mem } = runtime;
+  if (!fn.EPDFForm_HasFieldEmbedMetadata(model, fieldIndex)) return null;
+  const placeholder = readUtf16String(
+    mem,
+    (buf, cap) =>
+      fn.EPDFForm_GetFieldEmbedMetadataString(model, fieldIndex, KEY_PLACEHOLDER, buf, cap),
+    null,
+  );
+  return isFieldPlaceholder(placeholder) ? placeholder : null;
+}
+
+/** Give a field the placeholder `placeholder`; `null` takes its placeholder away. */
+export function writeFieldPlaceholder(
+  runtime: PdfRuntimeModule,
+  docPtr: Ptr,
+  fieldObjectNumber: number,
+  placeholder: string | null,
+): void {
+  writeAttribution(runtime, docPtr, fieldObjectNumber, [[KEY_PLACEHOLDER, placeholder]]);
 }
 
 /** Stamp a new field with who created it, and when. An anonymous session stamps nothing. */

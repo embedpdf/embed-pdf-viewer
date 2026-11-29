@@ -86,6 +86,7 @@ import {
 } from './fieldAssignment';
 import {
   bundleImageTheServerLacks,
+  bundlePlaceholderTheServerLacks,
   bundlePurposeTheServerLacks,
   fieldFactsTheServerLacks,
   widgetLayoutTheServerLacks,
@@ -252,7 +253,7 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
       const { body, resources } = await readBundleParts('form', form);
       const bundle = { ...(body as Omit<FormBundle, 'resources'>), resources };
       await assertFormBundle(bundle, NO_BUNDLE_LIMITS);
-      // An older server's fields come without a purpose and a format.
+      // An older server's fields come without a purpose, a format and a placeholder.
       return completeFormBundle(bundle);
     });
   }
@@ -271,11 +272,13 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
       return this.writes.run(opId, signal, async (write) => {
         // Checked first: what the server lacks is asked of a bundle that is one.
         const manifest = await this.checkedManifest(bundle);
-        // A server older than purposes would drop one without saying so, one
-        // older than fields anyone fills in would make such a field an
-        // unassigned one, and one older than button images would drop those.
+        // A server older than purposes or placeholders would drop one without
+        // saying so, one older than fields anyone fills in would make such a
+        // field an unassigned one, and one older than button images would
+        // drop those.
         const lacking =
           bundlePurposeTheServerLacks(this.http.serverVersion, manifest) ??
+          bundlePlaceholderTheServerLacks(this.http.serverVersion, manifest) ??
           bundleAnyoneTheServerLacks(this.http.serverVersion, manifest) ??
           bundleImageTheServerLacks(this.http.serverVersion, manifest);
         if (lacking) throw lacking;
@@ -353,8 +356,9 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
   ): AbortablePromise<FormFieldCreateResult> {
     const rejected = this.rejectIfClosed<FormFieldCreateResult>();
     if (rejected) return rejected;
-    // A purpose, a format, a field anyone fills in and a layout are never
-    // sent to a server older than them; any other assignment goes as a group.
+    // A purpose, a format, a placeholder, a field anyone fills in and a
+    // layout are never sent to a server older than them; any other
+    // assignment goes as a group.
     const lacking =
       fieldFactsTheServerLacks(this.http.serverVersion, draft) ??
       anyoneTheServerLacks(this.http.serverVersion, draft) ??

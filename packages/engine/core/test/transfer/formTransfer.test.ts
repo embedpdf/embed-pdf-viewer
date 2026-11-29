@@ -53,6 +53,7 @@ function textField(
     defaultValueEntry: { kind: 'none' },
     assignment: { kind: 'unassigned' },
     purpose: null,
+    placeholder: null,
     createdBy: 'alice',
     createdAt: '2026-10-08T10:42:00Z',
     filledBy: 'alice',
@@ -140,6 +141,27 @@ function plan(
 }
 
 describe('planFormImport', () => {
+  test("a create carries the field's placeholder, and leaves out one no write takes", () => {
+    const hinted = textField('iban', 10, [11], { placeholder: 'NL12 ABCD 0123 4567 89' });
+    const plain = textField('plain', 12, [13]);
+    // An entry another tool left, with space around it: a create would refuse it.
+    const padded = textField('padded', 14, [15], { placeholder: ' padded ' });
+    const { creates, dropped } = plan(
+      bundleOf(
+        [hinted, plain, padded],
+        [widgetRow(11, hinted.ref), widgetRow(13, plain.ref), widgetRow(15, padded.ref)],
+      ),
+    );
+    expect(dropped).toEqual([]);
+    expect(creates.map((create) => [create.draft.name, create.draft.placeholder])).toEqual([
+      ['iban', 'NL12 ABCD 0123 4567 89'],
+      ['plain', undefined],
+      ['padded', undefined],
+    ]);
+    // It is the author's text, never the value the create sets.
+    expect(creates[0]!.value).toEqual({ value: 'iban value' });
+  });
+
   test('makes a create per field, with its widgets placed and its value', () => {
     const name = textField('customer.name', 10, [11]);
     const { creates, dropped } = plan(bundleOf([name], [widgetRow(11, name.ref)]));
@@ -360,6 +382,27 @@ describe('a form bundle through the file', () => {
     // A file of this version comes back as it is, its purpose kept.
     const same = await FormTransfer.parse(FormTransfer.stringify(now));
     expect(same.fields[0]!.data.purpose).toBe('date-signed');
+  });
+
+  test('a file from before a field had a placeholder reads with none, and one is kept', async () => {
+    const hebrew = '\u05e9\u05dd \u05de\u05dc\u05d0';
+    const now = bundleOf(
+      [textField('who', 10, [20], { placeholder: hebrew }), textField('plain', 11, [21])],
+      [10, 11].map((field, at) => widgetRow(20 + at, refOf(field))),
+    );
+    // The file as the version before wrote it: the same rows without the member.
+    const older = JSON.parse(FormTransfer.stringify(now)) as {
+      fields: { data: Record<string, unknown> }[];
+    };
+    for (const row of older.fields) delete row.data.placeholder;
+    const read = await FormTransfer.parse(JSON.stringify(older));
+    expect(read.fields.map(({ data }) => [data.name, data.placeholder])).toEqual([
+      ['who', null],
+      ['plain', null],
+    ]);
+    // A file of this version comes back as it is, its placeholder kept as written.
+    const same = await FormTransfer.parse(FormTransfer.stringify(now));
+    expect(same.fields.map(({ data }) => data.placeholder)).toEqual([hebrew, null]);
   });
 
   test("a file from before assignments reads each field's from its group, and one is kept", async () => {
