@@ -21,7 +21,7 @@ import { createTestContext } from '../src/testing';
  * The change queue and the mirrors' views: a change shows at once and is sent
  * in staging order; the views replay it over a truth that moves; it leaves a
  * view once that mirror holds the answer (an exact fold, a page read, a failed
- * read and a later load); a refusal takes its dependents with it; holds and
+ * read and the load that follows it); a refusal takes its dependents with it; holds and
  * groups; a change one of the engine's verbs makes; and one store update per
  * change.
  */
@@ -306,7 +306,7 @@ describe('when a change leaves the view', () => {
     expect(notes.view()).toBe(notes.get());
   });
 
-  it('a read that fails: kept until a later load lands', async () => {
+  it('a page read that fails: kept until the full load that follows lands', async () => {
     const { ctx, notes, answer, pageLoads, loads } = await loaded({
       pageReads: true,
       fold: (value, event) =>
@@ -317,14 +317,179 @@ describe('when a change leaves the view', () => {
     answer(0, (opId) => [updated(1, 'uno', own(opId))]);
     pageLoads[0]!.reject(new Error('offline'));
     await tick();
-    expect(notes.getStatus()).toBe('error');
+    // The mirror reads everything instead, and keeps showing the change meanwhile.
+    expect(notes.getStatus()).toBe('ready');
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
     expect(notes.view()).toEqual({ 1: 'uno', 2: 'two' });
 
-    const refreshed = notes.refresh();
     loads[1]!.resolve({ 1: 'uno', 2: 'two' });
-    await refreshed;
+    await notes.settled();
     expect(notes.view()).toBe(notes.get());
     errors.mockRestore();
+  });
+
+  it('a change confirmed while a page read runs: shown over the change the read is for', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    // An undo: the engine says only which page it changed, so the page is read again.
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // The redo, confirmed before the undo's read lands.
+    ctx.changes.stage({ label: { key: 'history.redo' }, ops: [write(1, 'one')] });
+    answer(1, (opId) => [updated(1, 'one', own(opId))]);
+    await tick();
+    expect(ctx.changes.listPending()).toEqual([]);
+    expect(notes.view()).toEqual({ 1: 'one', 2: 'two' });
+
+    // The engine made the read before the redo.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('an undo and a redo, twice, while the first page read runs: the last one shows as each read lands', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    const restoredBy = (opId: string) =>
+      ({ type: 'annotations.restored', page, origin: own(opId) }) as unknown as DocumentEvent;
+    // Undo, redo, undo, redo, each confirmed: the first undo's read is on its way throughout.
+    for (const [index, text] of ['uno', 'one', 'uno', 'one'].entries()) {
+      ctx.changes.stage({ label: { key: 'history.step' }, ops: [write(1, text)] });
+      answer(index, (opId) =>
+        text === 'uno' ? [restoredBy(opId)] : [updated(1, text, own(opId))],
+      );
+      await tick();
+      expect(notes.view()).toEqual({ 1: text, 2: 'two' });
+    }
+    // The engine made the first read before the first redo. The second undo's read comes next.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await tick();
+    expect(pageLoads).toHaveLength(2);
+    expect(notes.view()).toEqual({ 1: 'one', 2: 'two' });
+
+    pageLoads[1]!.resolve((value) => ({ ...value, 1: 'one' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('a change confirmed while a page read runs is in the confirmed value at once', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // Another change, answered while the undo's page read runs.
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'dos')] });
+    answer(1, (opId) => [updated(2, 'dos', own(opId))]);
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'dos' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'dos' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('another session’s change after one of ours, while a page read runs: theirs shows', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    // An undo on note 1: its page read is on its way throughout.
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // We change note 2, the engine confirms it, and then someone else changes it.
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'mine')] });
+    answer(1, (opId) => [updated(2, 'mine', own(opId))]);
+    await tick();
+    ctx.emitDocumentEvent(updated(2, 'theirs', origin('remote')));
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'theirs' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'theirs' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'theirs' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  for (const gone of [null, undefined]) {
+    it(`a value of ${gone} is drawn while its change waits for a page read`, async () => {
+      const { ctx, answer } = await loaded();
+      const pageRead = deferred<(value: string | null | undefined) => string | null | undefined>();
+      // One note, or nothing once it is deleted. The engine says only which page a delete
+      // touched, so the page is read again.
+      const note = ctx.mirror<string | null | undefined>({
+        name: 'note',
+        initial: () => gone,
+        load: async () => ({ value: 'one' }),
+        fold: (value, event) =>
+          event.type === 'annotations.deleted' ? reload({ pages: [page] }) : value,
+        predict: (value, op) => (op.type === 'annotations.delete' ? gone : value),
+        loadPages: () => pageRead.promise,
+      });
+      await note.refresh();
+      ctx.changes.stage({
+        label: { key: 'note.delete' },
+        ops: [{ type: 'annotations.delete', ref: ref(1) } as ChangeOp],
+      });
+      expect(note.view()).toBe(gone);
+      answer(0, (opId) => [
+        { type: 'annotations.deleted', page, origin: own(opId) } as unknown as DocumentEvent,
+      ]);
+      await tick();
+      // Confirmed, and its page read is on its way: the note stays gone.
+      expect(ctx.changes.listPending()).toEqual([]);
+      expect(note.get()).toBe('one');
+      expect(note.view()).toBe(gone);
+
+      pageRead.resolve(() => gone);
+      await note.settled();
+      expect(note.get()).toBe(gone);
+      expect(note.view()).toBe(gone);
+    });
+  }
+
+  it('a change that made two page reads: kept until the last one lands', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.updated' ? reload({ pages: [page] }) : value,
+    });
+    ctx.changes.stage({
+      label: { key: 'note.edit' },
+      ops: [write(1, 'uno'), write(2, 'dos')],
+    });
+    answer(0, (opId) => [updated(1, 'uno', own(opId, 0, 2)), updated(2, 'dos', own(opId, 1, 2))]);
+    await tick();
+    // The first event's read started before the second event arrived: it may not hold it.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await tick();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'two' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'dos' });
+
+    pageLoads[1]!.resolve((value) => ({ ...value, 2: 'dos' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'dos' });
+    expect(notes.view()).toBe(notes.get());
   });
 
   it('events that arrive while a load runs: kept until that load lands', async () => {
@@ -338,6 +503,32 @@ describe('when a change leaves the view', () => {
     await refreshing;
     // The queued event folded over the load, then the change left the view.
     expect(notes.get()).toEqual({ 1: 'uno', 2: 'two' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('an event that waited for a load, then asks for a page read: kept until that read lands', async () => {
+    const { ctx, notes, answer, loads, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.updated' ? reload({ pages: [page] }) : value,
+    });
+    const refreshing = notes.refresh();
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [updated(1, 'uno', own(opId))]);
+    await tick();
+    expect(ctx.changes.listPending()).toEqual([]);
+    // The engine made the load before the change.
+    loads[1]!.resolve({ 1: 'one', 2: 'two' });
+    // The refresh is done once its load has landed: it doesn't wait for the page read.
+    await refreshing;
+    await tick();
+    // The event asks for its page now, and the change has left the queue: it still shows.
+    expect(pageLoads).toHaveLength(1);
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'two' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
     expect(notes.view()).toBe(notes.get());
   });
 
