@@ -226,6 +226,9 @@ An empty field with a [purpose](building#what-a-field-is-for) shows what it's fo
 radio button and a list have no room for it. Another person's field and a read-only one show none. A signature box with a mark drawn in it shows the mark alone, before it is signed too. The
 placeholder sits where the value will: in a text box and a dropdown, where the field aligns its
 text; in a signature field and an image field, in the middle, where the mark and the picture go.
+That side is a side of the screen, as the value's is: a left-aligned field shows its placeholder at
+the left on a right-to-left page too, and the words read in their own direction, so a Hebrew label
+reads from the right on any page.
 It is part of the layer's own control, so a control that keeps `native` shows it, and one
 that draws the box alone reads `widget.placeholder` and `widget.placeholderAlign` and draws its own. The
 layer's text box also carries the browser's `autocomplete` for the purposes the web knows; your

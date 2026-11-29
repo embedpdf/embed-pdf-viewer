@@ -132,7 +132,8 @@ describe('what an empty field shows for its purpose', () => {
       userSelect: 'none',
       overflow: 'hidden',
       whiteSpace: 'nowrap',
-      // The page's own text rules don't reach it.
+      // The page's own text rules don't reach it, nor its direction.
+      direction: 'ltr',
       fontStyle: 'normal',
       fontWeight: '400',
       letterSpacing: 'normal',
@@ -156,29 +157,27 @@ describe('what an empty field shows for its purpose', () => {
     // 10 pt at two pixels per point, aligned as the field's text is.
     expect(fieldPlaceholderStyleOf(field, frame)).toMatchObject({
       fontSize: '20px',
-      justifyContent: 'flex-end',
-      alignItems: 'center',
+      textAlign: 'right',
       padding: '0 4px',
     });
     expect(
       fieldPlaceholderStyleOf({ ...field, look: { ...look, textAlign: 'center' } }, frame)
-        .justifyContent,
+        .textAlign,
     ).toBe('center');
     expect(
-      fieldPlaceholderStyleOf({ ...field, look: { ...look, textAlign: 'left' } }, frame)
-        .justifyContent,
-    ).toBe('flex-start');
+      fieldPlaceholderStyleOf({ ...field, look: { ...look, textAlign: 'left' } }, frame).textAlign,
+    ).toBe('left');
   });
 
   it('sits where the form plugin says the value will be, over the field’s own alignment', () => {
     // A signature or image field's box: the plugin says the middle, whatever `/Q` says.
-    expect(
-      fieldPlaceholderStyleOf({ ...field, placeholderAlign: 'center' }, frame).justifyContent,
-    ).toBe('center');
+    expect(fieldPlaceholderStyleOf({ ...field, placeholderAlign: 'center' }, frame).textAlign).toBe(
+      'center',
+    );
     // A text field's box: the plugin says its own alignment.
-    expect(
-      fieldPlaceholderStyleOf({ ...field, placeholderAlign: 'left' }, frame).justifyContent,
-    ).toBe('flex-start');
+    expect(fieldPlaceholderStyleOf({ ...field, placeholderAlign: 'left' }, frame).textAlign).toBe(
+      'left',
+    );
   });
 
   it('on a lent field sits where the placeholder says, else where the record aligns its text', () => {
@@ -191,12 +190,90 @@ describe('what an empty field shows for its purpose', () => {
         record,
         box,
         pixels,
-      ).justifyContent,
+      ).textAlign,
     ).toBe('center');
     expect(
-      recordPlaceholderStyleOf({ text: 'Name', color: 'tomato' }, record, box, pixels)
-        .justifyContent,
-    ).toBe('flex-end');
+      recordPlaceholderStyleOf({ text: 'Name', color: 'tomato' }, record, box, pixels).textAlign,
+    ).toBe('right');
+  });
+
+  it('sits on a side of the screen, whatever direction the page writes in', () => {
+    const box = { width: 160 };
+    const pixels = { width: 320, height: 40 };
+    for (const side of ['left', 'center', 'right'] as const) {
+      // The side by its name, in a block whose direction is pinned: nothing in it is the start
+      // or the end of a writing direction, which a right-to-left page would turn round.
+      const pinned = { display: 'block', textAlign: side, direction: 'ltr' };
+      const filling = fieldPlaceholderStyleOf(
+        { ...field, look: { ...look, textAlign: side } },
+        frame,
+      );
+      expect(filling).toMatchObject(pinned);
+      expect(filling).not.toHaveProperty('justifyContent');
+      expect(filling).not.toHaveProperty('alignItems');
+      const lent = recordPlaceholderStyleOf(
+        { text: 'Name', color: 'tomato' },
+        { fontSize: 10, textAlign: side },
+        box,
+        pixels,
+      );
+      expect(lent).toMatchObject(pinned);
+      expect(lent).not.toHaveProperty('justifyContent');
+      // A signature field's placeholder says its own side, over the record's.
+      expect(
+        recordPlaceholderStyleOf(
+          { text: 'Signature', color: 'tomato', align: side },
+          { fontSize: 10, textAlign: 'left' },
+          box,
+          pixels,
+        ),
+      ).toMatchObject(pinned);
+    }
+  });
+
+  it('reads by its own words: their first strong character, left to right with none', () => {
+    // The browser picks the direction from the text itself, so a Hebrew label reads from the
+    // right on a left-to-right page and an English one from the left on a right-to-left page.
+    expect(fieldPlaceholderStyleOf(field, frame).unicodeBidi).toBe('plaintext');
+    expect(fieldPlaceholderStyleOf({ ...field, multiline: true }, frame).unicodeBidi).toBe(
+      'plaintext',
+    );
+    expect(
+      recordPlaceholderStyleOf(
+        { text: 'שם מלא:', color: 'tomato' },
+        { fontSize: 10, textAlign: 'left' },
+        { width: 160 },
+        { width: 320, height: 40 },
+      ),
+    ).toMatchObject({ unicodeBidi: 'plaintext', direction: 'ltr', textAlign: 'left' });
+  });
+
+  it('puts one line in the middle of its box: a line as tall as the box', () => {
+    expect(fieldPlaceholderStyleOf(field, frame)).toMatchObject({
+      lineHeight: '40px',
+      padding: '0 4px',
+    });
+    expect(fieldPlaceholderStyleOf(field, { ...frame, height: 27.5 }).lineHeight).toBe('27.5px');
+    // A lent field's record says nothing about lines: its placeholder is one line.
+    expect(
+      recordPlaceholderStyleOf(
+        { text: 'Name', color: 'tomato' },
+        { fontSize: 10, textAlign: 'right' },
+        { width: 160 },
+        { width: 320, height: 40 },
+      ),
+    ).toMatchObject({ lineHeight: '40px', padding: '0 4px' });
+    expect(
+      recordPlaceholderStyleOf(
+        { text: 'Name', color: 'tomato' },
+        null,
+        { width: 160 },
+        {
+          width: 80,
+          height: 10,
+        },
+      ).lineHeight,
+    ).toBe('10px');
   });
 
   it('is 12 pt for a size that fits the box, and never taller than the box has room for', () => {
@@ -209,11 +286,19 @@ describe('what an empty field shows for its purpose', () => {
     ).toBe('28px');
   });
 
-  it('starts at the top of a box for several lines', () => {
+  it('starts at the top of a box for several lines, on the same side', () => {
+    // Lines of their own height, under the box's padding, instead of one line as tall as the box.
     expect(fieldPlaceholderStyleOf({ ...field, multiline: true }, frame)).toMatchObject({
-      alignItems: 'flex-start',
+      lineHeight: '1.2',
       padding: '4px',
+      textAlign: 'right',
     });
+    expect(
+      fieldPlaceholderStyleOf(
+        { ...field, multiline: true, look: { ...look, textAlign: 'left' } },
+        frame,
+      ),
+    ).toMatchObject({ lineHeight: '1.2', padding: '4px', textAlign: 'left' });
   });
 
   it('on a lent field takes the record’s own text and the placeholder’s own color', () => {
@@ -227,12 +312,12 @@ describe('what an empty field shows for its purpose', () => {
     // A record that says nothing about its text is drawn as 12 pt from the left.
     expect(recordPlaceholderStyleOf(placeholder, null, box, pixels)).toMatchObject({
       fontSize: '24px',
-      justifyContent: 'flex-start',
+      textAlign: 'left',
       color: 'var(--epdf-form-field-placeholder, tomato)',
     });
     expect(
-      recordPlaceholderStyleOf(placeholder, { textAlign: 'justify' }, box, pixels).justifyContent,
-    ).toBe('flex-start');
+      recordPlaceholderStyleOf(placeholder, { textAlign: 'justify' }, box, pixels).textAlign,
+    ).toBe('left');
     // The size follows the pixels the frame has, whatever the zoom is called.
     expect(
       recordPlaceholderStyleOf(placeholder, { fontSize: 10 }, box, { width: 80, height: 10 })
