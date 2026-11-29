@@ -58,6 +58,11 @@ interaction.activateTool('form-edit'); // design the form
 interaction.activateTool('pointer'); // fill it in
 ```
 
+`form.isDesigning()` says whether the form is being designed now, and the form's state has it as
+<Fw only={['react', 'vue', 'svelte']}>`designing`</Fw><Fw only="angular">`form.designing()`</Fw>. Read it for a Design switch of your own, rather than comparing
+tool ids: it's true under every design tool, one you add too, and only while the user may design
+and the annotation plugin is there.
+
 In design mode the form lends its boxes to the annotation plugin, which selects, moves, resizes,
 restyles, reorders and deletes them with its own tools, next to the annotations. Every edit of a box
 is still the form's: its place or look is `updateWidget()`, and deleting every box of a field

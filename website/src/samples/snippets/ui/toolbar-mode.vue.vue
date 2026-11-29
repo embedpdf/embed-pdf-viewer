@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useInteractionState } from '@embedpdf/vue/interaction';
+import { useFormState } from '@embedpdf/vue/form';
 import { Toolbar } from '@embedpdf/vue/toolbar';
 import { formBar, mainBar } from './bars';
 import ToolbarButton from './ToolbarButton.vue';
 
-const { activeToolId } = useInteractionState();
-const bar = computed(() => (activeToolId.value === 'form-edit' ? formBar : mainBar));
+// The form bar while the form is designed: under `form-edit` and every field tool.
+const { designing } = useFormState();
+const bar = computed(() => (designing.value ? formBar : mainBar));
 </script>
 
 <template>

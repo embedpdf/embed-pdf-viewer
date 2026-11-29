@@ -89,6 +89,7 @@ export class EpdfForm extends pluginService({
     'listGroups',
     'getDesignGroup',
     'getDesignAssignment',
+    'isDesigning',
     'listPurposes',
     'validate',
     'exportValues',
