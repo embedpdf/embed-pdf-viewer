@@ -21,7 +21,7 @@ import { createTestContext } from '../src/testing';
  * The change queue and the mirrors' views: a change shows at once and is sent
  * in staging order; the views replay it over a truth that moves; it leaves a
  * view once that mirror holds the answer (an exact fold, a page read, a failed
- * read and a later load); a refusal takes its dependents with it; holds and
+ * read and the load that follows it); a refusal takes its dependents with it; holds and
  * groups; a change one of the engine's verbs makes; and one store update per
  * change.
  */
@@ -306,7 +306,7 @@ describe('when a change leaves the view', () => {
     expect(notes.view()).toBe(notes.get());
   });
 
-  it('a read that fails: kept until a later load lands', async () => {
+  it('a page read that fails: kept until the full load that follows lands', async () => {
     const { ctx, notes, answer, pageLoads, loads } = await loaded({
       pageReads: true,
       fold: (value, event) =>
@@ -317,14 +317,39 @@ describe('when a change leaves the view', () => {
     answer(0, (opId) => [updated(1, 'uno', own(opId))]);
     pageLoads[0]!.reject(new Error('offline'));
     await tick();
-    expect(notes.getStatus()).toBe('error');
+    // The mirror reads everything instead, and keeps showing the change meanwhile.
+    expect(notes.getStatus()).toBe('ready');
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'two' });
     expect(notes.view()).toEqual({ 1: 'uno', 2: 'two' });
 
-    const refreshed = notes.refresh();
     loads[1]!.resolve({ 1: 'uno', 2: 'two' });
-    await refreshed;
+    await notes.settled();
     expect(notes.view()).toBe(notes.get());
     errors.mockRestore();
+  });
+
+  it('a change that made two page reads: kept until the last one lands', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.updated' ? reload({ pages: [page] }) : value,
+    });
+    ctx.changes.stage({
+      label: { key: 'note.edit' },
+      ops: [write(1, 'uno'), write(2, 'dos')],
+    });
+    answer(0, (opId) => [updated(1, 'uno', own(opId, 0, 2)), updated(2, 'dos', own(opId, 1, 2))]);
+    await tick();
+    // The first event's read started before the second event arrived: it may not hold it.
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await tick();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'two' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'dos' });
+
+    pageLoads[1]!.resolve((value) => ({ ...value, 2: 'dos' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'dos' });
+    expect(notes.view()).toBe(notes.get());
   });
 
   it('events that arrive while a load runs: kept until that load lands', async () => {

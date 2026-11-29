@@ -24,16 +24,26 @@
  *      (`origin.serverId <= cursor`). Replaying confirmed records in arrival
  *      order is idempotent, so engines without a cursor replay everything.
  *   4. A failed load keeps the previous value, applies the queued events to
- *      it, and reports `error` (or `forbidden`) through `getStatus()`. So
- *      does a failed page reload: the value is stale for those pages until
- *      a full load succeeds.
+ *      it, and reports `error` (or `forbidden`) through `getStatus()`.
  *   5. `stream.desynced` and `document.versioned` reload; `fold` never sees
  *      them. A `fold` that throws is reported and also reloads.
- *   6. A reload requested while one runs schedules exactly one more after it.
- *   7. The value lives in a leased store cell, revoked when the instance
+ *   6. One read runs at a time, a full load or a page reload. What is asked
+ *      for while it runs is read after it: everything once, or the pages
+ *      together.
+ *   7. Events that arrive while a page reload runs are folded at once, and
+ *      again over the pages it read: the engine may have made the read
+ *      before an event's write. A failed page reload is reported, and a
+ *      full load follows.
+ *   8. The value lives in a leased store cell, revoked when the instance
  *      closes, so it is reactive and a closed instance cannot write it.
  */
-import type { DocumentEvent, DocumentHandle, PageRef } from '@embedpdf/engine-core/runtime';
+import {
+  encodePageKey,
+  type DocumentEvent,
+  type DocumentHandle,
+  type PageRef,
+} from '@embedpdf/engine-core/runtime';
+
 import type { ChangeViews, PredictedOp, QueuedChange } from './changes';
 import { isPluginError } from './errors';
 import type { PageViewReads } from './page-view';
@@ -159,6 +169,12 @@ interface MirrorCell<V> {
   readonly status: ResourceStatus;
 }
 
+/** The pages to read next, each once, and the changes kept until that read lands. */
+interface PagesWanted {
+  readonly pages: Map<string, PageRef>;
+  readonly keptFor: string[];
+}
+
 /** Events that invalidate every mirror: the stream skipped events, or the document moved to new bytes. */
 export const isResync = (event: DocumentEvent): boolean =>
   event.type === 'stream.desynced' || event.type === 'document.versioned';
@@ -251,11 +267,16 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     status: 'idle',
   });
   let started = false;
+  /** The reads, one at a time, until nothing more was asked for. */
   let running: Promise<void> | null = null;
-  const pageReloads = new Set<Promise<void>>();
-  let loadAgain = false;
+  /** What is read next: everything, or some pages. Null: nothing was asked for. */
+  let wanted: 'all' | PagesWanted | null = null;
+  /** Whether the read that runs is a full load. */
+  let loadingAll = false;
   /** Non-null while a full load runs: the events to replay after it lands. */
   let queued: DocumentEvent[] | null = null;
+  /** Non-null while a page read runs: the events folded meanwhile, to fold again over what it read. */
+  let foldedMeanwhile: DocumentEvent[] | null = null;
   /** How many full loads have started: a load clears what was kept before it started. */
   let fullLoads = 0;
 
@@ -333,21 +354,62 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     });
   };
 
-  const reloadPages = async (pages: readonly PageRef[], keptFor: string | null): Promise<void> => {
+  /** Read these pages: now, or with whatever else is asked for while a read runs. */
+  const reloadPagesInBackground = (pages: readonly PageRef[], keptFor: string | null): void => {
+    // A full load that comes next reads them too.
+    if (wanted !== 'all') {
+      wanted ??= { pages: new Map(), keptFor: [] };
+      for (const page of pages) wanted.pages.set(encodePageKey(page), page);
+      if (keptFor !== null) wanted.keptFor.push(keptFor);
+    }
+    void read().catch(() => {
+      /* the failure is reported through getStatus() */
+    });
+  };
+
+  /**
+   * Fold an event that arrived while a page read ran over what the read
+   * brought: the engine may have made the read before the event's write.
+   */
+  const foldAgain = (value: V, event: DocumentEvent): V => {
+    try {
+      const result = spec.fold(value, event);
+      // The read it asked for comes next.
+      return isReload(result) ? value : result;
+    } catch (error) {
+      env.report(error);
+      wantAll();
+      return value;
+    }
+  };
+
+  const reloadPages = async (request: PagesWanted): Promise<void> => {
+    const pages = [...request.pages.values()];
+    const meanwhile: DocumentEvent[] = [];
+    foldedMeanwhile = meanwhile;
+    let previous: V;
+    let next: V;
     try {
       const merge = await spec.loadPages!(env.doc, pages, env.lifetime);
+      foldedMeanwhile = null;
       if (!cell.live) return;
-      const previous = cell.read().value;
-      const next = merge(previous);
-      cell.write({ ...cell.read(), value: next });
-      announce({ cause: 'load', event: null, pages, previous, next });
-      if (keptFor !== null) release([keptFor]);
+      previous = cell.read().value;
+      next = merge(previous);
     } catch (error) {
+      foldedMeanwhile = null;
       if (isPluginError(error, 'instance-closed') || !cell.live) return;
-      // The value is stale for these pages: say so until a full load succeeds.
-      cell.write({ ...cell.read(), status: statusOfFailure(error) });
       env.report(error);
+      // What a page read couldn't read, a full load does.
+      wantAll();
+      return;
     }
+    for (const event of meanwhile) next = foldAgain(next, event);
+    cell.write({ ...cell.read(), value: next });
+    announce({ cause: 'load', event: null, pages, previous, next });
+    // A change the next read is for too stays until that read lands.
+    const coming = wanted;
+    if (coming === 'all') return;
+    release(request.keptFor.filter((opId) => !coming?.keptFor.includes(opId)));
   };
 
   const applyEvent = (event: DocumentEvent): void => {
@@ -364,12 +426,8 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       if (spec.onDemand && !started) return;
       const pages = result[RELOAD];
       const keptFor = keepUntilRead(event, fullLoads);
-      if (pages === 'all' || !spec.loadPages) {
-        reloadInBackground();
-      } else {
-        const reloading = reloadPages(pages, keptFor).finally(() => pageReloads.delete(reloading));
-        pageReloads.add(reloading);
-      }
+      if (pages === 'all' || !spec.loadPages) reloadInBackground();
+      else reloadPagesInBackground(pages, keptFor);
       return;
     }
     if (spec.predict && folded.add(event)) keptVersion += 1;
@@ -388,6 +446,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       keepUntilRead(event, fullLoads - 1);
     } else {
       applyEvent(event);
+      foldedMeanwhile?.push(event);
     }
   });
 
@@ -425,28 +484,57 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     releaseLoadedBy(load);
   };
 
-  function refresh(): Promise<void> {
-    started = true;
-    if (running) {
-      loadAgain = true;
-      return running;
-    }
-    running = (async () => {
-      let failure: unknown = null;
-      do {
-        loadAgain = false;
-        try {
-          await loadOnce();
-          failure = null;
-        } catch (error) {
-          failure = error;
+  /** One read after another, until nothing more was asked for. Rejects when the last full load failed. */
+  const readWanted = async (): Promise<void> => {
+    let failure: { error: unknown } | null = null;
+    try {
+      while (wanted !== null) {
+        const next = wanted;
+        wanted = null;
+        if (next === 'all') {
+          loadingAll = true;
+          try {
+            await loadOnce();
+            failure = null;
+          } catch (error) {
+            failure = { error };
+          }
+          loadingAll = false;
+        } else {
+          await reloadPages(next);
         }
-      } while (loadAgain && cell.live);
-      if (failure !== null) throw failure;
-    })().finally(() => {
+        if (!cell.live) wanted = null;
+      }
+    } finally {
+      // In the same step as the last look at `wanted`: what is asked for after it starts anew.
       running = null;
-    });
-    return running;
+    }
+    if (failure) throw failure.error;
+  };
+
+  /**
+   * Read what was asked for, or join the reads that run: one read at a time,
+   * so a read never lands after one that started later.
+   */
+  function read(): Promise<void> {
+    if (running) return running;
+    let settle!: { resolve(): void; reject(error: unknown): void };
+    // Named before its first step runs: whatever that step makes ask again joins it.
+    running = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
+    const reading = running;
+    void readWanted().then(settle.resolve, settle.reject);
+    return reading;
+  }
+
+  /** A full load comes next, whatever pages were asked for. */
+  function wantAll(): void {
+    started = true;
+    wanted = 'all';
+  }
+
+  function refresh(): Promise<void> {
+    wantAll();
+    return read();
   }
 
   return {
@@ -455,15 +543,14 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       view,
       getStatus: () => cell.read().status,
       ensureLoaded: () => {
-        if (running) return running;
+        // A full load that runs, or comes next, is shared.
+        if (running && (loadingAll || wanted === 'all')) return running;
         if (cell.read().status === 'ready') return Promise.resolve();
         return refresh();
       },
       refresh,
       async settled() {
-        while (running || pageReloads.size > 0) {
-          await Promise.allSettled([running, ...pageReloads]);
-        }
+        while (running) await Promise.allSettled([running]);
       },
     },
     start() {
