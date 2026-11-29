@@ -13,6 +13,7 @@ import type { FormWidgetItem } from '@embedpdf/plugin-form';
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
 import {
   ariaDescriptionOf,
+  ariaRequiredOf,
   autocompleteOf,
   createTextFieldEditor,
   textFieldEditorStyleOf,
@@ -70,8 +71,12 @@ const editorStyle = computed(() =>
 // screen reader hears what an empty box asks for.
 const autocomplete = computed(() => autocompleteOf(props.item.purpose));
 const ariaPlaceholder = computed(() => props.item.placeholder ?? undefined);
-// What a screen reader hears about the field besides its name: the day of signing's hint.
-const description = computed(() => ariaDescriptionOf(props.item.hint));
+// What a screen reader hears about the field besides its name: the day of signing's hint, and
+// that the form asks for a value.
+const description = computed(() => ({
+  ...ariaDescriptionOf(props.item.hint),
+  ...ariaRequiredOf(props.item.required),
+}));
 // The empty box shows it too, above the editor, which is opaque while focused;
 // gone with the first character typed.
 const showsPlaceholder = computed(

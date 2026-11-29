@@ -93,7 +93,8 @@ export type {
  * (`--epdf-form-focus`, `--epdf-form-field-border`,
  * `--epdf-form-field-background`, `--epdf-form-field-color`,
  * `--epdf-form-field-tint`, `--epdf-form-field-tint-color`,
- * `--epdf-form-field-anyone-tint-color`, `--epdf-form-field-placeholder`), which wins.
+ * `--epdf-form-field-anyone-tint-color`, `--epdf-form-field-placeholder`,
+ * `--epdf-form-field-required`), which wins.
  * `tools` is read when a document opens.
  */
 export interface FormSettings {
@@ -139,6 +140,12 @@ export interface FormSettings {
      * placeholder, else its purpose's label): the color of that text, a CSS color.
      */
     readonly placeholder: string;
+    /**
+     * The edge of a required field of the user's that is still empty ({@link FormWidgetItem}
+     * `yours`, `required` and `empty`), a CSS color: what `validate()` lists as missing, shown
+     * in the form. `null`, where it starts, shows no such edge.
+     */
+    readonly required: string | null;
   };
   /**
    * Which fields people may fill in by hand: `true`, every one; `false`,
@@ -241,6 +248,7 @@ export const FORM_DEFAULTS: FormSettings = {
     tintColor: null,
     anyoneTintColor: '#0891b2',
     placeholder: 'rgb(31 42 68 / 0.55)',
+    required: null,
   },
   fillable: true,
   tools: [],
@@ -279,14 +287,42 @@ export interface FormSetValueResult {
  */
 export type FormPlainValue = string | boolean | readonly string[] | null;
 
-/** What `validate()` returns: whether every required field you fill in has a value, and the ones that don't. */
+/**
+ * What `validate()` returns: whether every required field you fill in holds something, the
+ * ones that don't, and all of them.
+ */
 export interface FormValidation {
+  /** Nothing is missing. For `validateValues()`: and no value breaks its field's rule. */
   readonly valid: boolean;
   /**
-   * The required fields you may fill in that are empty, in page order (page,
-   * then top to bottom, then left to right).
+   * The required fields of yours that are empty, in page order (page, then
+   * top to bottom, then left to right).
    */
   readonly missing: readonly FormField[];
+  /**
+   * Every required field of yours, empty or not, in page order: the ones you
+   * may fill in, and the signature fields you may sign. `missing` are the
+   * empty ones, so "2 of 5" is `required.length - missing.length` of
+   * `required.length`.
+   */
+  readonly required: readonly FormField[];
+}
+
+/** A field whose value one of its own rules refuses, as `validateValues()` lists it. */
+export interface FormInvalidValue {
+  readonly field: FormField;
+  /**
+   * What the rule says: the message its script would show in an alert, or the
+   * plugin's own check of a date or a time; `null` for a rule that refuses
+   * without a word.
+   */
+  readonly message: string | null;
+}
+
+/** What `validateValues()` resolves: what `validate()` returns, and the values a rule refuses. */
+export interface FormValuesValidation extends FormValidation {
+  /** The fields of yours whose value a rule of the field's own refuses, in page order. */
+  readonly invalid: readonly FormInvalidValue[];
 }
 
 /**
@@ -577,8 +613,10 @@ export interface FormFocusNextOptions {
   from?: FormFieldRef;
   /** The field before, as Shift+Tab goes. */
   backward?: boolean;
-  /** Only a field that is still empty. */
+  /** Only a field that is still empty, by the rule `validate()` has: a signature field with a mark drawn in it is not. */
   empty?: boolean;
+  /** Only a field the form asks for a value, as `validate()` counts them: a required field, never the day of signing. */
+  required?: boolean;
   /** Past the last field, start over at the first (the last, going backward). */
   wrap?: boolean;
 }
@@ -729,12 +767,32 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    */
   getFieldSettings(field: FormFieldRef): FormFieldSettings | null;
   /**
-   * Check the required fields you may fill in: `missing` lists the empty ones
-   * in page order. Another signer's fields are theirs to fill. The day of
-   * signing (the purpose `date-signed`) is never listed: nobody types it, so
-   * nobody is asked for it.
+   * Check the required fields of yours, at once, from what the form shows:
+   * `required` lists them in page order, the ones you may fill in and the
+   * signature fields you may sign, and `missing` the empty ones among them.
+   * A field is filled in when it has text, one of its boxes is on, something
+   * is selected, it has a picture (an image field), or, for a signature
+   * field, it is signed or a mark is drawn in it. Another signer's fields are
+   * theirs, and a field a signature locked is no longer anyone's to fill in,
+   * so it leaves both lists. The day of signing (the purpose `date-signed`)
+   * is never listed: nobody types it, so nobody is asked for it.
    */
   validate(): FormValidation;
+  /**
+   * Check the whole form before it is submitted, without writing: what
+   * `validate()` returns, and `invalid`, each field of yours whose value one
+   * of its own rules refuses, with what the rule says. A field's rules are
+   * its keystroke and validate scripts, run on the value it holds as entering
+   * that value would run them, whatever the `validation` setting says; without
+   * JavaScript (`actionsPlugin({ javascript })`), a date or a time is checked
+   * against its field's `format`, and nothing else is. An empty field breaks
+   * no rule, and the day of signing is never listed. `valid` is `true` when
+   * `missing` and `invalid` are both empty. It takes its turn after the values
+   * on their way, changes no value, runs no calculation or format script,
+   * raises no alert and fires no event. Rejects `operation-failed` when a
+   * script can't run to its end, `operation-cancelled`.
+   */
+  validateValues(options?: OperationOptions): Promise<FormValuesValidation>;
   /** Every value, keyed by full name, as plain data. Fields without a value are left out. */
   exportValues(): Readonly<Record<string, FormPlainValue>>;
 

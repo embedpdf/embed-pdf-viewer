@@ -12,6 +12,7 @@ import type { FormHostCapability } from './host-contract';
 import { fieldByRef } from './model';
 import { createFieldReads } from './read/fields';
 import { createFieldSettings } from './read/settings';
+import { createValueChecks } from './read/value-checks';
 import { createWidgetReads } from './read/widgets';
 import { createServices, type FormContext } from './services';
 import { createActivation } from './write/activation';
@@ -36,6 +37,10 @@ export function createFormController(ctx: FormContext) {
   const fields = createFieldReads(ctx, services);
   const widgets = createWidgetReads(ctx, services);
   const settingsReads = createFieldSettings(services);
+  const checks = createValueChecks(ctx, services, {
+    validate: fields.api.validate,
+    inPageOrder: fields.inPageOrder,
+  });
 
   const fills = createFill(ctx, services);
   const values = createValueWrites(ctx, services, fills);
@@ -58,6 +63,7 @@ export function createFormController(ctx: FormContext) {
     fields.api,
     widgets.api,
     settingsReads.api,
+    checks.api,
     values.api,
     typing.api,
     prefill.api,

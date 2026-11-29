@@ -11,7 +11,13 @@ import SubmitToolbar from './SubmitToolbar.vue';
 import '../validate.css';
 
 const engine = localEngine();
-const plugins = [stagePlugin(), renderPlugin(), interactionPlugin(), formPlugin()];
+const plugins = [
+  stagePlugin(),
+  renderPlugin(),
+  interactionPlugin(),
+  // A required field that is still empty has an edge in this color.
+  formPlugin({ fields: { required: '#b45309' } }),
+];
 
 // [!doc-source forms]
 const forms = async (): Promise<OpenInput> => {

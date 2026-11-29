@@ -1,7 +1,7 @@
 /**
  * Reads over the mirrored field tree: fields, values, the joins between a
- * field and its widgets' rows, the field of the selected widget, and the
- * required-field check.
+ * field and its widgets' rows, the field of the selected widget, what counts
+ * as filled in (`isEmpty`), and the required-field check.
  */
 import { memo, memoByKey } from '@embedpdf/core';
 import {
@@ -20,14 +20,16 @@ import type {
   WidgetAddress,
 } from '../contract';
 import {
+  asksForValue,
   canonicalKey,
   fieldByKey,
   fieldByRef,
   fieldForWidget,
   fieldKeyOf,
+  holdsMark,
   isImageField,
-  isSigningDate,
   widgetRowOf,
+  type FieldIndex,
 } from '../model';
 import type { FormContext, FormServices } from '../services';
 
@@ -97,11 +99,13 @@ export function writeOfPlainValue(field: FormField, value: FormPlainValue): Form
 }
 
 /**
- * Whether a field holds nothing a required check would accept. An image field (`isImageField`)
- * is empty while it holds no image; any other push button holds no value at all, so it never
- * is, whatever picture it shows.
+ * Whether a field holds nothing a required check would accept: the one rule for what is filled
+ * in. A signature field is filled in once it is signed, or once a mark is drawn in one of its
+ * boxes (`marked`, the form's `holdsMark`): a mark drawn without signing is what a form that is
+ * never signed asks for. An image field (`isImageField`) is empty while it holds no image; any
+ * other push button holds no value at all, so it never is, whatever picture it shows.
  */
-export function isEmpty(field: FormField): boolean {
+export function isEmpty(field: FormField, marked: boolean): boolean {
   switch (field.kind) {
     case 'text':
     case 'combobox':
@@ -113,13 +117,17 @@ export function isEmpty(field: FormField): boolean {
     case 'listbox':
       return field.selectedValues.length === 0;
     case 'signature':
-      return field.valueEntry.kind === 'none';
+      return field.valueEntry.kind === 'none' && !marked;
     case 'pushbutton':
       return isImageField(field) && !field.hasImage;
     default:
       return false;
   }
 }
+
+/** {@link isEmpty} for a field of the form, whose boxes say whether a mark is drawn in them. */
+export const isEmptyIn = (index: FieldIndex, field: FormField): boolean =>
+  isEmpty(field, holdsMark(index, field));
 
 export function createFieldReads(
   ctx: FormContext,
@@ -188,27 +196,33 @@ export function createFieldReads(
     return [page, row?.rect.y ?? 0, row?.rect.x ?? 0];
   };
 
+  /** Fields in page order: by page, then top to bottom, then left to right. */
+  const inPageOrder = (list: readonly FormField[]): FormField[] =>
+    list
+      .map((field) => ({ field, place: placeOf(field) }))
+      .sort(
+        (left, right) =>
+          left.place[0] - right.place[0] ||
+          left.place[1] - right.place[1] ||
+          left.place[2] - right.place[2],
+      )
+      .map(({ field }) => field);
+
   // The page order is an input too: moving a page moves its fields in the list.
-  // Only the fields the user may fill in count: another signer's empty field
-  // isn't theirs to fill. The day of signing never counts: nobody types it, so
+  // Only the user's own fields count: the ones the session may fill in, and the
+  // signature fields it may sign. Another signer's empty field isn't theirs.
+  // The day of signing never counts (`asksForValue`): nobody types it, so
   // nobody is asked for it, whoever it is for.
   const validate = memo(
     () => [fields.view(), ctx.document(), rights.key()],
     (index): FormValidation => {
-      const missing = (index.snapshot?.fields ?? [])
-        .filter(
-          (field) =>
-            field.required && !isSigningDate(field) && isEmpty(field) && rights.mayFill(field),
-        )
-        .map((field) => ({ field, place: placeOf(field) }))
-        .sort(
-          (left, right) =>
-            left.place[0] - right.place[0] ||
-            left.place[1] - right.place[1] ||
-            left.place[2] - right.place[2],
-        )
-        .map(({ field }) => field);
-      return { valid: missing.length === 0, missing };
+      const required = inPageOrder(
+        (index.snapshot?.fields ?? []).filter(
+          (field) => asksForValue(field) && rights.mayFillOrSign(field),
+        ),
+      );
+      const missing = required.filter((field) => isEmptyIn(index, field));
+      return { valid: missing.length === 0, missing, required };
     },
   );
 
@@ -244,6 +258,8 @@ export function createFieldReads(
   );
 
   return {
+    /** Fields in page order, for the reads that list some (read/value-checks.ts). */
+    inPageOrder,
     api: {
       getSnapshot: () => fields.view().snapshot,
       getStatus: fields.getStatus,

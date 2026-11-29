@@ -228,18 +228,29 @@ describe('the form capability on a real engine', () => {
     });
   }, 30_000);
 
-  it('validate() lists the empty required fields in page order', async () => {
+  it('validate() lists the required fields, and the empty ones among them, in page order', async () => {
     await using harness = await boot();
     await buildForm(harness);
     const { form } = harness;
     // The dropdown sits above the name on the page, so it comes first.
     expect(form.validate()).toMatchObject({ valid: false });
     expect(names(form.validate().missing)).toEqual(['country', 'customer.name', 'agree']);
+    expect(names(form.validate().required)).toEqual(['country', 'customer.name', 'agree']);
 
+    // One filled in: "1 of 3". It leaves `missing`, and stays in `required`.
     await form.setValue(toFieldRef('country'), { value: 'BE' });
+    const one = form.validate();
+    expect(names(one.missing)).toEqual(['customer.name', 'agree']);
+    expect(names(one.required)).toEqual(['country', 'customer.name', 'agree']);
+    expect(one.required.length - one.missing.length).toBe(1);
+
     await form.setValue(toFieldRef('customer.name'), { value: 'Ada' });
     await form.setValue(toFieldRef('agree'), { checked: true });
-    expect(form.validate()).toEqual({ valid: true, missing: [] });
+    const all = form.validate();
+    expect(all).toMatchObject({ valid: true, missing: [] });
+    expect(names(all.required)).toEqual(['country', 'customer.name', 'agree']);
+    // The fields as the form has them now, values included.
+    expect(all.required[1]).toBe(form.get(toFieldRef('customer.name')));
   }, 30_000);
 
   it('importValues fills by name and skips what the form does not have', async () => {

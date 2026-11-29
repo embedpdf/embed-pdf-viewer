@@ -1,9 +1,9 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   inject,
-  signal,
   untracked,
   viewChild,
   ViewEncapsulation,
@@ -14,7 +14,6 @@ import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage'
 import { EpdfRenderLayer, withRender } from '@embedpdf/angular/render';
 import { withInteraction } from '@embedpdf/angular/interaction';
 import { EpdfForm, EpdfFormLayer, toFieldRef, withForm } from '@embedpdf/angular/form';
-import type { FormValidation } from '@embedpdf/angular/form';
 import { localEngine } from '@embedpdf/engine';
 
 // [!doc-source forms]
@@ -33,7 +32,8 @@ const forms = async (): Promise<OpenInput> => {
       withStage(),
       withRender(),
       withInteraction(),
-      withForm(),
+      // A required field that is still empty has an edge in this color.
+      withForm({ fields: { required: '#b45309' } }),
     ),
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -43,13 +43,10 @@ const forms = async (): Promise<OpenInput> => {
     <ng-container *epdfDocumentGate="let document; fallback: loading">
       <div class="toolbar">
         <button type="button" class="button" (click)="submit()">Submit</button>
-        @if (check(); as check) {
-          @if (check.valid) {
-            <output class="readout">Every required field is filled in</output>
-          } @else {
-            <output class="readout missing">Fill in first: {{ missingNames(check) }}</output>
-          }
-        }
+        <output class="readout" [class.missing]="!check().valid">
+          {{ check().required.length - check().missing.length }} of
+          {{ check().required.length }} required fields filled in
+        </output>
       </div>
       <epdf-stage class="stage">
         <ng-template epdfPage>
@@ -66,35 +63,27 @@ export class App {
   private readonly form = inject(EpdfForm);
   private readonly stage = viewChild(EpdfStage);
   private started = false;
-  protected readonly check = signal<FormValidation | null>(null);
+
+  /** The required fields, and the ones still empty. */
+  protected readonly check = computed(() => {
+    this.form.fields(); // again when a field is filled in
+    return this.form.validate();
+  });
 
   constructor() {
-    // Fill in a name, then check the form, as if it was submitted.
+    // Fill in a name once the form is read, so one of its required fields is done.
     effect(() => {
       if (this.form.status() !== 'ready' || !this.stage() || this.started) return;
       this.started = true;
       untracked(() => {
-        void this.form
-          .setValue(toFieldRef('name'), { value: 'Ada Lovelace' })
-          .then(() => this.validate());
+        void this.form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
       });
     });
   }
 
-  /** Check the required fields. */
-  private validate() {
-    const result = this.form.validate();
-    this.check.set(result);
-    return result;
-  }
-
-  /** Submit: check, and put the cursor in the first empty field. */
+  /** Submit: put the cursor in the first field the form still asks for. */
   protected submit() {
-    const first = this.validate().missing[0];
+    const first = this.check().missing[0];
     if (first) this.form.focus(first.ref);
-  }
-
-  protected missingNames(check: FormValidation) {
-    return check.missing.map((field) => field.name).join(', ');
   }
 }

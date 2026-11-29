@@ -57,7 +57,7 @@ const samePlain = (left: FormPlainValue, right: FormPlainValue): boolean =>
  * The form: `fields()`, `status()`, `formKind()`, `selectedField()`, `selectedFields()`,
  * `focusedField()`, `groups()`, `designGroup()` and `designAssignment()` as signals; reading,
  * filling, form data and building as methods (`setValue()`, `importValues()`, `prefill()`,
- * `export()`, `create()`, `update()`, `setGroups()`, `setDesignGroup()`,
+ * `validate()`, `validateValues()`, `export()`, `create()`, `update()`, `setGroups()`, `setDesignGroup()`,
  * `setDesignAssignment()`, `moveToGroup()`, `assign()`, `listPurposes()`, …, the
  * Methods tables of the Filling forms and Building forms pages); the events as streams
  * (`valueChanged$`, `validationRejected$`, `fieldCreated$`, `groupsChanged$`,
@@ -91,6 +91,7 @@ export class EpdfForm extends pluginService({
     'getDesignAssignment',
     'listPurposes',
     'validate',
+    'validateValues',
     'exportValues',
     'setValue',
     'setValues',

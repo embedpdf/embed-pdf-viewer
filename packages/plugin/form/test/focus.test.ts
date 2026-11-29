@@ -344,6 +344,68 @@ describe('focusNext()', () => {
     expect(capability.focusNext({ from: NAME.ref, empty: true })).toBe(true);
     expect(focused).toEqual([14]);
   });
+
+  it('takes only the required fields with `required`, as `validate()` counts them', async () => {
+    const asked = (field: FormField) => ({ ...field, required: true }) as FormField;
+    // The day of signing is required in the file, and nobody is asked for it.
+    const SIGNED_ON = { ...asked(text(7, 'signed-on', 18, P2)), purpose: 'date-signed' };
+    const { capability, focused, show } = await form({
+      fields: [asked(NAME), EMAIL, asked(LOCKED), asked(CITY), SIGNED_ON as FormField],
+      widgets: [
+        row(13, P1, 300),
+        row(12, P1, 200),
+        row(11, P1, 100),
+        row(14, P2, 100),
+        row(18, P2, 150),
+      ],
+    });
+    show(14, P2);
+    show(18, P2);
+    // Name, then past the email, which isn't required, and the id, which takes no input, to city.
+    expect(capability.focusNext({ required: true })).toBe(true);
+    expect(capability.focusNext({ required: true })).toBe(true);
+    expect(focused).toEqual([11, 14]);
+    // The day of signing is no stop of this walk, though Tab stops at it.
+    expect(capability.focusNext({ required: true })).toBe(false);
+    expect(capability.focusNext()).toBe(true);
+    expect(focused).toEqual([11, 14, 18]);
+    // Round again, and backward: the same two fields.
+    expect(capability.focusNext({ required: true, wrap: true })).toBe(true);
+    expect(capability.focusNext({ required: true, backward: true, wrap: true })).toBe(true);
+    expect(focused).toEqual([11, 14, 18, 11, 14]);
+    // The fields `validate()` counts, among them the id nobody can type into.
+    expect(capability.validate().required.map((field) => field.name)).toEqual([
+      'name',
+      'id',
+      'city',
+    ]);
+  });
+
+  it('with `required` and `empty`, goes to what the form still asks for', async () => {
+    const asked = (field: FormField) => ({ ...field, required: true }) as FormField;
+    // A signature field that holds a mark is filled in, before it is signed.
+    const SIGN = asked(signature(8, 'sign', 19, P1));
+    const { capability, focused, show } = await form({
+      fields: [asked(NAME), asked(EMAIL), SIGN, asked(CITY)],
+      widgets: [
+        row(11, P1, 100),
+        row(12, P1, 200),
+        { ...row(19, P1, 300), hasMark: true } as WidgetAnnotation,
+        row(14, P2, 100),
+      ],
+      shown: [11, 12, 19],
+    });
+    show(14, P2);
+    expect(capability.validate().missing.map((field) => field.name)).toEqual(['name', 'city']);
+    expect(capability.focusNext({ required: true, empty: true })).toBe(true);
+    // Past the email, which has a value, and the signature field, which holds a mark.
+    expect(capability.focusNext({ required: true, empty: true })).toBe(true);
+    expect(capability.focusNext({ required: true, empty: true })).toBe(false);
+    expect(focused).toEqual([11, 14]);
+    // The signature field is a stop still: only `empty` passes over it.
+    expect(capability.focusNext({ required: true, from: fieldRef(2) })).toBe(true);
+    expect(focused).toEqual([11, 14, 19]);
+  });
 });
 
 describe('the field the cursor is in', () => {

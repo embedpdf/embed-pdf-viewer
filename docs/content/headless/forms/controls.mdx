@@ -185,8 +185,8 @@ a page, and a control gets its box as `widget`:
 | `yours`       | Whether it's this user's to fill in: they may fill it in, the box takes input (`fillable` lets people, so it isn't `disabled`), and it still takes a value, so it isn't read-only, locked by a signature nor a signed signature. The layer paints only such a box: its tint, its edge and its placeholder. See [A field's look and its tint](../forms#a-fields-look-and-its-tint) |
 | `accent`      | Its tint, `{ color, strength }`, or `null`: its [group's](../forms#fields-for-several-people) color, else `fields.anyoneTintColor` for a field [anyone fills in](../forms#fields-anyone-fills-in), else `fields.tintColor`, as strong as `fields.tint`, while it's `yours`. A tint that is one of those two settings names it, as `setting` (`'form.fields.tintColor'`), so `fieldTintOf()` lets the setting's CSS variable win |
 | `disabled`    | Draw it, take no input: a read-only field, one this user may not fill in, one [`fillable`](../forms#settings) leaves out, or a value on its way |
-| `required`    | The form asks for a value                                                                          |
-| `empty`       | It holds nothing yet: no text, nothing ticked or picked, no signature, no picture. What [`validate()`](../forms#check-required-fields) counts as missing |
+| `required`    | The form asks for a value. The layer's own control says so with `aria-required`; say it on yours |
+| `empty`       | It holds nothing yet: no text, nothing ticked or picked, no picture, and for a signature field neither a signature nor a mark drawn in. What [`validate()`](../forms#check-required-fields) counts as missing |
 | `purpose`     | What the field is for, such as `'name'`, `'email'` or `'date-signed'`, or `null`. See [What a field is for](building#what-a-field-is-for) |
 | `format`      | The shape of its value: `{ kind: 'date', pattern }`, `{ kind: 'time', pattern }`, `{ kind: 'other' }` for a format only the PDF's script knows, or `null`. Always `null` for a box that isn't a text box or a dropdown. See [Dates](../forms#dates) |
 | `placeholder` | What it shows while it's empty and `yours`, or `null`: the field's own [placeholder](building#a-fields-placeholder), as its author wrote it, else its purpose's label, such as "Email", in the viewer's language. A text box, a dropdown, a signature field and an image field have one; a signature box with a mark drawn in it has none |
@@ -212,8 +212,10 @@ them.
 ### A field's tint
 
 A field shows its [tint](../forms#a-fields-look-and-its-tint) while it's `yours`, and an edge in
-`fields.border` when it has no border of its own and no tint. Both are part of the layer's own
-control, so a control that keeps `native` shows them, and one that draws the box alone doesn't.
+`fields.border` when it has no border of its own and no tint. Once `fields.required` has a
+color, a box that is `yours`, `required` and `empty` has its edge in that color. All of it is
+part of the layer's own control, so a control that keeps `native` shows them, and one that draws
+the box alone doesn't.
 `widget.accent` is the tint the layer would show, `{ color, strength }`, or `null`, for a look of
 your own. A lent field has the same `accent` on the annotation layer in design mode.
 
@@ -223,7 +225,7 @@ An empty field shows its own [placeholder](building#a-fields-placeholder), the t
 wrote, or else the label of its [purpose](building#what-a-field-is-for), while it's `yours`. Its
 own text is shown as written and never translated; a purpose's label is in the viewer's
 language. A text box, a dropdown, a signature field and an image field show one, since a
-checkbox, a radio button and a list have no room for it. Another person's field and a read-only one show none. A signature box with a mark drawn in it shows the mark alone, before it is signed too. The
+checkbox, a radio button and a list have no room for it. Another person's field and a read-only one show none. A signature field with a mark drawn in it is filled in, before it is signed too, so it shows the mark alone. The
 placeholder sits where the value will: in a text box and a dropdown, where the field aligns its
 text; in a signature field and an image field, in the middle, where the mark and the picture go.
 That side is a side of the screen, as the value's is: a left-aligned field shows its placeholder at

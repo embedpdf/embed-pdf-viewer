@@ -116,7 +116,13 @@ export abstract class FormWidgetBox<Item extends FormWidgetItem> {
     const frame = this.frame();
     return this.embedded
       ? widgetBoxStyleOf(
-          { look: this.item().look, accent: this.item().accent, yours: this.item().yours },
+          {
+            look: this.item().look,
+            accent: this.item().accent,
+            yours: this.item().yours,
+            required: this.item().required,
+            empty: this.item().empty,
+          },
           { left: 0, top: 0, width: frame.width, height: frame.height },
           this.colors(),
           { edge: this.drawsEdge },

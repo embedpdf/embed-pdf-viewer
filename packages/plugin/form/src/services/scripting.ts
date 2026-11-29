@@ -3,7 +3,9 @@
  * in the actions plugin's per-document realm: when that realm offers a
  * transaction port, JavaScript is on (the switch is
  * `actionsPlugin({ javascript })`). The `validation` setting decides, at each
- * write, whether the pipeline runs; this plugin owns only the pipeline.
+ * write, whether the pipeline runs; a check of the values the form holds
+ * (`validateValues()`) runs it whatever the setting says. This plugin owns
+ * only the pipeline.
  */
 import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
 import type { ScriptCommitSurface } from '@embedpdf/plugin-actions/contract/host';
@@ -57,6 +59,13 @@ export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
     controller,
     /** The script pipeline for a write to this form: `null` too when no field has a script. */
     scriptsFor,
+    /**
+     * The script pipeline for a check of this form's values (`validateValues()`): there whenever
+     * JavaScript is on and a field has a script. The `validation` setting says what a write
+     * runs; a check is asked for by name, so the setting doesn't switch it off.
+     */
+    checker: (form: FieldIndex): FormScriptingController | null =>
+      formHasScripts(form) ? pipelineOf() : null,
     /** Start the realm before the first write needs it, once, when the form has scripts. */
     warm(form: FieldIndex): void {
       if (warmed || !form.snapshot) return;

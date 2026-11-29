@@ -8,11 +8,12 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { createOptimisticSelection, isolateWheel } from '@embedpdf/web';
+  import { ariaRequiredOf, createOptimisticSelection, isolateWheel } from '@embedpdf/web';
   import type { NativeListBoxProps } from './props';
 
   let {
     ariaLabel,
+    required = false,
     disabled,
     multi,
     options,
@@ -42,6 +43,7 @@
 <select
   {@attach ownWheel}
   aria-label={ariaLabel}
+  {...ariaRequiredOf(required)}
   multiple={multi}
   size={Math.max(2, options.length)}
   {disabled}

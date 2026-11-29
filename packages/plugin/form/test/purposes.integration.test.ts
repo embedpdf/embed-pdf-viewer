@@ -736,13 +736,16 @@ describe('what a field is for, on a real engine', () => {
       // With a mark in it, the box holds something to look at, and the word goes.
       await draw();
       await vi.waitFor(() => expect(shown()).toBeNull());
-      // The field is as empty as it was: only a signature fills it in.
-      expect(signer.boxOf('sign')).toMatchObject({ empty: true, signed: false });
-      expect(missing()).toEqual(['sign']);
+      // The field is filled in with the mark, before it is signed: the form asks no more of it.
+      expect(signer.boxOf('sign')).toMatchObject({ empty: false, signed: false, yours: true });
+      expect(missing()).toEqual([]);
+      expect(form.validate().required.map((field) => field.name)).toEqual(['sign']);
 
-      // Taken out again, the word is back.
+      // Taken out again, the word is back, and the field is empty again.
       const cleared = await takeOut();
       await vi.waitFor(() => expect(shown()).toBe('Signature'));
+      expect(signer.boxOf('sign')).toMatchObject({ empty: true });
+      expect(missing()).toEqual(['sign']);
       // Undo of that brings the mark back, and redo takes it out again.
       const undone = await doc.apply({ undoOf: cleared.meta.opId });
       await vi.waitFor(() => expect(shown()).toBeNull());

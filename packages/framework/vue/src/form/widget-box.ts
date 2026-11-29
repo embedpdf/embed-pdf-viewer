@@ -135,7 +135,13 @@ export function useWidgetBox(
     (): CSSProperties =>
       embedded
         ? widgetBoxStyleOf(
-            { look: item().look, accent: item().accent, yours: item().yours },
+            {
+              look: item().look,
+              accent: item().accent,
+              yours: item().yours,
+              required: item().required,
+              empty: item().empty,
+            },
             { left: 0, top: 0, width: frame.value.width, height: frame.value.height },
             colors(),
             { edge },

@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { toFieldRef, useForm, useFormState } from '@embedpdf/vue/form';
-import type { FormValidation } from '@embedpdf/vue/form';
 
-/** Fill in a name, then check the form, as if it was submitted. */
-function useFilledInName(onReady: () => void) {
+/** Fill in a name once the form is read, so one of its required fields is done. */
+function useFilledInName() {
   const form = useForm();
   const status = useFormState((state) => state.status);
   let started = false;
@@ -14,26 +13,25 @@ function useFilledInName(onReady: () => void) {
     (current) => {
       if (current !== 'ready' || started) return;
       started = true;
-      void form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' }).then(onReady);
+      void form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
     },
     { immediate: true },
   );
 }
 
 const form = useForm();
-const check = ref<FormValidation | null>(null);
+const { fields } = useFormState();
+useFilledInName();
 
-// Check the required fields.
-function validate() {
-  const result = form.validate();
-  check.value = result;
-  return result;
-}
-useFilledInName(validate);
+// The required fields, and the ones still empty.
+const check = computed(() => {
+  void fields.value; // again when a field is filled in
+  return form.validate();
+});
 
-// Submit: check, and put the cursor in the first empty field.
+// Submit: put the cursor in the first field the form still asks for.
 function submit() {
-  const first = validate().missing[0];
+  const first = check.value.missing[0];
   if (first) form.focus(first.ref);
 }
 </script>
@@ -41,11 +39,9 @@ function submit() {
 <template>
   <div class="toolbar">
     <button type="button" class="button" @click="submit">Submit</button>
-    <template v-if="check">
-      <output v-if="check.valid" class="readout">Every required field is filled in</output>
-      <output v-else class="readout missing">
-        Fill in first: {{ check.missing.map((field) => field.name).join(', ') }}
-      </output>
-    </template>
+    <output :class="check.valid ? 'readout' : 'readout missing'">
+      {{ check.required.length - check.missing.length }} of {{ check.required.length }} required
+      fields filled in
+    </output>
   </div>
 </template>

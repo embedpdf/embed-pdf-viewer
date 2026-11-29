@@ -91,6 +91,10 @@ await signature.clearField(toFieldRef('approval'));
 
 A signed field can't be filled or cleared: what it shows is part of what was signed.
 
+A field with a mark drawn in it counts as filled in, signed or not: a required one leaves the
+list of [what's still to fill in](../forms#check-required-fields), and `clearField()` puts it
+back. So in `'visual'` mode a form with required signature fields can be completed.
+
 <Example name="signature/fill" />
 
 ## The key

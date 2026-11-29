@@ -1,0 +1,547 @@
+/**
+ * `validateValues()` on a real engine: the whole form checked against its own rules, with
+ * nothing written. A value that got into the form without its field's rules being run is named,
+ * with what the rule says: one a batch wrote (`importValues()`, `setValues()`), one that came
+ * with the file, one written while `validation` was `'none'`, one whose rule reads a field that
+ * changed since. With the document's scripts on, a field's rules are its keystroke and validate
+ * scripts; with them off, a date or a time is checked against its pattern, and nothing else is.
+ */
+import { createKernel, timerClock, type DocumentHandle, type Engine } from '@embedpdf/core';
+import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
+import { createLocalEngine } from '@embedpdf/engine';
+import { CHANGE_FIXTURE_PDF } from '@embedpdf/engine-core/conformance';
+import type { Change, ChangeOp, FormFieldRef } from '@embedpdf/engine-core/runtime';
+import { actionsPlugin, ActionsToken } from '@embedpdf/plugin-actions';
+import { interactionPlugin } from '@embedpdf/plugin-interaction';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import type { FormConfig, FormValuesValidation } from '../src/contract';
+import { formPlugin } from '../src/form.plugin';
+import { FormToken, type FormHostCapability } from '../src/host-contract';
+
+let engine: Engine;
+beforeAll(async () => {
+  engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
+});
+afterAll(async () => {
+  await engine.destroy();
+});
+
+const ref = (name: string): FormFieldRef => ({ kind: 'fqn', name });
+const js = (script: string) => ({ type: 'javascript' as const, script });
+
+/** A whole number, as Acrobat's number format checks one when its value is committed. */
+const WHOLE_NUMBER = { keystroke: js('AFNumber_Keystroke(0, 0, 0, 0, "", true);') };
+/** Never more than the `limit` field holds: a rule that reads another field, with its own words. */
+const UP_TO_LIMIT = {
+  validate: js(
+    'if (Number(event.value) > Number(this.getField("limit").value)) {' +
+      ' app.alert("More than the limit"); event.rc = false; }',
+  ),
+};
+
+/** What Acrobat's own checks say, word for word. */
+const NO_NUMBER = (name: string) =>
+  `The value entered does not match the format of the field [ ${name} ]`;
+const NO_DATE = (name: string, pattern: string) =>
+  `Invalid date/time: please ensure that the date/time exists. Field [ ${name} ] should match format ${pattern}`;
+
+/**
+ * A form with one text field per entry, each lower on the first page than the one before. An
+ * entry's `value` is written by the engine after the field is made: no script runs, so the file
+ * holds it whatever the field's rules say.
+ */
+async function formWith(fields: readonly Record<string, unknown>[]): Promise<Uint8Array> {
+  const doc = await engine.open(
+    { kind: 'bytes', id: `author-${Math.random()}`, bytes: CHANGE_FIXTURE_PDF.slice() },
+    { scope: ['*'] },
+  );
+  const page = (await doc.pages.list()).pages[0]!.ref;
+  let y = 40;
+  for (const { value, ...field } of fields) {
+    await doc.forms.create({
+      kind: 'text',
+      widgets: [{ page, rect: { x: 40, y, width: 160, height: 24 } }],
+      ...field,
+    } as never);
+    if (typeof value === 'string') {
+      await doc.forms.setValue({ kind: 'fqn', name: String(field.name) }, { value });
+    }
+    y += 40;
+  }
+  const bytes = await doc.download();
+  await doc.close();
+  return bytes;
+}
+
+/** The engine, with every change this session sends written down before it goes on. */
+function recording(inner: Engine, sent: ChangeOp[][]): Engine {
+  const record = (doc: DocumentHandle): DocumentHandle =>
+    new Proxy(doc, {
+      get(target, prop) {
+        if (prop === 'apply') {
+          return (change: Change, options: unknown) => {
+            if ('ops' in change) sent.push([...change.ops]);
+            return target.apply(change, options as never);
+          };
+        }
+        const value = Reflect.get(target, prop, target) as unknown;
+        if (prop === 'with' && typeof value === 'function') {
+          return (...args: unknown[]) => record(value.apply(target, args) as DocumentHandle);
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(inner, {
+    get(target, prop) {
+      if (prop === 'open') {
+        return async (...args: Parameters<Engine['open']>) => record(await target.open(...args));
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+interface BootOptions {
+  /** Whether the document's scripts run: the actions plugin with JavaScript on. Default: on. */
+  readonly scripts?: boolean;
+  readonly config?: FormConfig;
+  readonly scope?: readonly string[];
+  /** What the app does the moment the document is open, before the form's fields are read. */
+  readonly early?: (form: FormHostCapability) => Promise<unknown>;
+}
+
+async function boot(bytes: Uint8Array, options: BootOptions = {}) {
+  const sent: ChangeOp[][] = [];
+  const scripts = options.scripts ?? true;
+  const kernel = createKernel({
+    clock: { ...timerClock, today: () => ({ year: 2026, month: 11, day: 29 }) },
+    engine: recording(engine, sent),
+    plugins: [
+      interactionPlugin(),
+      ...(scripts
+        ? [actionsPlugin({ javascript: { enabled: true, sandboxFactory: createQuickJsSandbox } })]
+        : []),
+      formPlugin(options.config ?? {}),
+    ],
+  });
+  await kernel.documents.open({ kind: 'bytes', id: `checks-${Math.random()}`, bytes }, {
+    scope: options.scope ?? ['*'],
+  } as never);
+  const form = kernel.capability(FormToken);
+  const early = await options.early?.(form);
+  await form.refresh();
+  // Every alert a script raises for the app, as the app's own adapter gets it.
+  const alerts: string[] = [];
+  if (scripts) {
+    kernel.capability(ActionsToken).setUiAdapter({
+      openUri: () => {},
+      print: () => {},
+      alert: (message) => void alerts.push(message),
+    });
+  }
+  return { kernel, form, sent, alerts, early, destroy: () => kernel.destroy() };
+}
+
+/** A check as names and messages: what is missing, and what a rule refuses. */
+const said = (check: FormValuesValidation) => ({
+  valid: check.valid,
+  missing: check.missing.map((field) => field.name),
+  invalid: check.invalid.map(({ field, message }) => [field.name, message]),
+});
+
+/** A quantity that takes whole numbers, a date, and a required name: three kinds of rule. */
+const ORDER = [
+  { name: 'who', required: true },
+  { name: 'qty', actions: WHOLE_NUMBER },
+  { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' } },
+] as const;
+
+describe('validateValues(), with the document’s scripts on', () => {
+  it('names each field whose value breaks its rule after importValues(), with what the rule says', async () => {
+    const session = await boot(await formWith(ORDER));
+    try {
+      const { form } = session;
+      // A batch runs no field's own rule: all three land.
+      const imported = await form.importValues({ who: 'Ada', qty: 'two', day: 'tomorrow' });
+      expect(imported.applied).toHaveLength(3);
+      expect(imported.failed).toEqual([]);
+      expect(form.validate()).toMatchObject({ valid: true, missing: [] });
+
+      const check = await form.validateValues();
+      expect(said(check)).toEqual({
+        valid: false,
+        missing: [],
+        // In page order, each with its rule's own words.
+        invalid: [
+          ['qty', NO_NUMBER('qty')],
+          ['day', NO_DATE('day', 'dd/mm/yyyy')],
+        ],
+      });
+      // The fields as the form has them, and what `validate()` returns beside them.
+      expect(check.invalid[0]!.field).toBe(form.get(ref('qty')));
+      expect(check.required.map((field) => field.name)).toEqual(['who']);
+
+      // Corrected the way people do, the form is whole.
+      expect((await form.setValue(ref('qty'), { value: '2' })).status).toBe('applied');
+      expect((await form.setValue(ref('day'), { value: '5/3/26' })).status).toBe('applied');
+      expect(said(await form.validateValues())).toEqual({ valid: true, missing: [], invalid: [] });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('names one after setValues(), which runs no field’s own rule either', async () => {
+    const session = await boot(await formWith(ORDER));
+    try {
+      const { form } = session;
+      const written = await form.setValues([
+        { ref: ref('qty'), value: { value: 'a few' } },
+        { ref: ref('day'), value: { value: '05/03/2026' } },
+      ]);
+      expect(written.applied).toHaveLength(2);
+      // The name is still asked for, and the quantity is no number: both lists say so.
+      expect(said(await form.validateValues())).toEqual({
+        valid: false,
+        missing: ['who'],
+        invalid: [['qty', NO_NUMBER('qty')]],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('names a value that came with the file', async () => {
+    const bytes = await formWith([
+      { name: 'who', required: true, value: 'Ada' },
+      { name: 'qty', actions: WHOLE_NUMBER, value: 'dozen' },
+      { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' }, value: '05/03/2026' },
+    ]);
+    const session = await boot(bytes);
+    try {
+      expect(said(await session.form.validateValues())).toEqual({
+        valid: false,
+        missing: [],
+        invalid: [['qty', NO_NUMBER('qty')]],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('checks what was written while `validation` was `none`, and while it still is', async () => {
+    const session = await boot(await formWith(ORDER), { config: { validation: 'none' } });
+    try {
+      const { form } = session;
+      // Every value is accepted: the setting says no write runs a check.
+      expect((await form.setValue(ref('qty'), { value: 'two' })).status).toBe('applied');
+      expect((await form.setValue(ref('day'), { value: 'tomorrow' })).status).toBe('applied');
+      // The check is asked for by name, so the setting doesn't switch it off.
+      expect(said(await form.validateValues()).invalid).toEqual([
+        ['qty', NO_NUMBER('qty')],
+        ['day', NO_DATE('day', 'dd/mm/yyyy')],
+      ]);
+      form.updateSettings({ validation: 'scripts' });
+      expect(said(await form.validateValues()).invalid).toHaveLength(2);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('names a value whose rule reads a field that changed since it was entered', async () => {
+    const session = await boot(
+      await formWith([
+        { name: 'limit', value: '10' },
+        { name: 'amount', actions: UP_TO_LIMIT },
+      ]),
+    );
+    try {
+      const { form } = session;
+      // Entered while the limit was 10, the amount passes its rule.
+      expect((await form.setValue(ref('amount'), { value: '7' })).status).toBe('applied');
+      expect(said(await form.validateValues()).invalid).toEqual([]);
+      // The limit goes down: nothing runs the amount's rule again, until the form is checked.
+      expect((await form.setValue(ref('limit'), { value: '5' })).status).toBe('applied');
+      expect(said(await form.validateValues())).toEqual({
+        valid: false,
+        missing: [],
+        invalid: [['amount', 'More than the limit']],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('writes nothing, raises no alert and fires no event', async () => {
+    const bytes = await formWith([
+      { name: 'qty', actions: WHOLE_NUMBER, value: 'dozen' },
+      {
+        name: 'copy',
+        // A rule that would write another field and speak up, were its value entered.
+        actions: {
+          validate: js(
+            'this.getField("qty").value = "12"; app.alert("Checked"); event.rc = false;',
+          ),
+        },
+        value: 'x',
+      },
+    ]);
+    const session = await boot(bytes);
+    try {
+      const { form, sent, alerts } = session;
+      const events: string[] = [];
+      form.onValueChanged(({ field }) => events.push(`changed ${field.name}`));
+      form.onValidationRejected(({ field }) => events.push(`rejected ${field.name}`));
+      const before = form.getSnapshot();
+
+      expect(said(await form.validateValues()).invalid).toEqual([
+        ['qty', NO_NUMBER('qty')],
+        ['copy', 'Checked'],
+      ]);
+      expect(sent).toEqual([]);
+      expect(alerts).toEqual([]);
+      expect(events).toEqual([]);
+      // The form is the object it was: no field changed, in the view or in the file.
+      expect(form.getSnapshot()).toBe(before);
+      expect(form.exportValues()).toMatchObject({ qty: 'dozen', copy: 'x' });
+
+      // The same value entered is refused out loud: the alert is the app's then.
+      expect((await form.setValue(ref('qty'), { value: 'two' })).status).toBe('rejected');
+      expect(alerts).toEqual([NO_NUMBER('qty')]);
+      expect(events).toEqual(['rejected qty']);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('a rule that refuses without a word gives `null`, and one that throws refuses nothing', async () => {
+    const bytes = await formWith([
+      { name: 'silent', actions: { validate: js('event.rc = false;') }, value: 'x' },
+      { name: 'broken', actions: { validate: js('nothing.here();') }, value: 'x' },
+      // A rule that looks only at what is typed: the value is checked as typing it would be.
+      {
+        name: 'digits',
+        actions: {
+          keystroke: js('if (!event.willCommit) event.rc = /^[0-9]*$/.test(event.change);'),
+        },
+        value: 'abc',
+      },
+    ]);
+    const session = await boot(bytes);
+    try {
+      expect(said(await session.form.validateValues()).invalid).toEqual([
+        ['silent', null],
+        ['digits', null],
+      ]);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('checks the value as it stands, before a rule that rewrites what is typed', async () => {
+    // Typed, the text is made capitals before it is committed; committed, it must be capitals.
+    const CAPITALS = {
+      keystroke: js(
+        'if (!event.willCommit) { event.change = event.change.toUpperCase(); }' +
+          ' else if (event.value !== event.value.toUpperCase()) {' +
+          ' app.alert("Capitals only"); event.rc = false; }',
+      ),
+    };
+    const session = await boot(
+      await formWith([
+        { name: 'code', actions: CAPITALS, value: 'abc' },
+        { name: 'typed', actions: CAPITALS },
+      ]),
+    );
+    try {
+      const { form } = session;
+      // Typed, the text is stored in capitals: the rule rewrites it on the way in.
+      expect((await form.setValue(ref('typed'), { value: 'abc' })).status).toBe('applied');
+      expect(form.exportValues()).toMatchObject({ typed: 'ABC' });
+      // The file's own "abc" never went that way: the field holds what its rule refuses.
+      expect(said(await form.validateValues()).invalid).toEqual([['code', 'Capitals only']]);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('rejects when a rule cannot run to its end, as a write of that value does', async () => {
+    const session = await boot(
+      await formWith([{ name: 'stuck', actions: { validate: js('while (true) {}') }, value: 'x' }]),
+    );
+    try {
+      const { form, sent } = session;
+      await expect(form.validateValues()).rejects.toMatchObject({ code: 'operation-failed' });
+      await expect(form.setValue(ref('stuck'), { value: 'y' })).rejects.toMatchObject({
+        code: 'operation-failed',
+      });
+      // Neither wrote anything.
+      expect(sent).toEqual([]);
+      expect(form.exportValues()).toMatchObject({ stuck: 'x' });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('an empty field breaks no rule, and the day of signing is never listed', async () => {
+    const bytes = await formWith([
+      // Refuses every value, the empty one too, were it asked.
+      { name: 'never', required: true, actions: { validate: js('event.rc = false;') } },
+      // Nobody types the day of signing, so nobody is told it is wrong.
+      {
+        name: 'signed-on',
+        purpose: 'date-signed',
+        format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+        value: 'soon',
+      },
+    ]);
+    const session = await boot(bytes);
+    try {
+      // Whether the empty field must have a value is `missing`.
+      expect(said(await session.form.validateValues())).toEqual({
+        valid: false,
+        missing: ['never'],
+        invalid: [],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('checks only the fields the user may fill in', async () => {
+    const author = await engine.open(
+      { kind: 'bytes', id: `groups-${Math.random()}`, bytes: await formWith([]) },
+      { scope: ['*'] },
+    );
+    const page = (await author.pages.list()).pages[0]!.ref;
+    for (const [name, groupId, y] of [
+      ['mine', 'buyer', 40],
+      ['theirs', 'seller', 80],
+    ] as const) {
+      await author.forms.create({
+        kind: 'text',
+        name,
+        groupId,
+        actions: WHOLE_NUMBER,
+        widgets: [{ page, rect: { x: 40, y, width: 160, height: 24 } }],
+      } as never);
+      await author.forms.setValue(ref(name), { value: 'many' });
+    }
+    const bytes = await author.download();
+    await author.close();
+
+    const buyer = await boot(bytes, {
+      scope: ['doc.open', 'doc.forms.read', 'fields:fill:group=buyer'],
+    });
+    try {
+      // Another signer's value is theirs to correct.
+      expect(said(await buyer.form.validateValues()).invalid).toEqual([
+        ['mine', NO_NUMBER('mine')],
+      ]);
+    } finally {
+      buyer.destroy();
+    }
+  });
+
+  it('asked before the form is read, waits for its fields', async () => {
+    const bytes = await formWith([{ name: 'qty', actions: WHOLE_NUMBER, value: 'dozen' }]);
+    const session = await boot(bytes, { early: (form) => form.validateValues() });
+    try {
+      expect(said(session.early as FormValuesValidation).invalid).toEqual([
+        ['qty', NO_NUMBER('qty')],
+      ]);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('takes its turn after the values on their way', async () => {
+    const session = await boot(await formWith(ORDER));
+    try {
+      const { form } = session;
+      // Not awaited: the batch is still on its way when the check is asked for.
+      const importing = form.importValues({ qty: 'two' });
+      const check = await form.validateValues();
+      expect(said(check).invalid).toEqual([['qty', NO_NUMBER('qty')]]);
+      expect((await importing).applied).toHaveLength(1);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('is cancelled by its signal', async () => {
+    const session = await boot(await formWith(ORDER));
+    try {
+      const stop = new AbortController();
+      stop.abort();
+      await expect(session.form.validateValues({ signal: stop.signal })).rejects.toMatchObject({
+        code: 'operation-cancelled',
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+});
+
+describe('validateValues(), with the document’s scripts off', () => {
+  it('checks a date and a time against their patterns, and nothing else', async () => {
+    const bytes = await formWith([
+      { name: 'who', required: true },
+      { name: 'qty', actions: WHOLE_NUMBER, value: 'dozen' },
+      { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' }, value: 'tomorrow' },
+      { name: 'at', format: { kind: 'time', pattern: 'HH:MM' }, value: 'noon' },
+      { name: 'on', format: { kind: 'date', pattern: 'dd/mm/yyyy' }, value: '05/03/2026' },
+    ]);
+    const session = await boot(bytes, { scripts: false });
+    try {
+      const { form, sent } = session;
+      expect(said(await form.validateValues())).toEqual({
+        valid: false,
+        missing: ['who'],
+        // The quantity's rule is a script, which doesn't run: only the formats are checked.
+        invalid: [
+          ['day', NO_DATE('day', 'dd/mm/yyyy')],
+          ['at', NO_DATE('at', 'HH:MM')],
+        ],
+      });
+      expect(sent).toEqual([]);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('gives a date the same answer as with the scripts on', async () => {
+    const bytes = await formWith([
+      { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' }, value: 'tomorrow' },
+      { name: 'on', format: { kind: 'date', pattern: 'mmm d, yyyy' }, value: 'March 5, 2026' },
+    ]);
+    const answers = [];
+    for (const scripts of [true, false]) {
+      const session = await boot(bytes, { scripts });
+      try {
+        answers.push(said(await session.form.validateValues()));
+      } finally {
+        session.destroy();
+      }
+    }
+    expect(answers[0]).toEqual(answers[1]);
+    expect(answers[0]!.invalid).toEqual([['day', NO_DATE('day', 'dd/mm/yyyy')]]);
+  });
+
+  it('checks a date written while `validation` was `none`', async () => {
+    const session = await boot(await formWith(ORDER), {
+      scripts: false,
+      config: { validation: 'none' },
+    });
+    try {
+      const { form } = session;
+      expect((await form.setValue(ref('day'), { value: 'tomorrow' })).status).toBe('applied');
+      expect(said(await form.validateValues()).invalid).toEqual([
+        ['day', NO_DATE('day', 'dd/mm/yyyy')],
+      ]);
+    } finally {
+      session.destroy();
+    }
+  });
+});

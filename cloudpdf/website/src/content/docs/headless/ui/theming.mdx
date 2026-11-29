@@ -194,6 +194,7 @@ whole, so a color you leave out follows the accent again.
 | `fields.tintColor`  | The tint of a field in no group; `null` for none                | `null`                       | `--epdf-form-field-tint-color` |
 | `fields.anyoneTintColor` | The tint of a field anyone fills in; `null` for `fields.tintColor` | `'#0891b2'`           | `--epdf-form-field-anyone-tint-color` |
 | `fields.placeholder` | What an empty field shows: its placeholder, or its purpose's label | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
+| `fields.required`   | The edge of a required field that is still empty; `null` for none | `null`                       | `--epdf-form-field-required`   |
 
 A group's color, given with `form.setGroups()`, stands for a person and not for a part of the
 viewer, so it has no variable of its own. It's a CSS color: to set it from your stylesheet, give
@@ -202,7 +203,10 @@ group at all; `--epdf-form-field-tint` changes how strongly the fill shows, and 
 `--epdf-form-field-tint-color` changes the color of a field in no group once `fields.tintColor`
 gives it one; it doesn't give one itself. `--epdf-form-field-anyone-tint-color` changes the color
 of a field [anyone fills in](../forms#fields-anyone-fills-in) while `fields.anyoneTintColor` has
-one, as it does at first. See [A field's look and its tint](../forms#a-fields-look-and-its-tint).
+one, as it does at first. `--epdf-form-field-required` changes the edge of a
+[required field that is still empty](../forms#check-required-fields) once `fields.required`
+gives it a color; it doesn't give one itself. See
+[A field's look and its tint](../forms#a-fields-look-and-its-tint).
 
 **Parts you style yourself** have no settings, only CSS, for the look they have until you style them:
 

@@ -13,7 +13,7 @@ import type { FormFieldRef, FormFieldValue } from '@embedpdf/engine-core/runtime
 
 import { throwIfCancelled } from './cancelled';
 import type { FormCapability, FormPrefillResult, FormPrefillSkipReason } from '../contract';
-import { isEmpty } from '../read/fields';
+import { isEmptyIn } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
 
 /** The plain-values write of `write/values.ts`: one change for every entry it accepts. */
@@ -33,7 +33,8 @@ export function createPrefill(
     if (!fields.view().snapshot) await fields.settled();
     const entries: { ref: FormFieldRef; value: FormFieldValue }[] = [];
     const skipped: { ref: FormFieldRef; reason: FormPrefillSkipReason }[] = [];
-    for (const field of fields.view().snapshot?.fields ?? []) {
+    const index = fields.view();
+    for (const field of index.snapshot?.fields ?? []) {
       if (field.kind !== 'text' && field.kind !== 'combobox') continue;
       // Another person's field is theirs to fill in.
       if (!rights.mayFill(field)) continue;
@@ -41,7 +42,7 @@ export function createPrefill(
       if (value === undefined) continue;
       if (field.assignment.kind === 'anyone')
         skipped.push({ ref: field.ref, reason: 'for-anyone' });
-      else if (!isEmpty(field)) skipped.push({ ref: field.ref, reason: 'filled' });
+      else if (!isEmptyIn(index, field)) skipped.push({ ref: field.ref, reason: 'filled' });
       else if (value === null || value === '') skipped.push({ ref: field.ref, reason: 'no-value' });
       else entries.push({ ref: field.ref, value: { value } });
     }

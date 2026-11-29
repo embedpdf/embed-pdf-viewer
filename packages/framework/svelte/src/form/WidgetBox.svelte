@@ -81,7 +81,13 @@
     const frame = rectInPixels(item.box, page.transform);
     return embedded
       ? widgetBoxStyleOf(
-          { look: item.look, accent: item.accent, yours: item.yours },
+          {
+            look: item.look,
+            accent: item.accent,
+            yours: item.yours,
+            required: item.required,
+            empty: item.empty,
+          },
           { left: 0, top: 0, width: frame.width, height: frame.height },
           colors,
           { edge },

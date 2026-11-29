@@ -19,6 +19,8 @@ export interface FormColorSettings {
     readonly border: string | null;
     readonly background: string;
     readonly color: string;
+    /** The edge of a required field that is still empty; `null`, or left out, for none. */
+    readonly required?: string | null;
   };
 }
 
@@ -32,10 +34,19 @@ export interface FormColors {
   readonly background: string;
   /** The text of a field without a color of its own. */
   readonly text: string;
+  /**
+   * The edge of a required field that is still empty ({@link requiredEdgeOf}); `null`, or left
+   * out, while the form's `fields.required` gives no color: no field then shows such an edge.
+   */
+  readonly required?: string | null;
 }
 
-/** The form settings as colors: an unset focus color is the accent, an unset edge the accent at 55%. */
+/**
+ * The form settings as colors: an unset focus color is the accent, an unset edge the accent at
+ * 55%, and an unset `fields.required` no color at all, which its CSS variable doesn't change.
+ */
 export function formColorsOf(settings: FormColorSettings, accent: string): FormColors {
+  const required = settings.fields.required ?? null;
   return {
     focus: paint('form-focus', settings.focus.color ?? accent),
     border: paint(
@@ -44,7 +55,46 @@ export function formColorsOf(settings: FormColorSettings, accent: string): FormC
     ),
     background: paint('form-field-background', settings.fields.background),
     text: paint('form-field-color', settings.fields.color),
+    required: required === null ? null : paint('form-field-required', required),
   };
+}
+
+/**
+ * What a box says about being asked for: the structural twin of the form plugin's `yours`,
+ * `required` and `empty` on a box.
+ */
+export interface FieldAsked {
+  /** The form plugin's `yours`: left out, the box counts as the user's. */
+  readonly yours?: boolean;
+  /** The form asks for a value. */
+  readonly required?: boolean;
+  /** The field holds nothing yet. */
+  readonly empty?: boolean;
+}
+
+/**
+ * The edge of a required field that is still empty, a CSS color: the form's `fields.required`
+ * (`colors.required`, with `--epdf-form-field-required` first) on a box that is the user's
+ * (`yours`), `required` and `empty`. `null` for any other box, and while the setting gives no
+ * color. It takes the place of the box's own edge, in its tint or in `fields.border`, until the
+ * field holds something.
+ */
+export function requiredEdgeOf(
+  widget: FieldAsked,
+  colors: Pick<FormColors, 'required'>,
+): string | null {
+  const color = colors.required ?? null;
+  return color !== null && widget.yours !== false && widget.required && widget.empty ? color : null;
+}
+
+/**
+ * A control's `aria-required` for a field the form asks for a value (the form plugin's
+ * `required`), on a control whose role has the state: a text box, a checkbox, a radio button, a
+ * dropdown, a list. Nothing for a field that isn't required. An attribute object, as
+ * {@link ariaDescriptionOf} is.
+ */
+export function ariaRequiredOf(required: boolean): { 'aria-required'?: true } {
+  return required ? { 'aria-required': true } : {};
 }
 
 /**
@@ -258,10 +308,11 @@ export type ListBoxStyle = FieldTextStyle &
  * A list box's style: the field's own look, the settings where it has none (12 pt for a fitted
  * size), in `font`, the widget's font as the form plugin gives it (`null` while it has none).
  * A field with an `accent` (its group's color, and how strongly it shows) shows it over its
- * background and as its border.
+ * background and as its border. A required one that is still empty has its border in the
+ * `fields.required` color ({@link requiredEdgeOf}).
  */
 export function listBoxStyleOf(
-  field: { box: { width: number }; look: FieldLook; accent?: FieldAccent | null },
+  field: { box: { width: number }; look: FieldLook; accent?: FieldAccent | null } & FieldAsked,
   frame: PixelRect,
   colors: FormColors,
   font: CssFont | null = null,
@@ -270,6 +321,7 @@ export function listBoxStyleOf(
   const background = field.look.background ?? colors.background;
   // The list draws its own background and border, so its group's color goes into both.
   const tint = field.accent ? fieldTintOf(field.accent) : null;
+  const required = requiredEdgeOf(field, colors);
   return {
     ...(font
       ? { fontFamily: font.fontFamily, fontWeight: font.fontWeight, fontStyle: font.fontStyle }
@@ -280,7 +332,7 @@ export function listBoxStyleOf(
     background: tint ? `linear-gradient(${tint.fill}, ${tint.fill}), ${background}` : background,
     borderWidth: `${Math.max(1, field.look.borderWidth * scale)}px`,
     borderStyle: field.look.borderStyle === 'dashed' ? 'dashed' : 'solid',
-    borderColor: tint ? tint.edge : (field.look.border ?? colors.border),
+    borderColor: required ?? (tint ? tint.edge : (field.look.border ?? colors.border)),
   };
 }
 

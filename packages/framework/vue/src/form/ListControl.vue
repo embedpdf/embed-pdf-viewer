@@ -10,7 +10,7 @@ import { FontsToken } from '@embedpdf/plugin-fonts';
 import type { FormWidgetItem } from '@embedpdf/plugin-form';
 // Writes from the layer go through the host lens, like every control's.
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-import { listBoxControlStyleOf } from '@embedpdf/web';
+import { ariaRequiredOf, listBoxControlStyleOf } from '@embedpdf/web';
 import type { FormColors } from '@embedpdf/web';
 import { useCapability, useOptionalSelector } from '../runtime/capabilities';
 import { useFontMounts } from '../runtime/font-mounts';
@@ -37,8 +37,7 @@ const {
 );
 const focused = ref(false);
 
-const select = (values: string[]) =>
-  form.setValue(props.item.fieldRef, { selectedValues: values });
+const select = (values: string[]) => form.setValue(props.item.fieldRef, { selectedValues: values });
 
 // The rows in the widget's font: again once the document's fonts are read or reach the browser.
 const fontsEpoch = useOptionalSelector(FontsToken, (fonts) => fonts.getPaintFontsEpoch(), 0);
@@ -54,8 +53,10 @@ const listStyle = computed(() =>
 
 <template>
   <div ref="box" :style="boxStyle" @click="activate">
+    <!-- `aria-required` falls through to the <select>, as its style does. -->
     <NativeListBox
       :label="item.label"
+      v-bind="ariaRequiredOf(item.required)"
       :disabled="item.disabled"
       :multi="item.multi"
       :options="item.options"

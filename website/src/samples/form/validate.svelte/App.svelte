@@ -10,7 +10,13 @@
   import '../validate.css';
 
   const engine = localEngine();
-  const plugins = [stagePlugin(), renderPlugin(), interactionPlugin(), formPlugin()];
+  const plugins = [
+    stagePlugin(),
+    renderPlugin(),
+    interactionPlugin(),
+    // A required field that is still empty has an edge in this color.
+    formPlugin({ fields: { required: '#b45309' } }),
+  ];
 
   const forms = async (): Promise<OpenInput> => {
     const response = await fetch('https://www.embedpdf.com/pdfs/forms.pdf');

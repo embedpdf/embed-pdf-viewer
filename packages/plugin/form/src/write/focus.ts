@@ -23,8 +23,15 @@ import type {
 
 import type { FormCapability, FormFocusNextOptions, FormFocusOptions } from '../contract';
 import type { FormHostCapability } from '../host-contract';
-import { fieldByKey, fieldByRef, fieldForWidget, fieldKeyOf, widgetRowOf } from '../model';
-import { isEmpty, widgetObjectOf } from '../read/fields';
+import {
+  asksForValue,
+  fieldByKey,
+  fieldByRef,
+  fieldForWidget,
+  fieldKeyOf,
+  widgetRowOf,
+} from '../model';
+import { isEmptyIn, widgetObjectOf } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
 
 /** A place Tab stops at: a box, the field it belongs to, and where it comes in Tab's order. */
@@ -38,6 +45,7 @@ interface Stop {
 interface Step {
   readonly backward: boolean;
   readonly empty: boolean;
+  readonly required: boolean;
   readonly wrap: boolean;
 }
 
@@ -135,7 +143,7 @@ export function createFocus(
     how: Step,
     passed: ReadonlySet<number> = NO_STOPS,
   ): boolean => {
-    const { backward, empty, wrap } = how;
+    const { backward, empty, required, wrap } = how;
     const index = fields.view();
     const { position, stops } = order();
     const field = from === null ? null : fieldForWidget(index, from);
@@ -149,9 +157,11 @@ export function createFocus(
     // group's stop: the button may come later, with other fields between.
     const own = from === null ? undefined : position.get(from);
     const at = own === undefined ? null : (group?.at ?? own);
+    // `empty` and `required` by `validate()`'s rules: what is filled in, what the form asks for.
     const candidates = stops.filter(
       (stop) =>
-        (!empty || isEmpty(stop.field)) &&
+        (!empty || isEmptyIn(index, stop.field)) &&
+        (!required || asksForValue(stop.field)) &&
         stop !== group &&
         !passed.has(widgetObjectOf(stop.row.ref)),
     );
@@ -184,6 +194,7 @@ export function createFocus(
     return step(from, {
       backward: options.backward ?? false,
       empty: options.empty ?? false,
+      required: options.required ?? false,
       wrap: options.wrap ?? false,
     });
   };
