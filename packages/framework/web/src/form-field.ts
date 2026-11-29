@@ -306,15 +306,18 @@ export function ariaDescriptionOf(hint: string | null): { 'aria-description'?: s
   return hint === null ? {} : { 'aria-description': hint };
 }
 
-/** A placeholder as a box shows it: a line of text over the field's picture, out of the pointer's way. */
+/**
+ * A placeholder as a box shows it: a line of text over the field's picture, out of the pointer's
+ * way. It sits on a side of the screen and reads by its own words, whatever the direction of the
+ * page it is drawn in.
+ */
 export type FieldPlaceholderStyle = {
   position: 'absolute';
   inset: '0';
   boxSizing: 'border-box';
-  display: 'flex';
-  /** One line sits in the middle of its box; a box for several lines starts at the top. */
-  alignItems: 'center' | 'flex-start';
-  justifyContent: 'flex-start' | 'center' | 'flex-end';
+  display: 'block';
+  /** The side of the box the words sit on: a side of the screen, in any writing direction. */
+  textAlign: 'left' | 'center' | 'right';
   /** In pixels, with its unit. */
   padding: string;
   overflow: 'hidden';
@@ -323,7 +326,15 @@ export type FieldPlaceholderStyle = {
   /** In pixels, with its unit. */
   fontSize: string;
   // The layer draws in the page, so the page's own text rules are pinned where they would show.
-  lineHeight: '1.2';
+  /**
+   * One line is as tall as its box, in pixels with their unit, so it sits in the middle; a box
+   * for several lines starts at the top, with lines of `1.2`.
+   */
+  lineHeight: string;
+  /** The page's direction never reaches the words. */
+  direction: 'ltr';
+  /** The words read in the direction of their own first strong character, left to right with none. */
+  unicodeBidi: 'plaintext';
   fontStyle: 'normal';
   fontWeight: '400';
   letterSpacing: 'normal';
@@ -349,14 +360,12 @@ function placeholderStyle(
     position: 'absolute',
     inset: '0',
     boxSizing: 'border-box',
-    display: 'flex',
-    alignItems: text.multiline ? 'flex-start' : 'center',
-    justifyContent:
-      text.textAlign === 'center'
-        ? 'center'
-        : text.textAlign === 'right'
-          ? 'flex-end'
-          : 'flex-start',
+    // A block, so the words are its own paragraph: `unicode-bidi: plaintext` reads a block's text
+    // by its first strong character, and it does not reach the text of a flex box, which is in a
+    // box of its own (Firefox reads that one by `direction`). The side is `text-align`, which
+    // names a side of the screen where a flex box's start and end follow the page's direction.
+    display: 'block',
+    textAlign: text.textAlign,
     padding: text.multiline ? `${2 * scale}px` : `0 ${2 * scale}px`,
     overflow: 'hidden',
     whiteSpace: 'nowrap',
@@ -365,7 +374,10 @@ function placeholderStyle(
       color ?? EPDF_VARIABLES['form-field-placeholder'].default,
     ),
     fontSize: `${size}px`,
-    lineHeight: '1.2',
+    // One line as tall as the box it fills is in its middle.
+    lineHeight: text.multiline ? '1.2' : `${height}px`,
+    direction: 'ltr',
+    unicodeBidi: 'plaintext',
     fontStyle: 'normal',
     fontWeight: '400',
     letterSpacing: 'normal',
@@ -379,7 +391,10 @@ function placeholderStyle(
  * The style of what an empty field shows for its purpose, filling the widget's box at `frame`:
  * in the field's own text size, where its value will be (the form plugin's `placeholderAlign`:
  * a field of typed text's own alignment, the middle of a signature or image field; left out,
- * the field's text alignment), at the top of a box for several lines. `color` is
+ * the field's text alignment), at the top of a box for several lines. The alignment is a side
+ * of the screen, as the value's is: on a right-to-left page a left-aligned field's words are
+ * still at its left. The words themselves read by their own first strong character, so a Hebrew
+ * label reads from the right on any page. `color` is
  * the form's `fields.placeholder` setting; `--epdf-form-field-placeholder` wins over it, and
  * left out it is the built-in color. The words are the layer's paint, not the field's value:
  * they take no pointer and no selection.
