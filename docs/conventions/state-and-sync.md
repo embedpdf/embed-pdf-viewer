@@ -244,11 +244,12 @@ from before those events, and the events are folded over the result, in
 arrival order. One that asks for a reload there, given what the read brought,
 gets it next.
 
-A change whose event asked for the reload stays in `view()` until the read
-lands. It is drawn over the value, so every change of this session confirmed
-after it stays in `view()` too, drawn over it in the order they were made,
-until it leaves: a redo confirmed while an undo's page reload runs shows over
-the undo.
+A change of this session whose event asked for the reload is answered, and
+the value doesn't hold it until the read lands. Until then `view()` draws it
+in the place of its event: what the change shows, with every event confirmed
+since folded over that. So what the engine confirmed later shows later,
+whoever made it: a redo confirmed while an undo's page reload runs shows over
+the undo, and so does another session's change to the same record.
 
 The annotation records mirror
 (`packages/plugin/annotation/src/sync/records.ts`) re-reads only the pages a

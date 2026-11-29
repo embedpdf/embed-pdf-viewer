@@ -6,18 +6,21 @@
  * user makes a change (an update, a delete, or an undo that brings a record
  * back), the engine answers the oldest change it hasn't answered (its event
  * first, as both engines publish it), a read is made, a read's answer lands
- * or a page read fails, the stream loses events, or the app refreshes.
+ * or a page read fails. In one kind of run the stream also loses events and
+ * the app refreshes, which read everything; in the other, another session
+ * updates and deletes records meanwhile.
  *
  * An update's and a delete's event carries the record. An undo's names only
- * the page, so the mirror reads the page again and keeps the undo drawn until
- * that read lands. The engine makes a read at some point after it was asked
- * for: before or after a later change.
+ * the page, so the mirror reads the page again and draws the undo until that
+ * read lands. The engine makes a read at some point after it was asked for:
+ * before or after a later change.
  *
- * Every change is this session's and predicted exactly, so after every step
- * the view is the records with every change made so far applied in order,
- * whatever the engine has answered and whichever reads have landed. And a
- * change whose event carries the record is in the confirmed value the moment
- * the engine answers it, unless a full load runs.
+ * Every change of this session is predicted exactly, so after every step the
+ * view is what the engine holds with the changes it hasn't answered applied
+ * in order, whichever reads have landed: what was confirmed later shows over
+ * what was confirmed before, whoever made it. And a change whose event
+ * carries the record is in the confirmed value the moment the engine answers
+ * it, unless a full load runs.
  */
 import {
   toPageRef,
@@ -141,16 +144,19 @@ interface Call {
   answer(result: ChangeResult): void;
 }
 
-async function play(seed: number, steps: number) {
+/** `others`: another session changes records too, and nothing reads everything after the first load. */
+async function play(seed: number, steps: number, options: { others: boolean }) {
   const rng = random(seed);
   const START: Records = {
     11: { page: pageOf(11), title: 'a0' },
     12: { page: pageOf(12), title: 'b0' },
   };
-  /** What the engine holds: every change it has answered. */
+  /** What the engine holds: every change it has answered, and the other session's. */
   let truth = START;
-  /** What the user must see: every change made so far, in order. */
-  let shown = START;
+  /** The ops of this session the engine hasn't answered, in the order they were made. */
+  const unanswered: ChangeOp[] = [];
+  /** What the user must see: what the engine holds, with those applied in order. */
+  const shown = (): Records => unanswered.reduce(applyOp, truth);
   /** The text each deleted record had, for the undo that brings it back. */
   const deleted = new Map<number, string>();
   const calls: Call[] = [];
@@ -213,22 +219,52 @@ async function play(seed: number, steps: number) {
   const change = () => {
     version += 1;
     const kind = rng.below(10);
-    const present = NUMBERS.filter((each) => each in shown);
-    const gone = NUMBERS.filter((each) => !(each in shown) && deleted.has(each));
+    const seen = shown();
+    const present = NUMBERS.filter((each) => each in seen);
+    const gone = NUMBERS.filter((each) => !(each in seen) && deleted.has(each));
     let op: ChangeOp;
     if (kind < 3 && gone.length) {
       const objectNumber = rng.pick(gone);
       op = bringBack(objectNumber, deleted.get(objectNumber)!);
     } else if (kind < 6 && present.length) {
       const objectNumber = rng.pick(present);
-      deleted.set(objectNumber, shown[objectNumber]!.title);
+      deleted.set(objectNumber, seen[objectNumber]!.title);
       op = remove(objectNumber);
     } else {
       const objectNumber = rng.pick(NUMBERS);
       op = update(objectNumber, `t${version}`);
     }
-    shown = applyOp(shown, op);
+    unanswered.push(op);
     ctx.changes.stage({ label: { key: 'test.change' }, ops: [op] });
+  };
+
+  /** Another session updates or deletes a record: the engine holds it, and its event arrives. */
+  const otherSession = () => {
+    version += 1;
+    const objectNumber = rng.pick(NUMBERS);
+    const origin = {
+      kind: 'remote',
+      sessionId: 'them',
+      subject: null,
+      at: new Date(0).toISOString(),
+      serverSequence: null,
+    };
+    if (rng.chance(0.3) && objectNumber in truth) {
+      truth = applyOp(truth, remove(objectNumber));
+      ctx.emitDocumentEvent({
+        type: 'annotations.deleted',
+        objectNumber,
+        origin,
+      } as unknown as DocumentEvent);
+      return;
+    }
+    truth = applyOp(truth, update(objectNumber, `theirs${version}`));
+    ctx.emitDocumentEvent({
+      type: 'annotations.updated',
+      objectNumber,
+      entry: truth[objectNumber],
+      origin,
+    } as unknown as DocumentEvent);
   };
 
   /** The engine answers the oldest change: its event first, then the answer. */
@@ -236,6 +272,7 @@ async function play(seed: number, steps: number) {
     const call = calls[answered];
     if (!call) return null;
     answered += 1;
+    unanswered.shift();
     truth = applyOp(truth, call.op);
     const origin = {
       kind: 'local',
@@ -274,8 +311,8 @@ async function play(seed: number, steps: number) {
   /** The records are keyed by number, so two equal sets print the same. */
   const check = (label: string) => {
     const view = JSON.stringify(mirror.view());
-    if (view !== JSON.stringify(shown) && wrong.length < 3) {
-      wrong.push(`${label}: shows ${view}, expected ${JSON.stringify(shown)}`);
+    if (view !== JSON.stringify(shown()) && wrong.length < 3) {
+      wrong.push(`${label}: shows ${view}, expected ${JSON.stringify(shown())}`);
     }
   };
 
@@ -291,8 +328,10 @@ async function play(seed: number, steps: number) {
     } else if (move < 18) {
       if (reads.length) {
         const read = rng.pick(reads);
-        land(read, read.pages !== null && rng.chance(0.2));
+        land(read, !options.others && read.pages !== null && rng.chance(0.2));
       }
+    } else if (options.others) {
+      otherSession();
     } else if (move < 19) {
       ctx.emitDocumentEvent({
         type: 'stream.desynced',
@@ -322,20 +361,23 @@ async function play(seed: number, steps: number) {
     await tick();
     if (!reads.length && answered === calls.length) break;
   }
-  return { mirror, truth, shown, wrong, pending: ctx.changes.listPending().length };
+  return { mirror, truth, wrong, pending: ctx.changes.listPending().length };
 }
 
 describe('the changes of this session, interleaved with the reads of a mirror', () => {
-  for (const seed of Array.from({ length: 300 }, (_, index) => index + 1)) {
-    it(`shows every change made, in order, after every step (seed ${seed})`, async () => {
-      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const { mirror, truth, shown, wrong, pending } = await play(seed, 120);
-      errors.mockRestore();
-      expect(wrong).toEqual([]);
-      expect(pending).toBe(0);
-      expect(mirror.getStatus()).toBe('ready');
-      expect(mirror.get()).toEqual(truth);
-      expect(mirror.view()).toEqual(shown);
-    });
+  for (const others of [false, true]) {
+    for (const seed of Array.from({ length: 300 }, (_, index) => index + 1)) {
+      const kind = others ? 'another session writes too' : 'full loads and failed reads';
+      it(`shows what was confirmed and made, in order, after every step (seed ${seed}, ${kind})`, async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { mirror, truth, wrong, pending } = await play(seed, 120, { others });
+        errors.mockRestore();
+        expect(wrong).toEqual([]);
+        expect(pending).toBe(0);
+        expect(mirror.getStatus()).toBe('ready');
+        expect(mirror.get()).toEqual(truth);
+        expect(mirror.view()).toEqual(truth);
+      });
+    }
   }
 });

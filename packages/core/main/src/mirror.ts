@@ -13,7 +13,9 @@
  * `predict`. A change leaves the view once the mirror holds its answer: when
  * the last of its events folded (even before the answer itself arrives), or,
  * when a fold asked to read again, once that read (or a later full load)
- * lands.
+ * lands. Until then such a change is drawn in the place of its event: the
+ * events confirmed after it are folded over what it shows, so what the
+ * engine confirmed later shows later, whoever made it.
  *
  * The load protocol:
  *   1. The mirror subscribes to the event stream when it is created.
@@ -286,82 +288,88 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   let fullLoads = 0;
 
   /**
-   * Changes this mirror still shows though the engine answered them. One
-   * waits for a read: a fold asked to read again, or its event waits for a
-   * full load. `after`: the full loads started before; a later full load
-   * that lands holds the change too. A kept change is drawn over the value,
-   * so every change confirmed after it is drawn over it in turn: it is kept
-   * as `landed` (the value holds it), and leaves once none made before it
-   * still waits.
+   * Changes of this session the engine answered and the value doesn't hold
+   * yet: a fold asked to read again, and that read hasn't landed. `after`: the
+   * full loads started before; a later full load that lands holds the change.
    */
-  const kept = new Map<string, { change: QueuedChange; after: number; landed: boolean }>();
+  const waiting = new Map<string, { change: QueuedChange; after: number }>();
+  /**
+   * The value as it is drawn while a change waits: with what the change shows
+   * in the place of its event, and every event confirmed since folded over
+   * that, so what the engine confirmed later is drawn later, whoever made it.
+   * Null when no change waits: the value itself is drawn.
+   */
+  let drawn: V | null = null;
+  /**
+   * Changes of this session whose events wait for the full load that runs:
+   * shown over what is drawn until it lands. `after`: the full loads started
+   * before that one.
+   */
+  const kept = new Map<string, { change: QueuedChange; after: number }>();
   let keptVersion = 0;
   const folded = createFoldedChanges(env.changes);
+  /** What the view doesn't replay: the value holds it, or it is drawn in its place. */
+  const held = { has: (opId: string) => folded.has(opId) || waiting.has(opId) };
 
-  /** Keep the change an event belongs to until a read lands, when it's one of ours. */
-  const keepUntilRead = (event: DocumentEvent, after: number): string | null => {
+  /** The change of this session an event belongs to, also once it was answered and left the queue. */
+  const changeOf = (event: DocumentEvent): QueuedChange | undefined => {
     const opId = changeIdOf(event);
-    if (opId === null || !spec.predict) return null;
-    // An answered change has left the queue: one that is kept already is kept on.
-    const change = env.changes.find(opId) ?? kept.get(opId)?.change;
-    if (!change) return null;
-    kept.set(change.opId, { change, after, landed: false });
-    keptVersion += 1;
-    return change.opId;
+    if (opId === null || !spec.predict) return undefined;
+    return env.changes.find(opId) ?? waiting.get(opId)?.change ?? kept.get(opId)?.change;
   };
 
-  /** Keep the change of an event that folded while an older change waits for its read. */
-  const keepOverWaiting = (event: DocumentEvent): void => {
-    if (kept.size === 0) return;
-    const opId = changeIdOf(event);
-    const change = opId !== null ? env.changes.find(opId) : undefined;
-    if (!change || kept.has(change.opId)) return;
-    kept.set(change.opId, { change, after: fullLoads, landed: true });
+  /** Show the change of an event that waits for the running load, until that load lands. */
+  const keepUntilLoaded = (event: DocumentEvent): void => {
+    const change = changeOf(event);
+    // One that waits for a read is drawn in its place already.
+    if (!change || waiting.has(change.opId)) return;
+    kept.set(change.opId, { change, after: fullLoads - 1 });
     keptVersion += 1;
   };
 
-  /** The value holds these changes now. Each leaves the view once none made before it still waits. */
-  const release = (opIds: readonly string[]): void => {
-    for (const opId of opIds) {
-      const entry = kept.get(opId);
-      if (entry) entry.landed = true;
-    }
+  const releaseLoadedBy = (load: number): void => {
     const before = kept.size;
-    const oldestFirst = [...kept.values()].sort(
-      (left, right) => left.change.seq - right.change.seq,
-    );
-    for (const entry of oldestFirst) {
-      if (!entry.landed) break;
-      kept.delete(entry.change.opId);
-    }
+    for (const [opId, entry] of kept) if (entry.after < load) kept.delete(opId);
     if (kept.size === before) return;
     keptVersion += 1;
     env.notify();
   };
 
-  const releaseLoadedBy = (load: number): void =>
-    release([...kept].filter(([, entry]) => entry.after < load).map(([opId]) => opId));
+  /** `from` with what a waiting change shows. */
+  const drawOver = (from: V, change: QueuedChange): V =>
+    replay(from, [change], spec.predict!, env.report);
 
-  let viewMemo: { value: V; version: number; kept: number; view: V } | null = null;
+  /** An event folded over what is drawn. One that can't be folded there leaves it as it is. */
+  const foldDrawn = (from: V, event: DocumentEvent): V => {
+    try {
+      const result = spec.fold(from, event);
+      return isReload(result) ? from : result;
+    } catch {
+      return from;
+    }
+  };
+
+  let viewMemo: { from: V; version: number; kept: number; view: V } | null = null;
   const view = (): V => {
     const value = cell.read().value;
     if (!spec.predict) return value;
+    const from = drawn ?? value;
     const version = env.changes.version();
     if (
       viewMemo &&
-      viewMemo.value === value &&
+      viewMemo.from === from &&
       viewMemo.version === version &&
       viewMemo.kept === keptVersion
     ) {
       return viewMemo.view;
     }
     const next = replay(
-      value,
-      showingWith(env.changes, kept.values(), folded),
+      from,
+      showingWith(env.changes, kept.values(), held),
       spec.predict,
       env.report,
     );
-    viewMemo = { value, version, kept: keptVersion, view: next };
+    viewMemo = { from, version, kept: keptVersion, view: next };
     return next;
   };
 
@@ -373,11 +381,13 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     }
   };
 
-  const commit = (next: V, change: Omit<MirrorChange<V>, 'previous' | 'next'>): void => {
+  /** Write a folded value. False when it is the value already, or the instance closed. */
+  const commit = (next: V, change: Omit<MirrorChange<V>, 'previous' | 'next'>): boolean => {
     const previous = cell.read().value;
-    if (next === previous) return;
-    if (!cell.write({ ...cell.read(), value: next })) return;
+    if (next === previous) return false;
+    if (!cell.write({ ...cell.read(), value: next })) return false;
     announce({ ...change, previous, next });
+    return true;
   };
 
   const reloadInBackground = (): void => {
@@ -387,51 +397,50 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   };
 
   /** Read these pages: now, or with whatever else is asked for while a read runs. */
-  const reloadPagesInBackground = (pages: readonly PageRef[], keptFor: string | null): void => {
+  const reloadPagesInBackground = (pages: readonly PageRef[], waitingFor: string | null): void => {
     // A full load that comes next reads them too.
     if (wanted !== 'all') {
       wanted ??= { pages: new Map(), keptFor: [] };
       for (const page of pages) wanted.pages.set(encodePageKey(page), page);
-      if (keptFor !== null) wanted.keptFor.push(keptFor);
+      if (waitingFor !== null) wanted.keptFor.push(waitingFor);
     }
     read();
   };
 
-  /** An event that can't be folded: read what it asks for, and keep its change drawn until then. */
-  const readFor = (asked: MirrorReload, event: DocumentEvent): void => {
-    const pages = asked[RELOAD];
-    const keptFor = keepUntilRead(event, fullLoads);
-    if (pages === 'all' || !spec.loadPages) reloadInBackground();
-    else reloadPagesInBackground(pages, keptFor);
-  };
-
-  /** Fold an event over what a page reload read. One that can't be folded there is read for next. */
-  const foldOver = (value: V, event: DocumentEvent): V => {
-    let result: V | MirrorReload;
-    try {
-      result = spec.fold(value, event);
-    } catch (error) {
-      env.report(error);
-      wantAll();
-      return value;
+  /**
+   * An event that can't be folded: read what it asks for. Its change, when it
+   * is one of ours, waits for that read: the caller draws it in the event's place.
+   */
+  const readFor = (asked: MirrorReload, event: DocumentEvent): QueuedChange | null => {
+    const change = changeOf(event) ?? null;
+    if (change) {
+      waiting.set(change.opId, { change, after: fullLoads });
+      kept.delete(change.opId);
+      keptVersion += 1;
     }
-    if (!isReload(result)) return result;
-    readFor(result, event);
-    return value;
+    const pages = asked[RELOAD];
+    if (pages === 'all' || !spec.loadPages) reloadInBackground();
+    else reloadPagesInBackground(pages, change?.opId ?? null);
+    return change;
   };
 
   const reloadPages = async (request: PagesWanted): Promise<void> => {
     const pages = [...request.pages.values()];
-    // What the read is merged into: the value from before the events that arrive while it runs.
+    // What the read is merged into: the value from before the events that arrive while it runs,
+    // and what was drawn then, when a change waits for another read than this one.
     const base = cell.read().value;
+    const others = [...waiting.keys()].some((opId) => !request.keptFor.includes(opId));
+    const drawnBase = others ? drawn : null;
     const since: DocumentEvent[] = [];
     foldedSince = since;
     let next: V;
+    let nextDrawn: V | null;
     try {
       const merge = await spec.loadPages!(env.doc, pages, env.lifetime);
       foldedSince = null;
       if (!cell.live) return;
       next = merge(base);
+      nextDrawn = drawnBase === null ? null : merge(drawnBase);
     } catch (error) {
       foldedSince = null;
       if (isPluginError(error, 'instance-closed') || !cell.live) return;
@@ -440,16 +449,37 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       wantAll();
       return;
     }
-    // The engine may have made the read before these events. Folded over what it read, in
-    // the order they arrived, they hold in the value once: as they were folded at arrival.
-    for (const event of since) next = foldOver(next, event);
+    // The engine may have made the read before the events that arrived meanwhile. Folded over
+    // what it read, in the order they arrived, each holds in the value once, as it did when it
+    // was folded at arrival. One that can't be folded there is read for next, and drawn.
+    const waitingOn = new Set<string>();
+    for (const event of since) {
+      let result: V | MirrorReload;
+      try {
+        result = spec.fold(next, event);
+      } catch (error) {
+        env.report(error);
+        wantAll();
+        continue;
+      }
+      if (isReload(result)) {
+        const change = readFor(result, event);
+        if (!change) continue;
+        waitingOn.add(change.opId);
+        nextDrawn = drawOver(nextDrawn ?? next, change);
+        continue;
+      }
+      next = result;
+      if (nextDrawn !== null) nextDrawn = foldDrawn(nextDrawn, event);
+    }
+    // What the read brought holds the changes it was for, but one that waits for the next read too.
+    for (const opId of request.keptFor) if (!waitingOn.has(opId)) waiting.delete(opId);
     const previous = cell.read().value;
+    drawn = waiting.size > 0 ? nextDrawn : null;
+    keptVersion += 1;
     cell.write({ ...cell.read(), value: next });
     announce({ cause: 'load', event: null, pages, previous, next });
-    // A change the next read is for too stays until that read lands.
-    const coming = wanted;
-    if (coming === 'all') return;
-    release(request.keptFor.filter((opId) => !coming?.keptFor.includes(opId)));
+    env.notify();
   };
 
   const applyEvent = (event: DocumentEvent): void => {
@@ -464,12 +494,22 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     if (isReload(result)) {
       // An on-demand mirror nobody has asked for reads everything fresh when someone does.
       if (spec.onDemand && !started) return;
-      readFor(result, event);
+      const change = readFor(result, event);
+      if (!change) return;
+      drawn = drawOver(drawn ?? cell.read().value, change);
+      keptVersion += 1;
+      env.notify();
       return;
     }
     if (spec.predict && folded.add(event)) keptVersion += 1;
-    if (spec.predict) keepOverWaiting(event);
-    commit(result, { cause: 'event', event, pages: null });
+    // What is drawn takes the event too, before anything is told the value changed.
+    const before = drawn;
+    if (drawn !== null) {
+      drawn = foldDrawn(drawn, event);
+      keptVersion += 1;
+    }
+    const written = commit(result, { cause: 'event', event, pages: null });
+    if (!written && drawn !== before) env.notify();
   };
 
   env.onDocumentEvent((event) => {
@@ -481,7 +521,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     if (queued) {
       // Folded once the running load lands: shown until then.
       queued.push(event);
-      keepUntilRead(event, fullLoads - 1);
+      keepUntilLoaded(event);
     } else {
       // An event that starts a page reload is not one that arrived while it ran.
       const since = foldedSince;
@@ -507,12 +547,18 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       if (!cell.live || isPluginError(error, 'instance-closed')) return;
       cell.write({ ...cell.read(), status: statusOfFailure(error) });
       for (const event of pending) applyEvent(event);
+      // The value holds the changes whose events waited: they are no longer shown over it.
+      releaseLoadedBy(load + 1);
       throw error;
     }
     const pending = queued ?? [];
     queued = null;
     if (!cell.live) return;
     const previous = cell.read().value;
+    // The load holds every change that waited for a read. What waits from here on, the replay finds.
+    waiting.clear();
+    drawn = null;
+    keptVersion += 1;
     cell.write({ value: loaded.value, status: 'ready' });
     announce({ cause: 'load', event: null, pages: 'all', previous, next: loaded.value });
     const cursor = loaded.cursor ?? null;
@@ -554,6 +600,10 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     } finally {
       // In the same step as the last look at `wanted`: what is asked for after it starts anew.
       running = null;
+      // A full load the closing instance dropped: those who wait for it wait no longer.
+      const waitingForLoad = fullLoad;
+      fullLoad = null;
+      waitingForLoad?.resolve();
     }
   };
 

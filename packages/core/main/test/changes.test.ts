@@ -405,6 +405,32 @@ describe('when a change leaves the view', () => {
     expect(notes.view()).toBe(notes.get());
   });
 
+  it('another session’s change after one of ours, while a page read runs: theirs shows', async () => {
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    // An undo on note 1: its page read is on its way throughout.
+    ctx.changes.stage({ label: { key: 'history.undo' }, ops: [write(1, 'uno')] });
+    answer(0, (opId) => [
+      { type: 'annotations.restored', page, origin: own(opId) } as unknown as DocumentEvent,
+    ]);
+    await tick();
+    // We change note 2, the engine confirms it, and then someone else changes it.
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'mine')] });
+    answer(1, (opId) => [updated(2, 'mine', own(opId))]);
+    await tick();
+    ctx.emitDocumentEvent(updated(2, 'theirs', origin('remote')));
+    expect(notes.get()).toEqual({ 1: 'one', 2: 'theirs' });
+    expect(notes.view()).toEqual({ 1: 'uno', 2: 'theirs' });
+
+    pageLoads[0]!.resolve((value) => ({ ...value, 1: 'uno' }));
+    await notes.settled();
+    expect(notes.get()).toEqual({ 1: 'uno', 2: 'theirs' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
   it('a change that made two page reads: kept until the last one lands', async () => {
     const { ctx, notes, answer, pageLoads } = await loaded({
       pageReads: true,

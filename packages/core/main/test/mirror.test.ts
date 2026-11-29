@@ -595,6 +595,23 @@ describe('a page reload', () => {
     expect(mirror.get()).toEqual({ a: 'A', b: 'B' });
   });
 
+  it('lets a `refresh()` asked for while it runs settle when the document closes', async () => {
+    const { ctx, mirror, loads, pageReads } = await loadedWithPageReads({ a: 'A' });
+    ctx.emitDocumentEvent(restored());
+    // The full load waits for the page reload, which never lands: the document closes first.
+    let settled = 0;
+    const count = () => (settled += 1);
+    void mirror.refresh().then(count, count);
+    void mirror.ensureLoaded().then(count, count);
+    await ctx.destroy();
+    // The reads answer into a closed document.
+    pageReads[0]!.read.resolve({ a: 'A' });
+    loads[1]?.resolve({ value: { a: 'A' } });
+    await mirror.settled();
+    await settle();
+    expect(settled).toBe(2);
+  });
+
   it('does not hold up `ensureLoaded()` on a loaded mirror', async () => {
     const { ctx, mirror, loads, pageReads } = await loadedWithPageReads({ a: 'A' });
     ctx.emitDocumentEvent(restored());

@@ -295,6 +295,63 @@ describe('delete, undo, redo', () => {
     }
   });
 
+  it('shows an edit made outside this viewer over ours while the page read of an undo is on its way', async () => {
+    const booted = await boot();
+    try {
+      const { annotation, history, gate } = booted;
+      const square = await annotation.create(0, {
+        subtype: 'square',
+        box: { x: 100, y: 100, width: 60, height: 40 },
+      });
+      const circle = await annotation.create(0, {
+        subtype: 'circle',
+        box: { x: 300, y: 300, width: 60, height: 40 },
+        color: '#111111',
+      });
+      await booted.quiet();
+      history.clear();
+      await annotation.delete(square.annotation.ref);
+      await booted.quiet();
+      const colorOf = (each: Annotation | null | undefined) =>
+        (each as { color?: string } | null | undefined)?.color;
+      const circleRef = JSON.stringify(circle.annotation.ref);
+      const colorHeld = async () =>
+        colorOf(
+          (await gate.handle().annotations.list()).annotations.find(
+            (each) => JSON.stringify(each.ref) === circleRef,
+          ),
+        );
+
+      gate.hold();
+      await booted.step('undo');
+      for (let tries = 0; tries < 50 && gate.held() === 0; tries += 1) {
+        await new Promise((go) => setTimeout(go, 5));
+      }
+      // The square's page read is on its way. We recolor the circle, and the engine confirms it.
+      await annotation.update(circle.annotation.ref, { subtype: 'circle', color: '#222222' });
+      // Then it is recolored by a change this viewer didn't make: the engine's own verb.
+      await gate.handle().apply({
+        ops: [
+          {
+            type: 'annotations.update',
+            ref: circle.annotation.ref,
+            patch: { subtype: 'circle', color: '#333333' },
+          },
+        ],
+      });
+      await new Promise((go) => setTimeout(go, 50));
+      const held = await colorHeld();
+      expect(held).toBe('#333333');
+      expect(colorOf(annotation.get(circle.annotation.ref))).toBe(held);
+      gate.release();
+      await booted.quiet();
+      expect(colorOf(annotation.get(circle.annotation.ref))).toBe(held);
+    } finally {
+      letReadsLand(booted);
+      await booted.destroy();
+    }
+  });
+
   it('shows what the engine holds after the page read of the undo failed', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const booted = await boot();
