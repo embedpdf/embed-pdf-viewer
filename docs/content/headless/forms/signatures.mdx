@@ -460,7 +460,8 @@ for the last three.
 A mark in a signature field is its signer's to place, so drawing one takes what signing takes. A user
 with a `fields:sign` permission for one group signs that group's fields only, and draws marks only into
 them, so the checks take the field. See [Signers and groups](/docs/engine/forms/groups). On a
-signed document, the engine also refuses what its signatures forbid.
+signed document, the engine also refuses what its signatures forbid: `canSign(field)` and
+`canFill(field)` are `false` for a signature field an earlier signature locked.
 
 ## Good to know
 

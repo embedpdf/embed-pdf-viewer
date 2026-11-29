@@ -19,7 +19,8 @@
  *
  * A field is `yours` while the user fills it in: the session may, the box takes input (it isn't
  * read-only, and the `fillable` setting lets people), and the field still takes a value. A
- * field a signature locked is read-only, so it isn't yours, whoever signed. The viewer paints
+ * field a signature locked isn't yours, whoever signed: the session may no longer fill it in
+ * (`canFill`), with or without the read-only flag a signing here also sets. The viewer paints
  * only such a box: its tint (`accent`: its group's color, else `fields.anyoneTintColor` for a
  * field anyone fills in, else `fields.tintColor`), an edge where it has no border of its own,
  * and its placeholder. Every other box looks as the PDF has it. None of it is ever written into
@@ -85,15 +86,19 @@ interface FormWidgetItemBase extends WidgetPlace {
    * (`{ kind: 'unassigned' }`). `groupId` alone reads the same for the last two.
    */
   assignment: FieldAssignment;
-  /** The session may fill the field in, or sign it for a signature field: its permissions alone. */
+  /**
+   * The session may fill the field in, or sign it for a signature field: its permissions, and
+   * no signed signature locked the field (`lockedBy`). The `fillable` setting and the field's
+   * read-only flag don't change it.
+   */
   canFill: boolean;
   /**
    * The field is the user's to fill in: the session may fill it in (`canFill`), the box takes
    * input (the `fillable` setting lets people, so it isn't `disabled`), and the field still
    * takes a value (it isn't a push button, unless an image field, nor read-only, nor a signed
-   * signature). A field a
-   * signature locked is read-only. The viewer paints only such a box: its tint, its edge and
-   * its placeholder. Every other box looks as the PDF has it.
+   * signature). A field a signature locked is none: `canFill` is `false` for it. The viewer
+   * paints only such a box: its tint, its edge and its placeholder. Every other box looks as
+   * the PDF has it.
    */
   yours: boolean;
   /** The form asks for a value: the field's Required flag. */
@@ -140,7 +145,10 @@ interface FormWidgetItemBase extends WidgetPlace {
   accent: RecordAccent | null;
   /** How the widget looks in the PDF. */
   look: FormWidgetLook;
-  /** A read-only field, no permission to fill, filling it turned off (`fillable`), or a write on its way: draw it, don't take input. */
+  /**
+   * A read-only field, no permission to fill, a field a signature locked, filling it turned off
+   * (`fillable`), or a write on its way: draw it, don't take input.
+   */
   disabled: boolean;
   /**
    * Accessible name: the field's tooltip (`/TU`) when it has one, else its full name. A radio
@@ -293,7 +301,7 @@ const UNDRESSED: WidgetDress = Object.freeze({});
  * Project one widget of a field into a fill control. `fillable`: people fill
  * the field in by hand (a signature field: sign it), which the box is
  * `disabled` and not `yours` without; `canFill`: the session's permission
- * alone, which the `fillable` setting doesn't change; `dress`: what the box
+ * and no lock on the field, which the `fillable` setting doesn't change; `dress`: what the box
  * shows beside its field ({@link WidgetDress}). Null for kinds with no fill
  * control.
  */
@@ -443,7 +451,7 @@ export interface WidgetDressSources {
 /**
  * Project one page's widgets into fill controls, each disabled when people
  * don't fill its field in by hand (`mayFillByHand`), each saying whether the
- * session may fill it in, or sign it (`mayFill`, its permissions alone), and
+ * session may fill it in, or sign it (`mayFill`: its permissions, and no lock on the field), and
  * each dressed from `sources`: a radio button's place in its group, who fills
  * the field in (its group's label, or Anyone's) and its tint, its purpose's
  * label, the signing date's hint, and whether an armed stamp's preview sits in it.

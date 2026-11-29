@@ -465,14 +465,16 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   // ── permissions ──
   /**
    * Whether signing this field is allowed: `doc.sign`, or a `fields:sign`
-   * permission for its group. `false` for a field the form doesn't have. A
-   * per-call key or two-step signing needs no `key` setting.
+   * permission for its group. `false` for a field the form doesn't have, and
+   * for one an earlier signature locked (its `lockedBy`): the engine signs no
+   * locked field. A per-call key or two-step signing needs no `key` setting.
    */
   canSign(field: FormFieldRef): boolean;
   /**
    * Whether drawing a mark into this field without signing is allowed. A
    * mark in a signature field is its signer's to place, so it takes what
-   * signing takes: `doc.sign`, or a `fields:sign` permission for its group.
+   * signing takes: `doc.sign`, or a `fields:sign` permission for its group,
+   * and a field no earlier signature locked.
    */
   canFill(field: FormFieldRef): boolean;
   /** Whether a certification may be offered: the `allowCertify` setting and `doc.sign.certify`. */
