@@ -340,7 +340,8 @@ export type FormFieldFlagSetting =
  * group. A field has it only while the document has groups. `assignment`
  * says who fills the field in, whole: its `options` are the assignments the
  * user may give it (`canAssign()`), the field's own among them, and never
- * `{ kind: 'anyone' }` on a signature field. Its value is the field's
+ * `{ kind: 'anyone' }` on a signature field or on the day of signing (the
+ * purpose `date-signed`), which are one signer's. Its value is the field's
  * `assignment`, and `update({ assignment })` writes it. A panel that draws
  * `assignment` leaves `groupId` out: `groupId` stays for a panel that knows
  * only groups. The `purpose`
@@ -704,7 +705,9 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   getFieldSettings(field: FormFieldRef): FormFieldSettings | null;
   /**
    * Check the required fields you may fill in: `missing` lists the empty ones
-   * in page order. Another signer's fields are theirs to fill.
+   * in page order. Another signer's fields are theirs to fill. The day of
+   * signing (the purpose `date-signed`) is never listed: nobody types it, so
+   * nobody is asked for it.
    */
   validate(): FormValidation;
   /** Every value, keyed by full name, as plain data. Fields without a value are left out. */
@@ -889,8 +892,9 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    * Say who the next fields are for: a field placed with a tool gets this
    * assignment, a group (`{ kind: 'group', groupId }`), anyone
    * (`{ kind: 'anyone' }`: every signer may fill it in), or nobody
-   * (`{ kind: 'unassigned' }`). The signature tool places nothing while it
-   * is anyone: one signer signs a signature field. Fires
+   * (`{ kind: 'unassigned' }`). The signature tool and the Date signed tool
+   * place nothing while it is anyone: a signature field and the day of
+   * signing are one signer's. Fires
    * `onDesignGroupChanged`. Throws `permission-denied` for an assignment the
    * user may not give (`canAssign`).
    */

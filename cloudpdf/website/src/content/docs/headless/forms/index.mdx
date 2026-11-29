@@ -132,7 +132,8 @@ if (!valid) form.focus(missing[0].ref);
 
 `missing` lists the required fields that are empty, in page order, so you can take the user to the
 first one: `focus()` brings it into view and puts the cursor in it. Only the fields the user may fill
-in count: another signer's are theirs to fill.
+in count: another signer's are theirs to fill. A [`date-signed`](forms/building#what-a-field-is-for)
+field never counts: nobody types the day of signing, so nobody is asked for it.
 
 <Example name="form/validate" />
 
@@ -365,8 +366,8 @@ is read-only.
 - **A read-only field is filled in too.** Read-only stops people from typing, not your code: make
   a name field read-only when the signer shouldn't change the name you know.
 - **The date is written, never asked.** A `date-signed` field is read-only, shows the date as
-  text, and says "Filled in when you sign" as its tooltip. It isn't on the list of
-  [what's still to fill in](#check-required-fields).
+  text, and says "Filled in when you sign" as its tooltip. It is never on the list of
+  [what's still to fill in](#check-required-fields), required or not.
 - **A date already written stays,** as any value does: a person who comes back on a later day
   keeps the date `prefill()` wrote the first time.
 - **Neither is a purpose of your own.** Any word is a purpose, and the field keeps it, but the

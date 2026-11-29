@@ -80,13 +80,43 @@ const lenderOf = (paint: Partial<AnnotationLender>): AnnotationLender => ({
   ...paint,
 });
 
+/** The lent record as the page paints it now. */
+const lentItemIn = (harness: ReturnType<typeof annotationHarness>) =>
+  harness.capability
+    .listPageItems(PAGE)
+    .find((item) => item.ref?.kind === 'objectNumber' && item.ref.objectNumber === 77);
+
 /** The lent record as the page paints it. */
 const lentItemOf = (lender: AnnotationLender) => {
   const harness = annotationHarness();
   harness.capability.lend(lender);
-  return harness.capability
-    .listPageItems(PAGE)
-    .find((item) => item.ref?.kind === 'objectNumber' && item.ref.objectNumber === 77);
+  return lentItemIn(harness);
+};
+
+/**
+ * A lender whose paint the test changes: `list()` has it hand out its records again, the same
+ * rows in a new object, as it does when anything it paints by has changed.
+ */
+const repaintingLender = (first: Partial<AnnotationLender>) => {
+  let rows = ROWS;
+  let paint = first;
+  const harness = annotationHarness();
+  harness.capability.lend(
+    lenderOf({
+      records: () => rows,
+      paintOf: (record) => paint.paintOf?.(record) ?? null,
+    }),
+  );
+  return {
+    harness,
+    repaint(next: Partial<AnnotationLender>) {
+      paint = next;
+      rows = { ...rows };
+    },
+    list() {
+      rows = { ...rows };
+    },
+  };
 };
 
 describe('a lent record’s paint', () => {
@@ -143,5 +173,63 @@ describe('a lent record’s paint', () => {
     expect(item).toBeDefined();
     expect(item).not.toHaveProperty('accent');
     expect(item).not.toHaveProperty('lentScene');
+  });
+});
+
+describe('a lent record’s paint, when its lender lists its records again', () => {
+  const OTHER_SCENE: readonly SceneNode[] = [];
+  const drawn = () => SCENE;
+  const drawnAnew = () => OTHER_SCENE;
+
+  it('loses its drawing when the lender draws it no more', () => {
+    const { harness, repaint } = repaintingLender({ paintOf: () => ({ painter: drawn }) });
+    expect(lentItemIn(harness)!.lentScene!()).toBe(SCENE);
+    repaint({ paintOf: () => null });
+    expect(lentItemIn(harness)).toBeDefined();
+    expect(lentItemIn(harness)).not.toHaveProperty('lentScene');
+  });
+
+  it('gets a drawing when the lender starts to draw it', () => {
+    const { harness, repaint } = repaintingLender({ paintOf: () => null });
+    expect(lentItemIn(harness)).not.toHaveProperty('lentScene');
+    repaint({ paintOf: () => ({ painter: drawn }) });
+    expect(lentItemIn(harness)!.lentScene!()).toBe(SCENE);
+  });
+
+  it('is drawn by the lender’s new drawing', () => {
+    const { harness, repaint } = repaintingLender({ paintOf: () => ({ painter: drawn }) });
+    expect(lentItemIn(harness)!.lentScene!()).toBe(SCENE);
+    repaint({ paintOf: () => ({ painter: drawnAnew }) });
+    expect(lentItemIn(harness)!.lentScene!()).toBe(OTHER_SCENE);
+  });
+
+  it('stays the record it was while the lender hands out the same drawing and the same paint', () => {
+    const { harness, list } = repaintingLender({
+      paintOf: () => ({
+        painter: drawn,
+        accent: { color: '#0891b2', strength: 0.16, setting: 'form.fields.anyoneTintColor' },
+        placeholder: { text: 'Name', color: '#64748b' },
+        outline: { color: null },
+      }),
+    });
+    // The page's item is made once per record: the same item is the same record.
+    const before = lentItemIn(harness);
+    expect(before).toBeDefined();
+    expect(lentItemIn(harness)).toBe(before);
+    list();
+    expect(lentItemIn(harness)).toBe(before);
+  });
+
+  it('loses its drawing for a lender without `paintOf` too', () => {
+    let rows = ROWS;
+    let painter: AnnotationLender['painter'] = () => drawn;
+    const harness = annotationHarness();
+    harness.capability.lend(
+      lenderOf({ records: () => rows, painter: (record) => painter!(record) }),
+    );
+    expect(lentItemIn(harness)!.lentScene!()).toBe(SCENE);
+    painter = () => null;
+    rows = { ...rows };
+    expect(lentItemIn(harness)).not.toHaveProperty('lentScene');
   });
 });

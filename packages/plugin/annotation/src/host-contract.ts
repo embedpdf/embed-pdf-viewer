@@ -150,7 +150,11 @@ export interface AnnotationLender {
    * while it holds nothing (`placeholder`: what an empty form field is for), and its edge when
    * it has no border of its own and no accent (`outline`: so a form field with no look shows in
    * design mode). `null` for a record it paints nothing over. Read again whenever
-   * {@link records} hands out a new object.
+   * {@link records} hands out a new object, and what it answers then is what shows: the accent,
+   * the placeholder and the outline are compared by what they say, the `painter` as the function
+   * it is. So hand out the same function while it draws the record the same, and another one
+   * when it draws it another way; a new function every time is right, and makes the record again
+   * every time.
    */
   paintOf?(record: Annotation): LentPaint | null;
   /**

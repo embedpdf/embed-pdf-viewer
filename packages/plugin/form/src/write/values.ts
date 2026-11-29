@@ -54,8 +54,11 @@ export function createValueWrites(
     operation: string,
     options?: OperationOptions,
   ): Promise<FormSetValueResult> => {
+    // Who may write a value, and what checks it (the form's scripts, the field's own format),
+    // is in the form's fields: a write made before they are read waits for them, as a batch does.
+    if (!fields.view().snapshot) await fields.settled();
     const known = fieldByRef(fields.view(), ref);
-    // A field the form doesn't show yet is the engine's to answer (`not-found`).
+    // A field the form doesn't have is the engine's to answer (`not-found`).
     if (known) rights.assertMayFill(known, operation);
     const { result } = await fill(
       {
