@@ -104,6 +104,23 @@ describe("Acrobat's import-icon script", () => {
       expect([script, isImportIconScript(script)]).toEqual([script, false]);
     }
   });
+
+  test('a long script from a file is read in one pass', () => {
+    // A pattern that lets two runs of white space share one run of spaces takes minutes here.
+    const spaces = ' '.repeat(200_000);
+    const started = performance.now();
+    for (const [script, expected] of [
+      [`${spaces}event.target.buttonImportIcon()${spaces}`, true],
+      [`event${spaces}.target.buttonImportIcon(${spaces});${spaces}`, true],
+      [`event.target.buttonImportIcon()${spaces}x`, false],
+      [`event.target.buttonImportIcon();${spaces}x`, false],
+      [`event.target.buttonImportIcon(${spaces})${spaces};${spaces};`, false],
+      [`${spaces}x`, false],
+    ] as const) {
+      expect(isImportIconScript(script)).toBe(expected);
+    }
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });
 
 describe("a widget's press", () => {

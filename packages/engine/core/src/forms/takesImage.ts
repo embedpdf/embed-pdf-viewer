@@ -25,8 +25,13 @@ export const IMPORT_ICON_SCRIPT = 'event.target.buttonImportIcon();';
  * The call and nothing else: white space wherever a script allows it, and
  * one `;` after it or none. A script that goes on after the call, or wraps
  * it, is another script.
+ *
+ * The script comes from the file, so the pattern has to read a long one in
+ * one pass: the white space after the `;` belongs to the `;`. Two runs of
+ * white space with only an optional `;` between them could share one run of
+ * spaces in every way, and a script with a long run would take minutes.
  */
-const IMPORT_ICON_CALL = /^\s*event\s*\.\s*target\s*\.\s*buttonImportIcon\s*\(\s*\)\s*;?\s*$/;
+const IMPORT_ICON_CALL = /^\s*event\s*\.\s*target\s*\.\s*buttonImportIcon\s*\(\s*\)\s*(?:;\s*)?$/;
 
 /** Whether `script` is Acrobat's import-icon call and nothing else. */
 export function isImportIconScript(script: string): boolean {
