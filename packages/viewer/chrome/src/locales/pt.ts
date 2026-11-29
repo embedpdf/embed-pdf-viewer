@@ -504,6 +504,7 @@ export const pt: Locale = {
       settings: {
         name: 'Nome',
         tooltip: 'Dica de ferramenta',
+        placeholder: 'Espaço reservado',
         required: 'Obrigatório',
         readOnly: 'Somente leitura',
         noExport: 'Não exportar',

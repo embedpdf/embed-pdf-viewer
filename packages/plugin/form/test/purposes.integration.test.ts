@@ -3,6 +3,8 @@
  * tool keeps its purpose through a save, an empty one shows its purpose's label, `prefill()`
  * writes the session's own values as one change, a date field made here reads as one after a
  * save, and a date is checked and shown the same way with the document's scripts on and off.
+ * An empty field shows its own placeholder, the text its author wrote, before its purpose's
+ * label: while filling, in design mode and in a tool's ghost.
  */
 import { createKernel, timerClock, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
@@ -10,6 +12,7 @@ import { createLocalEngine } from '@embedpdf/engine';
 import { BANDS_PNG, CHANGE_FIXTURE_PDF } from '@embedpdf/engine-core/conformance';
 import {
   annotationKey,
+  FIELD_PLACEHOLDER_MAX_LENGTH,
   type AnnotationRef,
   type Change,
   type ChangeOp,
@@ -770,6 +773,391 @@ describe('what a field is for, on a real engine', () => {
       await vi.waitFor(() => expect(shown()).toBe('Signature'));
     } finally {
       signer.destroy();
+    }
+  });
+});
+
+describe('a field’s own placeholder, on a real engine', () => {
+  const HEBREW = '\u05e9\u05dd \u05de\u05dc\u05d0';
+  const IBAN = 'NL12 ABCD 0123 4567 89';
+
+  it('an empty field shows its own placeholder, else its purpose’s label, else nothing', async () => {
+    const session = await boot(
+      await formWith([
+        { name: 'own', placeholder: IBAN },
+        { name: 'both', purpose: 'name', placeholder: 'Your full name' },
+        { name: 'labelled', purpose: 'email' },
+        { name: 'neither' },
+        { name: 'filled', placeholder: 'Your city', value: 'Utrecht' },
+        // The engine keeps one with every kind; a checkbox has no room to show it.
+        { name: 'box', kind: 'checkbox', placeholder: 'Tick to agree' },
+      ]),
+    );
+    try {
+      const { form } = session;
+      const shown = () =>
+        Object.fromEntries(
+          ['own', 'both', 'labelled', 'neither', 'filled', 'box'].map((name) => [
+            name,
+            session.boxOf(name)!.placeholder,
+          ]),
+        );
+      expect(shown()).toEqual({
+        own: IBAN,
+        both: 'Your full name',
+        labelled: 'Email',
+        neither: null,
+        filled: null,
+        box: null,
+      });
+      // The words are what the box shows, never the field's value.
+      expect(form.get(ref('own'))).toMatchObject({ placeholder: IBAN, value: '' });
+      expect(form.get(ref('box'))).toMatchObject({ placeholder: 'Tick to agree', checked: false });
+
+      // Taken away, the purpose's label shows; given one, a field with a label shows its own.
+      await form.update(ref('both'), { placeholder: null });
+      await form.update(ref('labelled'), { placeholder: 'name@example.com' });
+      await form.update(ref('neither'), { placeholder: 'Anything' });
+      expect(shown()).toMatchObject({
+        both: 'Name',
+        labelled: 'name@example.com',
+        neither: 'Anything',
+      });
+
+      // It hides while the field holds a value, and shows when the field is empty again.
+      await form.setValue(ref('own'), { value: 'NL91 ABNA 0417 1643 00' });
+      expect(session.boxOf('own')).toMatchObject({ empty: false, placeholder: null });
+      await form.setValue(ref('own'), { value: '' });
+      expect(session.boxOf('own')).toMatchObject({ empty: true, placeholder: IBAN });
+      await form.setValue(ref('filled'), { value: '' });
+      expect(session.boxOf('filled')).toMatchObject({ placeholder: 'Your city' });
+      // A fill never writes it.
+      expect(form.get(ref('own'))!.placeholder).toBe(IBAN);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('it is its author’s text: shown as written in any language, where a label is translated', async () => {
+    const session = await boot(
+      await formWith([
+        { name: 'who', purpose: 'name', placeholder: HEBREW },
+        { name: 'mail', purpose: 'email' },
+      ]),
+      { locale: 'nl' },
+    );
+    try {
+      const i18n = session.kernel.capability(I18nToken);
+      await vi.waitFor(() => expect(i18n.getLocale()).toBe('nl'));
+      expect(session.boxOf('who')).toMatchObject({ placeholder: HEBREW });
+      expect(session.boxOf('mail')).toMatchObject({ placeholder: 'E-mail' });
+      await i18n.setLocale('en');
+      expect(session.boxOf('who')).toMatchObject({ placeholder: HEBREW });
+      expect(session.boxOf('mail')).toMatchObject({ placeholder: 'Email' });
+      // The app's own words for a purpose change the label, and never a field's own text.
+      i18n.addTranslations('en', { form: { purposes: { name: 'Full name', email: 'Mail' } } });
+      expect(session.boxOf('who')).toMatchObject({ placeholder: HEBREW });
+      expect(session.boxOf('mail')).toMatchObject({ placeholder: 'Mail' });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('while filling, only a field that is yours shows it', async () => {
+    const buyer = await boot(
+      await formWith([
+        { name: 'mine', placeholder: IBAN, groupId: 'buyer' },
+        { name: 'theirs', placeholder: IBAN, groupId: 'seller' },
+        { name: 'nobody', placeholder: IBAN },
+        { name: 'locked', placeholder: IBAN, groupId: 'buyer', readOnly: true },
+      ]),
+      {
+        scope: ['doc.open', 'doc.render', 'doc.forms.read', 'fields:fill:group=buyer'],
+        identity: { ...DANA, groupId: 'buyer' },
+      },
+    );
+    try {
+      expect(buyer.boxOf('mine')).toMatchObject({ yours: true, placeholder: IBAN });
+      for (const name of ['theirs', 'nobody', 'locked']) {
+        expect(buyer.boxOf(name)).toMatchObject({ yours: false, placeholder: null });
+      }
+      // The field still holds it: what a box shows is one thing, what the field has another.
+      expect(buyer.form.get(ref('theirs'))!.placeholder).toBe(IBAN);
+    } finally {
+      buyer.destroy();
+    }
+  });
+
+  it('a signature field, a dropdown and an image field show their own, where each puts it', async () => {
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    try {
+      const { form } = sender;
+      const signature = await sender.place('form-signature', { x: 120, y: 200 });
+      const dropdown = await sender.place('form-combobox', { x: 120, y: 300 });
+      const initials = await sender.place('form-initials', { x: 120, y: 400 });
+      const button = await sender.place('form-button', { x: 120, y: 500 });
+      await form.update(signature.ref, { placeholder: 'Sign here' });
+      await form.update(dropdown.ref, { placeholder: 'Pick a day' });
+      await form.update(initials.ref, { placeholder: 'Your initials' });
+      // A push button that is no image field keeps one and shows none.
+      await form.update(button.ref, { placeholder: 'Press' });
+      expect(form.get(button.ref)!.placeholder).toBe('Press');
+
+      sender.interaction.activateTool('pointer');
+      await vi.waitFor(() => expect(sender.boxOf(initials.name)?.control).toBe('image'));
+      // Each over its purpose's label ("Signature", "Initials"), centred where a mark or a
+      // picture goes, and where the text goes in a dropdown.
+      expect(sender.boxOf(signature.name)).toMatchObject({
+        purpose: 'signature',
+        placeholder: 'Sign here',
+        placeholderAlign: 'center',
+      });
+      expect(sender.boxOf(dropdown.name)).toMatchObject({
+        placeholder: 'Pick a day',
+        placeholderAlign: 'left',
+      });
+      expect(sender.boxOf(initials.name)).toMatchObject({
+        purpose: 'initials',
+        placeholder: 'Your initials',
+        placeholderAlign: 'center',
+      });
+      expect(sender.boxOf(button.name)).toMatchObject({ control: 'button', placeholder: null });
+    } finally {
+      sender.destroy();
+    }
+  });
+
+  it('a tool gives its fields one: the ghost, design mode and filling show the same text', async () => {
+    const designer = await boot(CHANGE_FIXTURE_PDF.slice(), {
+      config: {
+        fields: { placeholder: '#64748b' },
+        tools: [
+          { id: 'form-iban', extends: 'form-text', field: { placeholder: IBAN } },
+          // Over a built-in tool's purpose: the field keeps the purpose and shows its own text.
+          { id: 'form-email', field: { placeholder: HEBREW } },
+        ],
+      },
+    });
+    try {
+      const { form, annotation, interaction, page } = designer;
+      const hover = (tool: string, at: { x: number; y: number }) => {
+        interaction.activateTool(tool);
+        interaction.dispatchPointer({
+          phase: 'move',
+          viewport: { x: 0, y: 0 },
+          page: { ref: page, point: at },
+          modifiers: { shift: false, alt: false, ctrl: false, meta: false },
+        });
+        return annotation.listPageItems(page).find((item) => item.source === 'ghost');
+      };
+      const lentOf = (field: FormField) =>
+        annotation
+          .listPageItems(page)
+          .find((item) => item.id === annotationKey(designer.widgetOf(field)));
+
+      const ghost = hover('form-iban', { x: 120, y: 200 })!;
+      expect(ghost.placeholder).toEqual({ text: IBAN, color: '#64748b' });
+      const placed = await designer.place('form-iban', { x: 120, y: 200 });
+      expect(placed).toMatchObject({ kind: 'text', purpose: null, placeholder: IBAN, value: '' });
+      // Placed where the ghost was, the lent field paints the same placeholder.
+      await vi.waitFor(() => expect(lentOf(placed)?.placeholder).toEqual(ghost.placeholder));
+
+      const mailGhost = hover('form-email', { x: 120, y: 300 })!;
+      expect(mailGhost.placeholder).toEqual({ text: HEBREW, color: '#64748b' });
+      const mail = await designer.place('form-email', { x: 120, y: 300 });
+      expect(mail).toMatchObject({ purpose: 'email', placeholder: HEBREW });
+      await vi.waitFor(() => expect(lentOf(mail)?.placeholder?.text).toBe(HEBREW));
+
+      // Filling shows what design mode showed.
+      interaction.activateTool('pointer');
+      expect(designer.boxOf(placed.name)).toMatchObject({ placeholder: IBAN });
+      expect(designer.boxOf(mail.name)).toMatchObject({ purpose: 'email', placeholder: HEBREW });
+
+      // It is in the file: another session reads it, and shows it.
+      const reader = await boot(await designer.doc.download());
+      try {
+        expect(reader.form.get(ref(placed.name))!.placeholder).toBe(IBAN);
+        expect(reader.boxOf(mail.name)).toMatchObject({ placeholder: HEBREW });
+      } finally {
+        reader.destroy();
+      }
+    } finally {
+      designer.destroy();
+    }
+  });
+
+  it('a lent field follows its own placeholder, and another field stays the record it was', async () => {
+    // A field on each of two pages: a page's items are made again only when one of its records is.
+    const author = await engine.open(
+      { kind: 'bytes', id: `author-${Math.random()}`, bytes: CHANGE_FIXTURE_PDF.slice() },
+      { scope: ['*'] },
+    );
+    const [first, second] = (await author.pages.list()).pages.map((page) => page.ref);
+    const rect = { x: 40, y: 40, width: 160, height: 24 };
+    await author.forms.create({
+      kind: 'text',
+      name: 'who',
+      purpose: 'name',
+      widgets: [{ page: first!, rect }],
+    });
+    await author.forms.create({ kind: 'text', name: 'plain', widgets: [{ page: second!, rect }] });
+    const bytes = await author.download();
+    await author.close();
+
+    const designer = await boot(bytes);
+    try {
+      const { form, annotation, interaction, page } = designer;
+      const other = designer.widgetOf(form.get(ref('plain'))!).page;
+      await form.ensureLoaded(other);
+      interaction.activateTool('form-edit');
+      const itemOf = (name: string, on: PageRef) =>
+        annotation
+          .listPageItems(on)
+          .find((item) => item.id === annotationKey(designer.widgetOf(form.get(ref(name))!)));
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.text).toBe('Name'));
+      await vi.waitFor(() => expect(itemOf('plain', other)?.lentScene).toBeDefined());
+      const before = itemOf('plain', other);
+
+      // Its own text over the label, then another, then none: the label again.
+      await form.update(ref('who'), { placeholder: 'Your full name' });
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.text).toBe('Your full name'));
+      await form.update(ref('who'), { placeholder: HEBREW });
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.text).toBe(HEBREW));
+      await form.update(ref('who'), { placeholder: null });
+      await vi.waitFor(() => expect(itemOf('who', page)?.placeholder?.text).toBe('Name'));
+      // The field whose paint never changed is the record it was.
+      expect(itemOf('plain', other)).toBe(before);
+
+      // A field with no purpose gets one, and loses it.
+      await form.update(ref('plain'), { placeholder: 'Anything' });
+      await vi.waitFor(() => expect(itemOf('plain', other)?.placeholder?.text).toBe('Anything'));
+      await form.update(ref('plain'), { placeholder: null });
+      await vi.waitFor(() => expect(itemOf('plain', other)?.placeholder).toBeUndefined());
+    } finally {
+      designer.destroy();
+    }
+  });
+
+  it('it is a setting next to the tooltip: read, written, cleared, undone in one step, kept by a copy', async () => {
+    const designer = await boot(
+      await formWith([
+        { name: 'iban' },
+        { name: 'box', kind: 'checkbox' },
+        { name: 'pick', kind: 'combobox' },
+        { name: 'sign', kind: 'signature' },
+      ]),
+    );
+    try {
+      const { form } = designer;
+      const keysOf = (name: string) =>
+        form.getFieldSettings(ref(name))!.properties.map((each) => each.key);
+      const settings = form.getFieldSettings(ref('iban'))!;
+      expect(keysOf('iban').slice(0, 4)).toEqual([
+        'name',
+        'alternateName',
+        'placeholder',
+        'required',
+      ]);
+      // A line of text a panel writes without the white space at its ends, and as none when
+      // empty, in an input that stops at the most characters the engine keeps.
+      const limitOf = (name: string) => {
+        const setting = form
+          .getFieldSettings(ref(name))!
+          .properties.find((each) => each.key === 'placeholder');
+        return setting && 'maxLength' in setting ? setting.maxLength : undefined;
+      };
+      expect(settings.properties.find((each) => each.key === 'placeholder')).toEqual({
+        key: 'placeholder',
+        control: 'text',
+        label: 'Placeholder',
+        labelKey: 'form.settings.placeholder',
+        trimmed: true,
+        maxLength: FIELD_PLACEHOLDER_MAX_LENGTH,
+      });
+      expect(settings.values.placeholder).toBe(null);
+      // The kinds whose box shows one have the setting, with the same limit; a checkbox has none.
+      expect(['iban', 'pick', 'sign'].map(limitOf)).toEqual([
+        FIELD_PLACEHOLDER_MAX_LENGTH,
+        FIELD_PLACEHOLDER_MAX_LENGTH,
+        FIELD_PLACEHOLDER_MAX_LENGTH,
+      ]);
+      expect(keysOf('box')).not.toContain('placeholder');
+      // The limit is the setting's own: the field's `maxLength` is another setting, of its value.
+      expect(keysOf('iban')).toContain('maxLength');
+      expect(settings.values.maxLength).toBe(null);
+
+      await form.update(ref('iban'), { placeholder: IBAN });
+      expect(form.getFieldSettings(ref('iban'))!.values.placeholder).toBe(IBAN);
+      expect(designer.boxOf('iban')).toMatchObject({ placeholder: IBAN });
+      expect(designer.sent.at(-1)).toMatchObject([
+        { type: 'forms.update', patch: { placeholder: IBAN } },
+      ]);
+
+      // Text the engine would refuse is refused before anything shows or is sent: never trimmed.
+      const sentBefore = designer.sent.length;
+      const tooLong = 'p'.repeat(FIELD_PLACEHOLDER_MAX_LENGTH + 1);
+      for (const placeholder of ['', ' padded ', tooLong]) {
+        await expect(form.update(ref('iban'), { placeholder })).rejects.toMatchObject({
+          code: 'invalid-input',
+        });
+        await expect(
+          form.create({ kind: 'text', name: 'never_made', placeholder }),
+        ).rejects.toMatchObject({ code: 'invalid-input' });
+      }
+      expect(designer.sent.length).toBe(sentBefore);
+      expect(form.get(ref('iban'))!.placeholder).toBe(IBAN);
+      expect(form.get(ref('never_made'))).toBeNull();
+
+      // A copy keeps it.
+      const { fields } = await form.duplicate([form.get(ref('iban'))!.ref]);
+      expect(fields[0]).toMatchObject({ placeholder: IBAN });
+
+      // Undo takes the copy away, then the placeholder, in one step each; redo brings it back.
+      await designer.undo();
+      expect(form.get(ref('iban'))!.placeholder).toBe(IBAN);
+      await designer.undo();
+      expect(form.get(ref('iban'))!.placeholder).toBe(null);
+      expect(designer.boxOf('iban')).toMatchObject({ placeholder: null });
+      await designer.redo();
+      expect(form.get(ref('iban'))!.placeholder).toBe(IBAN);
+
+      // The longest one the setting names is taken as it is.
+      const longest = 'p'.repeat(FIELD_PLACEHOLDER_MAX_LENGTH);
+      await form.update(ref('pick'), { placeholder: longest });
+      expect(form.get(ref('pick'))!.placeholder).toBe(longest);
+
+      // Cleared with `null`, as a panel writes an emptied input.
+      await form.update(ref('iban'), { placeholder: null });
+      expect(form.getFieldSettings(ref('iban'))!.values.placeholder).toBe(null);
+      expect((await designer.doc.forms.get(ref('iban'))).placeholder).toBe(null);
+      // create() takes one too.
+      const { field: made } = await form.create({
+        kind: 'text',
+        name: 'made',
+        placeholder: HEBREW,
+      });
+      expect(made.placeholder).toBe(HEBREW);
+      expect((await designer.doc.forms.get(ref('made'))).placeholder).toBe(HEBREW);
+    } finally {
+      designer.destroy();
+    }
+  });
+
+  it('an image field has the setting, and a push button that is none does not', async () => {
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    try {
+      const { form } = sender;
+      const image = await sender.place('form-image', { x: 120, y: 200 });
+      const button = await sender.place('form-button', { x: 120, y: 400 });
+      const keysOf = (field: FormField) =>
+        form.getFieldSettings(field.ref)!.properties.map((each) => each.key);
+      expect(keysOf(image)).toContain('placeholder');
+      expect(keysOf(button)).not.toContain('placeholder');
+      expect(
+        form.getFieldSettings(image.ref)!.properties.find((each) => each.key === 'placeholder'),
+      ).toMatchObject({ trimmed: true, maxLength: FIELD_PLACEHOLDER_MAX_LENGTH });
+    } finally {
+      sender.destroy();
     }
   });
 });

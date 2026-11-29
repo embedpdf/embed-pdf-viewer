@@ -191,7 +191,7 @@ whole, so a color you leave out follows the accent again.
 | `fields.tint`       | How strongly a field shows its tint, from `0` to `1`            | `0.16`                       | `--epdf-form-field-tint`       |
 | `fields.tintColor`  | The tint of a field in no group; `null` for none                | `null`                       | `--epdf-form-field-tint-color` |
 | `fields.anyoneTintColor` | The tint of a field anyone fills in; `null` for `fields.tintColor` | `'#0891b2'`           | `--epdf-form-field-anyone-tint-color` |
-| `fields.placeholder` | What an empty field shows for its purpose                     | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
+| `fields.placeholder` | What an empty field shows: its placeholder, or its purpose's label | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
 
 A group's color, given with `form.setGroups()`, stands for a person and not for a part of the
 viewer, so it has no variable of its own. It's a CSS color: to set it from your stylesheet, give

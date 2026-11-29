@@ -74,6 +74,17 @@ function FieldSettings() {
           }
         />
       </label>
+      <label className="setting">
+        Placeholder
+        <input
+          key={`${field.name}:placeholder`}
+          className="input"
+          defaultValue={field.placeholder ?? ''}
+          onBlur={(event) =>
+            void form.update(field.ref, { placeholder: event.target.value.trim() || null })
+          }
+        />
+      </label>
       <label className="check">
         <input
           type="checkbox"

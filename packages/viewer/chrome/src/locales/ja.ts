@@ -500,6 +500,7 @@ export const ja: Locale = {
       settings: {
         name: '名前',
         tooltip: 'ツールヒント',
+        placeholder: 'プレースホルダー',
         required: '必須',
         readOnly: '読み取り専用',
         noExport: '書き出さない',

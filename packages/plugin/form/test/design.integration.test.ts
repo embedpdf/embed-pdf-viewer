@@ -435,6 +435,8 @@ describe('design through lending', () => {
       expect(settings.properties.map((each) => each.key)).toEqual([
         'name',
         'alternateName',
+        // What it shows while it is empty: a text field has room for one.
+        'placeholder',
         'required',
         'readOnly',
         'noExport',

@@ -15,6 +15,7 @@ import {
 import {
   assignmentOfGroup,
   assignmentsEqual,
+  checkedPlaceholder,
   checkedPurpose,
   draftWritesScripts,
   formatWriteOf,
@@ -102,19 +103,26 @@ export function createFieldWrites(
   const numbers = createObjectNumbers(ctx);
 
   /**
-   * Refuse, before anything shows, a write whose purpose or format the engine would refuse for
-   * what it says: a purpose that is no purpose, a format a field of `kind` can't have
-   * (`invalid-input`). `kind` is `undefined` for a field the form doesn't show yet, which is
-   * the engine's to answer. An engine that takes neither (a CloudPDF server older than the
-   * version they arrived in) refuses the change itself (`unsupported`): the plugin can't know
-   * that before it asks.
+   * Refuse, before anything shows, a write whose purpose, placeholder or format the engine
+   * would refuse for what it says: a purpose that is no purpose, a placeholder that is none
+   * (an empty one, or one with white space at an end: never trimmed here), a format a field of
+   * `kind` can't have (`invalid-input`). `kind` is `undefined` for a field the form doesn't
+   * show yet, which is the engine's to answer. An engine that takes none of them (a CloudPDF
+   * server older than the version they arrived in) refuses the change itself (`unsupported`):
+   * the plugin can't know that before it asks.
    */
   const checkFacts = (
-    write: { readonly purpose?: unknown; readonly format?: unknown; readonly actions?: unknown },
+    write: {
+      readonly purpose?: unknown;
+      readonly placeholder?: unknown;
+      readonly format?: unknown;
+      readonly actions?: unknown;
+    },
     kind: FormFieldKind | undefined,
   ): void => {
     try {
       checkedPurpose(write.purpose);
+      checkedPlaceholder(write.placeholder);
       if (kind !== undefined) formatWriteOf(write as Parameters<typeof formatWriteOf>[0], kind);
     } catch (error) {
       throw toPluginError('form', error);

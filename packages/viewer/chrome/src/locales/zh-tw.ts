@@ -501,6 +501,7 @@ export const zhTW: Locale = {
       settings: {
         name: '名稱',
         tooltip: '工具提示',
+        placeholder: '預留位置',
         required: '必填',
         readOnly: '唯讀',
         noExport: '不匯出',

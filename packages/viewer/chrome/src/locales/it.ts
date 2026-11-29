@@ -504,6 +504,7 @@ export const it: Locale = {
       settings: {
         name: 'Nome',
         tooltip: 'Descrizione comando',
+        placeholder: 'Segnaposto',
         required: 'Obbligatorio',
         readOnly: 'Sola lettura',
         noExport: 'Non esportare',

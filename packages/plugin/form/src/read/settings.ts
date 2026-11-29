@@ -6,11 +6,13 @@
  * user may put a field in, and the one the field is in. So are what the field
  * is for (its purpose: the ones the plugin knows, and the field's own) and,
  * for a text field and a dropdown, the shape of its value (its format: a date
- * or a time with a pattern).
+ * or a time with a pattern). A field whose box shows a placeholder has that
+ * too, beside its tooltip: the text its author wants shown while it is empty.
  */
 import { memoByKey } from '@embedpdf/core';
 import {
   assignmentsEqual,
+  FIELD_PLACEHOLDER_MAX_LENGTH,
   STANDARD_DATE_PATTERNS,
   STANDARD_TIME_PATTERNS,
   takesFormat,
@@ -26,17 +28,42 @@ import type {
   FormGroup,
   FormPurpose,
 } from '../contract';
-import { ANYONE, canonicalKey, fieldByKey, takesAnyone, UNASSIGNED } from '../model';
+import { showsPlaceholder } from './fill-items';
+import { ANYONE, canonicalKey, fieldByKey, isImageField, takesAnyone, UNASSIGNED } from '../model';
 import type { FormServices } from '../services';
 
-/** What every field has. */
-const COMMON: readonly FormFieldSetting[] = [
+/** How every field is named, for code and for people. */
+const NAMES: readonly FormFieldSetting[] = [
   { key: 'name', control: 'text', label: 'Name', labelKey: 'form.settings.name' },
   { key: 'alternateName', control: 'text', label: 'Tooltip', labelKey: 'form.settings.tooltip' },
+];
+
+/**
+ * What an empty field shows, as its author writes it. `update()` refuses text with white space
+ * at an end, an empty one, and one longer than the engine keeps, so the setting says how a
+ * panel writes what was typed (`trimmed`) and where its input stops (`maxLength`, the engine's
+ * own limit).
+ */
+const PLACEHOLDER: FormFieldSetting = {
+  key: 'placeholder',
+  control: 'text',
+  label: 'Placeholder',
+  labelKey: 'form.settings.placeholder',
+  trimmed: true,
+  maxLength: FIELD_PLACEHOLDER_MAX_LENGTH,
+};
+
+/** The flags every field has. */
+const FLAGS: readonly FormFieldSetting[] = [
   { key: 'required', control: 'flag', label: 'Required', labelKey: 'form.settings.required' },
   { key: 'readOnly', control: 'flag', label: 'Read-only', labelKey: 'form.settings.readOnly' },
   { key: 'noExport', control: 'flag', label: "Don't export", labelKey: 'form.settings.noExport' },
 ];
+
+/** What every field has. */
+const COMMON: readonly FormFieldSetting[] = [...NAMES, ...FLAGS];
+/** The same for a field whose box shows a placeholder: that too, next to its tooltip. */
+const COMMON_WITH_PLACEHOLDER: readonly FormFieldSetting[] = [...NAMES, PLACEHOLDER, ...FLAGS];
 
 const DEFAULT_VALUE = { label: 'Default value', labelKey: 'form.settings.defaultValue' } as const;
 const OPTIONS: FormFieldSetting = {
@@ -254,17 +281,22 @@ export function createFieldSettings({
   purposes,
 }: Pick<FormServices, 'fields' | 'groups' | 'purposes'>) {
   const settingsByKey = memoByKey(
-    (key: string) =>
-      [
-        fieldByKey(fields.view(), key),
+    (key: string) => {
+      const view = fields.view();
+      const field = fieldByKey(view, key);
+      return [
+        field,
         groups.list(),
         purposes.list(),
         groups.mayAssign(ANYONE),
-      ] as const,
-    (_key, field, listed, known): FormFieldSettings | null => {
+        // An image field is one by its boxes, which change without the field.
+        field ? isImageField(view, field) : false,
+      ] as const;
+    },
+    (_key, field, listed, known, _mayAssignAnyone, imageField): FormFieldSettings | null => {
       if (!field) return null;
       const properties = [
-        ...COMMON,
+        ...(showsPlaceholder(field, imageField) ? COMMON_WITH_PLACEHOLDER : COMMON),
         ...groupSetting(field, listed, groups.maySet),
         ...assignmentSetting(field, listed, groups.mayAssign),
         ...purposeSetting(field, known),

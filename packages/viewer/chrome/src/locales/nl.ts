@@ -501,6 +501,7 @@ export const nl: Locale = {
       settings: {
         name: 'Naam',
         tooltip: 'Knopinfo',
+        placeholder: 'Tijdelijke aanduiding',
         required: 'Vereist',
         readOnly: 'Alleen-lezen',
         noExport: 'Niet exporteren',

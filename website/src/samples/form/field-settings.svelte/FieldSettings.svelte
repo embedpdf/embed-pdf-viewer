@@ -46,6 +46,15 @@
           void form.update(field.ref, { alternateName: event.currentTarget.value || null })}
       />
     </label>
+    <label class="setting">
+      Placeholder
+      <input
+        class="input"
+        value={field.placeholder ?? ''}
+        onblur={(event) =>
+          void form.update(field.ref, { placeholder: event.currentTarget.value.trim() || null })}
+      />
+    </label>
     <label class="check">
       <input
         type="checkbox"

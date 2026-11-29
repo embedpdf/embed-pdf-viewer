@@ -504,6 +504,7 @@ export const es: Locale = {
       settings: {
         name: 'Nombre',
         tooltip: 'Información sobre herramientas',
+        placeholder: 'Marcador de posición',
         required: 'Obligatorio',
         readOnly: 'Solo lectura',
         noExport: 'No exportar',

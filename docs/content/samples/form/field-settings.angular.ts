@@ -72,6 +72,15 @@ const forms = async (): Promise<OpenInput> => {
                 (blur)="form.update(field.ref, { alternateName: tooltip.value || null })"
               />
             </label>
+            <label class="setting">
+              Placeholder
+              <input
+                #placeholder
+                class="input"
+                [value]="field.placeholder ?? ''"
+                (blur)="form.update(field.ref, { placeholder: placeholder.value.trim() || null })"
+              />
+            </label>
             <label class="check">
               <input
                 #required
