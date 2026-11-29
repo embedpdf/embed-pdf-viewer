@@ -175,6 +175,12 @@ describe('what a field is for', () => {
       expect(shown.style.pointerEvents).toBe('none');
       expect(shown.style.userSelect).toBe('none');
       expect(shown.style.fontSize).toBe('10px');
+      // One line as tall as its box, on the field's own side of the screen, read by its own
+      // words: the page's direction never reaches it.
+      expect(shown.style.lineHeight).toBe('20px');
+      expect(shown.style.textAlign).toBe('left');
+      expect(shown.style.direction).toBe('ltr');
+      expect(shown.style.unicodeBidi).toBe('plaintext');
       expect(who.value).toBe('');
       expect(who.getAttribute('aria-placeholder')).toBe('Name');
       // The browser may offer the person's saved name: the purpose is the web's own token.
@@ -199,7 +205,7 @@ describe('what a field is for', () => {
       // A box for several lines starts its placeholder at the top.
       const notes = shownIn(await boxOf('notes'))!;
       expect(notes.textContent).toBe('Title');
-      expect(notes.style.alignItems).toBe('flex-start');
+      expect(notes.style.lineHeight).toBe('1.2');
       expect((await control('notes')).getAttribute('autocomplete')).toBe('organization-title');
 
       // A dropdown and a signature field show theirs; a checkbox has no room for one.
