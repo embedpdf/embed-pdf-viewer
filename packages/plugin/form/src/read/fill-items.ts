@@ -75,8 +75,14 @@ interface FormWidgetItemBase extends WidgetPlace {
   annotationRef: AnnotationRef | null;
   /** The box's own address: what `getWidget()` takes, and what UI anchored to the box is given. */
   ref: AnnotationRef;
-  /** The group the field is in, or `null`. */
+  /** The group the field is in, as `assignment` says: its id for a group's field, `null` for any other. */
   groupId: string | null;
+  /**
+   * Who fills the field in, as its field says (`field.assignment`): one group's signers
+   * (`{ kind: 'group', groupId }`), anyone (`{ kind: 'anyone' }`), or no one in particular
+   * (`{ kind: 'unassigned' }`). `groupId` alone reads the same for the last two.
+   */
+  assignment: FieldAssignment;
   /** The session may fill the field in, or sign it for a signature field: its permissions alone. */
   canFill: boolean;
   /**
@@ -304,6 +310,7 @@ export function projectWidget(
       field.widgets.find((candidate) => candidate.objectNumber === annotObjectNumber)?.ref ?? null,
     ref: widget.ref,
     groupId: field.groupId,
+    assignment: field.assignment,
     canFill,
     yours,
     required: field.required,

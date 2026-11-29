@@ -165,6 +165,27 @@ describe('what a box tells you', () => {
     expect(form.listWidgets(PAGE).map((box) => box.groupId)).toEqual(['bob', null]);
   });
 
+  it('says who fills its field in, as the field does: a group, anyone, or no one in particular', async () => {
+    const form = await loaded(
+      snapshotOf([
+        text({ groupId: 'bob' }),
+        checkbox({ assignment: { kind: 'anyone' } }),
+        signature(),
+      ]),
+    );
+    expect(
+      form.listWidgets(PAGE).map(({ groupId, assignment }) => ({ groupId, assignment })),
+    ).toEqual([
+      { groupId: 'bob', assignment: { kind: 'group', groupId: 'bob' } },
+      // `groupId` alone reads the same for anyone's field and for nobody's.
+      { groupId: null, assignment: { kind: 'anyone' } },
+      { groupId: null, assignment: { kind: 'unassigned' } },
+    ]);
+    // The field's own object: nothing is copied per box.
+    const [box] = form.listWidgets(PAGE);
+    expect(box!.assignment).toBe(form.get(box!.fieldRef)!.assignment);
+  });
+
   it('says whether the form asks for a value, and whether it holds one', async () => {
     const form = await loaded(
       snapshotOf([
