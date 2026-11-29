@@ -51,6 +51,7 @@ const TEXT: FormField = {
   defaultValueEntry: { kind: 'none' },
   groupId: null,
   assignment: { kind: 'unassigned' },
+  lockedBy: null,
   purpose: null,
   placeholder: 'NL12 ABCD 0123 4567 89',
   createdBy: null,

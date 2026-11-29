@@ -31,6 +31,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -73,6 +74,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -121,6 +123,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -170,6 +173,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -219,6 +223,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -267,6 +272,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -302,6 +308,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;
@@ -336,6 +343,7 @@ export namespace FormField {
         actions?: CloudPDF.PdfFieldActions | undefined;
         groupId: string | null;
         assignment: CloudPDF.FieldAssignment;
+        lockedBy: CloudPDF.FieldSignatureLock | null;
         purpose: string | null;
         placeholder: string | null;
         createdBy: string | null;

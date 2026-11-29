@@ -224,6 +224,7 @@ export type {
   FormFieldRef,
   FormField,
   FieldAssignment,
+  FieldSignatureLock,
   FormFieldFormat,
   FormFieldFormatWritable,
   FormBundle,
