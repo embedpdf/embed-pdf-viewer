@@ -40,13 +40,14 @@ import type {
   FormFieldResult,
   FormGroupMoveResult,
 } from '../contract';
-import { fieldByRef, fieldKeyOf, patchOfAssignment, widgetRowOf } from '../model';
+import { fieldByRef, fieldKeyOf, widgetRowOf } from '../model';
 import type { FormContext, FormServices } from '../services';
-import { createObjectNumbers } from '../services/object-numbers';
-import { undoLookOf } from '../sync/predict';
 import { widgetDuplicateOf, type DuplicatePlacement } from './duplicate';
 import { isMerged, nextChoiceOf } from './new-widget';
 import { nextInLine } from './next-in-line';
+import { checkedAssignment } from '../services/groups';
+import { createObjectNumbers } from '../services/object-numbers';
+import { undoLookOf } from '../sync/predict';
 
 /**
  * A widget's look, as `addWidget()` copies it from the field's last widget onto the new one:
@@ -159,7 +160,7 @@ export function createFieldWrites(
     allow('form.create', draftWritesScripts(draft));
     // No group (`null`, or none named) takes form design alone, checked above.
     if (typeof draft.groupId === 'string') groups.assertMaySet(draft.groupId, 'form.create');
-    if (draft.assignment) groups.assertMayAssign(draft.assignment, 'form.create');
+    if (draft.assignment !== undefined) groups.assertMayAssign(draft.assignment, 'form.create');
     checkFacts(draft, draft.kind);
     // The field, then each widget, in the draft's order.
     const count = 1 + (draft.widgets?.length ?? 0);
@@ -355,13 +356,17 @@ export function createFieldWrites(
 
   /**
    * Give fields an assignment, as one change and one step to undo: `assign()`, and
-   * `moveToGroup()` with its group's. Nobody's takes form design alone, checked first; a field
-   * that has it already has nothing to change. Each op says it as `patchOfAssignment` does.
+   * `moveToGroup()` with its group's. What is no assignment (a misspelt kind) is refused
+   * before anything changes; nobody's takes form design alone, checked first; a field that
+   * has it already has nothing to change. Each op carries `patch`, what the caller named, as
+   * it was named: the engine reads either member, and its cloud adapter says an assignment
+   * as a `groupId` to a server older than assignments.
    */
   const assignAs = async (
     operation: string,
     refs: readonly FormFieldRef[],
     assignment: FieldAssignment,
+    patch: FormFieldPatch,
     options?: OperationOptions,
   ): Promise<FormGroupMoveResult> => {
     allow(operation);
@@ -377,16 +382,20 @@ export function createFieldWrites(
     return reassign(
       moved,
       (field) => !assignmentsEqual(field.assignment, assignment),
-      () => patchOfAssignment(assignment),
+      () => patch,
       options,
     );
   };
 
-  const moveToGroup: FormCapability['moveToGroup'] = (refs, groupId, options) =>
-    assignAs('form.moveToGroup', refs, assignmentOfGroup(groupId), options);
+  const moveToGroup: FormCapability['moveToGroup'] = async (refs, groupId, options) => {
+    const named = checkedAssignment(assignmentOfGroup(groupId));
+    return assignAs('form.moveToGroup', refs, named, { groupId }, options);
+  };
 
-  const assign: FormCapability['assign'] = (refs, assignment, options) =>
-    assignAs('form.assign', refs, assignment, options);
+  const assign: FormCapability['assign'] = async (refs, assignment, options) => {
+    const named = checkedAssignment(assignment);
+    return assignAs('form.assign', refs, named, { assignment: named }, options);
+  };
 
   return {
     copyOps,
@@ -405,8 +414,11 @@ export function createFieldWrites(
         if (typeof patch.groupId === 'string' && patch.groupId !== field?.groupId) {
           groups.assertMaySet(patch.groupId, 'form.update');
         }
-        if (patch.assignment && !(field && assignmentsEqual(field.assignment, patch.assignment))) {
-          groups.assertMayAssign(patch.assignment, 'form.update');
+        if (patch.assignment !== undefined) {
+          const named = checkedAssignment(patch.assignment);
+          if (!(field && assignmentsEqual(field.assignment, named))) {
+            groups.assertMayAssign(named, 'form.update');
+          }
         }
         checkFacts(patch, field?.kind);
         const change = stage('update', { type: 'forms.update', field: ref, patch });

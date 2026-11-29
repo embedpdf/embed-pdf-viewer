@@ -22,6 +22,7 @@ import {
   drawsLive,
   fromDTO,
   type Id,
+  type LentPaint,
   type Model,
   type ModelAnnotation,
   type RecordAccent,
@@ -124,24 +125,28 @@ export function createView(
     return record;
   };
 
-  /** The lender's live drawing of a record it shows, when it draws one. */
-  const painterOf = (
-    shown: Annotation,
-    lender: AnnotationLender,
-  ): Pick<ModelAnnotation, 'painter'> => {
-    const painter = lender.painter(shown);
-    return painter ? { painter } : {};
+  /** A record its lender paints nothing over. */
+  const NO_PAINT: LentPaint = Object.freeze({});
+
+  /**
+   * What a lender paints over a record it shows: all of it from `paintOf`; for a lender without
+   * one, its live drawing and its accent from the two hooks that came before it.
+   */
+  const paintOf = (shown: Annotation, lender: AnnotationLender): LentPaint => {
+    if (lender.paintOf) return lender.paintOf(shown) ?? NO_PAINT;
+    const painter = lender.painter?.(shown) ?? null;
+    const accent = lender.accentOf?.(shown) ?? null;
+    return { ...(painter ? { painter } : {}), ...(accent ? { accent } : {}) };
   };
 
-  /** The same accent: none on both sides, or the same color as strong, from the same place. */
+  /** The same accent: none on both sides, or the same color as strong, of the same setting. */
   const sameAccent = (left: RecordAccent | null, right: RecordAccent | null): boolean =>
     left === right ||
     (left !== null &&
       right !== null &&
       left.color === right.color &&
       left.strength === right.strength &&
-      (left.base ?? false) === (right.base ?? false) &&
-      (left.anyone ?? false) === (right.anyone ?? false));
+      left.setting === right.setting);
 
   /** The same outline: none on both sides, or the same color. */
   const sameOutline = (left: RecordOutline | null, right: RecordOutline | null): boolean =>
@@ -178,9 +183,13 @@ export function createView(
     truth: Annotation | undefined,
     lender: AnnotationLender,
   ): ModelAnnotation => {
-    const accent = lender.accentOf?.(shown) ?? null;
-    const placeholder = lender.placeholderOf?.(shown) ?? null;
-    const outline = lender.outlineOf?.(shown) ?? null;
+    const paint = paintOf(shown, lender);
+    const accent = paint.accent ?? null;
+    const placeholder = paint.placeholder ?? null;
+    const outline = paint.outline ?? null;
+    const painter: Pick<ModelAnnotation, 'painter'> = paint.painter
+      ? { painter: paint.painter }
+      : {};
     const cached = lent.get(shown);
     if (
       cached &&
@@ -202,7 +211,7 @@ export function createView(
         source: confirmedOnce.has(annotationKey(shown.ref)) ? 'baked' : 'vector',
         pictureVersion: lender.getPictureVersion(shown.ref),
         authority: lender.getAuthority(shown),
-        ...painterOf(shown, lender),
+        ...painter,
       };
     } else {
       // The lender's picture is drawn where its shape is; its painter draws it live while a
@@ -212,7 +221,7 @@ export function createView(
         source: sourceOfConfirmed(truth, false),
         pictureVersion: lender.getPictureVersion(truth.ref),
         authority: lender.getAuthority(truth),
-        ...painterOf(shown, lender),
+        ...painter,
       };
       const patch = { ...annotationPatchBetween(truth, shown), subtype: truth.subtype };
       record =

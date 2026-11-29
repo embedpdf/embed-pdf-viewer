@@ -232,14 +232,10 @@ export function createWidgetLooks({
       return lookOf(fields.view(), number) !== lookOf(fields.get(), number);
     },
     /**
-     * How the painter draws a widget row live, upright in a box (where a gesture has it); `null`
-     * for one whose field it doesn't draw, or with a mark in it, which only its picture shows.
+     * How the painter draws `row` of `field` live, upright in a box (where a gesture has it): a
+     * placed widget and its field, or the ones a tool would place, as `forms.create` makes
+     * them. `null` for a field it doesn't draw, or a mark in the box, which only its picture shows.
      */
-    painterOf: (row: WidgetAnnotation): ((box: Box) => readonly SceneNode[]) | null => {
-      const field = fieldForWidget(fields.view(), numberOf(row.ref));
-      return field ? painterIn(row, field) : null;
-    },
-    /** How the painter draws a field a tool would place: `row` and `field` as `forms.create` makes them. */
     painterIn,
     getTextEditorLayout: (ref: AnnotationRef, text: string): TextEditorLayout | null => {
       const view = fields.view();

@@ -17,10 +17,11 @@
  * field shows. An empty one carries what it is for as its placeholder, as the
  * form layer shows it.
  *
- * A field tool's ghost is painted the same way (`toolPaintOf`): the field the
- * tool's click would place, drafted as the place handler drafts it and made
- * as `forms.create` makes it, with the same drawing, tint, outline and
- * placeholder as the field once placed: for anyone while the design target is.
+ * The lender says all of it in one call (`paintOf`). A field tool's ghost is
+ * painted the same way (`toolPaintOf`): the field the tool's click would
+ * place, drafted as the place handler drafts it and made as `forms.create`
+ * makes it, with the same drawing, tint, outline and placeholder as the field
+ * once placed: for anyone while the design target is.
  */
 import { memo } from '@embedpdf/core';
 import {
@@ -241,22 +242,10 @@ export function createWidgetLender(
     // A widget draws live, by the painter, while a gesture reshapes it, while its look isn't
     // confirmed (a restyle, a resize, a field just placed), and until its new picture is there.
     isPending: looks.isPending,
-    accentOf: (record) => {
+    paintOf: (record) => {
       const lent = lentOf(record);
-      return lent ? tintIn(lent.field, imageFieldOf(lent.field, lent.row)) : null;
+      return lent ? paintOver(lent.field, lent.row) : null;
     },
-    placeholderOf: (record) => {
-      const lent = lentOf(record);
-      return lent ? placeholderIn(lent.field, lent.row) : null;
-    },
-    outlineOf: (record) => {
-      const lent = lentOf(record);
-      return lent
-        ? outlineIn(lent.row, tintIn(lent.field, imageFieldOf(lent.field, lent.row)))
-        : null;
-    },
-    painter: (record) =>
-      record.subtype === 'widget' ? looks.painterOf(record as WidgetAnnotation) : null,
     toolPaintOf: (toolId, page) => {
       const tool = tools.get(toolId);
       if (!tool) return null;

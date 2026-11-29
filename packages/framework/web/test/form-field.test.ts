@@ -62,17 +62,29 @@ describe('a group’s color on a field', () => {
   });
 
   it('lets `--epdf-form-field-tint-color` win over the color of a field in no group', () => {
-    const tint = fieldTintOf({ color: '#0ea5e9', strength: 0.16, base: true });
+    const tint = fieldTintOf({
+      color: '#0ea5e9',
+      strength: 0.16,
+      setting: 'form.fields.tintColor',
+    });
     expect(tint.edge).toBe('var(--epdf-form-field-tint-color, #0ea5e9)');
     expect(tint.fill).toBe(
       'color-mix(in srgb, var(--epdf-form-field-tint-color, #0ea5e9) calc(var(--epdf-form-field-tint, 0.16) * 100%), transparent)',
     );
-    // A group's color is the app's, and no variable stands in for it.
+    // A group's color is the app's, and no variable stands in for it; nor for a color of a
+    // setting no variable overrides.
     expect(fieldTintOf({ color: '#2563eb', strength: 0.16 }).edge).toBe('#2563eb');
+    expect(
+      fieldTintOf({ color: '#2563eb', strength: 0.16, setting: 'form.fields.unknown' }).edge,
+    ).toBe('#2563eb');
   });
 
   it('lets `--epdf-form-field-anyone-tint-color` win over the color of a field anyone fills in', () => {
-    const tint = fieldTintOf({ color: '#0891b2', strength: 0.16, anyone: true });
+    const tint = fieldTintOf({
+      color: '#0891b2',
+      strength: 0.16,
+      setting: 'form.fields.anyoneTintColor',
+    });
     expect(tint.edge).toBe('var(--epdf-form-field-anyone-tint-color, #0891b2)');
     expect(tint.fill).toBe(
       'color-mix(in srgb, var(--epdf-form-field-anyone-tint-color, #0891b2) calc(var(--epdf-form-field-tint, 0.16) * 100%), transparent)',

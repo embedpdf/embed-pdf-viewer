@@ -10,9 +10,9 @@
  * when the app gives one: one tint per field. A field anyone fills in reads
  * as "Anyone" where a group's field reads as its group's label.
  */
-import { memo, PluginError, type Mirror } from '@embedpdf/core';
+import { memo, PluginError, toPluginError, type Mirror } from '@embedpdf/core';
 import type { RecordAccent } from '@embedpdf/core-annotation';
-import type { FieldAssignment } from '@embedpdf/engine-core/runtime';
+import { draftAssignment, type FieldAssignment } from '@embedpdf/engine-core/runtime';
 import { I18nToken } from '@embedpdf/plugin-i18n/contract';
 
 import type { FormGroupsChangedEvent } from '../contract';
@@ -66,9 +66,10 @@ export interface FormGroups {
   lookOf(groupId: string | null): GroupLook | null;
   /**
    * The tint a field shows in, by who fills it in: its group's color, else
-   * `fields.anyoneTintColor` for a field anyone fills in (`anyone: true`), else
-   * `fields.tintColor` (`base: true`), as strong as `fields.tint`. `null` while the tint is
-   * `0`, and when the setting it falls to is `null`. The same object until the groups or the
+   * `fields.anyoneTintColor` for a field anyone fills in, else `fields.tintColor`, as strong as
+   * `fields.tint`. A tint that is one of those two settings says which (`setting`), so what
+   * overrides the setting, its CSS variable, wins over the color. `null` while the tint is `0`,
+   * and when the setting it falls to is `null`. The same object until the groups or the
    * settings change: for memos.
    */
   tintOf(field: { readonly assignment: FieldAssignment }): RecordAccent | null;
@@ -84,10 +85,14 @@ export interface FormGroups {
   /**
    * Whether the session may give a field this assignment: a group as `maySet()` says; anyone
    * when it may design the form and put a field in every group (`fields:set-group:all`); nobody
-   * when it may design the form. The engine's own answers.
+   * when it may design the form. The engine's own answers. `false` for what is no assignment,
+   * such as a misspelt kind.
    */
   mayAssign(assignment: FieldAssignment): boolean;
-  /** Refuse an assignment the session may not give, naming the permission it takes. */
+  /**
+   * Refuse an assignment the session may not give, naming the permission it takes, and what is
+   * no assignment (`invalid-input`).
+   */
   assertMayAssign(assignment: FieldAssignment, operation: string): void;
 }
 
@@ -96,7 +101,36 @@ const MODIFY = 'doc.forms.modify';
 /** What a field anyone fills in reads as, in English: the fallback of `form.anyone`. */
 const ANYONE_LABEL = 'Anyone';
 
+/** The two tint settings, by their paths: what a tint that is one of them says it is. */
+const TINT_COLOR_SETTING = 'form.fields.tintColor';
+const ANYONE_TINT_COLOR_SETTING = 'form.fields.anyoneTintColor';
+
 const NO_LOOKS: ReadonlyMap<string, GroupLook> = new Map();
+
+/**
+ * `assignment` as the engine reads it, by the engine's own rule: one of the three kinds, a
+ * group's id 1 to 256 characters. Throws `invalid-input` for anything else, such as a misspelt
+ * kind, so the plugin never stores, shows or sends on what the engine would refuse. Whether a
+ * field of some kind may have it (never anyone on a signature field) is the caller's to check.
+ */
+export function checkedAssignment(assignment: unknown): FieldAssignment {
+  try {
+    // A text field takes every assignment. `null` for none given: that is no assignment either.
+    return draftAssignment({ kind: 'text', assignment: (assignment ?? null) as FieldAssignment });
+  } catch (error) {
+    throw toPluginError('form', error);
+  }
+}
+
+/** Whether `assignment` is one: what {@link checkedAssignment} takes. */
+const isAssignment = (assignment: unknown): boolean => {
+  try {
+    checkedAssignment(assignment);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export function createGroups(
   ctx: FormContext,
@@ -148,18 +182,22 @@ export function createGroups(
           ),
   );
 
-  /** The tint of a field in no group: `fields.tintColor`, marked so its CSS variable may win. */
+  /** The tint of a field in no group: `fields.tintColor`, which it names so its CSS variable may win. */
   const baseTint = memo(
     () => [ctx.settings().get().fields.tintColor, ctx.settings().get().fields.tint] as const,
     (color, strength): RecordAccent | null =>
-      color !== null && strength > 0 ? Object.freeze({ color, strength, base: true }) : null,
+      color !== null && strength > 0
+        ? Object.freeze({ color, strength, setting: TINT_COLOR_SETTING })
+        : null,
   );
 
-  /** The tint of a field anyone fills in: `fields.anyoneTintColor`, marked so its CSS variable may win. */
+  /** The tint of a field anyone fills in: `fields.anyoneTintColor`, named the same way. */
   const anyoneTint = memo(
     () => [ctx.settings().get().fields.anyoneTintColor, ctx.settings().get().fields.tint] as const,
     (color, strength): RecordAccent | null =>
-      color !== null && strength > 0 ? Object.freeze({ color, strength, anyone: true }) : null,
+      color !== null && strength > 0
+        ? Object.freeze({ color, strength, setting: ANYONE_TINT_COLOR_SETTING })
+        : null,
   );
 
   const i18n = ctx.tryGet(I18nToken);
@@ -200,6 +238,7 @@ export function createGroups(
       if (!maySetGroup(groupId)) throw refused(operation, `fields:set-group:group=${groupId}`);
     },
     mayAssign: (assignment) =>
+      isAssignment(assignment) &&
       ctx.allows(MODIFY) &&
       (assignment.kind === 'group'
         ? maySetGroup(assignment.groupId)
@@ -208,10 +247,11 @@ export function createGroups(
           : true),
     assertMayAssign: (assignment, operation) => {
       ctx.assertAllowed(MODIFY, operation);
-      if (assignment.kind === 'group' && !maySetGroup(assignment.groupId)) {
-        throw refused(operation, `fields:set-group:group=${assignment.groupId}`);
+      const named = checkedAssignment(assignment);
+      if (named.kind === 'group' && !maySetGroup(named.groupId)) {
+        throw refused(operation, `fields:set-group:group=${named.groupId}`);
       }
-      if (assignment.kind === 'anyone' && !maySetEveryGroup()) {
+      if (named.kind === 'anyone' && !maySetEveryGroup()) {
         throw refused(operation, 'fields:set-group:all');
       }
     },

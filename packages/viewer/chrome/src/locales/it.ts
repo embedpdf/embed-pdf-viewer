@@ -150,6 +150,17 @@ export const it: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: 'Progettazione modulo',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': 'Campo nome',
+        'form-email': 'Campo email',
+        'form-organization': 'Campo organizzazione',
+        'form-organization-title': 'Campo qualifica',
+        'form-date-signed': 'Campo data della firma',
+        'form-initials': 'Campo iniziali',
+        'form-image': 'Campo immagine',
+      },
       redact: {
         mark: 'Contrassegna per oscuramento',
         applyAll: 'Applica oscuramenti',
@@ -474,6 +485,17 @@ export const it: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: 'Nome',
+        email: 'Email',
+        organization: 'Organizzazione',
+        'organization-title': 'Qualifica',
+        'date-signed': 'Data della firma',
+        signature: 'Firma',
+        initials: 'Iniziali',
+      },
       // What the day of signing tells the person whose date it is, as its tooltip: the form
       // plugin's string, here so it reads the same in every language the viewer has.
       hints: { 'date-signed': 'Compilato al momento della firma' },

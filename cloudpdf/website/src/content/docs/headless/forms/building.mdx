@@ -182,7 +182,9 @@ Or move every selected field in one call, which is one step to undo:
 reads it once. `assign(fields, assignment)` gives them an assignment, as one step to undo: it
 leaves out the fields that have it already, shows the rest in their new color at once, and
 resolves `{ fields }` as they are now. It refuses `{ kind: 'anyone' }` with `invalid-input` when
-one of the fields is a signature field, and moves nothing then. `moveToGroup(fields, groupId)` is
+one of the fields is a signature field, and moves nothing then. What is no assignment, such as a
+misspelt `kind`, is refused the same way, by `update()`, `create()` and `setDesignAssignment()`
+too, and `canAssign()` answers `false` for it. `moveToGroup(fields, groupId)` is
 short for `assign()` with that group, or with nobody for `null`.
 
 ## What a field is for

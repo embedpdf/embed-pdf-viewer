@@ -151,6 +151,17 @@ export const fr: Locale = {
         // The Form mode's design switch, which opens the form designer's sidebar.
         design: 'Conception de formulaire',
       },
+      // The field tools the viewer has no command of its own for, as the form plugin names them
+      // (`tool:<id>`): what a button an app adds for one is called.
+      tool: {
+        'form-name': 'Champ de nom',
+        'form-email': 'Champ d’e-mail',
+        'form-organization': 'Champ d’organisation',
+        'form-organization-title': 'Champ de fonction',
+        'form-date-signed': 'Champ de date de signature',
+        'form-initials': 'Champ d’initiales',
+        'form-image': 'Champ d’image',
+      },
       redact: {
         mark: 'Marquer pour biffage',
         applyAll: 'Appliquer les biffages',
@@ -476,6 +487,17 @@ export const fr: Locale = {
     },
     // A form field's settings, as the form plugin names them (`labelKey`).
     form: {
+      // What an empty form field shows for its purpose: the form plugin's strings, here so they
+      // read the same in every language the viewer has.
+      purposes: {
+        name: 'Nom',
+        email: 'E-mail',
+        organization: 'Organisation',
+        'organization-title': 'Fonction',
+        'date-signed': 'Date de signature',
+        signature: 'Signature',
+        initials: 'Initiales',
+      },
       // What the day of signing tells the person whose date it is, as its tooltip: the form
       // plugin's string, here so it reads the same in every language the viewer has.
       hints: { 'date-signed': 'Rempli lors de la signature' },

@@ -428,9 +428,13 @@ describe('form place handler', () => {
     await flush();
     expect(own.placed[0]).not.toHaveProperty('assignment');
     expect(own.placed[0]).not.toHaveProperty('groupId');
-    // A group goes as 3.4 placed it; anyone as an assignment.
-    expect(forBuyer.placed[0]).toMatchObject({ kind: 'text', name: 'text_2', groupId: 'buyer' });
-    expect(forBuyer.placed[0]).not.toHaveProperty('assignment');
+    // Who it is for goes on as the assignment it is, a group's as anyone's.
+    expect(forBuyer.placed[0]).toMatchObject({
+      kind: 'text',
+      name: 'text_2',
+      assignment: { kind: 'group', groupId: 'buyer' },
+    });
+    expect(forBuyer.placed[0]).not.toHaveProperty('groupId');
     expect(forAnyone.placed[0]).toMatchObject({ kind: 'text', assignment: { kind: 'anyone' } });
   });
 

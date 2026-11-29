@@ -75,7 +75,7 @@ QuadRing [TypeAliasDeclaration] (from packages/core/geometry/src/index.ts): expo
 QuadsShape [InterfaceDeclaration] (from packages/core/annotation/src/shapes/quads.ts): export interface QuadsShape{ kind: 'quads'; quadPoints: Quad[]; }
 RECT_HANDLES [VariableDeclaration] (from packages/core/annotation/src/rect.ts): RECT_HANDLES: RectHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 ROTATE_KNOB_OFFSET [VariableDeclaration] (from packages/core/annotation/src/geometry.ts): ROTATE_KNOB_OFFSET = 24
-RecordAccent [InterfaceDeclaration] (from packages/core/annotation/src/types.ts): export interface RecordAccent{ readonly color: string; readonly strength: number; readonly base?: boolean; readonly anyone?: boolean; }
+RecordAccent [InterfaceDeclaration] (from packages/core/annotation/src/types.ts): export interface RecordAccent{ readonly color: string; readonly strength: number; readonly setting?: string; }
 RecordOutline [InterfaceDeclaration] (from packages/core/annotation/src/types.ts): export interface RecordOutline{ readonly color: string | null; }
 RecordPlaceholder [InterfaceDeclaration] (from packages/core/annotation/src/types.ts): export interface RecordPlaceholder{ readonly text: string; readonly color: string; readonly align?: 'left' | 'center' | 'right'; }
 Rect [TypeAliasDeclaration] (from packages/core/annotation/src/types.ts): export type Rect = GeometryRect;

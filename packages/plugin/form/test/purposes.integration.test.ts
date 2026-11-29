@@ -849,11 +849,11 @@ describe('a field’s look and its tint', () => {
       });
       plain.form.updateSettings({ fields: { tintColor: '#0ea5e9' } });
       expect(plain.boxOf('nobody')).toMatchObject({
-        accent: { color: '#0ea5e9', strength: 0.16, base: true },
+        accent: { color: '#0ea5e9', strength: 0.16, setting: 'form.fields.tintColor' },
       });
       // One tint per field: a field in a group keeps its group's color; read-only takes none.
       expect(plain.boxOf('mine')!.accent).toMatchObject({ strength: 0.16 });
-      expect(plain.boxOf('mine')!.accent!.base).toBeUndefined();
+      expect(plain.boxOf('mine')!.accent!.setting).toBeUndefined();
       expect(plain.boxOf('locked')).toMatchObject({ yours: false, accent: null });
       // A tint of `0` turns every tint off, the base one too.
       plain.form.updateSettings({ fields: { tint: 0 } });
@@ -888,7 +888,11 @@ describe('a field’s look and its tint', () => {
       // With a base tint, a field in no group shows it instead.
       form.updateSettings({ fields: { border: '#64748b', tintColor: '#0ea5e9' } });
       await vi.waitFor(() =>
-        expect(itemOf('nobody')!.accent).toEqual({ color: '#0ea5e9', strength: 0.16, base: true }),
+        expect(itemOf('nobody')!.accent).toEqual({
+          color: '#0ea5e9',
+          strength: 0.16,
+          setting: 'form.fields.tintColor',
+        }),
       );
       expect(itemOf('nobody')!.outline).toBeUndefined();
       form.updateSettings({ fields: { tintColor: null } });

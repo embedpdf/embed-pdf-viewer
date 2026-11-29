@@ -16,7 +16,6 @@ import { reload, type MirrorReload } from '@embedpdf/core';
 import {
   annotationKey,
   assignmentsEqual,
-  groupIdOfAssignment,
   reorderPart,
   type AnnotationRef,
   type DocumentEvent,
@@ -601,16 +600,6 @@ export const UNASSIGNED: FieldAssignment = Object.freeze({ kind: 'unassigned' })
 
 /** Anyone's: every signer may fill the field in. */
 export const ANYONE: FieldAssignment = Object.freeze({ kind: 'anyone' });
-
-/**
- * An assignment as a change says it: in the released `groupId` wherever that can (a group's id,
- * `null` for nobody), so the plugin sends what 3.4 sent for what 3.4 could do, and as
- * `assignment` only for anyone. The engine takes either from any assignment.
- */
-export const patchOfAssignment = (
-  assignment: FieldAssignment,
-): { groupId: string | null } | { assignment: FieldAssignment } =>
-  assignment.kind === 'anyone' ? { assignment } : { groupId: groupIdOfAssignment(assignment) };
 
 /**
  * The plugin's session state: the box the cursor is in, who fields placed with a tool are for

@@ -250,7 +250,7 @@ describe('a field anyone fills in, while filling', () => {
       expect(dana.boxOf('reference')).toMatchObject({
         yours: true,
         disabled: false,
-        accent: { color: CYAN, strength: 0.16, anyone: true },
+        accent: { color: CYAN, strength: 0.16, setting: 'form.fields.anyoneTintColor' },
         label: 'reference, Anyone',
       });
       await form.setValue(ref('reference'), { value: 'PO-7' });
@@ -264,7 +264,7 @@ describe('a field anyone fills in, while filling', () => {
       expect(dana.boxOf('reference')!.accent).toEqual({
         color: '#0ea5e9',
         strength: 0.16,
-        base: true,
+        setting: 'form.fields.tintColor',
       });
       form.updateSettings({ fields: { tintColor: null } });
       expect(dana.boxOf('reference')!.accent).toBeNull();
@@ -314,7 +314,7 @@ describe('a field anyone fills in, while filling', () => {
         // The empty one stays open for the next signer.
         expect(signer.boxOf('notes')).toMatchObject({
           yours: true,
-          accent: { color: CYAN, anyone: true },
+          accent: { color: CYAN, setting: 'form.fields.anyoneTintColor' },
         });
       } finally {
         await signer.destroy();
@@ -453,7 +453,7 @@ describe('placing and moving fields for anyone', () => {
       const point = { x: 120, y: 300 };
       const ghost = sender.ghostAt('form-name', point)!;
       expect(ghost).toMatchObject({
-        accent: { color: CYAN, strength: 0.16, anyone: true },
+        accent: { color: CYAN, strength: 0.16, setting: 'form.fields.anyoneTintColor' },
         ghostOpacity: 0.5,
       });
       const placed = await sender.place('form-name', point);
@@ -473,6 +473,52 @@ describe('placing and moving fields for anyone', () => {
       // For nobody, it places again.
       form.setDesignGroup(null);
       expect(sender.ghostAt('form-signature', { x: 120, y: 500 })).toBeDefined();
+    } finally {
+      await sender.destroy();
+    }
+  });
+
+  it('what is no assignment is refused before anything changes, and an assignment goes on as it is', async () => {
+    const sender = await boot(ANYONE_FIELDS_PDF.slice(), { token: ANYONE_FIELD_TOKENS.sender });
+    try {
+      const { form, sent } = sender;
+      // A misspelt kind from JavaScript, and a group with no id: neither is an assignment.
+      const misspelt = { kind: 'anyoen' } as never;
+      const noGroup = { kind: 'group' } as never;
+      const before = sent.length;
+      expect(form.canAssign(misspelt)).toBe(false);
+      expect(form.canAssign(noGroup)).toBe(false);
+      expect(await refusalOf(form.assign([ref('dana_name')], misspelt))).toBe('invalid-input');
+      expect(await refusalOf(form.assign([ref('dana_name')], noGroup))).toBe('invalid-input');
+      expect(await refusalOf(form.update(ref('dana_name'), { assignment: misspelt }))).toBe(
+        'invalid-input',
+      );
+      expect(
+        await refusalOf(
+          form.create({ kind: 'text', name: 'misspelt', assignment: misspelt, widgets: [] }),
+        ),
+      ).toBe('invalid-input');
+      // The designer's choice keeps what it was: a field placed for a typo would be nobody's.
+      form.setDesignAssignment(ANYONE);
+      let refused: unknown;
+      try {
+        form.setDesignAssignment(misspelt);
+      } catch (error) {
+        refused = error;
+      }
+      expect(refused).toMatchObject({ code: 'invalid-input' });
+      expect(form.getDesignAssignment()).toEqual(ANYONE);
+      form.setDesignAssignment(UNASSIGNED);
+      // Nothing was sent, and the field is still Dana's.
+      expect(sent).toHaveLength(before);
+      expect(form.get(ref('dana_name'))).toMatchObject({ groupId: 'dana', assignment: GROUP_DANA });
+      // A group's assignment goes to the engine as the assignment it is, as anyone's does.
+      await form.assign([ref('sender_note')], GROUP_DANA);
+      expect((sent.at(-1)![0] as { patch?: unknown }).patch).toEqual({ assignment: GROUP_DANA });
+      expect(form.get(ref('sender_note'))).toMatchObject({
+        groupId: 'dana',
+        assignment: GROUP_DANA,
+      });
     } finally {
       await sender.destroy();
     }
@@ -502,7 +548,7 @@ describe('placing and moving fields for anyone', () => {
       expect(whose(form.get(ref('sender_note'))!)).toMatchObject({ assignment: UNASSIGNED });
 
       await form.moveToGroup([ref('reference')], 'ada');
-      // A group goes as 3.4 sent it, in the released member, from any assignment.
+      // The shorthand names a group's id, and that is what goes on, from any assignment.
       expect((sent.at(-1)![0] as { patch?: unknown }).patch).toEqual({ groupId: 'ada' });
       expect(whose(form.get(ref('reference'))!)).toMatchObject({
         groupId: 'ada',
