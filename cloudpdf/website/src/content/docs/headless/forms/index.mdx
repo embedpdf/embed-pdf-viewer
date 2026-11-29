@@ -560,6 +560,9 @@ the other fields can't be changed and Tab skips them, `validate()` leaves them o
 leaves them as they are. A field [anyone fills in](#fields-anyone-fills-in) is theirs too. See
 [Signers and groups](/docs/engine/forms/groups).
 
+A field a signature [locked](#signed-documents) is nobody's to fill in, whatever their
+permissions: `form.canFill(ref)` is `false` for it, and it is left out the same way.
+
 ## Good to know
 
 ### Forms and annotations
@@ -641,4 +644,6 @@ fields and never runs XFA; see [Forms](/docs/engine/forms#xfa-forms).
 ### Signed documents
 
 A signature can lock the whole form, or some fields. Locked fields show their values and can't be
-changed; see [Signatures](forms/signatures).
+changed: `form.canFill(ref)` is `false` for one, its box is `disabled`, and its field says which
+signature locked it, as `lockedBy`. That holds right after a signing in your app too, and for a
+lock another PDF app wrote without marking the field read-only. See [Signatures](forms/signatures).
