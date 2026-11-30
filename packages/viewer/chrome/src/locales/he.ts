@@ -154,12 +154,13 @@ export const he: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'שדה שם',
-        'form-email': 'שדה אימייל',
-        'form-organization': 'שדה ארגון',
-        'form-organization-title': 'שדה תפקיד',
-        'form-date-signed': 'שדה תאריך חתימה',
-        'form-initials': 'שדה ראשי תיבות',
+        'signer-signature': 'שדה חתימה',
+        'signer-name': 'שדה שם',
+        'signer-email': 'שדה אימייל',
+        'signer-organization': 'שדה ארגון',
+        'signer-organization-title': 'שדה תפקיד',
+        'signer-date-signed': 'שדה תאריך חתימה',
+        'signer-initials': 'שדה ראשי תיבות',
         'form-image': 'שדה תמונה',
       },
       redact: {

@@ -153,12 +153,13 @@ export const ja: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': '氏名フィールド',
-        'form-email': 'メールフィールド',
-        'form-organization': '組織フィールド',
-        'form-organization-title': '役職フィールド',
-        'form-date-signed': '署名日フィールド',
-        'form-initials': 'イニシャルフィールド',
+        'signer-signature': '署名フィールド',
+        'signer-name': '氏名フィールド',
+        'signer-email': 'メールフィールド',
+        'signer-organization': '組織フィールド',
+        'signer-organization-title': '役職フィールド',
+        'signer-date-signed': '署名日フィールド',
+        'signer-initials': 'イニシャルフィールド',
         'form-image': '画像フィールド',
       },
       redact: {

@@ -694,7 +694,7 @@ describe('placing an image field', () => {
     try {
       const { form, annotation, interaction, page } = sender;
       // Before the click: the image field it places, see-through, tinted, with what it's for.
-      interaction.activateTool('form-initials');
+      interaction.activateTool('signer-initials');
       sender.pointer('move', { x: 420, y: 400 });
       const ghost = annotation.listPageItems(page).find((item) => item.source === 'ghost');
       expect(ghost).toMatchObject({
@@ -703,7 +703,7 @@ describe('placing an image field', () => {
         accent: { color: '#fde68a' },
       });
 
-      const initials = await sender.place('form-initials', { x: 420, y: 400 });
+      const initials = await sender.place('signer-initials', { x: 420, y: 400 });
       expect(initials).toMatchObject({
         kind: 'pushbutton',
         purpose: 'initials',
@@ -714,12 +714,27 @@ describe('placing an image field', () => {
       expect(await sender.doc.forms.get(initials.ref)).toMatchObject({ takesImage: true });
       const row = form.getWidget(boxRefOf(initials));
       expect(row).toMatchObject({ layout: 'image', caption: null });
+      // A signing tool: no border, no background, and required.
+      expect(row).toMatchObject({ color: null, interiorColor: null });
+      expect(initials.required).toBe(true);
       const [lent] = sender.lentOf(initials.name);
       expect(lent?.placeholder).toMatchObject({ text: 'Initials' });
       expect(lent?.accent).toMatchObject({ color: '#fde68a' });
 
+      // A form tool: an image field in a box of its own, not required.
       const image = await sender.place('form-image', { x: 420, y: 520 });
-      expect(image).toMatchObject({ kind: 'pushbutton', purpose: null, takesImage: true });
+      expect(image).toMatchObject({
+        kind: 'pushbutton',
+        purpose: null,
+        takesImage: true,
+        required: false,
+      });
+      expect(form.getWidget(boxRefOf(image))).toMatchObject({
+        layout: 'image',
+        color: '#6b7280',
+        interiorColor: '#ffffff',
+        strokeWidth: 1,
+      });
 
       // One more place shows the same picture, as an image box too.
       const { widget } = await form.addWidget(initials.ref);

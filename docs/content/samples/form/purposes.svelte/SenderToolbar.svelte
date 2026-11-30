@@ -4,13 +4,13 @@
   import { useInteraction, useInteractionState } from '@embedpdf/svelte/interaction';
   import { useForm, useFormState } from '@embedpdf/svelte/form';
 
-  // A tool for each kind of value: a text box that says what it is for.
+  // A signing tool for each kind of value: a text box that says what it is for.
   const VALUE_TOOLS = [
-    ['form-name', 'Name'],
-    ['form-email', 'Email'],
-    ['form-organization', 'Organization'],
-    ['form-organization-title', 'Title'],
-    ['form-date-signed', 'Date signed'],
+    ['signer-name', 'Name'],
+    ['signer-email', 'Email'],
+    ['signer-organization', 'Organization'],
+    ['signer-organization-title', 'Title'],
+    ['signer-date-signed', 'Date signed'],
   ] as const;
 
   const form = useForm();
@@ -21,7 +21,7 @@
   // Start by placing name fields for the first signer.
   onMount(() => {
     form.setDesignGroup('borrower');
-    interaction.activateTool('form-name');
+    interaction.activateTool('signer-name');
   });
 </script>
 

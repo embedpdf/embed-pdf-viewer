@@ -209,7 +209,7 @@ describe('a server that refuses a field’s purpose, format or placeholder, afte
 
       // A tool whose field has a purpose: the press places a field the server then refuses.
       shown.clear();
-      interaction.activateTool('form-name');
+      interaction.activateTool('signer-name');
       const sample = (phase: 'down' | 'up') => ({
         phase,
         viewport: { x: 0, y: 0 },

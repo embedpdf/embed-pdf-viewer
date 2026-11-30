@@ -264,9 +264,9 @@ describe('what a field is for, on a real engine', () => {
     const sender = await boot(CHANGE_FIXTURE_PDF.slice());
     let saved: Uint8Array;
     try {
-      const placed = await sender.place('form-name', { x: 120, y: 300 });
+      const placed = await sender.place('signer-name', { x: 120, y: 300 });
       expect(placed).toMatchObject({ kind: 'text', purpose: 'name', readOnly: false });
-      // What form-text places, and the purpose: the same name family, look and size.
+      // The text field form-text places, with the purpose: the same name family and size.
       expect(placed.name).toBe('text_1');
       const row = sender.form.getWidget(sender.widgetOf(placed))!;
       expect([row.rect.width, row.rect.height]).toEqual([160, 24]);
@@ -499,7 +499,7 @@ describe('what a field is for, on a real engine', () => {
     const sender = await boot(CHANGE_FIXTURE_PDF.slice());
     let saved: Uint8Array;
     try {
-      const placed = await sender.place('form-date-signed', { x: 120, y: 300 });
+      const placed = await sender.place('signer-date-signed', { x: 120, y: 300 });
       expect(placed).toMatchObject({
         kind: 'text',
         purpose: 'date-signed',
@@ -548,6 +548,14 @@ describe('what a field is for, on a real engine', () => {
       expect(dropdown).toMatchObject({ purpose: null, format: null });
       // The signature tool's field says what it's for, and an empty one says so.
       expect(signature).toMatchObject({ kind: 'signature', purpose: 'signature', required: false });
+      // A form tool's field has a box of its own, as the engine reads it back.
+      for (const placed of [text, signature, dropdown]) {
+        expect(sender.form.getWidget(sender.widgetOf(placed))).toMatchObject({
+          color: '#6b7280',
+          interiorColor: '#ffffff',
+          strokeWidth: 1,
+        });
+      }
       sender.interaction.activateTool('pointer');
       for (const item of sender.form.listWidgets(sender.page)) {
         if (sender.form.get(item.fieldRef)?.name === signature.name) {
@@ -558,6 +566,75 @@ describe('what a field is for, on a real engine', () => {
       }
     } finally {
       sender.destroy();
+    }
+  });
+
+  it('a signing tool places a field with no border and no background, required but for the day of signing', async () => {
+    const TOOLS = [
+      ['signer-signature', 'signature', 'signature'],
+      ['signer-initials', 'pushbutton', 'initials'],
+      ['signer-date-signed', 'text', 'date-signed'],
+      ['signer-name', 'text', 'name'],
+      ['signer-email', 'text', 'email'],
+      ['signer-organization', 'text', 'organization'],
+      ['signer-organization-title', 'text', 'organization-title'],
+    ] as const;
+    /** A field's facts the signing family decides, as the form has them. */
+    const factsOf = (session: Awaited<ReturnType<typeof boot>>, name: string) => {
+      const field = session.form.get(ref(name))!;
+      const row = session.form.getWidget(session.widgetOf(field))!;
+      return {
+        kind: field.kind,
+        purpose: field.purpose,
+        required: field.required,
+        color: row.color,
+        interiorColor: row.interiorColor,
+      };
+    };
+    const names: string[] = [];
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    let saved: Uint8Array;
+    try {
+      for (const [at, [tool, kind, purpose]] of TOOLS.entries()) {
+        const placed = await sender.place(tool, { x: 300, y: 100 + at * 70 });
+        names.push(placed.name);
+        expect({ tool, ...factsOf(sender, placed.name) }).toEqual({
+          tool,
+          kind,
+          purpose,
+          required: tool !== 'signer-date-signed',
+          color: null,
+          interiorColor: null,
+        });
+      }
+      // The check asks for each of them, top to bottom, but the day of signing: nobody types it.
+      const placed = new Set(names);
+      expect(
+        sender.form
+          .validate()
+          .missing.filter((field) => placed.has(field.name))
+          .map((field) => field.purpose),
+      ).toEqual(['signature', 'initials', 'name', 'email', 'organization', 'organization-title']);
+      saved = await sender.doc.download();
+    } finally {
+      sender.destroy();
+    }
+
+    // The file says the same: no border, no background, and required.
+    const reader = await boot(saved);
+    try {
+      for (const [at, [tool, kind, purpose]] of TOOLS.entries()) {
+        expect({ tool, ...factsOf(reader, names[at]!) }).toEqual({
+          tool,
+          kind,
+          purpose,
+          required: tool !== 'signer-date-signed',
+          color: null,
+          interiorColor: null,
+        });
+      }
+    } finally {
+      reader.destroy();
     }
   });
 
@@ -576,7 +653,7 @@ describe('what a field is for, on a real engine', () => {
             field: { format: { kind: 'date', pattern: 'dd/mm/yyyy' } },
             clickCreate: { width: 100, height: 24 },
           },
-          { id: 'form-date-signed', field: { format: { kind: 'date', pattern: 'dd/mm/yyyy' } } },
+          { id: 'signer-date-signed', field: { format: { kind: 'date', pattern: 'dd/mm/yyyy' } } },
         ],
       },
     });
@@ -590,7 +667,7 @@ describe('what a field is for, on a real engine', () => {
       });
       expect(sender.form.getWidget(sender.widgetOf(date))!.rect.width).toBe(100);
       // The built-in tool keeps what the entry doesn't name: its purpose and its read-only flag.
-      const signed = await sender.place('form-date-signed', { x: 120, y: 400 });
+      const signed = await sender.place('signer-date-signed', { x: 120, y: 400 });
       expect(signed).toMatchObject({
         purpose: 'date-signed',
         format: { kind: 'date', pattern: 'dd/mm/yyyy' },
@@ -599,7 +676,7 @@ describe('what a field is for, on a real engine', () => {
       // The tools are the annotation plugin's too: a palette lists them.
       const ids = sender.annotation.tools.list().map((tool) => tool.id);
       expect(ids).toEqual(
-        expect.arrayContaining(['form-name', 'form-company-number', 'form-date']),
+        expect.arrayContaining(['signer-name', 'form-company-number', 'form-date']),
       );
     } finally {
       sender.destroy();
@@ -894,7 +971,7 @@ describe('a field’s own placeholder, on a real engine', () => {
       const { form } = sender;
       const signature = await sender.place('form-signature', { x: 120, y: 200 });
       const dropdown = await sender.place('form-combobox', { x: 120, y: 300 });
-      const initials = await sender.place('form-initials', { x: 120, y: 400 });
+      const initials = await sender.place('signer-initials', { x: 120, y: 400 });
       const button = await sender.place('form-button', { x: 120, y: 500 });
       await form.update(signature.ref, { placeholder: 'Sign here' });
       await form.update(dropdown.ref, { placeholder: 'Pick a day' });
@@ -934,7 +1011,7 @@ describe('a field’s own placeholder, on a real engine', () => {
         tools: [
           { id: 'form-iban', extends: 'form-text', field: { placeholder: IBAN } },
           // Over a built-in tool's purpose: the field keeps the purpose and shows its own text.
-          { id: 'form-email', field: { placeholder: HEBREW } },
+          { id: 'signer-email', field: { placeholder: HEBREW } },
         ],
       },
     });
@@ -962,9 +1039,9 @@ describe('a field’s own placeholder, on a real engine', () => {
       // Placed where the ghost was, the lent field paints the same placeholder.
       await vi.waitFor(() => expect(lentOf(placed)?.placeholder).toEqual(ghost.placeholder));
 
-      const mailGhost = hover('form-email', { x: 120, y: 300 })!;
+      const mailGhost = hover('signer-email', { x: 120, y: 300 })!;
       expect(mailGhost.placeholder).toEqual({ text: HEBREW, color: '#64748b' });
-      const mail = await designer.place('form-email', { x: 120, y: 300 });
+      const mail = await designer.place('signer-email', { x: 120, y: 300 });
       expect(mail).toMatchObject({ purpose: 'email', placeholder: HEBREW });
       await vi.waitFor(() => expect(lentOf(mail)?.placeholder?.text).toBe(HEBREW));
 
@@ -1404,9 +1481,8 @@ describe('a field’s look and its tint', () => {
   it('a field tool’s ghost is the field it places, see-through', async () => {
     const designer = await boot(CHANGE_FIXTURE_PDF.slice(), {
       config: {
-        tools: [
-          { id: 'form-bare', extends: 'form-name', defaults: { color: null, interiorColor: null } },
-        ],
+        // A name tool that places a box, as a form tool does.
+        tools: [{ id: 'form-boxed-name', extends: 'form-text', field: { purpose: 'name' } }],
       },
     });
     try {
@@ -1424,7 +1500,7 @@ describe('a field’s look and its tint', () => {
         });
         return annotation.listPageItems(page).find((item) => item.source === 'ghost');
       };
-      const ghost = hover('form-name')!;
+      const ghost = hover('form-boxed-name')!;
       expect(ghost).toMatchObject({
         accent: { color: '#2563eb', strength: 0.16 },
         placeholder: { text: 'Name', color: FORM_DEFAULTS.fields.placeholder },
@@ -1436,20 +1512,40 @@ describe('a field’s look and its tint', () => {
       expect(ghostScene.length).toBeGreaterThan(0);
 
       // Placed where the ghost was, the field paints the same: its drawing, tint and placeholder.
-      const placed = await designer.place('form-name', point);
-      const item = annotation
-        .listPageItems(page)
-        .find((each) => each.id === annotationKey(designer.widgetOf(placed)))!;
+      const itemOf = (field: FormField) =>
+        annotation
+          .listPageItems(page)
+          .find((each) => each.id === annotationKey(designer.widgetOf(field)))!;
+      const item = itemOf(await designer.place('form-boxed-name', point));
       expect(item.accent).toEqual(ghost.accent);
       expect(item.placeholder).toEqual(ghost.placeholder);
       expect(item.lentScene!()).toEqual(ghostScene);
 
-      // A tool with no border and no background shows its outline, as its field will. (Away
-      // from the placed field: over it, the field takes the pointer, and no ghost shows.)
+      // A signing tool's field has no border and no background, so nothing of its own to draw:
+      // its ghost is its tint and what it is for, as the placed field shows. (Away from the
+      // placed fields: over one, the field takes the pointer, and no ghost shows.)
+      const signing = hover('signer-name', { x: 120, y: 400 })!;
+      expect(signing).toMatchObject({
+        accent: { color: '#2563eb', strength: 0.16 },
+        placeholder: { text: 'Name', color: FORM_DEFAULTS.fields.placeholder },
+        ghostOpacity: 0.5,
+      });
+      expect(signing.outline).toBeUndefined();
+      expect(signing.lentScene!()).toEqual([]);
+      const signed = itemOf(await designer.place('signer-name', { x: 120, y: 400 }));
+      expect(signed.accent).toEqual(signing.accent);
+      expect(signed.placeholder).toEqual(signing.placeholder);
+      expect(signed.lentScene!()).toEqual([]);
+
+      // For nobody, with no tint, it shows its outline, as its field will: an empty signing
+      // field in no group is never invisible while the form is designed.
       form.setDesignGroup(null);
-      const bare = hover('form-bare', { x: 120, y: 500 })!;
+      const bare = hover('signer-name', { x: 120, y: 500 })!;
       expect(bare).toMatchObject({ outline: { color: null }, placeholder: { text: 'Name' } });
       expect(bare.accent).toBeUndefined();
+      const nobodys = itemOf(await designer.place('signer-name', { x: 120, y: 500 }));
+      expect(nobodys).toMatchObject({ outline: { color: null }, placeholder: { text: 'Name' } });
+      expect(nobodys.accent).toBeUndefined();
     } finally {
       designer.destroy();
     }

@@ -8,8 +8,8 @@ import { ANYONE } from './people';
 const FIELD_TOOLS = [
   ['form-text', 'Text'],
   ['form-checkbox', 'Checkbox'],
-  ['form-signature', 'Signature'],
-  ['form-initials', 'Initials'],
+  ['signer-signature', 'Signature'],
+  ['signer-initials', 'Initials'],
 ] as const;
 
 const form = useForm();
@@ -21,7 +21,7 @@ const { activeToolId } = useInteractionState();
 // One signer signs a signature field, so it's never for anyone: the tool places nothing then.
 function placeForAnyone() {
   form.setDesignAssignment({ kind: 'anyone' });
-  if (activeToolId.value === 'form-signature') interaction.activateTool('form-text');
+  if (activeToolId.value === 'signer-signature') interaction.activateTool('form-text');
 }
 
 // Start by placing text fields for the first signer.
@@ -61,7 +61,7 @@ onMounted(() => {
       type="button"
       class="button"
       :aria-pressed="activeToolId === id"
-      :disabled="forAnyone && id === 'form-signature'"
+      :disabled="forAnyone && id === 'signer-signature'"
       @click="interaction.activateTool(id)"
     >
       {{ label }}

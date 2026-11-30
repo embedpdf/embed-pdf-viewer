@@ -69,8 +69,8 @@ type Person = keyof typeof people;
 const FIELD_TOOLS = [
   ['form-text', 'Text'],
   ['form-checkbox', 'Checkbox'],
-  ['form-signature', 'Signature'],
-  ['form-initials', 'Initials'],
+  ['signer-signature', 'Signature'],
+  ['signer-initials', 'Initials'],
 ] as const;
 
 // The color a field anyone fills in shows in: the form's `fields.anyoneTintColor`.
@@ -105,7 +105,7 @@ function SenderToolbar() {
   // One signer signs a signature field, so it's never for anyone: the tool places nothing then.
   const placeForAnyone = () => {
     form.setDesignAssignment({ kind: 'anyone' });
-    if (activeToolId === 'form-signature') interaction.activateTool('form-text');
+    if (activeToolId === 'signer-signature') interaction.activateTool('form-text');
   };
 
   // Start by placing text fields for the first signer.
@@ -147,7 +147,7 @@ function SenderToolbar() {
           type="button"
           className="button"
           aria-pressed={activeToolId === id}
-          disabled={forAnyone && id === 'form-signature'}
+          disabled={forAnyone && id === 'signer-signature'}
           onClick={() => interaction.activateTool(id)}
         >
           {label}
