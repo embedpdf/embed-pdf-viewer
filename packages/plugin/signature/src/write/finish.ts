@@ -15,8 +15,10 @@
  *   - text typed into a box and not left yet is written next, as a download writes it, and
  *     so is every change still held back (`writeTyping()` of `write/sign.ts`). Typed text the
  *     form's own rules refuse makes the form incomplete: the person meant another value than
- *     the one the field kept. That holds for a box left a moment ago too, whose write is still
- *     on its way, and for as long as the refused text stays in a box the cursor is in;
+ *     the one the field kept. The form plugin keeps such an edit until its person has dealt
+ *     with it, so that holds however long before the call the box was left: a press on a
+ *     button takes the cursor out of the box well before it arrives as a click. Typed text
+ *     whose write fails stays typed, and the next `finish()` writes it;
  *   - the last check is made after the engine has prepared the signing. From the prepare on
  *     the engine refuses every change, whoever makes it, so nothing changes between that check
  *     and the seal;

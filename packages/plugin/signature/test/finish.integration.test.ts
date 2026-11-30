@@ -259,11 +259,33 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   let opened: LocalDocument | null = null;
   /** The day the host's calendar says, which a test moves on. */
   const calendar = { today: STARTED };
+  /** Set to make the document's next change fail once, as when the connection drops. */
+  const connection = { dropsNext: false };
+  /** The document as the plugins get it: its `apply()` fails when the test says so. */
+  const flaky = <Handle extends object>(handle: Handle): Handle =>
+    new Proxy(handle, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target) as unknown;
+        if (typeof value !== 'function') return value;
+        const call = value as (...args: unknown[]) => unknown;
+        if (prop === 'apply') {
+          return (...args: unknown[]) => {
+            if (!connection.dropsNext) return call.apply(target, args);
+            connection.dropsNext = false;
+            return Promise.reject(new Error('the connection dropped'));
+          };
+        }
+        // A handle with a call's facts is the same document.
+        if (prop === 'with')
+          return (...args: unknown[]) => flaky(call.apply(target, args) as object);
+        return call.bind(target);
+      },
+    });
   const capturing = new Proxy(engine, {
     get(target, prop) {
       if (prop === 'open') {
         return async (...args: Parameters<LocalEngine['open']>) =>
-          (opened = await target.open(...args));
+          flaky((opened = await target.open(...args)));
       }
       const value = Reflect.get(target, prop, target) as unknown;
       return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
@@ -364,6 +386,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     signature,
     history,
     calendar,
+    connection,
     undo: () => step('undo'),
     redo: () => step('redo'),
     valueOf,
@@ -1255,8 +1278,110 @@ describe('what is sealed is what was checked', () => {
       expect((await leaving)?.status).toBe('rejected');
       expect(valueOf('return')).toBe('2026-11-27');
       expect(signature.listSignatures()).toEqual([]);
-      // The box was left, so its text is no longer being typed: nothing is left to write.
+
+      // Nothing is signed over that edit until its person has been back to the box: pressed
+      // again with the form untouched, Finish says the same.
+      const again = await signature.finish();
+      expect(again.status === 'incomplete' && again.invalid.map(({ field }) => field.name)).toEqual(
+        ['return'],
+      );
+      // Back in the box, which shows the field's value again, and out of it: the form layer
+      // gives the edit up, and what the field shows is signed.
+      form.discardDraftText(ref('return'));
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(await session.sealedValueOf(finished.field, 'return')).toBe('2026-11-27');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a refused edit is kept however long the press takes, and on a later day than the signer started', async () => {
+    for (const pressTakes of [0, 60]) {
+      const session = await boot(loan, {
+        identity: DANA,
+        scripts: true,
+        config: { signingKey: dana },
+      });
+      try {
+        const { form, signature, calendar, valueOf } = session;
+        await form.prefill();
+        await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+        await form.setValue(ref('return'), { value: '2026-12-05' });
+        await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+        // The signer comes back four days later, changes the return date to one the form
+        // refuses, and presses Finish: the box loses the cursor when the mouse goes down, the
+        // click comes when it goes up. The refused write is over long before that, and before
+        // `finish()` has written the day of signing.
+        calendar.today = FINISHED;
+        form.draftText(ref('return'), '2026-11-01');
+        const leaving = form.commitDraftText(ref('return'));
+        if (pressTakes > 0) {
+          expect((await leaving)?.status).toBe('rejected');
+          await new Promise((resolve) => setTimeout(resolve, pressTakes));
+        }
+        const refused = await signature.finish();
+        expect(
+          refused.status === 'incomplete' && refused.invalid.map(({ field }) => field.name),
+        ).toEqual(['return']);
+        expect(valueOf('return')).toBe('2026-12-05');
+        expect(signature.listSignatures()).toEqual([]);
+        expect(signature.getPending()).toBe(null);
+      } finally {
+        await session.destroy();
+      }
+    }
+  });
+
+  it('refused text of a box that was left is nobody’s once its field takes another value', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-11-27' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      form.draftText(ref('return'), '2026-11-01');
+      expect((await form.commitDraftText(ref('return')))?.status).toBe('rejected');
+      // A date picked from a calendar beside the field: the box shows it, and the refused text
+      // is gone with what the field held.
+      expect((await form.setValue(ref('return'), { value: '2026-12-10' })).status).toBe('applied');
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(await session.sealedValueOf(finished.field, 'return')).toBe('2026-12-10');
       expect(await form.commitDraftText(ref('return'))).toBe(null);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('typed text whose write fails is still typed text: the next finish() writes and signs it', async () => {
+    const session = await boot(plain, { identity: DANA, config: { signingKey: dana } });
+    try {
+      const { form, signature, connection, valueOf } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      // A correction typed into the box, which the cursor has not left; the write of it fails.
+      form.draftText(ref('name'), 'Dana Jones');
+      connection.dropsNext = true;
+      await expect(signature.finish()).rejects.toMatchObject({
+        name: 'PluginError',
+        code: 'operation-failed',
+      });
+      expect(connection.dropsNext).toBe(false);
+      expect(valueOf('name')).toBe('Dana Smith');
+      expect(signature.listSignatures()).toEqual([]);
+      expect(signature.isBusy()).toBe(false);
+      // Pressed again with the field untouched: the box still shows what was typed, and that
+      // is what gets written and signed.
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(valueOf('name')).toBe('Dana Jones');
+      expect(await session.sealedValueOf(finished.field, 'name')).toBe('Dana Jones');
     } finally {
       await session.destroy();
     }
@@ -1521,6 +1646,57 @@ describe('sign() and prepareSignature(), with text still being typed', () => {
       form.draftText(ref('return'), '2026-12-05');
       const result = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
       expect(await session.sealedValueOf(result.signature.field, 'return')).toBe('2026-12-05');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('sign() is refused for the refused text of a box that was left, until the edit is given up', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { mode: 'sign', signingKey: dana },
+    });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-11-27' });
+      form.draftText(ref('return'), '2026-11-01');
+      expect((await form.commitDraftText(ref('return')))?.status).toBe('rejected');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const refused = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } }).then(
+        () => null,
+        (error: { code: string; details: { fields: FormFieldRef[] } }) => error,
+      );
+      expect(refused?.code).toBe('invalid-input');
+      expect(refused?.details.fields).toEqual([form.get(ref('return'))!.ref]);
+      expect(signature.listSignatures()).toEqual([]);
+      form.discardDraftText(ref('return'));
+      const result = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
+      expect(await session.sealedValueOf(result.signature.field, 'return')).toBe('2026-11-27');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('sign() writes typed text again after a write of it failed', async () => {
+    const session = await boot(plain, {
+      identity: DANA,
+      config: { mode: 'sign', signingKey: dana },
+    });
+    try {
+      const { form, signature, connection, valueOf } = session;
+      await form.prefill();
+      form.draftText(ref('name'), 'Dana Jones');
+      connection.dropsNext = true;
+      await expect(
+        signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } }),
+      ).rejects.toMatchObject({ code: 'operation-failed' });
+      expect(valueOf('name')).toBe('Dana Smith');
+      expect(signature.listSignatures()).toEqual([]);
+      const result = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
+      expect(await session.sealedValueOf(result.signature.field, 'name')).toBe('Dana Jones');
     } finally {
       await session.destroy();
     }

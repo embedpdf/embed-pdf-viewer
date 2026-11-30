@@ -188,18 +188,28 @@ export interface FormHostCapability extends FormCapability {
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape
    * `discardDraftText`. A download writes a draft first, like Acrobat commits the field being
    * edited before it saves. `commitDraftText` resolves `null` when there's nothing to write.
+   *
+   * A draft is the text a box holds that its field doesn't, and it leaves in no other way than
+   * these: the form takes it; text is typed in its place; `discardDraftText` gives it up; or,
+   * once its box was left, its field takes another value. So a draft the form's own rules
+   * refuse stays, and a signing is refused for it (`commitDraftTexts`). Call `discardDraftText`
+   * when a box that was left shows its field's value again and is left once more. When
+   * `commitDraftText` rejects, the write failed and the draft is gone: the box puts the field's
+   * value back.
    */
   draftText(field: FormFieldRef, text: string): void;
   commitDraftText(field: FormFieldRef): Promise<FormSetValueResult | null>;
   discardDraftText(field: FormFieldRef): void;
   /**
-   * Write every field's draft: what a download does first, and what a signing does before the
-   * engine prepares it, so the text someone is still typing is what gets checked and signed.
-   * Resolves each write's result, in no order, with those of the writes still on their way that
-   * a box left a moment ago started. One the form's own rules refuse is `rejected`: its field
-   * keeps the value it had, and its draft stays a draft, since the cursor may still be in the
-   * box. The next call writes it again, until the person types something else, leaves the box
-   * (`commitDraftText`) or gives the edit up (`discardDraftText`). Rejects as `setValue()` does.
+   * Write every field's draft: what a signing does before the engine prepares it, so the text
+   * someone is still typing is what gets checked and signed. Resolves each draft's result, in
+   * no order. One the form's own rules refuse is `rejected`: its field keeps the value it had,
+   * and the draft stays. Text whose box may still hold the cursor is written again by the next
+   * call, since a rule may take it by then. The refused text of a box that was left
+   * (`commitDraftText`) is told as `rejected` each time and not written again: the page shows
+   * what the field kept by then. Rejects as `setValue()` does when a write fails; that draft
+   * stays too, and the next call writes it. A download writes drafts as well, each once: it
+   * leaves a refused one in its box.
    */
   commitDraftTexts(): Promise<readonly FormSetValueResult[]>;
   /**

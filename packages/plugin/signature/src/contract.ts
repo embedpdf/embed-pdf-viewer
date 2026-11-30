@@ -429,9 +429,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Text typed into a form field's box and not left yet is written first, right before the
    * signing, as leaving the box would: the signature seals what the person sees. Typed text
    * the form's own rules refuse rejects `invalid-input`, with the fields in `details.fields`
-   * and nothing signed: the person meant another value than the one the field kept. That goes
-   * for the text of a box that was left a moment ago too, and it rejects the same way again
-   * for as long as the refused text stays in a box the cursor is in.
+   * and nothing signed: the person meant another value than the one the field kept. It rejects
+   * the same way again, also for a box that was left before the call, until the person types
+   * something else, gives the edit up, or the field takes another value. Typed text whose
+   * write fails stays typed: the call rejects as the form plugin's `setValue()` does, and the
+   * next one writes it again.
    *
    * With the `revocation` setting, the signature's validation data is added right after the
    * seal, and a document timestamp with `documentTimestamp`. A failure there can't undo the
@@ -481,11 +483,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
    * invalid }` when something is missing or invalid at either check: nothing is signed then,
    * and it never rejects for that. Typed text the form's own rules refuse counts as invalid,
-   * with no message: its field kept the value it had. That goes for the text of a box that
-   * was left a moment ago too, and for as long as the refused text stays in a box the cursor
-   * is in: `finish()` says `incomplete` again until the person types something else, leaves
-   * the box or gives the edit up. An incomplete form has the date written, which is today's;
-   * one incomplete at the last check has its prepared signing cancelled before the key signs.
+   * with no message: its field kept the value it had. `finish()` says `incomplete` again, also
+   * for a box that was left before the call, until the person types something else, gives the
+   * edit up, or the field takes another value. An incomplete form has the date written, which
+   * is today's; one incomplete at the last check has its prepared signing cancelled before the
+   * key signs.
    * It writes no other value: a name or an email address is `prefill()`'s when the person
    * starts, and a field they emptied stays empty. It works in every `mode`. `isBusy()` is
    * `true` from its first step to its last. Fires `onSigned`.
@@ -500,6 +502,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * field, while another `finish()` runs or while a signature prepared in two steps is pending,
    * and `invalid-input` without a key. Rejects with what `validateValues()` rejects with, such
    * as `operation-failed` when a field's script can't run to its end: nothing is signed then.
+   * Rejects as the form plugin's `setValue()` does when typed text can't be written: the text
+   * stays typed, and the next `finish()` writes it again.
    * Rejects with what a `signingKey` function rejects with when it hands over no key, and as
    * `sign()` does when the key refuses to sign or the timestamp authority fails: the date is
    * written by then and stays, nothing is signed and no field is locked, and `finish()` can be

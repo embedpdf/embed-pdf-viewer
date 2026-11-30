@@ -12,7 +12,8 @@
  * the document until it is written, so `sign()` and `prepareSignature()` write it right before
  * the engine prepares the signing, as a download writes it before it reads the file, with
  * every change still held back. Typed text the form's own rules refuse rejects the signing:
- * the person meant another value than the one the field kept.
+ * the person meant another value than the one the field kept. The form plugin keeps such an
+ * edit, and tells every signing of it, until its person has dealt with it.
  *
  * A signing that is cancelled writes nothing from then on and doesn't use the key: the caller's
  * signal is asked while the key is waited for, before the typed text is written, once the
@@ -118,7 +119,8 @@ export function createSigning(
 
   /**
    * Write what the person is still typing, and send every change that is held back. Resolves
-   * the fields whose typed text the form's own rules refused, which kept the value they had.
+   * the fields whose typed text the form's own rules refused, which kept the value they had:
+   * text refused now, and text refused when its box was left and not dealt with since.
    */
   const writeTyping = async (): Promise<readonly FormField[]> => {
     ctx.changes.sendHolds();

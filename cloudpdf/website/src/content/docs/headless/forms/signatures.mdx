@@ -46,8 +46,11 @@ nothing. A field signed with nothing in it holds a signature that shows nowhere 
 A signature seals what the person sees. Text typed into a form field's box that the cursor
 hasn't left is written first, as leaving the box would, so it's part of what is signed. When
 the form's own rules refuse that text, `sign()` rejects `invalid-input` and signs nothing;
-`error.details.fields` names the fields. It rejects the same way for a box the person left a
-moment ago, and again for as long as the refused text stays in a box the cursor is in.
+`error.details.fields` names the fields. It rejects the same way again, also when the box was
+left before the call, until the person has dealt with that text: typed something else, pressed
+Escape in the box, or gone back to a box that shows the field's value again and left it. Typed
+text that couldn't be written, such as on a dropped connection, stays typed: `sign()` rejects
+as `setValue()` does, and the next call writes it again.
 
 A signing you cancel, with `sign(input, { signal })`, writes nothing from then on. Cancelled
 while the key is asked for, it rejects `operation-cancelled` at once: the typed text stays
@@ -211,11 +214,16 @@ against the day that is signed, not the day the signer started.
   the field keeps the value it had, and `finish()` lists it in `invalid` with no message: the
   signer meant another value. The refusal itself is reported as any is, through
   <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw>.
-  - **A box the signer just left counts too.** A press on your Finish button takes the cursor
-    out of the box first, which starts the write of its text; `finish()` waits for that write.
-  - **It stays invalid while the box shows it.** With the cursor still in the box, `finish()`
-    resolves `incomplete` again until the signer types something else, leaves the box or
-    presses Escape.
+  - **It stays invalid until the signer deals with it.** `finish()` resolves `incomplete`
+    again, also when the box was left before Finish was pressed, until they type something
+    else or press Escape in the box, or the field takes another value, such as a date picked
+    from a calendar.
+  - **Put the cursor back in that field,** with the form's `focus(field.ref)`, and say that
+    the change wasn't taken. A box that shows the field's value again gives the edit up when
+    the signer leaves it. One that still shows the refused text asks the form again.
+- **Typed text that couldn't be written is written again.** When its write fails, such as on a
+  dropped connection, `finish()` rejects as `setValue()` does and the text stays in its box.
+  The next `finish()` writes it, so what is signed is still what the box shows.
 - **Keep the form still while it runs.** <Fw only={['react', 'vue', 'svelte']}>`busy`</Fw><Fw only="angular">`busy()`</Fw> is `true` from the first step to the seal,
   also while another signature call ends meanwhile, so disable your form by it. Once the
   signing is prepared, the engine refuses every change until it's done.

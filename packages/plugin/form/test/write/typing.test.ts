@@ -20,9 +20,9 @@ import { FormToken } from '../../src/host-contract';
 /**
  * The text someone is typing in a field waits in the plugin until blur or Enter commits it. A
  * download commits it first, so the file has what the user sees, and so does a signing, with
- * `commitDraftTexts()`: a draft the form's own rules refuse stays a draft there, since the
- * cursor may still be in the box, and the write a box that was just left started is part of
- * the answer.
+ * `commitDraftTexts()`. A draft leaves when the form takes it, when the person types something
+ * else or gives the edit up, or, for a box that was left, when its field takes another value:
+ * text the form refuses stays, and so does text whose write failed with the cursor in the box.
  */
 
 const box = { left: 0, bottom: 0, right: 600, top: 800 };
@@ -85,11 +85,13 @@ const snapshot: FormSnapshot = {
   calculationOrder: [],
 };
 
-/** A document whose value writes wait until the test lets them land. */
+/** A document whose value writes wait until the test lets them land, or fail when it says so. */
 async function boot() {
   const log: string[] = [];
   const listeners = new Set<(event: unknown) => void>();
   const writes: Array<() => void> = [];
+  /** How many of the next writes fail, as when the connection drops. */
+  const failing = { next: 0 };
   const handle = {
     id: 'd',
     events: {
@@ -105,9 +107,15 @@ async function boot() {
       list: () => Promise.resolve(snapshot),
     },
     apply: (change: { ops: Array<{ value: { value: string } }> }, { opId }: { opId: string }) =>
-      new Promise((resolve) =>
+      new Promise((resolve, reject) =>
         writes.push(() => {
           const { value } = change.ops[0]!.value;
+          if (failing.next > 0) {
+            failing.next -= 1;
+            log.push(`failed:${value}`);
+            reject(new Error('the connection dropped'));
+            return;
+          }
           log.push(`write:${value}`);
           const meta = {
             affectedPages: [],
@@ -146,7 +154,7 @@ async function boot() {
   await kernel.start();
   await kernel.documents.open({ kind: 'bytes', id: 'd', bytes: new Uint8Array() });
   await tick();
-  return { kernel, form: kernel.capability(FormToken, 'd'), writes, log };
+  return { kernel, form: kernel.capability(FormToken, 'd'), writes, log, failing };
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve));
@@ -210,22 +218,61 @@ describe('typed text the form refuses', () => {
   const told = (results: readonly { field: FormField; status: string }[]) =>
     results.map((result) => [result.field.name, result.status]);
 
-  it('stays a draft for commitDraftTexts(), which is told the same again, until the box is left', async () => {
+  it('stays a draft with the cursor in the box: commitDraftTexts() asks the form again each time', async () => {
     const { kernel, form, writes } = await boot();
     let refusals = 0;
     form.onValidationRejected(() => (refusals += 1));
     form.draftText(BORN, 'not a date');
     expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
-    // The cursor may still be in the box: the text is still what it shows.
+    // The cursor may still be in the box: the text is still what it shows, and a rule may
+    // take it by now.
     expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
     expect(refusals).toBe(2);
-    // Leaving the box ends the edit: the form is asked once more, and nothing is typed after.
+    expect(writes).toHaveLength(0);
+    await kernel.destroy();
+  });
+
+  it('stays once the box is left: it is told whenever a signing asks, and not written again', async () => {
+    const { kernel, form, writes } = await boot();
+    let refusals = 0;
+    form.onValidationRejected(() => (refusals += 1));
+    form.draftText(BORN, 'not a date');
     await expect(form.commitDraftText(BORN)).resolves.toMatchObject({ status: 'rejected' });
-    expect(refusals).toBe(3);
+    expect(refusals).toBe(1);
+    // Long after the write ended: a press on a button arrives as a click well after the box
+    // lost the cursor.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    // Told, not asked: nobody is looking at that text any more.
+    expect(refusals).toBe(1);
+    // Leaving the box once more is the person's own act: the form is asked again.
+    await expect(form.commitDraftText(BORN)).resolves.toMatchObject({ status: 'rejected' });
+    expect(refusals).toBe(2);
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    // Until the edit is given up.
+    form.discardDraftText(BORN);
     await expect(form.commitDraftTexts()).resolves.toEqual([]);
     await expect(form.commitDraftText(BORN)).resolves.toBeNull();
-    expect(refusals).toBe(3);
+    expect(refusals).toBe(2);
     expect(writes).toHaveLength(0);
+    await kernel.destroy();
+  });
+
+  it('is asked about by a download once, and left in its box after', async () => {
+    const { kernel, form, log } = await boot();
+    let refusals = 0;
+    form.onValidationRejected(() => (refusals += 1));
+    form.draftText(BORN, 'not a date');
+    await kernel.documents.download('d');
+    expect(refusals).toBe(1);
+    // A second download, as an app that saves on a timer makes: the form is not asked again.
+    await kernel.documents.download('d');
+    expect(refusals).toBe(1);
+    expect(log).toEqual(['download', 'download']);
+    // The text is still typed text: a signing asks, and leaving the box asks.
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    expect(refusals).toBe(2);
     await kernel.destroy();
   });
 
@@ -248,8 +295,59 @@ describe('typed text the form refuses', () => {
     const asked = form.commitDraftTexts();
     expect(told(await asked)).toEqual([['born', 'rejected']]);
     await expect(leaving).resolves.toMatchObject({ status: 'rejected' });
-    // The box was left: its text is no longer being typed.
+    // And after it: the refusal is kept, not caught while the write happens to be on its way.
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    await kernel.destroy();
+  });
+});
+
+describe('typed text whose write fails', () => {
+  it('stays a draft with the cursor in the box, and is written by the next call', async () => {
+    const { kernel, form, writes, log, failing } = await boot();
+    form.draftText(NAME, 'Ada Lovelace');
+    failing.next = 1;
+    const first = form.commitDraftTexts();
+    await tick();
+    writes[0]!();
+    await expect(first).rejects.toMatchObject({ name: 'PluginError' });
+    // The box still shows the text: nothing took it, so it is still to write.
+    const second = form.commitDraftTexts();
+    await tick();
+    expect(writes).toHaveLength(2);
+    writes[1]!();
+    expect((await second).map((result) => result.status)).toEqual(['applied']);
+    expect(log).toEqual(['failed:Ada Lovelace', 'write:Ada Lovelace']);
     await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await kernel.destroy();
+  });
+
+  it('is written again by the next download too', async () => {
+    const { kernel, form, writes, log, failing } = await boot();
+    form.draftText(NAME, 'Ada Lovelace');
+    failing.next = 1;
+    const first = kernel.documents.download('d');
+    await tick();
+    writes[0]!();
+    await first;
+    const second = kernel.documents.download('d');
+    await tick();
+    writes[1]!();
+    await second;
+    expect(log).toEqual(['failed:Ada Lovelace', 'download', 'write:Ada Lovelace', 'download']);
+    await kernel.destroy();
+  });
+
+  it('is gone when its box was left: the box puts the field’s value back', async () => {
+    const { kernel, form, writes, failing } = await boot();
+    form.draftText(NAME, 'Ada Lovelace');
+    failing.next = 1;
+    const leaving = form.commitDraftText(NAME);
+    await tick();
+    writes[0]!();
+    await expect(leaving).rejects.toMatchObject({ name: 'PluginError' });
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await expect(form.commitDraftText(NAME)).resolves.toBeNull();
+    expect(writes).toHaveLength(1);
     await kernel.destroy();
   });
 });
