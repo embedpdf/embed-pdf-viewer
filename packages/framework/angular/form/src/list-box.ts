@@ -36,6 +36,7 @@ export interface FormListBoxOption {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     '[attr.aria-label]': 'label()',
+    '[attr.aria-required]': "required() ? 'true' : null",
     '[multiple]': 'multi()',
     '[attr.size]': 'size()',
     '[disabled]': 'disabled()',
@@ -49,6 +50,8 @@ export interface FormListBoxOption {
 })
 export class FormListBox {
   readonly label = input.required<string>();
+  /** The form asks for a value: the list says so (`aria-required`). */
+  readonly required = input(false);
   readonly disabled = input(false);
   /** Whether several rows can be selected. */
   readonly multi = input(false);
@@ -67,9 +70,7 @@ export class FormListBox {
    * The optimistic selection, made at the first read (inputs are there by then) from the
    * engine's selection. It reads no signal, so it's made once.
    */
-  private readonly selection = computed(() =>
-    createOptimisticSelection(untracked(this.selected)),
-  );
+  private readonly selection = computed(() => createOptimisticSelection(untracked(this.selected)));
   /** Goes up whenever the selection shows something new. */
   private readonly changes = signal(0);
   /** The selection the list shows. */

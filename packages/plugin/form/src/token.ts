@@ -14,6 +14,7 @@ export const FormToken = createCapabilityToken<FormCapability>('form', {
     setButtonImage: true,
     importValues: true,
     prefill: true,
+    validateValues: true,
     reset: true,
     activateWidget: true,
     export: true,

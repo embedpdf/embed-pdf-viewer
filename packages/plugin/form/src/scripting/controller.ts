@@ -4,6 +4,13 @@
  * The controller reads the form it is given and returns what the scripts
  * changed. Writing it is the caller's, inside the same transaction
  * (`transaction`), so the next transaction reads the form with it.
+ *
+ * A check (`FormScripts.check`) runs a field's keystroke and validate scripts
+ * on the value the field holds, and says whether one refuses it. It changes
+ * nothing: no working copy, no effects, no calculation, no format. What a
+ * rule leaves in the realm's own variables stays there, so a check that must
+ * leave the form's scripts as they are runs in a realm of its own
+ * (services/scripting.ts).
  */
 import type { DocumentMeta } from '@embedpdf/core';
 import {
@@ -28,6 +35,7 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import type { FormUiEffect } from '../contract';
+import { shownTextOf } from '../model';
 import {
   applyEffects,
   canonicalEffects,
@@ -76,6 +84,18 @@ export interface FormScriptResult {
   readonly error?: ScriptExecutionError;
 }
 
+/** What a field's own rules make of the value it holds, with nothing written. */
+export interface FormValueCheck {
+  /**
+   * `accepted`: no rule refuses the value. `rejected`: the field's keystroke or validate script
+   * does. `failed`: a script couldn't run to its end (a budget, a script that isn't one).
+   */
+  readonly status: 'accepted' | 'rejected' | 'failed';
+  /** What the refusing rule said, the message of its alert; `null` when it raised none. */
+  readonly message: string | null;
+  readonly error?: ScriptExecutionError;
+}
+
 /** The scripts one transaction can run, each against the form it is given. */
 export interface FormScripts {
   /**
@@ -91,6 +111,75 @@ export interface FormScripts {
   ): Promise<FormScriptResult>;
   /** The document's open scripts (once per realm) and the calculations, without a field change. */
   recalculate(form: FormSnapshot): Promise<FormScriptResult>;
+  /**
+   * A field's keystroke and validate scripts on the value it holds in `form`, as entering that
+   * value would run them. Nothing is changed, and what the scripts ask of the UI is dropped but
+   * for the refusing rule's message.
+   */
+  check(form: FormSnapshot, ref: FormFieldRef): Promise<FormValueCheck>;
+}
+
+/** What one script run gave, or why it gave nothing. */
+type Pass = { output?: ScriptOutput; error?: ScriptExecutionError };
+
+/**
+ * The script runs of one field's transaction: each takes what is left of the transaction's time,
+ * and what they asked of the UI and reported is gathered, against the transaction's output limit.
+ */
+function passesOf(txn: ScriptTransaction, budget: ScriptBudget) {
+  const uiEffects: FormUiEffect[] = [];
+  const diagnostics: ScriptDiagnostic[] = [];
+  let executionMs = 0;
+  let aggregateOutputSize = 0;
+
+  const consume = (
+    output: ScriptOutput,
+    phase: FormUiEffect['phase'],
+  ): ScriptExecutionError | null => {
+    aggregateOutputSize += utf8Length(JSON.stringify(output));
+    // Tag every UI request with who asked — embedders suppress boot-phase
+    // nags (Adobe's version-check alert) but show user-phase validation.
+    uiEffects.push(...output.uiEffects.map((effect) => ({ ...effect, phase })));
+    diagnostics.push(...output.diagnostics);
+    if (aggregateOutputSize > budget.maxOutputBytes) {
+      return {
+        kind: 'budget',
+        message: `Form script transaction output exceeded ${budget.maxOutputBytes} bytes`,
+      };
+    }
+    return output.error ?? null;
+  };
+  const remainingBudget = (): ScriptBudget | null => {
+    const remaining = budget.maxExecutionMs - executionMs;
+    return remaining <= 0 ? null : { ...budget, maxExecutionMs: remaining };
+  };
+  const run = async (source: string, input: ScriptWorldInput): Promise<Pass> => {
+    const remaining = remainingBudget();
+    if (!remaining) {
+      return { error: { kind: 'budget', message: 'Form script transaction timed out' } };
+    }
+    let output: ScriptOutput;
+    try {
+      const startedAt = Date.now();
+      output = await txn.run(source, input, remaining);
+      executionMs += Date.now() - startedAt;
+    } catch (error) {
+      return {
+        error: scriptError(error instanceof Error ? error.message : String(error)),
+      };
+    }
+    const error = consume(output, 'user');
+    return error ? { error } : { output };
+  };
+  return { uiEffects, diagnostics, consume, run };
+}
+
+/** The message of the first alert a script run raised, or `null` when it raised none. */
+function alertOf(output: ScriptOutput): string | null {
+  for (const effect of output.uiEffects) {
+    if (effect.type === 'alert') return effect.message;
+  }
+  return null;
 }
 
 export class FormScriptingController {
@@ -118,6 +207,7 @@ export class FormScriptingController {
         commit: (form, ref, value) => this.run(txn, form, ref, value),
         activate: (form, ref, action) => this.run(txn, form, ref, undefined, action),
         recalculate: (form) => this.run(txn, form, undefined),
+        check: (form, ref) => this.check(txn, form, ref),
       }),
     );
   }
@@ -210,37 +300,12 @@ export class FormScriptingController {
       }
     }
 
-    const uiEffects: FormUiEffect[] = [];
-    const diagnostics: ScriptDiagnostic[] = [];
     const meta = this.options.document();
     // Document/identity/environment are host-owned now; the world carries the
     // per-field current page for `this.pageNum`.
     const pageNumber = pageNumberFor(meta, target);
     const budget = this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET;
-    let executionMs = 0;
-    let aggregateOutputSize = 0;
-
-    const consume = (
-      output: ScriptOutput,
-      phase: FormUiEffect['phase'],
-    ): ScriptExecutionError | null => {
-      aggregateOutputSize += utf8Length(JSON.stringify(output));
-      // Tag every UI request with who asked — embedders suppress boot-phase
-      // nags (Adobe's version-check alert) but show user-phase validation.
-      uiEffects.push(...output.uiEffects.map((effect) => ({ ...effect, phase })));
-      diagnostics.push(...output.diagnostics);
-      if (aggregateOutputSize > budget.maxOutputBytes) {
-        return {
-          kind: 'budget',
-          message: `Form script transaction output exceeded ${budget.maxOutputBytes} bytes`,
-        };
-      }
-      return output.error ?? null;
-    };
-    const remainingBudget = (): ScriptBudget | null => {
-      const remaining = budget.maxExecutionMs - executionMs;
-      return remaining <= 0 ? null : { ...budget, maxExecutionMs: remaining };
-    };
+    const { uiEffects, diagnostics, consume, run } = passesOf(txn, budget);
     const world = (
       fields: ScriptFieldInput[],
       event: ScriptWorldInput['event'],
@@ -249,27 +314,6 @@ export class FormScriptingController {
       pageNumber,
       event,
     });
-    const run = async (
-      source: string,
-      input: ScriptWorldInput,
-    ): Promise<{ output?: ScriptOutput; error?: ScriptExecutionError }> => {
-      const remaining = remainingBudget();
-      if (!remaining) {
-        return { error: { kind: 'budget', message: 'Form script transaction timed out' } };
-      }
-      let output: ScriptOutput;
-      try {
-        const startedAt = Date.now();
-        output = await txn.run(source, input, remaining);
-        executionMs += Date.now() - startedAt;
-      } catch (error) {
-        return {
-          error: scriptError(error instanceof Error ? error.message : String(error)),
-        };
-      }
-      const error = consume(output, 'user');
-      return error ? { error } : { output };
-    };
 
     {
       // Boot runs once per realm (host-owned latch) and can only ever
@@ -517,13 +561,19 @@ export class FormScriptingController {
         );
       }
       if (!program) continue;
+      // A dropdown's format script is given what the dropdown shows, the chosen option's label,
+      // and its field keeps the value the option exports.
+      const shown =
+        field.kind === 'combobox' && typeof overlayField.value === 'string'
+          ? shownTextOf(overlayField.options ?? [], overlayField.value)
+          : overlayField.value;
       const format = await run(
         program,
         world(overlay.fields, {
           kind: 'field-format',
           target: formatRef,
           ...(hasProposedValue ? { source: ref } : {}),
-          value: overlayField.value,
+          value: shown,
         }),
       );
       if (format.error && format.error.kind !== 'exception') {
@@ -548,6 +598,82 @@ export class FormScriptingController {
       });
     }
     return { status: 'accepted', effects, bootEffects, uiEffects, diagnostics };
+  }
+
+  /**
+   * {@link FormScripts.check}: the field's keystroke script on its value as it stands (the
+   * pass that commits a value, which Acrobat's own format checks answer in), then as typing the
+   * whole value would be (a rule may look only at what is typed), then its validate script. The
+   * first pass that refuses the value ends the check. A script that throws refuses nothing, as
+   * in a write. The document's open scripts are not the check's to claim: where they have not
+   * run, the realm runs them before the first pass and keeps what they gave.
+   */
+  private async check(
+    txn: ScriptTransaction,
+    snapshot: FormSnapshot,
+    asked: FormFieldRef,
+  ): Promise<FormValueCheck> {
+    const failed = (error: ScriptExecutionError): FormValueCheck => ({
+      status: 'failed',
+      message: null,
+      error,
+    });
+    const target = snapshotField(snapshot, asked);
+    if (!target) return failed(scriptError(`Form field '${refKey(asked)}' no longer exists`));
+    const ref = target.ref;
+    const fields = scriptFieldsFromSnapshot(snapshot);
+    const held = fieldByRef(fields, ref);
+    if (!held) return failed(scriptError(`Form field '${refKey(ref)}' has no script view`));
+
+    const passes: { tree: PdfActionTree<unknown>; event: ScriptWorldInput['event'] }[] = [];
+    const keystroke = target.kind === 'text' ? target.actions?.keystroke : undefined;
+    if (keystroke) {
+      const text = String(held.value ?? '');
+      const typed = { kind: 'field-keystroke', target: ref, source: ref } as const;
+      passes.push(
+        {
+          tree: keystroke,
+          event: { ...typed, value: text, change: '', selStart: 0, selEnd: 0, willCommit: true },
+        },
+        {
+          tree: keystroke,
+          event: { ...typed, value: '', change: text, selStart: 0, selEnd: 0, willCommit: false },
+        },
+      );
+    }
+    if (target.actions?.validate) {
+      passes.push({
+        tree: target.actions.validate,
+        event: {
+          kind: 'field-validate',
+          target: ref,
+          source: ref,
+          value: cloneValue(held.value),
+          willCommit: true,
+        },
+      });
+    }
+
+    const pageNumber = pageNumberFor(this.options.document(), target);
+    // Each field's check has the time one write has.
+    const { run } = passesOf(txn, this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET);
+    for (const { tree, event } of passes) {
+      let program: string;
+      try {
+        program = javaScriptProgramFromActionTree(tree);
+      } catch (error) {
+        return failed(scriptError(error instanceof Error ? error.message : String(error)));
+      }
+      if (!program) continue;
+      const pass = await run(program, { fields, pageNumber, event });
+      if (pass.error && pass.error.kind !== 'exception') return failed(pass.error);
+      // Fault ladder: a broken rule refuses nothing.
+      if (pass.error) continue;
+      if (!pass.output!.event.rc) {
+        return { status: 'rejected', message: alertOf(pass.output!) };
+      }
+    }
+    return { status: 'accepted', message: null };
   }
 
   private failed(

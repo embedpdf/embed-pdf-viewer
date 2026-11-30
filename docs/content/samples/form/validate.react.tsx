@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Viewer, DocumentGate } from '@embedpdf/react/runtime';
 import type { OpenInput } from '@embedpdf/react/runtime';
 import { Stage, stagePlugin } from '@embedpdf/react/stage';
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
 import { interactionPlugin } from '@embedpdf/react/interaction';
 import { FormLayer, formPlugin, toFieldRef, useForm, useFormState } from '@embedpdf/react/form';
-import type { FormValidation } from '@embedpdf/react/form';
 import { localEngine } from '@embedpdf/engine';
 
 import './validate.css';
 
 const engine = localEngine();
-const plugins = [stagePlugin(), renderPlugin(), interactionPlugin(), formPlugin()];
+const plugins = [
+  stagePlugin(),
+  renderPlugin(),
+  interactionPlugin(),
+  // A required field that is still empty has an edge in this color.
+  formPlugin({ fields: { required: '#b45309' } }),
+];
 
 // [!doc-source forms]
 const forms = async (): Promise<OpenInput> => {
@@ -20,8 +25,8 @@ const forms = async (): Promise<OpenInput> => {
 };
 // [!/doc-source]
 
-/** Fill in a name, then check the form, as if it was submitted. */
-function useFilledInName(onReady: () => void) {
+/** Fill in a name once the form is read, so one of its required fields is done. */
+function useFilledInName() {
   const form = useForm();
   const status = useFormState((state) => state.status);
   const started = useRef(false);
@@ -29,25 +34,21 @@ function useFilledInName(onReady: () => void) {
   useEffect(() => {
     if (status !== 'ready' || started.current) return;
     started.current = true;
-    void form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' }).then(onReady);
-  }, [form, status, onReady]);
+    void form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
+  }, [form, status]);
 }
 
 function SubmitToolbar() {
   const form = useForm();
-  const [check, setCheck] = useState<FormValidation | null>(null);
+  useFilledInName();
 
-  // Check the required fields.
-  const validate = useCallback(() => {
-    const result = form.validate();
-    setCheck(result);
-    return result;
-  }, [form]);
-  useFilledInName(validate);
+  // The required fields, and the ones still empty.
+  useFormState((state) => state.fields); // again when a field is filled in
+  const { valid, missing, required } = form.validate();
 
-  // Submit: check, and put the cursor in the first empty field.
+  // Submit: put the cursor in the first field the form still asks for.
   const submit = () => {
-    const first = validate().missing[0];
+    const first = missing[0];
     if (first) form.focus(first.ref);
   };
 
@@ -56,14 +57,9 @@ function SubmitToolbar() {
       <button type="button" className="button" onClick={submit}>
         Submit
       </button>
-      {check &&
-        (check.valid ? (
-          <output className="readout">Every required field is filled in</output>
-        ) : (
-          <output className="readout missing">
-            Fill in first: {check.missing.map((field) => field.name).join(', ')}
-          </output>
-        ))}
+      <output className={valid ? 'readout' : 'readout missing'}>
+        {required.length - missing.length} of {required.length} required fields filled in
+      </output>
     </div>
   );
 }

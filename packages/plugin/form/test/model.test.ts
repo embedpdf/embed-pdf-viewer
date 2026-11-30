@@ -17,6 +17,7 @@ import {
   fieldForWidget,
   fieldKeyOf,
   foldFormEvent,
+  holdsMark,
   indexFields,
   indexLoadedFields,
   pageWidgetsOf,
@@ -30,6 +31,7 @@ import {
   type FormWidgetLook,
   type PageWidgets,
 } from '../src/model';
+import { isEmpty } from '../src/read/fields';
 import {
   fillItems,
   placeholderAlignOf,
@@ -433,13 +435,35 @@ describe('signature widgets', () => {
     expect(item).toMatchObject({ control: 'signature', signed: false, label: 'Sign here' });
   });
 
-  test('a box with a mark drawn in it shows no placeholder, and its field stays empty', () => {
+  test('a field with a mark drawn in it is filled in, signed or not, and shows no placeholder', () => {
     const box = BOXES[4]!;
     const field = signature({ purpose: 'signature' });
     const project = (hasMark: boolean) =>
       projectWidget(field, 9, { ...box, hasMark }, true, true, { purposeLabel: 'Signature' });
     expect(project(false)).toMatchObject({ empty: true, placeholder: 'Signature' });
-    expect(project(true)).toMatchObject({ empty: true, placeholder: null, signed: false });
+    // Still the user's: the mark can be drawn again, or taken out.
+    expect(project(true)).toMatchObject({
+      empty: false,
+      placeholder: null,
+      signed: false,
+      yours: true,
+    });
+  });
+
+  test('a mark in another box of the field fills the field in, in every box', () => {
+    const field = signature({ purpose: 'signature' });
+    // This box holds no mark; another box of the field does (`marked`, the form's `holdsMark`).
+    const other = projectWidget(field, 9, { ...BOXES[4]!, hasMark: false }, true, true, {
+      purposeLabel: 'Signature',
+      marked: true,
+    });
+    expect(other).toMatchObject({ empty: false, placeholder: null });
+  });
+
+  test('isEmpty: a signature field is empty until it is signed or holds a mark', () => {
+    expect(isEmpty(signature(), false)).toBe(true);
+    expect(isEmpty(signature(), true)).toBe(false);
+    expect(isEmpty(signature({ valueEntry: { kind: 'unsupported' } }), false)).toBe(false);
   });
 
   test('a box an armed stamp’s preview sits in shows no placeholder, and only that box', () => {
@@ -666,5 +690,68 @@ describe('radio buttons', () => {
       kind: 'checkbox',
       label: 'Plan',
     });
+  });
+});
+
+describe('what counts as filled in, per kind', () => {
+  /** A field of another kind, with what that kind holds. */
+  const of = (kind: FormField['kind'], holds: Record<string, unknown>) =>
+    ({ ...text(), kind, ...holds }) as unknown as FormField;
+
+  test('a text box and a dropdown: it has text', () => {
+    expect(isEmpty(text({ value: '' }), false)).toBe(true);
+    expect(isEmpty(text({ value: 'Ada' }), false)).toBe(false);
+    expect(isEmpty(of('combobox', { value: '' }), false)).toBe(true);
+    expect(isEmpty(of('combobox', { value: 'NL' }), false)).toBe(false);
+  });
+
+  test('a checkbox and a radio group: one is on', () => {
+    expect(isEmpty(of('checkbox', { checked: false }), false)).toBe(true);
+    expect(isEmpty(of('checkbox', { checked: true }), false)).toBe(false);
+    expect(isEmpty(of('radio', { value: 'Off' }), false)).toBe(true);
+    expect(isEmpty(of('radio', { value: 'yearly' }), false)).toBe(false);
+  });
+
+  test('a list: something is selected', () => {
+    expect(isEmpty(of('listbox', { selectedValues: [] }), false)).toBe(true);
+    expect(isEmpty(of('listbox', { selectedValues: ['cheese'] }), false)).toBe(false);
+  });
+
+  test('an image field: it has a picture; any other push button is never empty', () => {
+    const button = (takesImage: boolean, hasImage: boolean) =>
+      of('pushbutton', { takesImage, hasImage });
+    expect(isEmpty(button(true, false), false)).toBe(true);
+    expect(isEmpty(button(true, true), false)).toBe(false);
+    expect(isEmpty(button(false, false), false)).toBe(false);
+  });
+
+  test('a mark counts for a signature field alone', () => {
+    // A mark is drawn in a signature field's box; the fact means nothing for another kind.
+    expect(isEmpty(text({ value: '' }), true)).toBe(true);
+    expect(isEmpty(signature(), true)).toBe(false);
+  });
+
+  test('holdsMark: a mark in any box of the field, as its rows say', () => {
+    const field = {
+      ...signature(),
+      widgets: [formWidget(9, toPageRef(3)), formWidget(10, toPageRef(4))],
+    } as FormField;
+    const row = (objectNumber: number, page: number, hasMark: boolean) =>
+      ({
+        subtype: 'widget',
+        ref: { kind: 'objectNumber', page: toPageRef(page), objectNumber },
+        page: toPageRef(page),
+        rect: { x: 0, y: 0, width: 100, height: 20 },
+        hasMark,
+      }) as unknown as WidgetAnnotation;
+    const form = (marks: readonly [boolean, boolean]) =>
+      indexFields({
+        ...snapshot([field]),
+        widgets: [row(9, 3, marks[0]), row(10, 4, marks[1])],
+      });
+    expect(holdsMark(form([false, false]), field)).toBe(false);
+    expect(holdsMark(form([false, true]), field)).toBe(true);
+    // A box no page shows has no row, and so no mark.
+    expect(holdsMark(indexFields(snapshot([field])), field)).toBe(false);
   });
 });

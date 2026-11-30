@@ -9,7 +9,7 @@ import { ref } from 'vue';
 import type { FormWidgetItem } from '@embedpdf/plugin-form';
 // Writes from the layer go through the host lens, like every control's.
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-import { ariaDescriptionOf, FORM_CONTROL_FILL } from '@embedpdf/web';
+import { ariaDescriptionOf, ariaRequiredOf, FORM_CONTROL_FILL } from '@embedpdf/web';
 import type { FormColors } from '@embedpdf/web';
 import { useCapability } from '../runtime/capabilities';
 import FieldPlaceholder from './FieldPlaceholder.vue';
@@ -45,7 +45,7 @@ function onChange(event: Event): void {
     <select
       :value="item.selected[0] ?? ''"
       :aria-label="item.label"
-      v-bind="ariaDescriptionOf(item.hint)"
+      v-bind="{ ...ariaDescriptionOf(item.hint), ...ariaRequiredOf(item.required) }"
       :disabled="item.disabled"
       :style="{
         ...FORM_CONTROL_FILL,

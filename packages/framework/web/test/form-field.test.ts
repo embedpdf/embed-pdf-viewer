@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  ariaRequiredOf,
+  toggleSaysRequired,
   autocompleteOf,
   bindWidgetEvents,
   createOptimisticSelection,
@@ -13,6 +15,7 @@ import {
   recordAccentStyleOf,
   recordOutlineStyleOf,
   recordPlaceholderStyleOf,
+  requiredEdgeOf,
   showSelectedOptions,
   textFieldStyleOf,
   type FieldLook,
@@ -43,6 +46,59 @@ describe('formColorsOf', () => {
     expect(painted.border).toContain('color-mix(in srgb');
     expect(painted.background).toBe('var(--epdf-form-field-background, #fff)');
     expect(painted.text).toBe('var(--epdf-form-field-color, #000)');
+    // No `fields.required` at all, as settings read before the setting existed: no color.
+    expect(painted.required).toBeNull();
+  });
+
+  it('paints the required edge only once `fields.required` gives a color', () => {
+    const fields = { border: null, background: '#fff', color: '#000' };
+    const off = formColorsOf(
+      { focus: { color: null }, fields: { ...fields, required: null } },
+      '#1',
+    );
+    // The variable changes a color the setting gives; it doesn't give one itself.
+    expect(off.required).toBeNull();
+    const on = formColorsOf(
+      { focus: { color: null }, fields: { ...fields, required: '#b45309' } },
+      '#1',
+    );
+    expect(on.required).toBe('var(--epdf-form-field-required, #b45309)');
+  });
+});
+
+describe('a required field that is still empty', () => {
+  const asked = { yours: true, required: true, empty: true };
+
+  it('has its edge in the required color: the user’s own, required and empty', () => {
+    expect(requiredEdgeOf(asked, { required: 'R' })).toBe('R');
+    // A box that doesn't say whose it is counts as the user's.
+    expect(requiredEdgeOf({ required: true, empty: true }, { required: 'R' })).toBe('R');
+  });
+
+  it('has none once it holds something, when it isn’t required, or isn’t the user’s', () => {
+    expect(requiredEdgeOf({ ...asked, empty: false }, { required: 'R' })).toBeNull();
+    expect(requiredEdgeOf({ ...asked, required: false }, { required: 'R' })).toBeNull();
+    expect(requiredEdgeOf({ ...asked, yours: false }, { required: 'R' })).toBeNull();
+    // A box that says nothing about itself is asked for nothing.
+    expect(requiredEdgeOf({}, { required: 'R' })).toBeNull();
+  });
+
+  it('has none while the setting gives no color', () => {
+    expect(requiredEdgeOf(asked, { required: null })).toBeNull();
+    expect(requiredEdgeOf(asked, {})).toBeNull();
+    expect(requiredEdgeOf(asked, colors)).toBeNull();
+  });
+
+  it('says so to a screen reader, and says nothing for a field that isn’t required', () => {
+    expect(ariaRequiredOf(true)).toEqual({ 'aria-required': true });
+    expect(ariaRequiredOf(false)).toEqual({});
+  });
+
+  it('a checkbox says it, and a radio button doesn’t: the state is a radio group’s', () => {
+    expect(toggleSaysRequired({ kind: 'checkbox', required: true })).toBe(true);
+    expect(toggleSaysRequired({ kind: 'checkbox', required: false })).toBe(false);
+    expect(toggleSaysRequired({ kind: 'radio', required: true })).toBe(false);
+    expect(toggleSaysRequired({ kind: 'radio', required: false })).toBe(false);
   });
 });
 
@@ -406,6 +462,21 @@ describe('field looks', () => {
     const tint = fieldTintOf({ color: '#2563eb', strength: 0.2 });
     expect(style.background).toBe(`linear-gradient(${tint.fill}, ${tint.fill}), #fafafa`);
     expect(style.borderColor).toBe(tint.edge);
+  });
+
+  it('a required list box that is still empty has its border in the required color', () => {
+    const frame = { left: 0, top: 0, width: 200, height: 50 };
+    const accent = { color: '#2563eb', strength: 0.2 };
+    const list = { box: { width: 100 }, look, required: true, empty: true };
+    const asked = { ...colors, required: 'R' };
+    // Over the field's own border, and over its group's edge; the group's fill stays.
+    expect(listBoxStyleOf(list, frame, asked).borderColor).toBe('R');
+    const tinted = listBoxStyleOf({ ...list, accent }, frame, asked);
+    expect(tinted.borderColor).toBe('R');
+    expect(tinted.background).toContain(fieldTintOf(accent).fill);
+    // Filled in, or with no color given, it is the border it was.
+    expect(listBoxStyleOf({ ...list, empty: false }, frame, asked).borderColor).toBe('B');
+    expect(listBoxStyleOf(list, frame, colors).borderColor).toBe('B');
   });
 });
 

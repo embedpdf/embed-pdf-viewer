@@ -11,6 +11,7 @@
 import {
   fieldTintOf,
   listBoxStyleOf,
+  requiredEdgeOf,
   scaleOf,
   textFieldFontPxOf,
   textFieldStyleOf,
@@ -18,6 +19,7 @@ import {
 import type {
   CssFont,
   FieldAccent,
+  FieldAsked,
   FieldLook,
   FormColors,
   ListBoxStyle,
@@ -62,7 +64,8 @@ export type WidgetBoxStyle = {
   pointerEvents: 'auto';
   /**
    * The edge of a field of the user's without a border of its own, so people see where to fill
-   * in; for a field that shows its tint, an edge of that color.
+   * in; for a field that shows its tint, an edge of that color; for a required one that is
+   * still empty, an edge in the `fields.required` color, when the setting gives one.
    */
   boxShadow?: string;
   /** A fill of the field's group's color, over the field's picture. */
@@ -78,23 +81,32 @@ export type WidgetBoxStyle = {
  * tint, while its user fills it in) shows it: a fill, as strong as the accent
  * says, and an edge. One of the user's (`yours`) without a border of its own
  * and without a tint shows an edge in `fields.border`; any other looks as the
- * PDF has it. `edge: false` leaves the edge and the tint out, for a control
- * that draws its own (a list box, a control of the app's) or never has one (a
- * button).
+ * PDF has it. One of the user's that is `required` and still `empty` has its
+ * edge in the `fields.required` color, once that setting gives one
+ * ({@link requiredEdgeOf}): over its tint's edge, in place of the
+ * `fields.border` edge, and on a field with a border of its own too.
+ * `edge: false` leaves the edges and the tint out, for a control that draws
+ * its own (a list box, a control of the app's) or never has one (a button).
  */
 export function widgetBoxStyleOf(
   widget: {
     look: Pick<FieldLook, 'border'>;
     rotation?: number | null;
     accent?: FieldAccent | null;
-    /** The form plugin's `yours`: left out, the box counts as the user's. */
-    yours?: boolean;
-  },
+  } & FieldAsked,
   frame: PixelRect,
   colors: FormColors,
   { edge = true }: { edge?: boolean } = {},
 ): WidgetBoxStyle {
   const tint = edge && widget.accent ? fieldTintOf(widget.accent) : null;
+  const required = edge ? requiredEdgeOf(widget, colors) : null;
+  const edgeColor =
+    required ??
+    (tint
+      ? tint.edge
+      : edge && widget.yours !== false && widget.look.border === null
+        ? colors.border
+        : null);
   return {
     position: 'absolute',
     left: `${frame.left}px`,
@@ -103,11 +115,8 @@ export function widgetBoxStyleOf(
     height: `${frame.height}px`,
     ...(widget.rotation ? { transform: `rotate(${widget.rotation}deg)` } : {}),
     pointerEvents: 'auto',
-    ...(tint
-      ? { boxShadow: `inset 0 0 0 1px ${tint.edge}`, background: tint.fill }
-      : edge && widget.yours !== false && widget.look.border === null
-        ? { boxShadow: `inset 0 0 0 1px ${colors.border}` }
-        : {}),
+    ...(edgeColor === null ? {} : { boxShadow: `inset 0 0 0 1px ${edgeColor}` }),
+    ...(tint ? { background: tint.fill } : {}),
   };
 }
 

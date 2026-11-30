@@ -226,5 +226,35 @@ describe('form authority twins', () => {
         code: 'permission-denied',
       });
     });
+
+    it('counts a signature field by the right to sign it, not the right to fill it in', async () => {
+      /** A required, unsigned signature field of `groupId`. */
+      const signature = (objectNumber: number, groupId: string): FormField =>
+        ({
+          ...field(objectNumber, { groupId, required: true }),
+          kind: 'signature',
+          valueEntry: { kind: 'none' },
+          defaultValueEntry: { kind: 'none' },
+        }) as unknown as FormField;
+      const both = [signature(5, 'buyer'), signature(6, 'seller')];
+      const asked = (granted: readonly string[]) =>
+        loaded(granted, both).then(({ capability }) => {
+          const { required, missing } = capability.validate();
+          return [required, missing].map((list) => list.map((each) => each.name));
+        });
+
+      // May fill in every field, and sign only the buyer's: the seller's isn't theirs to sign.
+      expect(await asked(['doc.forms.read', 'doc.forms.fill', 'fields:sign:group=buyer'])).toEqual([
+        ['name-5'],
+        ['name-5'],
+      ]);
+      // May sign the buyer's, and fill in nothing: the signature is still asked of them.
+      expect(await asked(['doc.forms.read', 'fields:sign:group=buyer'])).toEqual([
+        ['name-5'],
+        ['name-5'],
+      ]);
+      // May fill in the buyer's fields, and sign nothing: no signature is asked of them.
+      expect(await asked(['doc.forms.read', 'fields:fill:group=buyer'])).toEqual([[], []]);
+    });
   });
 });

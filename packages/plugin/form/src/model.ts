@@ -534,6 +534,26 @@ export function widgetRowOf(index: FieldIndex, annotObjectNumber: number): Widge
   return position === undefined ? null : (index.snapshot?.widgets[position] ?? null);
 }
 
+/**
+ * Whether a mark is drawn in one of a field's boxes (a box's `hasMark`): a signature field's,
+ * drawn without signing. Such a field is filled in, signed or not.
+ */
+/**
+ * What a dropdown shows for a value: the label of the option that exports it, or the value
+ * itself when it is none of the options (text typed into an editable dropdown). A dropdown's
+ * date rule and its format script are given this text, as in Acrobat (its "face value") and in
+ * PDFium (`OnFormat`), not the value the option exports. No value shows nothing, whatever an
+ * option that exports nothing is labeled: clearing a dropdown is no choice of that option.
+ */
+export const shownTextOf = (
+  options: readonly { readonly label: string; readonly value: string }[],
+  value: string,
+): string =>
+  value === '' ? '' : (options.find((option) => option.value === value)?.label ?? value);
+
+export const holdsMark = (index: FieldIndex, field: FormField): boolean =>
+  field.widgets.some((widget) => widgetRowOf(index, widget.objectNumber)?.hasMark === true);
+
 /** A widget hit: the annotation under the point, the field it belongs to, and where it is. */
 export interface WidgetHit extends WidgetPlace {
   readonly annotObjectNumber: number;
@@ -607,6 +627,13 @@ interface KindAndPurpose {
  */
 export const isSigningDate = (field: { readonly purpose?: string | null | undefined }): boolean =>
   field.purpose === 'date-signed';
+
+/**
+ * Whether the form asks a person for the field's value: its Required flag, on any field but the
+ * day of signing, which nobody types. The one rule for what `validate()` counts and what
+ * `focusNext({ required: true })` goes to.
+ */
+export const asksForValue = (field: FormField): boolean => field.required && !isSigningDate(field);
 
 /**
  * Whether a field can be one anyone fills in. A signature field can't, and neither can the day

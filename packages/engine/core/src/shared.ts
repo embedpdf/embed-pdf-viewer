@@ -750,6 +750,7 @@ export {
   formatOfActions,
   formatsEqual,
   formatWriteOf,
+  isKeystrokeOfFormat,
   isWritableFormat,
   scriptsOfFormat,
   takesFormat,

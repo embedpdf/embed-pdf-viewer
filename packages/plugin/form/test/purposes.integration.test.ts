@@ -208,7 +208,10 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     Object.fromEntries(
       (await doc.forms.list()).fields
         .filter((field) => !fixtureFields.has(field.name))
-        .map((field) => [field.name, field.kind === 'text' ? field.value : null]),
+        .map((field) => [
+          field.name,
+          field.kind === 'text' || field.kind === 'combobox' ? field.value : null,
+        ]),
     );
   return {
     kernel,
@@ -813,13 +816,16 @@ describe('what a field is for, on a real engine', () => {
       // With a mark in it, the box holds something to look at, and the word goes.
       await draw();
       await vi.waitFor(() => expect(shown()).toBeNull());
-      // The field is as empty as it was: only a signature fills it in.
-      expect(signer.boxOf('sign')).toMatchObject({ empty: true, signed: false });
-      expect(missing()).toEqual(['sign']);
+      // The field is filled in with the mark, before it is signed: the form asks no more of it.
+      expect(signer.boxOf('sign')).toMatchObject({ empty: false, signed: false, yours: true });
+      expect(missing()).toEqual([]);
+      expect(form.validate().required.map((field) => field.name)).toEqual(['sign']);
 
-      // Taken out again, the word is back.
+      // Taken out again, the word is back, and the field is empty again.
       const cleared = await takeOut();
       await vi.waitFor(() => expect(shown()).toBe('Signature'));
+      expect(signer.boxOf('sign')).toMatchObject({ empty: true });
+      expect(missing()).toEqual(['sign']);
       // Undo of that brings the mark back, and redo takes it out again.
       const undone = await doc.apply({ undoOf: cleared.meta.opId });
       await vi.waitFor(() => expect(shown()).toBeNull());
@@ -1606,7 +1612,7 @@ describe('a field’s look and its tint', () => {
 
 describe('a date is checked and shown the same with the document’s scripts on and off', () => {
   /** The ops one value write sent, and how it ended, with scripts on or off. */
-  const write = async (bytes: Uint8Array, scripts: boolean, name: string, text: string) => {
+  const write = async (bytes: Uint8Array, scripts: boolean, name: string, text: string | null) => {
     const session = await boot(bytes, { scripts });
     try {
       const { form, sent } = session;
@@ -1618,7 +1624,7 @@ describe('a date is checked and shown the same with the document’s scripts on 
       return {
         status,
         rejected,
-        value: field.kind === 'text' ? field.value : null,
+        value: field.kind === 'text' || field.kind === 'combobox' ? field.value : null,
         stored: (await session.truth())[name],
         ops: sent.slice(before).flat(),
       };
@@ -1752,5 +1758,191 @@ describe('a date is checked and shown the same with the document’s scripts on 
     } finally {
       session.destroy();
     }
+  });
+
+  describe('a dropdown', () => {
+    /** A dropdown that takes typed text too, with a date format: its two scripts, as Acrobat writes them. */
+    const DAY = {
+      name: 'day',
+      kind: 'combobox',
+      edit: true,
+      options: [{ label: '01/02/2026', value: '01/02/2026' }],
+      format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+    } as const;
+    const js = (script: string) => ({ type: 'javascript' as const, script });
+
+    it.each([['next week'], ['31/02/2026']])(
+      'text that is no date is refused, though a dropdown’s keystroke script is not run: %s',
+      async (typed) => {
+        const bytes = await formWith([DAY]);
+        const on = await write(bytes, true, 'day', typed);
+        const off = await write(bytes, false, 'day', typed);
+        expect(on).toEqual({
+          status: 'rejected',
+          rejected: ['day'],
+          value: '',
+          stored: '',
+          ops: [],
+        });
+        expect(off).toEqual(on);
+      },
+    );
+
+    it.each([['01/02/2026'], ['5/3/26']])('a date is taken: %s', async (typed) => {
+      const bytes = await formWith([DAY]);
+      const on = await write(bytes, true, 'day', typed);
+      const off = await write(bytes, false, 'day', typed);
+      expect(on).toMatchObject({ status: 'applied', rejected: [], value: typed, stored: typed });
+      expect(off).toMatchObject({ status: 'applied', rejected: [], value: typed, stored: typed });
+    });
+
+    it('what is checked is what the dropdown shows: an option’s label, not its export value', async () => {
+      const bytes = await formWith([
+        {
+          ...DAY,
+          options: [
+            { label: '01/02/2026', value: 'first' },
+            { label: 'Later', value: '03/02/2026' },
+          ],
+        },
+      ]);
+      for (const scripts of [true, false]) {
+        // The option that shows a date is taken, whatever it exports.
+        expect(await write(bytes, scripts, 'day', 'first')).toMatchObject({
+          status: 'applied',
+          stored: 'first',
+        });
+        // The option that shows no date is refused, though it exports one.
+        expect(await write(bytes, scripts, 'day', '03/02/2026')).toMatchObject({
+          status: 'rejected',
+          rejected: ['day'],
+          stored: '',
+        });
+      }
+    });
+
+    it('a chosen option is shown as its label’s date, and stored as the value it exports', async () => {
+      const bytes = await formWith([
+        { ...DAY, edit: false, options: [{ label: '1/2/26', value: '3/4/26' }] },
+      ]);
+      const on = await write(bytes, true, 'day', '3/4/26');
+      const off = await write(bytes, false, 'day', '3/4/26');
+      expect(on).toMatchObject({ status: 'applied', value: '3/4/26', stored: '3/4/26' });
+      // The date that was checked is the date that is shown: the label's.
+      expect(on.ops).toEqual([
+        { type: 'forms.setValue', field: expect.anything(), value: { value: '3/4/26' } },
+        { type: 'forms.setAppearanceText', field: expect.anything(), text: '01/02/2026' },
+      ]);
+      expect(off).toEqual(on);
+    });
+
+    it('a dropdown is cleared, though one of its options stands for no choice', async () => {
+      const bytes = await formWith([
+        {
+          ...DAY,
+          options: [
+            { label: 'Select a date', value: '' },
+            { label: '01/02/2026', value: '01/02/2026' },
+          ],
+          value: '01/02/2026',
+        },
+      ]);
+      for (const scripts of [true, false]) {
+        // No value is no date and no mistake, whatever the option that exports nothing shows.
+        expect(await write(bytes, scripts, 'day', null)).toMatchObject({
+          status: 'applied',
+          rejected: [],
+          stored: '',
+        });
+        expect(await write(bytes, scripts, 'day', '')).toMatchObject({
+          status: 'applied',
+          rejected: [],
+          stored: '',
+        });
+      }
+    });
+
+    it('a date still goes to the dropdown’s validate script', async () => {
+      const author = await formWith([DAY]);
+      const doc = await engine.open(
+        { kind: 'bytes', id: `author-${Math.random()}`, bytes: author },
+        { scope: ['*'] },
+      );
+      await doc.forms.update(ref('day'), {
+        actions: {
+          validate: js(
+            'if (event.value === "01/02/2026") { app.alert("Not that day"); event.rc = false; }',
+          ),
+        },
+      } as never);
+      const bytes = await doc.download();
+      await doc.close();
+      expect(await write(bytes, true, 'day', '01/02/2026')).toMatchObject({
+        status: 'rejected',
+        rejected: ['day'],
+        stored: '',
+      });
+      expect(await write(bytes, true, 'day', '02/02/2026')).toMatchObject({
+        status: 'applied',
+        stored: '02/02/2026',
+      });
+      // No date never gets that far: the date rule refuses it first.
+      expect(await write(bytes, true, 'day', 'next week')).toMatchObject({ status: 'rejected' });
+    });
+
+    it('with the scripts on, a dropdown whose file has no date rule of the format’s is left to its scripts', async () => {
+      const shows = js('AFDate_FormatEx("dd/mm/yyyy");');
+      const bytes = await formWith([
+        // The script that shows a date, and none that checks one.
+        { name: 'shown', kind: 'combobox', edit: true, actions: { format: shows } },
+        // A keystroke script of the author's own: the pipeline runs no dropdown's.
+        {
+          name: 'custom',
+          kind: 'combobox',
+          edit: true,
+          actions: { format: shows, keystroke: js('event.rc = true;') },
+        },
+      ]);
+      const session = await boot(bytes, { scripts: true });
+      try {
+        const { form } = session;
+        for (const name of ['shown', 'custom']) {
+          expect(form.get(ref(name))).toMatchObject({
+            format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+          });
+          expect((await form.setValue(ref(name), { value: 'next week' })).status).toBe('applied');
+        }
+        expect((await form.validateValues()).invalid).toEqual([]);
+      } finally {
+        session.destroy();
+      }
+    });
+
+    it.each([
+      ['on', true],
+      ['off', false],
+    ])(
+      'with `validation: "none"` the write goes through, and validateValues() names it, scripts %s',
+      async (_scripts, scripts) => {
+        const session = await boot(await formWith([DAY]), {
+          scripts,
+          config: { validation: 'none' },
+        });
+        try {
+          const { form } = session;
+          expect((await form.setValue(ref('day'), { value: 'next week' })).status).toBe('applied');
+          expect((await session.truth()).day).toBe('next week');
+          const check = await form.validateValues();
+          expect(check.invalid.map(({ field, message }) => [field.name, message])).toEqual([
+            [
+              'day',
+              'Invalid date/time: please ensure that the date/time exists. Field [ day ] should match format dd/mm/yyyy',
+            ],
+          ]);
+        } finally {
+          session.destroy();
+        }
+      },
+    );
   });
 });

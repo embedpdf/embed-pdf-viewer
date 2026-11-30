@@ -167,6 +167,11 @@ export interface DetachedScriptRealm extends ScriptRealmPort {
   destroy(): void;
 }
 
+/** A realm of this document's with a sandbox of its own: the caller owns its lifetime. */
+export interface ScratchScriptRealm extends ScriptRealmPort {
+  destroy(): void;
+}
+
 /** The form plugin's dataset resolver, registered on the host lens.
  *  `diagnose` is the per-entry observability channel: an explicitly listed
  *  push-button, signature or unsupported value is diagnosed as
@@ -201,6 +206,17 @@ export interface ActionsHostCapability extends ActionsCapability {
    * realm's lifetime and surfaces its results with `realm: 'detached'`.
    */
   createDetachedScriptRealm?(target: ScriptRealmTarget): DetachedScriptRealm;
+  /**
+   * Mint a realm for this document with a sandbox of its own: the policy,
+   * environment and name-tree scripts of `scriptRealm`, and isolated globals.
+   * For a question asked of the document's scripts that must leave
+   * `scriptRealm` as it is (the form plugin's check of the values a form
+   * holds). The name-tree scripts are all that runs when it starts: the
+   * open action and the page actions run in `scriptRealm`, when dispatch
+   * fires them. Present only when `javascript.enabled`. The caller owns the
+   * returned realm's lifetime.
+   */
+  createScratchScriptRealm?(): ScratchScriptRealm;
   /** Surface a script transaction's UI effects, diagnostics and error through
    *  the one port (the adapter matrix, the authority print gate, the script
    *  events). */

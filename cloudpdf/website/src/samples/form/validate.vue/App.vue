@@ -11,7 +11,13 @@ import SubmitToolbar from './SubmitToolbar.vue';
 import '../validate.css';
 
 const engine = cloudEngine();
-const plugins = [stagePlugin(), renderPlugin(), interactionPlugin(), formPlugin()];
+const plugins = [
+  stagePlugin(),
+  renderPlugin(),
+  interactionPlugin(),
+  // A required field that is still empty has an edge in this color.
+  formPlugin({ fields: { required: '#b45309' } }),
+];
 
 const forms: OpenInput = { kind: 'grant', grant: 'shr_eBRW5E3MpolzD8G36Alp30EF' };
 </script>

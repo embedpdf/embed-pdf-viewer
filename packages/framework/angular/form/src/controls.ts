@@ -56,6 +56,7 @@ import {
   pressToggle,
   rectInPixels,
   textFieldEditorStyleOf,
+  toggleSaysRequired,
   type TextFieldEditorState,
 } from '@embedpdf/web';
 import { FormListBox } from './list-box';
@@ -138,6 +139,7 @@ export class FormFieldPlaceholder {
         [attr.autocomplete]="autocomplete()"
         [attr.aria-placeholder]="item().placeholder"
         [attr.aria-description]="item().hint"
+        [attr.aria-required]="item().required ? 'true' : null"
         [disabled]="item().disabled"
         [style]="editorStyle()"
         (focus)="editor()?.focus()"
@@ -155,6 +157,7 @@ export class FormFieldPlaceholder {
         [attr.autocomplete]="autocomplete()"
         [attr.aria-placeholder]="item().placeholder"
         [attr.aria-description]="item().hint"
+        [attr.aria-required]="item().required ? 'true' : null"
         [disabled]="item().disabled"
         [style]="editorStyle()"
         (focus)="editor()?.focus()"
@@ -254,6 +257,7 @@ export class FormTextControl extends FormWidgetBox<WidgetOf<'text'>> {
     '[attr.aria-label]': 'item().label',
     '[attr.aria-posinset]': 'inGroup()?.position',
     '[attr.aria-setsize]': 'inGroup()?.size',
+    '[attr.aria-required]': "saysRequired() ? 'true' : null",
     '[attr.tabindex]': 'item().disabled ? -1 : 0',
     '[style.cursor]': "item().disabled ? 'default' : 'pointer'",
     '[style.outline]': "'none'",
@@ -274,6 +278,7 @@ export class FormToggleControl extends FormWidgetBox<WidgetOf<'toggle'>> {
     const item = this.item();
     return item.kind === 'radio' ? item.inGroup : null;
   });
+  protected readonly saysRequired = computed(() => toggleSaysRequired(this.item()));
 
   /** The value first, then the widget's action (Acrobat's order), so its script reads the new state. */
   protected press(): void {
@@ -299,6 +304,7 @@ export class FormToggleControl extends FormWidgetBox<WidgetOf<'toggle'>> {
       #select
       [attr.aria-label]="item().label"
       [attr.aria-description]="item().hint"
+      [attr.aria-required]="item().required ? 'true' : null"
       [disabled]="item().disabled"
       [style]="selectStyle()"
       (focus)="focused.set(true)"
@@ -372,6 +378,7 @@ export class FormComboControl extends FormWidgetBox<WidgetOf<'choice'>> {
     <select
       epdfFormListBox
       [label]="item().label"
+      [required]="item().required"
       [disabled]="item().disabled"
       [multi]="item().multi"
       [options]="item().options"

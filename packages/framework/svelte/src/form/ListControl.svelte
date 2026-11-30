@@ -46,6 +46,7 @@
 <WidgetBox {item} {colors} edge={false} onclick={activate}>
   <NativeListBox
     ariaLabel={item.label}
+    required={item.required}
     disabled={item.disabled}
     multi={item.multi}
     options={item.options}

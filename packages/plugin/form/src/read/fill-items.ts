@@ -30,11 +30,11 @@
  * means, and what shape it has. Its `placeholder` is what an empty field shows, by one rule
  * (`placeholderOf`): the field's own placeholder, the text its author wrote, as written; else
  * its purpose's label, in the viewer's language; else nothing. The layer paints it, and the
- * painting is never written into the PDF. A box with a mark drawn in it shows none: the mark is
- * what it holds, though its field stays empty until it is signed. Nor does a box an armed
- * stamp's preview sits in (the signature plugin's mark over a field it goes into): the preview
- * shows what a click puts there. The day of signing tells the person whose date it is that it is
- * filled in when they sign (`hint`).
+ * painting is never written into the PDF. A signature field with a mark drawn in it shows none:
+ * the mark is what it holds, and the field is filled in with it, signed or not (`isEmpty`). Nor
+ * does a box an armed stamp's preview sits in (the signature plugin's mark over a field it goes
+ * into): the preview shows what a click puts there. The day of signing tells the person whose
+ * date it is that it is filled in when they sign (`hint`).
  */
 import type { RecordAccent } from '@embedpdf/core-annotation';
 import {
@@ -51,6 +51,7 @@ import { isEmpty } from './fields';
 import type { GroupLook } from '../services/groups';
 import {
   fieldKeyOf,
+  holdsMark,
   isImageField,
   type FieldIndex,
   type FieldKey,
@@ -101,9 +102,17 @@ interface FormWidgetItemBase extends WidgetPlace {
    * the PDF has it.
    */
   yours: boolean;
-  /** The form asks for a value: the field's Required flag. */
+  /**
+   * The form asks for a value: the field's Required flag. The layer's control says so
+   * (`aria-required`), and a box that is `yours`, `required` and `empty` has its edge in the
+   * `fields.required` color once that setting gives one.
+   */
   required: boolean;
-  /** The field holds nothing yet, by the rule `validate()` checks a required field with. */
+  /**
+   * The field holds nothing yet, by the rule `validate()` checks a required field with. A
+   * signature field holds something once it is signed, or once a mark is drawn in one of its
+   * boxes.
+   */
   empty: boolean;
   /** What the field is for, the word the PDF holds (`'name'`, `'email'`, an app's own), or `null`. */
   purpose: string | null;
@@ -117,10 +126,10 @@ interface FormWidgetItemBase extends WidgetPlace {
    * What the box shows while its field is empty and `yours`, on a text field, a dropdown, a
    * signature field and an image field: the field's own placeholder (`field.placeholder`, the
    * text its author wrote, shown as written), else the label of the field's purpose, in the
-   * viewer's language. `null` for a field that holds something, a box with a mark drawn in it,
-   * a box an armed stamp's preview sits in (the annotation plugin's `getImageGhost(page).into`),
-   * another kind of field, one that isn't `yours`, and one with neither: no placeholder of its
-   * own, and no purpose or a purpose the plugin has no label for.
+   * viewer's language. `null` for a field that holds something (a signature field with a mark
+   * drawn in it among them), a box an armed stamp's preview sits in (the annotation plugin's
+   * `getImageGhost(page).into`), another kind of field, one that isn't `yours`, and one with
+   * neither: no placeholder of its own, and no purpose or a purpose the plugin has no label for.
    */
   placeholder: string | null;
   /**
@@ -239,17 +248,17 @@ export const showsPlaceholder = (field: FormField): boolean =>
  * What a box shows while its field is empty, the one rule for filling, for design mode and for
  * a tool's ghost: the field's own placeholder, the text its author wrote, as written; else the
  * label of its purpose (`purposeLabel`, in the viewer's language); else nothing. `null` too for
- * a field that holds something, a box with a mark drawn in it (`hasMark`: a signature field is
- * empty until it is signed, and the mark is in its box before that), and a kind of field that
- * shows none ({@link showsPlaceholder}).
+ * a field that holds something (`isEmpty`, with `marked`: a mark is drawn in one of the field's
+ * boxes, which fills a signature field in before it is signed), and a kind of field that shows
+ * none ({@link showsPlaceholder}).
  */
 export function placeholderOf(
   field: FormField,
   purposeLabel: string | null,
-  hasMark: boolean,
+  marked: boolean,
 ): string | null {
   const text = field.placeholder ?? purposeLabel;
-  if (text === null || hasMark || !isEmpty(field)) return null;
+  if (text === null || !isEmpty(field, marked)) return null;
   return showsPlaceholder(field) ? text : null;
 }
 
@@ -276,8 +285,13 @@ export const takesValue = (field: FormField): boolean =>
   !field.readOnly &&
   !(field.kind === 'signature' && field.valueEntry.kind !== 'none');
 
-/** What a box shows beside its field and its place, each from the form's services. */
+/** What a box says beside its field and its place, each from the form's services. */
 export interface WidgetDress {
+  /**
+   * A mark is drawn in one of the field's boxes (the form's `holdsMark`), which fills a
+   * signature field in. Left out, the box's own mark counts: the same for a field with one box.
+   */
+  readonly marked?: boolean;
   /** Where a radio button comes among its group's buttons. */
   readonly inGroup?: GroupPosition | null;
   /** Who fills the field in, for people: its group's label, or Anyone's; `null` for none. */
@@ -316,6 +330,7 @@ export function projectWidget(
   const key = fieldKeyOf(field);
   const owner = dress.owner ?? null;
   const inGroup = dress.inGroup ?? null;
+  const marked = dress.marked ?? widget.hasMark;
   // `fillable` holds `canFill`: the session may fill it in, and people do by hand.
   const yours = fillable && takesValue(field);
   const base: FormWidgetItemBase = {
@@ -330,13 +345,11 @@ export function projectWidget(
     canFill,
     yours,
     required: field.required,
-    empty: isEmpty(field),
+    empty: isEmpty(field, marked),
     purpose: field.purpose,
     format: takesFormat(field.kind) ? (field as { format: FormFieldFormat | null }).format : null,
     placeholder:
-      yours && !dress.previewed
-        ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark)
-        : null,
+      yours && !dress.previewed ? placeholderOf(field, dress.purposeLabel ?? null, marked) : null,
     placeholderAlign: placeholderAlignOf(field, widget.look.textAlign),
     hint: canFill && field.purpose === 'date-signed' ? (dress.signingDateHint ?? null) : null,
     accent: yours ? (dress.tint ?? null) : null,
@@ -480,6 +493,8 @@ export function fillItems(
         mayFillByHand(field),
         mayFill(field),
         {
+          // The field's boxes on every page: a mark on another page fills the field in too.
+          marked: holdsMark(index, field),
           inGroup: sources.groupPositionOf?.(widget.objectNumber) ?? null,
           owner: ownerOf(field, sources),
           tint: sources.tintOf?.(field) ?? null,

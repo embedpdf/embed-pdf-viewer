@@ -179,3 +179,41 @@ describe('the ScriptHost executor (real VM, real engine world)', () => {
     expect(failures[0]?.source).toEqual(hoverContext.source);
   });
 });
+
+describe('a scratch realm of the document', () => {
+  /** One script run in a realm, answering with what it leaves in `event.value`. */
+  const answer = async (
+    realm: NonNullable<ActionsHostCapability['scriptRealm']>,
+    source: string,
+  ): Promise<unknown> => {
+    const output = await realm.transaction((transaction) =>
+      transaction.run(source, { fields: [], event: { kind: 'name-tree-boot' } }),
+    );
+    expect(output.error).toBeUndefined();
+    return output.event.value;
+  };
+  const COUNT = 'globalThis.seen = (globalThis.seen || 0) + 1; event.value = globalThis.seen;';
+
+  it('has globals of its own: what runs in it leaves the document’s realm as it was, and the other way round', async () => {
+    await using booted = await boot();
+    const own = booted.actions.scriptRealm!;
+    expect(await answer(own, COUNT)).toBe(1);
+
+    const scratch = booted.actions.createScratchScriptRealm!();
+    // It starts as the document's realm started, and counts on its own.
+    expect(await answer(scratch, COUNT)).toBe(1);
+    expect(await answer(scratch, COUNT)).toBe(2);
+    expect(await answer(own, COUNT)).toBe(2);
+
+    // Each scratch realm is a new one, with the budget of the document's.
+    const second = booted.actions.createScratchScriptRealm!();
+    expect(await answer(second, COUNT)).toBe(1);
+    expect(second.budget).toBe(own.budget);
+
+    scratch.destroy();
+    second.destroy();
+    await expect(answer(scratch, COUNT)).rejects.toThrow('script host is disposed');
+    // The document's realm outlives them.
+    expect(await answer(own, COUNT)).toBe(3);
+  });
+});

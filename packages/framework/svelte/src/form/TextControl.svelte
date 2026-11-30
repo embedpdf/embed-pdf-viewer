@@ -13,6 +13,7 @@
   import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
   import {
     ariaDescriptionOf,
+    ariaRequiredOf,
     autocompleteOf,
     createTextFieldEditor,
     cssText,
@@ -93,6 +94,7 @@
       {autocomplete}
       aria-placeholder={item.placeholder ?? undefined}
       {...ariaDescriptionOf(item.hint)}
+      {...ariaRequiredOf(item.required)}
       disabled={item.disabled}
       style={editorStyle}
       onfocus={editor.focus}
@@ -109,6 +111,7 @@
       {autocomplete}
       aria-placeholder={item.placeholder ?? undefined}
       {...ariaDescriptionOf(item.hint)}
+      {...ariaRequiredOf(item.required)}
       disabled={item.disabled}
       style={editorStyle}
       onfocus={editor.focus}

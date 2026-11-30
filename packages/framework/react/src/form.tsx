@@ -69,6 +69,8 @@ import {
 import { RenderToken } from '@embedpdf/plugin-render/contract/host';
 import { SignatureToken } from '@embedpdf/plugin-signature/contract';
 import {
+  ariaRequiredOf,
+  toggleSaysRequired,
   autocompleteOf,
   bindFieldFocus,
   claimClick,
@@ -281,7 +283,13 @@ function WidgetBox({
         }}
         style={{
           ...widgetBoxStyleOf(
-            { look: item.look, accent: item.accent, yours: item.yours },
+            {
+              look: item.look,
+              accent: item.accent,
+              yours: item.yours,
+              required: item.required,
+              empty: item.empty,
+            },
             { left: 0, top: 0, width: frame.width, height: frame.height },
             colors,
             { edge },
@@ -370,6 +378,7 @@ const TextControl = React.memo(function TextControl({ item, page, colors }: Cont
     autoComplete: autocompleteOf(item.purpose),
     'aria-placeholder': item.placeholder ?? undefined,
     'aria-description': item.hint ?? undefined,
+    ...ariaRequiredOf(item.required),
     disabled: item.disabled,
     onFocus: editor.focus,
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -429,6 +438,7 @@ const ToggleControl = React.memo(function ToggleControl({
       aria-label={item.label}
       aria-posinset={inGroup?.position}
       aria-setsize={inGroup?.size}
+      {...ariaRequiredOf(toggleSaysRequired(item))}
       tabIndex={item.disabled ? -1 : 0}
       onClick={press}
       onFocus={() => setFocused(true)}
@@ -469,6 +479,7 @@ const ComboControl = React.memo(function ComboControl({
         value={item.selected[0] ?? ''}
         aria-label={item.label}
         aria-description={item.hint ?? undefined}
+        {...ariaRequiredOf(item.required)}
         disabled={item.disabled}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
@@ -514,6 +525,7 @@ const ListControl = React.memo(function ListControl({
     <WidgetBox item={item} page={page} colors={colors} edge={false} onClick={activate}>
       <NativeListBox
         ariaLabel={item.label}
+        required={item.required}
         disabled={item.disabled}
         multi={item.multi}
         options={item.options}

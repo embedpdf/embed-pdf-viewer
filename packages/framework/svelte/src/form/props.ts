@@ -57,6 +57,8 @@ export interface NativeListBoxOption {
 /** The props of the list box `<FormLayer>` draws over a list field. */
 export interface NativeListBoxProps {
   ariaLabel: string;
+  /** The form asks for a value: the list says so (`aria-required`). */
+  required?: boolean;
   disabled: boolean;
   multi: boolean;
   options: readonly NativeListBoxOption[];

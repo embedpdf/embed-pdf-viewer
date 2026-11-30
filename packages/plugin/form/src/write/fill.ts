@@ -34,7 +34,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
 
-import { ownFormatOf } from './own-format';
+import { ownFormatOf, standsInForKeystroke, type OwnFormatOutcome } from './own-format';
 import type { FormCommitResult } from '../contract';
 import { fieldByKey, fieldByRef, fieldKeyOf, type FieldIndex } from '../model';
 import type { FormScriptResult, FormScripts } from '../scripting/controller';
@@ -234,6 +234,12 @@ export function createFill(
       const value: ChangeOp = { type: 'forms.setValue', field: field.ref, value: plan.value };
       return send(begun, [value, ...own.ops], null);
     }
+    return refuse(begun, own);
+  };
+
+  /** A value the field's own check refuses, told as a script's refusal is: nothing is written. */
+  const refuse = (begun: Begun, own: Extract<OwnFormatOutcome, { status: 'rejected' }>): Sent => {
+    const { request, hold } = begun;
     const early = sentEarly(begun);
     hold?.cancel();
     if (early) takeBack(begun);
@@ -248,6 +254,19 @@ export function createFill(
     return { script, scripted: false, changes: [], after: fields.view() };
   };
 
+  /**
+   * The refusal of a value by a rule the pipeline doesn't run, though the document's scripts
+   * do: a dropdown's date or time rule (`standsInForKeystroke`). `null` for any other value,
+   * and for a date: the pipeline takes it on, to the field's validate script and its format.
+   */
+  const refusedByOwnRule = (begun: Begun, plan: FillScripts): Sent | null => {
+    if (plan.kind !== 'commit') return null;
+    const field = fieldByRef(baseOf(begun), plan.field);
+    if (!field || !standsInForKeystroke(field)) return null;
+    const own = ownFormatOf(field, plan.value, ctx.clock.today());
+    return own?.status === 'rejected' ? refuse(begun, own) : null;
+  };
+
   /** Steps 2 and 3, when the fill's turn comes. */
   const finish = async (begun: Begun): Promise<Sent> => {
     const { request, hold } = begun;
@@ -260,6 +279,8 @@ export function createFill(
     const pipeline =
       plan.kind === 'activate' ? scripting.controller() : scripting.scriptsFor(fields.view());
     if (!pipeline) return finishUnscripted(begun, plan);
+    const refused = refusedByOwnRule(begun, plan);
+    if (refused) return refused;
     try {
       // The ops are set inside the realm transaction: the next one reads the form with them.
       return await pipeline.transaction(async (scripts) => {

@@ -45,7 +45,7 @@ import {
 import type { AnnotationLender } from '@embedpdf/plugin-annotation/contract/host';
 
 import type { DuplicatePlacement } from './duplicate';
-import { fieldForWidget, fieldKeyOf, hasArea, widgetRowOf } from '../model';
+import { fieldForWidget, fieldKeyOf, hasArea, holdsMark, widgetRowOf } from '../model';
 import { placeholderAlignOf, placeholderOf, takesValue } from '../read/fill-items';
 import type { FormContext, FormServices } from '../services';
 import { undoLookOf } from '../sync/predict';
@@ -166,10 +166,12 @@ export function createWidgetLender(
   /**
    * What an empty box shows (`placeholderOf`: the field's own placeholder, else its purpose's
    * label), in the placeholder color, where the form layer puts it: centred in a signature
-   * field and an image field, as the record aligns its text in any other.
+   * field and an image field, as the record aligns its text in any other. A mark in any box of
+   * the field fills it in: `row`'s own, for a tool's ghost, whose field the form doesn't have.
    */
   function placeholderIn(field: FormField, row: WidgetAnnotation): RecordPlaceholder | null {
-    const text = placeholderOf(field, purposes.labelOf(field.purpose), row.hasMark);
+    const marked = row.hasMark || holdsMark(fields.view(), field);
+    const text = placeholderOf(field, purposes.labelOf(field.purpose), marked);
     if (text === null) return null;
     const align = placeholderAlignOf(field, undefined);
     return {

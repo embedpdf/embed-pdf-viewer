@@ -11,7 +11,7 @@ import { computed, ref } from 'vue';
 import type { FormWidgetItem } from '@embedpdf/plugin-form';
 // Writes from the layer go through the host lens, like every control's.
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-import { pressToggle } from '@embedpdf/web';
+import { ariaRequiredOf, pressToggle, toggleSaysRequired } from '@embedpdf/web';
 import type { FormColors } from '@embedpdf/web';
 import { useCapability } from '../runtime/capabilities';
 import FormFocusRing from './FormFocusRing.vue';
@@ -49,6 +49,7 @@ function onKeydown(event: KeyboardEvent): void {
     :aria-label="item.label"
     :aria-posinset="inGroup?.position"
     :aria-setsize="inGroup?.size"
+    v-bind="ariaRequiredOf(toggleSaysRequired(item))"
     :tabindex="item.disabled ? -1 : 0"
     :style="[boxStyle, { cursor: item.disabled ? 'default' : 'pointer', outline: 'none' }]"
     @click="press"

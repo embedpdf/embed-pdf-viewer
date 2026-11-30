@@ -5,7 +5,7 @@
 <script lang="ts">
   import type { FormWidgetItem } from '@embedpdf/plugin-form';
   import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-  import { ariaDescriptionOf } from '@embedpdf/web';
+  import { ariaDescriptionOf, ariaRequiredOf } from '@embedpdf/web';
   import type { FormColors } from '@embedpdf/web';
   import { useCapability } from '../runtime/readers.svelte';
   import FieldPlaceholder from './FieldPlaceholder.svelte';
@@ -38,6 +38,7 @@
     value={item.selected[0] ?? ''}
     aria-label={item.label}
     {...ariaDescriptionOf(item.hint)}
+    {...ariaRequiredOf(item.required)}
     disabled={item.disabled}
     onfocus={() => (focused = true)}
     onblur={() => (focused = false)}

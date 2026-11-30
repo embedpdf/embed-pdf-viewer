@@ -195,6 +195,8 @@ export const EPDF_VARIABLES = {
     setting: 'form.fields.placeholder',
     default: 'rgb(31 42 68 / 0.55)',
   },
+  // Off until the setting gives a color: a required field has no edge of its own.
+  'form-field-required': { setting: 'form.fields.required', default: 'transparent' },
 
   // ── parts you style yourself: CSS only ──
   'scrollbar-thumb': { default: 'rgb(0 0 0 / 0.4)' },

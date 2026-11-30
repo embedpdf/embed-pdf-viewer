@@ -129,16 +129,98 @@ the signature plugin, the press does nothing, and your own UI calls `setButtonIm
 A form marks some fields as required. Check them before you submit or download:
 
 ```ts
-const { valid, missing } = form.validate();
+const { valid, missing, required } = form.validate();
 if (!valid) form.focus(missing[0].ref);
 ```
 
 `missing` lists the required fields that are empty, in page order, so you can take the user to the
-first one: `focus()` brings it into view and puts the cursor in it. Only the fields the user may fill
-in count: another signer's are theirs to fill. A [`date-signed`](forms/building#what-a-field-is-for)
-field never counts: nobody types the day of signing, so nobody is asked for it.
+first one: `focus()` brings it into view and puts the cursor in it. `required` lists every required
+field the user fills in, empty or not, in the same order, so "2 of 5" is
+`required.length - missing.length` of `required.length`.
+
+Only the user's own fields count: the ones they may fill in, and the signature fields they may
+sign. Another signer's are theirs. A field a [signature has locked](#signed-documents) is no
+longer anyone's to fill in, so it leaves both lists: after a signer signs, the count is of what
+is still open. A [`date-signed`](forms/building#what-a-field-is-for) field never counts: nobody
+types the day of signing, so nobody is asked for it.
+
+A field is filled in when it holds what it asks for:
+
+| Field                 | Filled in when                         |
+| :-------------------- | :------------------------------------- |
+| Text box, dropdown    | It has text                            |
+| Checkbox, radio group | One is on                              |
+| List                  | Something is selected                  |
+| Image field           | It has a picture                       |
+| Signature field       | It's signed, or a mark is drawn in it  |
+
+A signature field counts with a mark alone. So a form whose signatures are
+[drawn in without signing](forms/signatures#fill-a-field-without-signing) can be completed, and
+taking the mark out makes the field empty again.
+
+To show people what the form still asks for, give `fields.required` a color: each required field
+of the user's that is still empty then has an edge in it, until it's filled in. It's off at
+first. Screen readers hear that a text box, a checkbox, a dropdown or a list is required either
+way; see [Screen readers](#screen-readers).
 
 <Example name="form/validate" />
+
+> **Try it:** the form asks for three fields, and the name is filled in, so the bar says 1 of 3.
+> The two it still asks for have an orange edge. Press **Submit**: the cursor goes to the first
+> of them. Type an email address and press Tab: its edge goes, and the bar says 2 of 3.
+
+### Check the values too
+
+A value is checked against the form's own rules when it's entered; see
+[Calculations, formatting and validation](#calculations-formatting-and-validation). A value that
+got there another way wasn't: one that `importValues()` or `setValues()` wrote, one that came
+with the file, one written while `validation` was `'none'`, or one whose rule reads a field that
+changed since. Before you submit, check them all:
+
+```ts
+const { valid, missing, invalid } = await form.validateValues();
+if (!valid) form.focus((missing[0] ?? invalid[0].field).ref);
+```
+
+`validateValues()` resolves what `validate()` returns, and `invalid`: the user's fields whose
+value a rule refuses, in page order, each as `{ field, message }`. `valid` is `true` when
+`missing` and `invalid` are both empty.
+
+- **It runs each field's own rules on the value it holds:** its keystroke and validation
+  scripts, as entering that value would. A date or a time is checked against its
+  [pattern](#dates).
+- **It writes nothing.** No value changes, nothing is calculated or formatted, no alert reaches
+  your UI, and <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw> doesn't fire.
+- **It leaves the scripts as they are.** The rules run in a scripts engine started for the check
+  and thrown away after it, with the values the form holds now and a fresh copy of the functions
+  and variables the document defines for all its fields. So a check never changes what the next
+  edit is told, and its own answer doesn't depend on the checks and the edits before it: what a
+  script changed in a variable earlier in the session isn't there for the check. A rule that
+  reads the clock can still answer differently later. The fields are checked in page order in
+  that one engine, so a rule sees what the rule of a field before it left there.
+- **It never calls a form valid that it couldn't check.** When the form's fields couldn't be
+  read, or the last read of them failed, it reads them again, and rejects with that read's error
+  when it fails too. It rejects as well when a script can't run to its end.
+- **`message` is the rule's own:** what its script would say in an alert, such as "Invalid
+  date/time: please ensure that the date/time exists". It's `null` for a rule that refuses
+  without a word.
+- **An empty field breaks no rule.** Whether it must have a value is `missing`.
+- **The `validation` setting doesn't change it.** The setting says what a write runs; this is
+  the check you ask for.
+- **The scripts need JavaScript on** in the [actions plugin](documents/actions). Without it,
+  only dates and times are checked.
+- **The day of signing is never listed,** as in `validate()`.
+
+`validate()` stays the instant check: it answers at once, from what the form shows.
+`validateValues()` waits for the values on their way to be written first. Its whole answer is of
+one form, the one shown when its turn came: a value changed while the rules run is no part of it.
+
+<Example name="form/validate-values" />
+
+> **Try it:** press **Import an order**. It writes three values with `importValues()`, which
+> runs no field's own rule, so the form now holds a quantity that is no number and a date that is
+> no date. Press **Check the values**: both are listed, each with what its rule says. Correct one
+> in the form and check again.
 
 ## Move between fields
 
@@ -163,7 +245,12 @@ form.focus(email.ref, { select: true }); // with its text selected, so typing re
 form.focusNext(); // the next field, as Tab does
 form.focusNext({ backward: true }); // the one before
 form.focusNext({ empty: true, wrap: true }); // the next empty field, starting over at the end
+form.focusNext({ required: true, empty: true }); // the next one the form still asks for
 ```
+
+`required: true` goes only to the fields `validate()` counts as required, and `empty: true` only
+to the ones that hold nothing yet, by the same rule: a signature field with a mark drawn in it
+is passed over.
 
 Both return `false` when there is no such field, none the user can fill in, or none with anything
 to put the cursor in. A field takes the cursor as soon as it's on screen; on iPhone and iPad, the
@@ -221,6 +308,15 @@ form plugin checks and writes the date itself, with the same code those scripts 
 holds the same text either way. An `'other'` format needs its script: with JavaScript off, such a
 field takes any text.
 
+A dropdown with a date or a time format is checked the same way. What is checked, and shown the
+way the pattern writes it, is what the dropdown shows: the label of the option that is chosen,
+or the text itself where it's none of the options (an editable dropdown takes such text). The
+field keeps the value the option exports. With JavaScript on, the form plugin makes
+this check itself too, where the dropdown's keystroke script is the one its format goes with,
+as it is for a format set here or in Acrobat: a dropdown's keystroke script is not run. A
+dropdown whose PDF only has the script that shows a date, and none that checks one, takes any
+text with JavaScript on.
+
 For a date picker of your own, `formatDate()` writes a date the way a pattern asks, and
 `parseDate()` reads one back:
 
@@ -252,8 +348,10 @@ A field shows in two layers, one over the other.
   `fields.tintColor` when you give one; it's `null` at first, so such a field has no tint.
 
 While a user fills in the form, the viewer paints only the fields they fill in: the tint, an
-edge in `fields.border` on a field with no border of its own and no tint, and
-[what an empty field shows](forms/controls#placeholders). Every other field looks as the PDF
+edge in `fields.border` on a field with no border of its own and no tint,
+[what an empty field shows](forms/controls#placeholders), and, once `fields.required` has a
+color, an edge in it on a [required field that is still empty](#check-required-fields). Every
+other field looks as the PDF
 has it and takes no input: another person's, a read-only one, a signature field that's signed,
 the date of signing, which the Date signed tool makes read-only, and a field a signature locked,
 whoever signed. So does every field `fillable` leaves out. In
@@ -454,10 +552,11 @@ on [Building forms](forms/building#methods).
 | `export(selection?)`       | Whole fields with their boxes, values and scripts, as a bundle: every field, or `{ fields }` or `{ pages }`. [Move form data in and out](#move-form-data-in-and-out) |
 | `import(bundle, options?)` | Adds a bundle's fields, as one change and one step to undo. Resolves `{ fields, refMap, dropped }`. Needs `canDesign()`. [Move form data in and out](#move-form-data-in-and-out) |
 | `reset(refs?)`             | Puts back each field's default, for every field the user may fill in or the fields you pass. Resolves `{ fields }`, the fields it changed. [Reset the form](#reset-the-form) |
-| `validate()`               | Checks the required fields the user may fill in. Returns `{ valid, missing }`, the empty ones in page order. [Check required fields](#check-required-fields) |
+| `validate()`               | Checks the required fields the user fills in. Returns `{ valid, missing, required }`: the empty ones, and all of them, in page order. [Check required fields](#check-required-fields) |
+| `validateValues()`         | Checks the required fields, and every value against the form's own rules, without writing. Resolves `{ valid, missing, required, invalid }`. [Check the values too](#check-the-values-too) |
 | `listPurposes()`           | Every purpose the viewer knows, each as `{ id, label }`, the label in the viewer's language. [What a field is for](forms/building#what-a-field-is-for) |
 | `focus(ref, options?)`     | Brings a field into view and puts the cursor in it; `{ select: true }` selects its text. Returns `false` for a field the user can't fill in. [Move between fields](#move-between-fields) |
-| `focusNext(options?)`      | Moves the cursor to the next field, as Tab does: `{ backward, empty, wrap }`. Returns `false` when there's none. [Move between fields](#move-between-fields) |
+| `focusNext(options?)`      | Moves the cursor to the next field, as Tab does: `{ backward, empty, required, wrap }`. Returns `false` when there's none. [Move between fields](#move-between-fields) |
 | `getFocusedField()`        | The field the cursor is in, or `null`                                                                                                          |
 | `activateWidget(widget)`   | Does what a click on a field box does, such as running a button's action                                                                       |
 | `getSnapshot()`            | Everything at once, as the user sees it: what the engine's `list()` returns, with the values still on their way. `fields`, `widgets`, `formKind`, `needsAppearances` and `calculationOrder` |
@@ -504,6 +603,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `fields.tintColor`  | The tint of a field in no group, a CSS color. `null` leaves such a field untinted. See [A field's look and its tint](#a-fields-look-and-its-tint) | `null`                       | `--epdf-form-field-tint-color` |
 | `fields.anyoneTintColor` | The tint of a field anyone fills in, a CSS color. `null` gives it `fields.tintColor`. See [Fields anyone fills in](#fields-anyone-fills-in) | `'#0891b2'` | `--epdf-form-field-anyone-tint-color` |
 | `fields.placeholder` | What an empty field shows, its own [placeholder](forms/building#a-fields-placeholder) or its [purpose's](forms/building#what-a-field-is-for) label: the color of that text | `'rgb(31 42 68 / 0.55)'`      | `--epdf-form-field-placeholder` |
+| `fields.required`   | The edge of a required field of the user's that is still empty, a CSS color. `null` shows none. See [Check required fields](#check-required-fields) | `null`                       | `--epdf-form-field-required`   |
 | `tools`             | Your own field tools. [Make your own field tool](forms/building#make-your-own-field-tool) | `[]`                         | —                              |
 
 Scripts need JavaScript on in the actions plugin. Without it, `'scripts'` still checks a
@@ -525,7 +625,8 @@ The kinds are `'text'`, `'checkbox'`, `'radio'`, `'combobox'`, `'listbox'`, `'pu
 of the scope (see [Permissions](#permissions)).
 
 The colors are what the viewer draws around fields; a field's own colors are saved in the PDF (see
-[Building forms](forms/building)). A CSS variable wins over the setting: see
+[Building forms](forms/building)). A required field has no edge of its own until you give
+`fields.required` a color. A CSS variable wins over the setting: see
 [Colors & theming](ui/theming).
 
 `tools` is read when a document opens, so set it when you register the plugin.
@@ -588,9 +689,25 @@ one in Acrobat: `Plan: monthly`. It also says where it comes in its group (`1 of
 the arrow keys go round), since a group's buttons stand apart on the page. A field of a
 [group you named](#fields-for-several-people) says whose it is last: `Plan: monthly, Dana Smith`,
 and a field [anyone fills in](#fields-anyone-fills-in) says `Anyone`.
+
+A required field says so where its control can: the control of a text box, a checkbox, a
+dropdown and a list has `aria-required`, whether or not `fields.required` draws an edge. Three
+controls don't say it:
+
+- **A radio button.** The state belongs to a radio group, not to a button in it, and a group's
+  buttons stand apart on the page with no element around them. So the layer's radio buttons
+  don't expose that their group is required.
+- **A signature field and an image field.** Their control is a button, and a button has no such
+  state.
+
+All of them still count in [`validate()`](#check-required-fields) and show the `fields.required`
+edge.
+
 When you draw the fields
-yourself, each entry of `listWidgets(page)` carries the name as `label`, and a radio button its
-place as `inGroup`, `{ position, size }`, for `aria-posinset` and `aria-setsize`.
+yourself, each entry of `listWidgets(page)` carries the name as `label`, whether the form asks
+for a value as `required`, and a radio button its place as `inGroup`, `{ position, size }`, for
+`aria-posinset` and `aria-setsize`. Where you put a group's buttons in an element of your own
+with the role `radiogroup`, that element is the place for `aria-required`.
 
 ### Turned fields
 

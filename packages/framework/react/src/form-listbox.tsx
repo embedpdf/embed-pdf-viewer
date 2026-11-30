@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { createOptimisticSelection, isolateWheel } from '@embedpdf/web';
+import { ariaRequiredOf, createOptimisticSelection, isolateWheel } from '@embedpdf/web';
 
 export interface NativeListBoxOption {
   label: string;
@@ -9,6 +9,8 @@ export interface NativeListBoxOption {
 
 export interface NativeListBoxProps {
   ariaLabel: string;
+  /** The form asks for a value: the list says so (`aria-required`). */
+  required?: boolean;
   disabled: boolean;
   multi: boolean;
   options: NativeListBoxOption[];
@@ -30,6 +32,7 @@ export interface NativeListBoxProps {
  */
 export function NativeListBox({
   ariaLabel,
+  required = false,
   disabled,
   multi,
   options,
@@ -54,6 +57,7 @@ export function NativeListBox({
     <select
       ref={controlRef}
       aria-label={ariaLabel}
+      {...ariaRequiredOf(required)}
       multiple={multi}
       size={Math.max(2, options.length)}
       disabled={disabled}

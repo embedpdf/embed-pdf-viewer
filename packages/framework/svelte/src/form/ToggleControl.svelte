@@ -9,7 +9,7 @@
   import type { FormWidgetItem } from '@embedpdf/plugin-form';
   // The value write and the activation go through the host lens, like the rest of the layer.
   import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-  import { pressToggle } from '@embedpdf/web';
+  import { ariaRequiredOf, pressToggle, toggleSaysRequired } from '@embedpdf/web';
   import type { FormColors } from '@embedpdf/web';
   import { useCapability } from '../runtime/readers.svelte';
   import FormFocusRing from './FormFocusRing.svelte';
@@ -44,6 +44,7 @@
   aria-label={item.label}
   aria-posinset={inGroup?.position}
   aria-setsize={inGroup?.size}
+  {...ariaRequiredOf(toggleSaysRequired(item))}
   tabindex={item.disabled ? -1 : 0}
   onclick={press}
   onkeydown={onKeyDown}
