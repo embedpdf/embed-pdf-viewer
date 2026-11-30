@@ -9,8 +9,15 @@ import {
   measurementOf,
 } from './measurement';
 import { measurementLayout } from './measurement-shape';
-import { geomHandles, geomPainted, placeRotateKnob, pointInQuad, rectHandlesFor } from './geometry';
-import { cursorOnScreen, unionRect } from './rect';
+import {
+  geomHandleLayout,
+  geomHandles,
+  geomPainted,
+  placeRotateKnob,
+  pointInQuad,
+  rectHandlesFor,
+} from './geometry';
+import { cursorOnScreen, handleLayoutOf, RECT_HANDLES, rotatePoint, unionRect } from './rect';
 import { groupCaps } from './group';
 import { isSubstrateOnly } from './plane';
 import { isTransformableByHand } from './editable';
@@ -21,6 +28,7 @@ import {
   type ModelAnnotation,
   type ChromeGeometry,
   type Cursor,
+  type Handle,
   type Shape,
   type Id,
   type Model,
@@ -172,6 +180,74 @@ const inFrame = (record: ModelAnnotation, point: Point, view: ViewEnv | undefine
   pointInQuad(point, annotationSelectionFrame(record, view).corners);
 
 /**
+ * The handle whose square grab zone (`tolerance` each way from its point)
+ * holds `point`, and the nearest of them where zones meet: on a short side
+ * the zones of neighbouring handles overlap, and the pointer takes the one it
+ * is closest to, never the first in the list.
+ */
+function nearestHandle(handles: readonly Handle[], point: Point, tolerance: number): Handle | null {
+  let nearest: Handle | null = null;
+  let best = Infinity;
+  for (const handle of handles) {
+    const distance = distanceInZone(handle.at, point, tolerance);
+    if (distance < best) {
+      best = distance;
+      nearest = handle;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * How far `point` is from a grab point `at` whose square zone (`tolerance`
+ * each way) holds it; `Infinity` outside the zone.
+ */
+function distanceInZone(at: Point, point: Point, tolerance: number): number {
+  const dx = Math.abs(at.x - point.x);
+  const dy = Math.abs(at.y - point.y);
+  return dx > tolerance || dy > tolerance ? Infinity : Math.hypot(dx, dy);
+}
+
+/**
+ * Whether the rotate knob takes a press that is `knobAway` from it
+ * ({@link distanceInZone}) when `handle` is the handle the press would take:
+ * where both zones hold the press the nearer one takes it, the knob when
+ * they are as near.
+ */
+const knobTakes = (knobAway: number, handle: Handle | null, point: Point): boolean =>
+  knobAway !== Infinity &&
+  (!handle || knobAway <= Math.hypot(handle.at.x - point.x, handle.at.y - point.y));
+
+/** Is `point` in the box the shape's resize handles stand around: its own box, turned? */
+const isInHandleBox = (geometry: Shape, point: Point): boolean =>
+  (geometry.kind === 'box' || geometry.kind === 'text-box') && isInTurnedBox(geometry, point, 0);
+
+/** Slack for a point that lies exactly on a drawn handle's edge. */
+const HANDLE_EDGE_SLACK = 1e-6;
+
+/**
+ * The handles a press inside a small box can take. A point of its own, a
+ * callout's tip or knee, is taken there as anywhere. A corner handle is
+ * taken only on the square it is drawn as (`size` wide, turned with the box
+ * by `rotation`, its edges left out): that square lies over the box only
+ * where the page's edge keeps the handle from standing outside it. The rest
+ * of the inside is the box's body.
+ */
+function handlesOverSmallBox(
+  handles: readonly Handle[],
+  point: Point,
+  size: number,
+  rotation: number,
+): Handle[] {
+  const reach = size / 2 - HANDLE_EDGE_SLACK;
+  return handles.filter((handle) => {
+    if (!(RECT_HANDLES as readonly string[]).includes(handle.id)) return true;
+    const local = rotation ? rotatePoint(point, handle.at, -rotation) : point;
+    return Math.abs(local.x - handle.at.x) < reach && Math.abs(local.y - handle.at.y) < reach;
+  });
+}
+
+/**
  * The union of the selection bounds of every selected, movable annotation on a
  * page — the same box `chrome` outlines for a multi-selection. Null unless 2+
  * such annotations are selected here. This is the grab region for the gaps
@@ -210,7 +286,10 @@ export function groupUnionBounds(model: Model, page: PageRef, view?: ViewEnv): R
 
 /**
  * What's under the page point.
- *  1. a resize/vertex handle of the single selection,
+ *  1. the rotate knob or a resize/vertex handle of the selection: the nearest
+ *     of those whose grab zone holds the point (a small box's handles are
+ *     grabbed outside it, and on the handle itself where the page's edge
+ *     keeps one over the box),
  *  2. an editable annotation body — a selected one anywhere in its bounds (so you
  *     can drag to move it), an unselected one only on its stroke/fill (margin-aware,
  *     so an unfilled circle is grabbed only on its outline),
@@ -230,42 +309,60 @@ export function hitTest(
   if (model.selected.length === 1 && isSelectable(model, model.selected[0])) {
     const record = model.byId[model.selected[0]];
     if (record.annotation.page.objectNumber === pageObjectNumber) {
-      // The rotate knob (checked first — it floats outside the box, clear of
-      // the handles), placed on the projected selection frame so it sits exactly
-      // where the chrome drew it — a screen-anchored body rotates too (the
-      // gesture edits its authored tilt; `noRotate` only exempts it from the
-      // page's rotation). Locked, or frozen by the `editable` rule, suppresses
-      // it. `placeRotateKnob` keeps it inside `pageBox`.
-      if (kindOf(record.annotation).caps.rotatable && isTransformableByHand(model, record)) {
+      // The rotate knob, placed on the projected selection frame so it sits
+      // exactly where the chrome drew it — a screen-anchored body rotates too
+      // (the gesture edits its authored tilt; `noRotate` only exempts it from
+      // the page's rotation). Locked, or frozen by the `editable` rule,
+      // suppresses it. `placeRotateKnob` keeps it inside `pageBox`. It is
+      // weighed against the handles below: on a small or turned box a
+      // handle's zone and the knob's can hold the same press.
+      let knobAway = Infinity;
+      if (
+        chromeGeometry.rotationHandle !== false &&
+        kindOf(record.annotation).caps.rotatable &&
+        isTransformableByHand(model, record)
+      ) {
         const frame = annotationSelectionFrame(record, view);
         const knob = placeRotateKnob(frame.corners, chromeGeometry.knobOffset, pageBox);
-        if (
-          chromeGeometry.rotationHandle !== false &&
-          Math.abs(knob.at.x - point.x) <= chromeGeometry.knobTol &&
-          Math.abs(knob.at.y - point.y) <= chromeGeometry.knobTol
-        ) {
-          return {
-            kind: 'rotate',
-            ids: [record.id],
-            pivot: annotationTurnPivot(record, view),
-          };
-        }
+        knobAway = distanceInZone(knob.at, point, chromeGeometry.knobTol);
       }
-      if (hasHandles(model, record)) {
+      const rotate = (): Target => ({
+        kind: 'rotate',
+        ids: [record.id],
+        pivot: annotationTurnPivot(record, view),
+      });
+      if (!hasHandles(model, record)) {
+        if (knobAway !== Infinity) return rotate();
+      } else {
         const style = styleOf(record.annotation);
         const measure = measurementOf(record.annotation);
         const geometry = hitGeomOf(record, view);
         const distance =
           measure?.intent === 'line-dimension' &&
           distanceLayout(geometry, measure, hitStrokeOf(record, view));
-        const handles = distance ? distanceHandles(distance) : geomHandles(geometry);
-        if (distance) {
-          // Nearby endpoint and leader hit areas overlap at small offsets.
-          // The closest visible handle wins, regardless of declaration order.
-          const distanceToPointer = (handle: (typeof handles)[number]) =>
-            Math.hypot(handle.at.x - point.x, handle.at.y - point.y);
-          handles.sort((left, right) => distanceToPointer(left) - distanceToPointer(right));
-        }
+        // The same layout the chrome draws ({@link geomHandleLayout}), so a
+        // handle is grabbed where it shows.
+        const handleLayout = geomHandleLayout(geometry, chromeGeometry.handleSize, pageBox);
+        const handles = distance ? distanceHandles(distance) : geomHandles(geometry, handleLayout);
+
+        // Handles live on the projected geometry — the handle gesture then
+        // runs entirely in view space (see the `handle` draft). A small box's
+        // handles stand outside it and are grabbed there: its inside is its
+        // body, so a press on it moves it ({@link handlesOverSmallBox}).
+        const isOverSmallBox = !distance && handleLayout.small && isInHandleBox(geometry, point);
+        const handle = nearestHandle(
+          isOverSmallBox
+            ? handlesOverSmallBox(
+                handles,
+                point,
+                chromeGeometry.handleSize ?? 0,
+                geometry.kind === 'box' || geometry.kind === 'text-box' ? geometry.rotation : 0,
+              )
+            : handles,
+          point,
+          chromeGeometry.handleTol,
+        );
+        if (knobTakes(knobAway, handle, point)) return rotate();
 
         // The text is the drag target. It owns no visible handle, and wins
         // before the annotation's sticky body bounds.
@@ -281,20 +378,13 @@ export function hitTest(
         ) {
           return { kind: 'handle', id: record.id, handle: 'caption', cursor: 'move' };
         }
-        // Handles live on the projected geometry — the handle gesture then
-        // runs entirely in view space (see the `handle` draft).
-        for (const handle of handles) {
-          if (
-            Math.abs(handle.at.x - point.x) <= chromeGeometry.handleTol &&
-            Math.abs(handle.at.y - point.y) <= chromeGeometry.handleTol
-          ) {
-            return {
-              kind: 'handle',
-              id: record.id,
-              handle: handle.id,
-              cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
-            };
-          }
+        if (handle) {
+          return {
+            kind: 'handle',
+            id: record.id,
+            handle: handle.id,
+            cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
+          };
         }
       }
     }
@@ -303,9 +393,13 @@ export function hitTest(
     // group caps (every member rotatable + none locked). Screen-anchored
     // members rotate WYSIWYG like everyone else (their authored tilt turns).
     const gc = groupCaps(model, model.selected);
-    if (gc.rotatable) {
-      const union = groupUnionBounds(model, page, view);
-      if (union) {
+    const union = gc.rotatable || gc.resizable ? groupUnionBounds(model, page, view) : null;
+    if (union) {
+      const ids = model.selected.filter(
+        (id) => model.byId[id]?.annotation.page.objectNumber === pageObjectNumber,
+      );
+      let knobAway = Infinity;
+      if (gc.rotatable && chromeGeometry.rotationHandle !== false) {
         const corners: [Point, Point, Point, Point] = [
           { x: union.x, y: union.y },
           { x: union.x + union.width, y: union.y },
@@ -313,41 +407,35 @@ export function hitTest(
           { x: union.x, y: union.y + union.height },
         ];
         const knob = placeRotateKnob(corners, chromeGeometry.knobOffset, pageBox);
-        if (
-          chromeGeometry.rotationHandle !== false &&
-          Math.abs(knob.at.x - point.x) <= chromeGeometry.knobTol &&
-          Math.abs(knob.at.y - point.y) <= chromeGeometry.knobTol
-        ) {
-          const pivot = { x: union.x + union.width / 2, y: union.y + union.height / 2 };
-          return {
-            kind: 'rotate',
-            ids: model.selected.filter(
-              (id) => model.byId[id]?.annotation.page.objectNumber === pageObjectNumber,
-            ),
-            pivot,
-          };
-        }
+        knobAway = distanceInZone(knob.at, point, chromeGeometry.knobTol);
       }
-    }
-    if (gc.resizable) {
-      const union = groupUnionBounds(model, page, view);
-      if (union) {
-        for (const handle of rectHandlesFor(union)) {
-          if (
-            Math.abs(handle.at.x - point.x) <= chromeGeometry.handleTol &&
-            Math.abs(handle.at.y - point.y) <= chromeGeometry.handleTol
-          ) {
-            return {
-              kind: 'group-handle',
-              ids: model.selected.filter(
-                (id) => model.byId[id]?.annotation.page.objectNumber === pageObjectNumber,
-              ),
-              handle: handle.id,
-              cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
-              box: union,
-            };
-          }
-        }
+      let handle: Handle | null = null;
+      if (gc.resizable) {
+        // The group box follows the rule of a single box: small, its handles
+        // stand outside it, and its inside moves the selection.
+        const layout = handleLayoutOf(union, 0, chromeGeometry.handleSize, pageBox);
+        const handles = rectHandlesFor(union, layout);
+        handle = nearestHandle(
+          layout.small && inRect(union, point)
+            ? handlesOverSmallBox(handles, point, chromeGeometry.handleSize ?? 0, 0)
+            : handles,
+          point,
+          chromeGeometry.handleTol,
+        );
+      }
+      // As on a single box, the knob is weighed against the handles.
+      if (knobTakes(knobAway, handle, point)) {
+        const pivot = { x: union.x + union.width / 2, y: union.y + union.height / 2 };
+        return { kind: 'rotate', ids, pivot };
+      }
+      if (handle) {
+        return {
+          kind: 'group-handle',
+          ids,
+          handle: handle.id,
+          cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
+          box: union,
+        };
       }
     }
   }

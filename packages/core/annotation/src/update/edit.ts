@@ -17,7 +17,13 @@ import { canMove, hitTest } from '../hit';
 import { distanceLeaderLength, measurementOf } from '../measurement';
 import { moveMeasurementCaption } from '../measurement-shape';
 import { shapeOf, styleOf } from '../record';
-import { normalizeDeg } from '../rect';
+import {
+  normalizeDeg,
+  rectCornerPoints,
+  rectHandlePoint,
+  unionRect,
+  type RectHandle,
+} from '../rect';
 import { annotationSelectionFrame } from '../selection';
 import { computeMoveSnap } from '../snap';
 import type { Draft, Effect, Id, Model, Point, PointerInput } from '../types';
@@ -139,6 +145,7 @@ export function editDown(model: Model, input: PointerInput): [Model, Effect[]] {
           handle: hit.handle,
           base,
           current: base,
+          start: input.point,
           ...(view ? { view } : {}),
         },
       },
@@ -175,6 +182,7 @@ export function editDown(model: Model, input: PointerInput): [Model, Effect[]] {
           anchor: groupResizeAnchor(hit.box, hit.handle),
           base: hit.box,
           current: hit.box,
+          start: input.point,
           ...(view ? { view } : {}),
         },
       },
@@ -202,6 +210,22 @@ export function editDown(model: Model, input: PointerInput): [Model, Effect[]] {
   }
   return [{ ...model, selected: [] }, []]; // empty (the handler usually pre-empts via 'deselect')
 }
+
+/**
+ * Where a dragged point that was at `from` when the press landed at `start`
+ * is now: as far from `from` as the pointer has travelled, and no further
+ * past the page's edge than `from` itself. The pointer may be past the edge,
+ * so its travel is taken first and the point it gives is bounded after, by
+ * the page grown to hold `from`. A point that starts past the edge then
+ * stays where it is while the pointer has not travelled, so a gesture
+ * replayed to its press point puts everything back; it can come onto the
+ * page, and it never goes further out.
+ */
+const pointAfterTravel = (from: Point, start: Point, input: PointerInput): Point =>
+  clampPointToBox(
+    { x: from.x + input.point.x - start.x, y: from.y + input.point.y - start.y },
+    input.pageBox && unionRect([...rectCornerPoints(input.pageBox), from]),
+  );
 
 export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
   const draft = model.draft!;
@@ -273,12 +297,19 @@ export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
     return [{ ...model, draft: { ...draft, delta } }, []];
   }
   if (draft.kind === 'handle') {
-    // From where the handle is to the pointer; the base is what the view shows.
+    // The handle's own point on the base (what the view shows), a box's
+    // corner or side or a vertex, moves as far as the pointer has travelled
+    // since the press, so it never jumps to the pointer. The travel is the
+    // pointer's own, past the page's edge too, and the point it gives is
+    // what stays on the page: a press beside the handle still takes the
+    // point all the way to the edge. A draft without the press point takes
+    // the pointer.
     const record = model.byId[draft.id];
     const from = geomHandles(draft.base).find((handle) => handle.id === draft.handle)?.at ?? point;
+    const to = draft.start ? pointAfterTravel(from, draft.start, input) : point;
     const draggedBy = (delta: Point) =>
       geomDragHandle(draft.base, draft.handle, { x: from.x + delta.x, y: from.y + delta.y });
-    const delta = deltaOnPage(input.pageBox, sub(point, from), (moved) => {
+    const delta = deltaOnPage(input.pageBox, sub(to, from), (moved) => {
       const geometry = draggedBy(moved);
       return annotationSelectionFrame(record, undefined, { geometry }).corners;
     });
@@ -291,10 +322,14 @@ export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
     return [{ ...model, draft: { ...draft, current: input.point, free: input.shift } }, []];
   if (draft.kind === 'group') {
     const iso = selectionHasRotation(model, draft.ids);
+    // The handle's point on the group box moves as far as the pointer has
+    // travelled since the press, as a single box's does.
+    const from = rectHandlePoint(draft.base, draft.handle as RectHandle);
+    const to = draft.start ? pointAfterTravel(from, draft.start, input) : point;
     return [
       {
         ...model,
-        draft: { ...draft, current: groupResizeBox(draft.base, draft.handle, point, iso) },
+        draft: { ...draft, current: groupResizeBox(draft.base, draft.handle, to, iso) },
       },
       [],
     ];

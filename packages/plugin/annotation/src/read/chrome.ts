@@ -60,12 +60,15 @@ export function createChromeReads(
    *  zoom. No scale → the values are read as content units (headless callers).
    *  `boost` widens the grab tolerances only (never the drawn chrome or the
    *  knob's position) — the touch path passes {@link TOUCH_GRAB_BOOST} so
-   *  handles present finger-sized targets. */
+   *  handles present finger-sized targets. `handleSize` is the drawn handle,
+   *  which decides where a small box's handles sit: the same for a mouse and
+   *  a finger, so a press finds them where they show. */
   const chromeGeomAt = (scale?: number, boost = 1): ChromeGeometry => {
     const cs = chromeSettings();
     const effectiveScale = scale || 1;
     return {
       handleTol: (cs.handles.hitSize / 2 / effectiveScale) * boost,
+      handleSize: cs.handles.size / effectiveScale,
       knobTol: (cs.rotationHandle.hitSize / 2 / effectiveScale) * boost,
       knobOffset: cs.rotationHandle.offset / effectiveScale,
       rotationHandle: cs.rotationHandle.enabled,
@@ -153,12 +156,14 @@ export function createChromeReads(
       cached.zoom === zoom
     )
       return cached.v;
+    const chromeGeometry = chromeGeomAt(scale);
     let nodes = coreChrome(
       model,
       page,
       geometry.pageBoxOf(pageObjectNumber),
-      chromeGeomAt(scale).knobOffset,
+      chromeGeometry.knobOffset,
       viewEnv(zoom, rotation),
+      chromeGeometry.handleSize,
     );
     // `guides.enabled` and `rotationHandle.enabled` are presentation
     // settings, filtered here so the emitted chrome stays authoritative for

@@ -11,6 +11,7 @@ import type { PaintedPiece } from '../painted';
 import type {
   FieldValues,
   Handle,
+  HandleLayout,
   Placement,
   Shape,
   Point,
@@ -70,8 +71,18 @@ export interface ShapeFamily<S extends Shape = Shape> {
   scaleAbout(shape: S, anchor: Point, sx: number, sy: number, minSize?: number): S;
   /** The shape with its turn cleared, turned back about `pivot` where that matters. */
   upright(shape: S, pivot?: Point): S;
-  /** Its handles: resize corners and sides, or vertices. */
-  handles(shape: S): Handle[];
+  /**
+   * How its box's resize handles are laid out for handles drawn `handleSize`
+   * wide, kept on `page` ({@link HandleLayout}). A family whose handles are
+   * its points leaves this out; so may a family with a box, whose handles
+   * then sit on its outline at every size.
+   */
+  handleLayout?(shape: S, handleSize: number, page?: Rect): HandleLayout;
+  /**
+   * Its handles: resize corners and sides, laid out as `layout` says (all
+   * eight on the outline when left out), or vertices.
+   */
+  handles(shape: S, layout?: HandleLayout): Handle[];
   /** The shape with `handle` dragged to `to`. */
   drag(shape: S, handle: string, to: Point): S;
 

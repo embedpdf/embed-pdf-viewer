@@ -7,8 +7,9 @@ description: How people select and change annotations, and how to add a menu, a 
 
 With the `pointer` tool active, people click an annotation to select it. A box with handles appears
 around it: drag the annotation to move it, a handle to resize it, and the round handle above it to
-turn it. Your code reads and changes the same selection, and you build the menu and the style
-panel around it.
+turn it. A handle moves as far as the pointer does from where it was pressed, so pressing beside it
+never makes the box jump. Your code reads and changes the same selection, and you build the menu
+and the style panel around it.
 
 ## How people select
 
@@ -137,6 +138,12 @@ By default the selection has an outline in the accent color, square handles on i
 (or on each point of a line or a polygon), and a round rotation handle above it, on a short line
 called its stalk. Everything about them can change.
 
+**A small box shows its corner handles only.** A box with a side shorter than six handles on screen
+(48 pixels with the default `size` of 8), such as a checkbox or a one-line text field, has no room
+for eight handles: they would cover it. It shows four, each just outside a corner, and dragging
+anywhere inside it moves it. The outline stays on the box's own edge. Zoom in, or drag it bigger,
+and its side handles come back. The same holds for the box around several selected annotations.
+
 **Set them when you register the plugin.** One color changes every part; the rest is optional:
 
 ```ts
@@ -162,7 +169,8 @@ annotationPlugin({
 | `readout`        | The angle while you turn: `enabled`, `background`, `color`.                                                                               | `--epdf-readout-background`, `--epdf-readout-color`                                        |
 
 Every size is in screen pixels, so handles stay the same size at every zoom. `hitSize` is the area
-you can grab; keep it at 24 or more for touch.
+you can grab; keep it at 24 or more for touch. `size` also sets where a small box ends: at six times
+it.
 
 **Override the colors from CSS**, for example for dark mode. A CSS variable wins over the setting:
 
@@ -202,7 +210,9 @@ place of its handles:</Fw>
 | `active`   | True while it's being dragged.                                      |
 
 The rotation handle gets the same props except `kind`, plus `from`, where its stalk starts on the box. You only draw:
-the viewer still decides where a handle can be grabbed, so what you draw can't break dragging.
+the viewer still decides where a handle can be grabbed, so what you draw can't break dragging. It
+also decides which handles there are and where: for a small box your component is asked for the four
+corners only, each with its `at` half a `size` outside the corner.
 
 <Example name="annotation/handles" />
 
@@ -424,5 +434,5 @@ The `editable` setting does what `locked` does without writing the flag into the
 ### Touch
 
 A tap selects. The handles of a selected annotation are easier to grab with a finger: their grab
-area is twice as large on touch. One finger on the selected annotation moves it; anywhere else, it
-scrolls the page.
+area is twice as large on touch, and they sit where they do for a mouse. One finger on the selected
+annotation moves it; anywhere else, it scrolls the page.

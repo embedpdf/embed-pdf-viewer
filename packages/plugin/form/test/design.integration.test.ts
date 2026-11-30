@@ -564,8 +564,12 @@ describe('design through lending', () => {
       const before = itemOf();
       expect(before.source).toBe('baked');
       annotation.selection.select([widget]);
-      // The south-east handle, on the box's corner, dragged 40 points right and 10 down.
-      const corner = { x: before.box.x + before.box.width, y: before.box.y + before.box.height };
+      // The south-east handle, dragged 40 points right and 10 down. The field is small on
+      // screen, so the handle stands half its size (8 px at this scale) outside the corner.
+      const corner = {
+        x: before.box.x + before.box.width + 4,
+        y: before.box.y + before.box.height + 4,
+      };
       annotation.editPointer('down', page, corner, false, 1);
       annotation.editPointer('move', page, { x: corner.x + 40, y: corner.y + 10 }, false, 1);
 

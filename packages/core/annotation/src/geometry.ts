@@ -10,10 +10,10 @@ import { isQuarterTurn, type Rotation, type Size } from '@embedpdf/core-geometry
 import { paintedNear, type PaintedPiece } from './painted';
 import {
   DEG2RAD,
+  HANDLES_ON_OUTLINE,
   MIN_SIZE,
   OPPOSITE_HANDLE,
   RECT_CURSOR,
-  RECT_HANDLES,
   type RectHandle,
   normalizeDeg,
   pointInPoly,
@@ -21,9 +21,11 @@ import {
   rectCornerPoints,
   rectHandlePoint,
   resizeRect,
+  shownHandles,
+  spreadRect,
 } from './rect';
 import { familyOf } from './shapes';
-import type { Shape, Handle, Rect, RenderNode, Point, Stroke } from './types';
+import type { Shape, Handle, HandleLayout, Rect, RenderNode, Point, Stroke } from './types';
 
 /* ── rotation ──────────────────────────────────────────────────────────────
  * Annotation rotation, layered on the generic `@embedpdf/core-geometry` affine
@@ -182,12 +184,16 @@ export function obbFromGeometry(
  * caller (it needs the live selection); these helpers take the resolved factors.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-/** The 8 box resize handles (corner + edge, with cursors) of a plain rect — used
- *  for the multi-target group box. */
-export function rectHandlesFor(rect: Rect): Handle[] {
-  return RECT_HANDLES.map((handle) => ({
+/**
+ * The resize handles of a plain rect, with their cursors, laid out as `layout`
+ * says (all eight on its outline when left out): the handles of a
+ * multi-selection's box.
+ */
+export function rectHandlesFor(rect: Rect, layout: HandleLayout = HANDLES_ON_OUTLINE): Handle[] {
+  const frame = spreadRect(rect, layout.spread);
+  return shownHandles(layout).map((handle) => ({
     id: handle,
-    at: rectHandlePoint(rect, handle),
+    at: rectHandlePoint(frame, handle),
     cursor: RECT_CURSOR[handle],
   }));
 }
@@ -439,8 +445,28 @@ export function geomPainted(
   return pieces;
 }
 
-/** The shape's handles: resize corners and sides, a callout's tip and knee, or vertices. */
-export const geomHandles = (geometry: Shape): Handle[] => familyOf(geometry).handles(geometry);
+/**
+ * How the shape's resize handles are laid out for handles drawn `handleSize`
+ * wide, kept on `page` ({@link HandleLayout}): a small box shows its four
+ * corner handles only, outside its corners. A shape whose handles are its
+ * points, and any shape when `handleSize` is left out, gets the layout of a
+ * big box, which changes nothing.
+ */
+export const geomHandleLayout = (
+  geometry: Shape,
+  handleSize: number | undefined,
+  page?: Rect,
+): HandleLayout =>
+  (handleSize ? familyOf(geometry).handleLayout?.(geometry, handleSize, page) : undefined) ??
+  HANDLES_ON_OUTLINE;
+
+/**
+ * The shape's handles: resize corners and sides, laid out as `layout` says
+ * ({@link geomHandleLayout}; all eight on the outline when left out), a
+ * callout's tip and knee, or vertices.
+ */
+export const geomHandles = (geometry: Shape, layout?: HandleLayout): Handle[] =>
+  familyOf(geometry).handles(geometry, layout);
 
 export const geomTranslate = (geometry: Shape, delta: Point): Shape =>
   familyOf(geometry).translate(geometry, delta);

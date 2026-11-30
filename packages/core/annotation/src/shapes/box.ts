@@ -18,8 +18,9 @@ import type { Annotation } from '@embedpdf/engine-core/runtime';
 import { cloudyBounds, cloudyOutline, cloudyPath } from '../cloudy';
 import type { PaintedPiece } from '../painted';
 import {
-  RECT_HANDLES,
+  HANDLES_ON_OUTLINE,
   expandRect,
+  handleLayoutOf,
   insetRect,
   normalizeDeg,
   rectCenter,
@@ -30,11 +31,13 @@ import {
   rotatePoint,
   rotatedAabb,
   rotatedHandleCursor,
+  shownHandles,
+  spreadRect,
   standingRect,
   transposedAboutCenter,
   type RectHandle,
 } from '../rect';
-import type { Handle, Placement, Point, Rect, RenderNode, Stroke } from '../types';
+import type { Handle, HandleLayout, Placement, Point, Rect, RenderNode, Stroke } from '../types';
 import type { ShapeFamily } from './family';
 
 /** A box and its turn, as the engine keeps them. */
@@ -202,12 +205,24 @@ export function boxScaleAbout<S extends TurnedBox>(
   };
 }
 
-/** The eight resize handles, on the box as the page shows it; each cursor turns with the box. */
-export function boxHandles(shape: TurnedBox): Handle[] {
+/**
+ * How the box's resize handles are laid out for handles drawn `handleSize`
+ * wide, kept on `page` ({@link handleLayoutOf}).
+ */
+export const boxHandleLayout = (shape: TurnedBox, handleSize: number, page?: Rect): HandleLayout =>
+  handleLayoutOf(shape.box, shape.rotation, handleSize, page);
+
+/**
+ * The resize handles `layout` shows, on the box as the page shows it: all
+ * eight on its outline, or a small box's four corners, standing out from it.
+ * Each cursor turns with the box.
+ */
+export function boxHandles(shape: TurnedBox, layout: HandleLayout = HANDLES_ON_OUTLINE): Handle[] {
   const middle = rectCenter(shape.box);
-  return RECT_HANDLES.map((handle) => ({
+  const frame = spreadRect(shape.box, layout.spread);
+  return shownHandles(layout).map((handle) => ({
     id: handle,
-    at: rotatePoint(rectHandlePoint(shape.box, handle), middle, shape.rotation),
+    at: rotatePoint(rectHandlePoint(frame, handle), middle, shape.rotation),
     cursor: rotatedHandleCursor(handle, shape.rotation),
   }));
 }
@@ -300,6 +315,7 @@ export const boxFamily: ShapeFamily<BoxShape> = {
   rotateAbout: boxRotateAbout,
   scaleAbout: boxScaleAbout,
   upright: (shape) => ({ ...shape, rotation: 0 }),
+  handleLayout: boxHandleLayout,
   handles: boxHandles,
   drag: boxResize,
   painted: boxPainted,

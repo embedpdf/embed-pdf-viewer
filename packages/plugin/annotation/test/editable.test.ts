@@ -163,14 +163,15 @@ describe('the editable setting', () => {
     const changes: string[][] = [];
     harness.capability.onSettingsChanged(({ changedKeys }) => changes.push([...changedKeys]));
     harness.capability.selection.select([SQUARE]);
-    expect(handlesOf(harness)).toHaveLength(8);
+    // The square is 20 by 10: small, so it shows its four corner handles.
+    expect(handlesOf(harness)).toHaveLength(4);
 
     harness.capability.updateSettings({ editable: false });
     expect(handlesOf(harness)).toHaveLength(0);
     expect(harness.capability.isEditable(SQUARE)).toBe(false);
 
     harness.capability.updateSettings({ editable: ['square'] });
-    expect(handlesOf(harness)).toHaveLength(8);
+    expect(handlesOf(harness)).toHaveLength(4);
     harness.update.mockResolvedValueOnce({
       annotation: square(20),
       appearance: { changed: false },
