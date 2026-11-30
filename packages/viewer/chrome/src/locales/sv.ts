@@ -155,12 +155,13 @@ export const sv: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'Namnfält',
-        'form-email': 'E-postfält',
-        'form-organization': 'Organisationsfält',
-        'form-organization-title': 'Befattningsfält',
-        'form-date-signed': 'Fält för signeringsdatum',
-        'form-initials': 'Initialfält',
+        'signer-signature': 'Signaturfält',
+        'signer-name': 'Namnfält',
+        'signer-email': 'E-postfält',
+        'signer-organization': 'Organisationsfält',
+        'signer-organization-title': 'Befattningsfält',
+        'signer-date-signed': 'Fält för signeringsdatum',
+        'signer-initials': 'Initialfält',
         'form-image': 'Bildfält',
       },
       redact: {

@@ -154,12 +154,13 @@ export const ko: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': '이름 필드',
-        'form-email': '이메일 필드',
-        'form-organization': '조직 필드',
-        'form-organization-title': '직함 필드',
-        'form-date-signed': '서명 날짜 필드',
-        'form-initials': '이니셜 필드',
+        'signer-signature': '서명 필드',
+        'signer-name': '이름 필드',
+        'signer-email': '이메일 필드',
+        'signer-organization': '조직 필드',
+        'signer-organization-title': '직함 필드',
+        'signer-date-signed': '서명 날짜 필드',
+        'signer-initials': '이니셜 필드',
         'form-image': '이미지 필드',
       },
       redact: {

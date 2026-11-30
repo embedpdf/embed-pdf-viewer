@@ -154,12 +154,13 @@ export const nl: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'Naamveld',
-        'form-email': 'E-mailveld',
-        'form-organization': 'Organisatieveld',
-        'form-organization-title': 'Functieveld',
-        'form-date-signed': 'Veld voor de datum van ondertekening',
-        'form-initials': 'Veld voor initialen',
+        'signer-signature': 'Handtekeningveld',
+        'signer-name': 'Naamveld',
+        'signer-email': 'E-mailveld',
+        'signer-organization': 'Organisatieveld',
+        'signer-organization-title': 'Functieveld',
+        'signer-date-signed': 'Veld voor de datum van ondertekening',
+        'signer-initials': 'Veld voor initialen',
         'form-image': 'Afbeeldingsveld',
       },
       redact: {

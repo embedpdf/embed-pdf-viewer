@@ -4,8 +4,8 @@
  * the design sidebar lists them by page. A field selected, from the list or by a click on it,
  * shows its settings there, and its look in the Style sidebar. A radio group's Add a button
  * adds its next choice in line, a checkbox's Add a box a box that checks with it. A field tool
- * switches design on too, and design stays on after the field is placed; pressing Form design
- * again, or leaving the Form mode, ends it.
+ * switches design on too, one the Form bar has no button for as well, and design stays on after
+ * the field is placed; pressing Form design again, or leaving the Form mode, ends it.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -598,6 +598,59 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('designing a form', () =
     expect(
       await tab.evaluate(() => window.element.viewer.get('interaction').getActiveToolId()),
     ).toBe('form-text');
+    expect(await designing(tab)).toBe(true);
+  });
+
+  it('counts a field tool the Form bar has no button for: the switch reads on, the list keeps the tool, and a press ends design', async () => {
+    const activeTool = () =>
+      tab.evaluate(() => window.element.viewer.get('interaction').getActiveToolId());
+    // The form plugin's image field tool: a field tool with no command in the viewer, which an
+    // app switches to from its own code or its own button.
+    const pickImageTool = () =>
+      tab.evaluate(() => window.element.viewer.get('interaction').activateTool('form-image'));
+    await pickImageTool();
+    await frames(tab);
+    expect(await activeTool()).toBe('form-image');
+    expect(await designing(tab)).toBe(true);
+
+    // A field picked from the list is selected under the tool in hand: design is on already.
+    await tab.evaluate(() => {
+      const { viewer } = window.element;
+      viewer.get('annotation').selection.select([]);
+      viewer.get('shell').open('form-design');
+    });
+    await until(
+      tab,
+      () =>
+        window.element
+          .shadowRoot!.querySelector('[data-epdf-panel="form-design"]')
+          ?.textContent?.includes('Page 1'),
+      'the field list',
+    );
+    const name = await tab.evaluate(() => {
+      const row = window.element.shadowRoot!.querySelector<HTMLButtonElement>(
+        '[data-epdf-panel="form-design"] li button',
+      )!;
+      const text = row.textContent!;
+      row.click();
+      return text;
+    });
+    await frames(tab);
+    expect(name).toContain((await selectedField(tab))!);
+    expect(await activeTool()).toBe('form-image');
+
+    // Form design, pressed while it reads on, ends design: the pointer, and the sidebar closed.
+    await execute(tab, 'form:design');
+    await frames(tab);
+    expect(await designing(tab)).toBe(false);
+    expect(await activeTool()).toBe('pointer');
+    expect(await tab.evaluate(() => window.element.viewer.get('shell').isOpen('form-design'))).toBe(
+      false,
+    );
+
+    // Design on again under the tool, as the next test finds it.
+    await pickImageTool();
+    await frames(tab);
     expect(await designing(tab)).toBe(true);
   });
 

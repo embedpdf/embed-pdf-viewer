@@ -451,28 +451,35 @@ describe('placing and moving fields for anyone', () => {
       const { form, annotation, page } = sender;
       form.setDesignAssignment(ANYONE);
       const point = { x: 120, y: 300 };
-      const ghost = sender.ghostAt('form-name', point)!;
+      const ghost = sender.ghostAt('signer-name', point)!;
       expect(ghost).toMatchObject({
         accent: { color: CYAN, strength: 0.16, setting: 'form.fields.anyoneTintColor' },
         ghostOpacity: 0.5,
       });
-      const placed = await sender.place('form-name', point);
+      const placed = await sender.place('signer-name', point);
       expect(placed).toMatchObject({ groupId: null, assignment: ANYONE, purpose: 'name' });
       const item = annotation
         .listPageItems(page)
         .find((each) => each.id === annotationKey(sender.widgetOf(placed)))!;
       expect(item.accent).toEqual(ghost.accent);
 
-      // One signer signs a signature field: no ghost, and a click places nothing.
+      // One signer signs a signature field: no ghost, and a click places nothing. The form
+      // tool and the signing tool alike.
       const count = form.list().length;
-      expect(sender.ghostAt('form-signature', { x: 120, y: 500 })).toBeUndefined();
-      sender.pointer('down', { x: 120, y: 500 });
-      sender.pointer('up', { x: 120, y: 500 });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(form.list()).toHaveLength(count);
-      // For nobody, it places again.
+      for (const tool of ['form-signature', 'signer-signature']) {
+        expect({ tool, ghost: sender.ghostAt(tool, { x: 120, y: 500 }) }).toEqual({
+          tool,
+          ghost: undefined,
+        });
+        sender.pointer('down', { x: 120, y: 500 });
+        sender.pointer('up', { x: 120, y: 500 });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(form.list()).toHaveLength(count);
+      }
+      // For nobody, each places again.
       form.setDesignGroup(null);
       expect(sender.ghostAt('form-signature', { x: 120, y: 500 })).toBeDefined();
+      expect(sender.ghostAt('signer-signature', { x: 120, y: 500 })).toBeDefined();
     } finally {
       await sender.destroy();
     }
@@ -485,7 +492,7 @@ describe('placing and moving fields for anyone', () => {
       form.setDesignAssignment(ANYONE);
       // No ghost, and a click places nothing.
       const count = form.list().length;
-      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeUndefined();
+      expect(sender.ghostAt('signer-date-signed', { x: 120, y: 500 })).toBeUndefined();
       sender.pointer('down', { x: 120, y: 500 });
       sender.pointer('up', { x: 120, y: 500 });
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -496,8 +503,8 @@ describe('placing and moving fields for anyone', () => {
 
       // For nobody the tool places again: a form without groups has its day of signing.
       form.setDesignGroup(null);
-      expect(sender.ghostAt('form-date-signed', { x: 120, y: 500 })).toBeDefined();
-      const dated = await sender.place('form-date-signed', { x: 120, y: 500 });
+      expect(sender.ghostAt('signer-date-signed', { x: 120, y: 500 })).toBeDefined();
+      const dated = await sender.place('signer-date-signed', { x: 120, y: 500 });
       expect(dated).toMatchObject({ purpose: 'date-signed', assignment: UNASSIGNED });
 
       // Given to anyone afterwards, or made the day of signing while anyone's: refused before

@@ -4,7 +4,7 @@ import { useInteraction, useInteractionState } from '@embedpdf/react/interaction
 const FIELD_TOOLS = [
   ['form-text', 'Text'],
   ['form-checkbox', 'Checkbox'],
-  ['form-signature', 'Signature'],
+  ['signer-signature', 'Signature'],
 ] as const;
 
 export function SenderToolbar() {

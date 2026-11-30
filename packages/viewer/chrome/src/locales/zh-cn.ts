@@ -154,12 +154,13 @@ export const zhCN: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': '姓名字段',
-        'form-email': '电子邮件字段',
-        'form-organization': '组织字段',
-        'form-organization-title': '职位字段',
-        'form-date-signed': '签署日期字段',
-        'form-initials': '姓名首字母字段',
+        'signer-signature': '签名字段',
+        'signer-name': '姓名字段',
+        'signer-email': '电子邮件字段',
+        'signer-organization': '组织字段',
+        'signer-organization-title': '职位字段',
+        'signer-date-signed': '签署日期字段',
+        'signer-initials': '姓名首字母字段',
         'form-image': '图像字段',
       },
       redact: {

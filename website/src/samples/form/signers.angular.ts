@@ -62,8 +62,8 @@ const signers = [
 const FIELD_TOOLS = [
   ['form-text', 'Text'],
   ['form-checkbox', 'Checkbox'],
-  ['form-signature', 'Signature'],
-  ['form-initials', 'Initials'],
+  ['signer-signature', 'Signature'],
+  ['signer-initials', 'Initials'],
 ] as const;
 
 // The color a field anyone fills in shows in: the form's `fields.anyoneTintColor`.
@@ -102,7 +102,7 @@ const ANYONE = 'var(--epdf-form-field-anyone-tint-color, #0891b2)';
           type="button"
           class="button"
           [attr.aria-pressed]="interaction.activeToolId() === tool[0]"
-          [disabled]="forAnyone() && tool[0] === 'form-signature'"
+          [disabled]="forAnyone() && tool[0] === 'signer-signature'"
           (click)="interaction.activateTool(tool[0])"
         >
           {{ tool[1] }}
@@ -131,7 +131,7 @@ export class SenderToolbar {
   /** One signer signs a signature field, so it's never for anyone: the tool places nothing then. */
   protected placeForAnyone() {
     this.form.setDesignAssignment({ kind: 'anyone' });
-    if (this.interaction.activeToolId() === 'form-signature') {
+    if (this.interaction.activeToolId() === 'signer-signature') {
       this.interaction.activateTool('form-text');
     }
   }
