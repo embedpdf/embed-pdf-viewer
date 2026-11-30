@@ -1,3 +1,4 @@
+import { appearanceLines } from './appearanceRasters';
 import { pdfOf } from './pdfOf';
 import type { ConformanceTestRunner } from './runMetadataConformance';
 import { BANDS_PNG } from './stampFixtures';
@@ -103,6 +104,19 @@ const PICTURE_BUTTON: ChangeOp = {
     ],
   },
 };
+/** A dropdown named `city`, on the empty page. */
+const CITY_DROPDOWN: ChangeOp = {
+  type: 'forms.create',
+  draft: {
+    kind: 'combobox',
+    name: 'city',
+    options: [
+      { label: 'Oslo', value: 'oslo' },
+      { label: 'Rome', value: 'rome' },
+    ],
+    widgets: [{ page: EMPTY_PAGE, rect: { x: 20, y: 160, width: 120, height: 24 } }],
+  },
+};
 const at = (objectNumber: number, page = PAGE): AnnotationRef => ({
   kind: 'objectNumber',
   page,
@@ -114,6 +128,8 @@ const FILE_POPUP = at(7);
 const FILE_REPLY = at(8);
 const FILE_WIDGET = at(9);
 const NAME: FormFieldRef = { kind: 'fqn', name: 'name' };
+/** The name field filled in, which draws its widget: it holds an appearance from then on. */
+const FILLED_IN: ChangeOp = { type: 'forms.setValue', field: NAME, value: { value: 'Bea' } };
 /** {@link NAMES_FIXTURE_PDF}'s annotations. */
 const UNNAMED = at(5);
 const DUP = at(6);
@@ -230,6 +246,49 @@ const MORE_ROUND_TRIPS: readonly (RoundTrip & { type: ChangeOp['type']; does: st
         field: { kind: 'fqn', name: 'signature' },
         appearance: null,
       },
+    ],
+  },
+  // A widget that holds an appearance already, drawn by an earlier value: each of these draws
+  // it again, and its undo brings back the drawing it had.
+  {
+    type: 'forms.setValue',
+    does: "a second value, over the first one's drawing",
+    setup: () => [FILLED_IN],
+    ops: () => [{ type: 'forms.setValue', field: NAME, value: { value: 'Cyrus' } }],
+  },
+  {
+    type: 'forms.setAppearanceText',
+    does: "a shown text, over a value's drawing",
+    setup: () => [FILLED_IN],
+    ops: () => [{ type: 'forms.setAppearanceText', field: NAME, text: 'BEA' }],
+  },
+  {
+    type: 'forms.reset',
+    does: "a field emptied, over its value's drawing",
+    setup: () => [FILLED_IN],
+    ops: () => [{ type: 'forms.reset', fields: [NAME] }],
+  },
+  {
+    type: 'forms.updateWidget',
+    does: "a new look, over a value's drawing",
+    setup: () => [FILLED_IN],
+    ops: () => [
+      {
+        type: 'forms.updateWidget',
+        widget: FILE_WIDGET,
+        patch: { interiorColor: '#ffd500', color: '#e11d48' },
+      },
+    ],
+  },
+  {
+    type: 'forms.setValue',
+    does: "a dropdown's second choice, over the first one's drawing",
+    setup: () => [
+      CITY_DROPDOWN,
+      { type: 'forms.setValue', field: { kind: 'fqn', name: 'city' }, value: { value: 'oslo' } },
+    ],
+    ops: () => [
+      { type: 'forms.setValue', field: { kind: 'fqn', name: 'city' }, value: { value: 'rome' } },
     ],
   },
   {
@@ -619,6 +678,34 @@ export function runChangeConformance(
       };
     };
 
+    /**
+     * How every page's annotations and form fields look, as the engine draws them: a line for
+     * each appearance (`appearanceLines`). The facts say what a field holds; this says what its
+     * widget shows.
+     */
+    const looksOf = async (doc: DocumentHandle) => {
+      const { pages } = await doc.pages.list();
+      return Promise.all(
+        pages.map(async ({ ref }) => {
+          const page = doc.page(ref);
+          const [annotations, form] = await Promise.all([
+            appearanceLines(page, 'annotations'),
+            appearanceLines(page, 'forms'),
+          ]);
+          return { annotations, form };
+        }),
+      );
+    };
+
+    /**
+     * A document's state, for a round trip: what it holds and what it draws. A field's value
+     * back under the drawing of the value it had after would read right and look wrong.
+     */
+    const stateOf = async (doc: DocumentHandle) => ({
+      facts: await factsOf(doc),
+      looks: await looksOf(doc),
+    });
+
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
     const colorOf = async (doc: DocumentHandle, ref: AnnotationRef) => {
@@ -685,21 +772,21 @@ export function runChangeConformance(
         await withDocument(async (doc) => {
           const numbers = await take(doc, 4);
           if (trip.setup) await doc.apply({ ops: trip.setup(numbers) });
-          const before = await factsOf(doc);
+          const before = await stateOf(doc);
 
           const applied = await doc.apply({ ops: trip.ops(numbers) });
           expect(applied.meta.undoable).toBe(true);
           expect(applied.items.map((item) => item.type)).toEqual([type]);
-          const after = await factsOf(doc);
+          const after = await stateOf(doc);
           expect(same(after, before)).toBe(false);
 
           const undo = await doc.apply({ undoOf: applied.meta.opId });
           expect(undo.meta.undoable).toBe(true);
           expect(undo.items.some((item) => isSkippedItem(item) || 'skipped' in item)).toBe(false);
-          expect(await factsOf(doc)).toEqual(before);
+          expect(await stateOf(doc)).toEqual(before);
 
           await doc.apply({ undoOf: undo.meta.opId });
-          expect(await factsOf(doc)).toEqual(after);
+          expect(await stateOf(doc)).toEqual(after);
         });
       });
     }
@@ -1228,6 +1315,24 @@ export function runChangeConformance(
         expect(appliedOfType(undo, 'pages.rotate').pages).toEqual([PAGE]);
         const { pages } = await doc.pages.list();
         expect(pages.map((page) => page.rotation)).toEqual([0, 180]);
+      });
+    });
+
+    test("reading a page's drawings after its delete was undone leaves the undo's undo to delete it", async () => {
+      await withDocument(async (doc) => {
+        const deleted = await doc.apply({ ops: [{ type: 'pages.delete', pages: [PAGE] }] });
+        const undo = await doc.apply({ undoOf: deleted.meta.opId });
+        expect(await pageOrderOf(doc)).toEqual([PAGE, EMPTY_PAGE]);
+
+        // Nothing drew the page before, and its square, notes and field hold no appearance:
+        // each is drawn from memory here for the first time. That is a read, so the page is
+        // still as the undo left it.
+        const [drawn] = await looksOf(doc);
+        expect(drawn!.annotations.length > 0 && drawn!.form.length > 0).toBe(true);
+
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(redo.items.map((item) => item.type)).toEqual(['pages.delete']);
+        expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
       });
     });
 

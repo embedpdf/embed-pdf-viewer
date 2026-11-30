@@ -50,6 +50,7 @@ const IDS = [
   'tool:*',
   'selection:copy',
   'annotation:delete',
+  'annotation:disarm-stamp',
   'history:undo',
   'history:redo',
   'tool:snapshot',

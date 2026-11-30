@@ -1,7 +1,8 @@
 /**
  * The mode and the key, read from the settings where they're used, so a change
  * applies at once; and who may sign or fill in which field, by the field's
- * group (`ctx.allowsField`), as the engine checks it.
+ * group and by the lock an earlier signature put on it (`ctx.allowsField`,
+ * given the whole field), as the engine checks it.
  */
 import { PluginError } from '@embedpdf/core';
 import type { CmsSigner, SignerPort, TrustPort } from '@embedpdf/core-signature';
@@ -36,7 +37,10 @@ export function createAuthority(ctx: SignatureContext, { form }: Pick<SignatureS
    * that says who it trusts never seals a timestamp from someone else.
    */
   const timestampTrust = (): TrustPort | undefined => settings.get().trust ?? undefined;
-  /** Whether the session may `action` this field; `false` for a field the form doesn't have. */
+  /**
+   * Whether the session may `action` this field; `false` for a field the form doesn't have, and
+   * for one a signed signature locked: the field is passed whole, so the engine finds the lock.
+   */
   const allowsField = (action: 'fill' | 'sign', ref: FormFieldRef): boolean => {
     const field = form.get(ref);
     return field !== null && ctx.allowsField(action, field);

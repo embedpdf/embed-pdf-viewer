@@ -270,14 +270,6 @@ describe('what a field is for', () => {
           annotationPlugin(),
           formPlugin({
             fields: { border: EDGE },
-            // A tool with no border and no background: its ghost and its field show by an outline.
-            tools: [
-              {
-                id: 'form-bare',
-                extends: 'form-name',
-                defaults: { color: null, interiorColor: null },
-              },
-            ],
           }),
         ],
         FormDesignHarness,
@@ -367,8 +359,9 @@ describe('what a field is for', () => {
           expect(outline.style.pointerEvents).toBe('none');
         }
 
-        // A tool's ghost is the field it places, see-through: here its outline and what it's for.
-        interaction.activateTool('form-bare');
+        // A tool's ghost is the field it places, see-through. A signing tool's field has no border
+        // and no background of its own: here its outline and what it's for.
+        interaction.activateTool('signer-name');
         interaction.dispatchPointer({
           phase: 'move',
           viewport: { x: 0, y: 0 },
@@ -460,7 +453,7 @@ describe('what a field is for', () => {
 
         // Placing for anyone: both fields and the tool's ghost show Anyone's color in design mode.
         form.setDesignAssignment({ kind: 'anyone' });
-        interaction.activateTool('form-name');
+        interaction.activateTool('signer-name');
         interaction.dispatchPointer({
           phase: 'move',
           viewport: { x: 0, y: 0 },

@@ -91,6 +91,7 @@ export const fr: Locale = {
       },
       annotate: {
         cancelCreation: 'Annuler le dessin',
+        disarmStamp: 'Annuler le tampon',
         highlight: 'Surligner',
         strikeout: 'Barrer',
         underline: 'Souligner',
@@ -154,12 +155,13 @@ export const fr: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'Champ de nom',
-        'form-email': 'Champ d’e-mail',
-        'form-organization': 'Champ d’organisation',
-        'form-organization-title': 'Champ de fonction',
-        'form-date-signed': 'Champ de date de signature',
-        'form-initials': 'Champ d’initiales',
+        'signer-signature': 'Champ de signature',
+        'signer-name': 'Champ de nom',
+        'signer-email': 'Champ d’e-mail',
+        'signer-organization': 'Champ d’organisation',
+        'signer-organization-title': 'Champ de fonction',
+        'signer-date-signed': 'Champ de date de signature',
+        'signer-initials': 'Champ d’initiales',
         'form-image': 'Champ d’image',
       },
       redact: {

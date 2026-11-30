@@ -561,6 +561,7 @@ Every method that returns a promise also takes a `signal` in its options, to can
 | `groups`        | Every group you named or the form's fields are in, as `{ id, label, color }`; see [Fields for several people](#fields-for-several-people) | `listGroups()` |
 | `designGroup`   | In design mode, the group that fields placed with a tool go in, or `null` for none, and while they are for anyone; see [Building forms](forms/building#place-fields-for-a-signer) | `getDesignGroup()` |
 | `designAssignment` | In design mode, who fields placed with a tool are for: a group, anyone or nobody; see [Building forms](forms/building#place-fields-anyone-fills-in) | `getDesignAssignment()` |
+| `designing`     | Whether the form is being designed now: a design tool is active for a user who may design; see [Building forms](forms/building#design-mode) | `isDesigning()` |
 
 For one field, `useFormValue(ref)` <Word of="rerenders" /> only when that field's value changes.
 
@@ -640,6 +641,9 @@ permission for one group fills in that group's fields only: `form.canFill(ref)` 
 the other fields can't be changed and Tab skips them, `validate()` leaves them out, and `reset()`
 leaves them as they are. A field [anyone fills in](#fields-anyone-fills-in) is theirs too. See
 [Signers and groups](/docs/engine/forms/groups).
+
+A field a signature [locked](#signed-documents) is nobody's to fill in, whatever their
+permissions: `form.canFill(ref)` is `false` for it, and it is left out the same way.
 
 ## Good to know
 
@@ -728,4 +732,6 @@ fields and never runs XFA; see [Forms](/docs/engine/forms#xfa-forms).
 ### Signed documents
 
 A signature can lock the whole form, or some fields. Locked fields show their values and can't be
-changed; see [Signatures](forms/signatures).
+changed: `form.canFill(ref)` is `false` for one, its box is `disabled`, and its field says which
+signature locked it, as `lockedBy`. That holds right after a signing in your app too, and for a
+lock another PDF app wrote without marking the field read-only. See [Signatures](forms/signatures).

@@ -203,4 +203,28 @@ describe('ctx.allowsField', () => {
     expect(refusal({ groupId: null, assignment: { kind: 'anyone' } })).toBeNull();
     await kernel.destroy();
   });
+
+  it('takes the field’s name, by which the engine finds a signature’s lock on it', async () => {
+    // Dana's key again, on a document whose signature locked her field `dana_name`.
+    const locked = Object.assign(makeHandle('d'), {
+      security: {
+        allows: () => true,
+        allowsAnnotation: () => true,
+        allowsField: (_action: string, field: { groupId: string | null; name?: string }) =>
+          field.name !== 'dana_name' && field.groupId === 'dana',
+      },
+    }) as DocumentHandle;
+    const { kernel, ctx } = await openedWith(locked);
+    const group = { groupId: 'dana', assignment: { kind: 'group', groupId: 'dana' } } as const;
+    // The whole field: the lock refuses it, though her key reaches its group.
+    expect(ctx.allowsField('fill', { ...group, name: 'dana_name' })).toBe(false);
+    expect(ctx.allowsField('sign', { ...group, name: 'dana_name' })).toBe(false);
+    expect(() =>
+      ctx.assertAllowedField('fill', { ...group, name: 'dana_name' }, 'probe.fill'),
+    ).toThrow(PluginError);
+    // Another field of hers, and the group alone, which names no field to find a lock by.
+    expect(ctx.allowsField('fill', { ...group, name: 'dana_email' })).toBe(true);
+    expect(ctx.allowsField('fill', group)).toBe(true);
+    await kernel.destroy();
+  });
 });

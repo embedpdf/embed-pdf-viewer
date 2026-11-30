@@ -111,11 +111,16 @@ interface Rights {
   fill?: readonly (string | null)[] | '*';
   /** The groups the session may sign; `'*'` for every field. */
   sign?: readonly (string | null)[] | '*';
+  /**
+   * The names of the fields a signed signature locked: the engine refuses those by name,
+   * whatever the groups, when it is given the field's name.
+   */
+  locked?: readonly string[];
 }
 
 /** A form read and loaded, with the pointer tool active (it fills forms). */
 async function loaded(snapshot: FormSnapshot, rights: Rights = {}, config?: FormConfig) {
-  const { fill = '*', sign = '*' } = rights;
+  const { fill = '*', sign = '*', locked = [] } = rights;
   const ctx = createTestContext({
     id: 'form',
     state: initialFormModel(),
@@ -136,7 +141,8 @@ async function loaded(snapshot: FormSnapshot, rights: Rights = {}, config?: Form
       apply: vi.fn(async () => ({ items: [], meta: { undoable: true } })),
       security: {
         allows: () => true,
-        allowsField: (right: 'fill' | 'sign', field: { groupId: string | null }) => {
+        allowsField: (right: 'fill' | 'sign', field: { groupId: string | null; name?: string }) => {
+          if (field.name !== undefined && locked.includes(field.name)) return false;
           const groups = right === 'fill' ? fill : sign;
           return groups === '*' || groups.includes(field.groupId);
         },
@@ -163,6 +169,27 @@ describe('what a box tells you', () => {
   it('says which group its field is in, or `null`', async () => {
     const form = await loaded(snapshotOf([text({ groupId: 'bob' }), checkbox()]));
     expect(form.listWidgets(PAGE).map((box) => box.groupId)).toEqual(['bob', null]);
+  });
+
+  it('says who fills its field in, as the field does: a group, anyone, or no one in particular', async () => {
+    const form = await loaded(
+      snapshotOf([
+        text({ groupId: 'bob' }),
+        checkbox({ assignment: { kind: 'anyone' } }),
+        signature(),
+      ]),
+    );
+    expect(
+      form.listWidgets(PAGE).map(({ groupId, assignment }) => ({ groupId, assignment })),
+    ).toEqual([
+      { groupId: 'bob', assignment: { kind: 'group', groupId: 'bob' } },
+      // `groupId` alone reads the same for anyone's field and for nobody's.
+      { groupId: null, assignment: { kind: 'anyone' } },
+      { groupId: null, assignment: { kind: 'unassigned' } },
+    ]);
+    // The field's own object: nothing is copied per box.
+    const [box] = form.listWidgets(PAGE);
+    expect(box!.assignment).toBe(form.get(box!.fieldRef)!.assignment);
   });
 
   it('says whether the form asks for a value, and whether it holds one', async () => {
@@ -209,6 +236,51 @@ describe('what a box tells you', () => {
     expect(off.listWidgets(PAGE)[0]).toMatchObject({ canFill: true, disabled: true });
     const denied = await loaded(snapshotOf([text()]), { fill: [] });
     expect(denied.listWidgets(PAGE)[0]).toMatchObject({ canFill: false, disabled: true });
+  });
+});
+
+describe('a field a signature locked', () => {
+  const BY_A_SIGNATURE = { signatureIndex: 0, source: 'fieldmdp' } as const;
+  // As another producer may leave it: locked, and not marked read-only.
+  const fields = () => [
+    text({ lockedBy: BY_A_SIGNATURE, required: true, purpose: 'name' }),
+    checkbox({ required: true }),
+    signature({ lockedBy: BY_A_SIGNATURE }),
+  ];
+  const everything = { fill: '*', sign: '*', locked: ['name', 'sign'] } as const;
+
+  it('is not the user’s to fill in or sign, whatever their permissions: `canFill()` and its box say so', async () => {
+    const form = await loaded(snapshotOf(fields()), everything);
+    const [name, agree, sign] = form.listWidgets(PAGE);
+    // The plugin hands the engine the whole field, so the engine finds the lock by its name.
+    expect(form.canFill(name!.fieldRef)).toBe(false);
+    expect(form.canFill(agree!.fieldRef)).toBe(true);
+    expect(name).toMatchObject({ canFill: false, disabled: true, yours: false });
+    expect(name).toMatchObject({ placeholder: null, accent: null });
+    expect(agree).toMatchObject({ canFill: true, disabled: false, yours: true });
+    // A locked signature field takes no signature and no mark.
+    expect(sign).toMatchObject({ canFill: false, disabled: true, yours: false, signed: false });
+  });
+
+  it('is left out of what is still to fill in, and a write to it is refused before the engine', async () => {
+    const form = await loaded(snapshotOf(fields()), everything);
+    const [name, agree] = form.listWidgets(PAGE);
+    expect(form.validate().missing.map((field) => field.name)).toEqual(['agree']);
+    await expect(form.setValue(name!.fieldRef, { value: 'Ada' })).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    const { applied, failed } = await form.setValues([
+      { ref: name!.fieldRef, value: { value: 'Ada' } },
+      { ref: agree!.fieldRef, value: { checked: true } },
+    ]);
+    expect(failed.map(({ error }) => error.code)).toEqual(['permission-denied']);
+    expect(applied).toEqual([agree!.fieldRef]);
+  });
+
+  it('is the user’s without the lock: the same fields and permissions, and every box is open', async () => {
+    const open = await loaded(snapshotOf(fields()), { fill: '*', sign: '*' });
+    expect(open.listWidgets(PAGE).map((box) => box.canFill)).toEqual([true, true, true]);
+    expect(open.validate().missing.map((field) => field.name)).toEqual(['name', 'agree']);
   });
 });
 

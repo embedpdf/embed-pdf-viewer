@@ -58,6 +58,11 @@ interaction.activateTool('form-edit'); // design the form
 interaction.activateTool('pointer'); // fill it in
 ```
 
+`form.isDesigning()` says whether the form is being designed now, and the form's state has it as
+<Fw only={['react', 'vue', 'svelte']}>`designing`</Fw><Fw only="angular">`form.designing()`</Fw>. Read it for a Design switch of your own, rather than comparing
+tool ids: it's true under every design tool, one you add too, and only while the user may design
+and the annotation plugin is there.
+
 In design mode the form lends its boxes to the annotation plugin, which selects, moves, resizes,
 restyles, reorders and deletes them with its own tools, next to the annotations. Every edit of a box
 is still the form's: its place or look is `updateWidget()`, and deleting every box of a field
@@ -73,6 +78,40 @@ so can a tool of your own. Under any other tool that doesn't fill forms in, such
 or zoom, nobody designs the form, whatever their permissions: fields show as they do while filling,
 tints and placeholders included, but take no input and no pointer, so the tool works over them. A
 stamp lands on a field, and a pen draws across one.
+
+## Form tools and signing tools
+
+The field tools are two families, one for each job. Both are there from the start: show the ones
+your app needs.
+
+- **Form tools, `form-…`, make a form.** The field is part of the document, so it has a look of
+  its own, which every PDF app shows and which prints: a box with a gray border and a background.
+  It isn't required. They are the seven tools above and [`form-image`](#image-fields).
+- **Signing tools, `signer-…`, prepare a document for signing.** The document has its own lines
+  and boxes, so the field has no border and no background of its own: the PDF draws nothing for
+  an empty one, and nothing prints. The viewer shows it by
+  [its own paint](../forms#a-fields-look-and-its-tint), a tint or an edge and what it's for,
+  while you design and to the person who fills it in. It's required, so
+  [`validate()`](../forms#check-required-fields) lists it for its signer until it's filled in.
+
+| Signing tool                | Places                               | A click makes |
+| :-------------------------- | :----------------------------------- | :------------ |
+| `signer-signature`          | A field the person signs             | 160 × 48      |
+| `signer-initials`           | An image field for their initials    | 72 × 36       |
+| `signer-date-signed`        | A read-only date field, `yyyy-mm-dd` | 100 × 24      |
+| `signer-name`               | A text box for the person's name     | 160 × 24      |
+| `signer-email`              | A text box for their email address   | 160 × 24      |
+| `signer-organization`       | A text box for their organization    | 160 × 24      |
+| `signer-organization-title` | A text box for their job title       | 160 × 24      |
+
+Each is `signer-` and the [purpose](#what-a-field-is-for) its field has, so an empty one says what
+it's for. One of them isn't required: the day of signing is written for the signer, not typed, so
+`signer-date-signed` places a read-only field and `validate()` never lists it.
+
+The look and "required" are the whole difference. `signer-signature` places the field
+`form-signature` places, `signer-initials` an [image field](#image-fields) as `form-image` does,
+and the others a text box as `form-text` does. Each family follows its one rule, so a signing
+tool for a value of your own is [a tool you make](#make-your-own-field-tool).
 
 ## Place fields for a signer
 
@@ -105,8 +144,9 @@ design the form may leave a field in none, or take it out of its group.
 
 > **Try it:** as the sender, click the borrower's Name box to place a text field for Dana, then
 > pick Signature and click her Signature box. Pick **Initials** and click beside it: an image
-> field for her initials. Pick Ada and do the same under "Approved by": each field shows in its
-> signer's color. Pick **Anyone**: Signature turns off. Place a text field in the "Return by"
+> field for her initials. Both are [signing tools](#form-tools-and-signing-tools): neither adds a
+> border or a background of its own to the page. Pick Ada and do the same under "Approved by":
+> each field shows in its signer's color. Pick **Anyone**: Signature turns off. Place a text field in the "Return by"
 > box; it shows in cyan. Then open the form as Dana. Her fields and the Anyone field stand out,
 > both take her typing, and Ada's show as the PDF has them. Click Dana's signature field, or Tab
 > to it and press Space, draw a signature in the card and press Sign. Click her initials box and
@@ -145,10 +185,10 @@ form.setDesignGroup('buyer'); // back to Dana's
   <Fw only={['react', 'vue', 'svelte']}>`designAssignment` and `designGroup`</Fw><Fw only="angular">`form.designAssignment()` and `form.designGroup()`</Fw>, the group's id, or `null` while
   the fields are for anyone or for nobody.
   <Fw only={['react', 'vue', 'svelte']}>`onDesignGroupChanged`</Fw><Fw only="angular">`designGroupChanged$`</Fw> carries `{ groupId, assignment }`.
-- **The signature tool and the Date signed tool place nothing meanwhile.** A signature and the
-  day it was made are one signer's, so neither is ever for anyone: the tool shows no field
-  before you click, and a click goes on to the other tools. Turn their buttons off while the
-  design assignment is anyone. For nobody they place as usual, so a form without groups has its
+- **The signature tools and the Date signed tool place nothing meanwhile.** A signature and the
+  day it was made are one signer's, so neither is ever for anyone: `form-signature`,
+  `signer-signature` and `signer-date-signed` show no field before you click, and a click goes
+  on to the other tools. Turn their buttons off while the design assignment is anyone. For nobody they place as usual, so a form without groups has its
   signature and its date. A date anyone may settle is a plain date field.
 - **It shows in a color of its own,** `fields.anyoneTintColor`, a cyan at first: in design
   mode, before you click, and on every signer's page. Screen readers read "Anyone" after its
@@ -232,20 +272,12 @@ such a field a [placeholder](#a-fields-placeholder) to say what goes in it.
 `form.listPurposes()` gives every purpose the viewer knows, each as `{ id, label }` with the
 label in the viewer's language.
 
-A tool for each kind of value places a text box with its purpose:
-
-| Tool                      | Places                                 | A click makes |
-| :------------------------ | :------------------------------------- | :------------ |
-| `form-name`               | A text box for the person's name       | 160 × 24      |
-| `form-email`              | A text box for their email address     | 160 × 24      |
-| `form-organization`       | A text box for their organization      | 160 × 24      |
-| `form-organization-title` | A text box for their job title         | 160 × 24      |
-| `form-date-signed`        | A read-only date field, `yyyy-mm-dd`   | 100 × 24      |
-
-Each is `form-` and its purpose. Apart from the purpose they place what `form-text` places, in
-the [group you place for](#place-fields-for-a-signer). The date field is read-only because the
-day of signing is written for the signer, not typed: `prefill()` writes today's date into it,
-and the signer sees it as text, with the tooltip "Filled in when you sign".
+Each [signing tool](#form-tools-and-signing-tools) places a field with one of these purposes, in
+the [group you place for](#place-fields-for-a-signer): `signer-name` a text box for the person's
+name, `signer-email` one for their email address, and so on. The field `signer-date-signed`
+places is read-only because the day of signing is written for the signer, not typed: `prefill()`
+writes today's date into it, and the signer sees it as text, with the tooltip "Filled in when you
+sign".
 
 ### Make your own field tool
 
@@ -277,7 +309,8 @@ interaction.activateTool('form-date');
 - **`field`** is what every field the tool places starts with: any setting `create()` takes
   except its kind, its name, its boxes and its group.
 - **`defaults`** is how its box looks, as for
-  [an annotation tool](../annotations/tools#make-your-own-tool).
+  [an annotation tool](../annotations/tools#make-your-own-tool). `color: null` is no border and
+  `interiorColor: null` no background, as the signing tools place their fields.
 - **`clickCreate`** is the size a click makes, in points.
 
 An entry with the id of an existing tool and no `extends` changes that tool. With `extends`,
@@ -288,7 +321,7 @@ gives the built-in date field another pattern:
 formPlugin({
   tools: [
     {
-      id: 'form-date-signed',
+      id: 'signer-date-signed',
       field: {
         format: { kind: 'date', pattern: 'dd/mm/yyyy' },
       },
@@ -358,16 +391,19 @@ It's what Acrobat's Image field tool makes: a push button whose press asks for a
 engine reads that as a fact of the button, `takesImage`, and that fact alone makes a push button
 an image field. Two tools place one:
 
-| Tool            | Places                                                | A click makes |
-| :-------------- | :---------------------------------------------------- | :------------ |
-| `form-initials` | An image field for the person's initials (`initials`) | 72 × 36       |
-| `form-image`    | An image field                                        | 120 × 90      |
+| Tool              | Places                                                | A click makes |
+| :---------------- | :---------------------------------------------------- | :------------ |
+| `signer-initials` | An image field for the person's initials (`initials`) | 72 × 36       |
+| `form-image`      | An image field                                        | 120 × 90      |
 
-`form-signature` places its field with the purpose `signature` too, so an empty one says
-"Signature". Before you click, each tool shows the field it places, see-through: an empty box in
-the color of the [group you place for](#place-fields-for-a-signer), with "Initials" or
-"Signature" in it. A [tool of your own](#make-your-own-field-tool) that `extends` one of the two
-places an image field as well: `takesImage: true` is part of what its `field` starts with.
+`signer-initials` is a [signing tool](#form-tools-and-signing-tools): its field has no border and
+no background of its own, and is required. `form-image` places a box, as every form tool does.
+`form-signature` and `signer-signature` place their field with the purpose `signature`, so an
+empty one says "Signature". Before you click, each tool shows the field it places, see-through:
+an empty box in the color of the [group you place for](#place-fields-for-a-signer), with
+"Initials" or "Signature" in it. A [tool of your own](#make-your-own-field-tool) that `extends`
+one of the two places an image field as well: `takesImage: true` is part of what its `field`
+starts with.
 
 From code, a push button with `takesImage: true` is an image field. Give its box
 `layout: 'image'`, so it shows the picture alone:

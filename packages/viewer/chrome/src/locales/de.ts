@@ -90,6 +90,7 @@ export const de: Locale = {
       },
       annotate: {
         cancelCreation: 'Zeichnen abbrechen',
+        disarmStamp: 'Stempel abbrechen',
         highlight: 'Hervorheben',
         strikeout: 'Durchstreichen',
         underline: 'Unterstreichen',
@@ -153,12 +154,13 @@ export const de: Locale = {
       // The field tools the viewer has no command of its own for, as the form plugin names them
       // (`tool:<id>`): what a button an app adds for one is called.
       tool: {
-        'form-name': 'Namensfeld',
-        'form-email': 'E-Mail-Feld',
-        'form-organization': 'Organisationsfeld',
-        'form-organization-title': 'Positionsfeld',
-        'form-date-signed': 'Feld für das Unterschriftsdatum',
-        'form-initials': 'Initialenfeld',
+        'signer-signature': 'Unterschriftsfeld',
+        'signer-name': 'Namensfeld',
+        'signer-email': 'E-Mail-Feld',
+        'signer-organization': 'Organisationsfeld',
+        'signer-organization-title': 'Positionsfeld',
+        'signer-date-signed': 'Feld für das Unterschriftsdatum',
+        'signer-initials': 'Initialenfeld',
         'form-image': 'Bildfeld',
       },
       redact: {

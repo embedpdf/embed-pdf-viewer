@@ -27,8 +27,9 @@ type Vec = { x: number; y: number };
 
 /**
  * How a field placed with `tool` looks: the tool's live defaults when the annotation plugin
- * holds them (the user may have restyled the tool), else the tool table's, so a field is never
- * invisible. The place handler and the tool's ghost both read it.
+ * holds them (the user may have restyled the tool), else the tool table's. A signing tool's is
+ * no border and no background, said as `null`, which goes to the engine as it is. The place
+ * handler and the tool's ghost both read it.
  */
 export function toolLookOf(
   tool: FormToolDefinition,

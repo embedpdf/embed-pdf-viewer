@@ -1494,10 +1494,17 @@ describe('the armed mark over a field', () => {
     // Dana's signature field (9), 200 × 50, and Ada's (10), not hers: `disabled` for her.
     const box = { x: 100, y: 200, width: 200, height: 50 };
     const look = { border: null, borderWidth: 1, borderStyle: 'solid' as const };
-    const items = [
-      { annotObjectNumber: 9, disabled: false, control: 'signature', box, rotation: 0, look },
-      { annotObjectNumber: 10, disabled: true, control: 'signature', box, rotation: 0, look },
-    ];
+    const widget = (objectNumber: number) =>
+      ({ kind: 'objectNumber', page: toPageRef(3), objectNumber }) as const;
+    const items = [9, 10].map((annotObjectNumber) => ({
+      annotObjectNumber,
+      ref: widget(annotObjectNumber),
+      disabled: annotObjectNumber === 10,
+      control: 'signature',
+      box,
+      rotation: 0,
+      look,
+    }));
     let where: 9 | 10 | null = 9;
     const form = {
       getWidgetAt: () =>
@@ -1532,13 +1539,16 @@ describe('the armed mark over a field', () => {
       interaction,
     );
 
-    // Over Dana's field: the mark sits in it, fitted whole and centred (100 × 50 in 200 × 50).
+    // Over Dana's field: the mark sits in it, fitted whole and centred (100 × 50 in 200 × 50),
+    // and says which box it sits in, so the form shows no placeholder under it.
     handler.onHover!(hover({ x: 150, y: 220 }));
     expect(places.at(-1)).toEqual({
       page: toPageRef(3),
       box: { x: 150, y: 200, width: 100, height: 50 },
       rot: 0,
+      into: widget(9),
     });
+    expect((places.at(-1) as { into: unknown }).into).toBe(items[0]!.ref);
     expect(cursors.at(-1)).toBeNull();
     // The same box on the next move: the same place, so nothing paints again.
     const first = places.at(-1);

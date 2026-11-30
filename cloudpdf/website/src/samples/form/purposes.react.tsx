@@ -70,13 +70,13 @@ const people = {
 };
 type Person = keyof typeof people;
 
-// A tool for each kind of value: a text box that says what it is for.
+// A signing tool for each kind of value: a text box that says what it is for.
 const VALUE_TOOLS = [
-  ['form-name', 'Name'],
-  ['form-email', 'Email'],
-  ['form-organization', 'Organization'],
-  ['form-organization-title', 'Title'],
-  ['form-date-signed', 'Date signed'],
+  ['signer-name', 'Name'],
+  ['signer-email', 'Email'],
+  ['signer-organization', 'Organization'],
+  ['signer-organization-title', 'Title'],
+  ['signer-date-signed', 'Date signed'],
 ] as const;
 
 // A document keeps who it opened for, so the next person opens the saved form again.
@@ -107,7 +107,7 @@ function SenderToolbar() {
   // Start by placing name fields for the first signer.
   useEffect(() => {
     form.setDesignGroup('borrower');
-    interaction.activateTool('form-name');
+    interaction.activateTool('signer-name');
   }, [form, interaction]);
 
   return (

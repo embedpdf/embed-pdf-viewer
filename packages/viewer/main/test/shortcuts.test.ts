@@ -2,8 +2,8 @@
  * Keyboard shortcuts reach a viewer only while focus is inside it: with two viewers on a page
  * one key press runs in one of them, and the page keeps its keys everywhere else. A press on
  * the pages puts focus inside. Your shortcut wins over a built-in one with the same keys; `?`
- * opens the sheet with every shortcut; Ctrl/Cmd+F opens search (Find), Ctrl/Cmd+O opens a file, and
- * Delete removes the selected annotations.
+ * opens the sheet with every shortcut; Ctrl/Cmd+F opens search (Find), Ctrl/Cmd+O opens a file,
+ * Delete removes the selected annotations, and Escape puts an armed stamp away.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -242,6 +242,47 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('keyboard shortcuts', ()
         (window as unknown as PageRecord).viewers.a.viewer.get('annotation').get(target) === null,
       ref,
       { timeout: 10_000 },
+    );
+  });
+
+  it('puts an armed stamp away on Escape, back to the tool it was armed from', async () => {
+    await clickPages(tab, 'a');
+    /** The active tool and whether a stamp is armed, in viewer `a`. */
+    const state = () =>
+      tab.evaluate(() => {
+        const { viewer } = (window as unknown as PageRecord).viewers.a;
+        return {
+          tool: viewer.get('interaction').getActiveToolId() as string,
+          armed: viewer.get('annotation').stamps.isArmed() as boolean,
+        };
+      });
+    await tab.evaluate(async () => {
+      const { viewer } = (window as unknown as PageRecord).viewers.a;
+      viewer.get('interaction').activateTool('ink');
+      // A 1 × 1 PNG: the stamp the next click would place.
+      const png = Uint8Array.from(
+        atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAQH/q842iQAAAABJRU5ErkJggg==',
+        ),
+        (character) => character.charCodeAt(0),
+      );
+      await viewer.get('annotation').stamps.arm({ source: png });
+    });
+    await frames(tab);
+    expect(await state()).toEqual({ tool: 'stamp', armed: true });
+    expect(await hasFocus(tab, 'a')).toBe(true);
+
+    await tab.keyboard.press('Escape');
+    await frames(tab);
+    expect(await state()).toEqual({ tool: 'ink', armed: false });
+    expect((await record(tab)).prevented).toBe(true);
+
+    // With nothing armed and nothing being drawn, Escape is no command's: the page keeps it.
+    await tab.keyboard.press('Escape');
+    expect(await state()).toEqual({ tool: 'ink', armed: false });
+    expect((await record(tab)).prevented).toBe(false);
+    await tab.evaluate(() =>
+      (window as unknown as PageRecord).viewers.a.viewer.get('interaction').activateTool('pointer'),
     );
   });
 });

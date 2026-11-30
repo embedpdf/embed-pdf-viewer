@@ -4,6 +4,9 @@
  * write. A field's group decides: a `fields:fill` (`fields:sign`) permission
  * for its group, or `doc.forms.fill` (`doc.sign`) for every field. A field
  * anyone fills in (its `assignment` is `{ kind: 'anyone' }`) takes any of them.
+ * A field a signed signature locked (`FormField.lockedBy`) takes none: the
+ * engine finds the lock by the field's name, so every check here takes the
+ * whole field.
  */
 import { memo, type AssignedField, type Mirror } from '@embedpdf/core';
 import type { FormField, FormFieldKind } from '@embedpdf/engine-core/runtime';
@@ -13,10 +16,10 @@ import type { FieldIndex } from '../model';
 import type { FormContext } from './context';
 
 export interface FillRights {
-  /** Whether the session may fill in this field. */
-  mayFill(field: AssignedField): boolean;
-  /** Whether the session may sign this signature field. */
-  maySign(field: AssignedField): boolean;
+  /** Whether the session may fill in this field: its permissions, and no signature locked it. */
+  mayFill(field: FormField): boolean;
+  /** Whether the session may sign this signature field: its permissions, and no signature locked it. */
+  maySign(field: FormField): boolean;
   /** Whether the session may fill this field in, or sign it for a signature field: its permissions alone. */
   mayFillOrSign(field: FormField): boolean;
   /**
@@ -27,8 +30,12 @@ export interface FillRights {
   /** Whether a field's boxes take input: by hand, and not read-only. What Tab stops at. */
   takesInput(field: FormField): boolean;
   /** Refuse a write to this field when the session may not fill it in, naming what it takes. */
-  assertMayFill(field: AssignedField, operation: string): void;
-  /** What the session may fill in and sign, as a key that changes when that does: for memos. */
+  assertMayFill(field: FormField, operation: string): void;
+  /**
+   * What the session's permissions let it fill in and sign, as a key that changes when they do:
+   * for memos. A signature's lock is not in it: the lock is on each field it covers
+   * (`lockedBy`), so the fields a memo reads change with it.
+   */
   key(): string;
 }
 
@@ -37,8 +44,8 @@ const isFillableByHand = (fillable: FillableFields, kind: FormFieldKind): boolea
   typeof fillable === 'boolean' ? fillable : fillable.includes(kind);
 
 export function createFillRights(ctx: FormContext, fields: Mirror<FieldIndex>): FillRights {
-  const mayFill = (field: AssignedField): boolean => ctx.allowsField('fill', field);
-  const maySign = (field: AssignedField): boolean => ctx.allowsField('sign', field);
+  const mayFill = (field: FormField): boolean => ctx.allowsField('fill', field);
+  const maySign = (field: FormField): boolean => ctx.allowsField('sign', field);
   const mayFillOrSign = (field: FormField): boolean =>
     field.kind === 'signature' ? maySign(field) : mayFill(field);
   const mayFillByHand = (field: FormField): boolean =>
@@ -63,9 +70,13 @@ export function createFillRights(ctx: FormContext, fields: Mirror<FieldIndex>): 
     mayFillByHand,
     takesInput: (field) => !field.readOnly && mayFillByHand(field),
     assertMayFill: (field, operation) => ctx.assertAllowedField('fill', field, operation),
+    // By assignment alone, with no field's name: the permissions' answer, whatever is locked.
     key: () =>
       assignments()
-        .map((field) => `${mayFill(field) ? 1 : 0}${maySign(field) ? 1 : 0}`)
+        .map(
+          (field) =>
+            `${ctx.allowsField('fill', field) ? 1 : 0}${ctx.allowsField('sign', field) ? 1 : 0}`,
+        )
         .join(''),
   };
 }

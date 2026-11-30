@@ -756,6 +756,14 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    */
   getDesignAssignment(): FieldAssignment;
   /**
+   * Whether the form is being designed now: the active tool is one of the
+   * form's design tools (it carries `form-design`: `form-edit`, every field
+   * tool, and a tool of the app's that carries it), the user may design
+   * (`canDesign()`), and the annotation plugin is there. The fields are then
+   * boxes to select, move and resize, and none takes input.
+   */
+  isDesigning(): boolean;
+  /**
    * Every purpose the plugin knows ({@link WELL_KNOWN_PURPOSES}), each with its label in the
    * viewer's language. The same array while nothing changes.
    */
@@ -1079,7 +1087,9 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   /**
    * Whether filling in this field is allowed: `doc.forms.fill`, or a
    * `fields:fill` permission for the field's group; any of them for a field
-   * anyone fills in. `false` for a field the form doesn't have.
+   * anyone fills in. `false` for a field the form doesn't have, and for one a
+   * signed signature locked (its `lockedBy`), which the engine refuses to
+   * change unless it runs with `signedDocumentPolicy: 'permit'`.
    */
   canFill(field: FormFieldRef): boolean;
   /** Whether adding, changing and removing fields is allowed: `doc.forms.modify`. */

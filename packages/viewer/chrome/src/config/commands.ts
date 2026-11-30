@@ -73,7 +73,7 @@ export const PRINT_DIALOG = 'print';
 export const FORM_DESIGN_PANEL = 'form-design';
 /** Form design's resting tool, the form plugin's: widgets select, move and resize there. */
 export const FORM_DESIGN_TOOL = 'form-edit';
-/** The form plugin's field tools, each placing a field (the Form bar's `tool:*` buttons). */
+/** The field tools the Form bar has a button for (its `tool:*` buttons). */
 const FORM_FIELD_TOOLS: readonly string[] = [
   'form-text',
   'form-checkbox',
@@ -85,15 +85,22 @@ const FORM_FIELD_TOOLS: readonly string[] = [
 ];
 
 /**
- * Whether a tool designs a form: design's resting tool, or a field tool. Neither fills, so the
- * form lends its widgets to be selected, moved and resized.
+ * Whether a tool is design's resting tool or one of the Form bar's seven field tools.
+ *
+ * @deprecated It knows those eight ids only, so it answers `false` for any other field tool
+ * and for a tool an app adds. Ask the form plugin whether the form is being designed:
+ * `form.isDesigning()`, or `isDesigningForm()` in a command. Goes in 4.0.
  */
 export const isFormDesignTool = (tool: string | null | undefined): boolean =>
   tool === FORM_DESIGN_TOOL || (tool != null && FORM_FIELD_TOOLS.includes(tool));
 
-/** Whether a form is being designed: the active tool designs it. */
+/**
+ * Whether a form is being designed, as the form plugin says it (`form.isDesigning()`): under
+ * design's resting tool and every field tool, one an app adds too. The form then lends its
+ * widgets to be selected, moved and resized.
+ */
 export const isDesigningForm = (commandContext: Pick<Ctx, 'tryGet'>): boolean =>
-  isFormDesignTool(commandContext.tryGet(InteractionToken)?.getActiveToolId());
+  commandContext.tryGet(FormToken)?.isDesigning() ?? false;
 
 /** Where selection-made stamps go: the user's own library, persisted. */
 const CUSTOM_LIBRARY_ID = 'embedpdf-custom';
@@ -947,6 +954,15 @@ export const defaultCommands: CommandDefinition[] = [
     shortcut: 'Escape',
     enabled: (commandContext) => anno(commandContext)?.draft.get() != null,
     run: (commandContext) => anno(commandContext)?.draft.cancel(),
+  },
+  {
+    id: 'annotation:disarm-stamp',
+    labelKey: 'commands.annotate.disarmStamp',
+    // No feature, as above: it only puts an armed stamp away, a signature mark among them, and
+    // the tool goes back to the one from before the arm. It takes Escape only while one is armed.
+    shortcut: 'Escape',
+    enabled: (commandContext) => anno(commandContext)?.stamps.isArmed() ?? false,
+    run: (commandContext) => anno(commandContext)?.stamps.disarm(),
   },
   {
     id: 'annotation:delete',
