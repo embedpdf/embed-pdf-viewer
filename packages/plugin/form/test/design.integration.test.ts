@@ -4,7 +4,8 @@
  * tools, and each edit is the form's ops in the same change as the rest of it. A drag of two
  * fields and an annotation is one change and one undo step; a placed field shows and is selected
  * at once; a deleted field an undo brings back before the answer comes back with its picture;
- * a commenter can't select a field, and a design-only token designs.
+ * a commenter can't select a field, and a design-only token designs. `isDesigning()` says when
+ * that is: under the design tool, every field tool and an app's own, for a user who may design.
  */
 import { createKernel, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
@@ -26,6 +27,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { formPlugin } from '../src/form.plugin';
 import { FormToken } from '../src/host-contract';
+import { formState } from '../src/state';
+import { FORM_TOOLS } from '../src/tools/definitions';
 import { gated, type HeldChange } from './helpers/fill-form';
 
 let engine: Engine;
@@ -667,6 +670,120 @@ describe('design through lending', () => {
     } finally {
       await booted.destroy();
     }
+  });
+});
+
+describe('whether the form is being designed', () => {
+  /** What the capability, the state and the form layer each say, which is one answer. */
+  const designingOf = (form: Booted['form']) => ({
+    capability: form.isDesigning(),
+    state: formState.read(form).designing,
+    layer: form.getLayerMode() === 'design',
+  });
+  const YES = { capability: true, state: true, layer: true };
+  const NO = { capability: false, state: false, layer: false };
+
+  it('says so under the design tool and every field tool, and under no other tool', async () => {
+    const booted = await boot();
+    try {
+      const { form, interaction } = booted;
+      // It opens for filling.
+      expect(designingOf(form)).toEqual(NO);
+      for (const tool of ['form-edit', ...FORM_TOOLS.map((each) => each.id)]) {
+        interaction.activateTool(tool);
+        expect({ tool, ...designingOf(form) }).toEqual({ tool, ...YES });
+      }
+      // A tool that fills, and one that neither fills nor designs.
+      for (const tool of ['pointer', 'pan', 'zoom', 'form-fill']) {
+        interaction.activateTool(tool);
+        expect({ tool, ...designingOf(form) }).toEqual({ tool, ...NO });
+      }
+    } finally {
+      await booted.destroy();
+    }
+  });
+
+  it('counts a tool the app adds: one made from a field tool, and any tool that carries `form-design`', async () => {
+    const kernel = createKernel({
+      engine,
+      plugins: [
+        interactionPlugin(),
+        renderPlugin(),
+        annotationPlugin(),
+        formPlugin({ tools: [{ id: 'form-iban', extends: 'form-text' }] }),
+      ],
+    });
+    try {
+      await kernel.documents.open({
+        kind: 'bytes',
+        id: `designing-${Math.random()}`,
+        bytes: CHANGE_FIXTURE_PDF.slice(),
+      });
+      const form = kernel.capability(FormToken);
+      const annotation = kernel.capability(AnnotationToken);
+      const interaction = kernel.capability(InteractionToken);
+      await form.refresh();
+      await annotation.whenSynced();
+      interaction.activateTool('form-iban');
+      expect(designingOf(form)).toEqual(YES);
+      // A tool of the app's own kind that designs the form too.
+      const remove = annotation.tools.register({
+        id: 'app-design-square',
+        subtype: 'square',
+        enables: ['annotation-draw', 'form-design'],
+      });
+      interaction.activateTool('app-design-square');
+      expect(designingOf(form)).toEqual(YES);
+      // The same tool without the tag draws over a form nobody designs.
+      remove();
+      annotation.tools.register({
+        id: 'app-square',
+        subtype: 'square',
+        enables: ['annotation-draw'],
+      });
+      interaction.activateTool('app-square');
+      expect(designingOf(form)).toEqual(NO);
+    } finally {
+      await kernel.destroy();
+    }
+  });
+
+  it('is never so for a user who may not design, whatever the tool', async () => {
+    const booted = await boot(['doc.open', 'doc.render', 'doc.forms.read', 'doc.forms.fill']);
+    try {
+      const { form, interaction } = booted;
+      expect(form.canDesign()).toBe(false);
+      for (const tool of ['form-edit', 'form-text']) {
+        interaction.activateTool(tool);
+        expect({ tool, ...designingOf(form) }).toEqual({ tool, ...NO });
+      }
+    } finally {
+      await booted.destroy();
+    }
+  });
+
+  it('is never so without the annotation plugin, which is what edits the boxes', async () => {
+    const kernel = createKernel({
+      engine,
+      plugins: [interactionPlugin(), renderPlugin(), formPlugin()],
+    });
+    try {
+      await kernel.documents.open({
+        kind: 'bytes',
+        id: `designing-${Math.random()}`,
+        bytes: CHANGE_FIXTURE_PDF.slice(),
+      });
+      const form = kernel.capability(FormToken);
+      await form.refresh();
+      kernel.capability(InteractionToken).activateTool('form-edit');
+      expect(designingOf(form)).toEqual(NO);
+    } finally {
+      await kernel.destroy();
+    }
+  });
+
+  it('reads `false` with no document, as the state does', () => {
+    expect(formState.empty.designing).toBe(false);
   });
 });
 

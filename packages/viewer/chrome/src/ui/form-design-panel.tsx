@@ -18,7 +18,7 @@ import { useOptionalCapability, useOptionalSelector, usePageList } from '@embedp
 import { useStage } from '@embedpdf/react/stage';
 import { useMemo } from 'react';
 
-import { FORM_DESIGN_TOOL, isFormDesignTool } from '../config/commands';
+import { FORM_DESIGN_TOOL } from '../config/commands';
 import { FieldSettings } from './field-settings';
 import { Icon } from './icons';
 
@@ -45,15 +45,11 @@ function useFormDesign() {
   const annotation = useOptionalCapability(AnnotationToken);
   const interaction = useOptionalCapability(InteractionToken);
   const stage = useStage();
-  const activeTool = useOptionalSelector(
-    InteractionToken,
-    (tools) => tools.getActiveToolId(),
-    null,
-  );
+  const designing = useOptionalSelector(FormToken, (form) => form.isDesigning(), false);
   return {
     select(widget: WidgetAnnotation) {
       // The widgets are lent only while a form is designed.
-      if (!isFormDesignTool(activeTool)) interaction?.activateTool(FORM_DESIGN_TOOL);
+      if (!designing) interaction?.activateTool(FORM_DESIGN_TOOL);
       annotation?.selection.select([widget.ref]);
       // Where the widget stands: a turned one's `box` is its frame before the turn.
       stage.reveal(widget.page, { rect: widget.rect });
@@ -62,7 +58,7 @@ function useFormDesign() {
     selectAll(widgets: readonly WidgetAnnotation[]) {
       const [first] = widgets;
       if (!first) return;
-      if (!isFormDesignTool(activeTool)) interaction?.activateTool(FORM_DESIGN_TOOL);
+      if (!designing) interaction?.activateTool(FORM_DESIGN_TOOL);
       annotation?.selection.select(widgets.map((widget) => widget.ref));
       stage.reveal(first.page, { rect: first.rect });
     },

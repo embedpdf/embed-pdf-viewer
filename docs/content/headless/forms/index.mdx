@@ -480,6 +480,7 @@ Every method that returns a promise also takes a `signal` in its options, to can
 | `groups`        | Every group you named or the form's fields are in, as `{ id, label, color }`; see [Fields for several people](#fields-for-several-people) | `listGroups()` |
 | `designGroup`   | In design mode, the group that fields placed with a tool go in, or `null` for none, and while they are for anyone; see [Building forms](forms/building#place-fields-for-a-signer) | `getDesignGroup()` |
 | `designAssignment` | In design mode, who fields placed with a tool are for: a group, anyone or nobody; see [Building forms](forms/building#place-fields-anyone-fills-in) | `getDesignAssignment()` |
+| `designing`     | Whether the form is being designed now: a design tool is active for a user who may design; see [Building forms](forms/building#design-mode) | `isDesigning()` |
 
 For one field, `useFormValue(ref)` <Word of="rerenders" /> only when that field's value changes.
 

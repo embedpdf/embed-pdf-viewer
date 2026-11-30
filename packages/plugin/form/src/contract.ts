@@ -718,6 +718,14 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    */
   getDesignAssignment(): FieldAssignment;
   /**
+   * Whether the form is being designed now: the active tool is one of the
+   * form's design tools (it carries `form-design`: `form-edit`, every field
+   * tool, and a tool of the app's that carries it), the user may design
+   * (`canDesign()`), and the annotation plugin is there. The fields are then
+   * boxes to select, move and resize, and none takes input.
+   */
+  isDesigning(): boolean;
+  /**
    * Every purpose the plugin knows ({@link WELL_KNOWN_PURPOSES}), each with its label in the
    * viewer's language. The same array while nothing changes.
    */

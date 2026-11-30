@@ -1,5 +1,5 @@
 import { Component, computed, inject } from '@angular/core';
-import { EpdfInteraction } from '@embedpdf/angular/interaction';
+import { EpdfForm } from '@embedpdf/angular/form';
 import { EpdfToolbar, EpdfToolbarCommandTemplate } from '@embedpdf/angular/toolbar';
 import { formBar, mainBar } from './bars';
 import { ToolbarButton } from './toolbar-button';
@@ -16,9 +16,8 @@ import { ToolbarButton } from './toolbar-button';
   `,
 })
 export class ModeToolbar {
-  private readonly interaction = inject(EpdfInteraction);
+  private readonly form = inject(EpdfForm);
 
-  protected readonly bar = computed(() =>
-    this.interaction.activeToolId() === 'form-edit' ? formBar : mainBar,
-  );
+  // The form bar while the form is designed: under `form-edit` and every field tool.
+  protected readonly bar = computed(() => (this.form.designing() ? formBar : mainBar));
 }
