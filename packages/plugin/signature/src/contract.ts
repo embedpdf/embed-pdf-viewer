@@ -424,6 +424,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * `operation-cancelled`, and `operation-failed` when the key's answer or the
    * timestamp is refused or the authority doesn't answer (`details.authority`).
    *
+   * Text typed into a form field's box and not left yet is written first, right before the
+   * signing, as leaving the box would: the signature seals what the person sees. Typed text
+   * the form's own rules refuse rejects `invalid-input`, with the fields in `details.fields`
+   * and nothing signed: the person meant another value than the one the field kept.
+   *
    * With the `revocation` setting, the signature's validation data is added right after the
    * seal, and a document timestamp with `documentTimestamp`. A failure there can't undo the
    * signature: it still resolves, with the failure in `validationInfoError`.
@@ -432,7 +437,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Signing in two steps, the first: resolves the digest for your key to sign,
    * and keeps the document from changing until `completeSignature()` or
-   * `cancelPending()`. Rejects like `sign()`.
+   * `cancelPending()`. Text still being typed is written first, as for `sign()`.
+   * Rejects like `sign()`.
    */
   prepareSignature(
     input: PrepareSignatureInput,

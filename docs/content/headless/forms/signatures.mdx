@@ -41,6 +41,11 @@ A mark is a stamp from a person's signature library, or image bytes you bring:
 Leave `mark` out, and the field keeps what it shows: a mark that was drawn into it earlier, or
 nothing. A field signed with nothing in it holds a signature that shows nowhere on the page.
 
+A signature seals what the person sees. Text typed into a form field's box that the cursor
+hasn't left is written first, as leaving the box would, so it's part of what is signed. When
+the form's own rules refuse that text, `sign()` rejects `invalid-input` and signs nothing;
+`error.details.fields` names the fields.
+
 ## Let people click to sign
 
 People can also arm their signature and click where it goes, as in Preview. With the stamp plugin, arm
@@ -266,7 +271,8 @@ await signature.completeSignature(signingId, cms);
 ```
 
 While a signature is prepared, the document can't be changed, so nothing can slip in between.
-`signature.cancelPending()` gives up.
+`signature.cancelPending()` gives up. Text someone is still typing is written before the
+signature is prepared, as for `sign()`.
 
 `completeSignature()` checks what the key returned before it seals anything. When it fails,
 nothing is written and the signature stays prepared:

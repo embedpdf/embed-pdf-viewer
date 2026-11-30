@@ -9,8 +9,8 @@
  * next; the form checked again after the key was asked for; what is sealed being what was
  * checked (a rule that reads the day of signing, text still being typed, `busy` through the
  * whole of it); what the file holds when the signing fails after the date was written; a second `finish()`, one that meets another or a
- * signing prepared in two steps; `sign()` without a mark; and a placed or removed mark as one
- * step of the history.
+ * signing prepared in two steps; `sign()` without a mark; `sign()` and `prepareSignature()` with
+ * text still being typed; and a placed or removed mark as one step of the history.
  */
 import { createKernel, timerClock } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
@@ -1285,6 +1285,106 @@ describe('sign() without a mark', () => {
       expect(result.signature.signed).toBe(true);
       const shown = await session.pictureOf('sig');
       expect(shown.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('sign() and prepareSignature(), with text still being typed', () => {
+  it('sign() writes it first, and it is what gets signed', async () => {
+    const session = await boot(plain, {
+      identity: DANA,
+      config: {
+        mode: 'sign',
+        signingKey: dana,
+        trust: { anchors: async () => [dana.certificate] },
+      },
+    });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      expect(valueOf('name')).toBe('Dana Smith');
+      // A correction typed into the box, which the cursor has not left yet.
+      form.draftText(ref('name'), 'Dana Jones');
+      const result = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
+      expect(valueOf('name')).toBe('Dana Jones');
+      expect(await session.sealedValueOf(result.signature.field, 'name')).toBe('Dana Jones');
+      // Nothing is left to write when the cursor leaves the box, so nothing changes after the
+      // signature.
+      expect(await form.commitDraftText(ref('name'))).toBe(null);
+      const [verdict] = await signature.validate();
+      expect(verdict!.modifications.verdict).toBe('unchanged');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('sign() writes what was typed while the key was asked for too', async () => {
+    let asked!: () => void;
+    let give!: (key: SignerPort) => void;
+    const wasAsked = new Promise<void>((resolveAsked) => (asked = resolveAsked));
+    const signingKey = () => {
+      asked();
+      return new Promise<SignerPort>((resolveKey) => (give = resolveKey));
+    };
+    const session = await boot(plain, { identity: DANA, config: { mode: 'sign', signingKey } });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      const signing = signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
+      await wasAsked;
+      form.draftText(ref('name'), 'Dana Jones');
+      give(dana);
+      const result = await signing;
+      expect(await session.sealedValueOf(result.signature.field, 'name')).toBe('Dana Jones');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('typed text the form refuses rejects sign(), with nothing signed', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { mode: 'sign', signingKey: dana },
+    });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-11-27' });
+      // A date before the day of signing, typed and not left: the form's rule refuses it.
+      form.draftText(ref('return'), '2026-11-01');
+      const refused = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } }).then(
+        () => null,
+        (error: { code: string; details: { fields: FormFieldRef[] } }) => error,
+      );
+      expect(refused?.code).toBe('invalid-input');
+      expect(refused?.details.fields).toEqual([form.get(ref('return'))!.ref]);
+      expect(valueOf('return')).toBe('2026-11-27');
+      expect(signature.listSignatures()).toEqual([]);
+      expect(signature.getPending()).toBe(null);
+      expect(signature.isBusy()).toBe(false);
+      // With a date the rule accepts typed in its place, the same call signs it.
+      form.draftText(ref('return'), '2026-12-05');
+      const result = await signature.sign({ field: ref('sig'), mark: { source: BANDS_PNG } });
+      expect(await session.sealedValueOf(result.signature.field, 'return')).toBe('2026-12-05');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('prepareSignature() writes it before the document stops taking changes', async () => {
+    const session = await boot(plain, { identity: DANA, config: { mode: 'sign' } });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      form.draftText(ref('name'), 'Dana Jones');
+      await signature.prepareSignature({ field: ref('sig') });
+      expect(valueOf('name')).toBe('Dana Jones');
+      expect(await form.commitDraftText(ref('name'))).toBe(null);
+      await signature.cancelPending();
     } finally {
       await session.destroy();
     }

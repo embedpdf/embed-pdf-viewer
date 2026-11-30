@@ -7,11 +7,18 @@
  * publishes for each step (`sync/signatures.ts`), for every session alike.
  * A seal is followed by its validation data when the settings ask for it
  * (`write/validation-info.ts`).
+ *
+ * A signing seals what the person sees. Text typed into a box and not left yet is no part of
+ * the document until it is written, so `sign()` and `prepareSignature()` write it right before
+ * the engine prepares the signing, as a download writes it before it reads the file, with
+ * every change still held back. Typed text the form's own rules refuse rejects the signing:
+ * the person meant another value than the one the field kept.
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { CmsSigner } from '@embedpdf/core-signature';
 import type {
   DocumentHandle,
+  FormField,
   FormFieldRef,
   SignaturePrepared,
 } from '@embedpdf/engine-core/runtime';
@@ -30,7 +37,12 @@ import type { SignatureValidationInfo } from './validation-info';
 
 export function createSigning(
   ctx: SignatureContext,
-  { store, authority, marks }: Pick<SignatureServices, 'store' | 'authority' | 'marks'>,
+  {
+    store,
+    authority,
+    marks,
+    siblings,
+  }: Pick<SignatureServices, 'store' | 'authority' | 'marks' | 'siblings'>,
   { api: reads }: Pick<SignatureReads, 'api'>,
   target: { clearIfTarget(field: FormFieldRef): void },
   signatures: Pick<SignaturesMirror, 'disown'>,
@@ -39,6 +51,7 @@ export function createSigning(
   const { withBusy, requireSignatures } = store;
   const { resolveKey, resolveTimestampAuthority, timestampTrust, assertAllowedField } = authority;
   const { bytesOf, markBytes } = marks;
+  const { form } = siblings;
 
   /**
    * Two-phase signings this session prepared: what each one must complete against, and the
@@ -100,15 +113,43 @@ export function createSigning(
   };
 
   /**
+   * Write what the person is still typing, and send every change that is held back. Resolves
+   * the fields whose typed text the form's own rules refused, which kept the value they had.
+   */
+  const writeTyping = async (): Promise<readonly FormField[]> => {
+    ctx.changes.sendHolds();
+    const written = await form.commitDraftTexts();
+    return written.filter((write) => write.status === 'rejected').map((write) => write.field);
+  };
+
+  /**
+   * `writeTyping()` for a signing that has no way to say the form is incomplete: typed text
+   * the form refuses rejects it, before anything is prepared.
+   */
+  const requireTypingWritten = async (): Promise<void> => {
+    const refused = await writeTyping();
+    if (refused.length === 0) return;
+    const names = refused.map((field) => `'${field.name}'`).join(', ');
+    throw new PluginError(
+      'invalid-input',
+      'signature',
+      `the form refuses what is typed in ${names}; nothing is signed`,
+      { details: { fields: refused.map((field) => field.ref) } },
+    );
+  };
+
+  /**
    * One-shot signing, without the busy bracket and the permission check: `sign()` and
-   * `finish()` both seal through it, each after its own refusals. `afterPrepare` runs once the
-   * engine has prepared the signing and refuses every change, before the key signs: what
-   * rejects there cancels the signing and comes out of `seal()` as it is.
+   * `finish()` both seal through it, each after its own refusals. `beforePrepare` runs with
+   * the key and the mark in hand, so nothing waits between it and the engine's prepare.
+   * `afterPrepare` runs once the engine has prepared the signing and refuses every change,
+   * before the key signs: what rejects there cancels the signing and comes out of `seal()` as
+   * it is.
    */
   const seal = async (
     input: SignFieldInput,
     options?: OperationOptions,
-    steps: { afterPrepare?: () => Promise<void> } = {},
+    steps: { beforePrepare?: () => Promise<void>; afterPrepare?: () => Promise<void> } = {},
   ): Promise<SignFieldResult> => {
     const doc = sealUnlessCancelled(options?.signal);
     // The cryptography loads the first time someone signs.
@@ -124,6 +165,7 @@ export function createSigning(
     // draws nothing, and the widget keeps the appearance it has.
     const appearance = await appearanceOf(input);
     const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
+    await steps.beforePrepare?.();
     const result = await signDocument(doc, {
       field: input.field,
       key,
@@ -144,7 +186,7 @@ export function createSigning(
   ): Promise<SignFieldResult> => {
     assertMaySign(input, 'signature.sign');
     if (options?.signal?.aborted) throw cancelled(options.signal);
-    return withBusy(() => seal(input, options));
+    return withBusy(() => seal(input, options, { beforePrepare: requireTypingWritten }));
   };
 
   const prepareSignature = async (
@@ -156,6 +198,7 @@ export function createSigning(
       const signatures = requireSignatures();
       const appearance = await appearanceOf(input);
       const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
+      await requireTypingWritten();
       const pending = signatures.prepare({
         field: input.field,
         signer: input.signer,
@@ -222,6 +265,7 @@ export function createSigning(
   return {
     sign,
     seal,
+    writeTyping,
     assertMaySign,
     cancelled,
     api: {

@@ -9,8 +9,9 @@
  *
  * What is sealed is what was checked, and what the person sees:
  *   - text typed into a box and not left yet is written first, as a download writes it, and
- *     so is every change still held back. Typed text the form's own rules refuse makes the
- *     form incomplete: the person meant another value than the one the field kept;
+ *     so is every change still held back (`writeTyping()` of `write/sign.ts`). Typed text the
+ *     form's own rules refuse makes the form incomplete: the person meant another value than
+ *     the one the field kept;
  *   - the last check is made after the engine has prepared the signing. From the prepare on
  *     the engine refuses every change, whoever makes it, so nothing changes between that check
  *     and the seal. The date is written before it: a rule or a calculation of the form may
@@ -127,9 +128,10 @@ export function createFinishing(
   { mirror }: Pick<SignaturesMirror, 'mirror'>,
   {
     seal,
+    writeTyping,
     assertMaySign,
     cancelled,
-  }: Pick<SignatureSigning, 'seal' | 'assertMaySign' | 'cancelled'>,
+  }: Pick<SignatureSigning, 'seal' | 'writeTyping' | 'assertMaySign' | 'cancelled'>,
 ) {
   const { withBusy } = store;
   const { form } = siblings;
@@ -154,17 +156,6 @@ export function createFinishing(
       throw new PluginError('conflict', 'signature', `'${signature.fieldName}' is signed`);
     }
     return signature.field;
-  };
-
-  /**
-   * Write what the person is still typing, and send every change that is held back: a signing
-   * seals what they see, as a download saves it. Resolves the fields whose typed text the
-   * form's own rules refused, which kept the value they had.
-   */
-  const writeTyping = async (): Promise<readonly FormField[]> => {
-    ctx.changes.sendHolds();
-    const written = await form.commitDraftTexts();
-    return written.filter((write) => write.status === 'rejected').map((write) => write.field);
   };
 
   /**
