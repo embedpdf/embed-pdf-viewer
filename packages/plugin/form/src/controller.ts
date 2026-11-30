@@ -38,7 +38,7 @@ export function createFormController(ctx: FormContext) {
   const widgets = createWidgetReads(ctx, services);
   const settingsReads = createFieldSettings(services);
   const checks = createValueChecks(ctx, services, {
-    validate: fields.api.validate,
+    validationOf: fields.validationOf,
     inPageOrder: fields.inPageOrder,
   });
 

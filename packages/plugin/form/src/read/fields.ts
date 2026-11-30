@@ -213,18 +213,16 @@ export function createFieldReads(
   // signature fields it may sign. Another signer's empty field isn't theirs.
   // The day of signing never counts (`asksForValue`): nobody types it, so
   // nobody is asked for it, whoever it is for.
-  const validate = memo(
-    () => [fields.view(), ctx.document(), rights.key()],
-    (index): FormValidation => {
-      const required = inPageOrder(
-        (index.snapshot?.fields ?? []).filter(
-          (field) => asksForValue(field) && rights.mayFillOrSign(field),
-        ),
-      );
-      const missing = required.filter((field) => isEmptyIn(index, field));
-      return { valid: missing.length === 0, missing, required };
-    },
-  );
+  const validationOf = (index: FieldIndex): FormValidation => {
+    const required = inPageOrder(
+      (index.snapshot?.fields ?? []).filter(
+        (field) => asksForValue(field) && rights.mayFillOrSign(field),
+      ),
+    );
+    const missing = required.filter((field) => isEmptyIn(index, field));
+    return { valid: missing.length === 0, missing, required };
+  };
+  const validate = memo(() => [fields.view(), ctx.document(), rights.key()], validationOf);
 
   // The selection belongs to the annotation plugin: a widget is selected in
   // design mode, where widgets are boxes like any annotation. Several widgets
@@ -260,6 +258,8 @@ export function createFieldReads(
   return {
     /** Fields in page order, for the reads that list some (read/value-checks.ts). */
     inPageOrder,
+    /** The required-field check of one form, for a check that answers of that form alone. */
+    validationOf,
     api: {
       getSnapshot: () => fields.view().snapshot,
       getStatus: fields.getStatus,

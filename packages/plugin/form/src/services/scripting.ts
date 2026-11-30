@@ -4,8 +4,8 @@
  * transaction port, JavaScript is on (the switch is
  * `actionsPlugin({ javascript })`). The `validation` setting decides, at each
  * write, whether the pipeline runs; a check of the values the form holds
- * (`validateValues()`) runs it whatever the setting says. This plugin owns
- * only the pipeline.
+ * (`validateValues()`) runs it whatever the setting says, in a realm of the
+ * check's own. This plugin owns only the pipeline.
  */
 import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
 import type { ScriptCommitSurface } from '@embedpdf/plugin-actions/contract/host';
@@ -14,6 +14,7 @@ import { formHasScripts, type FieldIndex } from '../model';
 import {
   createFormScriptingController,
   type FormScriptingController,
+  type FormScripts,
 } from '../scripting/controller';
 import type { FormContext } from './context';
 import type { FormSiblings } from './siblings';
@@ -60,12 +61,38 @@ export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
     /** The script pipeline for a write to this form: `null` too when no field has a script. */
     scriptsFor,
     /**
-     * The script pipeline for a check of this form's values (`validateValues()`): there whenever
-     * JavaScript is on and a field has a script. The `validation` setting says what a write
-     * runs; a check is asked for by name, so the setting doesn't switch it off.
+     * The script pipeline for one check of this form's values (`validateValues()`): there
+     * whenever JavaScript is on and a field has a script. The `validation` setting says what a
+     * write runs; a check is asked for by name, so the setting doesn't switch it off.
+     *
+     * A check is no edit, so it runs in a realm of its own: a scripts engine started for it,
+     * with the document's open scripts run on the form as `form` has it, and thrown away when
+     * `body` is done. Nothing a rule does there reaches the realm the writes run in, and two
+     * checks of one form hear the same. What the open scripts ask for is dropped with the realm.
      */
-    checker: (form: FieldIndex): FormScriptingController | null =>
-      formHasScripts(form) ? pipelineOf() : null,
+    checker: (
+      form: FieldIndex,
+    ): (<T>(body: (scripts: FormScripts) => Promise<T>) => Promise<T>) | null => {
+      const { snapshot } = form;
+      const mintRealm = siblings.actions()?.createScratchScriptRealm;
+      if (!snapshot || !mintRealm || !formHasScripts(form)) return null;
+      return async (body) => {
+        const realm = mintRealm();
+        const scripts = createFormScriptingController({
+          document: () => ctx.document(),
+          transaction: realm.transaction.bind(realm),
+          budget: realm.budget,
+        });
+        try {
+          // The open scripts have a budget of their own: no field's rule pays for them.
+          await scripts.warm(snapshot);
+          return await scripts.transaction(body);
+        } finally {
+          scripts.destroy();
+          realm.destroy();
+        }
+      };
+    },
     /** Start the realm before the first write needs it, once, when the form has scripts. */
     warm(form: FieldIndex): void {
       if (warmed || !form.snapshot) return;

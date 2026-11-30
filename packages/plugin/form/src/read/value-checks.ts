@@ -8,13 +8,16 @@
  * value now would be told:
  *
  * - where the document's scripts run, the field's keystroke and validate scripts
- *   (`FormScripts.check`);
+ *   (`FormScripts.check`), in a realm of the check's own (services/scripting.ts): the form's
+ *   scripts are after it as they were before it;
  * - where they don't, a date or a time field's own check (write/own-format.ts), the one a write
  *   makes there.
  *
  * It is the app's own question, so the `validation` setting, which says what a write runs,
  * doesn't switch it off. It takes its turn on the form's queue, after the fills on their way:
- * their scripts have run, and the form shows what they wrote.
+ * their scripts have run, and the form shows what they wrote. Every part of its answer is of
+ * the form as it shows when that turn comes. A form that could not be read has no answer: the
+ * check rejects, and never calls it valid.
  */
 import { PluginError, toPluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormField } from '@embedpdf/engine-core/runtime';
@@ -31,6 +34,8 @@ import { throwIfCancelled } from '../write/cancelled';
 import { ownFormatOf } from '../write/own-format';
 import { isEmptyIn, valueOf } from './fields';
 
+const OPERATION = 'form.validateValues';
+
 /** Whether a field has a script a check runs: a validate script, or a text field's keystroke script. */
 const hasRule = (field: FormField): boolean =>
   !!(field.actions?.validate || (field.kind === 'text' && field.actions?.keystroke));
@@ -44,12 +49,27 @@ export function createValueChecks(
     enqueue,
   }: Pick<FormServices, 'fields' | 'rights' | 'scripting' | 'enqueue'>,
   reads: {
-    /** The required-field check, as the form shows now. */
-    validate(): FormValidation;
+    /** The required-field check of one form. */
+    validationOf(index: FieldIndex): FormValidation;
     /** Fields in page order. */
     inPageOrder(list: readonly FormField[]): FormField[];
   },
 ) {
+  /**
+   * The form's fields, read. A read that failed is made again, and its failure is the check's:
+   * an unread form has no field to name, so its empty lists would say "valid".
+   */
+  const formRead = async (): Promise<void> => {
+    if (fields.view().snapshot) return;
+    await fields.settled();
+    if (fields.view().snapshot) return;
+    await fields.ensureLoaded();
+    if (fields.view().snapshot) return;
+    // A session that may not read the form: the read is never made, so it never fails.
+    ctx.assertAllowed('doc.forms.read', OPERATION);
+    throw new PluginError('not-ready', 'form', 'the form has not been read');
+  };
+
   /**
    * The fields whose value a rule could refuse, in page order: the user's own that hold
    * something. An empty field breaks no rule (whether it must have a value is `missing`), and
@@ -69,14 +89,16 @@ export function createValueChecks(
     return outcome?.status === 'rejected' ? { field, message: outcome.message } : null;
   };
 
-  /** The values a rule refuses, as the form shows now. */
-  const check = async (options?: OperationOptions): Promise<FormInvalidValue[]> => {
-    const index = fields.view();
+  /** The values of `index` a rule refuses. */
+  const check = async (
+    index: FieldIndex,
+    options?: OperationOptions,
+  ): Promise<FormInvalidValue[]> => {
     const form = index.snapshot;
     if (!form) return [];
     const mine = held(index);
-    const pipeline = scripting.checker(index);
-    if (!pipeline) {
+    const inOwnRealm = scripting.checker(index);
+    if (!inOwnRealm) {
       return mine.flatMap((field) => {
         const refused = ownCheck(field);
         return refused ? [refused] : [];
@@ -84,8 +106,9 @@ export function createValueChecks(
     }
     const scripted = mine.filter(hasRule);
     if (scripted.length === 0) return [];
-    // One realm transaction: every field is checked against the same form.
-    return pipeline.transaction(async (scripts) => {
+    // One realm for the whole check, the fields in page order: every rule reads the same form,
+    // and one that keeps something in a variable leaves it for the rules after it.
+    return inOwnRealm(async (scripts) => {
       const invalid: FormInvalidValue[] = [];
       for (const field of scripted) {
         throwIfCancelled(options);
@@ -105,14 +128,17 @@ export function createValueChecks(
 
   const validateValues: FormCapability['validateValues'] = async (options) => {
     throwIfCancelled(options);
-    if (!fields.view().snapshot) await fields.settled();
     try {
+      await ctx.cancellable(options?.signal, formRead());
       return await ctx.cancellable(
         options?.signal,
         enqueue(async (): Promise<FormValuesValidation> => {
-          const invalid = await check(options);
-          // Read in the same turn as the values were checked: one form, both answers.
-          const required = reads.validate();
+          // One form for the whole answer: what is required and missing is read from the form
+          // the rules are given, before the first of them runs. A fill made while they run is
+          // shown at once, and is no part of this check.
+          const index = fields.view();
+          const required = reads.validationOf(index);
+          const invalid = await check(index, options);
           return { ...required, valid: required.valid && invalid.length === 0, invalid };
         }, options),
       );

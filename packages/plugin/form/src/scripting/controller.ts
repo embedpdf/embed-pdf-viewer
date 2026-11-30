@@ -7,7 +7,10 @@
  *
  * A check (`FormScripts.check`) runs a field's keystroke and validate scripts
  * on the value the field holds, and says whether one refuses it. It changes
- * nothing: no working copy, no effects, no calculation, no format.
+ * nothing: no working copy, no effects, no calculation, no format. What a
+ * rule leaves in the realm's own variables stays there, so a check that must
+ * leave the form's scripts as they are runs in a realm of its own
+ * (services/scripting.ts).
  */
 import type { DocumentMeta } from '@embedpdf/core';
 import {
@@ -595,8 +598,8 @@ export class FormScriptingController {
    * pass that commits a value, which Acrobat's own format checks answer in), then as typing the
    * whole value would be (a rule may look only at what is typed), then its validate script. The
    * first pass that refuses the value ends the check. A script that throws refuses nothing, as
-   * in a write. The document's open scripts are left to the first write: their output waits in
-   * the realm, so nothing they change is lost here.
+   * in a write. The document's open scripts are not the check's to claim: where they have not
+   * run, the realm runs them before the first pass and keeps what they gave.
    */
   private async check(
     txn: ScriptTransaction,

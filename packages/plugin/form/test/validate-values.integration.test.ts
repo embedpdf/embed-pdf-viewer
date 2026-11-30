@@ -5,6 +5,8 @@
  * with the file, one written while `validation` was `'none'`, one whose rule reads a field that
  * changed since. With the document's scripts on, a field's rules are its keystroke and validate
  * scripts; with them off, a date or a time is checked against its pattern, and nothing else is.
+ * The rules run in a scripts engine of the check's own, so the form's scripts are as they were
+ * after it, and a form that could not be read is never called valid.
  */
 import { createKernel, timerClock, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
@@ -13,7 +15,7 @@ import { CHANGE_FIXTURE_PDF } from '@embedpdf/engine-core/conformance';
 import type { Change, ChangeOp, FormFieldRef } from '@embedpdf/engine-core/runtime';
 import { actionsPlugin, ActionsToken } from '@embedpdf/plugin-actions';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { FormConfig, FormValuesValidation } from '../src/contract';
 import { formPlugin } from '../src/form.plugin';
@@ -51,9 +53,12 @@ const NO_DATE = (name: string, pattern: string) =>
  * entry's `value` is written by the engine after the field is made: no script runs, so the file
  * holds it whatever the field's rules say.
  */
-async function formWith(fields: readonly Record<string, unknown>[]): Promise<Uint8Array> {
+async function formWith(
+  fields: readonly Record<string, unknown>[],
+  file: Uint8Array = CHANGE_FIXTURE_PDF,
+): Promise<Uint8Array> {
   const doc = await engine.open(
-    { kind: 'bytes', id: `author-${Math.random()}`, bytes: CHANGE_FIXTURE_PDF.slice() },
+    { kind: 'bytes', id: `author-${Math.random()}`, bytes: file.slice() },
     { scope: ['*'] },
   );
   const page = (await doc.pages.list()).pages[0]!.ref;
@@ -74,11 +79,50 @@ async function formWith(fields: readonly Record<string, unknown>[]): Promise<Uin
   return bytes;
 }
 
-/** The engine, with every change this session sends written down before it goes on. */
-function recording(inner: Engine, sent: ChangeOp[][]): Engine {
+/**
+ * A one-page file whose name tree holds `script`: what a document defines for all its fields,
+ * run when a scripts engine starts for it. The engine writes fields and no document script, so
+ * the file is put together by hand, and `formWith()` puts the fields in it.
+ */
+function fileWithDocumentScript(script: string): Uint8Array {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R /Names << /JavaScript << /Names [(library) 4 0 R] >> >> >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    `<< /S /JavaScript /JS (${script.replace(/[\\()]/g, (char) => `\\${char}`)}) >>`,
+  ];
+  let body = '%PDF-1.7\n';
+  const offsets = objects.map((object, index) => {
+    const offset = body.length;
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(body);
+}
+
+/**
+ * The engine, with every change this session sends written down before it goes on. While
+ * `readFails()` says so, the read of the form's fields fails.
+ */
+function recording(inner: Engine, sent: ChangeOp[][], readFails?: () => boolean): Engine {
+  const failing = (forms: object): object =>
+    new Proxy(forms, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target) as unknown;
+        if (prop === 'list' && readFails?.()) {
+          return () => Promise.reject(new Error('the form could not be read'));
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
   const record = (doc: DocumentHandle): DocumentHandle =>
     new Proxy(doc, {
       get(target, prop) {
+        if (prop === 'forms' && readFails) return failing(Reflect.get(target, prop, target));
         if (prop === 'apply') {
           return (change: Change, options: unknown) => {
             if ('ops' in change) sent.push([...change.ops]);
@@ -110,19 +154,26 @@ interface BootOptions {
   readonly scope?: readonly string[];
   /** What the app does the moment the document is open, before the form's fields are read. */
   readonly early?: (form: FormHostCapability) => Promise<unknown>;
+  /** While it says so, the engine's read of the form's fields fails. The session starts unread. */
+  readonly readFails?: () => boolean;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   const sent: ChangeOp[][] = [];
   const scripts = options.scripts ?? true;
+  // Every scripts engine this session starts, in the order they start.
+  const sandboxes: Awaited<ReturnType<typeof createQuickJsSandbox>>[] = [];
+  const sandboxFactory = async () => {
+    const sandbox = await createQuickJsSandbox();
+    sandboxes.push(sandbox);
+    return sandbox;
+  };
   const kernel = createKernel({
     clock: { ...timerClock, today: () => ({ year: 2026, month: 11, day: 29 }) },
-    engine: recording(engine, sent),
+    engine: recording(engine, sent, options.readFails),
     plugins: [
       interactionPlugin(),
-      ...(scripts
-        ? [actionsPlugin({ javascript: { enabled: true, sandboxFactory: createQuickJsSandbox } })]
-        : []),
+      ...(scripts ? [actionsPlugin({ javascript: { enabled: true, sandboxFactory } })] : []),
       formPlugin(options.config ?? {}),
     ],
   });
@@ -131,7 +182,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   } as never);
   const form = kernel.capability(FormToken);
   const early = await options.early?.(form);
-  await form.refresh();
+  if (!options.readFails) await form.refresh();
   // Every alert a script raises for the app, as the app's own adapter gets it.
   const alerts: string[] = [];
   if (scripts) {
@@ -141,7 +192,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
       alert: (message) => void alerts.push(message),
     });
   }
-  return { kernel, form, sent, alerts, early, destroy: () => kernel.destroy() };
+  return { kernel, form, sent, alerts, sandboxes, early, destroy: () => kernel.destroy() };
 }
 
 /** A check as names and messages: what is missing, and what a rule refuses. */
@@ -477,6 +528,189 @@ describe('validateValues(), with the document’s scripts on', () => {
       stop.abort();
       await expect(session.form.validateValues({ signal: stop.signal })).rejects.toMatchObject({
         code: 'operation-cancelled',
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('answers of one form: a value cleared while its rule runs is in one list, never both', async () => {
+    const bytes = await formWith([
+      { name: 'qty', required: true, actions: WHOLE_NUMBER, value: 'two' },
+    ]);
+    // The clearing is made at several moments after the check is asked for.
+    for (const turns of [0, 2, 8, 32]) {
+      const session = await boot(bytes);
+      try {
+        const { form } = session;
+        const checking = form.validateValues();
+        for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
+        const clearing = form.setValue(ref('qty'), { value: '' });
+        const check = said(await checking);
+        expect((await clearing).status).toBe('applied');
+        // The form before the clearing holds a value its rule refuses, the form after it holds
+        // none. The check is of one of the two.
+        expect([
+          { valid: false, missing: [], invalid: [['qty', NO_NUMBER('qty')]] },
+          { valid: false, missing: ['qty'], invalid: [] },
+        ]).toContainEqual(check);
+      } finally {
+        session.destroy();
+      }
+    }
+  });
+});
+
+describe('validateValues() and the form’s own scripts', () => {
+  /**
+   * What the document defines for all its fields: a helper the `code` field's rule calls, and a
+   * count that says whether `firstCall()` was called before. It greets whoever opens the file.
+   */
+  const LIBRARY =
+    'var calls = 0;\n' +
+    'function firstCall() { calls += 1; return calls === 1; }\n' +
+    'function threeCapitals(text) { return /^[A-Z]{3}$/.test(text); }\n' +
+    'app.alert("Opened");';
+  const COUNTED = [
+    {
+      name: 'code',
+      value: 'abc',
+      actions: {
+        validate: js(
+          'if (!threeCapitals(event.value)) { app.alert("Three capitals"); event.rc = false; }',
+        ),
+      },
+    },
+    {
+      name: 'once',
+      value: 'x',
+      actions: {
+        validate: js('if (!firstCall()) { app.alert("Asked before"); event.rc = false; }'),
+      },
+    },
+  ] as const;
+
+  it('leaves them as they were: after three checks, an edit is told what it is told in a session that never checked', async () => {
+    const bytes = await formWith(COUNTED, fileWithDocumentScript(LIBRARY));
+    const checked = await boot(bytes);
+    const control = await boot(bytes);
+    try {
+      for (let round = 0; round < 3; round += 1) {
+        // Each check has the document's helper, so `code` is named, and each hears the count's
+        // first call, so `once` never is.
+        expect(said(await checked.form.validateValues())).toEqual({
+          valid: false,
+          missing: [],
+          invalid: [['code', 'Three capitals']],
+        });
+      }
+      // The greeting of each check's own engine went with that engine.
+      expect(checked.alerts).toEqual([]);
+      for (const { form } of [checked, control]) {
+        // The first write is the count's first call in the form's own scripts, checked or not.
+        expect((await form.setValue(ref('once'), { value: 'y' })).status).toBe('applied');
+        expect((await form.setValue(ref('code'), { value: 'ABC' })).status).toBe('applied');
+        expect((await form.setValue(ref('once'), { value: 'z' })).status).toBe('rejected');
+      }
+      // The form's own scripts greet once, with the first write, in both sessions.
+      expect(checked.alerts).toEqual(['Opened', 'Asked before']);
+      expect(control.alerts).toEqual(checked.alerts);
+      // A check after the edits hears the first call again: it is no edit.
+      expect(said(await checked.form.validateValues())).toEqual({
+        valid: true,
+        missing: [],
+        invalid: [],
+      });
+      expect(checked.alerts).toEqual(['Opened', 'Asked before']);
+    } finally {
+      checked.destroy();
+      control.destroy();
+    }
+  });
+
+  it('starts a scripts engine for each check and throws it away', async () => {
+    const session = await boot(
+      await formWith([{ name: 'qty', actions: WHOLE_NUMBER, value: 'two' }]),
+    );
+    try {
+      const { form, sandboxes } = session;
+      expect(sandboxes).toHaveLength(0);
+      await form.validateValues();
+      await form.validateValues();
+      expect(sandboxes).toHaveLength(2);
+      await vi.waitFor(() =>
+        expect(sandboxes.map((sandbox) => sandbox.destroyed)).toEqual([true, true]),
+      );
+      // The form's own engine starts with the first write, and stays.
+      expect((await form.setValue(ref('qty'), { value: '2' })).status).toBe('applied');
+      await form.validateValues();
+      expect(sandboxes).toHaveLength(4);
+      await vi.waitFor(() =>
+        expect(sandboxes.map((sandbox) => sandbox.destroyed)).toEqual([true, true, false, true]),
+      );
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('a rule that runs out of time in a check costs the form’s own engine nothing', async () => {
+    const session = await boot(
+      await formWith([
+        { name: 'qty', actions: WHOLE_NUMBER },
+        { name: 'stuck', actions: { validate: js('while (true) {}') }, value: 'x' },
+      ]),
+    );
+    try {
+      const { form, sandboxes } = session;
+      expect((await form.setValue(ref('qty'), { value: '1' })).status).toBe('applied');
+      const own = sandboxes[0]!;
+      await expect(form.validateValues()).rejects.toMatchObject({ code: 'operation-failed' });
+      expect(own.destroyed).toBe(false);
+      // The next write runs in the engine the first one started.
+      expect((await form.setValue(ref('qty'), { value: 'one' })).status).toBe('rejected');
+      await vi.waitFor(() =>
+        expect(sandboxes.filter((sandbox) => !sandbox.destroyed)).toEqual([own]),
+      );
+    } finally {
+      session.destroy();
+    }
+  });
+});
+
+describe('validateValues(), when the form could not be read', () => {
+  it('rejects with the read’s error, and answers once the form can be read', async () => {
+    let fails = true;
+    const session = await boot(await formWith([{ name: 'who', required: true }]), {
+      readFails: () => fails,
+    });
+    try {
+      const { form } = session;
+      // An unread form has no fields to name: calling it valid would let it be submitted.
+      await expect(form.validateValues()).rejects.toMatchObject({
+        code: 'operation-failed',
+        message: 'the form could not be read',
+      });
+      // Asked again, it reads again.
+      await expect(form.validateValues()).rejects.toMatchObject({ code: 'operation-failed' });
+      fails = false;
+      expect(said(await form.validateValues())).toEqual({
+        valid: false,
+        missing: ['who'],
+        invalid: [],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('rejects `permission-denied` for a session that may not read the form', async () => {
+    const session = await boot(await formWith([{ name: 'who', required: true }]), {
+      scope: ['doc.open'],
+    });
+    try {
+      await expect(session.form.validateValues()).rejects.toMatchObject({
+        code: 'permission-denied',
+        permission: 'doc.forms.read',
       });
     } finally {
       session.destroy();

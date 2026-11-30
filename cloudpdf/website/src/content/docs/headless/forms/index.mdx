@@ -191,6 +191,15 @@ value a rule refuses, in page order, each as `{ field, message }`. `valid` is `t
   [pattern](#dates).
 - **It writes nothing.** No value changes, nothing is calculated or formatted, no alert reaches
   your UI, and <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw> doesn't fire.
+- **It leaves the scripts as they are.** The rules run in a scripts engine started for the check
+  and thrown away after it, with the values the form holds now and a fresh copy of the functions
+  and variables the document defines for all its fields. So a check never changes what the next
+  edit is told, and two checks of the same form say the same. What a script changed in a
+  variable earlier in the session isn't there for the check. The fields are checked in page
+  order in that one engine, so a rule sees what the rule of a field before it left there.
+- **It never calls a form valid that it couldn't check.** When the form's fields couldn't be
+  read, it reads them again, and rejects with that read's error when it fails too. It rejects as
+  well when a script can't run to its end.
 - **`message` is the rule's own:** what its script would say in an alert, such as "Invalid
   date/time: please ensure that the date/time exists". It's `null` for a rule that refuses
   without a word.
@@ -202,7 +211,8 @@ value a rule refuses, in page order, each as `{ field, message }`. `valid` is `t
 - **The day of signing is never listed,** as in `validate()`.
 
 `validate()` stays the instant check: it answers at once, from what the form shows.
-`validateValues()` waits for the values on their way to be written first.
+`validateValues()` waits for the values on their way to be written first. Its whole answer is of
+one form, the one shown when its turn came: a value changed while the rules run is no part of it.
 
 <Example name="form/validate-values" />
 

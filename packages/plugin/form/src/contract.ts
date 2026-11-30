@@ -796,9 +796,16 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    * against its field's `format`, and nothing else is. An empty field breaks
    * no rule, and the day of signing is never listed. `valid` is `true` when
    * `missing` and `invalid` are both empty. It takes its turn after the values
-   * on their way, changes no value, runs no calculation or format script,
-   * raises no alert and fires no event. Rejects `operation-failed` when a
-   * script can't run to its end, `operation-cancelled`.
+   * on their way, and its whole answer is of the form as it shows then. It
+   * changes no value, runs no calculation or format script, raises no alert
+   * and fires no event. The scripts run in an engine started for the check
+   * and thrown away after it, with the document's own scripts run afresh and
+   * the fields checked in page order: the form's scripts are as they were, two
+   * checks of one form say the same, and what a script changed in a variable
+   * earlier in the session isn't there for the check. A form that could not
+   * be read is read again, and never called valid: rejects with that read's
+   * error, `permission-denied` without `doc.forms.read`, `operation-failed`
+   * when a script can't run to its end, `operation-cancelled`.
    */
   validateValues(options?: OperationOptions): Promise<FormValuesValidation>;
   /** Every value, keyed by full name, as plain data. Fields without a value are left out. */

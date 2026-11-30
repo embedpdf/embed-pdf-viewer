@@ -2,15 +2,26 @@
  * The one ScriptHost per document. The `javascript.enabled` setting, as it is
  * when the document opens, decides whether a realm factory exists; the
  * factory carries the session environment and mints this document's own
- * realm here, and detached realms on demand (host lens): one environment, any
- * number of isolated realms.
+ * realm here, and on demand (host lens) detached realms and scratch realms of
+ * this document: one environment, any number of isolated realms.
  */
 import { javaScriptProgramFromActionTree, type ScriptTransaction } from '@embedpdf/core-acrojs';
 
 import type { ActionsScriptEnvironment } from '../contract';
-import type { ActionsHostCapability } from '../host-contract';
+import type { ActionsHostCapability, ScriptRealmTarget } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
-import { createScriptRealmFactory } from './environment';
+import { createScriptRealmFactory, type ScriptRealmFactory } from './environment';
+
+/** A realm minted for `target`, whose lifetime is its caller's. */
+function mint(realms: ScriptRealmFactory, target: ScriptRealmTarget) {
+  const host = realms.realmFor(target);
+  return {
+    transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>) =>
+      host.transaction(body),
+    budget: realms.budget,
+    destroy: () => host.destroy(),
+  };
+}
 
 export function createRealm(
   ctx: ActionsContext,
@@ -25,18 +36,18 @@ export function createRealm(
         ctx.doc,
       )
     : null;
-  const scriptHost = realms
-    ? realms.realmFor({
-        doc: ctx.doc,
-        document: () => ctx.document(),
-        bootSources: async () => {
-          const snapshot = await readDocumentActions();
-          return (snapshot?.nameTreeScripts ?? []).map(({ action }) =>
-            javaScriptProgramFromActionTree(action),
-          );
-        },
-      })
-    : null;
+  // What a realm of this document is minted for: its own, and each scratch realm.
+  const own: ScriptRealmTarget = {
+    doc: ctx.doc,
+    document: () => ctx.document(),
+    bootSources: async () => {
+      const snapshot = await readDocumentActions();
+      return (snapshot?.nameTreeScripts ?? []).map(({ action }) =>
+        javaScriptProgramFromActionTree(action),
+      );
+    },
+  };
+  const scriptHost = realms ? realms.realmFor(own) : null;
   if (scriptHost) ctx.cleanup(() => scriptHost.destroy());
 
   return {
@@ -50,15 +61,8 @@ export function createRealm(
                 scriptHost.transaction(body),
               budget: realms.budget,
             },
-            createDetachedScriptRealm: (target) => {
-              const host = realms.realmFor(target);
-              return {
-                transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>) =>
-                  host.transaction(body),
-                budget: realms.budget,
-                destroy: () => host.destroy(),
-              };
-            },
+            createDetachedScriptRealm: (target) => mint(realms, target),
+            createScratchScriptRealm: () => mint(realms, own),
           }
         : {}),
     } satisfies Partial<ActionsHostCapability>,
