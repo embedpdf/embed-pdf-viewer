@@ -4,12 +4,13 @@
  * feed, the text being typed, and the actions plugin's executors and sinks.
  * Same runtime token as the public one, typed wider.
  */
-import { createHostToken } from '@embedpdf/core';
+import { createHostToken, type BatchResult, type OperationOptions } from '@embedpdf/core';
 import type { TextEditorLayout } from '@embedpdf/core-form';
 import type {
   AnnotationRef,
   FormEffect,
   FormFieldRef,
+  FormSnapshot,
   PageRef,
   PdfActionTargetRef,
 } from '@embedpdf/engine-core/runtime';
@@ -29,6 +30,7 @@ import type {
   FormCapability,
   FormCommitResult,
   FormSetValueResult,
+  FormValuesValidation,
   FormWidgetAnchor,
 } from './contract';
 import type { Box, ShownWidget } from './model';
@@ -186,10 +188,57 @@ export interface FormHostCapability extends FormCapability {
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape
    * `discardDraftText`. A download writes a draft first, like Acrobat commits the field being
    * edited before it saves. `commitDraftText` resolves `null` when there's nothing to write.
+   *
+   * A draft is the text a box holds that its field doesn't, and it leaves in no other way than
+   * these: the form takes it; text is typed in its place; `discardDraftText` gives it up; or,
+   * once its box was left, its field takes another value. So a draft the form's own rules
+   * refuse stays, and a signing is refused for it (`commitDraftTexts`). Call `discardDraftText`
+   * when a box that was left shows its field's value again and is left once more. When
+   * `commitDraftText` rejects, the write failed and the draft is gone: the box puts the field's
+   * value back.
    */
   draftText(field: FormFieldRef, text: string): void;
   commitDraftText(field: FormFieldRef): Promise<FormSetValueResult | null>;
   discardDraftText(field: FormFieldRef): void;
+  /**
+   * Write every field's draft: what a signing does before the engine prepares it, so the text
+   * someone is still typing is what gets checked and signed. Resolves each draft's result, in
+   * no order. One the form's own rules refuse is `rejected`: its field keeps the value it had,
+   * and the draft stays. Text whose box may still hold the cursor is written again by the next
+   * call, since a rule may take it by then. The refused text of a box that was left
+   * (`commitDraftText`) is told as `rejected` each time and not written again: the page shows
+   * what the field kept by then. Rejects as `setValue()` does when a write fails; that draft
+   * stays too, and the next call writes it. A download writes drafts as well, each once: it
+   * leaves a refused one in its box.
+   */
+  commitDraftTexts(): Promise<readonly FormSetValueResult[]>;
+  /**
+   * Write today's date into the session's own `date-signed` fields, whatever they hold, as one
+   * change and one step to undo: `ctx.clock`'s day, in each field's date pattern, else
+   * `yyyy-mm-dd`, as `prefill()` writes it. The signature plugin's `finish()` calls it before
+   * it checks the form, since a rule of the form may read that day, and so the revision the
+   * signature covers holds the day of signing. It writes no other value. A field the session may not fill in is left out; one anyone fills in is
+   * skipped (`'for-anyone'`), and so is one that holds today's date already (`'filled'`). A
+   * write the engine refuses is in `failed`, and then none of them is written. Fires
+   * `onValueChanged` per field. Rejects `operation-cancelled`.
+   */
+  setSigningDate(options?: OperationOptions): Promise<BatchResult<FormFieldRef, FormFieldRef>>;
+  /**
+   * `validateValues()` of the form as the engine holds it: read from the engine for this check,
+   * with none of this session's pending changes in it, and with the form that was read. For a
+   * caller that has made the engine refuse changes and must judge exactly what it holds: the
+   * signature plugin's `finish()`, between preparing a signing and asking the key to sign.
+   * `validateValues()` checks the form as the user sees it, where a change may still be
+   * refused. It runs the same rules in a realm of its own, writes nothing, and doesn't change
+   * what the form plugin shows. Rejects as `validateValues()` does.
+   */
+  validateConfirmed(options?: OperationOptions): Promise<FormConfirmedValidation>;
+}
+
+/** What `validateConfirmed()` resolves: the check, and the form it was made of. */
+export interface FormConfirmedValidation extends FormValuesValidation {
+  /** The form as the engine holds it: every field and every box of the form that was checked. */
+  readonly snapshot: FormSnapshot;
 }
 
 export const FormToken = createHostToken<FormHostCapability>(PublicFormToken);

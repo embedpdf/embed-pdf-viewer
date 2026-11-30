@@ -324,7 +324,7 @@ export const PREVIEW_Z_INDEX = 1;
 
 /**
  * The stacking of what isn't made yet, above the layers after the annotation layer: a tool's
- * preview (`ghost`) and a drawing in progress (`draft`), and the armed stamp's preview, rise
+ * preview (`ghost`) and a drawing in progress (`draft`), and a stamp's ghost image, rise
  * above the form's fields, so a field's tint doesn't hide them. `undefined` for anything else,
  * which stacks in the order of the layers. A page surface is a stacking context of its own
  * (`isolation: isolate`), so this stays inside its page.

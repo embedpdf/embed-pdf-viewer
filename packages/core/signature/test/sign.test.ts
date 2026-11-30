@@ -553,3 +553,109 @@ describe('signing with a timestamp', () => {
     });
   });
 });
+
+describe('a last look after the prepare', () => {
+  let engine: Engine;
+  let signer: TestSigner;
+  let bytes: Uint8Array;
+  let opened = 0;
+
+  beforeAll(async () => {
+    engine = createLocalEngine({ runtime: { prefer: 'wasm' } });
+    signer = await createTestSigner({ commonName: 'EmbedPDF test signer' });
+    bytes = new Uint8Array(await readFile(resolve(fixtures, 'unsigned_sigfield.pdf')));
+  });
+  afterAll(async () => {
+    await engine.destroy();
+  });
+
+  /** Run `body` on a fresh copy of the unsigned document, with a text field `note` in it. */
+  async function withDocument<T>(
+    body: (doc: DocumentHandle, note: { kind: 'fqn'; name: string }) => Promise<T>,
+  ): Promise<T> {
+    const doc = await engine.open({ kind: 'bytes', id: `after-prepare-${opened++}`, bytes });
+    try {
+      const page = (await doc.pages.list()).pages[0]!.ref;
+      await doc.forms.create({
+        kind: 'text',
+        name: 'note',
+        widgets: [{ page, rect: { x: 20, y: 20, width: 160, height: 22 } }],
+      } as never);
+      await doc.forms.setValue({ kind: 'fqn', name: 'note' }, { value: 'as checked' });
+      return await body(doc, { kind: 'fqn', name: 'note' });
+    } finally {
+      await doc.close();
+    }
+  }
+
+  /** A raw key over `signer` that counts how often it signs. */
+  function counting(): RawSigner & { signed: number } {
+    const key = {
+      ...signer,
+      signed: 0,
+      sign: (data: Uint8Array) => (key.signed++, signer.sign(data)),
+    };
+    return key;
+  }
+
+  const noteOf = async (doc: DocumentHandle) => {
+    const note = (await doc.forms.list()).fields.find((each) => each.name === 'note');
+    return note && 'value' in note ? note.value : undefined;
+  };
+
+  test('afterPrepare runs between the prepare and the key: the document takes no change by then', async () => {
+    await withDocument(async (doc, note) => {
+      const key = counting();
+      const seen: unknown[] = [];
+      const result = await sign(doc, {
+        field,
+        key,
+        afterPrepare: async (prepared) => {
+          seen.push(prepared.signingId.length > 0, key.signed);
+          // What is read now is what the signature covers, and nothing changes it.
+          seen.push(await noteOf(doc));
+          seen.push(
+            await doc.forms.setValue(note, { value: 'too late' }).then(
+              () => 'written',
+              (error: EngineError) => error.code,
+            ),
+          );
+          seen.push(await noteOf(doc));
+        },
+      });
+      expect(seen).toEqual([true, 0, 'as checked', EngineErrorCode.SigningPending, 'as checked']);
+      expect(key.signed).toBe(1);
+      expect(result.signature.signed).toBe(true);
+    });
+  });
+
+  test('afterPrepare that rejects stops the signing: the key signs nothing and nothing is pending', async () => {
+    await withDocument(async (doc, note) => {
+      const key = counting();
+      const stop = new Error('not what was checked');
+      await expect(
+        sign(doc, {
+          field,
+          key,
+          afterPrepare: () => {
+            throw stop;
+          },
+        }),
+      ).rejects.toBe(stop);
+      expect(key.signed).toBe(0);
+      expect((await doc.signatures.list()).signatures[0]!.signed).toBe(false);
+      // The candidate was cancelled: the document takes changes again, and the same field signs.
+      await doc.forms.setValue(note, { value: 'changed after' });
+      await sign(doc, { field, key });
+      expect((await doc.signatures.list()).signatures[0]!.signed).toBe(true);
+      expect(key.signed).toBe(1);
+    });
+  });
+
+  test('without afterPrepare nothing changes', async () => {
+    await withDocument(async (doc) => {
+      const result = await sign(doc, { field, key: signer });
+      expect(result.signature.signed).toBe(true);
+    });
+  });
+});

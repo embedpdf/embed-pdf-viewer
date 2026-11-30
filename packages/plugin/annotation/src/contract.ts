@@ -285,8 +285,9 @@ export type AnnotationConfig = DeepPartial<AnnotationSettings>;
 // ── what the capability hands out ────────────────────────────────────────────
 
 /**
- * The armed stamp's ghost: its image, see-through, in the box a click at the
- * pointer would place it in (page space). Every other tool's ghost paints
+ * A stamp's ghost: its image, see-through, in the box a click at the pointer
+ * would place it in (page space). The stamp is the armed one, or the tool's
+ * fixed bytes (`source: { kind: 'bytes' }`). Every other tool's ghost paints
  * with the page's items (`source: 'ghost'`).
  */
 export interface ImageGhost {
@@ -297,6 +298,15 @@ export interface ImageGhost {
   readonly rot: number;
   /** How opaque it paints (0–1); `--epdf-ghost-opacity` wins over it. */
   readonly opacity: number;
+  /**
+   * The stamp's image at a device pixel width, rendered once per size bucket
+   * (`previewBucket`). The same function while the ghost shows the same stamp,
+   * so a layer loads a new image only when the stamp or the bucket changes.
+   * Each call returns bytes of its own, which the caller may keep or transfer.
+   * `null` when the stamp has no image a browser can paint (PDF bytes without
+   * a `preview`).
+   */
+  readonly preview: StampPreviewProvider | null;
   /**
    * What the ghost sits in, when a sibling plugin's click puts the stamp into something that is
    * already on the page (the signature plugin's mark into a form field's box): its address, so

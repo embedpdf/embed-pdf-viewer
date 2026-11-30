@@ -259,6 +259,11 @@ export {
   type FieldLocksSigning,
 } from './conformance/runFieldLocksConformance';
 export {
+  runSigningFlowConformance,
+  type SigningFlowConformanceOptions,
+  type SigningFlowSigning,
+} from './conformance/runSigningFlowConformance';
+export {
   FIELD_PLACEHOLDER_PDF,
   FIELD_PLACEHOLDER_SIGNED_PDF,
   FIELD_PLACEHOLDER_TOKENS,

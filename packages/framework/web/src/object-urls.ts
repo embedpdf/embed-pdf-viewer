@@ -4,7 +4,7 @@
  * here when a view shows the picture and revoked when it lets go:
  *
  * - {@link objectUrlOf}: bytes (a stamp's gallery preview) as a URL, now;
- * - {@link loadObjectUrl}: bytes still to load (the armed stamp's ghost);
+ * - {@link loadObjectUrl}: bytes still to load (a stamp's ghost);
  * - {@link loadAppearanceUrls}: a page's pictures of its annotations or its
  *   form widgets, every state; {@link shownAppearance} picks the one an item
  *   shows, and {@link bakedAppearanceOf} gives it as a renderer's `appearance`.

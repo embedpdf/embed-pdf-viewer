@@ -14,6 +14,7 @@ import { createServices, type SignatureContext } from './services';
 import { createSignaturesMirror } from './sync/signatures';
 import { createValidation } from './sync/validation';
 import { createFills } from './write/fill';
+import { createFinishing } from './write/finish';
 import { createPlacement, createTarget } from './write/place';
 import { createSigning } from './write/sign';
 import { createValidationInfo } from './write/validation-info';
@@ -31,12 +32,14 @@ export function createSignatureController(ctx: SignatureContext) {
   const reads = createSignatureReads(ctx, services, signatures.mirror);
   const judging = createJudging(ctx, services, validation, signatures.mirror, reads);
 
-  // Writes: the sign-here target, validation data, sealing, visual fills, the destination rule.
+  // Writes: the sign-here target, validation data, sealing, visual fills, the destination rule,
+  // and sealing as the last step.
   const target = createTarget(ctx, services, reads);
   const validationInfo = createValidationInfo(ctx, services, reads, validation);
   const signing = createSigning(ctx, services, reads, target, signatures, validationInfo);
   const fills = createFills(ctx, services, reads, target);
   const placement = createPlacement(ctx, services, reads, signing, fills);
+  const finishing = createFinishing(ctx, services, reads, signatures, signing);
 
   const api: SignatureCapability = composeApi('signature', [
     settings.api,
@@ -47,6 +50,7 @@ export function createSignatureController(ctx: SignatureContext) {
     validationInfo.api,
     fills.api,
     placement.api,
+    finishing.api,
     {
       // Authority twins and the events are services, not areas.
       canSign: authority.canSign,

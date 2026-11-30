@@ -58,6 +58,14 @@ export function createSignatureReads(
     },
   );
 
+  /**
+   * The signature fields that are the session's to sign and aren't signed, in document order:
+   * what `finish()` picks from. Another signer's fields, and a field an earlier signature
+   * locked, are left out (`canSign`).
+   */
+  const listOwnUnsigned = (): readonly FormFieldRef[] =>
+    lists().unsigned.filter((field) => authority.canSign(field));
+
   const findSignature = (field: SignatureFieldAddress): Signature | null => {
     const current = snapshot();
     if (!current) return null;
@@ -97,6 +105,7 @@ export function createSignatureReads(
   return {
     snapshot,
     findSignature,
+    listOwnUnsigned,
     getVerdict,
     api: {
       getSnapshot: snapshot,
@@ -111,6 +120,7 @@ export function createSignatureReads(
       isBusy: () => ctx.state.get().busy,
       getMode: authority.mode,
       getTarget: () => ctx.state.get().target,
+      canFinish: () => listOwnUnsigned().length > 0,
     } satisfies Partial<SignatureCapability>,
   };
 }

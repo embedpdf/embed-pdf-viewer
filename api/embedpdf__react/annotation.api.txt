@@ -92,7 +92,7 @@ FlagKey [TypeAliasDeclaration] (from packages/core/annotation/src/kinds/define.t
 GhostPolicy [TypeAliasDeclaration] (from packages/plugin/annotation/src/tools/definitions.ts): export type GhostPolicy = boolean |{ opacity: number} ;
 HandleProps [InterfaceDeclaration]: export interface HandleProps{ at: Point; size: number; rotation: number; kind: HandleRole; active: boolean; }
 HandleRole [TypeAliasDeclaration] (from packages/core/annotation/src/types.ts): export type HandleRole = 'corner' | 'side' | 'point';
-ImageGhost [InterfaceDeclaration] (from packages/plugin/annotation/src/contract.ts): export interface ImageGhost{ readonly page: PageRef; readonly box: Rect; readonly rot: number; readonly opacity: number; readonly into?: AnnotationRef; }
+ImageGhost [InterfaceDeclaration] (from packages/plugin/annotation/src/contract.ts): export interface ImageGhost{ readonly page: PageRef; readonly box: Rect; readonly rot: number; readonly opacity: number; readonly preview: StampPreviewProvider | null; readonly into?: AnnotationRef; }
 ImageGhostPlace [TypeAliasDeclaration] (from packages/plugin/annotation/src/contract.ts): export type ImageGhostPlace = Pick<ImageGhost, 'page' | 'box' | 'rot' | 'into'>;
 InkAuthoringOptions [InterfaceDeclaration] (from packages/plugin/annotation/src/tools/definitions.ts): export interface InkAuthoringOptions{ groupStrokesMs?: number; straighten?: InkStraightenOptions; }
 LineEnding [TypeAliasDeclaration] (from packages/engine/core/src/annotation/primitives.ts): export type LineEnding = | 'none' | 'square' | 'circle' | 'diamond' | 'open-arrow' | 'closed-arrow' | 'butt' | 'r-open-arrow' | 'r-closed-arrow' | 'slash';

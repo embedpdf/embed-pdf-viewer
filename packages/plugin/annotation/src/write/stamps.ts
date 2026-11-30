@@ -28,7 +28,7 @@ import { setGhostAt, setGhostIn } from '../model';
 import type { AnnotationContext, AnnotationServices } from '../services';
 import type { Applied } from '../services/store';
 import { appliedAnnotationOf } from './outcomes';
-import { ARMED_STAMP_TOOL_ID } from '../tools/definitions';
+import { ARMED_STAMP_TOOL_ID, type ResolvedTool } from '../tools/definitions';
 
 /** Bytes that aren't a picture a stamp can show. */
 const notAPicture = (): PluginError =>
@@ -39,37 +39,53 @@ const notAPicture = (): PluginError =>
   );
 
 /**
- * The armed stamp-tool payload: the bytes the next click places, plus the
- * PDF-point placement size (derived from the sniffed intrinsic aspect).
- * Transient tool state — deliberately not in the model: it is never
- * rendered, never synced, and dies with the tool. `preview` is the
- * browser-paintable render for the hover ghost, and the look of each stamp
- * it places until the engine's picture of it exists.
+ * Stamp bytes read for a click: the bytes it places, plus the PDF-point
+ * placement size (derived from the sniffed intrinsic aspect). Transient tool
+ * state, deliberately not in the model: it is never rendered, never synced,
+ * and dies with the tool. `preview` is the browser-paintable render for the
+ * hover ghost, and the look of each stamp it places until the engine's
+ * picture of it exists.
  */
-interface ArmedStamp {
-  source: BinarySource;
+interface StampPayload {
+  /**
+   * The bytes as they were read: the size and the preview come from them, so
+   * the click places them, not the caller's source, which may have changed since.
+   */
+  bytes: Uint8Array;
   /** The desired placement size (PDF points, pre page-clamp). */
   width: number;
   height: number;
-  /** Resolution-aware ghost source, one render per bucket for this arm; null = no ghost. */
+  /** Resolution-aware ghost source, one render per bucket; null = no ghost. */
   preview: StampPreviewProvider | null;
+}
+
+/** The armed payload: the bytes `stamps.arm()` read, and the stamp's identity. */
+interface ArmedStamp extends StampPayload {
   name?: string;
   subject?: string;
 }
 
-/** The bytes of a stamp source; its declared type and name don't matter, the engine sniffs. */
-const bytesOf = (source: BinarySource): Uint8Array | Blob =>
-  source instanceof Uint8Array || !('data' in source) ? source : source.data;
+/**
+ * A preview as a request gets it: bytes of its own. Whoever asks may keep or
+ * transfer them (a layer posting them to a worker), so the bytes kept here are
+ * never handed out: a transfer changes no later request, and not the bytes a
+ * click places, which a raster stamp's preview shares a buffer with.
+ */
+const ownedCopy = (preview: ArmedStampPreview): ArmedStampPreview => ({
+  ...preview,
+  bytes: preview.bytes.slice(),
+});
 
-/** Fixed bytes as a provider: the same image at every size. */
+/** Fixed bytes as a provider: the same image at every size, a copy per request. */
 const fixedPreview = (bytes: Uint8Array, mimeType?: string): StampPreviewProvider => {
   const preview: ArmedStampPreview = { bytes, ...(mimeType ? { mimeType } : {}) };
-  return async () => preview;
+  return async () => ownedCopy(preview);
 };
 
 /**
  * `provider`, asked once per size bucket (`previewBucket`): a zoom asks for
- * no new render inside a bucket. A render that fails is logged, and is none.
+ * no new render inside a bucket, and each request gets a copy of the bucket's
+ * render. A render that fails is logged, and is none.
  */
 const cachedPreview = (provider: StampPreviewProvider): StampPreviewProvider => {
   const renders = new Map<number, Promise<ArmedStampPreview | null>>();
@@ -83,7 +99,7 @@ const cachedPreview = (provider: StampPreviewProvider): StampPreviewProvider => 
       });
       renders.set(bucket, render);
     }
-    return render;
+    return render.then((preview) => preview && ownedCopy(preview));
   };
 };
 
@@ -129,6 +145,21 @@ const desiredStampSize = (
   return { width: targetWidth, height: targetWidth * (intrinsic.height / intrinsic.width) };
 };
 
+/** A stamp source read at its own size, or `null` for bytes that aren't a picture (logged). */
+async function readStampSource(source: BinarySource): Promise<StampPayload | null> {
+  const resolved = await resolveBinarySource(source);
+  const meta = sniffBinaryMetadata(resolved.bytes);
+  if (!meta) {
+    console.error('[annotation]', notAPicture().message);
+    return null;
+  }
+  const preview = await previewOf({}, resolved.bytes, meta.mimeType);
+  return { bytes: new Uint8Array(resolved.bytes), ...desiredStampSize(meta), preview };
+}
+
+/** What a tool without fixed bytes reads: nothing. */
+const NO_STAMP: Promise<StampPayload | null> = Promise.resolve(null);
+
 /**
  * Stamps: arming a payload for the next click, and the one engine write
  * both the armed and the click-to-place paths funnel through.
@@ -160,6 +191,52 @@ export function createStamps(
     looks.delete(record.id);
     return null;
   };
+
+  /** The reads of the tools' fixed bytes (`{ kind: 'bytes' }`), one per source. */
+  const toolReads = new WeakMap<BinarySource, Promise<StampPayload | null>>();
+  /** What those reads gave, once they are done. */
+  const toolStamps = new WeakMap<BinarySource, StampPayload | null>();
+
+  /**
+   * Read a tool's fixed bytes as arming reads them, once per source: its click
+   * places them and its ghost shows them. Readers wake when the read is done.
+   * Resolves `null` for a tool without fixed bytes, and for bytes that aren't
+   * a picture; a source that fails to load is read again at the next ask.
+   */
+  const readToolStamp = (tool: ResolvedTool): Promise<StampPayload | null> => {
+    const spec = tool.source;
+    if (spec?.kind !== 'bytes') return NO_STAMP;
+    const { source } = spec;
+    let read = toolReads.get(source);
+    if (!read) {
+      read = readStampSource(source).then(
+        (stamp) => {
+          toolStamps.set(source, stamp);
+          ctx.notify();
+          return stamp;
+        },
+        (error: unknown) => {
+          toolReads.delete(source);
+          console.error('[annotation] stamp bytes could not be read:', error);
+          return null;
+        },
+      );
+      toolReads.set(source, read);
+    }
+    return read;
+  };
+
+  /**
+   * The stamp a click with `tool` places, as far as it is known now: the armed
+   * one, else the tool's fixed bytes once {@link readToolStamp} has read them.
+   * `null` while they are read, and for a tool whose click asks for its bytes.
+   */
+  const clickStamp = (tool: ResolvedTool): StampPayload | null => {
+    if (armed) return armed;
+    const spec = tool.source;
+    return spec?.kind === 'bytes' ? (toolStamps.get(spec.source) ?? null) : null;
+  };
+
   /** The public face of the armed payload: a new object on every arm, null when disarmed. */
   let armedInfo: ArmedStampInfo | null = null;
   /**
@@ -176,14 +253,14 @@ export function createStamps(
 
   const armStamp = async (input: StampInput, options: OperationOptions = {}): Promise<void> => {
     // Resolve + sniff up front: a bad payload fails here (at the button),
-    // not at the click. The original `source` is kept for the create call:
-    // the engine normalizes it again from scratch.
+    // not at the click. The click places the bytes read here, which its size
+    // and preview come from.
     const resolved = await ctx.cancellable(options.signal, resolveBinarySource(input.source));
     const meta = sniffBinaryMetadata(resolved.bytes);
     if (!meta) throw notAPicture();
     const preview = await previewOf(input, resolved.bytes, meta.mimeType);
     armed = {
-      source: input.source,
+      bytes: new Uint8Array(resolved.bytes),
       ...desiredStampSize(meta, input.targetWidth, input.intrinsicSize),
       preview,
       ...(input.name !== undefined ? { name: input.name } : {}),
@@ -235,7 +312,7 @@ export function createStamps(
   const createStampAt = (
     pageObjectNumber: number,
     point: Point,
-    source: BinarySource,
+    bytes: Uint8Array,
     desired: { width: number; height: number },
     look: StampPreviewProvider | null,
     rotCW = 0,
@@ -260,7 +337,7 @@ export function createStamps(
             ...(identity.name !== undefined ? { name: identity.name } : {}),
             ...(identity.subject !== undefined ? { subject: identity.subject } : {}),
           },
-          resources: { appearance: bytesOf(source) },
+          resources: { appearance: bytes },
         },
       ],
       { select },
@@ -284,13 +361,13 @@ export function createStamps(
   const stageStampAt = (
     pageObjectNumber: number,
     point: Point,
-    source: BinarySource,
+    bytes: Uint8Array,
     desired: { width: number; height: number },
     look: StampPreviewProvider | null,
     rotCW = 0,
     identity: { name?: string; subject?: string } = {},
   ): boolean => {
-    const placed = createStampAt(pageObjectNumber, point, source, desired, look, rotCW, identity);
+    const placed = createStampAt(pageObjectNumber, point, bytes, desired, look, rotCW, identity);
     if (!placed) return false;
     const toolId = tools.activeTool()?.id;
     placed
@@ -320,7 +397,7 @@ export function createStamps(
     const placed = createStampAt(
       page.objectNumber,
       placement.center,
-      input.source,
+      new Uint8Array(resolved.bytes),
       desiredStampSize(meta, placement.targetWidth ?? input.targetWidth, input.intrinsicSize),
       look,
       placement.rotation ?? 0,
@@ -357,7 +434,7 @@ export function createStamps(
     return stageStampAt(
       pageObjectNumber,
       point,
-      payload.source,
+      payload.bytes,
       { width: payload.width, height: payload.height },
       payload.preview,
       tools.uprightRotFor(displayRotation),
@@ -368,31 +445,22 @@ export function createStamps(
     );
   };
 
-  /** Sniff a stamp source (rejecting non-image bytes) and place it at its
-   *  intrinsic size (fit to the page in {@link createStampAt}); `targetWidth`
-   *  overrides the width, aspect preserved. */
-  const placeStampSource = async (
+  /** Place read stamp bytes at their own size (fit to the page in {@link createStampAt}). */
+  const placeStampPayload = (
     pageObjectNumber: number,
     point: Point,
-    source: BinarySource,
+    stamp: StampPayload | null,
     rotCW: number,
-    targetWidth?: number,
-  ): Promise<void> => {
-    const resolved = await resolveBinarySource(source);
-    const meta = sniffBinaryMetadata(resolved.bytes);
-    if (!meta) {
-      console.error('[annotation]', notAPicture().message);
-      return;
-    }
-    const look = await previewOf({}, resolved.bytes, meta.mimeType);
-    stageStampAt(pageObjectNumber, point, source, desiredStampSize(meta, targetWidth), look, rotCW);
+  ): void => {
+    if (stamp) stageStampAt(pageObjectNumber, point, stamp.bytes, stamp, stamp.preview, rotCW);
   };
 
   /**
    * Click-to-place: resolve the active tool's source spec. Fixed `bytes` place
-   * immediately; a `'prompt'` source asks the installed provider, then places on
-   * resolve — dropping the placement if it was cancelled, or if the tool or
-   * document changed while the picker was open (the intent expired).
+   * once read (read once per source, as the ghost shows them); a `'prompt'`
+   * source asks the installed provider, then places on resolve — dropping the
+   * placement if it was cancelled, or if the tool or document changed while
+   * the picker was open (the intent expired).
    */
   const requestStampAt = (
     pageObjectNumber: number,
@@ -407,22 +475,18 @@ export function createStamps(
     // source resolves the bytes later.
     const rotCW = tools.uprightRotFor(tool.upright ? displayRotation : undefined);
     if (spec.kind === 'bytes') {
-      void placeStampSource(pageObjectNumber, point, spec.source, rotCW);
+      void readToolStamp(tool).then((stamp) =>
+        placeStampPayload(pageObjectNumber, point, stamp, rotCW),
+      );
       return true;
     }
     // kind === 'prompt' — needs the environment: the one file-picker port.
-    return filePicker.promptAt(
-      tool,
-      pageObjectNumber,
-      point,
-      (picked) =>
-        void placeStampSource(
-          pageObjectNumber,
-          point,
-          picked.data instanceof ArrayBuffer ? new Uint8Array(picked.data) : picked.data,
-          rotCW,
-        ),
-    );
+    return filePicker.promptAt(tool, pageObjectNumber, point, (picked) => {
+      const source = picked.data instanceof ArrayBuffer ? new Uint8Array(picked.data) : picked.data;
+      void readStampSource(source).then((stamp) =>
+        placeStampPayload(pageObjectNumber, point, stamp, rotCW),
+      );
+    });
   };
 
   /** The `stamps` noun. */
@@ -443,7 +507,16 @@ export function createStamps(
       armed?.preview?.(devicePixelWidth ?? 0) ?? Promise.resolve(null),
   };
 
-  return { armed: () => armed, lookOf, placeArmedStamp, requestStampAt, stamps, api };
+  return {
+    armed: () => armed,
+    clickStamp,
+    readToolStamp,
+    lookOf,
+    placeArmedStamp,
+    requestStampAt,
+    stamps,
+    api,
+  };
 }
 
 export type Stamps = ReturnType<typeof createStamps>;

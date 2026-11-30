@@ -455,11 +455,18 @@ export interface AnnotationHostCapability extends AnnotationCapability {
     displayRotation?: Rotation,
   ): void;
   clearPlacementPreview(): void;
-  /** The armed stamp's ghost on a page, for the render layer's `<img>`. */
+  /**
+   * A stamp's ghost on a page, for the render layer's `<img>`: the armed stamp, or the hovered
+   * tool's fixed bytes. Its `preview` renders the image.
+   */
   getImageGhost(page: PageRef): ImageGhost | null;
   /** The armed stamp: a new object on every arm, null when nothing is armed. */
   getArmedStamp(): ArmedStampInfo | null;
-  /** Render the armed stamp's ghost preview for a device pixel width (cached per size bucket). */
+  /**
+   * Render the armed stamp's ghost preview for a device pixel width (cached per size bucket).
+   *
+   * @deprecated Use `getImageGhost(page)?.preview`, which also renders a tool's fixed stamp.
+   */
   renderArmedStampPreview(devicePixelWidth?: number): Promise<ArmedStampPreview | null>;
 
   // ── extension ──

@@ -1,7 +1,7 @@
 /**
  * The destination rule and the sign-here flow: a mark over a field is
- * signed, drawn, or handed to the chrome by mode; a free placement is a
- * stamp (one placement law, the stamp plugin's).
+ * signed, drawn (in `visual` and in `finish` mode), or handed to the chrome
+ * by mode; a free placement is a stamp (one placement law, the stamp plugin's).
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef } from '@embedpdf/engine-core/runtime';
@@ -125,6 +125,8 @@ export function createPlacement(
           result: await sign({ field: target.field, mark }, options),
         };
       case 'visual':
+      // Drawn in and not sealed, as in `visual`: `finish()` seals later, with the mark in it.
+      case 'finish':
         await fillField(target.field, mark, options);
         return { status: 'filled', field: target.field };
       case 'ask':

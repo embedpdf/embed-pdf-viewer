@@ -610,6 +610,62 @@ describe('createTextFieldEditor', () => {
     expect(editor.getState().draft).toBe('Ada');
   });
 
+  it('commits a typed edit on blur also when the form already shows its text', () => {
+    const { form, editor } = harness();
+    editor.focus();
+    editor.input('ada');
+    // A download or a signing is writing what the box holds: the form shows the text from
+    // the write's first step, and the layer hands the box what the form shows.
+    editor.setValue('ada');
+    expect(editor.getState()).toEqual({ focused: true, draft: 'ada' });
+    editor.blur();
+    // Equal strings are no sign that nothing was edited: the form may still refuse the text.
+    expect(form.discardDraftText).not.toHaveBeenCalled();
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
+    expect(editor.getState()).toEqual({ focused: false, draft: 'ada' });
+  });
+
+  it('keeps the typed text of such an edit when the form refuses it, and commits it once', async () => {
+    const { form, editor } = harness(async () => ({ status: 'rejected' }));
+    editor.focus();
+    editor.input('abc');
+    editor.setValue('abc'); // the write on its way, shown
+    editor.blur();
+    editor.setValue('Ada'); // the form took the text back
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
+    expect(form.discardDraftText).not.toHaveBeenCalled();
+  });
+
+  it('asks the form about a box someone typed in, also when the text is the field’s value again', () => {
+    const { form, editor } = harness();
+    editor.focus();
+    editor.input('Ada L');
+    editor.input('Ada');
+    editor.blur();
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
+    expect(form.discardDraftText).not.toHaveBeenCalled();
+    // The next visit, with nothing typed, gives nothing up that was not already settled.
+    editor.setValue('Ada');
+    editor.focus();
+    editor.blur();
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
+    expect(form.discardDraftText).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks the form again when a box nobody typed in is left still showing refused text', async () => {
+    const { form, editor } = harness(async () => ({ status: 'rejected' }));
+    editor.focus();
+    editor.input('abc');
+    editor.blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(editor.getState().draft).toBe('abc');
+    editor.focus();
+    editor.blur();
+    expect(form.commitDraftText).toHaveBeenCalledTimes(2);
+    expect(form.discardDraftText).not.toHaveBeenCalled();
+  });
+
   it('blurs on Enter in a one-line field only', () => {
     const { editor } = harness();
     expect(editor.keyDown('Enter', false)).toBe(true);

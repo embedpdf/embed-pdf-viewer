@@ -1368,6 +1368,71 @@ describe('the date of signing', () => {
     }
   });
 
+  it('setSigningDate() writes today over what the field holds, as one change, and nothing else', async () => {
+    const bytes = await formWith([
+      signedOn('dated', { format: { kind: 'date', pattern: 'dd/mm/yyyy' } }),
+      signedOn('plain', { value: '2026-11-20' }),
+      signedOn('theirs', { groupId: 'seller', value: '2026-11-20' }),
+      {
+        name: 'anyones',
+        purpose: 'date-signed',
+        readOnly: true,
+        assignment: { kind: 'anyone' },
+      },
+      { name: 'who', purpose: 'name', groupId: 'buyer' },
+    ]);
+    // The signer started four days ago, and seals today.
+    const started = await boot(bytes, { ...BUYER, today: { year: 2026, month: 11, day: 26 } });
+    let saved: Uint8Array;
+    try {
+      await started.form.prefill();
+      await started.form.setValue(ref('who'), { value: '' });
+      saved = await started.doc.download();
+    } finally {
+      started.destroy();
+    }
+    const buyer = await boot(saved, { ...BUYER, today: { year: 2026, month: 11, day: 30 } });
+    try {
+      const { form } = buyer;
+      expect(await buyer.truth()).toMatchObject({ dated: '26/11/2026', plain: '2026-11-20' });
+      const sentBefore = buyer.sent.length;
+
+      const result = await form.setSigningDate();
+      expect(result.applied).toEqual([form.get(ref('dated'))!.ref, form.get(ref('plain'))!.ref]);
+      expect(result.skipped).toEqual([
+        { ref: form.get(ref('anyones'))!.ref, reason: 'for-anyone' },
+      ]);
+      expect(result.failed).toEqual([]);
+      // One change holds both writes, each in its field's own pattern.
+      expect(buyer.sent.length).toBe(sentBefore + 1);
+      expect(await buyer.truth()).toEqual({
+        dated: '30/11/2026',
+        plain: '2026-11-30',
+        // Another signer's date, and one anyone fills in, are not this person's to write.
+        theirs: '2026-11-20',
+        anyones: '',
+        // A field the signer emptied stays empty: only the day of signing is written.
+        who: '',
+      });
+
+      // Today's date is in them already: nothing is written a second time.
+      const again = await form.setSigningDate();
+      expect(again.applied).toEqual([]);
+      expect(again.skipped).toEqual([
+        { ref: form.get(ref('dated'))!.ref, reason: 'filled' },
+        { ref: form.get(ref('plain'))!.ref, reason: 'filled' },
+        { ref: form.get(ref('anyones'))!.ref, reason: 'for-anyone' },
+      ]);
+      expect(buyer.sent.length).toBe(sentBefore + 1);
+
+      // One step back puts both dates back as they were.
+      await buyer.undo();
+      expect(await buyer.truth()).toMatchObject({ dated: '26/11/2026', plain: '2026-11-20' });
+    } finally {
+      buyer.destroy();
+    }
+  });
+
   it('a required day of signing is never still to fill in, whoever it is for', async () => {
     // As another tool or the engine's own API may write them: required, and one for anyone.
     const bytes = await formWith([

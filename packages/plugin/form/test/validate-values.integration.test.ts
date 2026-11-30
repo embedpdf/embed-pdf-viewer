@@ -7,6 +7,9 @@
  * scripts; with them off, a date or a time is checked against its pattern, and nothing else is.
  * The rules run in a scripts engine of the check's own, so the form's scripts are as they were
  * after it, and a form that could not be read is never called valid.
+ *
+ * `validateConfirmed()`, on the host lens, is the same check of the form the engine holds, read
+ * from it for the check: a change the form shows and the engine refuses is no part of it.
  */
 import { createKernel, timerClock, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
@@ -180,9 +183,25 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     sandboxes.push(sandbox);
     return sandbox;
   };
+  // The session's own handle on the document, for what a test asks the engine itself.
+  const opened: DocumentHandle[] = [];
+  const recorded = recording(engine, sent, options.readFails);
+  const capturing = new Proxy(recorded, {
+    get(target, prop) {
+      if (prop === 'open') {
+        return async (...args: Parameters<Engine['open']>) => {
+          const doc = await target.open(...args);
+          opened.push(doc);
+          return doc;
+        };
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
   const kernel = createKernel({
     clock: { ...timerClock, today: () => ({ year: 2026, month: 11, day: 29 }) },
-    engine: recording(engine, sent, options.readFails),
+    engine: capturing,
     plugins: [
       interactionPlugin(),
       ...(scripts ? [actionsPlugin({ javascript: { enabled: true, sandboxFactory } })] : []),
@@ -204,7 +223,16 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
       alert: (message) => void alerts.push(message),
     });
   }
-  return { kernel, form, sent, alerts, sandboxes, early, destroy: () => kernel.destroy() };
+  return {
+    kernel,
+    form,
+    doc: opened[0]!,
+    sent,
+    alerts,
+    sandboxes,
+    early,
+    destroy: () => kernel.destroy(),
+  };
 }
 
 /** A check as names and messages: what is missing, and what a rule refuses. */
@@ -895,6 +923,114 @@ describe('validateValues(), with the document’s scripts off', () => {
       ]);
     } finally {
       session.destroy();
+    }
+  });
+});
+
+describe('validateConfirmed(): the same check, of the form the engine holds', () => {
+  /** The order form with a signature field: a signing prepared on it makes the engine refuse changes. */
+  const SIGNABLE = [...ORDER, { kind: 'signature', name: 'sig' }] as const;
+
+  it('gives a settled form the answer validateValues() gives, with the form it read', async () => {
+    const session = await boot(await formWith(SIGNABLE));
+    try {
+      const { form, sent } = session;
+      await form.importValues({ qty: 'two', day: 'tomorrow' });
+      const shown = form.getSnapshot();
+      const before = sent.length;
+      const resynced = vi.fn();
+      form.onResynced(resynced);
+
+      const confirmed = await form.validateConfirmed();
+      expect(said(confirmed)).toEqual(said(await form.validateValues()));
+      expect(said(confirmed)).toEqual({
+        valid: false,
+        missing: ['who'],
+        invalid: [
+          ['qty', NO_NUMBER('qty')],
+          ['day', NO_DATE('day', 'dd/mm/yyyy')],
+        ],
+      });
+      expect(confirmed.snapshot.fields.map((field) => field.name)).toEqual(
+        shown!.fields.map((field) => field.name),
+      );
+      expect(confirmed.snapshot.fields.map((field) => field.name)).toContain('sig');
+      // Nothing is written, and what the form shows is the object it was: no reload, no event.
+      expect(sent).toHaveLength(before);
+      expect(form.getSnapshot()).toBe(shown);
+      expect(resynced).not.toHaveBeenCalled();
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('is of the form the engine holds: a change the engine refuses is no part of it', async () => {
+    const session = await boot(await formWith(SIGNABLE));
+    try {
+      const { form, doc } = session;
+      await form.setValue(ref('who'), { value: 'Dana Smith' });
+      expect(said(await form.validateConfirmed())).toEqual({
+        valid: true,
+        missing: [],
+        invalid: [],
+      });
+      // With a signing prepared the engine takes no change. The name is cleared all the same:
+      // the form shows it empty until the engine has answered.
+      const prepared = await doc.signatures.prepare({ field: ref('sig') });
+      const clearing = form.setValue(ref('who'), { value: '' });
+      const confirmed = await form.validateConfirmed();
+      expect(said(confirmed)).toEqual({ valid: true, missing: [], invalid: [] });
+      const who = confirmed.snapshot.fields.find((field) => field.name === 'who')!;
+      expect('value' in who && who.value).toBe('Dana Smith');
+      await expect(clearing).rejects.toMatchObject({ code: 'conflict' });
+
+      // Once it is cancelled the engine takes the change, and the check is of that form.
+      await doc.signatures.cancel(prepared.signingId);
+      expect((await form.setValue(ref('who'), { value: '' })).status).toBe('applied');
+      expect(said(await form.validateConfirmed()).missing).toEqual(['who']);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('runs the rules with the document’s scripts off too: a date against its pattern', async () => {
+    const session = await boot(await formWith(SIGNABLE), {
+      scripts: false,
+      config: { validation: 'none' },
+    });
+    try {
+      const { form } = session;
+      await form.setValue(ref('who'), { value: 'Dana Smith' });
+      await form.setValue(ref('day'), { value: 'tomorrow' });
+      expect(said(await form.validateConfirmed())).toEqual({
+        valid: false,
+        missing: [],
+        invalid: [['day', NO_DATE('day', 'dd/mm/yyyy')]],
+      });
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('is cancelled by its signal, and rejects for a session that may not read the form', async () => {
+    const bytes = await formWith(SIGNABLE);
+    const session = await boot(bytes);
+    try {
+      const stop = new AbortController();
+      stop.abort();
+      await expect(session.form.validateConfirmed({ signal: stop.signal })).rejects.toMatchObject({
+        code: 'operation-cancelled',
+      });
+    } finally {
+      session.destroy();
+    }
+    const blind = await boot(bytes, { scope: ['doc.open'], readFails: () => false });
+    try {
+      await expect(blind.form.validateConfirmed()).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+    } finally {
+      blind.destroy();
     }
   });
 });

@@ -1,11 +1,15 @@
 /**
  * Visual fills: the mark becomes the widget's appearance, nothing is sealed; a clear takes it
- * out. An image field (a push button that takes an image) takes the mark as its picture, through
+ * out. Each is one change on the document's change queue (the op
+ * `forms.setSignatureAppearance`), so it is one step of the history: an undo takes a placed
+ * mark out again, or brings back the one a clear or another mark replaced.
+ *
+ * An image field (a push button that takes an image) takes the mark as its picture, through
  * the form plugin's `setButtonImage()`: filling in, with the right to fill it in, and one step
  * to undo. That write refuses any other push button.
  */
-import { PluginError, type OperationOptions } from '@embedpdf/core';
-import type { FormFieldRef } from '@embedpdf/engine-core/runtime';
+import { PluginError, type ChangeLabel, type OperationOptions } from '@embedpdf/core';
+import type { ChangeOp, FormFieldRef } from '@embedpdf/engine-core/runtime';
 
 import type { Mark, SignatureCapability } from '../contract';
 import type { SignatureReads } from '../read/signatures';
@@ -46,7 +50,15 @@ export function createFills(
     if (signature?.signed) {
       throw new PluginError('conflict', 'signature', `'${signature.fieldName}' is signed`);
     }
-    await ctx.cancellable(options?.signal, forms.setSignatureAppearance(field, mark));
+    // A call cancelled while its mark was read stages nothing.
+    if (options?.signal?.aborted) {
+      throw new PluginError('operation-cancelled', 'signature', 'cancelled', {
+        cause: options.signal.reason,
+      });
+    }
+    const op: ChangeOp = { type: 'forms.setSignatureAppearance', field, appearance: mark };
+    const label: ChangeLabel = { key: mark ? 'signature.fillField' : 'signature.clearField' };
+    await ctx.cancellable(options?.signal, ctx.changes.stage({ label, ops: [op] }).result);
   };
 
   const fillField = async (

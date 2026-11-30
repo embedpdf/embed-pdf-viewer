@@ -38,6 +38,16 @@ const fixturePath = resolve(
 );
 const wasmPath = resolve(packages, 'engine', 'runtime', 'npm', 'wasm32', 'lib', 'embedpdf.wasm');
 
+/** The first bytes of a PNG `width` × `height`: as much as a stamp's sniff reads. */
+function stampPng(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(24);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
 /**
  * The annotation layer over a real kernel and engine: renderers get the
  * record, your own handles draw in place of the layer's, the chrome paints
@@ -212,6 +222,35 @@ describe('the annotation layer', () => {
       await waitFor(() => expect(raised()).toHaveLength(1));
       act(() => annotation.clearGhost());
       await waitFor(() => expect(raised()).toHaveLength(0));
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
+  it('a tool with fixed stamp bytes shows them as its ghost, in the box its click places them in', async () => {
+    const { annotation, view, close } = await mount(() => <AnnotationLayer />);
+    try {
+      const ghosts = () =>
+        [...view.container.querySelectorAll<HTMLImageElement>('img')].filter((image) =>
+          image.src.startsWith('blob:'),
+        );
+      annotation.tools.register({
+        id: 'approved',
+        extends: 'stamp',
+        ghost: true,
+        source: { kind: 'bytes', source: stampPng(120, 60) },
+      });
+      const page = annotation.list()[0]!.page;
+      act(() => annotation.hoverGhostAt('approved', page, { x: 300, y: 300 }));
+      await waitFor(() => expect(ghosts()).toHaveLength(1));
+      expect(ghosts()[0]!.style).toMatchObject({
+        left: '240px',
+        top: '270px',
+        width: '120px',
+        height: '60px',
+      });
+      act(() => annotation.clearGhost());
+      await waitFor(() => expect(ghosts()).toHaveLength(0));
     } finally {
       await close();
     }

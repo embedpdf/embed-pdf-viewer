@@ -55,9 +55,10 @@ function stillAClick(draft: Draft | null, placing: ForeignPlacement | null): boo
  * exist? The ghost is that answer before the press, so it comes from the very
  * calls the commit makes: a click-create tool's `resolveClickPlacement` and
  * `placedShape` (what the core's commit of a click makes), a note's or an
- * attachment's `iconPlaceAt` (the icon placement), an armed stamp's
- * `fitStampBox` (the stamp placement). It paints through `unmadeItem`, as the
- * made annotation will. The state holds only the pointer (`ghostAt`); the
+ * attachment's `iconPlaceAt` (the icon placement), a stamp's `fitStampBox`
+ * (the stamp placement), whether the stamp is armed or the tool's fixed bytes.
+ * It paints through `unmadeItem`, as the made annotation will, and a stamp
+ * as its image. The state holds only the pointer (`ghostAt`); the
  * ghost is derived from it and the tool's live defaults, so a new color shows
  * without a new hover.
  *
@@ -90,7 +91,7 @@ export function createGhost(
     tools,
     lending,
   }: Pick<AnnotationServices, 'store' | 'geometry' | 'tools' | 'lending'>,
-  stamps: Pick<Stamps, 'armed'>,
+  stamps: Pick<Stamps, 'armed' | 'clickStamp' | 'readToolStamp'>,
 ) {
   const clearGhost = (): void => {
     ctx.state.update(setGhostAt, null);
@@ -101,9 +102,15 @@ export function createGhost(
     ctx.state.update(setGhostIn, place);
   };
 
-  /** Whether a click with `tool` places something: an armed stamp, an icon, or its click default. */
+  /**
+   * Whether a click with `tool` places something: an armed stamp, the tool's
+   * fixed stamp bytes, an icon, or its click default.
+   */
   const clickPlaces = (tool: ResolvedTool): boolean =>
-    stamps.armed() !== null || isIconPlaceKind(tool.subtype) || tool.clickCreate !== false;
+    stamps.armed() !== null ||
+    tool.source?.kind === 'bytes' ||
+    isIconPlaceKind(tool.subtype) ||
+    tool.clickCreate !== false;
 
   /** Put the tool's ghost at a hover, or clear it for a tool that shows none there. */
   const hoverGhostAt = (
@@ -131,6 +138,8 @@ export function createGhost(
       ...(zoom !== undefined ? { zoom } : {}),
     };
     ctx.state.update(setGhostAt, pointer);
+    // A fixed stamp's bytes are read at the first hover; its ghost shows once they are.
+    void stamps.readToolStamp(tool);
   };
 
   /**
@@ -164,8 +173,8 @@ export function createGhost(
   /**
    * What the ghost and a sibling plugin's placement paint on a page, at the
    * view the page shows: the click's annotation at the pointer (`ghost`), and
-   * the placement once it is a drag (`draft`). An armed stamp's ghost is an
-   * image instead ({@link getImageGhost}).
+   * the placement once it is a drag (`draft`). A stamp's ghost is an image
+   * instead ({@link getImageGhost}).
    */
   const itemsOn = (pageObjectNumber: number, model: Model, view?: ViewEnv): RenderItem[] => {
     const { ghostAt, placing } = ctx.state.get();
@@ -174,7 +183,7 @@ export function createGhost(
     if (
       ghostAt?.page.objectNumber === pageObjectNumber &&
       tool?.ghost &&
-      stamps.armed() === null &&
+      stamps.clickStamp(tool) === null &&
       stillAClick(model.draft, placing)
     ) {
       const shape = clickShape(tool, ghostAt, model);
@@ -210,47 +219,59 @@ export function createGhost(
   };
 
   /**
-   * The armed stamp's ghost: its image in the box a click would place it in
-   * (`fitStampBox` with the tool's upright turn, as the stamp placement fits
-   * it), or in the box a sibling's click would put it in (`ghostIn`). The same
-   * object while nothing it depends on changes.
+   * A stamp's ghost: the image a click would place (the armed stamp, or the
+   * tool's fixed bytes) in the box it would place it in (`fitStampBox` with the
+   * tool's upright turn, as the stamp placement fits it), or the armed stamp in
+   * the box a sibling's click would put it in (`ghostIn`). The same object
+   * while nothing it depends on changes.
    */
   let imageGhost: {
     ghostAt: GhostPointer;
+    stamp: object;
+    value: ImageGhost | null;
+  } | null = null;
+  let placedGhost: {
+    place: ImageGhostPlace;
     armed: object;
     value: ImageGhost | null;
   } | null = null;
-  let placedGhost: { place: ImageGhostPlace; value: ImageGhost | null } | null = null;
   const getImageGhost = (page: PageRef): ImageGhost | null => {
     const { ghostAt, ghostIn, placing } = ctx.state.get();
-    const armed = stamps.armed();
-    if (!armed || !stillAClick(store.model().draft, placing)) return null;
+    if (!stillAClick(store.model().draft, placing)) return null;
     if (ghostIn) {
-      if (ghostIn.page.objectNumber !== page.objectNumber) return null;
-      if (placedGhost?.place !== ghostIn) {
+      const armed = stamps.armed();
+      if (!armed || ghostIn.page.objectNumber !== page.objectNumber) return null;
+      // A sibling gives the same place again for a new arm that fits the same box.
+      if (placedGhost?.place !== ghostIn || placedGhost.armed !== armed) {
         const tool = tools.get(ARMED_STAMP_TOOL_ID);
         placedGhost = {
           place: ghostIn,
-          value: tool?.ghost ? { ...ghostIn, opacity: tool.ghost.opacity } : null,
+          armed,
+          value: tool?.ghost
+            ? { ...ghostIn, opacity: tool.ghost.opacity, preview: armed.preview }
+            : null,
         };
       }
       return placedGhost.value;
     }
     if (!ghostAt || ghostAt.page.objectNumber !== page.objectNumber) return null;
-    if (imageGhost?.ghostAt !== ghostAt || imageGhost.armed !== armed) {
-      const tool = tools.get(ghostAt.toolId);
+    const tool = tools.get(ghostAt.toolId);
+    const stamp = tool ? stamps.clickStamp(tool) : null;
+    if (!tool || !stamp) return null;
+    if (imageGhost?.ghostAt !== ghostAt || imageGhost.stamp !== stamp) {
       const size = geometry.sizeOf(page.objectNumber);
       const rot = tools.uprightRotFor(ghostAt.displayRotation);
       const value =
-        tool?.ghost && size
+        tool.ghost && size
           ? {
               page,
-              box: fitStampBox(ghostAt.point, armed, size, rot),
+              box: fitStampBox(ghostAt.point, stamp, size, rot),
               rot,
               opacity: tool.ghost.opacity,
+              preview: stamp.preview,
             }
           : null;
-      imageGhost = { ghostAt, armed, value };
+      imageGhost = { ghostAt, stamp, value };
     }
     return imageGhost.value;
   };

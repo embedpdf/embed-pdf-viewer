@@ -5,12 +5,16 @@ import { setBusy } from '../model';
 import type { SignatureContext } from './context';
 
 export function createStore(ctx: SignatureContext) {
+  /** How many signings and fills are running now: `busy` is true while any of them is. */
+  let running = 0;
   const withBusy = async <T>(work: () => Promise<T>): Promise<T> => {
-    ctx.state.update(setBusy, true);
+    if (running++ === 0) ctx.state.update(setBusy, true);
     try {
       return await work();
     } finally {
-      ctx.state.update(setBusy, false);
+      // One that ends while another still runs, such as a mark replaced while `finish()` waits
+      // for its key, leaves `busy` as it is.
+      if (--running === 0) ctx.state.update(setBusy, false);
     }
   };
   const requireSignatures = () => {

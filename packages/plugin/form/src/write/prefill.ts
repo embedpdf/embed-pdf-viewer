@@ -7,12 +7,18 @@
  * field anyone fills in is left (`'for-anyone'`): a name or an address is one signer's, and the
  * first to open the document would put theirs there for everyone. So is a day of signing that
  * another tool made anyone's: this plugin never makes one (`takesAnyone`).
+ *
+ * The day of signing is written once more when the person seals their part: `setSigningDate()`
+ * writes today's date into the session's own `date-signed` fields whatever they hold, so the
+ * revision a signature covers says the day it was made, not the day the person started, and a
+ * rule of the form that reads that day is asked with the day that is sealed.
  */
-import type { OperationOptions } from '@embedpdf/core';
+import type { BatchResult, OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef, FormFieldValue } from '@embedpdf/engine-core/runtime';
 
 import { throwIfCancelled } from './cancelled';
 import type { FormCapability, FormPrefillResult, FormPrefillSkipReason } from '../contract';
+import type { FormHostCapability } from '../host-contract';
 import { isEmptyIn } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
 
@@ -51,5 +57,29 @@ export function createPrefill(
     return { applied, skipped, failed } satisfies FormPrefillResult;
   };
 
-  return { api: { prefill } satisfies Partial<FormCapability> };
+  const setSigningDate: FormHostCapability['setSigningDate'] = async (options) => {
+    throwIfCancelled(options);
+    if (!fields.view().snapshot) await fields.settled();
+    const entries: { ref: FormFieldRef; value: FormFieldValue }[] = [];
+    const skipped: { ref: FormFieldRef; reason: string }[] = [];
+    for (const field of fields.view().snapshot?.fields ?? []) {
+      if (field.purpose !== 'date-signed') continue;
+      if (field.kind !== 'text' && field.kind !== 'combobox') continue;
+      if (!rights.mayFill(field)) continue;
+      const value = purposes.valueFor(field);
+      if (typeof value !== 'string') continue;
+      if (field.assignment.kind === 'anyone')
+        skipped.push({ ref: field.ref, reason: 'for-anyone' });
+      else if (field.value === value) skipped.push({ ref: field.ref, reason: 'filled' });
+      else entries.push({ ref: field.ref, value: { value } });
+    }
+    if (entries.length === 0) return { applied: [], skipped, failed: [] };
+    const { applied, failed } = await fillPlain(entries, options, 'form.setSigningDate');
+    return { applied, skipped, failed } satisfies BatchResult<FormFieldRef, FormFieldRef>;
+  };
+
+  return {
+    api: { prefill } satisfies Partial<FormCapability>,
+    host: { setSigningDate } satisfies Partial<FormHostCapability>,
+  };
 }

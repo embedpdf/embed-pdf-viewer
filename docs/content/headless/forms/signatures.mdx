@@ -38,6 +38,22 @@ A mark is a stamp from a person's signature library, or image bytes you bring:
 { source: pngBytes } // a PNG, a JPEG, or a one-page PDF
 ```
 
+Leave `mark` out, and the field keeps what it shows: a mark that was drawn into it earlier, or
+nothing. A field signed with nothing in it holds a signature that shows nowhere on the page.
+
+A signature seals what the person sees. Text typed into a form field's box that the cursor
+hasn't left is written first, as leaving the box would, so it's part of what is signed. When
+the form's own rules refuse that text, `sign()` rejects `invalid-input` and signs nothing;
+`error.details.fields` names the fields. It rejects the same way again, also when the box was
+left before the call, until the person has dealt with that text: typed something else, pressed
+Escape in the box, or gone back to a box that shows the field's value again and left it. Typed
+text that couldn't be written, such as on a dropped connection, stays typed: `sign()` rejects
+as `setValue()` does, and the next call writes it again.
+
+A signing you cancel, with `sign(input, { signal })`, writes nothing from then on. Cancelled
+while the key is asked for, it rejects `operation-cancelled` at once: the typed text stays
+typed, and the key signs nothing.
+
 ## Let people click to sign
 
 People can also arm their signature and click where it goes, as in Preview. With the stamp plugin, arm
@@ -70,6 +86,7 @@ await signature.placeMark({ assetId }, { page: page.ref, center: { x: 120, y: 90
 ```
 
 What happens in a field depends on `mode`: `'sign'` signs it, `'visual'` only draws the mark in,
+`'finish'` draws it in until the signer [finishes](#sign-as-the-last-step),
 and `'ask'` asks your UI first through <Fw only={['react', 'vue', 'svelte']}>`onSignRequested`</Fw><Fw only="angular">`signRequested$`</Fw>, so you can show your own sign dialog.
 
 An [image field](building#image-fields), such as the person's initials, is no signature: in
@@ -94,11 +111,149 @@ await signature.clearField(toFieldRef('approval'));
 
 A signed field can't be filled or cleared: what it shows is part of what was signed.
 
+Each is one change, so with the history plugin it is one step to undo: an undo takes a placed
+mark out again, and brings back a mark that was cleared or replaced. An undo or a redo fires
+neither <Fw only={['react', 'vue', 'svelte']}>`onFilled`</Fw><Fw only="angular">`filled$`</Fw> nor <Fw only={['react', 'vue', 'svelte']}>`onCleared`</Fw><Fw only="angular">`cleared$`</Fw>: a field's box says what it holds, as `hasMark`.
+
 A field with a mark drawn in it counts as filled in, signed or not: a required one leaves the
 list of [what's still to fill in](../forms#check-required-fields), and `clearField()` puts it
 back. So in `'visual'` mode a form with required signature fields can be completed.
 
 <Example name="signature/fill" />
+
+## Sign as the last step
+
+When a signer also fills in a form, their signature comes last. It seals what they filled in, and
+a signature made first would lock their fields before they're filled in. Set `mode: 'finish'`:
+
+```ts
+signaturePlugin({ signingKey, mode: 'finish' });
+```
+
+Now a mark placed in a signature field is only drawn in: `placeMark()` resolves `'filled'`, as
+in `'visual'` mode. The signer can replace it, take it out with `clearField()`, and fill in the
+other fields in any order. One call seals their part:
+
+```ts
+const result = await signature.finish();
+
+if (result.status === 'incomplete') {
+  result.missing; // the required fields that are still empty
+  result.invalid; // values a rule refuses: [{ field, message }]
+} else {
+  result.field; // the field it signed
+  result.result; // everything sign() resolves
+}
+```
+
+`finish()` goes through these steps, in this order:
+
+1. **Picks the field:** the signature field the user may sign and hasn't signed. With several,
+   it's the first in document order; `finish({ field })` names another.
+2. **Writes the day of signing** into the user's own `date-signed` fields, in each field's date
+   pattern, as one change. It comes before the checks: a rule of the form may read it.
+3. **Writes what's still being typed.** Text typed into a box the cursor hasn't left is
+   written, as leaving the box would, so it's part of what is checked and signed.
+4. **Checks the user's fields** as [`form.validateValues()`](../forms#check-the-values-too) does,
+   and that the signature field holds a mark. When something is missing or invalid, it signs
+   nothing and resolves `{ status: 'incomplete', missing, invalid }`.
+5. **Asks for the key.** A `signingKey` function is called now, so a signer hears what's
+   missing before they're asked for a PIN.
+6. **Has the engine prepare the signing,** after writing what was typed meanwhile, and the
+   date once more when the day turned. From here until the signing is done the engine takes no
+   change, from anyone.
+7. **Checks the form the engine prepared.** It's the check of step 4, of the form as the engine
+   holds it: the form may have changed since step 4. A form that's no longer complete resolves
+   `incomplete` too: the prepared signing is cancelled, and the key signs nothing.
+8. **Signs the field** with the key, keeping the mark that's in it.
+9. **Adds the validation data and the document timestamp,** as `sign()` does.
+
+Then it resolves `{ status: 'signed', field, result }`.
+
+- **An empty signature field is missing,** required or not: the signer places their mark first.
+- **It writes no other value.** A signer's name and email address are
+  [`form.prefill()`](../forms#values-the-app-already-knows)'s, when they start. A value they
+  changed stays, and a field they emptied stays empty.
+- **The day of signing is inside what was signed.** `prefill()` wrote the day the signer started;
+  `finish()` writes the day they sign, so a signer who comes back later signs today's date.
+- **Their part is final after it.** The signature locks what the signer signed:
+  - **A field in a group** locks its [group](/docs/engine/forms/groups#signing), as `sign()`
+    does.
+  - **A field in no group** locks every field in no group that holds a value: text that isn't
+    empty, a ticked checkbox, a chosen radio button, a selected option, an image field's
+    picture. The day of signing is among them. Empty fields and the other signature fields stay
+    open, so the next person fills in theirs and signs. They are the fields of the form that is
+    signed: one filled in while `finish()` ran is locked with the rest.
+  - **A signature field with a lock of its own** in the PDF keeps that one.
+  - **`lock` says it yourself,** as for `sign()`. `lock: null` adds no lock of `finish()`'s own:
+    the signing locks what `sign()` locks by itself.
+- **`signer`, `certify`, `signingKey` and `timestampAuthority`** are passed as for `sign()`:
+  `finish({ signer: { reason } })`.
+- **It needs a key,** the `signingKey` setting or one with the call, and works in every `mode`.
+- **`canFinish()` says whether there's a field for this user to sign.** Show your Finish button by
+  it: it's `false` once they finished.
+- **Ask for consent before you call it.** What the signer agrees to is your app's own text.
+
+A signing can't be undone, and it empties the history: the mark, the values and the date before
+it are no longer steps to undo.
+
+What is sealed is what the last check saw. That check is made once the engine has stopped
+taking changes, and of the form the engine holds, with the date in it. Both checks are made
+with today's date written, so a date that a rule compares with the day of signing is checked
+against the day that is signed, not the day the signer started.
+
+- **A change made while it runs is checked, or refused.** One made before the signing is
+  prepared, such as while the signer is asked for a PIN, is part of the last check: a value
+  that passes is signed, and one that leaves the form incomplete resolves `incomplete`. One
+  made after it rejects `conflict` and is no part of what is signed.
+- **An incomplete form has today's date written** in its `date-signed` fields. The key isn't
+  asked for when the first check finds it incomplete.
+- **Typed text the form refuses is invalid.** When the form's own rules refuse what was typed,
+  the field keeps the value it had, and `finish()` lists it in `invalid` with no message: the
+  signer meant another value. The refusal itself is reported as any is, through
+  <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw>.
+  - **It stays invalid until the signer deals with it.** `finish()` resolves `incomplete`
+    again, also when the box was left before Finish was pressed, until they type something
+    else or press Escape in the box, or the field takes another value, such as a date picked
+    from a calendar.
+  - **Put the cursor back in that field,** with the form's `focus(field.ref)`, and say that
+    the change wasn't taken. A box that shows the field's value again gives the edit up when
+    the signer leaves it. One that still shows the refused text asks the form again.
+- **Typed text that couldn't be written is written again.** When its write fails, such as on a
+  dropped connection, `finish()` rejects as `setValue()` does and the text stays in its box.
+  The next `finish()` writes it, so what is signed is still what the box shows.
+- **Keep the form still while it runs.** <Fw only={['react', 'vue', 'svelte']}>`busy`</Fw><Fw only="angular">`busy()`</Fw> is `true` from the first step to the seal,
+  also while another signature call ends meanwhile, so disable your form by it. Once the
+  signing is prepared, the engine refuses every change until it's done.
+
+### When finish() rejects
+
+An incomplete form is an answer, never a rejection. `finish()` rejects when it can't start, and
+then nothing is checked or written:
+
+| Rejects             | When                                                             |
+| :------------------ | :--------------------------------------------------------------- |
+| `not-found`         | There's no signature field for this user to sign: someone who only fills in, or a second `finish()`. Also for a `field` that is no signature field |
+| `permission-denied` | The `field` isn't theirs to sign, or `certify` without `doc.sign.certify` |
+| `conflict`          | The `field` is signed, another `finish()` is running, or a signature [prepared in two steps](#signing-in-two-steps) is pending |
+| `invalid-input`     | There's no key                                                   |
+
+It also rejects when a step fails on the way:
+
+- **The check can't run.** `validateValues()` rejects `operation-failed` when a field's script
+  doesn't run to its end. `finish()` rejects the same way, and signs nothing.
+- **The key isn't handed over.** A `signingKey` function that rejects, such as when the signer
+  closes your PIN dialog, makes `finish()` reject with its error. Nothing is prepared or
+  signed; the day of signing is written by then and stays.
+- **The key refuses to sign, or the timestamp authority fails.** It rejects as `sign()` does.
+  The day of signing is written by then and stays: nothing is signed, no field is locked, no
+  signing is left pending, and `finish()` can be called again.
+- **The form keeps changing.** For a field in no group, the lock names the fields that hold a
+  value, and it's part of what the engine prepares. When a field is filled in or emptied right
+  as the signing is prepared, `finish()` prepares it again with the lock of the form as it is.
+  After three tries it rejects `conflict`, with nothing signed.
+
+[A signing flow](signing-flow) builds a flow for several signers on it.
 
 ## The key
 
@@ -136,7 +291,8 @@ await signature.completeSignature(signingId, cms);
 ```
 
 While a signature is prepared, the document can't be changed, so nothing can slip in between.
-`signature.cancelPending()` gives up.
+`signature.cancelPending()` gives up. Text someone is still typing is written before the
+signature is prepared, as for `sign()`.
 
 `completeSignature()` checks what the key returned before it seals anything. When it fails,
 nothing is written and the signature stays prepared:
@@ -378,9 +534,10 @@ Everything `useSignature()` gives you.
 
 | Method                                                    | What it does                                                                                                                              |
 | :-------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
-| `sign({ field, mark })`                                   | Signs a field: the mark becomes what it shows, and the key seals the document. Also takes `signer`, a per-call `signingKey` and `timestampAuthority`, `certify` and `lock`, and resolves `{ signature, version, protection, validationInfo, validationInfoError }`. [Sign a field](#sign-a-field) |
-| `placeMark(mark, { field })`, `placeMark(mark, { page, center })` | Does what a click with an armed mark does: in a field, signs, fills or asks, by `mode`; in an image field, always puts the mark in as its picture; anywhere else, places a stamp. Resolves what it did as `kind`: `'signed'`, `'filled'`, `'requested'` or `'placed'`. [Let people click to sign](#let-people-click-to-sign) |
-| `fillField(field, mark)`, `clearField(field)`             | Draws a mark into a field without signing, or takes it out again. Refused on a signed field. [Fill a field without signing](#fill-a-field-without-signing) |
+| `sign({ field, mark })`                                   | Signs a field: the mark becomes what it shows, and the key seals the document. Without `mark`, the field keeps what it shows. Also takes `signer`, a per-call `signingKey` and `timestampAuthority`, `certify` and `lock`, and resolves `{ signature, version, protection, validationInfo, validationInfoError }`. [Sign a field](#sign-a-field) |
+| `placeMark(mark, { field })`, `placeMark(mark, { page, center })` | Does what a click with an armed mark does: in a field, signs, fills or asks, by `mode` (`'visual'` and `'finish'` fill); in an image field, always puts the mark in as its picture; anywhere else, places a stamp. Resolves what it did as `kind`: `'signed'`, `'filled'`, `'requested'` or `'placed'`. [Let people click to sign](#let-people-click-to-sign) |
+| `fillField(field, mark)`, `clearField(field)`             | Draws a mark into a field without signing, or takes it out again, each as one step to undo. Refused on a signed field. [Fill a field without signing](#fill-a-field-without-signing) |
+| `finish(options?)`                                        | Seals the user's part as the last step: picks their signature field, writes the day of signing, checks their fields, signs with the mark that's in the field, and adds the validation data. Resolves `{ status: 'signed', field, result }` or `{ status: 'incomplete', missing, invalid }`. [Sign as the last step](#sign-as-the-last-step) |
 | `prepareSignature({ field, mark })`, `completeSignature(signingId, cms)` | Signs in two steps: the first resolves `{ signingId, digest }` for your key to sign, the second checks what the key returned, adds the timestamp when an authority is set, and seals the document. [Signing in two steps](#signing-in-two-steps) |
 | `cancelPending()`                                         | Gives up a signature prepared in two steps, so the document can be changed again                                                          |
 | `validate({ until?, validationTime? })`                   | Checks every signature again and resolves the verdicts. `until: 'persisted'` checks the file as it was opened; `validationTime` judges each signature at its timestamp. [Which bytes are checked](#which-bytes-are-checked), [When it was signed](#when-it-was-signed) |
@@ -397,6 +554,7 @@ Everything `useSignature()` gives you.
 | `getSnapshot()`                                           | Everything at once, as the engine reads it: every signature field, signed or not, the file's versions, and `protection`                   |
 | `refresh()`                                               | Reads the signatures again. You rarely need it: the plugin reads and checks them again after every change.                                |
 | `canSign(field)`, `canCertify()`, `canFill(field)`, `canReadRevision()`, `canAddValidationInfo()` | Whether signing a field, certifying, drawing a mark into a field without signing, reading the signed bytes, and adding validation data are allowed. [Permissions](#permissions) |
+| `canFinish()`                                             | Whether `finish()` has a field to sign: a signature field the user may sign that isn't signed yet. [Sign as the last step](#sign-as-the-last-step) |
 | `getSettings()`, `updateSettings(changes)`, `resetSettings()` | Reads the settings, changes them while the app runs, or goes back to what you registered. In a component, use `useSignatureSettings()`. [Settings](#settings) |
 
 `field` is a field's ref, such as `toFieldRef('approval')`; the methods that only read also take the
@@ -428,7 +586,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `timestampAuthority` | The timestamp authority: every signature the plugin seals carries its timestamp | none           |
 | `revocation`   | Where revocation answers come from: every signature the plugin seals gets its validation data right after. Needs `trust` | none |
 | `documentTimestamp` | Add a document timestamp after the validation data. Needs `timestampAuthority` | `false`           |
-| `mode`         | What a mark does in a field: `'sign'`, `'visual'` or `'ask'`           | `'sign'` with a key, else `'visual'` |
+| `mode`         | What a mark does in a field: `'sign'`, `'visual'`, `'finish'` or `'ask'` | `'sign'` with a key, else `'visual'` |
 | `trust`        | The certificates you trust: for checking signatures, and for the timestamps you seal | none              |
 | `allowCertify` | Let a first signature be a certification, which sets what stays allowed | `false`                        |
 
@@ -466,6 +624,8 @@ with a `fields:sign` permission for one group signs that group's fields only, an
 them, so the checks take the field. See [Signers and groups](/docs/engine/forms/groups). On a
 signed document, the engine also refuses what its signatures forbid: `canSign(field)` and
 `canFill(field)` are `false` for a signature field an earlier signature locked.
+`signature.canFinish()` reads the same permissions over every signature field: it's `true` while
+one the user may sign is still unsigned.
 
 ## Good to know
 

@@ -20,6 +20,12 @@
  * the form as it shows when that turn comes. A form that could not be read, or whose last read
  * failed by then, has no answer: the check reads it again, rejects when that fails, and never
  * calls it valid.
+ *
+ * `validateConfirmed()` is the same check of another form: the one the engine holds, read from
+ * it for the check, with nothing of this session's pending changes in it. It is for a caller
+ * that has made the engine refuse changes (the signature plugin, with a signing prepared) and
+ * must judge exactly what is about to be sealed. `validateValues()` can't be that: it checks
+ * the form as the user sees it, and a change shown there may still be refused.
  */
 import { PluginError, toPluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormField } from '@embedpdf/engine-core/runtime';
@@ -30,7 +36,8 @@ import type {
   FormValidation,
   FormValuesValidation,
 } from '../contract';
-import { isSigningDate, type FieldIndex } from '../model';
+import type { FormHostCapability } from '../host-contract';
+import { emptyFieldIndex, indexLoadedFields, isSigningDate, type FieldIndex } from '../model';
 import type { FormContext, FormServices } from '../services';
 import { throwIfCancelled } from '../write/cancelled';
 import { ownFormatOf, standsInForKeystroke } from '../write/own-format';
@@ -164,5 +171,24 @@ export function createValueChecks(
     }
   };
 
-  return { api: { validateValues } satisfies Partial<FormCapability> };
+  const validateConfirmed: FormHostCapability['validateConfirmed'] = async (options) => {
+    throwIfCancelled(options);
+    try {
+      // Read from the engine, not from the mirror: the mirror's view shows this session's
+      // pending changes, and its confirmed value waits for events that may still be on their
+      // way. It takes no turn on the queue either: a fill on its way is no part of this form.
+      const snapshot = await ctx.cancellable(options?.signal, ctx.doc.forms.list());
+      const index = indexLoadedFields(emptyFieldIndex(), snapshot);
+      const required = reads.validationOf(index);
+      const invalid = await check(index, options);
+      return { ...required, valid: required.valid && invalid.length === 0, invalid, snapshot };
+    } catch (error) {
+      throw toPluginError('form', error);
+    }
+  };
+
+  return {
+    api: { validateValues } satisfies Partial<FormCapability>,
+    host: { validateConfirmed } satisfies Partial<FormHostCapability>,
+  };
 }

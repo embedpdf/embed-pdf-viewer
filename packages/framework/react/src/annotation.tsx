@@ -384,19 +384,18 @@ function BakedImage({ url, box }: { url: string; box: FrameFraction }) {
 }
 
 /**
- * The armed stamp's ghost: a see-through render of the payload drawn in the
- * exact box a click would place it (the plugin computes it with the same fit
- * + clamp as placement). Every other tool's ghost rides `pageItems` like a
- * drawing in progress. The preview bytes live in the capability closure; this
- * layer owns only the object-URL lifetime, keyed on the armed stamp — a new
- * arm swaps the image, a disarm (or tool change) drops it.
+ * A stamp's ghost (the armed stamp, or the tool's fixed bytes): a see-through
+ * render of it drawn in the exact box a click would place it (the plugin
+ * computes it with the same fit + clamp as placement). Every other tool's
+ * ghost rides `pageItems` like a drawing in progress. The preview bytes live
+ * in the plugin; this layer owns only the object-URL lifetime, keyed on the
+ * ghost's `preview`: another stamp swaps the image, no ghost drops it.
  */
 function ToolGhostImage({ page }: { page: PageContextValue }) {
-  const anno = useCapability(AnnotationHostToken);
   const ghost = useSelector(AnnotationHostToken, (annotation) =>
     annotation.getImageGhost(page.ref),
   );
-  const armed = useSelector(AnnotationHostToken, (annotation) => annotation.getArmedStamp());
+  const preview = ghost?.preview ?? null;
   const [url, setUrl] = useState<string | null>(null);
   // The ghost is a bitmap of vector artwork, right at one size: ask for the
   // bucket that covers the box's device width (points × device px per point),
@@ -404,14 +403,14 @@ function ToolGhostImage({ page }: { page: PageContextValue }) {
   const bucket = ghost ? previewBucket(ghost.box.width * page.transform.renderScale) : 0;
 
   useEffect(() => {
-    if (!bucket) {
+    if (!preview || !bucket) {
       setUrl(null);
       return;
     }
     // The previous bucket's image stays up until this one resolves: no
     // flicker while a zoom crosses a bucket boundary.
-    return loadObjectUrl(() => anno.renderArmedStampPreview(bucket), setUrl);
-  }, [anno, armed, bucket]);
+    return loadObjectUrl(() => preview(bucket), setUrl);
+  }, [preview, bucket]);
 
   if (!ghost || !url) return null;
   const frame = rectInPixels(ghost.box, page.transform);

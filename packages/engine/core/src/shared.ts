@@ -726,6 +726,7 @@ export type {
 } from './forms/patch';
 export type { FormFieldValue } from './forms/value';
 export { fieldValueOf } from './forms/value';
+export { fieldHoldsValue, fieldValueFactsOf, type FieldValueFacts } from './forms/holdsValue';
 export {
   assertChoiceDefault,
   fieldValueWriteOf,

@@ -651,6 +651,13 @@ export interface TextFieldEditor {
  * a blur never shows the old value for a moment. A value the form's
  * validation refuses stays typed, as in Acrobat; a write the engine refuses
  * puts the field's value back.
+ *
+ * A box someone typed in always asks the form when it is left. That its text
+ * equals the field's value says nothing then: the form shows a text from the
+ * first step of its write, so while a download or a signing is writing what
+ * this box holds, the field's value reads as the typed text, and the form may
+ * still refuse it. Only a box nobody typed in gives its edit up by being
+ * left, and only while it shows its field's value.
  */
 export function createTextFieldEditor<Field>(
   form: TextFieldDrafts<Field>,
@@ -660,6 +667,8 @@ export function createTextFieldEditor<Field>(
   let state: TextFieldEditorState = { focused: false, draft: value };
   let fieldValue = value;
   let cancelled = false;
+  /** Whether someone typed in the box since it last asked the form about its text. */
+  let edited = false;
   /** The text of the commit on its way, until the field shows it or the commit settles. */
   let committing: string | null = null;
   const listeners = new Set<() => void>();
@@ -697,6 +706,7 @@ export function createTextFieldEditor<Field>(
     },
     focus: () => set({ focused: true }),
     input(text) {
+      edited = true;
       set({ draft: text });
       form.draftText(field, text);
     },
@@ -710,12 +720,14 @@ export function createTextFieldEditor<Field>(
     },
     blur() {
       const typed = state.draft;
-      if (cancelled || typed === fieldValue) {
+      if (cancelled || (!edited && typed === fieldValue)) {
         cancelled = false;
+        edited = false;
         form.discardDraftText(field);
         set({ focused: false, draft: fieldValue });
         return;
       }
+      edited = false;
       commit(typed);
       set({ focused: false, draft: typed });
     },
