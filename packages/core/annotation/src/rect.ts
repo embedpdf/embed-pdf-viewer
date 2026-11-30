@@ -5,7 +5,7 @@
  * `geometry.ts` share it.
  */
 import { applyPoint, rotateAbout, type Mat2D, type PointIn } from '@embedpdf/core-geometry';
-import type { Cursor, Point, Rect } from './types';
+import type { Cursor, HandleLayout, HandleSpread, Point, Rect } from './types';
 
 export const MIN_SIZE = 4;
 
@@ -66,6 +66,92 @@ const rectEdges = (handle: RectHandle) => ({
   n: handle === 'nw' || handle === 'n' || handle === 'ne',
   s: handle === 'sw' || handle === 's' || handle === 'se',
 });
+
+/* ── handle layout ────────────────────────────────────────────────────────── */
+
+/** No spread: the handles on the box's own corners and sides. */
+export const NO_SPREAD: HandleSpread = { left: 0, top: 0, right: 0, bottom: 0 };
+
+/** A big box's layout: all eight handles, centred on its outline. */
+export const HANDLES_ON_OUTLINE: HandleLayout = { small: false, spread: NO_SPREAD };
+
+/** A small box's handles: its four corners, in the order of {@link RECT_HANDLES}. */
+const CORNER_HANDLES: RectHandle[] = ['nw', 'ne', 'se', 'sw'];
+
+/**
+ * A box is small while a side of it is shorter than this many handles. Six
+ * handles (48 px for a handle of 8) is the shortest side that holds three of
+ * them, two corners and a middle, clear of each other, and leaves the inside
+ * of the box room to be grabbed between their grab zones.
+ */
+const SMALL_BOX_IN_HANDLES = 6;
+
+/** The rect grown by `spread` on each side: the frame spread handles sit on. */
+export const spreadRect = (rect: Rect, spread: HandleSpread): Rect => ({
+  x: rect.x - spread.left,
+  y: rect.y - spread.top,
+  width: rect.width + spread.left + spread.right,
+  height: rect.height + spread.top + spread.bottom,
+});
+
+/** The handles a layout shows: all eight, or a small box's four corners. */
+export const shownHandles = (layout: HandleLayout): readonly RectHandle[] =>
+  layout.small ? CORNER_HANDLES : RECT_HANDLES;
+
+/**
+ * `out` on every side of `box`, turned `rotation` about its middle; less on a
+ * side where a handle standing out that far would leave `page`, since a
+ * handle off the page can't be grabbed.
+ */
+function spreadOnPage(box: Rect, rotation: number, out: number, page?: Rect): HandleSpread {
+  const even = { left: out, top: out, right: out, bottom: out };
+  if (!page) return even;
+  const middle = rectCenter(box);
+  const bounds = unionRect(
+    rectCornerPoints(spreadRect(box, even)).map((corner) => rotatePoint(corner, middle, rotation)),
+  );
+  // How far the handles must come back to be on the page, as the page sees it,
+  // then as the box does: each side gives up its own share.
+  const back = (low: number, high: number): number => (low > 0 ? low : Math.min(high, 0));
+  const shift = rotatePoint(
+    {
+      x: back(page.x - bounds.x, page.x + page.width - (bounds.x + bounds.width)),
+      y: back(page.y - bounds.y, page.y + page.height - (bounds.y + bounds.height)),
+    },
+    { x: 0, y: 0 },
+    -rotation,
+  );
+  const less = (reach: number): number => out - Math.min(out, Math.max(0, reach));
+  return {
+    left: less(shift.x),
+    top: less(shift.y),
+    right: less(-shift.x),
+    bottom: less(-shift.y),
+  };
+}
+
+/**
+ * How the resize handles of `box`, turned `rotation` about its middle, are
+ * laid out for handles drawn `handleSize` wide ({@link HandleLayout}). The hit
+ * test and the selection's chrome both read it, so a handle is grabbed where
+ * it shows. A side is measured in the box's own frame, so a turn changes
+ * nothing; `handleSize` is in the box's units, so zooming in makes a small box
+ * big. Without a `handleSize` no box is small.
+ */
+export function handleLayoutOf(
+  box: Rect,
+  rotation: number,
+  handleSize: number | undefined,
+  page?: Rect,
+): HandleLayout {
+  if (!handleSize || handleSize <= 0) return HANDLES_ON_OUTLINE;
+  // A side within a millionth of a unit of the limit counts as reaching it: a
+  // zoom level's rounding must not flip the layout.
+  const shortest = Math.min(box.width, box.height);
+  if (shortest > SMALL_BOX_IN_HANDLES * handleSize - 1e-6) return HANDLES_ON_OUTLINE;
+  return { small: true, spread: spreadOnPage(box, rotation, handleSize / 2, page) };
+}
+
 export const rectHandlePoint = (rect: Rect, handle: RectHandle): Point => {
   const edges = rectEdges(handle);
   return {

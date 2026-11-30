@@ -5,6 +5,7 @@
  */
 import type { Annotation } from '@embedpdf/engine-core/runtime';
 
+import { HANDLES_ON_OUTLINE } from '../rect';
 import type { Shape } from '../types';
 import { boxFamily } from './box';
 import { caretFamily } from './caret';
@@ -54,7 +55,9 @@ export function familyChosenBy(pick: (annotation: Annotation) => ShapeFamily): S
     scaleAbout: (shape, anchor, sx, sy, minSize) =>
       familyOf(shape).scaleAbout(shape, anchor, sx, sy, minSize),
     upright: (shape, pivot) => familyOf(shape).upright(shape, pivot),
-    handles: (shape) => familyOf(shape).handles(shape),
+    handleLayout: (shape, handleSize, page) =>
+      familyOf(shape).handleLayout?.(shape, handleSize, page) ?? HANDLES_ON_OUTLINE,
+    handles: (shape, layout) => familyOf(shape).handles(shape, layout),
     drag: (shape, handle, to) => familyOf(shape).drag(shape, handle, to),
     painted: (shape, stroke, filled) => familyOf(shape).painted(shape, stroke, filled),
     scene: (shape, stroke) => familyOf(shape).scene(shape, stroke),

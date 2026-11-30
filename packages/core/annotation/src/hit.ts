@@ -9,8 +9,15 @@ import {
   measurementOf,
 } from './measurement';
 import { measurementLayout } from './measurement-shape';
-import { geomHandles, geomPainted, placeRotateKnob, pointInQuad, rectHandlesFor } from './geometry';
-import { cursorOnScreen, unionRect } from './rect';
+import {
+  geomHandleLayout,
+  geomHandles,
+  geomPainted,
+  placeRotateKnob,
+  pointInQuad,
+  rectHandlesFor,
+} from './geometry';
+import { cursorOnScreen, handleLayoutOf, unionRect } from './rect';
 import { groupCaps } from './group';
 import { isSubstrateOnly } from './plane';
 import { isTransformableByHand } from './editable';
@@ -21,6 +28,7 @@ import {
   type ModelAnnotation,
   type ChromeGeometry,
   type Cursor,
+  type Handle,
   type Shape,
   type Id,
   type Model,
@@ -172,6 +180,32 @@ const inFrame = (record: ModelAnnotation, point: Point, view: ViewEnv | undefine
   pointInQuad(point, annotationSelectionFrame(record, view).corners);
 
 /**
+ * The handle whose square grab zone (`tolerance` each way from its point)
+ * holds `point`, and the nearest of them where zones meet: on a short side
+ * the zones of neighbouring handles overlap, and the pointer takes the one it
+ * is closest to, never the first in the list.
+ */
+function nearestHandle(handles: readonly Handle[], point: Point, tolerance: number): Handle | null {
+  let nearest: Handle | null = null;
+  let best = Infinity;
+  for (const handle of handles) {
+    const dx = Math.abs(handle.at.x - point.x);
+    const dy = Math.abs(handle.at.y - point.y);
+    if (dx > tolerance || dy > tolerance) continue;
+    const distance = Math.hypot(dx, dy);
+    if (distance < best) {
+      best = distance;
+      nearest = handle;
+    }
+  }
+  return nearest;
+}
+
+/** Is `point` in the box the shape's resize handles stand around: its own box, turned? */
+const isInHandleBox = (geometry: Shape, point: Point): boolean =>
+  (geometry.kind === 'box' || geometry.kind === 'text-box') && isInTurnedBox(geometry, point, 0);
+
+/**
  * The union of the selection bounds of every selected, movable annotation on a
  * page — the same box `chrome` outlines for a multi-selection. Null unless 2+
  * such annotations are selected here. This is the grab region for the gaps
@@ -210,7 +244,8 @@ export function groupUnionBounds(model: Model, page: PageRef, view?: ViewEnv): R
 
 /**
  * What's under the page point.
- *  1. a resize/vertex handle of the single selection,
+ *  1. a resize/vertex handle of the single selection: the nearest whose grab
+ *     zone holds the point (a small box's handles are grabbed outside it),
  *  2. an editable annotation body — a selected one anywhere in its bounds (so you
  *     can drag to move it), an unselected one only on its stroke/fill (margin-aware,
  *     so an unfilled circle is grabbed only on its outline),
@@ -258,14 +293,10 @@ export function hitTest(
         const distance =
           measure?.intent === 'line-dimension' &&
           distanceLayout(geometry, measure, hitStrokeOf(record, view));
-        const handles = distance ? distanceHandles(distance) : geomHandles(geometry);
-        if (distance) {
-          // Nearby endpoint and leader hit areas overlap at small offsets.
-          // The closest visible handle wins, regardless of declaration order.
-          const distanceToPointer = (handle: (typeof handles)[number]) =>
-            Math.hypot(handle.at.x - point.x, handle.at.y - point.y);
-          handles.sort((left, right) => distanceToPointer(left) - distanceToPointer(right));
-        }
+        // The same layout the chrome draws ({@link geomHandleLayout}), so a
+        // handle is grabbed where it shows.
+        const handleLayout = geomHandleLayout(geometry, chromeGeometry.handleSize, pageBox);
+        const handles = distance ? distanceHandles(distance) : geomHandles(geometry, handleLayout);
 
         // The text is the drag target. It owns no visible handle, and wins
         // before the annotation's sticky body bounds.
@@ -282,19 +313,20 @@ export function hitTest(
           return { kind: 'handle', id: record.id, handle: 'caption', cursor: 'move' };
         }
         // Handles live on the projected geometry — the handle gesture then
-        // runs entirely in view space (see the `handle` draft).
-        for (const handle of handles) {
-          if (
-            Math.abs(handle.at.x - point.x) <= chromeGeometry.handleTol &&
-            Math.abs(handle.at.y - point.y) <= chromeGeometry.handleTol
-          ) {
-            return {
-              kind: 'handle',
-              id: record.id,
-              handle: handle.id,
-              cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
-            };
-          }
+        // runs entirely in view space (see the `handle` draft). A small box's
+        // handles stand outside it and are grabbed there: its inside is its
+        // body, so a press on it moves it.
+        const handle =
+          !distance && handleLayout.small && isInHandleBox(geometry, point)
+            ? null
+            : nearestHandle(handles, point, chromeGeometry.handleTol);
+        if (handle) {
+          return {
+            kind: 'handle',
+            id: record.id,
+            handle: handle.id,
+            cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
+          };
         }
       }
     }
@@ -332,21 +364,23 @@ export function hitTest(
     if (gc.resizable) {
       const union = groupUnionBounds(model, page, view);
       if (union) {
-        for (const handle of rectHandlesFor(union)) {
-          if (
-            Math.abs(handle.at.x - point.x) <= chromeGeometry.handleTol &&
-            Math.abs(handle.at.y - point.y) <= chromeGeometry.handleTol
-          ) {
-            return {
-              kind: 'group-handle',
-              ids: model.selected.filter(
-                (id) => model.byId[id]?.annotation.page.objectNumber === pageObjectNumber,
-              ),
-              handle: handle.id,
-              cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
-              box: union,
-            };
-          }
+        // The group box follows the rule of a single box: small, its handles
+        // stand outside it, and its inside moves the selection.
+        const layout = handleLayoutOf(union, 0, chromeGeometry.handleSize, pageBox);
+        const handle =
+          layout.small && inRect(union, point)
+            ? null
+            : nearestHandle(rectHandlesFor(union, layout), point, chromeGeometry.handleTol);
+        if (handle) {
+          return {
+            kind: 'group-handle',
+            ids: model.selected.filter(
+              (id) => model.byId[id]?.annotation.page.objectNumber === pageObjectNumber,
+            ),
+            handle: handle.id,
+            cursor: cursorOnScreen(handle.cursor, view?.rotation ?? 0),
+            box: union,
+          };
         }
       }
     }

@@ -28,9 +28,10 @@ import {
   rotatedAabb,
   unionRect,
 } from '../rect';
-import type { Handle, Placement, Point, Rect, RenderNode, Stroke } from '../types';
+import type { Handle, HandleLayout, Placement, Point, Rect, RenderNode, Stroke } from '../types';
 import {
   boxCorners,
+  boxHandleLayout,
   boxHandles,
   boxResize,
   boxRotateAbout,
@@ -174,9 +175,9 @@ function textBoxUpright(shape: TextBoxShape): TextBoxShape {
   return endFollows({ ...shape, rotation: 0 });
 }
 
-/** The box's eight resize handles, and a callout's tip and knee. */
-function textBoxHandles(shape: TextBoxShape): Handle[] {
-  const handles = boxHandles(shape);
+/** The box's resize handles, laid out as `layout` says, and a callout's tip and knee. */
+function textBoxHandles(shape: TextBoxShape, layout?: HandleLayout): Handle[] {
+  const handles = boxHandles(shape, layout);
   const line = shape.calloutLine;
   if (line) {
     handles.push({ id: 'callout-tip', at: line[0], cursor: 'crosshair' });
@@ -327,6 +328,7 @@ export const textBoxFamily: ShapeFamily<TextBoxShape> = {
   rotateAbout: textBoxRotateAbout,
   scaleAbout: textBoxScaleAbout,
   upright: textBoxUpright,
+  handleLayout: boxHandleLayout,
   handles: textBoxHandles,
   drag: textBoxDrag,
   // A text box is hit anywhere in its box, filled or not.

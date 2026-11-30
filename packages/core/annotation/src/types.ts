@@ -271,6 +271,33 @@ export interface Handle {
   cursor: Cursor;
 }
 
+/**
+ * How far a box's resize handles stand out from each of its sides, in the
+ * box's own frame (before its turn).
+ */
+export interface HandleSpread {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * How a box's resize handles are laid out. A big box shows all eight, centred
+ * on its outline. A small box, one with a side too short on screen for the
+ * handles to sit on it without covering it, shows its four corner handles
+ * only, each outside its corner and touching it; its inside always moves it.
+ */
+export interface HandleLayout {
+  /** Whether the box is small: corner handles only, outside its corners. */
+  small: boolean;
+  /**
+   * How far the handles stand out from each side: half a handle on a small
+   * box, less on a side where they would leave the page, and 0 on a big box.
+   */
+  spread: HandleSpread;
+}
+
 /** An alignment guide produced by move-snapping: a vertical (`axis: 'x'`) or
  *  horizontal (`axis: 'y'`) line at `at`, spanning `lo..hi` (content units). */
 export interface Guide {
@@ -422,6 +449,11 @@ export type Draft =
       handle: string;
       base: Shape;
       current: Shape;
+      /**
+       * Where the press landed: the handle's point moves as far as the pointer
+       * has travelled from here. Left out, the point goes to the pointer.
+       */
+      start?: Point;
       view?: ViewEnv;
     }
   // Rotate gesture (single or multi-target). `pivot` is the rotation centre
@@ -455,6 +487,8 @@ export type Draft =
       anchor: Point;
       base: Rect;
       current: Rect;
+      /** Where the press landed, as on the `handle` draft. */
+      start?: Point;
       view?: ViewEnv;
     }
   | { kind: 'caption'; id: Id; start: Point; delta: Point }
@@ -584,6 +618,13 @@ export interface UpdateResult {
 export interface ChromeGeometry {
   /** Half-side of a resize/vertex handle's square grab zone. */
   handleTol: number;
+  /**
+   * The side of a resize handle as it is drawn. A box is small, and laid out
+   * as {@link HandleLayout} says, while a side of it is shorter than six of
+   * these. Left out, no box is small: every box shows all eight handles on
+   * its outline.
+   */
+  handleSize?: number;
   /** Half-side of the rotate knob's square grab zone. */
   knobTol: number;
   /** How far the rotate knob hangs off the selection edge. */

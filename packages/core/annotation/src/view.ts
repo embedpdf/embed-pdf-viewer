@@ -19,6 +19,7 @@ import {
 } from './measurement-shape';
 import {
   chordThrough,
+  geomHandleLayout,
   geomHandles,
   geomRotateAbout,
   geomRotation,
@@ -30,7 +31,14 @@ import {
   rectHandlesFor,
   ROTATE_KNOB_OFFSET,
 } from './geometry';
-import { MIN_SIZE, cursorOnScreen, rectFromPoints, rotatePoint, unionRect } from './rect';
+import {
+  MIN_SIZE,
+  cursorOnScreen,
+  handleLayoutOf,
+  rectFromPoints,
+  rotatePoint,
+  unionRect,
+} from './rect';
 import { placed } from './frame';
 import { calloutShape } from './shapes/text-box';
 import { groupCaps } from './group';
@@ -55,6 +63,7 @@ import {
 } from './update';
 import type {
   ChromeNode,
+  Handle,
   HandleRole,
   Shape,
   Id,
@@ -613,12 +622,21 @@ export function selectionKnob(
   );
 }
 
+/**
+ * The selection's chrome on `page`: its outline, handles and rotate knob, and
+ * what a gesture in progress shows. `handleSize` is the side a resize handle
+ * is drawn at, in page units: with it a small box shows its four corner
+ * handles outside its corners ({@link geomHandleLayout}), the layout
+ * `hitTest` reads from `ChromeGeometry.handleSize`. Left out, every box shows
+ * all eight on its outline.
+ */
 export function chrome(
   model: Model,
   page: PageRef,
   pageBox?: Rect,
   knobOffset: number = ROTATE_KNOB_OFFSET,
   view?: ViewEnv,
+  handleSize?: number,
 ): ChromeNode[] {
   const pageObjectNumber = page.objectNumber;
   const nodes: ChromeNode[] = [];
@@ -699,9 +717,17 @@ export function chrome(
     // additionally tilts each handle glyph so it rides the box's orientation.
     // Suppressed during a live rotate (`rd`) — guides own that mode.
     if (!rd && isTransformableByHand(model, record) && (caps.resizable || caps.vertexEditable)) {
-      const handles = distance ? distanceHandles(distance) : geomHandles(geometry);
+      // The layout follows the box as it is now, a resize in progress
+      // included: a box dragged small loses its side handles at once, so they
+      // never cover it while it is sized.
+      const layout = geomHandleLayout(geometry, handleSize, pageBox);
       const dragged =
         model.draft?.kind === 'handle' && model.draft.id === record.id ? model.draft.handle : null;
+      const handles = distance
+        ? distanceHandles(distance)
+        : withDragged(geomHandles(geometry, layout), dragged, () =>
+            geomHandles(geometry, { ...layout, small: false }),
+          );
       for (const handle of handles) {
         nodes.push({
           kind: 'handle',
@@ -725,7 +751,12 @@ export function chrome(
       if (gc.resizable) {
         const dragged =
           model.draft?.kind === 'group' && model.draft.op === 'resize' ? model.draft.handle : null;
-        for (const handle of rectHandlesFor(union))
+        // The group box follows the rule of a single box, a resize in progress included.
+        const layout = handleLayoutOf(union, 0, handleSize, pageBox);
+        const handles = withDragged(rectHandlesFor(union, layout), dragged, () =>
+          rectHandlesFor(union, { ...layout, small: false }),
+        );
+        for (const handle of handles)
           nodes.push({
             kind: 'handle',
             at: handle.at,
@@ -843,6 +874,18 @@ export function creationDraftAnchor(model: Model): CreationDraftAnchor | null {
           )
         )),
   };
+}
+
+/**
+ * `handles` with the one being dragged, when the layout doesn't show it: a
+ * side's handle on a box the drag made small. It stands out from its side as
+ * the corners do (`all` lists every handle there), so the handle held never
+ * disappears from under the pointer.
+ */
+function withDragged(handles: Handle[], dragged: string | null, all: () => Handle[]): Handle[] {
+  if (dragged === null || handles.some((handle) => handle.id === dragged)) return handles;
+  const held = all().find((handle) => handle.id === dragged);
+  return held ? [...handles, held] : handles;
 }
 
 /** A box's corner handle (`nw`), a side's (`n`), or one point of a line, polygon or dimension. */
