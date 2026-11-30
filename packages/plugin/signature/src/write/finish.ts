@@ -141,21 +141,23 @@ export function createFinishing(
   /** Whether a `finish()` of this session is between its checks and its seal. */
   let finishing = false;
 
-  /** The field to sign: the one named, or the first that is the session's to sign and unsigned. */
-  const pick = (named: FormFieldRef | undefined): FormFieldRef => {
-    if (!named) {
-      const [first] = listOwnUnsigned();
-      if (first) return first;
+  /**
+   * The field to sign, with its name: the one named, or the first that is the session's to
+   * sign and unsigned.
+   */
+  const pick = (named: FormFieldRef | undefined): { field: FormFieldRef; name: string } => {
+    const address = named ?? listOwnUnsigned()[0];
+    if (!address) {
       throw new PluginError('not-found', 'signature', 'no signature field is left for you to sign');
     }
-    const signature = findSignature(named);
+    const signature = findSignature(address);
     if (!signature) {
       throw new PluginError('not-found', 'signature', 'no signature field at that address');
     }
     if (signature.signed) {
       throw new PluginError('conflict', 'signature', `'${signature.fieldName}' is signed`);
     }
-    return signature.field;
+    return { field: signature.field, name: signature.fieldName };
   };
 
   /**
@@ -290,7 +292,7 @@ export function createFinishing(
     if (!snapshot()) await ctx.cancellable(signal, mirror.settled());
     if (!form.getSnapshot()) await form.refresh({ signal });
 
-    const field = pick(named);
+    const { field, name } = pick(named);
     assertMaySign({ field, certify: rest.certify }, 'signature.finish');
     if (finishing) {
       throw new PluginError('conflict', 'signature', 'another finish() is running');
@@ -311,10 +313,6 @@ export function createFinishing(
         'no key: set the `key` setting or pass one with the call',
       );
     }
-    const name = findSignature(field)?.fieldName;
-    if (!name)
-      throw new PluginError('not-found', 'signature', 'no signature field at that address');
-
     finishing = true;
     try {
       return await withBusy(async () => {
