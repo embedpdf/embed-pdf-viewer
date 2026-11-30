@@ -1009,7 +1009,7 @@ describe('a field’s own placeholder, on a real engine', () => {
     try {
       const { form, annotation, interaction, page } = sender;
       const signature = await sender.place('form-signature', { x: 120, y: 200 });
-      const initials = await sender.place('form-initials', { x: 120, y: 400 });
+      const initials = await sender.place('signer-initials', { x: 120, y: 400 });
       await form.update(initials.ref, { placeholder: 'Your initials' });
       interaction.activateTool('pointer');
       await vi.waitFor(() => expect(sender.boxOf(initials.name)?.control).toBe('image'));
