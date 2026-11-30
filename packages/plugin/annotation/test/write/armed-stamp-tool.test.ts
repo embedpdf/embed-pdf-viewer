@@ -175,6 +175,25 @@ describe('the armed stamp’s preview in a box', () => {
     expect(annotation.getImageGhost(PAGE)).toEqual(atPointer);
   });
 
+  it('shows the stamp armed now when a sibling gives the same place again', async () => {
+    const { harness } = await connected();
+    const annotation = harness.capability;
+    // The same aspect fits the same box, so the sibling keeps its place object.
+    const second = pngOf(400, 200);
+    const field = { page: PAGE, box: { x: 100, y: 200, width: 120, height: 60 }, rot: 0 };
+
+    await annotation.stamps.arm({ source: pngOf(200, 100) });
+    annotation.hoverGhostIn(field);
+    const first = annotation.getImageGhost(PAGE)!;
+    await annotation.stamps.arm({ source: second });
+    annotation.hoverGhostIn(field);
+
+    const ghost = annotation.getImageGhost(PAGE)!;
+    expect(ghost).not.toBe(first);
+    expect(ghost.preview).not.toBe(first.preview);
+    expect((await ghost.preview?.(200))?.bytes).toEqual(second);
+  });
+
   it('says what it goes into while a sibling names it, and not at the pointer', async () => {
     const { harness, arm } = await connected();
     await arm();
@@ -322,5 +341,60 @@ describe('a tool with fixed stamp bytes', () => {
     await arm();
     annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
     expect(annotation.getImageGhost(PAGE)).not.toBeNull();
+  });
+});
+
+describe('the bytes a stamp places', () => {
+  /** Rewrite a PNG header in place: the caller reuses its buffer for another picture. */
+  const reuse = (buffer: Uint8Array, width: number, height: number) => {
+    const view = new DataView(buffer.buffer, buffer.byteOffset);
+    view.setUint32(16, width);
+    view.setUint32(20, height);
+  };
+  /** What the first create sent the engine: its box and its picture. */
+  const created = async (harness: Awaited<ReturnType<typeof connected>>['harness']) => {
+    await vi.waitFor(() => expect(harness.create).toHaveBeenCalledTimes(1));
+    const [draft, options] = harness.create.mock.calls[0]! as [
+      { box: { width: number; height: number } },
+      { resources: { appearance: Uint8Array } },
+    ];
+    return { box: draft.box, bytes: options.resources.appearance };
+  };
+
+  it('a tool places the bytes its ghost showed, though the caller reuses its buffer', async () => {
+    const { harness, interaction } = await connected();
+    const annotation = harness.capability;
+    const buffer = pngOf(120, 60);
+    annotation.tools.register({
+      id: 'approved',
+      extends: 'stamp',
+      ghost: true,
+      source: { kind: 'bytes', source: buffer },
+    });
+    interaction.activateTool('approved');
+    annotation.hoverGhostAt('approved', PAGE, { x: 300, y: 400 });
+    await vi.waitFor(() => expect(annotation.getImageGhost(PAGE)).not.toBeNull());
+
+    reuse(buffer, 60, 120);
+    harness.create.mockReturnValueOnce(new Promise(() => {}));
+    annotation.requestStampAt(PAGE, { x: 300, y: 400 });
+
+    const { box, bytes } = await created(harness);
+    expect(box).toMatchObject({ width: 120, height: 60 });
+    expect(bytes).toEqual(pngOf(120, 60));
+  });
+
+  it('an armed stamp places the bytes it was armed with, though the caller reuses its buffer', async () => {
+    const { harness } = await connected();
+    const buffer = pngOf(120, 60);
+    await harness.capability.stamps.arm({ source: buffer });
+
+    reuse(buffer, 60, 120);
+    harness.create.mockReturnValueOnce(new Promise(() => {}));
+    harness.capability.placeArmedStamp(PAGE, { x: 300, y: 400 });
+
+    const { box, bytes } = await created(harness);
+    expect(box).toMatchObject({ width: 120, height: 60 });
+    expect(bytes).toEqual(pngOf(120, 60));
   });
 });

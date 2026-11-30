@@ -217,7 +217,7 @@ interface Drawn {
       <div [epdfFreeTextBox]="text" [outline]="textOutline()"></div>
     }
     @if (ghost(); as ghost) {
-      <!-- The armed stamp, see-through, in the box a click would place it in, above the form's
+      <!-- A stamp's ghost, see-through, in the box a click would place it in, above the form's
            fields: over a field, the mark shows in it as the fill draws it. -->
       <img
         alt=""
@@ -240,7 +240,7 @@ interface Drawn {
   `,
 })
 export class EpdfAnnotationLayer {
-  /** The armed stamp's preview rises above the form's fields. */
+  /** A stamp's ghost rises above the form's fields. */
   protected readonly previewZIndex = PREVIEW_Z_INDEX;
   protected readonly page = injectPage('<epdf-annotation-layer>');
   private readonly injector = inject(Injector);

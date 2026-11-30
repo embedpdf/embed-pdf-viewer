@@ -47,7 +47,11 @@ const notAPicture = (): PluginError =>
  * picture of it exists.
  */
 interface StampPayload {
-  source: BinarySource;
+  /**
+   * The bytes as they were read: the size and the preview come from them, so
+   * the click places them, not the caller's source, which may have changed since.
+   */
+  bytes: Uint8Array;
   /** The desired placement size (PDF points, pre page-clamp). */
   width: number;
   height: number;
@@ -60,10 +64,6 @@ interface ArmedStamp extends StampPayload {
   name?: string;
   subject?: string;
 }
-
-/** The bytes of a stamp source; its declared type and name don't matter, the engine sniffs. */
-const bytesOf = (source: BinarySource): Uint8Array | Blob =>
-  source instanceof Uint8Array || !('data' in source) ? source : source.data;
 
 /** Fixed bytes as a provider: the same image at every size. */
 const fixedPreview = (bytes: Uint8Array, mimeType?: string): StampPreviewProvider => {
@@ -142,7 +142,7 @@ async function readStampSource(source: BinarySource): Promise<StampPayload | nul
     return null;
   }
   const preview = await previewOf({}, resolved.bytes, meta.mimeType);
-  return { source, ...desiredStampSize(meta), preview };
+  return { bytes: new Uint8Array(resolved.bytes), ...desiredStampSize(meta), preview };
 }
 
 /** What a tool without fixed bytes reads: nothing. */
@@ -241,14 +241,14 @@ export function createStamps(
 
   const armStamp = async (input: StampInput, options: OperationOptions = {}): Promise<void> => {
     // Resolve + sniff up front: a bad payload fails here (at the button),
-    // not at the click. The original `source` is kept for the create call:
-    // the engine normalizes it again from scratch.
+    // not at the click. The click places the bytes read here, which its size
+    // and preview come from.
     const resolved = await ctx.cancellable(options.signal, resolveBinarySource(input.source));
     const meta = sniffBinaryMetadata(resolved.bytes);
     if (!meta) throw notAPicture();
     const preview = await previewOf(input, resolved.bytes, meta.mimeType);
     armed = {
-      source: input.source,
+      bytes: new Uint8Array(resolved.bytes),
       ...desiredStampSize(meta, input.targetWidth, input.intrinsicSize),
       preview,
       ...(input.name !== undefined ? { name: input.name } : {}),
@@ -300,7 +300,7 @@ export function createStamps(
   const createStampAt = (
     pageObjectNumber: number,
     point: Point,
-    source: BinarySource,
+    bytes: Uint8Array,
     desired: { width: number; height: number },
     look: StampPreviewProvider | null,
     rotCW = 0,
@@ -325,7 +325,7 @@ export function createStamps(
             ...(identity.name !== undefined ? { name: identity.name } : {}),
             ...(identity.subject !== undefined ? { subject: identity.subject } : {}),
           },
-          resources: { appearance: bytesOf(source) },
+          resources: { appearance: bytes },
         },
       ],
       { select },
@@ -349,13 +349,13 @@ export function createStamps(
   const stageStampAt = (
     pageObjectNumber: number,
     point: Point,
-    source: BinarySource,
+    bytes: Uint8Array,
     desired: { width: number; height: number },
     look: StampPreviewProvider | null,
     rotCW = 0,
     identity: { name?: string; subject?: string } = {},
   ): boolean => {
-    const placed = createStampAt(pageObjectNumber, point, source, desired, look, rotCW, identity);
+    const placed = createStampAt(pageObjectNumber, point, bytes, desired, look, rotCW, identity);
     if (!placed) return false;
     const toolId = tools.activeTool()?.id;
     placed
@@ -385,7 +385,7 @@ export function createStamps(
     const placed = createStampAt(
       page.objectNumber,
       placement.center,
-      input.source,
+      new Uint8Array(resolved.bytes),
       desiredStampSize(meta, placement.targetWidth ?? input.targetWidth, input.intrinsicSize),
       look,
       placement.rotation ?? 0,
@@ -422,7 +422,7 @@ export function createStamps(
     return stageStampAt(
       pageObjectNumber,
       point,
-      payload.source,
+      payload.bytes,
       { width: payload.width, height: payload.height },
       payload.preview,
       tools.uprightRotFor(displayRotation),
@@ -440,7 +440,7 @@ export function createStamps(
     stamp: StampPayload | null,
     rotCW: number,
   ): void => {
-    if (stamp) stageStampAt(pageObjectNumber, point, stamp.source, stamp, stamp.preview, rotCW);
+    if (stamp) stageStampAt(pageObjectNumber, point, stamp.bytes, stamp, stamp.preview, rotCW);
   };
 
   /**

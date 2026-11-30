@@ -230,17 +230,23 @@ export function createGhost(
     stamp: object;
     value: ImageGhost | null;
   } | null = null;
-  let placedGhost: { place: ImageGhostPlace; value: ImageGhost | null } | null = null;
+  let placedGhost: {
+    place: ImageGhostPlace;
+    armed: object;
+    value: ImageGhost | null;
+  } | null = null;
   const getImageGhost = (page: PageRef): ImageGhost | null => {
     const { ghostAt, ghostIn, placing } = ctx.state.get();
     if (!stillAClick(store.model().draft, placing)) return null;
     if (ghostIn) {
       const armed = stamps.armed();
       if (!armed || ghostIn.page.objectNumber !== page.objectNumber) return null;
-      if (placedGhost?.place !== ghostIn) {
+      // A sibling gives the same place again for a new arm that fits the same box.
+      if (placedGhost?.place !== ghostIn || placedGhost.armed !== armed) {
         const tool = tools.get(ARMED_STAMP_TOOL_ID);
         placedGhost = {
           place: ghostIn,
+          armed,
           value: tool?.ghost
             ? { ...ghostIn, opacity: tool.ghost.opacity, preview: armed.preview }
             : null,
