@@ -35,6 +35,10 @@ const pngOf = (width: number, height: number): Uint8Array => {
   return bytes;
 };
 
+/** Transfer a preview's buffer, as a layer posting it to a worker may: it detaches. */
+const transferAway = (bytes: Uint8Array) =>
+  structuredClone(bytes.buffer, { transfer: [bytes.buffer as ArrayBuffer] });
+
 /** The annotation plugin, connected to the real hub (its tools registered on it). */
 const connected = async (config?: AnnotationConfig) => {
   const interaction = interactionHub();
@@ -398,10 +402,6 @@ describe('the bytes a stamp places', () => {
     expect(bytes).toEqual(pngOf(120, 60));
   });
 
-  /** Transfer a preview's buffer, as a layer posting it to a worker may: it detaches. */
-  const transferAway = (bytes: Uint8Array) =>
-    structuredClone(bytes.buffer, { transfer: [bytes.buffer as ArrayBuffer] });
-
   it('a tool places its bytes though its preview’s buffer was transferred away', async () => {
     const { harness, interaction } = await connected();
     const annotation = harness.capability;
@@ -433,5 +433,34 @@ describe('the bytes a stamp places', () => {
     annotation.placeArmedStamp(PAGE, { x: 300, y: 400 });
 
     expect((await created(harness)).bytes).toEqual(pngOf(120, 60));
+  });
+});
+
+describe('a preview asked for again after its buffer was transferred', () => {
+  it('a raster stamp’s preview is whole again', async () => {
+    const { harness } = await connected();
+    const annotation = harness.capability;
+    await annotation.stamps.arm({ source: pngOf(120, 60) });
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    const preview = annotation.getImageGhost(PAGE)!.preview!;
+
+    transferAway((await preview(200))!.bytes);
+
+    expect((await preview(200))!.bytes).toEqual(pngOf(120, 60));
+    expect((await preview(800))!.bytes).toEqual(pngOf(120, 60));
+  });
+
+  it('a preview function’s render is whole again, and still rendered once per size class', async () => {
+    const { harness } = await connected();
+    const annotation = harness.capability;
+    const render = vi.fn(async () => ({ bytes: pngOf(120, 60), mimeType: 'image/png' }));
+    await annotation.stamps.arm({ source: pngOf(120, 60), preview: render });
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    const preview = annotation.getImageGhost(PAGE)!.preview!;
+
+    transferAway((await preview(200))!.bytes);
+
+    expect((await preview(210))!.bytes).toEqual(pngOf(120, 60));
+    expect(render).toHaveBeenCalledTimes(1);
   });
 });

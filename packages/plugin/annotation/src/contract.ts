@@ -302,6 +302,7 @@ export interface ImageGhost {
    * The stamp's image at a device pixel width, rendered once per size bucket
    * (`previewBucket`). The same function while the ghost shows the same stamp,
    * so a layer loads a new image only when the stamp or the bucket changes.
+   * Each call returns bytes of its own, which the caller may keep or transfer.
    * `null` when the stamp has no image a browser can paint (PDF bytes without
    * a `preview`).
    */

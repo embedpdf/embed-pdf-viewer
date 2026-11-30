@@ -65,15 +65,27 @@ interface ArmedStamp extends StampPayload {
   subject?: string;
 }
 
-/** Fixed bytes as a provider: the same image at every size. */
+/**
+ * A preview as a request gets it: bytes of its own. Whoever asks may keep or
+ * transfer them (a layer posting them to a worker), so the bytes kept here are
+ * never handed out: a transfer changes no later request, and not the bytes a
+ * click places, which a raster stamp's preview shares a buffer with.
+ */
+const ownedCopy = (preview: ArmedStampPreview): ArmedStampPreview => ({
+  ...preview,
+  bytes: preview.bytes.slice(),
+});
+
+/** Fixed bytes as a provider: the same image at every size, a copy per request. */
 const fixedPreview = (bytes: Uint8Array, mimeType?: string): StampPreviewProvider => {
   const preview: ArmedStampPreview = { bytes, ...(mimeType ? { mimeType } : {}) };
-  return async () => preview;
+  return async () => ownedCopy(preview);
 };
 
 /**
  * `provider`, asked once per size bucket (`previewBucket`): a zoom asks for
- * no new render inside a bucket. A render that fails is logged, and is none.
+ * no new render inside a bucket, and each request gets a copy of the bucket's
+ * render. A render that fails is logged, and is none.
  */
 const cachedPreview = (provider: StampPreviewProvider): StampPreviewProvider => {
   const renders = new Map<number, Promise<ArmedStampPreview | null>>();
@@ -87,14 +99,14 @@ const cachedPreview = (provider: StampPreviewProvider): StampPreviewProvider => 
       });
       renders.set(bucket, render);
     }
-    return render;
+    return render.then((preview) => preview && ownedCopy(preview));
   };
 };
 
 /**
  * What a stamp source looks like on this device, before the engine draws
  * it: an explicit `preview` (the only way for PDF sources: browsers can't
- * paint those), else a copy of a raster source's own bytes. `null`: no look.
+ * paint those), else a raster source's own bytes. `null`: no look.
  */
 async function previewOf(
   input: Pick<StampInput, 'preview'>,
@@ -106,10 +118,7 @@ async function previewOf(
     const resolved = await resolveBinarySource(input.preview);
     return fixedPreview(new Uint8Array(resolved.bytes), resolved.mimeType);
   }
-  if (mimeType === 'application/pdf') return null;
-  // The preview is handed out, and whoever takes it may transfer its buffer:
-  // that must not empty the bytes a click places, which are `bytes` too.
-  return fixedPreview(new Uint8Array(bytes.slice(0)), mimeType);
+  return mimeType === 'application/pdf' ? null : fixedPreview(new Uint8Array(bytes), mimeType);
 }
 
 /**
