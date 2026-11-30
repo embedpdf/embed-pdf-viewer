@@ -17,7 +17,13 @@ import { canMove, hitTest } from '../hit';
 import { distanceLeaderLength, measurementOf } from '../measurement';
 import { moveMeasurementCaption } from '../measurement-shape';
 import { shapeOf, styleOf } from '../record';
-import { normalizeDeg, rectHandlePoint, type RectHandle } from '../rect';
+import {
+  normalizeDeg,
+  rectCornerPoints,
+  rectHandlePoint,
+  unionRect,
+  type RectHandle,
+} from '../rect';
 import { annotationSelectionFrame } from '../selection';
 import { computeMoveSnap } from '../snap';
 import type { Draft, Effect, Id, Model, Point, PointerInput } from '../types';
@@ -207,14 +213,18 @@ export function editDown(model: Model, input: PointerInput): [Model, Effect[]] {
 
 /**
  * Where a dragged point that was at `from` when the press landed at `start`
- * is now: as far from `from` as the pointer has travelled, and on the page.
- * The pointer itself may be past the page's edge, so its travel is taken
- * first and the point it gives is kept on the page after.
+ * is now: as far from `from` as the pointer has travelled, and no further
+ * past the page's edge than `from` itself. The pointer may be past the edge,
+ * so its travel is taken first and the point it gives is bounded after, by
+ * the page grown to hold `from`. A point that starts past the edge then
+ * stays where it is while the pointer has not travelled, so a gesture
+ * replayed to its press point puts everything back; it can come onto the
+ * page, and it never goes further out.
  */
 const pointAfterTravel = (from: Point, start: Point, input: PointerInput): Point =>
   clampPointToBox(
     { x: from.x + input.point.x - start.x, y: from.y + input.point.y - start.y },
-    input.pageBox,
+    input.pageBox && unionRect([...rectCornerPoints(input.pageBox), from]),
   );
 
 export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {

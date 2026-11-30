@@ -717,6 +717,120 @@ describe('a handle dragged past the page’s edge takes its box to the edge', ()
   });
 });
 
+describe('a point that starts past the page’s edge stays there until the pointer moves it', () => {
+  // A 20 px box whose left side starts 3 px past the page's left edge. Its
+  // north-west handle is pressed on the page, above the box.
+  const start: Rect = { x: -3, y: 100, width: 20, height: 20 };
+  const overhanging = () => selecting(boxRecord('box', start));
+  const press = { x: 2, y: 95 };
+
+  it('the handle of the corner past the edge is taken on the page', () => {
+    expect(hitAt(overhanging(), press)).toMatchObject({ kind: 'handle', handle: 'nw' });
+  });
+
+  it('dragged straight down, the box keeps its left side and its width', () => {
+    const model = run(overhanging(), [pointer('down', press), pointer('move', { x: 2, y: 105 })]);
+    expect(model.draft).toMatchObject({
+      kind: 'handle',
+      current: { box: { x: -3, y: 110, width: 20, height: 10 } },
+    });
+  });
+
+  it('a cancelled gesture, replayed to its press point and released there, leaves the box as it was', () => {
+    // How the edit tool cancels: every drag is measured from the press, so
+    // the press point itself has to give the box back.
+    const model = run(overhanging(), [
+      pointer('down', press),
+      pointer('move', { x: 40, y: 160 }),
+      pointer('move', press),
+      pointer('up', press),
+    ]);
+    expect(boxOf(model, 'box')).toEqual(start);
+  });
+
+  it('a press, a move that goes nowhere and a release change nothing', () => {
+    const model = run(overhanging(), [
+      pointer('down', press),
+      pointer('move', press),
+      pointer('up', press),
+    ]);
+    expect(boxOf(model, 'box')).toEqual(start);
+  });
+
+  it('dragged outward it goes no further out, and is not pulled in', () => {
+    const model = run(overhanging(), [
+      pointer('down', { x: 2, y: 125 }),
+      pointer('move', { x: -40, y: 125 }),
+      pointer('up', { x: -40, y: 125 }),
+    ]);
+    expect(boxOf(model, 'box')).toEqual(start);
+  });
+
+  it('dragged inward it comes onto the page by the travel', () => {
+    const model = run(overhanging(), [
+      pointer('down', { x: 2, y: 125 }),
+      pointer('move', { x: 12, y: 125 }),
+      pointer('up', { x: 12, y: 125 }),
+    ]);
+    expect(boxOf(model, 'box')).toEqual({ x: 7, y: 100, width: 10, height: 20 });
+  });
+
+  it('its side on the page still reaches the far edge', () => {
+    const model = run(overhanging(), [
+      pointer('down', { x: 21, y: 124 }),
+      pointer('move', { x: 700, y: 124 }),
+      pointer('up', { x: 700, y: 124 }),
+    ]);
+    expect(boxOf(model, 'box')).toEqual({ x: -3, y: 100, width: 603, height: 20 });
+  });
+
+  it('a line’s end past the edge is put back by a cancelled gesture too', () => {
+    const line = recordOf({
+      ...named('line', PAGE),
+      page: PAGE,
+      subtype: 'line',
+      geometry: {
+        kind: 'line',
+        linePoints: { start: { x: -5, y: 200 }, end: { x: 80, y: 240 } },
+        rotation: 0,
+      } as Shape,
+      style: STYLE,
+      flags: DRAWN_FLAGS,
+      source: 'vector',
+    });
+    const at = { x: 1, y: 201 };
+    expect(hitAt(selecting(line), at)).toMatchObject({ kind: 'handle', handle: 'v0' });
+    const model = run(selecting(line), [
+      pointer('down', at),
+      pointer('move', { x: 30, y: 260 }),
+      pointer('move', at),
+      pointer('up', at),
+    ]);
+    const shape = shapeOf(model.byId[named('line', PAGE).id]!.annotation);
+    expect(shape.kind === 'line' && shape.linePoints).toEqual({
+      start: { x: -5, y: 200 },
+      end: { x: 80, y: 240 },
+    });
+  });
+
+  it('the box around a multi-selection follows the same rule', () => {
+    const pair = () =>
+      selecting(
+        boxRecord('a', { x: -3, y: 100, width: 12, height: 12 }),
+        boxRecord('b', { x: 21, y: 100, width: 12, height: 12 }),
+      );
+    expect(hitAt(pair(), press)).toMatchObject({ kind: 'group-handle', handle: 'nw' });
+    const dragged = run(pair(), [pointer('down', press), pointer('move', { x: 2, y: 99 })]);
+    expect(dragged.draft).toMatchObject({
+      kind: 'group',
+      current: { x: -3, y: 104, width: 36, height: 8 },
+    });
+    const cancelled = run(dragged, [pointer('move', press), pointer('up', press)]);
+    expect(boxOf(cancelled, 'a')).toEqual({ x: -3, y: 100, width: 12, height: 12 });
+    expect(boxOf(cancelled, 'b')).toEqual({ x: 21, y: 100, width: 12, height: 12 });
+  });
+});
+
 describe('the layout follows the box while it is resized', () => {
   it('a small box dragged past six handles shows all eight on its outline at once', () => {
     let model = selecting(boxRecord('box', squareAt(100, 100, 20)));
