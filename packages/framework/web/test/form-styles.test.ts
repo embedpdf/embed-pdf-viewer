@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { fieldTintOf, type FieldLook, type FormColors } from '../src/form-field';
 import {
+  FORM_BUTTON_FILL,
   FORM_CONTROL_FILL,
   formFocusRingStyleOf,
   listBoxControlStyleOf,
@@ -302,6 +303,21 @@ describe('square corners', () => {
     for (const focused of [true, false]) {
       expect(textFieldEditorStyleOf(field, frame, colors, focused).borderRadius).toBe('0');
     }
+  });
+});
+
+describe('FORM_BUTTON_FILL', () => {
+  it('fills the box, see-through, and leaves the focus ring to the layer', () => {
+    expect(FORM_BUTTON_FILL).toEqual({
+      ...FORM_CONTROL_FILL,
+      padding: '0',
+      border: '0',
+      background: 'transparent',
+      cursor: 'inherit',
+      // The browser's own focus outline never shows on a control of the layer.
+      outline: 'none',
+    });
+    expect(Object.isFrozen(FORM_BUTTON_FILL)).toBe(true);
   });
 });
 

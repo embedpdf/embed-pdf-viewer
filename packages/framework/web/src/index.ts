@@ -303,6 +303,7 @@ export type {
   WidgetEventKind,
 } from './form-field';
 export {
+  FORM_BUTTON_FILL,
   FORM_CONTROL_FILL,
   formFocusRingStyleOf,
   listBoxControlStyleOf,
@@ -310,6 +311,7 @@ export {
   widgetBoxStyleOf,
 } from './form-styles';
 export type {
+  FormButtonFill,
   FormControlFill,
   FormFocusRingStyle,
   ListBoxControlStyle,

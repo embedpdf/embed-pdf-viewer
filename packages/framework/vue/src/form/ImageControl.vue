@@ -2,15 +2,17 @@
   An image field. With the signature plugin, a press makes the field the target, where the next
   mark the person picks goes in as its picture, empty or filled, as a signature box's press does.
   It runs no script. Without the signature plugin, the field is only its picture.
+  While its button holds the cursor it shows the form's focus ring, as every control does.
 -->
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { FormWidgetItem } from '@embedpdf/plugin-form';
 import { SignatureToken } from '@embedpdf/plugin-signature/contract';
-import { FORM_CONTROL_FILL } from '@embedpdf/web';
+import { FORM_BUTTON_FILL } from '@embedpdf/web';
 import type { FormColors } from '@embedpdf/web';
 import { useOptionalCapability } from '../runtime/capabilities';
 import FieldPlaceholder from './FieldPlaceholder.vue';
+import FormFocusRing from './FormFocusRing.vue';
 import { useWidgetBox } from './widget-box';
 
 const props = defineProps<{
@@ -30,6 +32,11 @@ const {
   // Without the signature plugin the box has nothing to focus: the cursor passes over it.
   { focusable: () => actionable.value },
 );
+const focused = ref(false);
+// A button that goes away while it holds the cursor tells no blur: its focus ends with it.
+watch(actionable, (there) => {
+  if (!there) focused.value = false;
+});
 
 function onClick(): void {
   signature.value?.setTarget(props.item.fieldRef);
@@ -43,15 +50,12 @@ function onClick(): void {
       type="button"
       :aria-label="item.label"
       :data-has-image="item.hasImage ? '' : undefined"
-      :style="{
-        ...FORM_CONTROL_FILL,
-        padding: '0',
-        border: '0',
-        background: 'transparent',
-        cursor: 'inherit',
-      }"
+      :style="FORM_BUTTON_FILL"
       @click="onClick"
+      @focus="focused = true"
+      @blur="focused = false"
     />
     <FieldPlaceholder v-if="item.placeholder !== null" :item="item" :frame="frame" />
+    <FormFocusRing :visible="focused && actionable" :color="colors.focus" />
   </div>
 </template>

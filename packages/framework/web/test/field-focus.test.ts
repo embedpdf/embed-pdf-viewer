@@ -252,13 +252,108 @@ describe('bindFieldFocus', () => {
   });
 
   it('takes the target back and stops listening when unbound', () => {
-    document.body.innerHTML = '<input id="field" />';
-    const field = document.getElementById('field')!;
+    document.body.innerHTML = '<div id="box"><button id="sign"></button></div>';
+    const box = document.getElementById('box')!;
+    const sign = document.getElementById('sign')!;
     const { form, targets } = fakeForm();
-    const unbind = bindFieldFocus(field, form, 'name');
+    const unbind = bindFieldFocus(box, form, 'name');
     unbind();
     expect(targets.has('name')).toBe(false);
-    press(field, 'Tab');
+    press(sign, 'Tab');
     expect(form.focusNext).not.toHaveBeenCalled();
+    pressed(sign);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
+/** A press by hand on `element`: the click a mouse or a finger ends with. */
+const pressed = (element: HTMLElement, detail = 1) =>
+  element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+
+/**
+ * Safari gives a pressed button no focus: the cursor is then nowhere, or in a focusable element
+ * around the button. The box gives its own control the cursor, so a press reads the same in
+ * every browser.
+ */
+describe('a press on the control of a field box', () => {
+  it('puts the cursor in the control when the press left it nowhere, without scrolling', () => {
+    document.body.innerHTML = '<div id="box"><button id="sign"></button></div>';
+    const sign = document.getElementById('sign')!;
+    const focus = vi.spyOn(sign, 'focus');
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    expect(document.activeElement).toBe(document.body);
+    pressed(sign);
+    expect(document.activeElement).toBe(sign);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+
+  it('puts the cursor in the control when the press left it in an element around the box', () => {
+    document.body.innerHTML =
+      '<div id="stage" tabindex="-1"><div id="box"><button id="sign"></button></div></div>';
+    const stage = document.getElementById('stage')!;
+    const sign = document.getElementById('sign')!;
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    stage.focus();
+    expect(document.activeElement).toBe(stage);
+    pressed(sign);
+    expect(document.activeElement).toBe(sign);
+  });
+
+  it('leaves a control that already has the cursor alone', () => {
+    document.body.innerHTML = '<div id="box"><button id="sign"></button></div>';
+    const sign = document.getElementById('sign')!;
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    sign.focus();
+    const focus = vi.spyOn(sign, 'focus');
+    pressed(sign);
+    expect(focus).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(sign);
+  });
+
+  it('keeps the cursor where the press moved it: a card the control opened took it', () => {
+    document.body.innerHTML =
+      '<div id="box"><button id="sign"></button></div><div id="card" tabindex="-1"></div>';
+    const sign = document.getElementById('sign')!;
+    const card = document.getElementById('card')!;
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    // The control's own click handler ran first and its card took the cursor.
+    sign.addEventListener('click', () => card.focus());
+    pressed(sign);
+    expect(document.activeElement).toBe(card);
+  });
+
+  it('moves no cursor for a click from a script or from the keyboard', () => {
+    document.body.innerHTML = '<div id="box"><button id="sign"></button></div>';
+    const sign = document.getElementById('sign')!;
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    pressed(sign, 0);
+    sign.click();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('moves no cursor for a press beside the control', () => {
+    document.body.innerHTML =
+      '<div id="box"><button id="sign"></button><span id="tag"></span></div>';
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('box')!, form, 'sign');
+    pressed(document.getElementById('tag')!);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("moves no cursor in a control of an app's own, and none into a box that is only a picture", () => {
+    document.body.innerHTML = `
+      <div id="custom"><button id="own"></button></div>
+      <div id="picture"><button id="none"></button></div>`;
+    const { form } = fakeForm();
+    bindFieldFocus(document.getElementById('custom')!, form, 'custom', { custom: true });
+    bindFieldFocus(document.getElementById('picture')!, form, 'picture', { focusable: false });
+    pressed(document.getElementById('own')!);
+    pressed(document.getElementById('none')!);
+    expect(document.activeElement).toBe(document.body);
   });
 });

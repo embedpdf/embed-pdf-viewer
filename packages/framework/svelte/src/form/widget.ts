@@ -8,7 +8,7 @@ import { hasContext, setContext } from 'svelte';
 import type { FormWidgetItem } from '@embedpdf/plugin-form';
 // The layer's lens on the plugin: the same capability, typed wider for the framework layers.
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
-import { cssText, FORM_CONTROL_FILL } from '@embedpdf/web';
+import { cssText, FORM_BUTTON_FILL, FORM_CONTROL_FILL } from '@embedpdf/web';
 import { useCapability } from '../runtime/readers.svelte';
 
 /**
@@ -29,6 +29,13 @@ export function useWidgetActivation(
 
 /** Fills the box it sits in, as CSS text. */
 export const FILL = cssText(FORM_CONTROL_FILL);
+
+/**
+ * A see-through button that fills the box it sits in, as CSS text: the click target of a push
+ * button, a signature field and an image field. It shows no outline of its own: the layer draws
+ * the focus ring.
+ */
+export const BUTTON_FILL = cssText(FORM_BUTTON_FILL);
 
 const EMBEDDED = Symbol('embedpdf.form-embedded-control');
 
