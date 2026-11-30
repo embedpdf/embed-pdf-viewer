@@ -42,6 +42,15 @@ const UP_TO_LIMIT = {
   ),
 };
 
+/** Typed, the text is made capitals before it is committed; committed, it must be capitals. */
+const CAPITALS = {
+  keystroke: js(
+    'if (!event.willCommit) { event.change = event.change.toUpperCase(); }' +
+      ' else if (event.value !== event.value.toUpperCase()) {' +
+      ' app.alert("Capitals only"); event.rc = false; }',
+  ),
+};
+
 /** What Acrobat's own checks say, word for word. */
 const NO_NUMBER = (name: string) =>
   `The value entered does not match the format of the field [ ${name} ]`;
@@ -394,14 +403,6 @@ describe('validateValues(), with the document’s scripts on', () => {
   });
 
   it('checks the value as it stands, before a rule that rewrites what is typed', async () => {
-    // Typed, the text is made capitals before it is committed; committed, it must be capitals.
-    const CAPITALS = {
-      keystroke: js(
-        'if (!event.willCommit) { event.change = event.change.toUpperCase(); }' +
-          ' else if (event.value !== event.value.toUpperCase()) {' +
-          ' app.alert("Capitals only"); event.rc = false; }',
-      ),
-    };
     const session = await boot(
       await formWith([
         { name: 'code', actions: CAPITALS, value: 'abc' },
@@ -505,6 +506,29 @@ describe('validateValues(), with the document’s scripts on', () => {
       expect(said(session.early as FormValuesValidation).invalid).toEqual([
         ['qty', NO_NUMBER('qty')],
       ]);
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('asked before the form is read, takes its turn after a write asked for before it', async () => {
+    const bytes = await formWith([{ name: 'typed', actions: CAPITALS }]);
+    const session = await boot(bytes, {
+      early: async (form) => {
+        // The write waits for the form's fields before it takes its place. The check, asked for
+        // right after it, waits behind it.
+        const writing = form.setValue(ref('typed'), { value: 'abc' });
+        const checking = form.validateValues();
+        return { write: (await writing).status, check: said(await checking) };
+      },
+    });
+    try {
+      // The write's rule made the text capitals, and the check is of the form with it.
+      expect(session.early).toEqual({
+        write: 'applied',
+        check: { valid: true, missing: [], invalid: [] },
+      });
+      expect(session.form.exportValues()).toMatchObject({ typed: 'ABC' });
     } finally {
       session.destroy();
     }

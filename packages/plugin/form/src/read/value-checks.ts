@@ -140,6 +140,10 @@ export function createValueChecks(
   const validateValues: FormCapability['validateValues'] = async (options) => {
     throwIfCancelled(options);
     try {
+      // A write made before the form is first read waits for its fields before it takes its
+      // place in the queue (write/values.ts). The check waits the same way, so it stays behind
+      // the writes asked for before it.
+      if (!fields.view().snapshot) await ctx.cancellable(options?.signal, fields.settled());
       return await ctx.cancellable(
         options?.signal,
         enqueue(async (): Promise<FormValuesValidation> => {
