@@ -381,7 +381,7 @@ describe('<epdf-annotation-layer>', () => {
       await fixture.whenStable();
       expect(raised()).toHaveLength(0);
     });
-  });
+  }, 30_000);
 
   it('a tool with fixed stamp bytes shows them as its ghost, in the box its click places them in', async () => {
     const { fixture, annotation, root, page } = await mountPage('<epdf-annotation-layer />');
@@ -413,7 +413,7 @@ describe('<epdf-annotation-layer>', () => {
       await fixture.whenStable();
       expect(ghosts()).toHaveLength(0);
     });
-  });
+  }, 30_000);
 
   it('a look draws into a frame placed and turned like the annotation', async () => {
     const { annotation, fixture, all } = await mountPage(

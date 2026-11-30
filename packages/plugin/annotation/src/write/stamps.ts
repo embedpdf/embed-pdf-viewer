@@ -94,7 +94,7 @@ const cachedPreview = (provider: StampPreviewProvider): StampPreviewProvider => 
 /**
  * What a stamp source looks like on this device, before the engine draws
  * it: an explicit `preview` (the only way for PDF sources: browsers can't
- * paint those), else a raster source's own bytes. `null`: no look.
+ * paint those), else a copy of a raster source's own bytes. `null`: no look.
  */
 async function previewOf(
   input: Pick<StampInput, 'preview'>,
@@ -106,7 +106,10 @@ async function previewOf(
     const resolved = await resolveBinarySource(input.preview);
     return fixedPreview(new Uint8Array(resolved.bytes), resolved.mimeType);
   }
-  return mimeType === 'application/pdf' ? null : fixedPreview(new Uint8Array(bytes), mimeType);
+  if (mimeType === 'application/pdf') return null;
+  // The preview is handed out, and whoever takes it may transfer its buffer:
+  // that must not empty the bytes a click places, which are `bytes` too.
+  return fixedPreview(new Uint8Array(bytes.slice(0)), mimeType);
 }
 
 /**

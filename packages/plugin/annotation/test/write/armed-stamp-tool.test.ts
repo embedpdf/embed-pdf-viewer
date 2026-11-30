@@ -397,4 +397,41 @@ describe('the bytes a stamp places', () => {
     expect(box).toMatchObject({ width: 120, height: 60 });
     expect(bytes).toEqual(pngOf(120, 60));
   });
+
+  /** Transfer a preview's buffer, as a layer posting it to a worker may: it detaches. */
+  const transferAway = (bytes: Uint8Array) =>
+    structuredClone(bytes.buffer, { transfer: [bytes.buffer as ArrayBuffer] });
+
+  it('a tool places its bytes though its preview’s buffer was transferred away', async () => {
+    const { harness, interaction } = await connected();
+    const annotation = harness.capability;
+    annotation.tools.register({
+      id: 'approved',
+      extends: 'stamp',
+      ghost: true,
+      source: { kind: 'bytes', source: pngOf(120, 60) },
+    });
+    interaction.activateTool('approved');
+    annotation.hoverGhostAt('approved', PAGE, { x: 300, y: 400 });
+    await vi.waitFor(() => expect(annotation.getImageGhost(PAGE)).not.toBeNull());
+    transferAway((await annotation.getImageGhost(PAGE)!.preview!(200))!.bytes);
+
+    harness.create.mockReturnValueOnce(new Promise(() => {}));
+    annotation.requestStampAt(PAGE, { x: 300, y: 400 });
+
+    expect((await created(harness)).bytes).toEqual(pngOf(120, 60));
+  });
+
+  it('an armed stamp places its bytes though its preview’s buffer was transferred away', async () => {
+    const { harness } = await connected();
+    const annotation = harness.capability;
+    await annotation.stamps.arm({ source: pngOf(120, 60) });
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    transferAway((await annotation.getImageGhost(PAGE)!.preview!(200))!.bytes);
+
+    harness.create.mockReturnValueOnce(new Promise(() => {}));
+    annotation.placeArmedStamp(PAGE, { x: 300, y: 400 });
+
+    expect((await created(harness)).bytes).toEqual(pngOf(120, 60));
+  });
 });
