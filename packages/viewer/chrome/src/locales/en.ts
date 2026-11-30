@@ -545,6 +545,14 @@ export const en: Locale = {
       addButton: 'Add a button',
       addBox: 'Add a box',
       duplicateGroup: 'Duplicate group',
+      // The selected field on more pages: a range of pages, and what the last repeat did.
+      repeatTitle: 'On more pages',
+      repeatFrom: 'From page',
+      repeatTo: 'To page',
+      repeat: 'Repeat on these pages',
+      repeated: 'Now on pages {from} to {to}',
+      repeatTooMany: 'Too many pages for one step. Choose fewer pages.',
+      repeatFailed: "Couldn't repeat the field on these pages.",
     },
     // The style panel's own words around the properties.
     stylePanel: {

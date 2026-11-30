@@ -536,6 +536,13 @@ export const nl: Locale = {
       addButton: 'Knop toevoegen',
       addBox: 'Vakje toevoegen',
       duplicateGroup: 'Groep dupliceren',
+      repeatTitle: 'Op meer pagina’s',
+      repeatFrom: 'Van pagina',
+      repeatTo: 'Tot en met pagina',
+      repeat: 'Herhalen op deze pagina’s',
+      repeated: 'Staat nu op pagina {from} tot en met {to}',
+      repeatTooMany: 'Te veel pagina’s voor één stap. Kies minder pagina’s.',
+      repeatFailed: 'Het veld kon niet op deze pagina’s worden herhaald.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

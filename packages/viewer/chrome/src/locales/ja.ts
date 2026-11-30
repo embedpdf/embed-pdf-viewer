@@ -535,6 +535,13 @@ export const ja: Locale = {
       addButton: 'ボタンを追加',
       addBox: 'ボックスを追加',
       duplicateGroup: 'グループを複製',
+      repeatTitle: 'ほかのページにも配置',
+      repeatFrom: '開始ページ',
+      repeatTo: '終了ページ',
+      repeat: 'これらのページに繰り返す',
+      repeated: '{from}～{to} ページに配置しました',
+      repeatTooMany: '一度に処理できるページ数を超えています。ページ数を減らしてください。',
+      repeatFailed: 'これらのページにフィールドを繰り返せませんでした。',
     },
     // The style panel's own words around the properties.
     stylePanel: {

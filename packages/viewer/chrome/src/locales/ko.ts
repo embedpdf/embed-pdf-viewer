@@ -534,6 +534,13 @@ export const ko: Locale = {
       addButton: '단추 추가',
       addBox: '확인란 추가',
       duplicateGroup: '그룹 복제',
+      repeatTitle: '다른 페이지에도 배치',
+      repeatFrom: '시작 페이지',
+      repeatTo: '끝 페이지',
+      repeat: '이 페이지들에 반복',
+      repeated: '{from}~{to}페이지에 배치했습니다',
+      repeatTooMany: '한 번에 처리하기에는 페이지가 너무 많습니다. 페이지 수를 줄이십시오.',
+      repeatFailed: '이 페이지들에 필드를 반복할 수 없습니다.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

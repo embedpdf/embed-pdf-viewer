@@ -539,6 +539,13 @@ export const it: Locale = {
       addButton: 'Aggiungi pulsante',
       addBox: 'Aggiungi casella',
       duplicateGroup: 'Duplica gruppo',
+      repeatTitle: 'Su altre pagine',
+      repeatFrom: 'Da pagina',
+      repeatTo: 'A pagina',
+      repeat: 'Ripeti su queste pagine',
+      repeated: 'Ora sulle pagine da {from} a {to}',
+      repeatTooMany: 'Troppe pagine per un solo passaggio. Scegli meno pagine.',
+      repeatFailed: 'Impossibile ripetere il campo su queste pagine.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

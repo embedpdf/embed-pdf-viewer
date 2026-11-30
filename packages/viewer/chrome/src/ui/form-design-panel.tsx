@@ -3,7 +3,8 @@
  * fields are. With no field selected it lists them by page, and a click selects one and
  * scrolls to it; with one selected it shows its settings and, for a radio group or a checkbox,
  * its buttons, with a + that adds one next in line (`form.addWidget`) and, for a radio group,
- * a copy of the whole group (`form.duplicate`). How a field looks is the style panel's.
+ * a copy of the whole group (`form.duplicate`); and, in a document of several pages, a range of
+ * pages to repeat it on (`form.repeat`). How a field looks is the style panel's.
  */
 import { AnnotationToken, useAnnotationState } from '@embedpdf/react/annotation';
 import {
@@ -16,7 +17,7 @@ import { useT } from '@embedpdf/react/i18n';
 import { InteractionToken } from '@embedpdf/react/interaction';
 import { useOptionalCapability, useOptionalSelector, usePageList } from '@embedpdf/react/runtime';
 import { useStage } from '@embedpdf/react/stage';
-import { useMemo } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 
 import { FORM_DESIGN_TOOL } from '../config/commands';
 import { FieldSettings } from './field-settings';
@@ -174,7 +175,137 @@ function SelectedField({ field }: { field: FormField }) {
       </p>
       <FieldSettings field={field} />
       {(field.kind === 'radio' || field.kind === 'checkbox') && <Buttons field={field} />}
+      <RepeatOnPages field={field} />
     </div>
+  );
+}
+
+const pageInputClass =
+  'border-border bg-surface text-fg w-full rounded-md border px-2 py-1.5 text-sm';
+
+/** What the last repeat did, said under its button: the pages it reached, or why it didn't. */
+type RepeatOutcome =
+  | { readonly kind: 'done'; readonly from: number; readonly to: number }
+  | { readonly kind: 'too-many' }
+  | { readonly kind: 'failed' };
+
+/**
+ * The selected field on more pages (`form.repeat`): a range of pages, every page to begin
+ * with, and one button. What a page gets is the form plugin's to say: one more box of the
+ * field, or for an image field a field of its own. Nothing shows for a field that isn't
+ * repeated (`form.canRepeat`: a signature field) or in a document of one page.
+ */
+function RepeatOnPages({ field }: { field: FormField }) {
+  const t = useT();
+  const id = useId();
+  const form = useOptionalCapability(FormToken);
+  const count = usePageList().length;
+  const canRepeat = useOptionalSelector(
+    FormToken,
+    (capability) => capability.canRepeat(field.ref),
+    false,
+  );
+  const [from, setFrom] = useState('1');
+  const [to, setTo] = useState(String(count));
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<RepeatOutcome | null>(null);
+  // Another field, or a document that gained or lost pages: every page again.
+  const fieldKey = JSON.stringify(field.ref);
+  useEffect(() => {
+    setFrom('1');
+    setTo(String(count));
+    setOutcome(null);
+  }, [fieldKey, count]);
+  if (!form || !canRepeat || count < 2) return null;
+
+  const first = Number(from);
+  const last = Number(to);
+  const valid =
+    Number.isInteger(first) &&
+    Number.isInteger(last) &&
+    first >= 1 &&
+    last <= count &&
+    first <= last;
+  const repeat = async () => {
+    if (!valid || busy) return;
+    setBusy(true);
+    setOutcome(null);
+    try {
+      await form.repeat(field.ref, {
+        pages:
+          first === 1 && last === count
+            ? 'all'
+            : Array.from({ length: last - first + 1 }, (_, at) => first - 1 + at),
+      });
+      setOutcome({ kind: 'done', from: first, to: last });
+    } catch (error) {
+      // An engine takes only so many pages in one repeat, and names the limit it refused at.
+      const limit = (error as { details?: { limit?: unknown } } | null)?.details?.limit;
+      setOutcome({ kind: limit === undefined ? 'failed' : 'too-many' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const said =
+    outcome?.kind === 'done'
+      ? t('formDesign.repeated', { params: { from: outcome.from, to: outcome.to } })
+      : outcome?.kind === 'too-many'
+        ? t('formDesign.repeatTooMany')
+        : outcome?.kind === 'failed'
+          ? t('formDesign.repeatFailed')
+          : '';
+  return (
+    <section className="border-border-subtle mt-4 border-t pt-4" data-epdf-form-repeat="">
+      <p className="text-fg-muted mb-2 text-[11px] font-semibold uppercase tracking-wide">
+        {t('formDesign.repeatTitle')}
+      </p>
+      <div className="mb-2 flex gap-2">
+        <label htmlFor={`${id}-from`} className="min-w-0 flex-1">
+          <span className="text-fg mb-1 block text-sm font-medium">
+            {t('formDesign.repeatFrom')}
+          </span>
+          <input
+            id={`${id}-from`}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={count}
+            step={1}
+            className={pageInputClass}
+            value={from}
+            onChange={(event) => setFrom(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && void repeat()}
+          />
+        </label>
+        <label htmlFor={`${id}-to`} className="min-w-0 flex-1">
+          <span className="text-fg mb-1 block text-sm font-medium">{t('formDesign.repeatTo')}</span>
+          <input
+            id={`${id}-to`}
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={count}
+            step={1}
+            className={pageInputClass}
+            value={to}
+            onChange={(event) => setTo(event.target.value)}
+            onKeyDown={(event) => event.key === 'Enter' && void repeat()}
+          />
+        </label>
+      </div>
+      <button
+        type="button"
+        disabled={!valid || busy}
+        onClick={() => void repeat()}
+        className="text-accent flex items-center gap-1 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <Icon name="duplicate" size={14} />
+        {t('formDesign.repeat')}
+      </button>
+      <p role="status" className="text-fg-muted mt-2 min-h-5 text-sm">
+        {said}
+      </p>
+    </section>
   );
 }
 

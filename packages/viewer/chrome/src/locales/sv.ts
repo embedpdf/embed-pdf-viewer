@@ -536,6 +536,13 @@ export const sv: Locale = {
       addButton: 'Lägg till en knapp',
       addBox: 'Lägg till en ruta',
       duplicateGroup: 'Duplicera grupp',
+      repeatTitle: 'På fler sidor',
+      repeatFrom: 'Från sida',
+      repeatTo: 'Till sida',
+      repeat: 'Upprepa på de här sidorna',
+      repeated: 'Finns nu på sidorna {from} till {to}',
+      repeatTooMany: 'För många sidor för ett steg. Välj färre sidor.',
+      repeatFailed: 'Fältet kunde inte upprepas på de här sidorna.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

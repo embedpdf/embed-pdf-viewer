@@ -541,6 +541,13 @@ export const fr: Locale = {
       addButton: 'Ajouter un bouton',
       addBox: 'Ajouter une case',
       duplicateGroup: 'Dupliquer le groupe',
+      repeatTitle: 'Sur d’autres pages',
+      repeatFrom: 'De la page',
+      repeatTo: 'À la page',
+      repeat: 'Répéter sur ces pages',
+      repeated: 'Désormais sur les pages {from} à {to}',
+      repeatTooMany: 'Trop de pages pour une seule étape. Choisissez moins de pages.',
+      repeatFailed: 'Impossible de répéter le champ sur ces pages.',
     },
     // The style panel's own words around the properties.
     stylePanel: {
