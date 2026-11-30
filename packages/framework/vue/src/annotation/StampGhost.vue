@@ -1,10 +1,10 @@
 <!--
-  The armed stamp's ghost: a see-through render of the stamp, in the exact box
-  a click would place it (the plugin computes it with the same fit and clamp
-  as the placement). Every other tool's ghost is a render item, drawn like a
-  drawing in progress. The preview bytes live in the plugin; this owns only
-  the object URL, keyed on the armed stamp: a new arm swaps the image, a
-  disarm (or another tool) drops it.
+  A stamp's ghost (the armed stamp, or the tool's fixed bytes): a see-through
+  render of the stamp, in the exact box a click would place it (the plugin
+  computes it with the same fit and clamp as the placement). Every other
+  tool's ghost is a render item, drawn like a drawing in progress. The preview
+  bytes live in the plugin; this owns only the object URL, keyed on the
+  ghost's `preview`: another stamp swaps the image, no ghost drops it.
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
@@ -14,18 +14,17 @@ import {
   previewBucket,
 } from '@embedpdf/plugin-annotation/contract/host';
 import { ghostOpacity, loadObjectUrl, PREVIEW_Z_INDEX, rectInPixels } from '@embedpdf/web';
-import { useOptionalCapability, useOptionalSelector } from '../runtime/capabilities';
+import { useOptionalSelector } from '../runtime/capabilities';
 import type { PageContextValue } from '../runtime/page';
 
 const props = defineProps<{ page: PageContextValue }>();
 
-const annotation = useOptionalCapability(AnnotationHostToken);
 const ghost = useOptionalSelector(
   AnnotationHostToken,
   (host) => host.getImageGhost(props.page.ref),
   null,
 );
-const armed = useOptionalSelector(AnnotationHostToken, (host) => host.getArmedStamp(), null);
+const preview = computed(() => ghost.value?.preview ?? null);
 // The ghost is a bitmap of vector artwork, right at one size: ask for the
 // bucket that covers the box's device width (points × device pixels per
 // point), so it stays sharp at every zoom and density. The plugin caches per
@@ -36,9 +35,9 @@ const bucket = computed(() =>
 
 const url = ref<string | null>(null);
 watch(
-  [annotation, armed, bucket],
-  ([host, _armed, size], _previous, onCleanup) => {
-    if (!host || !size) {
+  [preview, bucket],
+  ([render, size], _previous, onCleanup) => {
+    if (!render || !size) {
       url.value = null;
       return;
     }
@@ -46,7 +45,7 @@ watch(
     // while a zoom crosses a bucket boundary.
     onCleanup(
       loadObjectUrl(
-        () => host.renderArmedStampPreview(size),
+        () => render(size),
         (next) => (url.value = next),
       ),
     );

@@ -2,15 +2,16 @@
  * The armed stamp and its tool go together, on the real interaction plugin: arming switches to
  * the `stamp` tool, placing keeps the stamp armed, and disarming goes back to the tool that was
  * active at the arm (the default tool when that one is gone). Leaving the stamp tool for another
- * drops the stamp, and the tool picked stays.
+ * drops the stamp, and the tool picked stays. A tool with fixed stamp bytes shows them as its
+ * ghost, as an armed stamp does, without arming anything.
  */
 import { createTestCommandContext, createTestContext } from '@embedpdf/core/testing';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import type { InteractionHostCapability } from '@embedpdf/plugin-interaction/contract/host';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createAnnotationCommands } from '../../src/commands';
-import { AnnotationToken } from '../../src/contract';
+import { AnnotationToken, type AnnotationConfig } from '../../src/contract';
 import { annotationHarness, PAGE } from '../harness';
 
 /** The real interaction plugin, built on a context of its own as the kernel builds it. */
@@ -35,9 +36,9 @@ const pngOf = (width: number, height: number): Uint8Array => {
 };
 
 /** The annotation plugin, connected to the real hub (its tools registered on it). */
-const connected = async () => {
+const connected = async (config?: AnnotationConfig) => {
   const interaction = interactionHub();
-  const harness = annotationHarness({ interaction });
+  const harness = annotationHarness({ interaction, ...(config ? { config } : {}) });
   await harness.load([]);
   harness.connectAll();
   const arm = () => harness.capability.stamps.arm({ source: pngOf(200, 100) });
@@ -162,7 +163,11 @@ describe('the armed stamp’s preview in a box', () => {
 
     const field = { page: PAGE, box: { x: 100, y: 200, width: 120, height: 60 }, rot: 90 };
     annotation.hoverGhostIn(field);
-    expect(annotation.getImageGhost(PAGE)).toEqual({ ...field, opacity: atPointer!.opacity });
+    expect(annotation.getImageGhost(PAGE)).toEqual({
+      ...field,
+      opacity: atPointer!.opacity,
+      preview: atPointer!.preview,
+    });
     // The same place: the same ghost, so nothing paints again.
     expect(annotation.getImageGhost(PAGE)).toBe(annotation.getImageGhost(PAGE));
 
@@ -210,5 +215,112 @@ describe('the armed stamp’s preview in a box', () => {
     interaction.activateTool('ink');
     await arm();
     expect(annotation.getImageGhost(PAGE)).toBeNull();
+  });
+});
+
+describe('a tool with fixed stamp bytes', () => {
+  const png = pngOf(200, 100);
+  const approved = {
+    id: 'approved',
+    extends: 'stamp',
+    ghost: { opacity: 0.4 },
+    source: { kind: 'bytes', source: png },
+  } as const;
+
+  /** Hover the tool at a point; its ghost shows once the tool's bytes are read. */
+  const hovered = async (
+    harness: Awaited<ReturnType<typeof connected>>['harness'],
+    point = { x: 300, y: 400 },
+  ) => {
+    harness.capability.hoverGhostAt('approved', PAGE, point);
+    await vi.waitFor(() => expect(harness.capability.getImageGhost(PAGE)).not.toBeNull());
+    return harness.capability.getImageGhost(PAGE)!;
+  };
+
+  it('shows them as its ghost, without arming them, in the box its click places them in', async () => {
+    const { harness, interaction } = await connected();
+    const annotation = harness.capability;
+    annotation.tools.register(approved);
+    interaction.activateTool('approved');
+
+    const ghost = await hovered(harness);
+    expect(ghost).toMatchObject({
+      page: PAGE,
+      box: { x: 200, y: 350, width: 200, height: 100 },
+      rot: 0,
+      opacity: 0.4,
+    });
+    expect(await ghost.preview?.(200)).toEqual({ bytes: png, mimeType: 'image/png' });
+    expect(annotation.stamps.isArmed()).toBe(false);
+    // A stamp's ghost is its image: no drawn ghost beside it.
+    const drawn = annotation.listPageItems(PAGE).find((item) => item.id === 'tool-ghost');
+    expect(drawn).toBeUndefined();
+
+    harness.create.mockReturnValueOnce(new Promise(() => {}));
+    expect(annotation.requestStampAt(PAGE, { x: 300, y: 400 })).toBe(true);
+    await vi.waitFor(() => expect(harness.create).toHaveBeenCalledTimes(1));
+    expect(harness.create.mock.calls[0]![0]).toMatchObject({ subtype: 'stamp', box: ghost.box });
+  });
+
+  it('keeps one image while the pointer moves, so a layer loads it once', async () => {
+    const { harness, interaction } = await connected();
+    harness.capability.tools.register(approved);
+    interaction.activateTool('approved');
+
+    const first = await hovered(harness);
+    const second = await hovered(harness, { x: 320, y: 420 });
+    expect(second).not.toBe(first);
+    expect(second.box).toMatchObject({ x: 220, y: 370 });
+    expect(second.preview).toBe(first.preview);
+  });
+
+  it('shows the ghost of a tool from the `tools` setting', async () => {
+    const { harness, interaction } = await connected({ tools: [approved] });
+    interaction.activateTool('approved');
+    expect((await hovered(harness)).box).toEqual({ x: 200, y: 350, width: 200, height: 100 });
+  });
+
+  it('shows nothing for bytes that are not a picture, and says so once', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { harness, interaction } = await connected();
+      const annotation = harness.capability;
+      annotation.tools.register({
+        id: 'broken',
+        extends: 'stamp',
+        ghost: true,
+        source: { kind: 'bytes', source: new Uint8Array([1, 2, 3]) },
+      });
+      interaction.activateTool('broken');
+
+      annotation.hoverGhostAt('broken', PAGE, { x: 300, y: 400 });
+      annotation.hoverGhostAt('broken', PAGE, { x: 310, y: 400 });
+      await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1));
+      expect(error.mock.calls[0]).toEqual([
+        '[annotation]',
+        'a stamp must be PNG, JPEG, or one-page PDF bytes',
+      ]);
+      expect(annotation.getImageGhost(PAGE)).toBeNull();
+
+      expect(annotation.requestStampAt(PAGE, { x: 300, y: 400 })).toBe(true);
+      await harness.ctx.changes.whenSettled();
+      expect(harness.create).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('the stamp tool, which asks for its bytes, shows no ghost until a stamp is armed', async () => {
+    const { harness, interaction, arm } = await connected();
+    const annotation = harness.capability;
+    interaction.activateTool('stamp');
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    await Promise.resolve();
+    expect(annotation.getImageGhost(PAGE)).toBeNull();
+
+    await arm();
+    annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
+    expect(annotation.getImageGhost(PAGE)).not.toBeNull();
   });
 });

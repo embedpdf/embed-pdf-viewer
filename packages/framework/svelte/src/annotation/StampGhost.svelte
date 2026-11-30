@@ -1,9 +1,9 @@
 <!--
-  The armed stamp's ghost: a see-through picture of the stamp in the exact box a click would place
-  it (the plugin computes it with the same fit and clamp as placing it). Every other tool's ghost
-  rides the page items like a drawing in progress. The picture's bytes stay in the plugin; this
-  owns only the object URL, keyed on the armed stamp: a new arm swaps the picture, a disarm (or
-  another tool) drops it.
+  A stamp's ghost (the armed stamp, or the tool's fixed bytes): a see-through picture of the stamp
+  in the exact box a click would place it (the plugin computes it with the same fit and clamp as
+  placing it). Every other tool's ghost rides the page items like a drawing in progress. The
+  picture's bytes stay in the plugin; this owns only the object URL, keyed on the ghost's
+  `preview`: another stamp swaps the picture, no ghost drops it.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -13,21 +13,16 @@
   } from '@embedpdf/plugin-annotation/contract/host';
   import { ghostOpacity, loadObjectUrl, PREVIEW_Z_INDEX, rectInPixels } from '@embedpdf/web';
   import type { PageContextValue } from '../runtime/page';
-  import { useOptionalCapability, useOptionalSelector } from '../runtime/readers.svelte';
+  import { useOptionalSelector } from '../runtime/readers.svelte';
 
   let { page }: { page: PageContextValue } = $props();
 
-  const capability = useOptionalCapability(AnnotationHostToken);
   const ghost = useOptionalSelector(
     AnnotationHostToken,
     (annotation) => annotation.getImageGhost(page.ref),
     null,
   );
-  const armed = useOptionalSelector(
-    AnnotationHostToken,
-    (annotation) => annotation.getArmedStamp(),
-    null,
-  );
+  const preview = $derived(ghost.current?.preview ?? null);
   // The ghost is a picture of vector artwork, right at one size: ask for the bucket that covers
   // the box's device width (points × device pixels per point), so it stays sharp at every zoom
   // and density. The plugin keeps one picture per bucket.
@@ -38,10 +33,9 @@
   let url = $state<string | null>(null);
 
   $effect(() => {
-    const annotation = capability.current;
+    const render = preview;
     const size = bucket;
-    void armed.current;
-    if (!annotation || !size) {
+    if (!render || !size) {
       url = null;
       return;
     }
@@ -49,7 +43,7 @@
     // crosses a bucket boundary.
     return untrack(() =>
       loadObjectUrl(
-        () => annotation.renderArmedStampPreview(size),
+        () => render(size),
         (next) => (url = next),
       ),
     );

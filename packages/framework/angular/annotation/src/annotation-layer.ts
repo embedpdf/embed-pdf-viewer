@@ -419,17 +419,14 @@ export class EpdfAnnotationLayer {
     () => annotationChromePaint(this.chrome.chrome(), this.chrome.accent()).textOutline,
   );
 
-  // ── the armed stamp's ghost ──────────────────────────────────────────────────
+  // ── a stamp's ghost ──────────────────────────────────────────────────────────
 
   private readonly imageGhost = this.annotation.select(
     (annotation) => annotation.getImageGhost(this.page.ref),
     null,
   );
-  private readonly armedStamp = this.annotation.select(
-    (annotation) => annotation.getArmedStamp(),
-    null,
-    Object.is,
-  );
+  /** What renders the ghost's picture: the same function while the ghost shows the same stamp. */
+  private readonly ghostPreview = computed(() => this.imageGhost()?.preview ?? null);
   /**
    * The ghost is a picture of vector artwork, sharp at one size: the size class that covers the
    * box's device width. The plugin keeps one picture per class, so a zoom never renders per frame.
@@ -521,22 +518,22 @@ export class EpdfAnnotationLayer {
   }
 
   /**
-   * The armed stamp's ghost picture, for its size class. The previous class's picture stays up
-   * until this one is there, so a zoom across a class boundary never flickers; a disarm drops it.
+   * A stamp's ghost picture (the armed stamp, or the tool's fixed bytes), for its size class. The
+   * previous class's picture stays up until this one is there, so a zoom across a class boundary
+   * never flickers; another stamp swaps it, and no ghost drops it.
    */
   private loadGhost(): void {
     effect((onCleanup) => {
-      const annotation = this.annotation.capability();
+      const preview = this.ghostPreview();
       const bucket = this.ghostBucket();
-      this.armedStamp();
-      if (!annotation || !bucket) {
+      if (!preview || !bucket) {
         this.ghostUrl.set(null);
         return;
       }
       onCleanup(
         untracked(() =>
           loadObjectUrl(
-            () => annotation.renderArmedStampPreview(bucket),
+            () => preview(bucket),
             (url) => this.ghostUrl.set(url),
           ),
         ),
