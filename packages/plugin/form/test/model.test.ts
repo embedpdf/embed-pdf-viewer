@@ -442,6 +442,33 @@ describe('signature widgets', () => {
     expect(project(true)).toMatchObject({ empty: true, placeholder: null, signed: false });
   });
 
+  test('a box an armed stamp’s preview sits in shows no placeholder, and only that box', () => {
+    const field = signature({ purpose: 'signature' });
+    const project = (previewed: boolean) =>
+      projectWidget(field, 9, BOXES[4]!, true, true, { purposeLabel: 'Signature', previewed });
+    expect(project(false)).toMatchObject({ yours: true, placeholder: 'Signature' });
+    // It is as empty and as much the user's as it was: only the words stand down.
+    expect(project(true)).toMatchObject({ yours: true, empty: true, placeholder: null });
+    // The field's own placeholder goes the same way.
+    const own = signature({ placeholder: 'Sign in ink' });
+    expect(projectWidget(own, 9, BOXES[4]!, true, true, { previewed: true })).toMatchObject({
+      placeholder: null,
+    });
+
+    // On a page: the widget the preview sits in, by its object number, and no other.
+    const index = indexFields(snapshot([text({ value: '', placeholder: 'Your name' }), field]));
+    const boxes = { 4: BOXES[4]!, 9: BOXES[4]! };
+    const words = (previewedWidget: number | null) =>
+      fillItems(index, 3, boxes, ALWAYS, ALWAYS, {
+        purposeLabelOf: (purpose) => (purpose === 'signature' ? 'Signature' : null),
+        previewedWidget,
+      }).map((item) => item.placeholder);
+    expect(words(null)).toEqual(['Your name', 'Signature']);
+    expect(words(9)).toEqual(['Your name', null]);
+    expect(words(4)).toEqual([null, 'Signature']);
+    expect(words(77)).toEqual(['Your name', 'Signature']);
+  });
+
   test('a /V on the field marks the item signed', () => {
     const signed = signature({ valueEntry: { kind: 'unsupported' } });
     expect(projectWidget(signed, 9, BOXES[4]!, true, true)).toMatchObject({

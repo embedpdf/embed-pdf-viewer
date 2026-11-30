@@ -19,7 +19,8 @@
  *
  * A field is `yours` while the user fills it in: the session may, the box takes input (it isn't
  * read-only, and the `fillable` setting lets people), and the field still takes a value. A
- * field a signature locked is read-only, so it isn't yours, whoever signed. The viewer paints
+ * field a signature locked isn't yours, whoever signed: the session may no longer fill it in
+ * (`canFill`), with or without the read-only flag a signing here also sets. The viewer paints
  * only such a box: its tint (`accent`: its group's color, else `fields.anyoneTintColor` for a
  * field anyone fills in, else `fields.tintColor`), an edge where it has no border of its own,
  * and its placeholder. Every other box looks as the PDF has it. None of it is ever written into
@@ -30,8 +31,10 @@
  * (`placeholderOf`): the field's own placeholder, the text its author wrote, as written; else
  * its purpose's label, in the viewer's language; else nothing. The layer paints it, and the
  * painting is never written into the PDF. A box with a mark drawn in it shows none: the mark is
- * what it holds, though its field stays empty until it is signed. The day of signing tells the
- * person whose date it is that it is filled in when they sign (`hint`).
+ * what it holds, though its field stays empty until it is signed. Nor does a box an armed
+ * stamp's preview sits in (the signature plugin's mark over a field it goes into): the preview
+ * shows what a click puts there. The day of signing tells the person whose date it is that it is
+ * filled in when they sign (`hint`).
  */
 import type { RecordAccent } from '@embedpdf/core-annotation';
 import {
@@ -75,17 +78,27 @@ interface FormWidgetItemBase extends WidgetPlace {
   annotationRef: AnnotationRef | null;
   /** The box's own address: what `getWidget()` takes, and what UI anchored to the box is given. */
   ref: AnnotationRef;
-  /** The group the field is in, or `null`. */
+  /** The group the field is in, as `assignment` says: its id for a group's field, `null` for any other. */
   groupId: string | null;
-  /** The session may fill the field in, or sign it for a signature field: its permissions alone. */
+  /**
+   * Who fills the field in, as its field says (`field.assignment`): one group's signers
+   * (`{ kind: 'group', groupId }`), anyone (`{ kind: 'anyone' }`), or no one in particular
+   * (`{ kind: 'unassigned' }`). `groupId` alone reads the same for the last two.
+   */
+  assignment: FieldAssignment;
+  /**
+   * The session may fill the field in, or sign it for a signature field: its permissions, and
+   * no signed signature locked the field (`lockedBy`). The `fillable` setting and the field's
+   * read-only flag don't change it.
+   */
   canFill: boolean;
   /**
    * The field is the user's to fill in: the session may fill it in (`canFill`), the box takes
    * input (the `fillable` setting lets people, so it isn't `disabled`), and the field still
    * takes a value (it isn't a push button, unless an image field, nor read-only, nor a signed
-   * signature). A field a
-   * signature locked is read-only. The viewer paints only such a box: its tint, its edge and
-   * its placeholder. Every other box looks as the PDF has it.
+   * signature). A field a signature locked is none: `canFill` is `false` for it. The viewer
+   * paints only such a box: its tint, its edge and its placeholder. Every other box looks as
+   * the PDF has it.
    */
   yours: boolean;
   /** The form asks for a value: the field's Required flag. */
@@ -105,6 +118,7 @@ interface FormWidgetItemBase extends WidgetPlace {
    * signature field and an image field: the field's own placeholder (`field.placeholder`, the
    * text its author wrote, shown as written), else the label of the field's purpose, in the
    * viewer's language. `null` for a field that holds something, a box with a mark drawn in it,
+   * a box an armed stamp's preview sits in (the annotation plugin's `getImageGhost(page).into`),
    * another kind of field, one that isn't `yours`, and one with neither: no placeholder of its
    * own, and no purpose or a purpose the plugin has no label for.
    */
@@ -131,7 +145,10 @@ interface FormWidgetItemBase extends WidgetPlace {
   accent: RecordAccent | null;
   /** How the widget looks in the PDF. */
   look: FormWidgetLook;
-  /** A read-only field, no permission to fill, filling it turned off (`fillable`), or a write on its way: draw it, don't take input. */
+  /**
+   * A read-only field, no permission to fill, a field a signature locked, filling it turned off
+   * (`fillable`), or a write on its way: draw it, don't take input.
+   */
   disabled: boolean;
   /**
    * Accessible name: the field's tooltip (`/TU`) when it has one, else its full name. A radio
@@ -271,6 +288,11 @@ export interface WidgetDress {
   readonly purposeLabel?: string | null;
   /** What the day of signing tells the person whose date it is, in the viewer's language. */
   readonly signingDateHint?: string | null;
+  /**
+   * An armed stamp's preview sits in this box, where a click puts the stamp: the box shows no
+   * placeholder under it.
+   */
+  readonly previewed?: boolean;
 }
 
 const UNDRESSED: WidgetDress = Object.freeze({});
@@ -279,7 +301,7 @@ const UNDRESSED: WidgetDress = Object.freeze({});
  * Project one widget of a field into a fill control. `fillable`: people fill
  * the field in by hand (a signature field: sign it), which the box is
  * `disabled` and not `yours` without; `canFill`: the session's permission
- * alone, which the `fillable` setting doesn't change; `dress`: what the box
+ * and no lock on the field, which the `fillable` setting doesn't change; `dress`: what the box
  * shows beside its field ({@link WidgetDress}). Null for kinds with no fill
  * control.
  */
@@ -304,13 +326,17 @@ export function projectWidget(
       field.widgets.find((candidate) => candidate.objectNumber === annotObjectNumber)?.ref ?? null,
     ref: widget.ref,
     groupId: field.groupId,
+    assignment: field.assignment,
     canFill,
     yours,
     required: field.required,
     empty: isEmpty(field),
     purpose: field.purpose,
     format: takesFormat(field.kind) ? (field as { format: FormFieldFormat | null }).format : null,
-    placeholder: yours ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark) : null,
+    placeholder:
+      yours && !dress.previewed
+        ? placeholderOf(field, dress.purposeLabel ?? null, widget.hasMark)
+        : null,
     placeholderAlign: placeholderAlignOf(field, widget.look.textAlign),
     hint: canFill && field.purpose === 'date-signed' ? (dress.signingDateHint ?? null) : null,
     accent: yours ? (dress.tint ?? null) : null,
@@ -415,15 +441,20 @@ export interface WidgetDressSources {
   readonly purposeLabelOf?: (purpose: string | null) => string | null;
   /** What the day of signing tells the person whose date it is. */
   readonly signingDateHint?: string | null;
+  /**
+   * The widget an armed stamp's preview sits in on this page, by its object number, or `null`:
+   * what the annotation plugin's ghost says it goes into.
+   */
+  readonly previewedWidget?: number | null;
 }
 
 /**
  * Project one page's widgets into fill controls, each disabled when people
  * don't fill its field in by hand (`mayFillByHand`), each saying whether the
- * session may fill it in, or sign it (`mayFill`, its permissions alone), and
+ * session may fill it in, or sign it (`mayFill`: its permissions, and no lock on the field), and
  * each dressed from `sources`: a radio button's place in its group, who fills
  * the field in (its group's label, or Anyone's) and its tint, its purpose's
- * label, the signing date's hint.
+ * label, the signing date's hint, and whether an armed stamp's preview sits in it.
  * Widgets whose page has not loaded (or that are direct objects with no join
  * key) are skipped; the projection runs again when the page's widgets land.
  */
@@ -454,6 +485,7 @@ export function fillItems(
           tint: sources.tintOf?.(field) ?? null,
           purposeLabel: sources.purposeLabelOf?.(field.purpose) ?? null,
           signingDateHint: sources.signingDateHint ?? null,
+          previewed: sources.previewedWidget === widget.objectNumber,
         },
       );
       if (item) items.push(item);

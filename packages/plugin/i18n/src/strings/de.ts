@@ -20,7 +20,7 @@ export const de: EmbedpdfStrings = {
       rotateCounterclockwise: 'Gegen den Uhrzeigersinn drehen',
     },
     selection: { copy: 'Kopieren' },
-    annotation: { delete: 'Löschen' },
+    annotation: { delete: 'Löschen', disarmStamp: 'Stempel abbrechen' },
     history: { undo: 'Rückgängig', redo: 'Wiederholen' },
     document: { download: 'Herunterladen', print: 'Drucken' },
     snapshot: { copy: 'Kopieren', save: 'Bild speichern', clear: 'Schnappschuss verwerfen' },

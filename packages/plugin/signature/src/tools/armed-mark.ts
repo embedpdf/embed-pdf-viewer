@@ -1,4 +1,4 @@
-import type { PageRef } from '@embedpdf/engine-core/runtime';
+import { annotationKey, type PageRef } from '@embedpdf/engine-core/runtime';
 import type {
   InteractionHandler,
   InteractionHostCapability,
@@ -20,10 +20,11 @@ import { markPlaceIn } from './mark-place';
 const CURSOR_TOKEN = 'signature:armed-mark';
 const CURSOR_PRIORITY = 30;
 
-/** Whether two ghost places are the same box on the same page, turned the same. */
+/** Whether two ghost places are the same box on the same page, turned the same, in the same field box. */
 const samePlace = (left: ImageGhostPlace, right: ImageGhostPlace): boolean =>
   left.page.objectNumber === right.page.objectNumber &&
   left.rot === right.rot &&
+  (left.into && annotationKey(left.into)) === (right.into && annotationKey(right.into)) &&
   left.box.x === right.box.x &&
   left.box.y === right.box.y &&
   left.box.width === right.box.width &&
@@ -49,8 +50,9 @@ const samePlace = (left: ImageGhostPlace, right: ImageGhostPlace): boolean =>
  *
  * Its hover shows what that click does. Over a field the mark goes into, the
  * armed mark's preview sits in the field's box as the fill will draw it
- * (`markPlaceIn`), through the annotation plugin's `hoverGhostIn`; over a field
- * that takes no mark, there is none, and the cursor says no (`not-allowed`,
+ * (`markPlaceIn`), through the annotation plugin's `hoverGhostIn`, and names the
+ * box it sits in (`into`), so the form plugin shows no placeholder under it; over
+ * a field that takes no mark, there is none, and the cursor says no (`not-allowed`,
  * a claim above the annotation layer's, which also hides the stamp's preview);
  * anywhere else the preview follows the pointer, as the stamp tool shows it.
  */
@@ -115,7 +117,7 @@ export function createArmedMarkHandler(
       const item = itemOf(page, hit);
       const size = annotation?.getArmedStamp();
       const place = item && size ? markPlaceIn(item, size) : null;
-      preview(place && { page, box: place.box, rot: place.rot }, false);
+      preview(place && item && { page, box: place.box, rot: place.rot, into: item.ref }, false);
     },
     onPointerDown: (sample) => {
       const over = markFieldAt(sample);

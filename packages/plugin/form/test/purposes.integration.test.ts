@@ -1004,6 +1004,58 @@ describe('a field’s own placeholder, on a real engine', () => {
     }
   });
 
+  it('a box an armed stamp’s preview sits in shows none, its own or its purpose’s, until the preview leaves', async () => {
+    const sender = await boot(CHANGE_FIXTURE_PDF.slice());
+    try {
+      const { form, annotation, interaction, page } = sender;
+      const signature = await sender.place('form-signature', { x: 120, y: 200 });
+      const initials = await sender.place('signer-initials', { x: 120, y: 400 });
+      await form.update(initials.ref, { placeholder: 'Your initials' });
+      interaction.activateTool('pointer');
+      await vi.waitFor(() => expect(sender.boxOf(initials.name)?.control).toBe('image'));
+      const shown = () => [
+        sender.boxOf(signature.name)!.placeholder,
+        sender.boxOf(initials.name)!.placeholder,
+      ];
+      expect(shown()).toEqual(['Signature', 'Your initials']);
+
+      // The stamp is armed and follows the pointer: every box says what it is for.
+      await annotation.stamps.arm({ source: BANDS_PNG.slice() });
+      expect(shown()).toEqual(['Signature', 'Your initials']);
+
+      // A sibling shows the preview in the signature box: its label goes, the other box's stays.
+      const box = sender.boxOf(signature.name)!;
+      const other = sender.boxOf(initials.name)!;
+      annotation.hoverGhostIn({ page, box: box.box, rot: box.rotation, into: box.ref });
+      expect(shown()).toEqual([null, 'Your initials']);
+      // It stays the user's, empty, and tinted as it was: only the words stand down.
+      expect(sender.boxOf(signature.name)).toMatchObject({ yours: true, empty: true });
+      expect(sender.boxOf(signature.name)!.accent).toEqual(box.accent);
+      // The same list while the preview stays where it is.
+      expect(form.listWidgets(page)).toBe(form.listWidgets(page));
+
+      // In the image field's box: its own placeholder goes the same way, and the first is back.
+      annotation.hoverGhostIn({ page, box: other.box, rot: other.rotation, into: other.ref });
+      expect(shown()).toEqual(['Signature', null]);
+
+      // A preview in a box that names nothing, and one back at the pointer, hide nothing.
+      annotation.hoverGhostIn({ page, box: other.box, rot: other.rotation });
+      expect(shown()).toEqual(['Signature', 'Your initials']);
+      annotation.hoverGhostIn({ page, box: box.box, rot: box.rotation, into: box.ref });
+      expect(shown()).toEqual([null, 'Your initials']);
+      annotation.hoverGhostIn(null);
+      expect(shown()).toEqual(['Signature', 'Your initials']);
+
+      // A disarm takes the preview with it.
+      annotation.hoverGhostIn({ page, box: box.box, rot: box.rotation, into: box.ref });
+      expect(shown()).toEqual([null, 'Your initials']);
+      annotation.stamps.disarm();
+      expect(shown()).toEqual(['Signature', 'Your initials']);
+    } finally {
+      await sender.destroy();
+    }
+  });
+
   it('a tool gives its fields one: the ghost, design mode and filling show the same text', async () => {
     const designer = await boot(CHANGE_FIXTURE_PDF.slice(), {
       config: {

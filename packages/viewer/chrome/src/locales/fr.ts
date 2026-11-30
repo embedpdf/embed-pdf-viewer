@@ -91,6 +91,7 @@ export const fr: Locale = {
       },
       annotate: {
         cancelCreation: 'Annuler le dessin',
+        disarmStamp: 'Annuler le tampon',
         highlight: 'Surligner',
         strikeout: 'Barrer',
         underline: 'Souligner',

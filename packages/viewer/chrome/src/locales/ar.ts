@@ -91,6 +91,7 @@ export const ar: Locale = {
       },
       annotate: {
         cancelCreation: 'إلغاء الرسم',
+        disarmStamp: 'إلغاء الختم',
         highlight: 'تمييز',
         strikeout: 'شطب',
         underline: 'تسطير',

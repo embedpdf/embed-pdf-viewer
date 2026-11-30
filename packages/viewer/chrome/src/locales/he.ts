@@ -91,6 +91,7 @@ export const he: Locale = {
       },
       annotate: {
         cancelCreation: 'בטל ציור',
+        disarmStamp: 'בטל חותמת',
         highlight: 'הדגשה',
         strikeout: 'קו חוצה',
         underline: 'קו תחתון',

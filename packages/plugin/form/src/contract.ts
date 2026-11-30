@@ -1029,7 +1029,9 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   /**
    * Whether filling in this field is allowed: `doc.forms.fill`, or a
    * `fields:fill` permission for the field's group; any of them for a field
-   * anyone fills in. `false` for a field the form doesn't have.
+   * anyone fills in. `false` for a field the form doesn't have, and for one a
+   * signed signature locked (its `lockedBy`), which the engine refuses to
+   * change unless it runs with `signedDocumentPolicy: 'permit'`.
    */
   canFill(field: FormFieldRef): boolean;
   /** Whether adding, changing and removing fields is allowed: `doc.forms.modify`. */

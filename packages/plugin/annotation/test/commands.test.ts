@@ -22,4 +22,25 @@ describe('createAnnotationCommands', () => {
     annotation.isEditable = (ref) => ref.id === 1;
     expect(command('annotation:delete').enabled?.(context)).toBe(false);
   });
+
+  it('puts an armed stamp away with Escape, and takes the key only while one is armed', () => {
+    let armed = false;
+    const annotation = {
+      stamps: { isArmed: () => armed, disarm: vi.fn(() => void (armed = false)) },
+    };
+    const context = createTestCommandContext(new Map([[AnnotationToken, annotation]]));
+    const disarm = command('annotation:disarm-stamp');
+    expect(disarm.shortcut).toBe('Escape');
+    // No category: turning the annotation commands off must not leave Escape taken and refused.
+    expect(disarm.categories).toBeUndefined();
+    // Nothing armed: the command can't run, so Escape stays whoever else's it is.
+    expect(disarm.enabled?.(context)).toBe(false);
+    armed = true;
+    expect(disarm.enabled?.(context)).toBe(true);
+    void disarm.run?.(context);
+    expect(annotation.stamps.disarm).toHaveBeenCalledTimes(1);
+    expect(disarm.enabled?.(context)).toBe(false);
+    // Without the annotation plugin there is nothing to put away.
+    expect(disarm.enabled?.(createTestCommandContext(new Map()))).toBe(false);
+  });
 });

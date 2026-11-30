@@ -956,6 +956,15 @@ export const defaultCommands: CommandDefinition[] = [
     run: (commandContext) => anno(commandContext)?.draft.cancel(),
   },
   {
+    id: 'annotation:disarm-stamp',
+    labelKey: 'commands.annotate.disarmStamp',
+    // No feature, as above: it only puts an armed stamp away, a signature mark among them, and
+    // the tool goes back to the one from before the arm. It takes Escape only while one is armed.
+    shortcut: 'Escape',
+    enabled: (commandContext) => anno(commandContext)?.stamps.isArmed() ?? false,
+    run: (commandContext) => anno(commandContext)?.stamps.disarm(),
+  },
+  {
     id: 'annotation:delete',
     labelKey: 'commands.annotate.delete',
     icon: 'trash',

@@ -2,10 +2,15 @@
  * The widgets' reads: each page's widgets (from the form's widget rows), the
  * ones it shows for the form layer to paint (and the painter's scene of each,
  * `services/looks.ts`), the fill projection with the session's fill permission
- * folded in, and the widget hit test.
+ * folded in and the box an armed stamp's preview sits in, and the widget hit test.
  */
 import { memoByKey } from '@embedpdf/core';
-import type { AnnotationRef, PageRef, WidgetAnnotation } from '@embedpdf/engine-core/runtime';
+import {
+  toPageRef,
+  type AnnotationRef,
+  type PageRef,
+  type WidgetAnnotation,
+} from '@embedpdf/engine-core/runtime';
 
 import type { FormWidgetAnchor } from '../contract';
 import type { FormHostCapability } from '../host-contract';
@@ -71,6 +76,16 @@ export function createWidgetReads(
     return widgetAt(fields.view(), widgetsOn(page.objectNumber), point);
   };
 
+  /**
+   * The widget an armed stamp's preview sits in on a page, by its object number, or `null`: what
+   * the annotation plugin's ghost says it goes into (`into`, which the signature plugin sets
+   * while its mark hovers a field it goes into). That box shows no placeholder under the preview.
+   */
+  const previewedWidgetOn = (pageObjectNumber: number): number | null => {
+    const into = siblings.annotation()?.getImageGhost(toPageRef(pageObjectNumber))?.into;
+    return into ? widgetObjectOf(into) : null;
+  };
+
   // A field the user may not fill in (a signature field: sign), or one the
   // `fillable` setting leaves out, has its widgets `disabled`, the same flag a
   // field's read-only flag sets, so the controls never offer a write the
@@ -79,6 +94,7 @@ export function createWidgetReads(
     (pageObjectNumber: number) => [
       fields.view(),
       widgetsOn(pageObjectNumber),
+      previewedWidgetOn(pageObjectNumber),
       rights.key(),
       ctx.settings().get().fillable,
       tabOrder.rows(),
@@ -90,7 +106,7 @@ export function createWidgetReads(
       purposes.list(),
       purposes.signingDateHint(),
     ],
-    (pageObjectNumber, index, widgets): readonly FormWidgetItem[] =>
+    (pageObjectNumber, index, widgets, previewedWidget): readonly FormWidgetItem[] =>
       fillItems(index, pageObjectNumber, widgets, rights.mayFillByHand, rights.mayFillOrSign, {
         groupPositionOf: tabOrder.groupPositionOf,
         groupLookOf: groups.lookOf,
@@ -98,6 +114,7 @@ export function createWidgetReads(
         anyoneLabel: groups.anyoneLabel(),
         purposeLabelOf: purposes.labelOf,
         signingDateHint: purposes.signingDateHint(),
+        previewedWidget,
       }),
   );
 

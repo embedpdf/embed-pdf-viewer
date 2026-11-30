@@ -53,10 +53,13 @@ a mark from a signature library:
 
 A mark that goes into a field is disarmed, and the tool goes back to the one people had before
 they armed it, so the fields take input again. A mark placed as a stamp stays armed for the next.
+With [`annotationCommands` and the command shortcuts](../ui/commands#keyboard-shortcuts), Escape
+puts an armed mark away the same way.
 
 The mark's preview shows what a click does. Over a field it goes into, it sits in the field as the
 field will draw it: fitted whole and centred, inside the border of an image field, turned with a
-turned field, above the field's tint. Over a field that isn't theirs there's no preview, and the
+turned field, above the field's tint. The field's placeholder, such as "Signature", stands down
+while the preview is in it. Over a field that isn't theirs there's no preview, and the
 pointer says no (`not-allowed`). Anywhere else it follows the pointer, as a stamp's does.
 
 `placeMark()` does the same from code:
@@ -457,7 +460,8 @@ for the last three.
 A mark in a signature field is its signer's to place, so drawing one takes what signing takes. A user
 with a `fields:sign` permission for one group signs that group's fields only, and draws marks only into
 them, so the checks take the field. See [Signers and groups](/docs/engine/forms/groups). On a
-signed document, the engine also refuses what its signatures forbid.
+signed document, the engine also refuses what its signatures forbid: `canSign(field)` and
+`canFill(field)` are `false` for a signature field an earlier signature locked.
 
 ## Good to know
 
