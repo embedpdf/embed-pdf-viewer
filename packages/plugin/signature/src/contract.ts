@@ -418,7 +418,9 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * and the signed document is a new version. Without a `mark` or an
    * `appearance` the field keeps what it shows. With a timestamp authority the
    * signature carries its timestamp, or nothing is signed. A signal that fires
-   * before the seal leaves nothing signed. Fires `onSigned`. Rejects
+   * before the seal leaves nothing signed: while the key is asked for it rejects
+   * at once, with no typed text written, and the key is not used for a signing
+   * cancelled before it signs. Fires `onSigned`. Rejects
    * `permission-denied` for a field you may not sign (`canSign`), or without
    * `doc.sign.certify` to certify, `invalid-input` without a key, `not-found`,
    * `operation-cancelled`, and `operation-failed` when the key's answer or the
@@ -427,7 +429,9 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Text typed into a form field's box and not left yet is written first, right before the
    * signing, as leaving the box would: the signature seals what the person sees. Typed text
    * the form's own rules refuse rejects `invalid-input`, with the fields in `details.fields`
-   * and nothing signed: the person meant another value than the one the field kept.
+   * and nothing signed: the person meant another value than the one the field kept. That goes
+   * for the text of a box that was left a moment ago too, and it rejects the same way again
+   * for as long as the refused text stays in a box the cursor is in.
    *
    * With the `revocation` setting, the signature's validation data is added right after the
    * seal, and a document timestamp with `documentTimestamp`. A failure there can't undo the
@@ -438,7 +442,7 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Signing in two steps, the first: resolves the digest for your key to sign,
    * and keeps the document from changing until `completeSignature()` or
    * `cancelPending()`. Text still being typed is written first, as for `sign()`.
-   * Rejects like `sign()`.
+   * Rejects like `sign()`; with a signal that fired before the call, nothing is written.
    */
   prepareSignature(
     input: PrepareSignatureInput,
@@ -463,25 +467,28 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Seal your part as the last step, with one signature. In this order: pick the field (the
    * signature field you may sign and haven't signed, the first in document order, or
-   * `options.field`); write the text you are still typing into a box, as leaving the box
-   * would; check your fields as the form plugin's `validateValues()` does, and that the
-   * signature field holds a mark; ask for the key; write today's date into your
-   * `date-signed` fields, as one change; write what was typed meanwhile and have the engine
-   * prepare the signing, from where it takes no change from anyone; check the form the engine
-   * prepared, as it holds it, since a rule of the form may read that date and the form may
-   * have changed while the key was asked for; sign the field with the key, keeping the mark
-   * that is in it; add the validation data and the document timestamp as `sign()` does. So
-   * what is sealed is what the last check saw: a change made while `finish()` runs is part of
-   * that check, or refused by the engine (`conflict`).
+   * `options.field`); write today's date into your `date-signed` fields, as one change, since
+   * a rule of the form may read that date; write the text you are still typing into a box, as
+   * leaving the box would; check your fields as the form plugin's `validateValues()` does, and
+   * that the signature field holds a mark; ask for the key; write what was typed meanwhile
+   * (and the date again, when the day turned) and have the engine prepare the signing, from
+   * where it takes no change from anyone; check the form the engine prepared, as it holds it,
+   * since the form may have changed while the key was asked for; sign the field with the key,
+   * keeping the mark that is in it; add the validation data and the document timestamp as
+   * `sign()` does. So what is sealed is what the last check saw: a change made while
+   * `finish()` runs is part of that check, or refused by the engine (`conflict`).
    *
    * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
    * invalid }` when something is missing or invalid at either check: nothing is signed then,
    * and it never rejects for that. Typed text the form's own rules refuse counts as invalid,
-   * with no message: its field kept the value it had. A form incomplete at the first check has
-   * no date written; one incomplete at the last check has, and its prepared signing is
-   * cancelled before the key signs. It writes no other value: a name or an email address is
-   * `prefill()`'s when the person starts, and a field they emptied stays empty. It works in
-   * every `mode`. `isBusy()` is `true` from its first step to its last. Fires `onSigned`.
+   * with no message: its field kept the value it had. That goes for the text of a box that
+   * was left a moment ago too, and for as long as the refused text stays in a box the cursor
+   * is in: `finish()` says `incomplete` again until the person types something else, leaves
+   * the box or gives the edit up. An incomplete form has the date written, which is today's;
+   * one incomplete at the last check has its prepared signing cancelled before the key signs.
+   * It writes no other value: a name or an email address is `prefill()`'s when the person
+   * starts, and a field they emptied stays empty. It works in every `mode`. `isBusy()` is
+   * `true` from its first step to its last. Fires `onSigned`.
    *
    * The signature locks the signer's part (`options.lock`): the group of a field in a group,
    * and for a field in no group the fields in no group that hold a value in the form that is
@@ -493,10 +500,10 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * field, while another `finish()` runs or while a signature prepared in two steps is pending,
    * and `invalid-input` without a key. Rejects with what `validateValues()` rejects with, such
    * as `operation-failed` when a field's script can't run to its end: nothing is signed then.
-   * Rejects with what a `signingKey` function rejects with when it hands over no key: nothing
-   * is written. Rejects as `sign()` does when the key refuses to sign or the timestamp
-   * authority fails: the date is written by then and stays, nothing is signed and no field is
-   * locked, and `finish()` can be called again. Rejects `conflict` when the fields a signature
+   * Rejects with what a `signingKey` function rejects with when it hands over no key, and as
+   * `sign()` does when the key refuses to sign or the timestamp authority fails: the date is
+   * written by then and stays, nothing is signed and no field is locked, and `finish()` can be
+   * called again. Rejects `conflict` when the fields a signature
    * in no group locks changed right as the signing was prepared, three times in a row: nothing
    * is signed.
    */

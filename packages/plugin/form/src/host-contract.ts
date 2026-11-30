@@ -193,19 +193,21 @@ export interface FormHostCapability extends FormCapability {
   commitDraftText(field: FormFieldRef): Promise<FormSetValueResult | null>;
   discardDraftText(field: FormFieldRef): void;
   /**
-   * Write every field's draft, as leaving each box would: what a download does first, and what
-   * the signature plugin's `finish()` does before it checks the form, so the text someone is
-   * still typing is what gets checked and signed. Resolves each write's result, in no order;
-   * one the form's own rules refuse is `rejected`, and its field keeps the value it had.
-   * Rejects as `setValue()` does.
+   * Write every field's draft: what a download does first, and what a signing does before the
+   * engine prepares it, so the text someone is still typing is what gets checked and signed.
+   * Resolves each write's result, in no order, with those of the writes still on their way that
+   * a box left a moment ago started. One the form's own rules refuse is `rejected`: its field
+   * keeps the value it had, and its draft stays a draft, since the cursor may still be in the
+   * box. The next call writes it again, until the person types something else, leaves the box
+   * (`commitDraftText`) or gives the edit up (`discardDraftText`). Rejects as `setValue()` does.
    */
   commitDraftTexts(): Promise<readonly FormSetValueResult[]>;
   /**
    * Write today's date into the session's own `date-signed` fields, whatever they hold, as one
    * change and one step to undo: `ctx.clock`'s day, in each field's date pattern, else
-   * `yyyy-mm-dd`, as `prefill()` writes it. The signature plugin's `finish()` calls it right
-   * before it signs, so the revision the signature covers holds the day of signing. It writes
-   * no other value. A field the session may not fill in is left out; one anyone fills in is
+   * `yyyy-mm-dd`, as `prefill()` writes it. The signature plugin's `finish()` calls it before
+   * it checks the form, since a rule of the form may read that day, and so the revision the
+   * signature covers holds the day of signing. It writes no other value. A field the session may not fill in is left out; one anyone fills in is
    * skipped (`'for-anyone'`), and so is one that holds today's date already (`'filled'`). A
    * write the engine refuses is in `failed`, and then none of them is written. Fires
    * `onValueChanged` per field. Rejects `operation-cancelled`.

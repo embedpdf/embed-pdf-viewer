@@ -24,6 +24,7 @@ import {
   profileFor,
   remoteSigner,
   type CmsSigner,
+  type TestSigner,
 } from '@embedpdf/core-signature';
 import {
   toPageRef,
@@ -799,6 +800,121 @@ describe('text still being typed', () => {
       });
       expect(refusing.signature.getPending()).toBeNull();
       // Nothing was prepared: the document takes changes.
+      await doc.forms.setValue({ kind: 'fqn', name: 'group.total' }, { value: 'still open' });
+    } finally {
+      await doc.close();
+    }
+  });
+});
+
+describe('a signing that is cancelled', () => {
+  /** A form that counts how often its typed text is written, and can do something then. */
+  const countingForm = (whenWritten?: () => void) => {
+    const commitDraftTexts = vi.fn(async () => {
+      whenWritten?.();
+      return [];
+    });
+    return { commitDraftTexts };
+  };
+  /** A key that counts what it signs. */
+  const countingKey = (signer: TestSigner) => {
+    const count = { signed: 0 };
+    const key = { ...signer, sign: (data: Uint8Array) => (count.signed++, signer.sign(data)) };
+    return { key, count };
+  };
+
+  it('sign() cancelled while the key is asked for rejects at once: no typed text is written, and the key signs nothing', async () => {
+    const doc = await openDoc();
+    const signer = await createTestSigner();
+    try {
+      const { key, count } = countingKey(signer);
+      let asked!: () => void;
+      let handOver!: (given: typeof key) => void;
+      const wasAsked = new Promise<void>((resolveAsked) => (asked = resolveAsked));
+      const signingKey = () => {
+        asked();
+        return new Promise<typeof key>((resolveKey) => (handOver = resolveKey));
+      };
+      const form = countingForm();
+      const { signature } = makeSignature(doc, { signingKey }, { form });
+      await signature.refresh();
+      const cancel = new AbortController();
+      const signing = signature.sign({ field: SIG }, { signal: cancel.signal });
+      await wasAsked;
+      cancel.abort();
+      // Before the key is handed over: the person who cancelled is not kept waiting for it.
+      await expect(signing).rejects.toMatchObject({
+        name: 'PluginError',
+        code: 'operation-cancelled',
+      });
+      expect(signature.isBusy()).toBe(false);
+      // The key arrives after all, and changes nothing.
+      handOver(key);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(form.commitDraftTexts).not.toHaveBeenCalled();
+      expect(count.signed).toBe(0);
+      expect(signature.getPending()).toBeNull();
+      expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+      // Nothing was prepared: the document takes changes.
+      await doc.forms.setValue({ kind: 'fqn', name: 'group.total' }, { value: 'still open' });
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('sign() cancelled once the typed text is written gives the prepared signing up before the key signs', async () => {
+    const doc = await openDoc();
+    const signer = await createTestSigner();
+    try {
+      const { key, count } = countingKey(signer);
+      const cancel = new AbortController();
+      // The signal fires as the typed text is written: the last thing before the prepare.
+      const form = countingForm(() => cancel.abort());
+      const { signature } = makeSignature(doc, { signingKey: key }, { form });
+      await signature.refresh();
+      await expect(signature.sign({ field: SIG }, { signal: cancel.signal })).rejects.toMatchObject(
+        { name: 'PluginError', code: 'operation-cancelled' },
+      );
+      expect(form.commitDraftTexts).toHaveBeenCalledTimes(1);
+      expect(count.signed).toBe(0);
+      expect(signature.getPending()).toBeNull();
+      expect(signature.isBusy()).toBe(false);
+      expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+      // The prepared signing was cancelled: the document takes changes.
+      await doc.forms.setValue({ kind: 'fqn', name: 'group.total' }, { value: 'still open' });
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('sign() without a signal is asked nothing after the prepare, and signs', async () => {
+    const doc = await openDoc();
+    const signer = await createTestSigner();
+    try {
+      const { key, count } = countingKey(signer);
+      const { signature } = makeSignature(doc, { signingKey: key }, { form: countingForm() });
+      await signature.refresh();
+      expect((await signature.sign({ field: SIG })).signature.signed).toBe(true);
+      expect(count.signed).toBe(1);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('prepareSignature() with a signal that already fired writes no typed text and prepares nothing', async () => {
+    const doc = await openDoc();
+    try {
+      const form = countingForm();
+      const { signature } = makeSignature(doc, {}, { form });
+      await signature.refresh();
+      const cancel = new AbortController();
+      cancel.abort();
+      await expect(
+        signature.prepareSignature({ field: SIG }, { signal: cancel.signal }),
+      ).rejects.toMatchObject({ name: 'PluginError', code: 'operation-cancelled' });
+      expect(form.commitDraftTexts).not.toHaveBeenCalled();
+      expect(signature.getPending()).toBeNull();
+      expect(signature.isBusy()).toBe(false);
       await doc.forms.setValue({ kind: 'fqn', name: 'group.total' }, { value: 'still open' });
     } finally {
       await doc.close();

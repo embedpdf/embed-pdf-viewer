@@ -13,6 +13,10 @@
  * the engine prepares the signing, as a download writes it before it reads the file, with
  * every change still held back. Typed text the form's own rules refuse rejects the signing:
  * the person meant another value than the one the field kept.
+ *
+ * A signing that is cancelled writes nothing from then on and doesn't use the key: the caller's
+ * signal is asked while the key is waited for, before the typed text is written, once the
+ * engine has prepared the signing, and right before the seal.
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { CmsSigner } from '@embedpdf/core-signature';
@@ -145,16 +149,24 @@ export function createSigning(
    * `afterPrepare` runs once the engine has prepared the signing and refuses every change,
    * before the key signs: what rejects there cancels the signing and comes out of `seal()` as
    * it is.
+   *
+   * The key may take its time (a function may ask the person for a PIN), and so may the mark's
+   * bytes. A signal that fires meanwhile rejects at once; nothing is written after it, and the
+   * key isn't used for a signing nobody waits for.
    */
   const seal = async (
     input: SignFieldInput,
     options?: OperationOptions,
     steps: { beforePrepare?: () => Promise<void>; afterPrepare?: () => Promise<void> } = {},
   ): Promise<SignFieldResult> => {
-    const doc = sealUnlessCancelled(options?.signal);
+    const signal = options?.signal;
+    const doc = sealUnlessCancelled(signal);
     // The cryptography loads the first time someone signs.
-    const { certificateCommonName, sign: signDocument } = await import('@embedpdf/core-signature');
-    const key = await resolveKey(input.signingKey);
+    const { certificateCommonName, sign: signDocument } = await ctx.cancellable(
+      signal,
+      import('@embedpdf/core-signature'),
+    );
+    const key = await ctx.cancellable(signal, resolveKey(input.signingKey));
     // The certificate's subject is the default /Name; the caller's facts win.
     const subject =
       key.kind === 'raw' && key.certificateChain[0]
@@ -163,9 +175,18 @@ export function createSigning(
     const signer = { ...(subject ? { name: subject } : {}), ...input.signer };
     // The appearance is the mark: the engine draws it into the widget. With none, the engine
     // draws nothing, and the widget keeps the appearance it has.
-    const appearance = await appearanceOf(input);
+    const appearance = await ctx.cancellable(signal, appearanceOf(input));
     const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
     await steps.beforePrepare?.();
+    // With a signal, a look at it once the engine has prepared: a signing cancelled while it
+    // was prepared is given up there, before the key signs.
+    const afterPrepare =
+      signal || steps.afterPrepare
+        ? async (): Promise<void> => {
+            if (signal?.aborted) throw cancelled(signal);
+            await steps.afterPrepare?.();
+          }
+        : null;
     const result = await signDocument(doc, {
       field: input.field,
       key,
@@ -174,10 +195,10 @@ export function createSigning(
       lock: input.lock,
       ...(appearance ? { appearance } : {}),
       ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
-      ...(steps.afterPrepare ? { afterPrepare: steps.afterPrepare } : {}),
+      ...(afterPrepare ? { afterPrepare } : {}),
     });
     target.clearIfTarget(input.field);
-    return afterSeal(result, options?.signal);
+    return afterSeal(result, signal);
   };
 
   const sign = async (
@@ -194,9 +215,12 @@ export function createSigning(
     options?: OperationOptions,
   ): Promise<SignaturePrepared> => {
     assertMaySign(input, 'signature.prepareSignature');
+    const signal = options?.signal;
+    if (signal?.aborted) throw cancelled(signal);
     return withBusy(async () => {
       const signatures = requireSignatures();
-      const appearance = await appearanceOf(input);
+      // The mark's bytes may take their time: cancelled meanwhile, nothing is written.
+      const appearance = await ctx.cancellable(signal, appearanceOf(input));
       const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
       await requireTypingWritten();
       const pending = signatures.prepare({
@@ -210,7 +234,7 @@ export function createSigning(
         // The token has to fit the room reserved now: the completion can't make more.
         ...(timestampAuthority ? { contentsSizeBytes: TIMESTAMPED_CONTENTS_SIZE } : {}),
       });
-      const result = await ctx.cancellable(options?.signal, pending);
+      const result = await ctx.cancellable(signal, pending);
       prepared.set(result.signingId, { prepared: result, timestampAuthority });
       return result;
     });

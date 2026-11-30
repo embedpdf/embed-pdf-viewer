@@ -10,7 +10,8 @@
  *
  * The day of signing is written once more when the person seals their part: `setSigningDate()`
  * writes today's date into the session's own `date-signed` fields whatever they hold, so the
- * revision a signature covers says the day it was made, not the day the person started.
+ * revision a signature covers says the day it was made, not the day the person started, and a
+ * rule of the form that reads that day is asked with the day that is sealed.
  */
 import type { BatchResult, OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef, FormFieldValue } from '@embedpdf/engine-core/runtime';

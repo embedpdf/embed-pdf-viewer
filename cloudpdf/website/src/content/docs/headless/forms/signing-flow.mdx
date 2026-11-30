@@ -168,15 +168,16 @@ One call seals the signer's part:
 `finish()` does, in this order:
 
 1. **Picks the signer's signature field:** the one they may sign and haven't signed.
-2. **Writes what they're still typing,** so a box the cursor hasn't left is part of it.
-3. **Checks their fields:** every required one is filled in, every value passes the form's own
+2. **Writes the day of signing** into their `date-signed` fields, so a rule of the form that
+   reads it is asked with today's date.
+3. **Writes what they're still typing,** so a box the cursor hasn't left is part of it.
+4. **Checks their fields:** every required one is filled in, every value passes the form's own
    rules, and the signature field holds a mark. If not, nothing is signed and it resolves
    `{ status: 'incomplete' }` with what is `missing` and what is `invalid`.
-4. **Asks for your `signingKey`.**
-5. **Writes the day of signing** into their `date-signed` fields.
+5. **Asks for your `signingKey`.**
 6. **Has the engine prepare the signing.** From here it takes no change, from anyone.
-7. **Checks once more,** the form the engine prepared: with that date, and with what changed
-   while the signer was asked for a PIN.
+7. **Checks once more,** the form the engine prepared, with what changed while the signer was
+   asked for a PIN.
 8. **Signs their signature field** with the key, keeping the mark they placed.
 9. **Adds the validation data and the document timestamp,** when the plugin has them set.
 

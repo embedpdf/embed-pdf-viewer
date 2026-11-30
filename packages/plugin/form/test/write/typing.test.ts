@@ -19,7 +19,10 @@ import { FormToken } from '../../src/host-contract';
 
 /**
  * The text someone is typing in a field waits in the plugin until blur or Enter commits it. A
- * download commits it first, so the file has what the user sees.
+ * download commits it first, so the file has what the user sees, and so does a signing, with
+ * `commitDraftTexts()`: a draft the form's own rules refuse stays a draft there, since the
+ * cursor may still be in the box, and the write a box that was just left started is part of
+ * the answer.
  */
 
 const box = { left: 0, bottom: 0, right: 600, top: 800 };
@@ -35,8 +38,10 @@ const page = {
 } as PageLayout;
 
 const NAME: FormFieldRef = { kind: 'objectNumber', objectNumber: 5 };
+/** A date field: text that is no date is refused by the field's own check. */
+const BORN: FormFieldRef = { kind: 'objectNumber', objectNumber: 6 };
 
-const textField = (value: string): FormField =>
+const textField = (value: string, about: Partial<FormField> = {}): FormField =>
   ({
     ref: NAME,
     name: 'name',
@@ -61,13 +66,22 @@ const textField = (value: string): FormField =>
     multiline: false,
     password: false,
     comb: false,
+    ...about,
   }) as unknown as FormField;
 
 const snapshot: FormSnapshot = {
   formKind: 'acroform',
   needsAppearances: false,
   widgets: [],
-  fields: [textField('')],
+  fields: [
+    textField(''),
+    textField('', {
+      ref: BORN,
+      name: 'born',
+      widgets: [{ objectNumber: 10, page: toPageRef(1) }],
+      format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+    } as Partial<FormField>),
+  ],
   calculationOrder: [],
 };
 
@@ -188,6 +202,108 @@ describe('the text being typed in a field', () => {
     // The draft is gone: leaving the box writes nothing more.
     await expect(form.commitDraftText(NAME)).resolves.toBeNull();
     await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await kernel.destroy();
+  });
+});
+
+describe('typed text the form refuses', () => {
+  const told = (results: readonly { field: FormField; status: string }[]) =>
+    results.map((result) => [result.field.name, result.status]);
+
+  it('stays a draft for commitDraftTexts(), which is told the same again, until the box is left', async () => {
+    const { kernel, form, writes } = await boot();
+    let refusals = 0;
+    form.onValidationRejected(() => (refusals += 1));
+    form.draftText(BORN, 'not a date');
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    // The cursor may still be in the box: the text is still what it shows.
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    expect(refusals).toBe(2);
+    // Leaving the box ends the edit: the form is asked once more, and nothing is typed after.
+    await expect(form.commitDraftText(BORN)).resolves.toMatchObject({ status: 'rejected' });
+    expect(refusals).toBe(3);
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await expect(form.commitDraftText(BORN)).resolves.toBeNull();
+    expect(refusals).toBe(3);
+    expect(writes).toHaveLength(0);
+    await kernel.destroy();
+  });
+
+  it('is gone once the edit is given up', async () => {
+    const { kernel, form, writes } = await boot();
+    form.draftText(BORN, 'not a date');
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    form.discardDraftText(BORN); // Escape
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await expect(form.commitDraftText(BORN)).resolves.toBeNull();
+    expect(writes).toHaveLength(0);
+    await kernel.destroy();
+  });
+
+  it('is told to commitDraftTexts() when a box that was just left started the write', async () => {
+    const { kernel, form } = await boot();
+    form.draftText(BORN, 'not a date');
+    // A press on a button: the box loses the cursor first, then the button's call runs.
+    const leaving = form.commitDraftText(BORN);
+    const asked = form.commitDraftTexts();
+    expect(told(await asked)).toEqual([['born', 'rejected']]);
+    await expect(leaving).resolves.toMatchObject({ status: 'rejected' });
+    // The box was left: its text is no longer being typed.
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await kernel.destroy();
+  });
+});
+
+describe('a draft whose write is on its way', () => {
+  it('is written once, whoever asks meanwhile, and everyone gets that write', async () => {
+    const { kernel, form, writes, log } = await boot();
+    form.draftText(NAME, 'Ada');
+    const first = form.commitDraftTexts();
+    const second = form.commitDraftTexts();
+    const leaving = form.commitDraftText(NAME); // the box is left meanwhile
+    await tick();
+    expect(writes).toHaveLength(1);
+    writes[0]!();
+    expect((await first).map((result) => result.status)).toEqual(['applied']);
+    expect((await second).map((result) => result.status)).toEqual(['applied']);
+    await expect(leaving).resolves.toMatchObject({ status: 'applied' });
+    expect(log).toEqual(['write:Ada']);
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await kernel.destroy();
+  });
+
+  it('is waited for by commitDraftTexts() when a box that was just left started it', async () => {
+    const { kernel, form, writes, log } = await boot();
+    form.draftText(NAME, 'Ada');
+    const leaving = form.commitDraftText(NAME);
+    let answered = false;
+    const asked = form.commitDraftTexts().then((results) => {
+      answered = true;
+      return results;
+    });
+    await tick();
+    expect(writes).toHaveLength(1);
+    expect(answered).toBe(false);
+    writes[0]!();
+    expect((await asked).map((result) => result.status)).toEqual(['applied']);
+    await leaving;
+    expect(log).toEqual(['write:Ada']);
+    await kernel.destroy();
+  });
+
+  it('leaves what is typed meanwhile as another draft', async () => {
+    const { kernel, form, writes, log } = await boot();
+    form.draftText(NAME, 'Ada');
+    const asked = form.commitDraftTexts();
+    await tick();
+    form.draftText(NAME, 'Ada Lovelace'); // typed on while the first text is written
+    writes[0]!();
+    await asked;
+    const leaving = form.commitDraftText(NAME);
+    await tick();
+    writes[1]!();
+    await expect(leaving).resolves.toMatchObject({ status: 'applied' });
+    expect(log).toEqual(['write:Ada', 'write:Ada Lovelace']);
     await kernel.destroy();
   });
 });

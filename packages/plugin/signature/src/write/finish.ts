@@ -1,21 +1,25 @@
 /**
  * Signing as the last step. `finish()` seals one person's part with one signature: it picks
- * their signature field, writes what they are still typing, checks their fields with the form
- * plugin's `validateValues()` and that the signature field holds a mark, asks for the key,
- * writes the day of signing into their `date-signed` fields, has the engine prepare the
+ * their signature field, writes the day of signing into their `date-signed` fields, writes
+ * what they are still typing, checks their fields with the form plugin's `validateValues()`
+ * and that the signature field holds a mark, asks for the key, has the engine prepare the
  * signing, checks the form the engine prepared, and only then lets the key sign, through the
  * one-shot sealing of `write/sign.ts`, which keeps the mark the field shows. The signature
  * covers the revision the date was written into, and its lock makes the person's fields final.
  *
  * What is sealed is what was checked, and what the person sees:
- *   - text typed into a box and not left yet is written first, as a download writes it, and
+ *   - the day of signing is written before anything is checked: a rule or a calculation of the
+ *     form may read it, and the day the person started would answer for another form than the
+ *     one that is sealed. It is written once more when the key is in hand, which changes
+ *     nothing unless the day turned while the key was asked for;
+ *   - text typed into a box and not left yet is written next, as a download writes it, and
  *     so is every change still held back (`writeTyping()` of `write/sign.ts`). Typed text the
  *     form's own rules refuse makes the form incomplete: the person meant another value than
- *     the one the field kept;
+ *     the one the field kept. That holds for a box left a moment ago too, whose write is still
+ *     on its way, and for as long as the refused text stays in a box the cursor is in;
  *   - the last check is made after the engine has prepared the signing. From the prepare on
  *     the engine refuses every change, whoever makes it, so nothing changes between that check
- *     and the seal. The date is written before it: a rule or a calculation of the form may
- *     read the day of signing;
+ *     and the seal;
  *   - that check is of the form as the engine holds it, read from the engine for it
  *     (`validateConfirmed()`): the values, the mark in the signature field, and the fields the
  *     lock names. The form as it shows is not asked: a change shown there may be one the
@@ -23,10 +27,10 @@
  *
  * Whatever can refuse does so before anything is checked or written. The key is asked for
  * only once the form is complete, since a key may ask the person for something. A form found
- * incomplete at the first check has only the typed text written, and a key that isn't handed
- * over rejects with no date written. A form found incomplete once the signing is prepared has
- * that signing cancelled, with the key not asked to sign; it leaves the date, and so does a
- * signing that fails: it is today's date, and the next `finish()` writes it again.
+ * incomplete has the day of signing and the typed text written, and so has one whose key isn't
+ * handed over or whose signing fails: it is today's date, and the next `finish()` writes it
+ * again. A form found incomplete once the signing is prepared has that signing cancelled, with
+ * the key not asked to sign.
  *
  * What the signature locks is the engine's to say for a field in a group (its group) and the
  * field's own for one that carries a `/Lock`. For a field in no group `finish()` says it: the
@@ -202,6 +206,19 @@ export function createFinishing(
   };
 
   /**
+   * The day of signing, as one change: the signature covers the revision that holds it. Fields
+   * that hold today's date already are left, so a second call the same day writes nothing.
+   */
+  const writeSigningDate = async (signal: AbortSignal | undefined): Promise<void> => {
+    const dated = await form.setSigningDate({ signal });
+    const undated = dated.failed[0];
+    if (!undated) return;
+    throw new PluginError(undated.error.code, 'signature', undated.error.message, {
+      details: { field: undated.ref },
+    });
+  };
+
+  /**
    * The lock the signing asks for; none leaves it to the engine. The call's own comes first,
    * and `null` says `finish()` adds none. A field in a group is the engine's: it locks the
    * group. A field that carries a lock of its own keeps it: the engine refuses a signing that
@@ -316,20 +333,16 @@ export function createFinishing(
     finishing = true;
     try {
       return await withBusy(async () => {
+        // First, so the rules that read it are asked with the day that is sealed.
+        await writeSigningDate(signal);
         const incomplete = await incompleteAsShown(field, signal, await writeTyping());
         if (incomplete) return incomplete;
         // The key may take its time: a function may ask the person for a PIN. The cryptography
         // loads here too, so the prepared signing doesn't wait for it.
         const key = await ctx.cancellable(signal, resolveKey(signingKey));
         await ctx.cancellable(signal, import('@embedpdf/core-signature'));
-        // The day of signing, as one change: the signature covers the revision that holds it.
-        const dated = await form.setSigningDate({ signal });
-        const undated = dated.failed[0];
-        if (undated) {
-          throw new PluginError(undated.error.code, 'signature', undated.error.message, {
-            details: { field: undated.ref },
-          });
-        }
+        // Again: the day may have turned while the key was asked for. The last check sees it.
+        await writeSigningDate(signal);
         let filled: readonly string[] | null = null;
         for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
           const outcome = await sealChecked(field, name, key, rest, filled);

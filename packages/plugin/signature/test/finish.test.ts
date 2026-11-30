@@ -224,7 +224,7 @@ describe('finish mode', () => {
 });
 
 describe('finish()', () => {
-  it('signs the field with the mark in it: typing, check, key, date, typing, the check of the prepared form, the key signs', async () => {
+  it('signs the field with the mark in it: date, typing, check, key, date, typing, the check of the prepared form, the key signs', async () => {
     // The key is a function, so the order shows when it is asked for, and when it signs.
     let order: string[] = [];
     const signingKey = () => {
@@ -242,6 +242,7 @@ describe('finish()', () => {
 
     const finished = await signature.finish({ signer: { reason: 'I agree', location: 'Leiden' } });
     expect(calls).toEqual([
+      'setSigningDate',
       'commitDraftTexts',
       'validateValues',
       'signingKey',
@@ -266,7 +267,7 @@ describe('finish()', () => {
     expect(signature.canFinish()).toBe(false);
   });
 
-  it('resolves incomplete with what is missing and invalid, and writes nothing', async () => {
+  it('resolves incomplete with what is missing and invalid, checked with the day of signing written', async () => {
     const invalid = [{ field: QUANTITY, message: 'A quantity is a whole number' }];
     const { doc, signature, form, calls, mark } = await open(
       { mode: 'finish', signingKey: signer },
@@ -275,8 +276,9 @@ describe('finish()', () => {
     await mark();
     const finished = await signature.finish();
     expect(finished).toEqual({ status: 'incomplete', missing: [EMAIL], invalid });
-    expect(calls).toEqual(['commitDraftTexts', 'validateValues']);
-    expect(form.setSigningDate).not.toHaveBeenCalled();
+    // The date comes first: a rule of the form may read it.
+    expect(calls).toEqual(['setSigningDate', 'commitDraftTexts', 'validateValues']);
+    expect(form.validateConfirmed).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
     expect(signature.isBusy()).toBe(false);
   });
@@ -289,18 +291,16 @@ describe('finish()', () => {
       if (signingKey.mock.calls.length === 1) answers.confirmedMissing = [EMAIL];
       return { ...signer, sign: (data: Uint8Array) => (signed++, signer.sign(data)) };
     });
-    const { doc, signature, form, calls, mark } = await open(
-      { mode: 'finish', signingKey },
-      answers,
-    );
+    const { doc, signature, calls, mark } = await open({ mode: 'finish', signingKey }, answers);
     await mark();
     const finished = await signature.finish();
     expect(finished).toEqual({ status: 'incomplete', missing: [EMAIL], invalid: [] });
     expect(signingKey).toHaveBeenCalledTimes(1);
     expect(signed).toBe(0);
-    // The form as it shows is asked once, before the key. The date is written before the
-    // signing is prepared, so the last check is of the form with it.
+    // The form as it shows is asked once, before the key. The date is written before each
+    // check, so both are of the form with it.
     expect(calls).toEqual([
+      'setSigningDate',
       'commitDraftTexts',
       'validateValues',
       'setSigningDate',
@@ -408,9 +408,9 @@ describe('finish()', () => {
       missing: [],
       invalid: [{ field: QUANTITY, message: null }],
     });
-    expect(calls).toEqual(['commitDraftTexts', 'validateValues']);
+    expect(calls).toEqual(['setSigningDate', 'commitDraftTexts', 'validateValues']);
     expect(signingKey).not.toHaveBeenCalled();
-    expect(form.setSigningDate).not.toHaveBeenCalled();
+    expect(form.validateConfirmed).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
   });
 
@@ -446,7 +446,7 @@ describe('finish()', () => {
     expect(signature.isBusy()).toBe(false);
   });
 
-  it('rejects with what the key function rejects with, before any date is written', async () => {
+  it('rejects with what the key function rejects with, with nothing prepared', async () => {
     const signingKey = vi.fn(async () => {
       throw new Error('the person closed the PIN dialog');
     });
@@ -457,7 +457,10 @@ describe('finish()', () => {
       message: 'the person closed the PIN dialog',
     });
     expect(form.validateValues).toHaveBeenCalledTimes(1);
-    expect(form.setSigningDate).not.toHaveBeenCalled();
+    // The day of signing was written for the first check; nothing was prepared.
+    expect(form.setSigningDate).toHaveBeenCalledTimes(1);
+    expect(form.validateConfirmed).not.toHaveBeenCalled();
+    expect(signature.getPending()).toBe(null);
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
   });
 
@@ -467,7 +470,6 @@ describe('finish()', () => {
     expect(first.status === 'incomplete' && first.missing.map((field) => field.name)).toEqual([
       'sig',
     ]);
-    expect(unmarked.form.setSigningDate).not.toHaveBeenCalled();
 
     // A required one is on the form's own list already.
     const own = (await unmarked.doc.forms.list()).fields.find((field) => field.name === 'sig')!;
@@ -488,13 +490,13 @@ describe('finish()', () => {
       code: 'operation-failed',
       message: 'a script did not run to its end',
     });
-    expect(form.setSigningDate).not.toHaveBeenCalled();
+    expect(form.validateConfirmed).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
     expect(signature.isBusy()).toBe(false);
   });
 
-  it('rejects when the date cannot be written, and signs nothing', async () => {
-    const { doc, signature, mark } = await open(
+  it('rejects when the date cannot be written: nothing is checked or signed', async () => {
+    const { doc, signature, form, mark } = await open(
       { mode: 'finish', signingKey: signer },
       { dateFails: true },
     );
@@ -505,6 +507,7 @@ describe('finish()', () => {
       capability: 'signature',
       message: 'the date could not be written',
     });
+    expect(form.validateValues).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
   });
 
@@ -513,6 +516,7 @@ describe('finish()', () => {
     await mark();
     await expect(signature.finish()).rejects.toMatchObject({ code: 'invalid-input' });
     expect(form.validateValues).not.toHaveBeenCalled();
+    expect(form.setSigningDate).not.toHaveBeenCalled();
     // A key given with the call is enough, in any mode.
     expect((await signature.finish({ signingKey: signer })).status).toBe('signed');
   });
@@ -583,6 +587,7 @@ describe('finish()', () => {
       code: 'operation-cancelled',
     });
     expect(form.validateValues).not.toHaveBeenCalled();
+    expect(form.setSigningDate).not.toHaveBeenCalled();
     expect(signature.canFinish()).toBe(true);
   });
 });
