@@ -1333,6 +1333,98 @@ describe('what is sealed is what was checked', () => {
     }
   });
 
+  it('a refused edit is kept whoever writes the typed text first, at any tick: a download, a signing, or the box being left', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-12-05' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+
+      const ticksLater = (ticks: number): Promise<void> => {
+        let wait = Promise.resolve();
+        for (let tick = 0; tick < ticks; tick += 1) wait = wait.then(() => undefined);
+        return wait;
+      };
+      const ended = (work: Promise<unknown>): Promise<void> =>
+        work.then(
+          () => undefined,
+          () => undefined,
+        );
+      /** What the form shows in the field at the moments the box is left. */
+      const shownWhenLeft = new Set<unknown>();
+      const leaveBox = (): Promise<void> => {
+        shownWhenLeft.add(valueOf('return'));
+        return ended(form.commitDraftText(ref('return')));
+      };
+      const download = (): Promise<void> => ended(session.download());
+      const signingAsks = (): Promise<void> => ended(form.commitDraftTexts());
+      /** Two writers of the typed text, the second `ticks` promise ticks after the first. */
+      const orders: Record<string, (ticks: number) => Promise<unknown>> = {
+        'a download, then the box is left': async (ticks) => {
+          const first = download();
+          await ticksLater(ticks);
+          await Promise.all([first, leaveBox()]);
+        },
+        'a signing asks, then the box is left': async (ticks) => {
+          const first = signingAsks();
+          await ticksLater(ticks);
+          await Promise.all([first, leaveBox()]);
+        },
+        'the box is left, then a download': async (ticks) => {
+          const first = leaveBox();
+          await ticksLater(ticks);
+          await Promise.all([first, download()]);
+        },
+        'the box is left, then a signing asks': async (ticks) => {
+          const first = leaveBox();
+          await ticksLater(ticks);
+          await Promise.all([first, signingAsks()]);
+        },
+        'the box is left, refused, left once more, then a signing asks': async (ticks) => {
+          await leaveBox();
+          const again = leaveBox();
+          await ticksLater(ticks);
+          await Promise.all([again, signingAsks()]);
+        },
+        'the box is left, refused, left once more, then a download': async (ticks) => {
+          await leaveBox();
+          const again = leaveBox();
+          await ticksLater(ticks);
+          await Promise.all([again, download()]);
+        },
+      };
+      const signedAt: string[] = [];
+      for (const [order, run] of Object.entries(orders)) {
+        for (let ticks = 0; ticks <= 12; ticks += 1) {
+          form.draftText(ref('return'), '2026-11-01');
+          await run(ticks);
+          // Nothing was typed since, nothing given up, and the field holds what it held.
+          const finished = await signature.finish();
+          const refused =
+            finished.status === 'incomplete' && finished.invalid.map(({ field }) => field.name);
+          if (JSON.stringify(refused) !== JSON.stringify(['return'])) {
+            signedAt.push(`${order}, ${ticks} ticks: ${finished.status}`);
+          }
+          expect(signature.listSignatures()).toEqual([]);
+          expect(valueOf('return')).toBe('2026-12-05');
+          form.discardDraftText(ref('return'));
+        }
+      }
+      expect(signedAt).toEqual([]);
+      // The sweep reached the moments that matter: a box left while the form showed the typed
+      // text as the field's, and one left with the field showing what it held.
+      expect([...shownWhenLeft].sort()).toEqual(['2026-11-01', '2026-12-05']);
+    } finally {
+      await session.destroy();
+    }
+  });
+
   it('refused text of a box that was left is nobody’s once its field takes another value', async () => {
     const session = await boot(loan, {
       identity: DANA,

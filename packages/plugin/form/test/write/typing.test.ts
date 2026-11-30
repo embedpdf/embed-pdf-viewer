@@ -41,6 +41,14 @@ const NAME: FormFieldRef = { kind: 'objectNumber', objectNumber: 5 };
 /** A date field: text that is no date is refused by the field's own check. */
 const BORN: FormFieldRef = { kind: 'objectNumber', objectNumber: 6 };
 
+/** What makes the date field another field than the name. */
+const BORN_FIELD = {
+  ref: BORN,
+  name: 'born',
+  widgets: [{ objectNumber: 10, page: toPageRef(1) }],
+  format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+} as Partial<FormField>;
+
 const textField = (value: string, about: Partial<FormField> = {}): FormField =>
   ({
     ref: NAME,
@@ -73,15 +81,7 @@ const snapshot: FormSnapshot = {
   formKind: 'acroform',
   needsAppearances: false,
   widgets: [],
-  fields: [
-    textField(''),
-    textField('', {
-      ref: BORN,
-      name: 'born',
-      widgets: [{ objectNumber: 10, page: toPageRef(1) }],
-      format: { kind: 'date', pattern: 'dd/mm/yyyy' },
-    } as Partial<FormField>),
-  ],
+  fields: [textField(''), textField('', BORN_FIELD)],
   calculationOrder: [],
 };
 
@@ -106,10 +106,14 @@ async function boot() {
     forms: {
       list: () => Promise.resolve(snapshot),
     },
-    apply: (change: { ops: Array<{ value: { value: string } }> }, { opId }: { opId: string }) =>
+    apply: (
+      change: { ops: Array<{ field: { objectNumber?: number }; value: { value: string } }> },
+      { opId }: { opId: string },
+    ) =>
       new Promise((resolve, reject) =>
         writes.push(() => {
           const { value } = change.ops[0]!.value;
+          const about = change.ops[0]!.field.objectNumber === 6 ? BORN_FIELD : {};
           if (failing.next > 0) {
             failing.next -= 1;
             log.push(`failed:${value}`);
@@ -127,7 +131,7 @@ async function boot() {
           const event = {
             type: 'forms.valueSet',
             origin: { kind: 'local', transaction: { id: opId, index: 0, count: 1 } },
-            field: textField(value),
+            field: textField(value, about),
             widgets: [],
             meta,
           };
@@ -297,6 +301,52 @@ describe('typed text the form refuses', () => {
     await expect(leaving).resolves.toMatchObject({ status: 'rejected' });
     // And after it: the refusal is kept, not caught while the write happens to be on its way.
     expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    await kernel.destroy();
+  });
+
+  it('is kept when its box is left while someone else is already writing the text', async () => {
+    const { kernel, form } = await boot();
+    form.draftText(BORN, 'not a date');
+    // A signing, or a download, started the write: from its first step the form shows the
+    // typed text, which is what the box being left would read as the field's value.
+    const asked = form.commitDraftTexts();
+    const leaving = form.commitDraftText(BORN);
+    expect(told(await asked)).toEqual([['born', 'rejected']]);
+    await expect(leaving).resolves.toMatchObject({ status: 'rejected' });
+    // The form took the text back: that is no other value for the field.
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    await kernel.destroy();
+  });
+
+  it('is kept when its box is left once more while a signing asks', async () => {
+    const { kernel, form } = await boot();
+    form.draftText(BORN, 'not a date');
+    await expect(form.commitDraftText(BORN)).resolves.toMatchObject({ status: 'rejected' });
+    // A box that kept the text is left again, and the signing asks in the same moment.
+    const leaving = form.commitDraftText(BORN);
+    const asked = form.commitDraftTexts();
+    expect(told(await asked)).toEqual([['born', 'rejected']]);
+    await expect(leaving).resolves.toMatchObject({ status: 'rejected' });
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    await kernel.destroy();
+  });
+
+  it('is nobody’s once its field takes another value, and not while that value is only on its way', async () => {
+    const { kernel, form, writes } = await boot();
+    form.draftText(BORN, 'not a date');
+    await expect(form.commitDraftText(BORN)).resolves.toMatchObject({ status: 'rejected' });
+    // A date picked from a calendar beside the field: written, and not confirmed yet.
+    const picked = form.setValue(BORN, { value: '01/02/2000' });
+    await tick();
+    expect(writes).toHaveLength(1);
+    // It may still be refused, and the field then holds what it held: the edit is not over.
+    expect(told(await form.commitDraftTexts())).toEqual([['born', 'rejected']]);
+    writes[0]!();
+    await expect(picked).resolves.toMatchObject({ status: 'applied' });
+    // The field holds the picked date, the box shows it, and the refused text is gone.
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await expect(form.commitDraftText(BORN)).resolves.toBeNull();
     await kernel.destroy();
   });
 });

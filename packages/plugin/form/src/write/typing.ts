@@ -57,15 +57,26 @@ export function createTyping(
   const drafts = new Map<string, Draft>();
   /** The last write of each field's typed text that hasn't ended yet, by field key. */
   const writing = new Map<string, Writing>();
-  /**
-   * The drafts whose box was left, each with the text its field showed right before the box's
-   * write: nothing writes them again but the box being left once more. A refused write's own
-   * result can't say what the field held: a change sent ahead of its check reaches the engine
-   * and is taken back, and the result may be read in between.
-   */
-  const left = new WeakMap<Draft, unknown>();
+  /** The drafts whose box was left: nothing writes them again but the box being left once more. */
+  const left = new WeakSet<Draft>();
   /** How the form's own rules last refused a draft. */
   const refusals = new WeakMap<Draft, FormSetValueResult>();
+  /**
+   * What each draft's field held right before the draft's last write began, with the typed
+   * text not in it: its text as the form showed it, and as the engine had confirmed it. It is
+   * read then, and at no later moment. From the write's first step the form shows the typed
+   * text, to whoever looks: a box that is left while a download is writing its text would read
+   * its own text here. And a refused write's result can't say it: a change sent ahead of its
+   * check reaches the engine and is taken back, and the result may be read in between.
+   */
+  const before = new WeakMap<Draft, readonly unknown[]>();
+
+  /** A field's text as the form shows it and as the engine confirmed it; `null` for no field. */
+  const textsOf = (ref: FormFieldRef): readonly unknown[] | null => {
+    const shown = fieldByRef(fields.view(), ref);
+    const confirmed = fieldByRef(fields.get(), ref);
+    return shown && confirmed ? [textOf(shown), textOf(confirmed)] : null;
+  };
 
   const onItsWay = (key: string, draft: Draft): boolean => writing.get(key)?.draft === draft;
 
@@ -75,19 +86,26 @@ export function createTyping(
   };
 
   /**
-   * Whether the refused text of a box that was left is still its field's business: the field
-   * holds what it held when the form refused the text. Once it holds something else (a date
-   * picked, a value imported, an undo), the box shows that, and the text is nobody's any more.
+   * Whether the refused text of a box that was left is no longer its field's business: the
+   * field took another value than it held before the text was written (a date picked, a value
+   * imported, an undo), so the box shows that, and the text is nobody's any more. The form
+   * must show that value and the engine must have confirmed it: a value that is only on its
+   * way may still be refused, and the field then holds what it held. Never said while the
+   * draft's own write is on its way: the form shows the typed text then, which is no other
+   * value.
    */
-  const outdated = (draft: Draft): boolean => {
-    if (!refusals.has(draft) || !left.has(draft)) return false;
-    const now = fieldByRef(fields.view(), draft.field);
-    return !now || textOf(now) !== left.get(draft);
+  const outdated = (key: string, draft: Draft): boolean => {
+    if (!left.has(draft) || !refusals.has(draft) || onItsWay(key, draft)) return false;
+    // A field that could not be read before the write has nothing to compare with.
+    const was = before.get(draft);
+    if (!was) return false;
+    const now = textsOf(draft.field);
+    return !now || now.every((text) => !was.includes(text));
   };
 
   /** The drafts there are, without the ones whose field took another value. */
   const live = (): [string, Draft][] => {
-    for (const [key, draft] of drafts) if (outdated(draft)) drafts.delete(key);
+    for (const [key, draft] of drafts) if (outdated(key, draft)) drafts.delete(key);
     return [...drafts];
   };
 
@@ -95,6 +113,8 @@ export function createTyping(
   const write = (key: string, draft: Draft): Promise<FormSetValueResult> => {
     const running = writing.get(key);
     if (running?.draft === draft) return running.result;
+    const held = textsOf(draft.field);
+    if (held) before.set(draft, held);
     const started: Writing = { draft, result: setText(draft.field, draft.text) };
     writing.set(key, started);
     const ended = () => {
@@ -124,13 +144,11 @@ export function createTyping(
     const key = keyOf(field);
     const draft = drafts.get(key);
     if (!draft) return null;
-    if (outdated(draft)) {
+    if (outdated(key, draft)) {
       drafts.delete(key);
       return null;
     }
-    // Read before the write, which shows the typed text at once.
-    const shown = fieldByRef(fields.view(), field);
-    left.set(draft, shown ? textOf(shown) : null);
+    left.add(draft);
     return ask(key, draft);
   };
 
