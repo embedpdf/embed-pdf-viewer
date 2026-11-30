@@ -402,7 +402,7 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   getProtection(): DocumentProtection | null;
   /** A signature prepared in two steps and not completed: the document can't be changed until it is, or is cancelled. */
   getPending(): SignaturePending | null;
-  /** Whether a signing or a fill is running. */
+  /** Whether a signing or a fill is running: `true` until every one that overlaps has ended. */
   isBusy(): boolean;
   /**
    * The mode in effect: the `mode` setting, or its default. `'finish'` says the session is a
@@ -457,16 +457,22 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Seal your part as the last step, with one signature. In this order: pick the field (the
    * signature field you may sign and haven't signed, the first in document order, or
-   * `options.field`); check your fields as the form plugin's `validateValues()` does, and that
-   * the signature field holds a mark; ask for the key; check again, since the form may have
-   * changed while the key was asked for; write today's date into your `date-signed` fields,
-   * as one change; sign the field with the key, keeping the mark that is in it; add the
-   * validation data and the document timestamp as `sign()` does. Resolves `{ status:
-   * 'signed', field, result }`, or `{ status: 'incomplete', missing, invalid }` when something
-   * is missing or invalid at either check: nothing is written then, and it never rejects for
-   * that. It writes no other value: a name or an email address is `prefill()`'s when the
-   * person starts, and a field they emptied stays empty. It works in every `mode`. Fires
-   * `onSigned`.
+   * `options.field`); write the text you are still typing into a box, as leaving the box
+   * would; check your fields as the form plugin's `validateValues()` does, and that the
+   * signature field holds a mark; ask for the key; write today's date into your
+   * `date-signed` fields, as one change; check again, since a rule of the form may read that
+   * date and the form may have changed while the key was asked for; sign the field with the
+   * key, keeping the mark that is in it; add the validation data and the document timestamp
+   * as `sign()` does. So what is sealed is what the last check saw.
+   *
+   * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
+   * invalid }` when something is missing or invalid at either check: nothing is signed then,
+   * and it never rejects for that. Typed text the form's own rules refuse counts as invalid,
+   * with no message: its field kept the value it had. A form incomplete at the first check has
+   * no date written; one incomplete at the last check has. It writes no other value: a name
+   * or an email address is `prefill()`'s when the person starts, and a field they emptied
+   * stays empty. It works in every `mode`. `isBusy()` is `true` from its first step to its
+   * last. Fires `onSigned`.
    *
    * The signature locks the signer's part (`options.lock`): the group of a field in a group,
    * and for a field in no group the fields in no group that hold a value.

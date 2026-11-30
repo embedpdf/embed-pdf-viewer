@@ -1,17 +1,25 @@
 /**
  * Signing as the last step. `finish()` seals one person's part with one signature: it picks
- * their signature field, checks their fields with the form plugin's `validateValues()` and that
- * the signature field holds a mark, asks for the key, checks again, writes the day of signing
- * into their `date-signed` fields, and signs through the one-shot sealing of `write/sign.ts`,
- * which keeps the mark the field shows. The signature covers the revision the date was written
- * into, and its lock makes the person's fields final.
+ * their signature field, writes what they are still typing, checks their fields with the form
+ * plugin's `validateValues()` and that the signature field holds a mark, asks for the key,
+ * writes the day of signing into their `date-signed` fields, checks again, and signs through
+ * the one-shot sealing of `write/sign.ts`, which keeps the mark the field shows. The signature
+ * covers the revision the date was written into, and its lock makes the person's fields final.
+ *
+ * What is sealed is what was checked, and what the person sees:
+ *   - text typed into a box and not left yet is written first, as a download writes it, and
+ *     so is every change still held back. Typed text the form's own rules refuse makes the
+ *     form incomplete: the person meant another value than the one the field kept;
+ *   - the date is written before the last check, not after it: a rule or a calculation of
+ *     the form may read the day of signing, so the last check is of the form with it;
+ *   - nothing is written to the engine between that check and the seal.
  *
  * Whatever can refuse does so before anything is checked or written. The key is asked for
  * only once the form is complete, since a key may ask the person for something, and the form
- * is checked again after it, since they may have changed it meanwhile: a form that is no
- * longer complete resolves `incomplete`, and a key that isn't handed over rejects, with
- * nothing written either way. Once the date is written, a signing that fails leaves it: it
- * is today's date, and the next `finish()` writes it again.
+ * is checked again after it, since they may have changed it meanwhile. A form found
+ * incomplete at the first check has only the typed text written, and a key that isn't handed
+ * over rejects with no date written. A form found incomplete at the last check, and a signing
+ * that fails, leave the date: it is today's date, and the next `finish()` writes it again.
  *
  * What the signature locks is the engine's to say for a field in a group (its group) and the
  * field's own for one that carries a `/Lock`. For a field in no group `finish()` says it: the
@@ -93,15 +101,37 @@ export function createFinishing(
     return [...missing, own];
   };
 
-  /** What is still missing or invalid, as `finish()` resolves it; `null` for a complete form. */
+  /**
+   * Write what the person is still typing, and send every change that is held back: a signing
+   * seals what they see, as a download saves it. Resolves the fields whose typed text the
+   * form's own rules refused, which kept the value they had.
+   */
+  const writeTyping = async (): Promise<readonly FormField[]> => {
+    ctx.changes.sendHolds();
+    const written = await form.commitDraftTexts();
+    return written.filter((write) => write.status === 'rejected').map((write) => write.field);
+  };
+
+  /**
+   * What is still missing or invalid, as `finish()` resolves it; `null` for a complete form.
+   * `refused` are the fields whose typed text was refused: each is invalid, with no message of
+   * its own, since the refusal was reported when the text was written (`onValidationRejected`).
+   */
   const incompleteOf = async (
     field: FormFieldRef,
     signal: AbortSignal | undefined,
+    refused: readonly FormField[] = [],
   ): Promise<Extract<SignatureFinishResult, { status: 'incomplete' }> | null> => {
     const check = await form.validateValues({ signal });
     const missing = missingWith(check.missing, field);
-    if (missing.length === 0 && check.invalid.length === 0) return null;
-    return { status: 'incomplete', missing, invalid: check.invalid };
+    const invalid = [
+      ...refused
+        .filter((typed) => !check.invalid.some((other) => sameFieldRef(other.field.ref, typed.ref)))
+        .map((typed) => ({ field: typed, message: null })),
+      ...check.invalid,
+    ];
+    if (missing.length === 0 && invalid.length === 0) return null;
+    return { status: 'incomplete', missing, invalid };
   };
 
   /**
@@ -163,23 +193,24 @@ export function createFinishing(
     finishing = true;
     try {
       return await withBusy(async () => {
-        const incomplete = await incompleteOf(field, signal);
+        const incomplete = await incompleteOf(field, signal, await writeTyping());
         if (incomplete) return incomplete;
         // The key may take its time: a function may ask the person for a PIN. The cryptography
-        // loads here too, so nothing but the date stands between the last check and the seal.
+        // loads here too, so nothing waits between the last check and the seal.
         const key = await ctx.cancellable(signal, resolveKey(signingKey));
         await ctx.cancellable(signal, import('@embedpdf/core-signature'));
-        // The form may have changed while the key was asked for: what is signed is checked.
-        const changed = await incompleteOf(field, signal);
-        if (changed) return changed;
         // The day of signing, as one change: the signature covers the revision that holds it.
         const dated = await form.setSigningDate({ signal });
-        const refused = dated.failed[0];
-        if (refused) {
-          throw new PluginError(refused.error.code, 'signature', refused.error.message, {
-            details: { field: refused.ref },
+        const undated = dated.failed[0];
+        if (undated) {
+          throw new PluginError(undated.error.code, 'signature', undated.error.message, {
+            details: { field: undated.ref },
           });
         }
+        // The last check is of the form as it will be sealed: with the date, which a rule of
+        // the form may read, and with what changed or was typed while the key was asked for.
+        const changed = await incompleteOf(field, signal, await writeTyping());
+        if (changed) return changed;
         const lock = lockFor(field, asked);
         const result = await seal(
           { field, ...about, signingKey: key, ...(lock ? { lock } : {}) },

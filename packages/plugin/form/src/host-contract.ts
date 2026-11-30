@@ -191,6 +191,14 @@ export interface FormHostCapability extends FormCapability {
   commitDraftText(field: FormFieldRef): Promise<FormSetValueResult | null>;
   discardDraftText(field: FormFieldRef): void;
   /**
+   * Write every field's draft, as leaving each box would: what a download does first, and what
+   * the signature plugin's `finish()` does before it checks the form, so the text someone is
+   * still typing is what gets checked and signed. Resolves each write's result, in no order;
+   * one the form's own rules refuse is `rejected`, and its field keeps the value it had.
+   * Rejects as `setValue()` does.
+   */
+  commitDraftTexts(): Promise<readonly FormSetValueResult[]>;
+  /**
    * Write today's date into the session's own `date-signed` fields, whatever they hold, as one
    * change and one step to undo: `ctx.clock`'s day, in each field's date pattern, else
    * `yyyy-mm-dd`, as `prefill()` writes it. The signature plugin's `finish()` calls it right

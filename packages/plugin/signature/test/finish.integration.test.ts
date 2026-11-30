@@ -6,12 +6,14 @@
  * the signed revision, their fields are locked and the next signer's are not, and after the
  * next signer finished both signatures verify. Also here: a form with no groups, where
  * `finish()` locks the fields that hold a value and leaves the empty ones for whoever comes
- * next; the form checked again after the key was asked for; what the file holds when the
- * signing fails after the date was written; a second `finish()`, one that meets another or a
+ * next; the form checked again after the key was asked for; what is sealed being what was
+ * checked (a rule that reads the day of signing, text still being typed, `busy` through the
+ * whole of it); what the file holds when the signing fails after the date was written; a second `finish()`, one that meets another or a
  * signing prepared in two steps; `sign()` without a mark; and a placed or removed mark as one
  * step of the history.
  */
 import { createKernel, timerClock } from '@embedpdf/core';
+import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
 import {
   createTestSigner,
   type CmsSigner,
@@ -26,6 +28,7 @@ import {
   pdfOf,
 } from '@embedpdf/engine-core/conformance';
 import type { FormFieldRef, PageRef } from '@embedpdf/engine-core/runtime';
+import { actionsPlugin } from '@embedpdf/plugin-actions';
 import { annotationPlugin } from '@embedpdf/plugin-annotation';
 import { formPlugin } from '@embedpdf/plugin-form';
 import { FormToken } from '@embedpdf/plugin-form/contract/host';
@@ -49,6 +52,19 @@ let contract: Uint8Array;
 let plain: Uint8Array;
 /** A form two people sign, with no groups: each has a name and a signature field. */
 let pair: Uint8Array;
+/** A loan whose return date may not come before the day it is signed, by a rule of the form. */
+let loan: Uint8Array;
+
+/** The return date is on or after the day of signing: a rule that reads another field. */
+const NOT_BEFORE_SIGNING = {
+  validate: {
+    type: 'javascript' as const,
+    script:
+      'var signed = this.getField("signed").value;' +
+      ' if (signed && event.value && String(event.value) < String(signed)) {' +
+      ' app.alert("Return on or after the day of signing"); event.rc = false; }',
+  },
+};
 
 /**
  * A form with no groups whose signature field `sig` carries a lock of its own, on `named`.
@@ -185,6 +201,18 @@ beforeAll(async () => {
     { kind: 'text', name: 'second.name', ...box(page, 220, 20) },
     { kind: 'signature', name: 'second.sig', ...box(page, 220, 140, 150, 50) },
   ]);
+  loan = await build((page) => [
+    { kind: 'text', name: 'borrower', required: true, ...box(page, 20, 20) },
+    { kind: 'text', name: 'signed', purpose: 'date-signed', readOnly: true, ...box(page, 20, 50) },
+    {
+      kind: 'text',
+      name: 'return',
+      required: true,
+      actions: NOT_BEFORE_SIGNING,
+      ...box(page, 20, 80),
+    },
+    { kind: 'signature', name: 'sig', ...box(page, 20, 140, 150, 50) },
+  ]);
 });
 afterAll(async () => {
   await engine.destroy();
@@ -194,6 +222,8 @@ interface BootOptions {
   readonly scope?: readonly string[];
   readonly identity?: Record<string, string>;
   readonly config?: SignatureConfig;
+  /** Whether the document's scripts run: the actions plugin with JavaScript on. */
+  readonly scripts?: boolean;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
@@ -215,6 +245,13 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     engine: capturing,
     plugins: [
       interactionPlugin(),
+      ...(options.scripts
+        ? [
+            actionsPlugin({
+              javascript: { enabled: true, sandboxFactory: () => createQuickJsSandbox() },
+            }),
+          ]
+        : []),
       annotationPlugin(),
       formPlugin(),
       historyPlugin(),
@@ -752,7 +789,7 @@ describe('the form is checked again once the key is in hand', () => {
     return session;
   };
 
-  it('a required field emptied while the key was asked for makes it incomplete, with nothing written', async () => {
+  it('a required field emptied while the key was asked for makes it incomplete, with nothing signed', async () => {
     const key = lateKey();
     const session = await ready(key.signingKey);
     try {
@@ -769,7 +806,9 @@ describe('the form is checked again once the key is in hand', () => {
         'buyer.name',
       ]);
       expect(signature.listSignatures()).toEqual([]);
-      expect(valueOf('buyer.date')).toBe('26/11/2026');
+      expect(form.get(ref('buyer.agree'))!.lockedBy).toBe(null);
+      // The date was written before that last check, so the check was of the form with it.
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
       expect(signature.isBusy()).toBe(false);
     } finally {
       await session.destroy();
@@ -809,6 +848,129 @@ describe('the form is checked again once the key is in hand', () => {
       expect(signature.listSignatures()).toEqual([]);
       expect(signature.isBusy()).toBe(false);
       expect(signature.canFinish()).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('what is sealed is what was checked', () => {
+  it('a rule that reads the day of signing is asked with the day that is sealed', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature, calendar, valueOf } = session;
+      // The signer starts on the 26th: a return on the 27th passes the form's rule.
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      expect(valueOf('signed')).toBe('2026-11-26');
+      expect((await form.setValue(ref('return'), { value: '2026-11-25' })).status).toBe('rejected');
+      expect((await form.setValue(ref('return'), { value: '2026-11-27' })).status).toBe('applied');
+      expect((await form.validateValues()).valid).toBe(true);
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+
+      // They finish on the 30th: with that day the return date breaks the rule, so nothing
+      // is signed. The form's own words come with it.
+      calendar.today = FINISHED;
+      const late = await signature.finish();
+      expect(late).toMatchObject({ status: 'incomplete', missing: [] });
+      expect(
+        late.status === 'incomplete' &&
+          late.invalid.map(({ field, message }) => [field.name, message]),
+      ).toEqual([['return', 'Return on or after the day of signing']]);
+      expect(signature.listSignatures()).toEqual([]);
+      expect(valueOf('signed')).toBe('2026-11-30');
+      expect(form.get(ref('return'))!.lockedBy).toBe(null);
+
+      // With a return date the rule accepts, the same call seals, and the pair that is sealed
+      // is one the rule accepts.
+      expect((await form.setValue(ref('return'), { value: '2026-12-05' })).status).toBe('applied');
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(await session.sealedValueOf(finished.field, 'signed')).toBe('2026-11-30');
+      expect(await session.sealedValueOf(finished.field, 'return')).toBe('2026-12-05');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('text someone is still typing is written first, and is what gets signed', async () => {
+    const session = await boot(plain, { identity: DANA, config: { signingKey: dana } });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      expect(valueOf('name')).toBe('Dana Smith');
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      // A correction typed into the box, which the cursor has not left yet.
+      form.draftText(ref('name'), 'Dana Jones');
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(valueOf('name')).toBe('Dana Jones');
+      expect(await session.sealedValueOf(finished.field, 'name')).toBe('Dana Jones');
+      // Nothing is left to write when the cursor leaves the box.
+      expect(await form.commitDraftText(ref('name'))).toBe(null);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('typed text the form refuses makes it incomplete: the value the field kept is not signed for it', async () => {
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-11-27' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      // A date before the day of signing, typed and not left: the form's rule refuses it.
+      form.draftText(ref('return'), '2026-11-01');
+      const refused = await signature.finish();
+      expect(refused).toMatchObject({ status: 'incomplete', missing: [] });
+      expect(
+        refused.status === 'incomplete' &&
+          refused.invalid.map(({ field, message }) => [field.name, message]),
+      ).toEqual([['return', null]]);
+      expect(valueOf('return')).toBe('2026-11-27');
+      expect(signature.listSignatures()).toEqual([]);
+      // The day of signing was not written: the form was never complete.
+      expect(valueOf('signed')).toBe('2026-11-26');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('busy stays true through the whole of it, also when a mark is replaced meanwhile', async () => {
+    let asked!: () => void;
+    let give!: (key: SignerPort) => void;
+    const wasAsked = new Promise<void>((resolveAsked) => (asked = resolveAsked));
+    const signingKey = () => {
+      asked();
+      return new Promise<SignerPort>((resolveKey) => (give = resolveKey));
+    };
+    const session = await boot(plain, { identity: DANA, config: { signingKey } });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      expect(signature.isBusy()).toBe(false);
+      const finishing = signature.finish();
+      await wasAsked;
+      expect(signature.isBusy()).toBe(true);
+      const replacing = signature.placeMark({ source: BANDS_JPEG }, { field: ref('sig') });
+      expect(signature.isBusy()).toBe(true);
+      await replacing;
+      // The replacement is done, and `finish()` still waits for the key.
+      expect(signature.isBusy()).toBe(true);
+      give(dana);
+      expect((await finishing).status).toBe('signed');
+      expect(signature.isBusy()).toBe(false);
     } finally {
       await session.destroy();
     }

@@ -137,17 +137,20 @@ if (result.status === 'incomplete') {
 
 1. **Picks the field:** the signature field the user may sign and hasn't signed. With several,
    it's the first in document order; `finish({ field })` names another.
-2. **Checks the user's fields** as [`form.validateValues()`](../forms#check-the-values-too) does,
-   and that the signature field holds a mark. When something is missing or invalid, it writes
+2. **Writes what's still being typed.** Text typed into a box the cursor hasn't left is
+   written first, as leaving the box would, so it's part of what is checked and signed.
+3. **Checks the user's fields** as [`form.validateValues()`](../forms#check-the-values-too) does,
+   and that the signature field holds a mark. When something is missing or invalid, it signs
    nothing and resolves `{ status: 'incomplete', missing, invalid }`.
-3. **Asks for the key.** A `signingKey` function is called now, so a signer hears what's
+4. **Asks for the key.** A `signingKey` function is called now, so a signer hears what's
    missing before they're asked for a PIN.
-4. **Checks again.** The form may have changed while the key was asked for. A form that's no
-   longer complete resolves `incomplete` too, with nothing written.
 5. **Writes the day of signing** into the user's own `date-signed` fields, in each field's date
    pattern, as one change.
-6. **Signs the field** with the key, keeping the mark that's in it.
-7. **Adds the validation data and the document timestamp,** as `sign()` does.
+6. **Checks again.** A rule of the form may read the day of signing, and the form may have
+   changed while the key was asked for. A form that's no longer complete resolves `incomplete`
+   too, with nothing signed.
+7. **Signs the field** with the key, keeping the mark that's in it.
+8. **Adds the validation data and the document timestamp,** as `sign()` does.
 
 Then it resolves `{ status: 'signed', field, result }`.
 
@@ -177,10 +180,19 @@ Then it resolves `{ status: 'signed', field, result }`.
 A signing can't be undone, and it empties the history: the mark, the values and the date before
 it are no longer steps to undo.
 
-Keep the form still while `finish()` runs: <Fw only={['react', 'vue', 'svelte']}>`busy`</Fw><Fw only="angular">`busy()`</Fw> is `true` from the first check to the
-seal, so disable your form by it. A value changed while the key is asked for is checked again
-before it's signed. One changed after that, in the moment the date is written, is signed as it
-stands. Once the signing is under way, the engine refuses every change until it's done.
+What is sealed is what the last check saw: the date is written before it, and nothing is
+written between it and the seal. So a return date that a rule compares with the day of signing
+is checked against the day that is signed.
+
+- **A form incomplete at the first check has no date written,** and the key isn't asked for.
+  One that's incomplete at the last check has today's date in its `date-signed` fields.
+- **Typed text the form refuses is invalid.** When the form's own rules refuse what was typed,
+  the field keeps the value it had, and `finish()` lists it in `invalid` with no message: the
+  signer meant another value. The refusal itself is reported as any is, through
+  <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw>.
+- **Keep the form still while it runs.** <Fw only={['react', 'vue', 'svelte']}>`busy`</Fw><Fw only="angular">`busy()`</Fw> is `true` from the first step to the seal,
+  also while another signature call ends meanwhile, so disable your form by it. Once the
+  signing is under way, the engine refuses every change until it's done.
 
 ### When finish() rejects
 

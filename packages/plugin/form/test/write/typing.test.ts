@@ -169,4 +169,25 @@ describe('the text being typed in a field', () => {
     expect(writes).toHaveLength(1);
     await kernel.destroy();
   });
+
+  it('every draft is written at once on request, and there is nothing to write without one', async () => {
+    const { kernel, form, writes, log } = await boot();
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    expect(writes).toHaveLength(0);
+
+    form.draftText(NAME, 'Ada Lovelace'); // typing: nothing is written yet
+    const committed = form.commitDraftTexts();
+    await tick();
+    expect(writes).toHaveLength(1);
+    writes[0]!();
+    const results = await committed;
+    expect(results.map((result) => [result.field.name, result.status])).toEqual([
+      ['name', 'applied'],
+    ]);
+    expect(log).toEqual(['write:Ada Lovelace']);
+    // The draft is gone: leaving the box writes nothing more.
+    await expect(form.commitDraftText(NAME)).resolves.toBeNull();
+    await expect(form.commitDraftTexts()).resolves.toEqual([]);
+    await kernel.destroy();
+  });
 });

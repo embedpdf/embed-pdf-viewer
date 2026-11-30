@@ -1,8 +1,9 @@
 /**
  * `finish` mode and `finish()`, each outcome on its own: the signature plugin over a real
  * engine document with one signature field, and the form plugin stubbed at its contract, so a
- * case says what the form answers (what is missing, what is invalid, a check that can't run, a
- * date that can't be written) and reads what the plugin does with it, in which order.
+ * case says what the form answers (what is missing, what is invalid, typed text it refuses, a
+ * check that can't run, a date that can't be written) and reads what the plugin does with it,
+ * in which order.
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -62,6 +63,8 @@ interface FormAnswers {
   checkFails?: PluginError;
   /** A date field the engine refuses to write. */
   dateFails?: boolean;
+  /** The fields whose typed text the form's own rules refuse when it is written. */
+  typingRefused?: readonly FormField[];
 }
 
 /**
@@ -93,6 +96,10 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
     getSnapshot: () => ({}),
     refresh: vi.fn(async () => undefined),
     getWidgets: () => rows,
+    commitDraftTexts: vi.fn(async () => {
+      calls.push('commitDraftTexts');
+      return (answers.typingRefused ?? []).map((field) => ({ field, status: 'rejected' }));
+    }),
     validateValues: vi.fn(async () => {
       calls.push('validateValues');
       if (answers.checkFails) throw answers.checkFails;
@@ -185,7 +192,7 @@ describe('finish mode', () => {
 });
 
 describe('finish()', () => {
-  it('signs the field with the mark in it: check, key, check again, date, in that order', async () => {
+  it('signs the field with the mark in it: typing, check, key, date, typing, check, in that order', async () => {
     // The key is a function, so the order shows when it is asked for.
     let order: string[] = [];
     const signingKey = () => {
@@ -199,7 +206,14 @@ describe('finish()', () => {
     signature.onSigned((event) => signed.push(event.field));
 
     const finished = await signature.finish({ signer: { reason: 'I agree', location: 'Leiden' } });
-    expect(calls).toEqual(['validateValues', 'signingKey', 'validateValues', 'setSigningDate']);
+    expect(calls).toEqual([
+      'commitDraftTexts',
+      'validateValues',
+      'signingKey',
+      'setSigningDate',
+      'commitDraftTexts',
+      'validateValues',
+    ]);
     if (finished.status !== 'signed') throw new Error('not signed');
     expect(finished.field).toEqual(signature.getSignature(SIG)!.field);
     // Everything `sign()` resolves, under `result`.
@@ -225,13 +239,13 @@ describe('finish()', () => {
     await mark();
     const finished = await signature.finish();
     expect(finished).toEqual({ status: 'incomplete', missing: [EMAIL], invalid });
-    expect(calls).toEqual(['validateValues']);
+    expect(calls).toEqual(['commitDraftTexts', 'validateValues']);
     expect(form.setSigningDate).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
     expect(signature.isBusy()).toBe(false);
   });
 
-  it('checks again once the key is in hand: a form that is no longer complete writes nothing', async () => {
+  it('checks again once the key is in hand and the date is written: a form no longer complete is not signed', async () => {
     const answers: { missing?: readonly FormField[] } = {};
     const signingKey = vi.fn(() => {
       // The person empties a required field while they are asked for the key.
@@ -244,8 +258,61 @@ describe('finish()', () => {
     expect(finished).toEqual({ status: 'incomplete', missing: [EMAIL], invalid: [] });
     expect(signingKey).toHaveBeenCalledTimes(1);
     expect(form.validateValues).toHaveBeenCalledTimes(2);
+    // The date is written before the last check, so the check is of the form with it.
+    expect(form.setSigningDate).toHaveBeenCalledTimes(1);
+    expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+    expect(signature.isBusy()).toBe(false);
+  });
+
+  it('typed text the form refuses makes it incomplete, before the key is asked for', async () => {
+    const signingKey = vi.fn(() => signer);
+    const { doc, signature, form, calls, mark } = await open(
+      { mode: 'finish', signingKey },
+      { typingRefused: [QUANTITY] },
+    );
+    await mark();
+    const finished = await signature.finish();
+    // The field kept the value it had, which passes: the person meant another.
+    expect(finished).toEqual({
+      status: 'incomplete',
+      missing: [],
+      invalid: [{ field: QUANTITY, message: null }],
+    });
+    expect(calls).toEqual(['commitDraftTexts', 'validateValues']);
+    expect(signingKey).not.toHaveBeenCalled();
     expect(form.setSigningDate).not.toHaveBeenCalled();
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+  });
+
+  it('names a field once when its typed text is refused and its value is invalid too', async () => {
+    const invalid = [{ field: QUANTITY, message: 'A quantity is a whole number' }];
+    const { signature, mark } = await open(
+      { mode: 'finish', signingKey: signer },
+      { typingRefused: [QUANTITY], invalid },
+    );
+    await mark();
+    expect(await signature.finish()).toEqual({ status: 'incomplete', missing: [], invalid });
+  });
+
+  it('stays busy while another operation ends during it', async () => {
+    let handOver!: (key: TestSigner) => void;
+    let asked!: () => void;
+    const wasAsked = new Promise<void>((resolveAsked) => (asked = resolveAsked));
+    const signingKey = () => {
+      asked();
+      return new Promise<TestSigner>((resolveKey) => (handOver = resolveKey));
+    };
+    const { signature, mark, reread } = await open({ mode: 'finish', signingKey });
+    await mark();
+    const finishing = signature.finish();
+    await wasAsked;
+    expect(signature.isBusy()).toBe(true);
+    // A mark replaced while the key is asked for: its own busy bracket ends, `finish()`'s not.
+    await signature.fillField(SIG, { source: BANDS_PNG });
+    await reread();
+    expect(signature.isBusy()).toBe(true);
+    handOver(signer);
+    expect((await finishing).status).toBe('signed');
     expect(signature.isBusy()).toBe(false);
   });
 
