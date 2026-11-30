@@ -31,7 +31,6 @@ import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { rotationAt, visibleBoxReader } from '../pages/PagesReader';
-import { assertCopyWithinLimit } from '../transfer/copyLimits';
 
 export interface FormRepeatRequest {
   readonly field: FormFieldRef;
@@ -101,9 +100,8 @@ export class FormRepeater {
       pageOf,
       ...(request.as ? { as: request.as } : {}),
       mayScript: request.mayScript,
+      limits: request.limits,
     });
-    assertCopyWithinLimit(request.limits, 'pages', plan.pages.length, 'repeat');
-    assertCopyWithinLimit(request.limits, 'items', plan.needs, 'repeat');
     const { objectNumbers } = request;
     if (objectNumbers && objectNumbers.length !== plan.needs) {
       throw new EngineError(

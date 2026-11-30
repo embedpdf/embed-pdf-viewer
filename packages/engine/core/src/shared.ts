@@ -447,6 +447,7 @@ export type {
 export { copyNameOf, fieldNameTaken, planFormCopies } from './transfer/formCopy';
 export type {
   FormRepeatAs,
+  FormRepeatLimits,
   FormRepeatOptions,
   FormRepeatPage,
   FormRepeatPlan,
@@ -458,6 +459,7 @@ export {
   formRepeatPlaceOf,
   formRepeatRefusalOf,
   planFormRepeats,
+  valuesNamedByList,
 } from './transfer/formRepeat';
 export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 

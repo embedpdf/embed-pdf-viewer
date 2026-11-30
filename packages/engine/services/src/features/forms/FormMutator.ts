@@ -22,6 +22,7 @@ import type {
 import {
   addedWidgetChecked,
   assertTakesImage,
+  valuesNamedByList,
   assertTakesImageDraft,
   assignmentAfter,
   checkedPlaceholder,
@@ -1137,6 +1138,15 @@ export class FormMutator {
     });
     const pageIndexes = fitted.map((placement) => this.preflightPlacement(placement));
     const onStates = fitted.map((placement) => onStateOf(before.kind, placement));
+    // A list in the field (/Opt) names its widgets' values by their place: a new widget has no
+    // entry there, and the engine writes none.
+    if (onStates.some((state) => state !== '') && valuesNamedByList(before)) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
+        { details: { field: 'field' } },
+      );
+    }
     const { objectNumbers } = numbers;
     if (objectNumbers && objectNumbers.length !== places.length) {
       throw new EngineError(
@@ -1223,7 +1233,21 @@ export class FormMutator {
       }
     }
     this.session.invalidateDerived();
-    return { field: this.readBackField(resolved.fieldObjectNumber), widgets };
+    const field = this.readBackField(resolved.fieldObjectNumber);
+    // Each new checkbox or radio button reads back the value it was given: a list in the field
+    // that the check above couldn't see would name it otherwise.
+    for (const [at, widget] of widgets.entries()) {
+      const state = onStates[at]!;
+      const read = field.widgets.find((w) => w.objectNumber === widget.objectNumber);
+      if (state !== '' && read && 'exportValue' in read && read.exportValue !== state) {
+        throw new EngineError(
+          EngineErrorCode.InvalidArg,
+          `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
+          { details: { field: 'field' } },
+        );
+      }
+    }
+    return { field, widgets };
   }
 
   /** The drawing a push button's image is (`/MK /I`): the first of its places' that has one, or 0. */

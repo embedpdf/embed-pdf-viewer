@@ -15,3 +15,5 @@
 The rule is one pure function, which the engine applies and a viewer can use: `planFormRepeats` (with `formRepeatPlaceOf`, `formRepeatRefusalOf`, `formRepeatDefaultOf` and the types `FormRepeatAs`, `FormRepeatOptions`, `FormRepeatPage`, `FormRepeatPlan`, `PlannedRepeatWidget`), and `planFormRepeat` in `@embedpdf/engine-core/validation`, which also checks each new field against the create schema. `addedWidgetChecked` says whether a widget added to a checkbox or a radio group shows checked.
 
 `runFormRepeatConformance` in `@embedpdf/engine-core/conformance` checks all of it on any engine. Its fixture is `REPEAT_PAGES_PDF`, four pages with one shown turned and one smaller, and its options are `FormRepeatConformanceOptions`.
+
+A checkbox or radio group whose values a list in the field names (`/Opt`) is repeated as fields only: as boxes it is refused with `InvalidArg`, since a new widget has no entry in the list (`valuesNamedByList`). `planFormRepeats` takes `limits` (`FormRepeatLimits`) and refuses past them with `PayloadTooLarge` before it plans anything.

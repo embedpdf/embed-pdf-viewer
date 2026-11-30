@@ -212,7 +212,8 @@ they left it:
 - A form field's scripts go back together or not at all. When one of them replaced actions a
   script can't make again (a script that goes on to a GoTo, say), they stay as the change left
   them, and the item says so.
-- A create isn't undone when someone changed what it made, or replied to it.
+- A create isn't undone when someone changed what it made (moved a new form field's widget, say),
+  or replied to it.
 - A reorder puts each annotation or widget back next to the neighbours it had, unless it was
   moved since or the one below it changed. Neighbours that are gone are skipped over.
 - A page move puts each page back after the page it followed, unless it was moved since or that
@@ -221,6 +222,8 @@ they left it:
   would leave the document without pages.
 - An attached file isn't removed again when another file took its name since, and a deleted one
   doesn't come back while another file has its name.
+- A deleted form field doesn't come back while another field has its name, or a name under or
+  above it (`billing` and `billing.name` can't both be fields).
 
 Nothing is written for what's left alone, and no event fires for it. Tell the user when it
 happened:
@@ -245,7 +248,9 @@ page each followed (first when that page is gone), with their annotations and th
 Undoing a [repeat](/docs/engine/forms/authoring#the-same-field-on-more-pages) is one item
 however many pages it reached: `forms.repeat` with `undone: true`. As boxes its `fields` holds
 the field as it is now and `meta.changedWidgets` names the widgets that went; as fields its
-`fields` holds the fields that went. A new field someone changed since stays.
+`fields` holds the fields that went. As boxes it is left alone when the field or one of its new
+widgets changed since; as fields a new field someone changed since stays. Its redo leaves out a
+field whose name another field took, or now sits under or above.
 
 ### What can't be undone
 

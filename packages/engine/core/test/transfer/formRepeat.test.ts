@@ -378,6 +378,69 @@ describe('planFormRepeats: what it refuses', () => {
     );
   });
 
+  test('past the limits it refuses before planning anything', () => {
+    // 100 widgets on the field's page, onto 3 pages: 300 new widgets.
+    const many = Array.from({ length: 100 }, (_, at) => [100 + at, HOME.ref] as const);
+    const wide = formOf(
+      [text(90, 'wide', many)],
+      many.map(([number]) => row(number)),
+    );
+    const refused = (limits: { pages: number; items: number }) => {
+      try {
+        plan(wide, fieldRef(90), { limits });
+        return null;
+      } catch (error) {
+        return error as { code: string; details?: unknown };
+      }
+    };
+    expect(refused({ pages: 2, items: 10_000 })).toMatchObject({
+      code: EngineErrorCode.PayloadTooLarge,
+      details: { limit: 'pages', max: 2, value: 3 },
+    });
+    expect(refused({ pages: 2_000, items: 299 })).toMatchObject({
+      code: EngineErrorCode.PayloadTooLarge,
+      details: { limit: 'items', max: 299, value: 300 },
+    });
+    expect(refused({ pages: 3, items: 300 })).toBeNull();
+    // As fields each page makes a field and its widgets.
+    expect(
+      (() => {
+        try {
+          plan(wide, fieldRef(90), { as: 'fields', limits: { pages: 3, items: 300 } });
+          return null;
+        } catch (error) {
+          return (error as { details?: unknown }).details;
+        }
+      })(),
+    ).toEqual({ limit: 'items', max: 300, value: 303 });
+  });
+
+  test('a group whose values a list names repeats as fields only', () => {
+    const listed = {
+      ...text(10, 'choice', [[11, HOME.ref]]),
+      kind: 'radio',
+      radiosInUnison: false,
+      noToggleToOff: true,
+      widgets: [
+        {
+          ref: widgetRef(11),
+          objectNumber: 11,
+          page: HOME.ref,
+          exportValue: 'pick-a',
+          onState: '0',
+          checked: false,
+        },
+      ],
+    } as unknown as FormField;
+    const form = formOf([listed], [row(11, { fieldKind: 'radio' })]);
+    expect(formRepeatRefusalOf(form, listed)).toMatch(/\/Opt/);
+    expect(formRepeatRefusalOf(form, listed, 'fields')).toBeNull();
+    expect(() => plan(form, fieldRef(10))).toThrowError(
+      expect.objectContaining({ code: EngineErrorCode.InvalidArg }),
+    );
+    expect(plan(form, fieldRef(10), { as: 'fields', pages: [SECOND] }).creates).toHaveLength(1);
+  });
+
   test('the checked planner refuses a field whose data is not valid for its kind', () => {
     const broken = text(40, 'broken', [[41, HOME.ref]], { maxLength: -3 });
     const bad = formOf([broken], [row(41)]);

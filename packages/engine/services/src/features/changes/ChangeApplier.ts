@@ -32,6 +32,7 @@ import {
 import type { ChangeContext, Done } from './internal/changeContext';
 import {
   addWidget,
+  addedWidgetsBack,
   copyFields,
   createField,
   deleteField,
@@ -45,7 +46,6 @@ import {
   reorderWidgets,
   repeatField,
   repeatFieldsBack,
-  repeatWidgetsBack,
   reset,
   restoreField,
   restoreWidget,
@@ -342,8 +342,8 @@ function runStep(ctx: ChangeContext, step: ReverseStep): Done {
       return restoreWidget(ctx, step);
     case 'widget.delete':
       return deleteRestoredWidget(ctx, step);
-    case 'widgets.repeat':
-      return repeatWidgetsBack(ctx, step);
+    case 'widgets.added':
+      return addedWidgetsBack(ctx, step);
     case 'fields.repeat':
       return repeatFieldsBack(ctx, step);
     case 'calculations.restore':

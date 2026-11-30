@@ -140,12 +140,32 @@ function templateOf(form: Rows, field: FormField): WidgetAnnotation[] {
   return first ? rows.filter((row) => row.page.objectNumber === first.page.objectNumber) : [];
 }
 
-/** Why a field can't be repeated, or `null` when it can. */
-export function formRepeatRefusalOf(form: Rows, field: FormField): string | null {
+/**
+ * Whether a checkbox's or radio group's values are named by a list in the
+ * field (`/Opt`): a widget's value is then the list's entry for its place
+ * among the field's widgets, not its on-state. A new widget has no entry,
+ * and the engine writes none, so the field takes no new widget.
+ */
+export const valuesNamedByList = <C extends Coordinates>(field: FormField<C>): boolean =>
+  (field.kind === 'checkbox' || field.kind === 'radio') &&
+  field.widgets.some((widget) => widget.exportValue !== widget.onState);
+
+/**
+ * Why a field can't be repeated `as` (by default what it holds), or `null`
+ * when it can.
+ */
+export function formRepeatRefusalOf(
+  form: Rows,
+  field: FormField,
+  as: FormRepeatAs = formRepeatDefaultOf(field),
+): string | null {
   if (field.kind === 'signature') {
     return 'a signature field shows in one place: a signer signs once';
   }
   if (field.kind === 'unknown') return 'a field of a kind the engine does not model';
+  if (as === 'boxes' && valuesNamedByList(field)) {
+    return "the field's values are named by a list in the field (/Opt), which a new widget can't join: repeat it as fields";
+  }
   return templateOf(form, field).length > 0 ? null : 'the field shows on no page';
 }
 
@@ -230,10 +250,33 @@ const isMerged = (field: FormField): boolean =>
     (widget) => widget.objectNumber === (field.ref as { objectNumber: number }).objectNumber,
   );
 
+/** How much a repeat may make: as many pages as a bundle has, and as many new widgets and fields as it has items. */
+export interface FormRepeatLimits {
+  readonly pages: number;
+  readonly items: number;
+}
+
+/** `PayloadTooLarge` when `value` is past the limit named `limit`, as a bundle past it is refused. */
+function assertWithin(
+  limits: FormRepeatLimits | undefined,
+  limit: keyof FormRepeatLimits,
+  value: number,
+): void {
+  const max = limits?.[limit];
+  if (max === undefined || value <= max) return;
+  throw new EngineError(
+    EngineErrorCode.PayloadTooLarge,
+    `repeat: past the ${limit} limit: ${value} > ${max}`,
+    { details: { limit, max, value } },
+  );
+}
+
 /**
  * What repeating `field`, a field of `form` (in page space), on `pages`
  * makes: each page once, in the order given. `pageOf` gives a page by its
- * ref, for the page the field is repeated from.
+ * ref, for the page the field is repeated from. With `limits`, a repeat that
+ * would reach more pages or make more widgets and fields than they allow is
+ * refused with `PayloadTooLarge` before anything is planned.
  *
  * - **As boxes**, a page the field already shows on is left as it is, so
  *   repeating again reaches only the pages that are new. Each new widget has
@@ -257,8 +300,9 @@ export function planFormRepeats(input: {
   readonly pageOf: (page: PageRef) => FormRepeatPage | null;
   readonly as?: FormRepeatAs;
   readonly mayScript: boolean;
+  readonly limits?: FormRepeatLimits;
 }): FormRepeatPlan {
-  const { form, mayScript } = input;
+  const { form, mayScript, limits } = input;
   const field = form.fields.find((candidate) => fieldMatches(candidate, input.field));
   if (!field) {
     throw new EngineError(
@@ -266,13 +310,13 @@ export function planFormRepeats(input: {
       `repeat: no form field ${encodeFieldRefKey(input.field)}`,
     );
   }
-  const refusal = formRepeatRefusalOf(form, field);
+  const as = input.as ?? formRepeatDefaultOf(field);
+  const refusal = formRepeatRefusalOf(form, field, as);
   if (refusal) {
     throw new EngineError(EngineErrorCode.InvalidArg, `repeat: ${refusal}`, {
       details: { field: 'field' },
     });
   }
-  const as = input.as ?? formRepeatDefaultOf(field);
   const template = templateOf(form, field);
   const home = template[0]!.page;
   const from = input.pageOf(home);
@@ -292,6 +336,13 @@ export function planFormRepeats(input: {
     shown.add(page.ref.objectNumber);
     targets.push(page);
   }
+  // Counted before anything is planned: what a refused repeat would make is never built.
+  assertWithin(limits, 'pages', targets.length);
+  assertWithin(
+    limits,
+    'items',
+    targets.length * (as === 'boxes' ? template.length : 1 + template.length),
+  );
   const base = { as, field, pages: targets.map((page) => page.ref) };
   const nothing = { widgets: [], unison: false, splits: false, creates: [], calculationOrder: [] };
   if (targets.length === 0) return { ...base, ...nothing, dropped: [], needs: 0 };

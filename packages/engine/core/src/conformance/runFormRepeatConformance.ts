@@ -45,6 +45,39 @@ const LINKED_PAGES_PDF = pdfOf([
     '/A << /S /URI /URI (https://example.com/b) >> >>',
 ]);
 
+/**
+ * Two pages of 300 × 300. Page 3 keeps its annotations in a list that is an
+ * object of its own (5), holding a text field stored as one object with its
+ * widget (6, `name`, value `Ann`).
+ */
+const MERGED_FIELD_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] >> >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots 5 0 R >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
+  '[6 0 R]',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ann) /Rect [40 240 140 260] ' +
+    '/P 3 0 R /F 4 >>',
+]);
+
+/**
+ * Two pages of 300 × 300, and a radio group `choice` on page 3 whose buttons'
+ * on-states are 0 and 1 and whose values a list in the field names (`/Opt`):
+ * `pick-a` and `pick-b`.
+ */
+const LISTED_RADIO_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [6 0 R 7 0 R] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
+  '<< /FT /Btn /Ff 49152 /T (choice) /Opt [(pick-a) (pick-b)] /V /Off /Kids [6 0 R 7 0 R] >>',
+  '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 240 56 256] /P 3 0 R /F 4 /AS /Off ' +
+    '/AP << /N << /0 8 0 R /Off 8 0 R >> >> >>',
+  '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 200 56 216] /P 3 0 R /F 4 /AS /Off ' +
+    '/AP << /N << /1 8 0 R /Off 8 0 R >> >> >>',
+  '<< /Length 0 >>\nstream\n\nendstream',
+]);
+
 const FIRST = toPageRef(3);
 const SECOND = toPageRef(4);
 const TURNED = toPageRef(5);
@@ -437,6 +470,147 @@ export function runFormRepeatConformance(
         expect(await doc.forms.list()).toEqual(before);
         expect(await linksOf()).toEqual([1, 1]);
       }, LINKED_PAGES_PDF);
+    });
+
+    test('a field stored as one object with its widget is split, and one undo puts it back on its page', async () => {
+      for (const via of ['repeat', 'addWidget'] as const) {
+        await withDocument(async (doc) => {
+          const field = { kind: 'fqn', name: 'name' } as const;
+          const before = await doc.forms.list();
+          const opId =
+            via === 'repeat'
+              ? (await doc.forms.repeat(field, { pages: [SECOND] })).meta.opId
+              : (
+                  await doc.apply({
+                    ops: [
+                      {
+                        type: 'forms.addWidget',
+                        field,
+                        placement: { page: SECOND, rect: box(40, 40) },
+                      },
+                    ],
+                  })
+                ).meta.opId;
+          const grown = await doc.forms.list();
+          // The field's own widget has a number of its own now, on its page.
+          expect(grown.fields[0]!.widgets).toHaveLength(2);
+          expect(grown.fields[0]!.widgets.some((widget) => widget.objectNumber === 6)).toBe(false);
+          expect(grown.fields[0]).toMatchObject({ value: 'Ann' });
+
+          // The page keeps its annotations in a list of its own: the undo puts the field back
+          // in its widget's place there, and the redo splits it again.
+          const undo = await doc.apply({ undoOf: opId });
+          expect(await doc.forms.list()).toEqual(before);
+          const redo = await doc.apply({ undoOf: undo.meta.opId });
+          expect(await doc.forms.list()).toEqual(grown);
+          await doc.apply({ undoOf: redo.meta.opId });
+          expect(await doc.forms.list()).toEqual(before);
+        }, MERGED_FIELD_PDF);
+      }
+    });
+
+    test('a group whose values a list names takes no new button, and repeats as fields', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'choice' } as const;
+        const before = await doc.forms.list();
+        expect(
+          before.fields[0]!.widgets.map((widget) => 'exportValue' in widget && widget.exportValue),
+        ).toEqual(['pick-a', 'pick-b']);
+
+        // A new button would read back another value than its source's: refused, nothing written.
+        await expect(doc.forms.repeat(field, { pages: [SECOND] })).rejects.toMatchObject({
+          code: 'InvalidArg',
+        });
+        await expect(
+          doc.apply({
+            ops: [
+              {
+                type: 'forms.addWidget',
+                field,
+                placement: { page: SECOND, rect: box(40, 40, 16, 16), exportValue: 'pick-b' },
+              },
+            ],
+          }),
+        ).rejects.toMatchObject({ code: 'InvalidArg' });
+        expect(await doc.forms.list()).toEqual(before);
+
+        // As fields each page gets a group of its own, with the values the source shows.
+        const { fields } = await doc.forms.repeat(field, { pages: [SECOND], as: 'fields' });
+        await doc.forms.setValue(fields[0]!.ref, { value: 'pick-b' });
+        const copy = await doc.forms.get(fields[0]!.ref);
+        expect(
+          copy.widgets.map((widget) => ({
+            value: 'exportValue' in widget ? widget.exportValue : null,
+            checked: 'checked' in widget ? widget.checked : null,
+          })),
+        ).toEqual([
+          { value: 'pick-a', checked: false },
+          { value: 'pick-b', checked: true },
+        ]);
+      }, LISTED_RADIO_PDF);
+    });
+
+    test('an undo leaves what someone changed since', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [{ page: FIRST, rect: box(40, 60) }],
+        });
+        // As boxes: one new widget moved since, and the whole repeat stays.
+        const boxes = await doc.forms.repeat(field.ref, { pages: [SECOND, TURNED] });
+        await doc.forms.updateWidget(boxes.widgets[0]!.ref, { rect: box(150, 150) });
+        const kept = await doc.forms.list();
+        const undo = await doc.apply({ undoOf: boxes.meta.opId });
+        expect(undo.items.map((item) => item.type)).toEqual(['skipped']);
+        expect(await doc.forms.list()).toEqual(kept);
+
+        // As fields: the field whose widget moved stays, the other goes.
+        const { field: initials } = await doc.forms.create({
+          kind: 'pushbutton',
+          name: 'initials',
+          takesImage: true,
+          widgets: [{ page: FIRST, rect: box(220, 260, 60, 30) }],
+        });
+        const made = await doc.forms.repeat(initials.ref, { pages: [SECOND, SMALL] });
+        await doc.forms.updateWidget(made.widgets[0]!.ref, { rect: box(10, 10, 60, 30) });
+        await doc.apply({ undoOf: made.meta.opId });
+        expect(await namesOf(doc)).toEqual(['reference', 'initials', 'initials_2']);
+
+        // So does a create's undo when its widget moved.
+        const created = await doc.apply({
+          ops: [
+            {
+              type: 'forms.create',
+              draft: { kind: 'text', name: 'note', widgets: [{ page: FIRST, rect: box(40, 120) }] },
+            },
+          ],
+        });
+        const note = await doc.forms.get({ kind: 'fqn', name: 'note' });
+        await doc.forms.updateWidget(note.widgets[0]!.ref!, { rect: box(40, 160) });
+        await doc.apply({ undoOf: created.meta.opId });
+        expect(await namesOf(doc)).toContain('note');
+      });
+    });
+
+    test('a redo leaves out a field whose name another field now sits under', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'customer',
+          widgets: [{ page: FIRST, rect: box(40, 60) }],
+        });
+        const result = await doc.forms.repeat(field.ref, { pages: [SECOND], as: 'fields' });
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        await doc.forms.create({
+          kind: 'text',
+          name: 'customer_2.address',
+          widgets: [{ page: SECOND, rect: box(40, 120) }],
+        });
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(redo.items.map((item) => item.type)).toEqual(['skipped']);
+        expect(await namesOf(doc)).toEqual(['customer', 'customer_2.address']);
+      });
     });
 
     test('a call that is refused writes nothing', async () => {

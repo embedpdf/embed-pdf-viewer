@@ -45,7 +45,7 @@ export type ReverseStep =
   | FieldRestoreStep
   | WidgetRestoreStep
   | WidgetDeleteStep
-  | RepeatedWidgetsStep
+  | AddedWidgetsStep
   | RepeatedFieldsStep
   | CalculationOrderStep
   | MetadataRevertStep
@@ -228,29 +228,43 @@ export interface WidgetDeleteStep {
 }
 
 /**
- * Takes away the widgets a repeat added to a field (its undo), or brings
- * them back (its redo), as one step however many pages there are. Each
- * widget leaves or joins its page through the page's own list of
- * annotations, wherever the file keeps that list, and the field's dictionary
- * goes back to what it was before or after. Left alone when the field
- * changed since.
+ * Takes away the widgets an op added to a field (its undo), or brings them
+ * back (its redo), as one step however many there are: `forms.addWidget`'s
+ * one, or a repeat's on every page. Each widget leaves or joins its page
+ * through the page's list of annotations, wherever the file keeps that
+ * list, and the field's dictionary goes back to what it was before or
+ * after. A field stored as one object with its widget was split by the add:
+ * the undo puts the field back in the widget's place on its page, and the
+ * redo splits it again. Left alone when the field, or any widget the add
+ * made, changed since.
  */
-export interface RepeatedWidgetsStep {
-  readonly kind: 'widgets.repeat';
+export interface AddedWidgetsStep {
+  readonly kind: 'widgets.added';
+  /** The op it reverses: its undo reports `forms.removeWidget` or a repeat undone, its redo the op. */
+  readonly reports: 'forms.addWidget' | 'forms.repeat';
   /** `'remove'` takes the widgets off their pages; `'restore'` puts them back. */
   readonly direction: 'remove' | 'restore';
   readonly fieldObjectNumber: number;
-  /** The widgets the repeat added, page by page. */
+  /** The widgets the op added, in the order it added them. */
   readonly added: readonly FormWidget[];
-  /** A merged field's widget as it was, and the widget it became at its new number. */
-  readonly moved: readonly FormWidget[];
-  /**
-   * The field's dictionary, and for a merged field its page's and its split
-   * widget's: before, and as the step before this one left them.
-   */
+  /** The split of a field stored as one object with its widget, when the op split it. */
+  readonly split: SplitWidget | null;
+  /** The field's dictionary: before, and as the step before this one left it. */
   readonly objects: readonly CapturedObject[];
-  /** For a restore: each page's widgets as they were on it, with their places in its list. */
+  /** For a remove: each widget the op made (the added ones, the split one), as the op left it. */
+  readonly guards: readonly CapturedObject[];
+  /** For a restore: each page's added widgets as the undo took them, with their places in its list. */
   readonly captures: readonly { readonly page: PageRef; readonly capture: Uint8Array }[];
+}
+
+/** A field stored as one object with its widget, split by an add: the widget half got a number of its own. */
+export interface SplitWidget {
+  /** The field's own entry on its page, as it was before the split: where the undo puts it back. */
+  readonly merged: FormWidget;
+  readonly mergedEntry: Uint8Array;
+  /** The widget the split made. For a restore: its entry as the undo took it off the page. */
+  readonly widget: FormWidget;
+  readonly widgetEntry?: Uint8Array;
 }
 
 /**
@@ -266,6 +280,8 @@ export interface RepeatedFieldsStep {
   readonly direction: 'remove' | 'restore';
   /** For a remove: each field as the step before left it, page by page. */
   readonly left: readonly FormField<PdfCoordinates>[];
+  /** For a remove: each field's widgets as the step before left them, in `left`'s order. */
+  readonly guards: readonly (readonly CapturedObject[])[];
   /** For a restore: each field as its delete removed it, with its name and its widgets' pages. */
   readonly captures: readonly {
     readonly objectNumber: number;
@@ -275,12 +291,18 @@ export interface RepeatedFieldsStep {
   }[];
 }
 
-/** Deletes a field a create or an import made, when nobody changed it since. */
+/**
+ * Deletes a field a create or an import made, when nobody changed it since:
+ * the field (`left`), and each of its widgets (`widgets`, as the create left
+ * them; a record from before they were kept has none).
+ */
 export interface FieldRemoveStep {
   readonly kind: 'field.remove';
   readonly objectNumber: number;
   /** The field as the change left it. */
   readonly left: FormField<PdfCoordinates>;
+  /** Its widgets as the change left them. */
+  readonly widgets?: readonly CapturedObject[];
   /** The rights it takes beside `doc.forms.modify`: an import's (see {@link StepRights}). */
   readonly rights?: StepRights;
 }
@@ -499,12 +521,19 @@ export function recordBytes(record: ChangeRecord): number {
       case 'outline.restore':
         bytes += step.capture.byteLength;
         break;
-      case 'widgets.repeat':
+      case 'widgets.added':
         objects(step.objects);
+        objects(step.guards);
         for (const { capture } of step.captures) bytes += capture.byteLength;
+        bytes +=
+          (step.split?.mergedEntry.byteLength ?? 0) + (step.split?.widgetEntry?.byteLength ?? 0);
         break;
       case 'fields.repeat':
+        for (const guards of step.guards) objects(guards);
         for (const { capture } of step.captures) bytes += capture.byteLength;
+        break;
+      case 'field.remove':
+        objects(step.widgets ?? []);
         break;
       case 'outline.remove':
         objects(step.left);
