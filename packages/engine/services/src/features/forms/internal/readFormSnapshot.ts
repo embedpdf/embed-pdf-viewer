@@ -1,4 +1,5 @@
 import type {
+  FieldValueFacts,
   FormFieldBase,
   FormField,
   FormFieldKind,
@@ -330,48 +331,53 @@ export function readFormFields(
 }
 
 /**
- * Whether field `fieldIndex` holds a value, as a read of it says: text that
- * isn't empty (a text field, a dropdown), a checkbox or radio button that is
- * on, an option that is selected (a list), a push button that holds a
- * picture (`hasImage`). A signature field and a field of a kind the engine
- * doesn't model hold none.
+ * What the "holds a value" rule reads of field `fieldIndex`
+ * (`fieldHoldsValue()` of `@embedpdf/engine-core`): its kind, and the one
+ * fact that kind is judged by, read here and nothing more. No page is
+ * loaded: a push button's picture is found through its widgets.
  */
-export function fieldHoldsValue(
+export function readFieldValueFacts(
   runtime: PdfRuntimeModule,
   model: Ptr,
   fieldIndex: number,
   docPtr: Ptr,
   pages = new PageIndexLookup(runtime, docPtr),
-): boolean {
+): FieldValueFacts {
   const { fn } = runtime;
-  switch (FAMILY_BY_CODE[fn.EPDFForm_GetFieldFamily(model, fieldIndex)]) {
+  const kind = FAMILY_BY_CODE[fn.EPDFForm_GetFieldFamily(model, fieldIndex)] ?? 'unknown';
+  switch (kind) {
     case 'pushbutton':
-      return readButtonHasImage(
-        runtime,
-        docPtr,
-        readPlainWidgets(runtime, model, fieldIndex),
-        pages,
-      );
+      return {
+        kind,
+        hasImage: readButtonHasImage(
+          runtime,
+          docPtr,
+          readPlainWidgets(runtime, model, fieldIndex),
+          pages,
+        ),
+      };
     case 'text':
     case 'combobox':
-      return entryScalar(readValueEntry(runtime, model, fieldIndex, false)) !== '';
+      return { kind, value: entryScalar(readValueEntry(runtime, model, fieldIndex, false)) };
     case 'checkbox':
     case 'radio': {
       const count = fn.EPDFForm_CountFieldWidgets(model, fieldIndex);
       for (let w = 0; w < count; w++) {
-        if (fn.EPDFForm_IsFieldWidgetChecked(model, fieldIndex, w)) return true;
+        if (fn.EPDFForm_IsFieldWidgetChecked(model, fieldIndex, w)) return { kind, checked: true };
       }
-      return false;
+      return { kind, checked: false };
     }
     case 'listbox': {
       const count = fn.EPDFForm_CountFieldOptions(model, fieldIndex);
       for (let o = 0; o < count; o++) {
-        if (fn.EPDFForm_IsFieldOptionSelected(model, fieldIndex, o)) return true;
+        if (fn.EPDFForm_IsFieldOptionSelected(model, fieldIndex, o)) {
+          return { kind, selected: true };
+        }
       }
-      return false;
+      return { kind, selected: false };
     }
     default:
-      return false;
+      return { kind };
   }
 }
 

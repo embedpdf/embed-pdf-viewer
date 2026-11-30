@@ -39,9 +39,11 @@ import type {
   ValidationInfoCounts,
 } from '@embedpdf/engine-core/runtime';
 import type { StampPlacement } from '@embedpdf/plugin-annotation/contract';
+import type { FormField, FormInvalidValue } from '@embedpdf/plugin-form/contract';
 import type { StampAsset, StampLibrary } from '@embedpdf/plugin-stamp/contract';
 
 export { SignatureToken } from './token';
+export type { FormField, FormInvalidValue } from '@embedpdf/plugin-form/contract';
 export type {
   AnalyzeInput,
   ChangeAnalysis,
@@ -76,9 +78,12 @@ export type {
  * What placing a mark on a signature field does:
  *   - `sign`    seal the field with the configured key (the mark is the appearance);
  *   - `visual`  draw the mark into the field without sealing (Preview's "signature");
+ *   - `finish`  draw the mark into the field without sealing, as `visual` does, in a flow that
+ *               seals as its last step: the person replaces the mark or takes it out, fills in
+ *               the rest in any order, and `finish()` signs once, keeping the mark;
  *   - `ask`     neither: `onSignRequested` fires so the chrome can open its dialog and decide.
  */
-export type SignatureMode = 'sign' | 'visual' | 'ask';
+export type SignatureMode = 'sign' | 'visual' | 'finish' | 'ask';
 
 /** The key that signs: a signer port, or a function that returns one when someone signs. */
 export type SigningKey = SignerPort | (() => SignerPort | Promise<SignerPort>);
@@ -146,7 +151,13 @@ export type SignatureFieldAddress = FormFieldRef | AnnotationRef | FormWidget;
 
 export interface SignFieldInput {
   field: FormFieldRef;
-  mark: Mark;
+  /**
+   * What the field shows once it is signed. Left out, with no `appearance` either, the field
+   * keeps what it shows: a mark drawn into it earlier (`fillField()`, or `placeMark()` in
+   * `'visual'` or `'finish'` mode), or nothing, which is a signature that shows nowhere on the
+   * page.
+   */
+  mark?: Mark;
   /** A per-call key; the `key` setting otherwise. */
   signingKey?: SigningKey;
   /** A per-call timestamp authority; `null` signs this one without a timestamp. The setting otherwise. */
@@ -158,6 +169,54 @@ export interface SignFieldInput {
   certify?: { permission: DocMdpPermission };
   lock?: FieldLockSpec;
 }
+
+/**
+ * What `finish()` takes: which field to sign, and what `sign()` takes about the signature.
+ * Everything can be left out.
+ */
+export interface SignatureFinishOptions extends OperationOptions {
+  /**
+   * The signature field to sign. Left out, it is the first one in document order that you may
+   * sign and haven't signed.
+   */
+  readonly field?: FormFieldRef;
+  /** A per-call key; the `key` setting otherwise. */
+  readonly signingKey?: SigningKey;
+  /** A per-call timestamp authority; `null` signs this one without a timestamp. The setting otherwise. */
+  readonly timestampAuthority?: CmsSigner | null;
+  /** What the signature dictionary says about the signer; the name defaults to the certificate's subject. */
+  readonly signer?: SignatureSignerInput;
+  readonly certify?: { readonly permission: DocMdpPermission };
+  /**
+   * What the signature locks. Left out, it is the signer's part:
+   *   - a field in a group locks its group, as `sign()` does;
+   *   - a field in no group locks every field in no group that holds a value now, the ones
+   *     anyone fills in and the day of signing among them. The empty ones and the signature
+   *     fields stay open for whoever comes next;
+   *   - a signature field that carries a lock of its own keeps that one.
+   * `null`: `finish()` adds no lock of its own, and the signing locks what `sign()` locks by
+   * itself.
+   */
+  readonly lock?: FieldLockSpec | null;
+}
+
+/**
+ * What `finish()` resolves. `'signed'`: the field it signed and, in `result`, everything
+ * `sign()` resolves. `'incomplete'`: nothing was written; `missing` and `invalid` are what the
+ * form plugin's `validateValues()` lists, and `missing` also holds the signature field while no
+ * mark is drawn in it, required or not.
+ */
+export type SignatureFinishResult =
+  | {
+      readonly status: 'signed';
+      readonly field: FormFieldRef;
+      readonly result: SignFieldResult;
+    }
+  | {
+      readonly status: 'incomplete';
+      readonly missing: readonly FormField[];
+      readonly invalid: readonly FormInvalidValue[];
+    };
 
 /** Two-phase signing, step one: everything but the key. The digest comes back; a CMS goes in. */
 export interface PrepareSignatureInput {
@@ -271,11 +330,14 @@ export interface SignatureSignedEvent {
   readonly result: SignatureCompleteResult;
   readonly origin: EventOrigin;
 }
-/** This session's `fillField()` drew a mark into a field, or `placeMark()` put one into an image field. */
+/**
+ * This session's `fillField()` drew a mark into a field, or `placeMark()` put one into an image
+ * field. An undo or a redo of either fires nothing here: a box's `hasMark` says what it holds.
+ */
 export interface SignatureFilledEvent {
   readonly field: FormFieldRef;
 }
-/** This session's `clearField()` took a drawn mark out of a field. */
+/** This session's `clearField()` took a drawn mark out of a field; an undo that takes one out fires nothing. */
 export interface SignatureClearedEvent {
   readonly field: FormFieldRef;
 }
@@ -342,7 +404,10 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   getPending(): SignaturePending | null;
   /** Whether a signing or a fill is running. */
   isBusy(): boolean;
-  /** The mode in effect: the `mode` setting, or its default. */
+  /**
+   * The mode in effect: the `mode` setting, or its default. `'finish'` says the session is a
+   * signing flow that seals with `finish()`; `'visual'` that a mark is all there is.
+   */
   getMode(): SignatureMode;
   /** The field the next picked mark goes to, or `null`. */
   getTarget(): FormFieldRef | null;
@@ -350,7 +415,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   // ── signing ──
   /**
    * Sign a field: the mark becomes what it shows, the key seals the document,
-   * and the signed document is a new version. With a timestamp authority the
+   * and the signed document is a new version. Without a `mark` or an
+   * `appearance` the field keeps what it shows. With a timestamp authority the
    * signature carries its timestamp, or nothing is signed. A signal that fires
    * before the seal leaves nothing signed. Fires `onSigned`. Rejects
    * `permission-denied` for a field you may not sign (`canSign`), or without
@@ -389,16 +455,49 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /** Give up a signature prepared in two steps, so the document can be changed again. */
   cancelPending(options?: OperationOptions): Promise<void>;
   /**
-   * Draw a mark into a field without signing. Fires `onFilled`. Rejects
-   * `permission-denied` for a field that isn't yours to sign (`canFill`),
+   * Seal your part as the last step, with one signature. In this order: pick the field (the
+   * signature field you may sign and haven't signed, the first in document order, or
+   * `options.field`); check your fields as the form plugin's `validateValues()` does, and that
+   * the signature field holds a mark; ask for the key; check again, since the form may have
+   * changed while the key was asked for; write today's date into your `date-signed` fields,
+   * as one change; sign the field with the key, keeping the mark that is in it; add the
+   * validation data and the document timestamp as `sign()` does. Resolves `{ status:
+   * 'signed', field, result }`, or `{ status: 'incomplete', missing, invalid }` when something
+   * is missing or invalid at either check: nothing is written then, and it never rejects for
+   * that. It writes no other value: a name or an email address is `prefill()`'s when the
+   * person starts, and a field they emptied stays empty. It works in every `mode`. Fires
+   * `onSigned`.
+   *
+   * The signature locks the signer's part (`options.lock`): the group of a field in a group,
+   * and for a field in no group the fields in no group that hold a value.
+   *
+   * Rejects before anything is checked or written: `not-found` when there is no signature
+   * field for you to sign (`canFinish`) or `options.field` names none, `permission-denied` for a
+   * field you may not sign or without `doc.sign.certify` to certify, `conflict` for a signed
+   * field, while another `finish()` runs or while a signature prepared in two steps is pending,
+   * and `invalid-input` without a key. Rejects with what `validateValues()` rejects with, such
+   * as `operation-failed` when a field's script can't run to its end: nothing is signed then.
+   * Rejects with what a `signingKey` function rejects with when it hands over no key: nothing
+   * is written. Rejects as `sign()` does when the key refuses to sign or the timestamp
+   * authority fails: the date is written by then and stays, nothing is signed and no field is
+   * locked, and `finish()` can be called again.
+   */
+  finish(options?: SignatureFinishOptions): Promise<SignatureFinishResult>;
+  /**
+   * Draw a mark into a field without signing, as one change with one step to undo. Fires
+   * `onFilled`. Rejects `permission-denied` for a field that isn't yours to sign (`canFill`),
    * `conflict` on a signed field.
    */
   fillField(field: FormFieldRef, mark: Mark, options?: OperationOptions): Promise<void>;
-  /** Take a drawn mark out of a field. Fires `onCleared`. Rejects like `fillField()`. */
+  /**
+   * Take a drawn mark out of a field, as one change with one step to undo. Fires `onCleared`.
+   * Rejects like `fillField()`.
+   */
   clearField(field: FormFieldRef, options?: OperationOptions): Promise<void>;
   /**
    * Do what a click with an armed mark does: in a field, sign, fill or ask
-   * (`onSignRequested`), by `mode`; anywhere else, place it as a stamp. In
+   * (`onSignRequested`), by `mode` (`'visual'` and `'finish'` both fill, and
+   * resolve `'filled'`); anywhere else, place it as a stamp. In
    * an image field (a push button that takes an image, its `takesImage`),
    * whatever the mode, put the mark in as its picture with the form plugin's
    * `setButtonImage()`: filling in, with the right to fill it in, one step to
@@ -477,6 +576,12 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * and a field no earlier signature locked.
    */
   canFill(field: FormFieldRef): boolean;
+  /**
+   * Whether `finish()` has a field to sign: a signature field you may sign (`canSign`) that
+   * isn't signed yet. `false` once you finished, and for someone who only fills in or looks. It
+   * says nothing of the key, the mark or the other fields: those are `finish()`'s to answer.
+   */
+  canFinish(): boolean;
   /** Whether a certification may be offered: the `allowCertify` setting and `doc.sign.certify`. */
   canCertify(): boolean;
   /** Whether the signed bytes may be read: `doc.download`. */

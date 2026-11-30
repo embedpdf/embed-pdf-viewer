@@ -99,39 +99,48 @@ export function createSigning(
     return null;
   };
 
+  /**
+   * One-shot signing, without the busy bracket and the permission check: `sign()` and
+   * `finish()` both seal through it, each after its own refusals.
+   */
+  const seal = async (
+    input: SignFieldInput,
+    options?: OperationOptions,
+  ): Promise<SignFieldResult> => {
+    const doc = sealUnlessCancelled(options?.signal);
+    // The cryptography loads the first time someone signs.
+    const { certificateCommonName, sign: signDocument } = await import('@embedpdf/core-signature');
+    const key = await resolveKey(input.signingKey);
+    // The certificate's subject is the default /Name; the caller's facts win.
+    const subject =
+      key.kind === 'raw' && key.certificateChain[0]
+        ? certificateCommonName(key.certificateChain[0])
+        : null;
+    const signer = { ...(subject ? { name: subject } : {}), ...input.signer };
+    // The appearance is the mark: the engine draws it into the widget. With none, the engine
+    // draws nothing, and the widget keeps the appearance it has.
+    const appearance = await appearanceOf(input);
+    const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
+    const result = await signDocument(doc, {
+      field: input.field,
+      key,
+      signer,
+      certify: input.certify,
+      lock: input.lock,
+      ...(appearance ? { appearance } : {}),
+      ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
+    });
+    target.clearIfTarget(input.field);
+    return afterSeal(result, options?.signal);
+  };
+
   const sign = async (
     input: SignFieldInput,
     options?: OperationOptions,
   ): Promise<SignFieldResult> => {
     assertMaySign(input, 'signature.sign');
     if (options?.signal?.aborted) throw cancelled(options.signal);
-    return withBusy(async () => {
-      const doc = sealUnlessCancelled(options?.signal);
-      // The cryptography loads the first time someone signs.
-      const { certificateCommonName, sign: signDocument } =
-        await import('@embedpdf/core-signature');
-      const key = await resolveKey(input.signingKey);
-      // The certificate's subject is the default /Name; the caller's facts win.
-      const subject =
-        key.kind === 'raw' && key.certificateChain[0]
-          ? certificateCommonName(key.certificateChain[0])
-          : null;
-      const signer = { ...(subject ? { name: subject } : {}), ...input.signer };
-      // The appearance is the mark: the engine draws it into the widget.
-      const appearance = (await appearanceOf(input))!;
-      const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
-      const result = await signDocument(doc, {
-        field: input.field,
-        key,
-        signer,
-        certify: input.certify,
-        lock: input.lock,
-        appearance,
-        ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
-      });
-      target.clearIfTarget(input.field);
-      return afterSeal(result, options?.signal);
-    });
+    return withBusy(() => seal(input, options));
   };
 
   const prepareSignature = async (
@@ -208,6 +217,9 @@ export function createSigning(
 
   return {
     sign,
+    seal,
+    assertMaySign,
+    cancelled,
     api: {
       sign: verb(sign),
       prepareSignature: verb(prepareSignature),

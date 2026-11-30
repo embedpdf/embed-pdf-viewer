@@ -67,6 +67,7 @@ export function createFormController(ctx: FormContext) {
     values.api,
     typing.api,
     prefill.api,
+    prefill.host,
     images.api,
     resets.api,
     design.api,

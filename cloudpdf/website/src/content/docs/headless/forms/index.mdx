@@ -470,7 +470,9 @@ is read-only.
   text, and says "Filled in when you sign" as its tooltip. It is never on the list of
   [what's still to fill in](#check-required-fields), required or not.
 - **A date already written stays,** as any value does: a person who comes back on a later day
-  keeps the date `prefill()` wrote the first time.
+  keeps the date `prefill()` wrote the first time. When they sign as their last step, the
+  signature plugin's [`finish()`](forms/signatures#sign-as-the-last-step) writes the day they
+  sign over it, right before it signs.
 - **Neither is a purpose of your own.** Any word is a purpose, and the field keeps it, but the
   viewer has no value for a word it doesn't know. Write that field yourself, with `setValue()`.
 

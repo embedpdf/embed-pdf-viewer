@@ -4,7 +4,7 @@
  * feed, the text being typed, and the actions plugin's executors and sinks.
  * Same runtime token as the public one, typed wider.
  */
-import { createHostToken } from '@embedpdf/core';
+import { createHostToken, type BatchResult, type OperationOptions } from '@embedpdf/core';
 import type { TextEditorLayout } from '@embedpdf/core-form';
 import type {
   AnnotationRef,
@@ -190,6 +190,17 @@ export interface FormHostCapability extends FormCapability {
   draftText(field: FormFieldRef, text: string): void;
   commitDraftText(field: FormFieldRef): Promise<FormSetValueResult | null>;
   discardDraftText(field: FormFieldRef): void;
+  /**
+   * Write today's date into the session's own `date-signed` fields, whatever they hold, as one
+   * change and one step to undo: `ctx.clock`'s day, in each field's date pattern, else
+   * `yyyy-mm-dd`, as `prefill()` writes it. The signature plugin's `finish()` calls it right
+   * before it signs, so the revision the signature covers holds the day of signing. It writes
+   * no other value. A field the session may not fill in is left out; one anyone fills in is
+   * skipped (`'for-anyone'`), and so is one that holds today's date already (`'filled'`). A
+   * write the engine refuses is in `failed`, and then none of them is written. Fires
+   * `onValueChanged` per field. Rejects `operation-cancelled`.
+   */
+  setSigningDate(options?: OperationOptions): Promise<BatchResult<FormFieldRef, FormFieldRef>>;
 }
 
 export const FormToken = createHostToken<FormHostCapability>(PublicFormToken);

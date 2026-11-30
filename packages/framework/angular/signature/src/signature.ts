@@ -33,9 +33,9 @@ const NO_ASSETS: readonly StampAsset[] = Object.freeze([]);
 /**
  * Signatures: `signatures()`, `protection()`, `target()`, `busy()`, `pending()` and `status()`
  * as signals; signing, filling and checking as methods (`sign()`, `placeMark()`,
- * `fillField()`, `validate()`, …, the Signatures page's Methods table); the events as streams
- * (`signed$`, `invalidationPredicted$`, `targetChanged$`, …); and the settings. Without a
- * document, `signatures()` is empty and a method refuses with `not-ready`.
+ * `fillField()`, `finish()`, `validate()`, …, the Signatures page's Methods table); the events
+ * as streams (`signed$`, `invalidationPredicted$`, `targetChanged$`, …); and the settings.
+ * Without a document, `signatures()` is empty and a method refuses with `not-ready`.
  */
 @Injectable({ providedIn: 'root' })
 export class EpdfSignature extends pluginService({
@@ -60,6 +60,7 @@ export class EpdfSignature extends pluginService({
     'prepareSignature',
     'completeSignature',
     'cancelPending',
+    'finish',
     'fillField',
     'clearField',
     'placeMark',
@@ -73,6 +74,7 @@ export class EpdfSignature extends pluginService({
     'readRevision',
     'canSign',
     'canFill',
+    'canFinish',
     'canCertify',
     'canReadRevision',
     'canAddValidationInfo',

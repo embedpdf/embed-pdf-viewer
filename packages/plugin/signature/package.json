@@ -48,6 +48,7 @@
   },
   "devDependencies": {
     "@embedpdf/engine": "workspace:*",
+    "@embedpdf/plugin-history": "workspace:*",
     "@embedpdf/tooling-build": "workspace:*",
     "typescript": "^5.0.0",
     "vitest": "^2.1.9"

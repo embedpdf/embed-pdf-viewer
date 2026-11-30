@@ -1,0 +1,979 @@
+/**
+ * Signing as the last step, with the real plugins on a real engine and the suite's test
+ * certificates. A sender's contract has fields for two signers, each a group. In `finish` mode a
+ * signer fills in their fields in any order, places their mark, replaces it and takes it out,
+ * and seals their part with one `finish()`: the day of signing is written first and is inside
+ * the signed revision, their fields are locked and the next signer's are not, and after the
+ * next signer finished both signatures verify. Also here: a form with no groups, where
+ * `finish()` locks the fields that hold a value and leaves the empty ones for whoever comes
+ * next; the form checked again after the key was asked for; what the file holds when the
+ * signing fails after the date was written; a second `finish()`, one that meets another or a
+ * signing prepared in two steps; `sign()` without a mark; and a placed or removed mark as one
+ * step of the history.
+ */
+import { createKernel, timerClock } from '@embedpdf/core';
+import {
+  createTestSigner,
+  type CmsSigner,
+  type SignerPort,
+  type TestSigner,
+} from '@embedpdf/core-signature';
+import { createLocalEngine } from '@embedpdf/engine';
+import {
+  BANDS_JPEG,
+  BANDS_PNG,
+  BARE_PAGE_FIXTURE_PDF,
+  pdfOf,
+} from '@embedpdf/engine-core/conformance';
+import type { FormFieldRef, PageRef } from '@embedpdf/engine-core/runtime';
+import { annotationPlugin } from '@embedpdf/plugin-annotation';
+import { formPlugin } from '@embedpdf/plugin-form';
+import { FormToken } from '@embedpdf/plugin-form/contract/host';
+import { historyPlugin, HistoryToken } from '@embedpdf/plugin-history';
+import { interactionPlugin } from '@embedpdf/plugin-interaction';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { SignatureToken, type SignatureConfig } from '../src/contract';
+import { signaturePlugin } from '../src/signature.plugin';
+
+/** The local engine, whose documents also render a box's picture as raw pixels. */
+type LocalEngine = Awaited<ReturnType<typeof createLocalEngine>>;
+type LocalDocument = Awaited<ReturnType<LocalEngine['open']>>;
+
+let engine: LocalEngine;
+let dana: TestSigner;
+let ada: TestSigner;
+/** The contract as its sender left it: both signers' fields placed, nothing filled in. */
+let contract: Uint8Array;
+/** One person's form, with no groups. */
+let plain: Uint8Array;
+/** A form two people sign, with no groups: each has a name and a signature field. */
+let pair: Uint8Array;
+
+/**
+ * A form with no groups whose signature field `sig` carries a lock of its own, on `named`.
+ * `named` and `other` both hold a value.
+ */
+const OWN_LOCK_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] ' +
+    '/DA (/Helv 10 Tf 0 g) /DR << /Font << /Helv << /Type /Font /Subtype /Type1 ' +
+    '/BaseFont /Helvetica >> >> >> >> >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Contents 7 0 R /Resources << >> ' +
+    '/Annots [4 0 R 5 0 R 6 0 R] >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /T (named) /V (in the lock) ' +
+    '/Rect [20 340 180 360] /F 4 /P 3 0 R >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /V (not in the lock) ' +
+    '/Rect [200 340 380 360] /F 4 /P 3 0 R >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Sig /T (sig) /Rect [20 20 170 70] /F 4 /P 3 0 R ' +
+    '/Lock << /Type /SigFieldLock /Action /Include /Fields [(named)] >> >>',
+  '<< /Length 0 >>\nstream\n\nendstream',
+]);
+
+const ref = (name: string): FormFieldRef => ({ kind: 'fqn', name });
+
+const SEE = ['doc.open', 'doc.render', 'doc.download', 'doc.forms.read'];
+const scopeOf = (group: string): string[] => [
+  ...SEE,
+  `fields:fill:group=${group}`,
+  `fields:sign:group=${group}`,
+];
+
+const DANA = { userId: 'u_381', displayName: 'Dana Smith', email: 'dana@fernquill.example' };
+const ADA = { userId: 'u_204', displayName: 'Ada Lovelace', email: 'ada@fernquill.example' };
+
+/** The day a signer starts, and the day they finish. */
+const STARTED = { year: 2026, month: 11, day: 26 };
+const FINISHED = { year: 2026, month: 11, day: 30 };
+
+/** A form on one bare page, built with the engine as its author. */
+async function build(
+  fields: (page: PageRef) => readonly Record<string, unknown>[],
+): Promise<Uint8Array> {
+  const author = await engine.open(
+    { kind: 'bytes', id: `author-${Math.random()}`, bytes: BARE_PAGE_FIXTURE_PDF.slice() },
+    { scope: ['*'] },
+  );
+  try {
+    const page = (await author.pages.list()).pages[0]!.ref;
+    for (const field of fields(page)) await author.forms.create(field as never);
+    return await author.download();
+  } finally {
+    await author.close();
+  }
+}
+
+beforeAll(async () => {
+  engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
+  dana = await createTestSigner({ commonName: 'Dana Smith' });
+  ada = await createTestSigner({ commonName: 'Ada Lovelace' });
+  const box = (page: PageRef, x: number, y: number, width = 160, height = 22) => ({
+    widgets: [{ page, rect: { x, y, width, height } }],
+  });
+  contract = await build((page) => [
+    {
+      kind: 'text',
+      name: 'buyer.name',
+      groupId: 'buyer',
+      purpose: 'name',
+      required: true,
+      ...box(page, 20, 20),
+    },
+    {
+      kind: 'text',
+      name: 'buyer.date',
+      groupId: 'buyer',
+      purpose: 'date-signed',
+      readOnly: true,
+      format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+      ...box(page, 20, 50),
+    },
+    {
+      kind: 'checkbox',
+      name: 'buyer.agree',
+      groupId: 'buyer',
+      required: true,
+      ...box(page, 20, 80, 16, 16),
+    },
+    { kind: 'text', name: 'buyer.notes', groupId: 'buyer', ...box(page, 20, 110) },
+    {
+      kind: 'signature',
+      name: 'buyer.sig',
+      groupId: 'buyer',
+      purpose: 'signature',
+      required: true,
+      ...box(page, 20, 140, 150, 50),
+    },
+    {
+      kind: 'text',
+      name: 'seller.name',
+      groupId: 'seller',
+      purpose: 'name',
+      required: true,
+      ...box(page, 220, 20),
+    },
+    // No date format of its own: the day of signing is written as an ISO date.
+    {
+      kind: 'text',
+      name: 'seller.date',
+      groupId: 'seller',
+      purpose: 'date-signed',
+      readOnly: true,
+      ...box(page, 220, 50),
+    },
+    {
+      kind: 'signature',
+      name: 'seller.sig',
+      groupId: 'seller',
+      purpose: 'signature',
+      required: true,
+      ...box(page, 220, 140, 150, 50),
+    },
+  ]);
+  plain = await build((page) => [
+    { kind: 'text', name: 'name', purpose: 'name', required: true, ...box(page, 20, 20) },
+    { kind: 'text', name: 'date', purpose: 'date-signed', readOnly: true, ...box(page, 20, 50) },
+    // Left empty by the signer.
+    { kind: 'text', name: 'notes', ...box(page, 20, 80) },
+    { kind: 'checkbox', name: 'agree', ...box(page, 20, 110, 16, 16) },
+    // Not required: `finish()` still asks for its mark.
+    { kind: 'signature', name: 'sig', ...box(page, 20, 140, 150, 50) },
+  ]);
+  pair = await build((page) => [
+    { kind: 'text', name: 'first.name', required: true, ...box(page, 20, 20) },
+    { kind: 'signature', name: 'first.sig', ...box(page, 20, 140, 150, 50) },
+    { kind: 'text', name: 'second.name', ...box(page, 220, 20) },
+    { kind: 'signature', name: 'second.sig', ...box(page, 220, 140, 150, 50) },
+  ]);
+});
+afterAll(async () => {
+  await engine.destroy();
+});
+
+interface BootOptions {
+  readonly scope?: readonly string[];
+  readonly identity?: Record<string, string>;
+  readonly config?: SignatureConfig;
+}
+
+async function boot(bytes: Uint8Array, options: BootOptions = {}) {
+  let opened: LocalDocument | null = null;
+  /** The day the host's calendar says, which a test moves on. */
+  const calendar = { today: STARTED };
+  const capturing = new Proxy(engine, {
+    get(target, prop) {
+      if (prop === 'open') {
+        return async (...args: Parameters<LocalEngine['open']>) =>
+          (opened = await target.open(...args));
+      }
+      const value = Reflect.get(target, prop, target) as unknown;
+      return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+    },
+  });
+  const kernel = createKernel({
+    clock: { ...timerClock, today: () => calendar.today },
+    engine: capturing,
+    plugins: [
+      interactionPlugin(),
+      annotationPlugin(),
+      formPlugin(),
+      historyPlugin(),
+      signaturePlugin({ mode: 'finish', ...options.config }),
+    ],
+  });
+  const id = `finish-${Math.random()}`;
+  await kernel.documents.open({ kind: 'bytes', id, bytes: bytes.slice() }, {
+    scope: options.scope ?? ['*'],
+    identity: options.identity ?? {},
+  } as never);
+  const doc = opened as LocalDocument | null;
+  if (!doc) throw new Error('the document did not open');
+  const form = kernel.capability(FormToken);
+  const signature = kernel.capability(SignatureToken);
+  const history = kernel.capability(HistoryToken);
+  await form.refresh();
+  await signature.refresh();
+  /** One step back, or forward again, once the engine answered. */
+  const step = (direction: 'undo' | 'redo'): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const offDone = history.onUndone(() => {
+        offDone();
+        offFailed();
+        resolve();
+      });
+      const offFailed = history.onUndoFailed((event) => {
+        offDone();
+        offFailed();
+        reject(new Error(`${direction} failed: ${JSON.stringify(event)}`));
+      });
+      history[direction]();
+    });
+  /** What a field holds, as the form shows it. */
+  const valueOf = (name: string): unknown => {
+    const field = form.get(ref(name));
+    return field && 'value' in field ? field.value : null;
+  };
+  /** Whether a mark is drawn in a signature field's box. */
+  const marked = (name: string): boolean =>
+    form.getWidgets(ref(name)).some((widget) => widget.hasMark);
+  /** The picture a field's box draws, as the engine has it now. */
+  const pictureOf = async (name: string): Promise<Uint8Array> => {
+    const row = form.getWidgets(ref(name))[0]!;
+    const { appearances } = await doc
+      .page(row.ref.page)
+      .forms.renderAppearancesRaw({ viewport: { kind: 'scale', scale: 1 } });
+    const own = appearances.find(
+      (each) =>
+        each.mode === 'normal' &&
+        each.ref.kind === 'objectNumber' &&
+        row.ref.kind === 'objectNumber' &&
+        each.ref.objectNumber === row.ref.objectNumber,
+    );
+    return own ? new Uint8Array(own.raster.data) : new Uint8Array();
+  };
+  /** A field's value in the bytes a signature covers, read on their own. */
+  const sealedValueOf = async (signed: FormFieldRef, name: string): Promise<unknown> => {
+    const bytes = await signature.readRevision(signed);
+    const revision = await engine.open(
+      { kind: 'bytes', id: `revision-${Math.random()}`, bytes },
+      { scope: ['*'] },
+    );
+    try {
+      const field = await revision.forms.get(ref(name));
+      return 'value' in field ? field.value : null;
+    } finally {
+      await revision.close();
+    }
+  };
+  return {
+    kernel,
+    doc,
+    form,
+    signature,
+    history,
+    calendar,
+    undo: () => step('undo'),
+    redo: () => step('redo'),
+    valueOf,
+    marked,
+    pictureOf,
+    sealedValueOf,
+    download: () => kernel.documents.download(id),
+    /** Close the session, once the judgement a signing started has ended. */
+    destroy: async () => {
+      if (signature.listSignatures().length > 0) await signature.validate().catch(() => undefined);
+      await kernel.destroy();
+    },
+  };
+}
+
+const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
+  left.length === right.length && left.every((byte, at) => byte === right[at]);
+
+/** A key that refuses to sign. */
+const refusingKey: SignerPort = {
+  kind: 'cms',
+  sign: async () => {
+    throw new Error('the key refused');
+  },
+};
+
+/** A timestamp authority that never answers with a token. */
+const silentAuthority: CmsSigner = {
+  kind: 'cms',
+  sign: async () => {
+    throw new Error('the authority did not answer');
+  },
+};
+
+describe('two signers, each sealing their part as the last step', () => {
+  /** The file after the buyer finished: what the seller opens. */
+  let afterBuyer: Uint8Array;
+
+  it('a signer fills in any order, changes their mark, and seals everything with one call', async () => {
+    const session = await boot(contract, {
+      scope: scopeOf('buyer'),
+      identity: DANA,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature, calendar, valueOf, marked } = session;
+      expect(signature.getMode()).toBe('finish');
+      expect(signature.canFinish()).toBe(true);
+      // Everyone's unsigned fields are listed; one of them is this signer's.
+      expect(signature.listUnsignedFields()).toHaveLength(2);
+
+      // The values the session knows are written when the signer starts.
+      await form.prefill();
+      expect(valueOf('buyer.name')).toBe('Dana Smith');
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+
+      // A mark is drawn in, and nothing is sealed or locked.
+      const placed = await signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+      expect(placed.status).toBe('filled');
+      expect(marked('buyer.sig')).toBe(true);
+      expect(signature.listSignatures()).toEqual([]);
+      expect(form.get(ref('buyer.name'))!.lockedBy).toBe(null);
+      expect(signature.canFill(ref('buyer.sig'))).toBe(true);
+
+      // A required box is still open: nothing is written, and the answer says what is left.
+      const early = await signature.finish();
+      expect(early).toMatchObject({ status: 'incomplete', invalid: [] });
+      expect(early.status === 'incomplete' && early.missing.map((field) => field.name)).toEqual([
+        'buyer.agree',
+      ]);
+      expect(signature.listSignatures()).toEqual([]);
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+
+      // The mark is replaced, taken out, and placed again; the other fields in any order.
+      await signature.placeMark({ source: BANDS_JPEG }, { field: ref('buyer.sig') });
+      expect(marked('buyer.sig')).toBe(true);
+      await signature.clearField(ref('buyer.sig'));
+      expect(marked('buyer.sig')).toBe(false);
+      await form.setValue(ref('buyer.agree'), { checked: true });
+      const unmarked = await signature.finish();
+      expect(
+        unmarked.status === 'incomplete' && unmarked.missing.map((field) => field.name),
+      ).toEqual(['buyer.sig']);
+      await form.setValue(ref('buyer.notes'), { value: 'Deliver on a weekday' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+      const drawn = await session.pictureOf('buyer.sig');
+
+      // They finish four days after they started.
+      calendar.today = FINISHED;
+      const finished = await signature.finish({ signer: { reason: 'I agree to the terms' } });
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(form.get(finished.field)!.name).toBe('buyer.sig');
+      expect(finished.result.signature).toMatchObject({
+        signed: true,
+        coverage: 'whole-revision',
+        signer: { name: 'Dana Smith', reason: 'I agree to the terms' },
+      });
+      expect(signature.isBusy()).toBe(false);
+
+      // The day of signing is what the field holds, in its own format, inside what was signed.
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+      expect(await session.sealedValueOf(finished.field, 'buyer.date')).toBe('30/11/2026');
+      expect(await session.sealedValueOf(finished.field, 'buyer.notes')).toBe(
+        'Deliver on a weekday',
+      );
+      // The mark they placed is what the signed field shows.
+      expect(sameBytes(await session.pictureOf('buyer.sig'), drawn)).toBe(true);
+
+      // Their fields are final, and the next signer's are open.
+      for (const name of ['buyer.name', 'buyer.date', 'buyer.agree', 'buyer.notes']) {
+        expect(form.get(ref(name))!.lockedBy).not.toBe(null);
+      }
+      for (const name of ['seller.name', 'seller.date', 'seller.sig']) {
+        expect(form.get(ref(name))!.lockedBy).toBe(null);
+      }
+      await expect(form.setValue(ref('buyer.date'), { value: '01/01/2027' })).rejects.toMatchObject(
+        { code: 'permission-denied' },
+      );
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+      for (const name of ['buyer.name', 'buyer.date', 'buyer.agree', 'buyer.notes']) {
+        expect(form.canFill(ref(name))).toBe(false);
+      }
+      expect(form.canFill(ref('seller.name'))).toBe(false);
+      expect(signature.canSign(ref('seller.sig'))).toBe(false);
+      // The locked fields are nobody's to fill in now; the signed field is what is left, filled.
+      const left = form.validate();
+      expect(left).toMatchObject({ valid: true, missing: [] });
+      expect(left.required.map((field) => field.name)).toEqual(['buyer.sig']);
+
+      // There is nothing left for them to seal.
+      expect(signature.canFinish()).toBe(false);
+      expect(signature.listUnsignedFields()).toHaveLength(1);
+      await expect(signature.finish()).rejects.toMatchObject({ code: 'not-found' });
+      await expect(signature.finish({ field: ref('buyer.sig') })).rejects.toMatchObject({
+        code: 'conflict',
+      });
+      await expect(signature.finish({ field: ref('seller.sig') })).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+
+      const analysis = await signature.analyzeChanges({
+        since: { signatureIndex: finished.result.signature.index },
+      });
+      expect(analysis.verdict).toBe('unchanged');
+      afterBuyer = await session.download();
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('the next signer finishes the same way, and the first signature still verifies', async () => {
+    const session = await boot(afterBuyer, {
+      scope: scopeOf('seller'),
+      identity: ADA,
+      // The app trusts both signers' certificates, so a signature that holds reads `valid`.
+      config: {
+        signingKey: ada,
+        trust: { anchors: async () => [dana.certificate, ada.certificate] },
+      },
+    });
+    try {
+      const { form, signature, calendar, valueOf } = session;
+      calendar.today = FINISHED;
+      // The buyer's part is final for the seller too, and the seller's own is open.
+      expect(form.get(ref('buyer.name'))!.lockedBy).not.toBe(null);
+      expect(signature.canFinish()).toBe(true);
+      expect(form.validate().required.map((field) => field.name)).toEqual([
+        'seller.name',
+        'seller.sig',
+      ]);
+
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_JPEG }, { field: ref('seller.sig') });
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(form.get(finished.field)!.name).toBe('seller.sig');
+      // No date format of its own: an ISO date.
+      expect(valueOf('seller.date')).toBe('2026-11-30');
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+
+      // Both signatures verify, and what the seller did is what a later signer may do.
+      const verdicts = await signature.validate({ until: 'persisted' });
+      expect(verdicts.map((verdict) => [verdict.signature.fieldName, verdict.summary])).toEqual([
+        ['buyer.sig', 'valid'],
+        ['seller.sig', 'valid'],
+      ]);
+      expect(verdicts.map((verdict) => verdict.integrity)).toEqual(['valid', 'valid']);
+      const first = verdicts[0]!.signature.index;
+      expect((await signature.analyzeChanges({ since: { signatureIndex: first } })).verdict).toBe(
+        'permitted',
+      );
+      expect(signature.canFinish()).toBe(false);
+      expect(signature.listUnsignedFields()).toEqual([]);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('a signer who also holds doc.sign', () => {
+  it('still signs their own group’s field only, and is the one finish() picks', async () => {
+    const session = await boot(contract, {
+      scope: [...scopeOf('buyer'), 'doc.sign'],
+      identity: DANA,
+      config: { signingKey: dana },
+    });
+    try {
+      const { form, signature } = session;
+      expect(signature.canSign(ref('buyer.sig'))).toBe(true);
+      expect(signature.canSign(ref('seller.sig'))).toBe(false);
+      await expect(signature.finish({ field: ref('seller.sig') })).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+      await form.prefill();
+      await form.setValue(ref('buyer.agree'), { checked: true });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(form.get(finished.field)!.name).toBe('buyer.sig');
+      expect(form.get(ref('seller.name'))!.lockedBy).toBe(null);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('a form with no groups', () => {
+  const trusting = (key: TestSigner): SignatureConfig => ({
+    signingKey: key,
+    trust: { anchors: async () => [dana.certificate, ada.certificate] },
+  });
+  /** Each field's lock, by name: whether a signature locked it. */
+  const lockedOf = (session: Awaited<ReturnType<typeof boot>>): Record<string, boolean> =>
+    Object.fromEntries(
+      session.form.list().map((field) => [field.name, field.lockedBy !== null] as const),
+    );
+
+  it('one person fills in, marks and finishes: the fields that hold a value are locked, the empty ones stay open', async () => {
+    const session = await boot(plain, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature, history, calendar, valueOf } = session;
+      await form.prefill();
+      expect(form.validate().missing).toEqual([]);
+      // Nothing is missing for the form, and `finish()` still signs no empty box.
+      const unmarked = await signature.finish();
+      expect(
+        unmarked.status === 'incomplete' && unmarked.missing.map((field) => field.name),
+      ).toEqual(['sig']);
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      expect(history.canUndo()).toBe(true);
+      calendar.today = FINISHED;
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(valueOf('date')).toBe('2026-11-30');
+      expect(await session.sealedValueOf(finished.field, 'date')).toBe('2026-11-30');
+      expect(signature.canFinish()).toBe(false);
+      // A signing is final: the steps before it, the mark and the date among them, are gone.
+      expect(history.canUndo()).toBe(false);
+
+      // What the person signed is final: their name, and the day of signing written last.
+      expect(lockedOf(session)).toEqual({
+        name: true,
+        date: true,
+        notes: false,
+        agree: false,
+        sig: false,
+      });
+      for (const name of ['name', 'date']) {
+        await expect(form.setValue(ref(name), { value: 'changed' })).rejects.toMatchObject({
+          code: 'permission-denied',
+        });
+      }
+      expect(valueOf('name')).toBe('Dana Smith');
+      expect(valueOf('date')).toBe('2026-11-30');
+
+      // What they left empty takes a value later, and the signature still verifies.
+      expect((await form.setValue(ref('notes'), { value: 'added later' })).status).toBe('applied');
+      expect((await form.setValue(ref('agree'), { checked: true })).status).toBe('applied');
+      const [verdict] = await signature.validate();
+      expect(verdict).toMatchObject({ summary: 'valid', integrity: 'valid' });
+      expect(verdict!.modifications.verdict).toBe('permitted');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('two people sign one after the other: the second fills in what the first left, and both verify', async () => {
+    let afterFirst: Uint8Array;
+    const first = await boot(pair, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature } = first;
+      await form.setValue(ref('first.name'), { value: 'Dana Smith' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('first.sig') });
+      // Two fields are theirs to sign: the first in document order is the one.
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(form.get(finished.field)!.name).toBe('first.sig');
+      expect(lockedOf(first)).toEqual({
+        'first.name': true,
+        'first.sig': false,
+        'second.name': false,
+        'second.sig': false,
+      });
+      // The other signature field is not locked, so it can still be signed.
+      expect(signature.canSign(ref('second.sig'))).toBe(true);
+      expect(signature.canFinish()).toBe(true);
+      afterFirst = await first.download();
+    } finally {
+      await first.destroy();
+    }
+
+    const second = await boot(afterFirst, { identity: ADA, config: trusting(ada) });
+    try {
+      const { form, signature } = second;
+      await expect(
+        form.setValue(ref('first.name'), { value: 'Someone else' }),
+      ).rejects.toMatchObject({ code: 'permission-denied' });
+      await form.setValue(ref('second.name'), { value: 'Ada Lovelace' });
+      await signature.placeMark({ source: BANDS_JPEG }, { field: ref('second.sig') });
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      expect(form.get(finished.field)!.name).toBe('second.sig');
+      expect(lockedOf(second)).toMatchObject({ 'first.name': true, 'second.name': true });
+
+      const verdicts = await signature.validate({ until: 'persisted' });
+      expect(verdicts.map((verdict) => [verdict.signature.fieldName, verdict.summary])).toEqual([
+        ['first.sig', 'valid'],
+        ['second.sig', 'valid'],
+      ]);
+      const analysis = await signature.analyzeChanges({
+        since: { signatureIndex: verdicts[0]!.signature.index },
+      });
+      expect(analysis.verdict).toBe('permitted');
+      expect(signature.canFinish()).toBe(false);
+    } finally {
+      await second.destroy();
+    }
+  });
+
+  it('`lock: null` adds no lock of its own: nothing is locked here, and a group still is', async () => {
+    const session = await boot(plain, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      expect((await signature.finish({ lock: null })).status).toBe('signed');
+      expect(Object.values(lockedOf(session))).toEqual([false, false, false, false, false]);
+      expect((await form.setValue(ref('name'), { value: 'Changed' })).status).toBe('applied');
+    } finally {
+      await session.destroy();
+    }
+
+    // A field in a group: the engine's own lock on the group is not `finish()`'s to take away.
+    const grouped = await boot(contract, {
+      scope: scopeOf('buyer'),
+      identity: DANA,
+      config: trusting(dana),
+    });
+    try {
+      const { form, signature } = grouped;
+      await form.prefill();
+      await form.setValue(ref('buyer.agree'), { checked: true });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+      expect((await signature.finish({ lock: null })).status).toBe('signed');
+      expect(form.get(ref('buyer.name'))!.lockedBy).not.toBe(null);
+      expect(form.get(ref('seller.name'))!.lockedBy).toBe(null);
+    } finally {
+      await grouped.destroy();
+    }
+  });
+
+  it('a call names its own lock, and that is the lock', async () => {
+    const session = await boot(plain, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      const named = await signature.finish({ lock: { action: 'include', fields: ['notes'] } });
+      expect(named.status).toBe('signed');
+      // Only what the call named: the empty field, and neither of the filled ones.
+      expect(lockedOf(session)).toEqual({
+        name: false,
+        date: false,
+        notes: true,
+        agree: false,
+        sig: false,
+      });
+    } finally {
+      await session.destroy();
+    }
+
+    const all = await boot(plain, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature } = all;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      const finished = await signature.finish({ lock: { action: 'all', fields: [] } });
+      expect(finished.status).toBe('signed');
+      expect(lockedOf(all)).toMatchObject({ name: true, date: true, notes: true, agree: true });
+      await expect(form.setValue(ref('notes'), { value: 'too late' })).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
+    } finally {
+      await all.destroy();
+    }
+  });
+
+  it('a signature field that carries a lock of its own keeps it: finish() adds none', async () => {
+    const session = await boot(OWN_LOCK_PDF, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature } = session;
+      expect(signature.getSignature(ref('sig'))!.lock).toEqual({
+        action: 'include',
+        fields: ['named'],
+      });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      expect((await signature.finish()).status).toBe('signed');
+      // The field's own lock decides: `other` holds a value too, and stays open.
+      expect(lockedOf(session)).toEqual({ named: true, other: false, sig: false });
+      expect((await form.setValue(ref('other'), { value: 'still open' })).status).toBe('applied');
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('the form is checked again once the key is in hand', () => {
+  /** A key the app hands over when the test says so, as when it asks the signer for a PIN. */
+  const lateKey = () => {
+    let asked!: () => void;
+    let give!: (key: SignerPort) => void;
+    let refuse!: (error: Error) => void;
+    const wasAsked = new Promise<void>((resolveAsked) => (asked = resolveAsked));
+    const signingKey = () => {
+      asked();
+      return new Promise<SignerPort>((resolveKey, rejectKey) => {
+        give = resolveKey;
+        refuse = rejectKey;
+      });
+    };
+    return {
+      signingKey,
+      wasAsked,
+      give: (key: SignerPort) => give(key),
+      refuse: () => refuse(new Error('no PIN')),
+    };
+  };
+  const ready = async (signingKey: () => Promise<SignerPort>) => {
+    const session = await boot(contract, {
+      scope: scopeOf('buyer'),
+      identity: DANA,
+      config: { signingKey },
+    });
+    await session.form.prefill();
+    await session.form.setValue(ref('buyer.agree'), { checked: true });
+    await session.signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+    session.calendar.today = FINISHED;
+    return session;
+  };
+
+  it('a required field emptied while the key was asked for makes it incomplete, with nothing written', async () => {
+    const key = lateKey();
+    const session = await ready(key.signingKey);
+    try {
+      const { form, signature, valueOf } = session;
+      const finishing = signature.finish();
+      // The form was complete, so the key is asked for; nothing is written yet.
+      await key.wasAsked;
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+      expect(signature.isBusy()).toBe(true);
+      expect((await form.setValue(ref('buyer.name'), { value: '' })).status).toBe('applied');
+      key.give(dana);
+      const result = await finishing;
+      expect(result.status === 'incomplete' && result.missing.map((field) => field.name)).toEqual([
+        'buyer.name',
+      ]);
+      expect(signature.listSignatures()).toEqual([]);
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+      expect(signature.isBusy()).toBe(false);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a value changed while the key was asked for is checked, and signed as it is then', async () => {
+    const key = lateKey();
+    const session = await ready(key.signingKey);
+    try {
+      const { form, signature } = session;
+      const finishing = signature.finish();
+      await key.wasAsked;
+      await form.setValue(ref('buyer.notes'), { value: 'Added while the key was asked for' });
+      key.give(dana);
+      const result = await finishing;
+      if (result.status !== 'signed') throw new Error('not signed');
+      expect(await session.sealedValueOf(result.field, 'buyer.notes')).toBe(
+        'Added while the key was asked for',
+      );
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a key that is not handed over rejects, and leaves no date behind', async () => {
+    const key = lateKey();
+    const session = await ready(key.signingKey);
+    try {
+      const { signature, valueOf } = session;
+      const finishing = signature.finish();
+      await key.wasAsked;
+      key.refuse();
+      await expect(finishing).rejects.toMatchObject({ name: 'PluginError', message: 'no PIN' });
+      // The date is the one `prefill()` wrote when the signer started.
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+      expect(signature.listSignatures()).toEqual([]);
+      expect(signature.isBusy()).toBe(false);
+      expect(signature.canFinish()).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('when the signing fails after the date was written', () => {
+  const ready = async (config: SignatureConfig) => {
+    const session = await boot(contract, { scope: scopeOf('buyer'), identity: DANA, config });
+    await session.form.prefill();
+    await session.form.setValue(ref('buyer.agree'), { checked: true });
+    await session.signature.placeMark({ source: BANDS_PNG }, { field: ref('buyer.sig') });
+    session.calendar.today = FINISHED;
+    return session;
+  };
+
+  it('a key that refuses to sign leaves the day of signing written, nothing signed and nothing locked', async () => {
+    const session = await ready({ signingKey: refusingKey });
+    try {
+      const { form, signature, valueOf, marked } = session;
+      await expect(signature.finish()).rejects.toMatchObject({ name: 'PluginError' });
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+      expect(signature.listSignatures()).toEqual([]);
+      expect(signature.getPending()).toBe(null);
+      expect(signature.isBusy()).toBe(false);
+      expect(marked('buyer.sig')).toBe(true);
+      expect(form.get(ref('buyer.name'))!.lockedBy).toBe(null);
+      expect(signature.canFinish()).toBe(true);
+      // The same call with a key that signs goes through, and writes the date again.
+      const finished = await signature.finish({ signingKey: dana });
+      expect(finished.status).toBe('signed');
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a timestamp authority that does not answer leaves the same, with no signing parked', async () => {
+    const session = await ready({ signingKey: dana, timestampAuthority: silentAuthority });
+    try {
+      const { form, signature, valueOf } = session;
+      await expect(signature.finish()).rejects.toMatchObject({ code: 'operation-failed' });
+      expect(valueOf('buyer.date')).toBe('30/11/2026');
+      expect(signature.listSignatures()).toEqual([]);
+      expect(signature.getPending()).toBe(null);
+      expect(form.get(ref('buyer.name'))!.lockedBy).toBe(null);
+      // Without the timestamp, this once, it seals.
+      const finished = await signature.finish({ timestampAuthority: null });
+      expect(finished.status).toBe('signed');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('without a key nothing is checked or written', async () => {
+    const session = await ready({});
+    try {
+      const { signature, valueOf } = session;
+      await expect(signature.finish()).rejects.toMatchObject({ code: 'invalid-input' });
+      // The date is the one `prefill()` wrote at the start.
+      expect(valueOf('buyer.date')).toBe('26/11/2026');
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('finish() beside another signing', () => {
+  it('refuses while a signature prepared in two steps is pending, and works once it is cancelled', async () => {
+    const session = await boot(plain, { identity: DANA, config: { signingKey: dana } });
+    try {
+      const { form, signature, calendar, valueOf } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      calendar.today = FINISHED;
+      await signature.prepareSignature({ field: ref('sig') });
+      expect(signature.getPending()).not.toBe(null);
+      await expect(signature.finish()).rejects.toMatchObject({ code: 'conflict' });
+      expect(valueOf('date')).toBe('2026-11-26');
+      await signature.cancelPending();
+      expect((await signature.finish()).status).toBe('signed');
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a second finish() while the first runs is refused, and the first one seals', async () => {
+    const session = await boot(plain, { identity: DANA, config: { signingKey: dana } });
+    try {
+      const { form, signature } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      const first = signature.finish();
+      const second = signature.finish();
+      await expect(second).rejects.toMatchObject({ code: 'conflict' });
+      expect((await first).status).toBe('signed');
+      expect(signature.isBusy()).toBe(false);
+      expect(signature.listSignatures()).toHaveLength(1);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('sign() without a mark', () => {
+  it('keeps the mark that was drawn into the field', async () => {
+    const session = await boot(plain, { config: { mode: 'visual' } });
+    try {
+      const { signature } = session;
+      await signature.fillField(ref('sig'), { source: BANDS_PNG });
+      const drawn = await session.pictureOf('sig');
+      const result = await signature.sign({ field: ref('sig'), signingKey: dana });
+      expect(result.signature.signed).toBe(true);
+      expect(sameBytes(await session.pictureOf('sig'), drawn)).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('signs a field that holds no mark with nothing to show', async () => {
+    const session = await boot(plain, { config: { mode: 'visual' } });
+    try {
+      const { signature } = session;
+      const result = await signature.sign({ field: ref('sig'), signingKey: dana });
+      expect(result.signature.signed).toBe(true);
+      const shown = await session.pictureOf('sig');
+      expect(shown.every((byte) => byte === 0)).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('a mark as a step of the history', () => {
+  it('a placed mark is undone and redone, a replaced one comes back, and so does a cleared one', async () => {
+    const session = await boot(plain, { config: { signingKey: dana } });
+    try {
+      const { signature, history, marked, undo, redo } = session;
+      expect(history.canUndo()).toBe(false);
+
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      const first = await session.pictureOf('sig');
+      expect(history.getUndoLabel()).toEqual({ key: 'signature.fillField' });
+      await undo();
+      expect(marked('sig')).toBe(false);
+      await redo();
+      expect(marked('sig')).toBe(true);
+      expect(sameBytes(await session.pictureOf('sig'), first)).toBe(true);
+
+      // Another mark in its place, then one step back: the first mark shows again.
+      await signature.placeMark({ source: BANDS_JPEG }, { field: ref('sig') });
+      expect(sameBytes(await session.pictureOf('sig'), first)).toBe(false);
+      await undo();
+      expect(marked('sig')).toBe(true);
+      expect(sameBytes(await session.pictureOf('sig'), first)).toBe(true);
+
+      // Taken out, then one step back: it is in the field again.
+      await signature.clearField(ref('sig'));
+      expect(history.getUndoLabel()).toEqual({ key: 'signature.clearField' });
+      expect(marked('sig')).toBe(false);
+      await undo();
+      expect(marked('sig')).toBe(true);
+      expect(sameBytes(await session.pictureOf('sig'), first)).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
