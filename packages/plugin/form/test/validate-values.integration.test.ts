@@ -156,6 +156,8 @@ interface BootOptions {
   readonly early?: (form: FormHostCapability) => Promise<unknown>;
   /** While it says so, the engine's read of the form's fields fails. The session starts unread. */
   readonly readFails?: () => boolean;
+  /** Called, and waited for, each time a scripts engine is about to start. */
+  readonly beforeEngine?: () => Promise<void> | void;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
@@ -164,6 +166,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   // Every scripts engine this session starts, in the order they start.
   const sandboxes: Awaited<ReturnType<typeof createQuickJsSandbox>>[] = [];
   const sandboxFactory = async () => {
+    await options.beforeEngine?.();
     const sandbox = await createQuickJsSandbox();
     sandboxes.push(sandbox);
     return sandbox;
@@ -727,6 +730,45 @@ describe('validateValues(), when the form could not be read', () => {
         invalid: [],
       });
       expect(form.getStatus()).toBe('ready');
+    } finally {
+      session.destroy();
+    }
+  });
+
+  it('rejects when a refresh fails while the check waits for its turn', async () => {
+    let fails = false;
+    // What happens once, while the first check's rule is about to run: it holds the form's turn.
+    let meanwhile: (() => Promise<void>) | null = null;
+    const session = await boot(
+      await formWith([{ name: 'qty', actions: WHOLE_NUMBER, value: 'two' }]),
+      {
+        readFails: () => fails,
+        beforeEngine: () => {
+          const now = meanwhile;
+          meanwhile = null;
+          return now?.();
+        },
+      },
+    );
+    try {
+      const { form } = session;
+      await form.refresh();
+      meanwhile = async () => {
+        // The second check has been asked for, and waits behind the first.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        fails = true;
+        await expect(form.refresh()).rejects.toMatchObject({ code: 'operation-failed' });
+        expect(form.getStatus()).toBe('error');
+      };
+      const first = form.validateValues();
+      const second = form.validateValues();
+      // The first was given the form before the refresh failed: its answer is of that form.
+      expect(said(await first).invalid).toEqual([['qty', NO_NUMBER('qty')]]);
+      // The second's turn comes after it: the form is read again then, and that read fails.
+      await expect(second).rejects.toMatchObject({
+        code: 'operation-failed',
+        message: 'the form could not be read',
+      });
     } finally {
       session.destroy();
     }

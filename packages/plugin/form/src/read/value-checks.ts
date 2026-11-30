@@ -18,8 +18,8 @@
  * doesn't switch it off. It takes its turn on the form's queue, after the fills on their way:
  * their scripts have run, and the form shows what they wrote. Every part of its answer is of
  * the form as it shows when that turn comes. A form that could not be read, or whose last read
- * failed, has no answer: the check reads it again, rejects when that fails, and never calls it
- * valid.
+ * failed by then, has no answer: the check reads it again, rejects when that fails, and never
+ * calls it valid.
  */
 import { PluginError, toPluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormField } from '@embedpdf/engine-core/runtime';
@@ -140,10 +140,12 @@ export function createValueChecks(
   const validateValues: FormCapability['validateValues'] = async (options) => {
     throwIfCancelled(options);
     try {
-      await ctx.cancellable(options?.signal, formRead());
       return await ctx.cancellable(
         options?.signal,
         enqueue(async (): Promise<FormValuesValidation> => {
+          // Whether the form is read is asked when the check's turn comes, not when the check
+          // is asked for: a read that failed while it waited is made again here.
+          await formRead();
           // One form for the whole answer: what is required and missing is read from the form
           // the rules are given, before the first of them runs. A fill made while they run is
           // shown at once, and is no part of this check.
