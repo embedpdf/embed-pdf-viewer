@@ -51,10 +51,14 @@ export function numbersNamedBy(changes: readonly RequestedChange[]): number[] {
  * How many objects a request's changes may make for themselves (appearance
  * streams, fonts, the pages they insert, the files they embed), as the single
  * verbs estimated theirs: form writes regenerate many widget appearances,
- * inserted pages, embedded files and copied annotations and fields need
- * their own objects, every other write few.
+ * inserted pages, embedded files, copied annotations and fields and a field
+ * repeated on more pages need their own objects, every other write few.
  */
-export function objectNumberEstimateOf(changes: readonly RequestedChange[]): number {
+export function objectNumberEstimateOf(
+  changes: readonly RequestedChange[],
+  /** How many pages a repeat on every page may reach: the deployment's page limit. */
+  mostPages: number,
+): number {
   const forms = changes.some(
     ({ change }) => !isUndoChange(change) && change.ops.some((op) => op.type.startsWith('forms.')),
   );
@@ -64,6 +68,7 @@ export function objectNumberEstimateOf(changes: readonly RequestedChange[]): num
   let files = 0;
   let copies = 0;
   let fields = 0;
+  let repeats = 0;
   for (const { change } of changes) {
     if (isUndoChange(change)) continue;
     for (const op of change.ops) {
@@ -79,6 +84,8 @@ export function objectNumberEstimateOf(changes: readonly RequestedChange[]): num
         copies += op.refs.length;
       } else if (op.type === 'forms.copy') {
         fields += op.fields.length;
+      } else if (op.type === 'forms.repeat') {
+        repeats += op.pages === 'all' ? mostPages : op.pages.length;
       }
     }
   }
@@ -87,7 +94,8 @@ export function objectNumberEstimateOf(changes: readonly RequestedChange[]): num
     pages +
     OBJECT_NUMBER_ESTIMATES.embeddedFiles(files) +
     OBJECT_NUMBER_ESTIMATES.copiedAnnotations(copies) +
-    OBJECT_NUMBER_ESTIMATES.copiedFields(fields)
+    OBJECT_NUMBER_ESTIMATES.copiedFields(fields) +
+    OBJECT_NUMBER_ESTIMATES.repeatedPages(repeats)
   );
 }
 

@@ -1,10 +1,16 @@
-import type { PlacedWidget } from '@embedpdf/engine-core/runtime';
+import type { FormWidget, PlacedWidget, WidgetFlags } from '@embedpdf/engine-core/runtime';
 import { EngineError, EngineErrorCode, generateUuidV7 } from '@embedpdf/engine-core/runtime';
 import { NULL_PTR, type PdfRuntimeModule, type Ptr } from '@embedpdf/engine-runtime';
 
-import { objectNumberUnavailable } from '../../../document-session/DocumentSession';
+import {
+  objectNumberUnavailable,
+  type DocumentSession,
+} from '../../../document-session/DocumentSession';
+import { writeWidgetActions } from '../../actions/internal/writeWidgetActions';
+import { openAnnotRaw } from '../../annotations/internal/identity/resolveAnnotIndexRaw';
 import type { AnnotationWriteContext } from '../../annotations/internal/write/annotationWriteContext';
 import {
+  setAnnotFlags,
   setAnnotRect,
   writeAnnotString,
 } from '../../annotations/internal/write/annotationWritePrimitives';
@@ -12,7 +18,6 @@ import {
   applyWidgetStyle,
   setWidgetTurn,
 } from '../../annotations/internal/write/writeWidgetAnnotation';
-import { writeWidgetActions } from '../../actions/internal/writeWidgetActions';
 
 const WIDGET_SUBTYPE_CODE = 20; // FPDF_ANNOT_WIDGET
 
@@ -62,5 +67,21 @@ export function createUnattachedWidget(
     return widgetObjectNumber;
   } finally {
     fn.FPDFPage_CloseAnnot(annotPtr);
+  }
+}
+
+/** A new widget's flags, as its source has them: a create writes none. */
+export function writeWidgetFlags(
+  runtime: PdfRuntimeModule,
+  session: DocumentSession,
+  widget: FormWidget,
+  flags: WidgetFlags,
+): void {
+  if (!widget.ref) return;
+  const annotPtr = openAnnotRaw(runtime, session, widget.ref);
+  try {
+    setAnnotFlags(runtime.fn, annotPtr, flags);
+  } finally {
+    runtime.fn.FPDFPage_CloseAnnot(annotPtr);
   }
 }

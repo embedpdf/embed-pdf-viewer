@@ -9,6 +9,7 @@ import type {
   FormField,
   FormFieldPatch,
   FormFieldValue,
+  FormWidget,
   MetadataPatch,
   OutlineItemPatch,
   OutlineItemRef,
@@ -44,6 +45,8 @@ export type ReverseStep =
   | FieldRestoreStep
   | WidgetRestoreStep
   | WidgetDeleteStep
+  | RepeatedWidgetsStep
+  | RepeatedFieldsStep
   | CalculationOrderStep
   | MetadataRevertStep
   | OutlineRemoveStep
@@ -222,6 +225,54 @@ export interface WidgetDeleteStep {
   readonly kind: 'widget.delete';
   readonly widget: AnnotationRef;
   readonly left: WidgetAnnotation<PdfCoordinates>;
+}
+
+/**
+ * Takes away the widgets a repeat added to a field (its undo), or brings
+ * them back (its redo), as one step however many pages there are. Each
+ * widget leaves or joins its page through the page's own list of
+ * annotations, wherever the file keeps that list, and the field's dictionary
+ * goes back to what it was before or after. Left alone when the field
+ * changed since.
+ */
+export interface RepeatedWidgetsStep {
+  readonly kind: 'widgets.repeat';
+  /** `'remove'` takes the widgets off their pages; `'restore'` puts them back. */
+  readonly direction: 'remove' | 'restore';
+  readonly fieldObjectNumber: number;
+  /** The widgets the repeat added, page by page. */
+  readonly added: readonly FormWidget[];
+  /** A merged field's widget as it was, and the widget it became at its new number. */
+  readonly moved: readonly FormWidget[];
+  /**
+   * The field's dictionary, and for a merged field its page's and its split
+   * widget's: before, and as the step before this one left them.
+   */
+  readonly objects: readonly CapturedObject[];
+  /** For a restore: each page's widgets as they were on it, with their places in its list. */
+  readonly captures: readonly { readonly page: PageRef; readonly capture: Uint8Array }[];
+}
+
+/**
+ * Takes away the fields a repeat made (its undo), or brings them back (its
+ * redo), as one step however many pages there are: the form is read once,
+ * not once for each field. A field that changed since stays, as a single
+ * field's does; so does one whose name another field took, or whose page is
+ * gone, when they come back.
+ */
+export interface RepeatedFieldsStep {
+  readonly kind: 'fields.repeat';
+  /** `'remove'` deletes the fields; `'restore'` brings them back. */
+  readonly direction: 'remove' | 'restore';
+  /** For a remove: each field as the step before left it, page by page. */
+  readonly left: readonly FormField<PdfCoordinates>[];
+  /** For a restore: each field as its delete removed it, with its name and its widgets' pages. */
+  readonly captures: readonly {
+    readonly objectNumber: number;
+    readonly name: string;
+    readonly pages: readonly PageRef[];
+    readonly capture: Uint8Array;
+  }[];
 }
 
 /** Deletes a field a create or an import made, when nobody changed it since. */
@@ -447,6 +498,13 @@ export function recordBytes(record: ChangeRecord): number {
       case 'field.restore':
       case 'outline.restore':
         bytes += step.capture.byteLength;
+        break;
+      case 'widgets.repeat':
+        objects(step.objects);
+        for (const { capture } of step.captures) bytes += capture.byteLength;
+        break;
+      case 'fields.repeat':
+        for (const { capture } of step.captures) bytes += capture.byteLength;
         break;
       case 'outline.remove':
         objects(step.left);

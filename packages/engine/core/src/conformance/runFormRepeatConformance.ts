@@ -1,0 +1,479 @@
+import { pdfOf } from './pdfOf';
+import type { ConformanceTestRunner } from './runMetadataConformance';
+import type { WidgetAnnotation } from '../annotation/kinds/widget';
+import type { DocumentHandle } from '../engine/DocumentHandle';
+import type { Engine } from '../engine/Engine';
+import type { DocumentEvent } from '../events/DocumentEvent';
+import type { FormField } from '../forms/field';
+import { annotationKey } from '../identity/annotationKey';
+import type { AnnotationRef } from '../identity/AnnotationRef';
+import { toPageRef, type PageRef } from '../identity/PageRef';
+
+/**
+ * Four pages and no form: two of 300 × 300 (3 and 4), one of 300 × 300 shown
+ * turned 90° (`/Rotate 90`, page 5), and one of 200 × 150 (6).
+ */
+export const REPEAT_PAGES_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 7 0 R /Resources << >> >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 7 0 R /Resources << >> >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Rotate 90 /Contents 7 0 R ' +
+    '/Resources << >> >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 7 0 R /Resources << >> >>',
+  '<< /Length 0 >>\nstream\n\nendstream',
+]);
+
+/**
+ * Three pages of 300 × 300 that each hold a link, kept three ways: none on
+ * page 3, on page 4 in a list of annotations that is an object of its own
+ * (`/Annots 7 0 R`), on page 5 in a list in the page (`/Annots [8 0 R]`).
+ */
+const LINKED_PAGES_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 6 0 R /Resources << >> >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 6 0 R /Resources << >> ' +
+    '/Annots 7 0 R >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 6 0 R /Resources << >> ' +
+    '/Annots [9 0 R] >>',
+  '<< /Length 0 >>\nstream\n\nendstream',
+  '[8 0 R]',
+  '<< /Type /Annot /Subtype /Link /Rect [10 10 60 30] /Border [0 0 0] ' +
+    '/A << /S /URI /URI (https://example.com/a) >> >>',
+  '<< /Type /Annot /Subtype /Link /Rect [10 10 60 30] /Border [0 0 0] ' +
+    '/A << /S /URI /URI (https://example.com/b) >> >>',
+]);
+
+const FIRST = toPageRef(3);
+const SECOND = toPageRef(4);
+const TURNED = toPageRef(5);
+const SMALL = toPageRef(6);
+
+export interface FormRepeatConformanceOptions {
+  label: string;
+  /** Build a fresh engine for this suite. The suite tears it down at the end. */
+  makeEngine: () => Promise<Engine> | Engine;
+  /** Open `pdf`, fresh for each call, with write access. */
+  open: (engine: Engine, pdf: Uint8Array) => Promise<DocumentHandle>;
+}
+
+/**
+ * A field on more pages (`doc.forms.repeat`), on both engines. One call is
+ * one op: a field with a value gets one more widget on each page, an image
+ * field becomes a field on each, each copy stands where its page shows the
+ * original and reads the same way, and all of it is one `forms.widgetAdded`
+ * for the field (or a `forms.created` for each field made), one undo and one
+ * redo. A call that is
+ * refused writes nothing.
+ */
+export function runFormRepeatConformance(
+  runner: ConformanceTestRunner,
+  options: FormRepeatConformanceOptions,
+): void {
+  const { describe, test, beforeAll, afterAll, expect } = runner;
+
+  describe(`form repeat conformance: ${options.label}`, () => {
+    let engine: Engine;
+
+    beforeAll(async () => {
+      engine = await options.makeEngine();
+    });
+
+    afterAll(async () => {
+      if (engine) await engine.destroy();
+    });
+
+    const withDocument = async (
+      run: (doc: DocumentHandle) => Promise<void>,
+      pdf: Uint8Array = REPEAT_PAGES_PDF,
+    ): Promise<void> => {
+      const doc = await options.open(engine, pdf.slice());
+      try {
+        await run(doc);
+      } finally {
+        await doc.close();
+      }
+    };
+
+    const take = async (doc: DocumentHandle, count: number): Promise<number[]> => {
+      await doc.objectNumbers.reserve(count);
+      return Array.from({ length: count }, () => doc.objectNumbers.take()!);
+    };
+    const box = (x: number, y: number, width = 100, height = 20) => ({ x, y, width, height });
+    /** The rows of a field's widgets, in the field's order. */
+    const rowsOf = async (doc: DocumentHandle, field: FormField): Promise<WidgetAnnotation[]> => {
+      const { widgets } = await doc.forms.list();
+      const byKey = new Map(widgets.map((row) => [annotationKey(row.ref), row]));
+      return field.widgets.map((widget) => byKey.get(annotationKey(widget.ref!))!);
+    };
+    const widgetAt = (page: PageRef, objectNumber: number): AnnotationRef => ({
+      kind: 'objectNumber',
+      page,
+      objectNumber,
+    });
+    const namesOf = async (doc: DocumentHandle): Promise<string[]> =>
+      (await doc.forms.list()).fields.map((field) => field.name);
+    const listen = (doc: DocumentHandle): DocumentEvent[] => {
+      const events: DocumentEvent[] = [];
+      doc.events.subscribe((event) => events.push(event));
+      return events;
+    };
+
+    test('a field with a value gets one more widget on every page, as one op, one event and one undo', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [{ page: FIRST, rect: box(40, 60), color: '#1d4ed8' }],
+        });
+        await doc.forms.setValue(field.ref, { value: 'REF-7' });
+        const before = await doc.forms.list();
+        const numbers = await take(doc, 3);
+        const events = listen(doc);
+
+        const result = await doc.forms.repeat(field.ref, {
+          pages: 'all',
+          objectNumbers: numbers,
+          opId: 'repeat-1',
+        });
+
+        expect(result.as).toBe('boxes');
+        expect(result.meta).toMatchObject({ opId: 'repeat-1', undoable: true });
+        expect(result.dropped).toEqual([]);
+        // The field as it is now, and only the new widgets' rows.
+        const after = await doc.forms.get(field.ref);
+        expect(result.fields).toEqual([after]);
+        expect(after.kind === 'text' && after.value).toBe('REF-7');
+        expect(after.widgets.map((widget) => widget.page)).toEqual([FIRST, SECOND, TURNED, SMALL]);
+        const rows = await rowsOf(doc, after);
+        expect(result.widgets).toEqual(rows.slice(1));
+        expect(rows.slice(1).map((row) => row.ref)).toEqual([
+          widgetAt(SECOND, numbers[0]!),
+          widgetAt(TURNED, numbers[1]!),
+          widgetAt(SMALL, numbers[2]!),
+        ]);
+        expect(rows[1]).toMatchObject({ rect: box(40, 60), color: '#1d4ed8' });
+        // On the page shown turned 90: where the reader sees the first one, read upright.
+        expect(rows[2]).toMatchObject({
+          rect: { x: 60, y: 160, width: 20, height: 100 },
+          rotation: 270,
+          color: '#1d4ed8',
+        });
+        expect(rows[3]).toMatchObject({ rect: box(40, 60) });
+
+        // One event for the field, with the new rows.
+        expect(events.map((event) => event.type)).toEqual(['forms.widgetAdded']);
+        const [event] = events;
+        expect(event).toMatchObject({ field: after, widgets: rows.slice(1) });
+        expect(event && 'origin' in event && event.origin.transaction).toEqual({
+          id: 'repeat-1',
+          index: 0,
+          count: 1,
+        });
+
+        // One undo takes every copy away, and says so in one event that names them.
+        events.length = 0;
+        const undo = await doc.apply({ undoOf: 'repeat-1' });
+        expect(await doc.forms.list()).toEqual(before);
+        expect(undo.items).toHaveLength(1);
+        expect(undo.items[0]).toMatchObject({
+          type: 'forms.repeat',
+          as: 'boxes',
+          undone: true,
+          widgets: [],
+        });
+        expect(events.map((each) => each.type)).toEqual(['forms.widgetRemoved']);
+        expect(
+          events[0] && 'meta' in events[0] && 'changedWidgets' in events[0].meta
+            ? events[0].meta.changedWidgets.map((widget) => widget.objectNumber)
+            : null,
+        ).toEqual(numbers);
+
+        // A redo brings them back, under the same numbers, and says they were added.
+        events.length = 0;
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(redo.items[0]).toMatchObject({ type: 'forms.repeat', widgets: rows.slice(1) });
+        expect('undone' in redo.items[0]!).toBe(false);
+        expect(events.map((each) => each.type)).toEqual(['forms.widgetAdded']);
+        expect(await rowsOf(doc, await doc.forms.get(field.ref))).toEqual(rows);
+
+        // Every page shows it now: repeating again changes nothing.
+        events.length = 0;
+        const again = await doc.forms.repeat(field.ref, { pages: 'all' });
+        expect(again).toMatchObject({ as: 'boxes', fields: [], widgets: [] });
+        expect(events).toHaveLength(0);
+        expect((await doc.forms.get(field.ref)).widgets).toHaveLength(4);
+      });
+    });
+
+    test('an image field becomes a field on each page, moved where its page is shown turned', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'pushbutton',
+          name: 'initials',
+          takesImage: true,
+          required: true,
+          purpose: 'initials',
+          placeholder: 'Initial here',
+          widgets: [{ page: FIRST, rect: box(220, 260, 60, 30) }],
+        });
+        const before = await doc.forms.list();
+        const numbers = await take(doc, 4);
+        const events = listen(doc);
+
+        const result = await doc.forms.repeat(field.ref, {
+          pages: [FIRST, SECOND, TURNED],
+          objectNumbers: numbers,
+        });
+
+        // Left to itself, a mark is made on each page: fields. The field's own page gets none.
+        expect(result.as).toBe('fields');
+        expect(await namesOf(doc)).toEqual(['initials', 'initials_2', 'initials_3']);
+        const { fields } = await doc.forms.list();
+        expect(result.fields).toEqual(fields.slice(1));
+        for (const copy of fields.slice(1)) {
+          expect(copy).toMatchObject({
+            kind: 'pushbutton',
+            takesImage: true,
+            hasImage: false,
+            required: true,
+            purpose: 'initials',
+            placeholder: 'Initial here',
+          });
+          expect(copy.widgets).toHaveLength(1);
+        }
+        expect(fields[1]!.ref).toEqual({ kind: 'objectNumber', objectNumber: numbers[0]! });
+        expect(fields[2]!.ref).toEqual({ kind: 'objectNumber', objectNumber: numbers[2]! });
+        const second = (await rowsOf(doc, fields[1]!))[0]!;
+        const turned = (await rowsOf(doc, fields[2]!))[0]!;
+        expect(second).toMatchObject({
+          ref: widgetAt(SECOND, numbers[1]!),
+          rect: box(220, 260, 60, 30),
+        });
+        expect(turned).toMatchObject({
+          ref: widgetAt(TURNED, numbers[3]!),
+          rect: { x: 260, y: 20, width: 30, height: 60 },
+          rotation: 270,
+        });
+        expect(result.widgets).toEqual([second, turned]);
+
+        // One `forms.created` for each field, as a copy fires, in one transaction.
+        expect(events.map((event) => event.type)).toEqual(['forms.created', 'forms.created']);
+        events.forEach((event, index) => {
+          expect('origin' in event && event.origin.transaction).toEqual({
+            id: result.meta.opId,
+            index,
+            count: 2,
+          });
+        });
+
+        // One undo takes both fields away, as one step: its one item names the fields that
+        // went, and each has its `forms.deleted`.
+        events.length = 0;
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+        expect(undo.items).toHaveLength(1);
+        expect(undo.items[0]).toMatchObject({
+          type: 'forms.repeat',
+          as: 'fields',
+          undone: true,
+          fields: fields.slice(1),
+          widgets: [],
+        });
+        expect(events.map((event) => event.type)).toEqual(['forms.deleted', 'forms.deleted']);
+        expect(events.map((event) => 'deleted' in event && event.deleted)).toEqual([
+          fields[1]!.ref,
+          fields[2]!.ref,
+        ]);
+
+        // A redo brings back the same fields, under the same numbers.
+        events.length = 0;
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(redo.items).toHaveLength(1);
+        expect((await doc.forms.list()).fields).toEqual(fields);
+        expect(events.map((event) => event.type)).toEqual(['forms.created', 'forms.created']);
+        await doc.apply({ undoOf: redo.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+      });
+    });
+
+    test('`as` says what a page gets, whatever the field holds', async () => {
+      await withDocument(async (doc) => {
+        const { field: reference } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [{ page: FIRST, rect: box(40, 60) }],
+        });
+        await doc.forms.setValue(reference.ref, { value: 'REF-7' });
+        const asFields = await doc.forms.repeat(reference.ref, { pages: [SECOND], as: 'fields' });
+        expect(asFields.as).toBe('fields');
+        // A new field has its original's settings, and no value.
+        expect(asFields.fields).toHaveLength(1);
+        expect(asFields.fields[0]).toMatchObject({ kind: 'text', name: 'reference_2', value: '' });
+        expect((await doc.forms.get(reference.ref)).widgets).toHaveLength(1);
+
+        const { field: initials } = await doc.forms.create({
+          kind: 'pushbutton',
+          name: 'initials',
+          takesImage: true,
+          widgets: [{ page: FIRST, rect: box(220, 260, 60, 30) }],
+        });
+        const asBoxes = await doc.forms.repeat(initials.ref, { pages: [SECOND], as: 'boxes' });
+        expect(asBoxes.as).toBe('boxes');
+        // One image field in two places: the new place takes the picture too.
+        expect(asBoxes.fields[0]).toMatchObject({ name: 'initials', takesImage: true });
+        expect(asBoxes.fields[0]!.widgets.map((widget) => widget.page)).toEqual([FIRST, SECOND]);
+        expect(await namesOf(doc)).toEqual(['reference', 'reference_2', 'initials']);
+      });
+    });
+
+    test('what is repeated is what the first page shows, kept on a smaller page', async () => {
+      await withDocument(async (doc) => {
+        // A header and a footer on the first page, and a third widget on the second.
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [
+            { page: FIRST, rect: box(40, 20) },
+            { page: FIRST, rect: box(190, 270) },
+            { page: SECOND, rect: box(10, 10) },
+          ],
+        });
+        // A create writes no flags: the footer is hidden after.
+        await doc.forms.updateWidget(field.widgets[1]!.ref!, { hidden: true });
+        const result = await doc.forms.repeat(field.ref, { pages: 'all' });
+
+        // The second page shows the field already: only the other two get it.
+        const after = await doc.forms.get(field.ref);
+        expect(after.widgets.map((widget) => widget.page)).toEqual([
+          FIRST,
+          FIRST,
+          SECOND,
+          TURNED,
+          TURNED,
+          SMALL,
+          SMALL,
+        ]);
+        expect(result.widgets).toHaveLength(4);
+        const rows = await rowsOf(doc, after);
+        // On the smaller page the footer would stand past the edge: it is moved in.
+        expect(rows[5]).toMatchObject({ rect: box(40, 20), hidden: false });
+        expect(rows[6]).toMatchObject({ rect: box(100, 130), hidden: true });
+      });
+    });
+
+    test('a checkbox and a radio group show one value on every page', async () => {
+      await withDocument(async (doc) => {
+        const { field: agree } = await doc.forms.create({
+          kind: 'checkbox',
+          name: 'agree',
+          widgets: [{ page: FIRST, rect: box(40, 20, 16, 16) }],
+        });
+        await doc.forms.setValue(agree.ref, { checked: true });
+        await doc.forms.repeat(agree.ref, { pages: [SECOND, SMALL] });
+        const checked = await doc.forms.get(agree.ref);
+        expect(checked.widgets.map((widget) => 'checked' in widget && widget.checked)).toEqual([
+          true,
+          true,
+          true,
+        ]);
+
+        const { field } = await doc.forms.create({
+          kind: 'radio',
+          name: 'plan',
+          widgets: [
+            { page: FIRST, rect: box(40, 60, 16, 16), exportValue: 'monthly' },
+            { page: FIRST, rect: box(40, 90, 16, 16), exportValue: 'yearly' },
+          ],
+        });
+        const before = await doc.forms.list();
+        const result = await doc.forms.repeat(field.ref, { pages: [SECOND] });
+        // The group is told to switch the buttons of one value together, in the same op.
+        expect(result.fields[0]).toMatchObject({ kind: 'radio', radiosInUnison: true });
+
+        // One undo takes the buttons away and puts the group back as it was.
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+        await doc.apply({ undoOf: undo.meta.opId });
+
+        await doc.forms.setValue(field.ref, { value: 'yearly' });
+        const chosen = await doc.forms.get(field.ref);
+        expect(chosen).toMatchObject({ kind: 'radio', radiosInUnison: true, value: 'yearly' });
+        expect(
+          chosen.widgets.map((widget) => ('checked' in widget ? widget.checked : null)),
+        ).toEqual([false, true, false, true]);
+      });
+    });
+
+    test('one undo takes the widgets off every page, however the file keeps a page’s annotations', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [{ page: FIRST, rect: box(40, 60) }],
+        });
+        const linksOf = async (): Promise<number[]> =>
+          Promise.all(
+            [SECOND, TURNED].map(
+              async (page) => (await doc.page(page).annotations.list()).annotations.length,
+            ),
+          );
+        const before = await doc.forms.list();
+        expect(await linksOf()).toEqual([1, 1]);
+
+        const result = await doc.forms.repeat(field.ref, { pages: 'all' });
+        expect(result.widgets.map((row) => row.page)).toEqual([SECOND, TURNED]);
+        const repeated = await doc.forms.list();
+
+        // The widgets leave both pages, and each page's link stays.
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+        expect(await linksOf()).toEqual([1, 1]);
+        // A redo puts them back as they were, and the undo of that takes them away again.
+        const redo = await doc.apply({ undoOf: undo.meta.opId });
+        expect(await doc.forms.list()).toEqual(repeated);
+        await doc.apply({ undoOf: redo.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+        expect(await linksOf()).toEqual([1, 1]);
+      }, LINKED_PAGES_PDF);
+    });
+
+    test('a call that is refused writes nothing', async () => {
+      await withDocument(async (doc) => {
+        const { field } = await doc.forms.create({
+          kind: 'text',
+          name: 'reference',
+          widgets: [{ page: FIRST, rect: box(40, 60) }],
+        });
+        const { field: signature } = await doc.forms.create({
+          kind: 'signature',
+          name: 'sign-here',
+          widgets: [{ page: FIRST, rect: box(40, 200, 120, 40) }],
+        });
+        const before = await doc.forms.list();
+        const events = listen(doc);
+
+        // A signer signs once.
+        await expect(doc.forms.repeat(signature.ref, { pages: 'all' })).rejects.toMatchObject({
+          code: 'InvalidArg',
+        });
+        // No such page, though the one before it is there.
+        await expect(
+          doc.forms.repeat(field.ref, { pages: [SECOND, toPageRef(4000)] }),
+        ).rejects.toMatchObject({ code: 'NotFound' });
+        // No such field.
+        await expect(
+          doc.forms.repeat({ kind: 'fqn', name: 'nobody' }, { pages: 'all' }),
+        ).rejects.toMatchObject({ code: 'NotFound' });
+        // Numbers for another count of copies.
+        await expect(
+          doc.forms.repeat(field.ref, { pages: 'all', objectNumbers: await take(doc, 2) }),
+        ).rejects.toMatchObject({ code: 'InvalidArg' });
+
+        expect(await doc.forms.list()).toEqual(before);
+        expect(events).toHaveLength(0);
+      });
+    });
+  });
+}

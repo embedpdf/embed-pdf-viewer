@@ -25268,6 +25268,47 @@
             "properties": {
               "type": {
                 "type": "string",
+                "enum": ["forms.repeat"]
+              },
+              "field": {
+                "$ref": "#/components/schemas/FormFieldRef"
+              },
+              "pages": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["all"]
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/PageRef"
+                    },
+                    "minItems": 1
+                  }
+                ]
+              },
+              "as": {
+                "type": "string",
+                "enum": ["boxes", "fields"]
+              },
+              "objectNumbers": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "exclusiveMinimum": true,
+                  "minimum": 0
+                }
+              }
+            },
+            "required": ["type", "field", "pages"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
                 "enum": ["forms.update"]
               },
               "field": {
@@ -25708,48 +25749,48 @@
                   "y": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items"
                     }
                   },
                   "distance": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items"
                     }
                   },
                   "area": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items"
                     }
                   },
                   "angle": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items"
                     }
                   },
                   "slope": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items"
                     }
                   },
                   "origin": {
                     "type": "object",
                     "properties": {
                       "x": {
-                        "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items/properties/conversion"
+                        "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items/properties/conversion"
                       },
                       "y": {
-                        "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items/properties/conversion"
+                        "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items/properties/conversion"
                       }
                     },
                     "required": ["x", "y"],
                     "additionalProperties": false
                   },
                   "cyx": {
-                    "$ref": "#/components/schemas/ChangeOp/anyOf/28/properties/measure/properties/x/items/properties/conversion"
+                    "$ref": "#/components/schemas/ChangeOp/anyOf/29/properties/measure/properties/x/items/properties/conversion"
                   }
                 },
                 "required": ["subtype", "x", "distance", "area"],
@@ -25974,6 +26015,7 @@
                   "forms.reset",
                   "forms.create",
                   "forms.copy",
+                  "forms.repeat",
                   "forms.update",
                   "forms.delete",
                   "forms.addWidget",
@@ -26424,6 +26466,39 @@
             "properties": {
               "type": {
                 "type": "string",
+                "enum": ["forms.repeat"]
+              },
+              "undone": {
+                "type": "boolean"
+              },
+              "as": {
+                "type": "string",
+                "enum": ["boxes", "fields"]
+              },
+              "fields": {
+                "$ref": "#/components/schemas/ChangeItem/anyOf/12/properties/fields"
+              },
+              "widgets": {
+                "$ref": "#/components/schemas/ChangeItem/anyOf/12/properties/widgets"
+              },
+              "dropped": {
+                "$ref": "#/components/schemas/ChangeItem/anyOf/12/properties/dropped"
+              },
+              "calculationOrder": {
+                "$ref": "#/components/schemas/ChangeItem/anyOf/12/properties/calculationOrder"
+              },
+              "meta": {
+                "$ref": "#/components/schemas/FormMutationMeta"
+              }
+            },
+            "required": ["type", "as", "fields", "widgets", "dropped", "meta"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
                 "enum": ["forms.update"]
               },
               "skipped": {
@@ -26568,7 +26643,7 @@
                 "$ref": "#/components/schemas/FormField"
               },
               "widgets": {
-                "$ref": "#/components/schemas/ChangeItem/anyOf/18/properties/widgets"
+                "$ref": "#/components/schemas/ChangeItem/anyOf/19/properties/widgets"
               },
               "meta": {
                 "$ref": "#/components/schemas/FormMutationMeta"
@@ -26936,48 +27011,48 @@
                   "y": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items"
                     }
                   },
                   "distance": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items"
                     }
                   },
                   "area": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items"
                     }
                   },
                   "angle": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items"
                     }
                   },
                   "slope": {
                     "type": "array",
                     "items": {
-                      "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items"
+                      "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items"
                     }
                   },
                   "origin": {
                     "type": "object",
                     "properties": {
                       "x": {
-                        "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items/properties/conversion"
+                        "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items/properties/conversion"
                       },
                       "y": {
-                        "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items/properties/conversion"
+                        "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items/properties/conversion"
                       }
                     },
                     "required": ["x", "y"],
                     "additionalProperties": false
                   },
                   "cyx": {
-                    "$ref": "#/components/schemas/ChangeItem/anyOf/33/properties/measure/properties/x/items/properties/conversion"
+                    "$ref": "#/components/schemas/ChangeItem/anyOf/34/properties/measure/properties/x/items/properties/conversion"
                   }
                 },
                 "required": ["subtype", "x", "distance", "area"],
@@ -27074,7 +27149,7 @@
                 "enum": ["pages.insert"]
               },
               "insertedPages": {
-                "$ref": "#/components/schemas/ChangeItem/anyOf/36/properties/insertedPages"
+                "$ref": "#/components/schemas/ChangeItem/anyOf/37/properties/insertedPages"
               },
               "layout": {
                 "$ref": "#/components/schemas/PageListSnapshot"
@@ -27094,7 +27169,7 @@
                 "enum": ["pages.copy"]
               },
               "insertedPages": {
-                "$ref": "#/components/schemas/ChangeItem/anyOf/36/properties/insertedPages"
+                "$ref": "#/components/schemas/ChangeItem/anyOf/37/properties/insertedPages"
               },
               "layout": {
                 "$ref": "#/components/schemas/PageListSnapshot"

@@ -19,6 +19,7 @@ export { planAnnotationCopy } from './transfer/planAnnotationCopy';
 export type { AnnotationCopyCreates, PlannedCopyCreate } from './transfer/planAnnotationCopy';
 export { planFormImport, planFormValuesImport } from './transfer/planFormImport';
 export { planFormCopy } from './transfer/planFormCopy';
+export { planFormRepeat } from './transfer/planFormRepeat';
 export type {
   FormImportPlan,
   FormValuesImportTarget,

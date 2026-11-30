@@ -23,6 +23,7 @@ export const CHANGE_KIND_SINCE: Partial<Record<ChangeKind, string>> = {
   'annotations.copy': '3.2',
   'forms.copy': '3.2',
   'forms.setButtonImage': BUTTON_IMAGE_AND_LAYOUT_SINCE,
+  'forms.repeat': '3.5',
 };
 
 /** The version every kind without a row in {@link CHANGE_KIND_SINCE} arrived in. */

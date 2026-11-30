@@ -29,6 +29,7 @@ import {
   isWritableFormat,
   type FieldAssignment,
   type FormField,
+  type FormImportDrop,
   type FormFieldFormat,
   type FormFieldPatch,
   type FormFieldRef,
@@ -36,6 +37,7 @@ import {
   type FormMutationMeta,
   type AnnotationRef,
   type FormWidget,
+  type PageRef,
   type PdfCoordinates,
   type RecordedOp,
   type WidgetAnnotation,
@@ -66,6 +68,7 @@ import { promoteInlineAnnotations } from '../../annotations/internal/write/promo
 import { FormCopier } from '../../forms/FormCopier';
 import { FormImporter } from '../../forms/FormImporter';
 import { FormMutator } from '../../forms/FormMutator';
+import { FormRepeater } from '../../forms/FormRepeater';
 import {
   orderBack,
   readCalculationOrder,
@@ -85,6 +88,8 @@ import type {
   FieldRemoveStep,
   FieldRestoreStep,
   ObjectsRevertStep,
+  RepeatedFieldsStep,
+  RepeatedWidgetsStep,
   ReverseStep,
   RevertFallback,
   StepRights,
@@ -245,6 +250,285 @@ export function copyFields(ctx: ChangeContext, op: Op<'forms.copy'>): Done {
     }),
   );
   return { item: { type: 'forms.copy', ...result }, reverse: reverse.reverse() };
+}
+
+/**
+ * `forms.repeat`: a field on more pages (see `FormRepeater`). Its reverse is
+ * one step either way, so an undo costs what the repeat cost. As fields
+ * ({@link repeatFieldsBack}) the fields it made are deleted together. As
+ * boxes ({@link repeatWidgetsBack}) the new widgets leave their pages and
+ * the field's dictionary goes back as it was: only that dictionary is
+ * captured, so the record stays small however many pages there are.
+ */
+export function repeatField(ctx: ChangeContext, op: Op<'forms.repeat'>): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  const repeater = new FormRepeater(ctx.runtime, ctx.session, ctx.fonts);
+  const plan = repeater.plan(
+    {
+      field: op.field,
+      pages: op.pages,
+      ...(op.as ? { as: op.as } : {}),
+      ...(op.objectNumbers ? { objectNumbers: op.objectNumbers } : {}),
+      mayScript: allowsCapability(ctx.authority, 'doc.forms.script'),
+      limits: ctx.limits,
+    },
+    ctx.signal,
+  );
+  const dropped = [...plan.dropped];
+  if (plan.pages.length === 0) {
+    const meta = formMutationMeta(ctx.session.writeStamp(), [], []);
+    return {
+      item: { type: 'forms.repeat', as: plan.as, fields: [], widgets: [], dropped, meta },
+      reverse: [],
+    };
+  }
+  if (plan.as === 'fields') {
+    const made = repeater.createFields(
+      plan,
+      {
+        ...(op.objectNumbers ? { objectNumbers: op.objectNumbers } : {}),
+        actor: ctx.authority.identity,
+        // A new field is the caller's own create: it keeps the field's
+        // assignment when the caller may give it.
+        assignmentOf: (assignment) => newFieldAssignment(ctx, assignment),
+      },
+      ctx.signal,
+    );
+    return {
+      item: { type: 'forms.repeat', as: 'fields', ...made, dropped },
+      reverse: [{ kind: 'fields.repeat', direction: 'remove', left: made.fields, captures: [] }],
+    };
+  }
+
+  const before = readField(ctx, op.field);
+  // The widget a merged field is: adding one moves it to a new number on its page.
+  const merged = (before.field.widgets as FormWidget[]).filter(
+    (widget) => widget.objectNumber === before.objectNumber,
+  );
+  const pending = captureBefore(ctx.runtime, ctx.session, [
+    { objectNumber: before.objectNumber, deep: WIDGET_KEYS },
+    ...merged.flatMap((widget) =>
+      widget.page ? [{ objectNumber: widget.page.objectNumber, deep: [] }] : [],
+    ),
+  ]);
+  const { added, split } = repeater.addBoxes(plan, op.objectNumbers, ctx.signal);
+  const objects = captureAfter(ctx.runtime, ctx.session, [
+    ...pending,
+    ...split.map((widget) => ({
+      objectNumber: widget.objectNumber,
+      deep: WIDGET_KEYS,
+      before: null,
+    })),
+  ]);
+  const moved = [...merged, ...split];
+  return {
+    item: repeatedBoxes(ctx, before.objectNumber, [...moved, ...added], dropped),
+    reverse: [
+      {
+        kind: 'widgets.repeat',
+        direction: 'remove',
+        fieldObjectNumber: before.objectNumber,
+        added,
+        moved,
+        objects,
+        captures: [],
+      },
+    ],
+  };
+}
+
+/**
+ * A repeat's widgets taken away again (its undo) or brought back (its redo),
+ * when the field still reads as the step before left it. Each widget leaves
+ * its page through the page's list of annotations and is captured as it
+ * goes, so the redo puts it back at its place under its number; then the
+ * field's dictionary goes back. A page that is gone took its widgets with it.
+ */
+export function repeatWidgetsBack(ctx: ChangeContext, step: RepeatedWidgetsStep): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  if (!unchangedSince(ctx.runtime, ctx.session, step.objects))
+    return leftAlone(ctx, 'forms.repeat');
+  const { fn } = ctx.runtime;
+  const docPtr = ctx.session.requireDocPtr();
+  const pageIndexOf = (page: PageRef): number | null => {
+    try {
+      return ctx.session.resolvePageRef(page).pageIndex;
+    } catch {
+      return null;
+    }
+  };
+  const removes = step.direction === 'remove';
+  const captures: { page: PageRef; capture: Uint8Array }[] = [];
+  if (removes) {
+    const byPage = new Map<number, FormWidget[]>();
+    for (const widget of step.added) {
+      if (!widget.page) continue;
+      const list = byPage.get(widget.page.objectNumber) ?? [];
+      list.push(widget);
+      byPage.set(widget.page.objectNumber, list);
+    }
+    for (const [pageObjectNumber, widgets] of byPage) {
+      const page = widgets[0]!.page!;
+      if (pageIndexOf(page) === null) continue;
+      // An annotation born inline is named by its place: it gets a number before entries move.
+      promoteInlineAnnotations(ctx.runtime, ctx.session, pageObjectNumber);
+      const pageIndex = pageIndexOf(page)!;
+      const indexes = widgets
+        .map((widget) =>
+          fn.EPDFPage_GetAnnotIndexByObjectNumberRaw(docPtr, pageIndex, widget.objectNumber),
+        )
+        .filter((index) => index >= 0)
+        .sort((left, right) => left - right);
+      if (indexes.length === 0) continue;
+      captures.push({ page, capture: exportAnnots(ctx.runtime, docPtr, pageIndex, indexes) });
+      // The last first, so the places of the ones still to go hold.
+      for (const index of [...indexes].reverse()) {
+        if (!fn.EPDFPage_RemoveAnnotRaw(docPtr, pageIndex, index)) {
+          throw new EngineError(
+            EngineErrorCode.Unknown,
+            `a repeated widget could not leave page ${pageObjectNumber}`,
+          );
+        }
+      }
+    }
+  } else {
+    // Every page is checked before the first widget goes back.
+    const targets = step.captures.map(({ page, capture }) => ({
+      pageIndex: pageIndexOf(page),
+      capture,
+    }));
+    if (targets.some(({ pageIndex }) => pageIndex === null)) return leftAlone(ctx, 'forms.repeat');
+    for (const { pageIndex, capture } of targets) {
+      importAnnots(ctx.runtime, docPtr, pageIndex!, capture);
+    }
+  }
+  ctx.session.invalidateDerived();
+  const objects = revertObjects(ctx.runtime, ctx.session, step.objects);
+  return {
+    item: repeatedBoxes(ctx, step.fieldObjectNumber, [...step.moved, ...step.added], [], removes),
+    reverse: [
+      {
+        ...step,
+        direction: removes ? 'restore' : 'remove',
+        objects,
+        captures: removes ? captures : [],
+      },
+    ],
+  };
+}
+
+/**
+ * A repeat's fields taken away again (its undo) or brought back (its redo),
+ * with the form read once for all of them. A remove deletes each field that
+ * still reads as the step before left it, capturing it as it goes; a restore
+ * brings back each whose name is free and whose pages are there. The undo's
+ * item names the fields that went in `fields`, each as it was.
+ */
+export function repeatFieldsBack(ctx: ChangeContext, step: RepeatedFieldsStep): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  const docPtr = ctx.session.requireDocPtr();
+  if (step.direction === 'remove') {
+    const going = step.left.flatMap((left) => {
+      const now = tryReadFieldByNumber(ctx, numberOf(left.ref));
+      return now && valuesEqual(now.field, left) ? [now] : [];
+    });
+    if (going.length === 0) return leftAlone(ctx, 'forms.repeat');
+    // Each field as its delete removes it, captured before the first one goes.
+    const captures = going.map(({ objectNumber, field }) => ({
+      objectNumber,
+      name: field.name,
+      pages: field.widgets.flatMap((widget) => (widget.page ? [widget.page] : [])),
+      capture: exportField(ctx.runtime, docPtr, objectNumber),
+    }));
+    const { removedWidgets, calculationOrder } = new FormMutator(
+      ctx.runtime,
+      ctx.session,
+    ).deleteFields(
+      going.map(({ objectNumber }) => fieldRefOf(objectNumber)),
+      ctx.signal,
+    );
+    const fields = going.map(({ field }) => field);
+    return {
+      item: {
+        type: 'forms.repeat',
+        as: 'fields',
+        undone: true,
+        fields,
+        widgets: [],
+        dropped: [],
+        ...orderResult(calculationOrder),
+        meta: formMutationMeta(
+          ctx.session.writeStamp(),
+          fields.map((field) => field.ref),
+          removedWidgets,
+          [],
+        ),
+      },
+      // The redo brings the fields back first, then into the calculation order.
+      reverse: [
+        { kind: 'fields.repeat', direction: 'restore', left: [], captures },
+        ...(calculationOrder ? [orderStep(calculationOrder)] : []),
+      ],
+    };
+  }
+
+  const taken = new Set(allFields(ctx).map(({ field }) => field.name));
+  const back = step.captures.filter(({ name, pages }) => {
+    if (taken.has(name)) return false;
+    try {
+      for (const page of pages) ctx.session.resolvePageRef(page);
+    } catch {
+      return false;
+    }
+    taken.add(name);
+    return true;
+  });
+  if (back.length === 0) return leftAlone(ctx, 'forms.repeat');
+  for (const { capture } of back) importField(ctx.runtime, docPtr, capture);
+  ctx.session.invalidateDerived();
+  const fields = back.map(({ objectNumber }) => readFieldByNumber(ctx, objectNumber).field);
+  return {
+    item: {
+      type: 'forms.repeat',
+      as: 'fields',
+      ...rows(ctx, {
+        fields,
+        meta: formMutationMeta(
+          ctx.session.writeStamp(),
+          fields.map((field) => field.ref),
+          fields.flatMap((field) => field.widgets as FormWidget[]),
+        ),
+      }),
+      dropped: [],
+    },
+    reverse: [{ kind: 'fields.repeat', direction: 'remove', left: fields, captures: [] }],
+  };
+}
+
+/**
+ * What a repeat as boxes answers, and its undo (`undone`) and redo: the
+ * field as it is now, and of `widgets` (the ones the repeat added or moved)
+ * the rows of those a page shows. After an undo that is none of the added
+ * ones: the meta names them all, and one without a row is gone.
+ */
+function repeatedBoxes(
+  ctx: ChangeContext,
+  fieldObjectNumber: number,
+  widgets: readonly FormWidget[],
+  dropped: FormImportDrop[] = [],
+  undone = false,
+): ChangeItem<PdfCoordinates> {
+  const { field } = readFieldByNumber(ctx, fieldObjectNumber);
+  return {
+    type: 'forms.repeat',
+    as: 'boxes',
+    ...rows(ctx, {
+      fields: [field],
+      meta: formMutationMeta(ctx.session.writeStamp(), [field.ref], [...widgets]),
+    }),
+    dropped,
+    ...(undone ? { undone: true } : {}),
+  };
 }
 
 /**

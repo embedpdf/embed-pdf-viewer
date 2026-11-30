@@ -1,0 +1,9 @@
+---
+'@embedpdf/engine-services': minor
+---
+
+The engine applies the new change op `forms.repeat`: a form field shown at the same place on more pages, in one pass. The form is read once, every copy is written, and the field is read back once, so the work grows with the number of pages and not with its square. Its undo and its redo are one step each, as quick as the repeat: as boxes the new widgets leave their pages and the field's dictionary goes back, and only that dictionary is kept for the undo; as fields the new fields are deleted together, with the form read once. On the local engine 2,000 pages take about 0.3 s to add as boxes and 0.1 s to undo, and about 3 s each way as fields.
+
+- `FormMutator.addWidgets()` adds several widgets to a field as one write, and `addWidget()` is that with one widget. `FormMutator.deleteFields()` deletes several fields as one write.
+- A widget added to a checked checkbox now shows checked, and so does a button added to a radio group with `radiosInUnison` whose value is on. Before, a new checkbox or radio widget always started off, whatever the field held.
+- A copy of fields (`forms.copy`) and a design import no longer read each new field back as they make it: the fields are read once at the end. Copying 400 fields took about 1.1 s on the local engine and takes about 0.2 s.

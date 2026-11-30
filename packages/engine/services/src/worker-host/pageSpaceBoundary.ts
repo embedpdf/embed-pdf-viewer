@@ -260,8 +260,10 @@ export function opInFileSpace(
       return op;
     // A copy names annotations, or fields, and a distance in page points: it
     // measures each source on its page and each copy on the page it goes to.
+    // A repeat names a field and pages, and measures the same way.
     case 'annotations.copy':
     case 'forms.copy':
+    case 'forms.repeat':
       return op;
     case 'annotations.create':
       return { ...op, data: pdfAnnotationDraftOf(op.data, boxOf(op.page), boxOf) };
@@ -358,6 +360,7 @@ export function itemInPageSpace(item: ChangeItem<PdfCoordinates>, boxOf: Visible
     case 'forms.import':
     case 'forms.importValues':
     case 'forms.copy':
+    case 'forms.repeat':
       return {
         ...item,
         fields: item.fields.map((field) => pageFormFieldOf(field, boxOf)),

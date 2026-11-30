@@ -17,6 +17,8 @@ import {
   FieldPositionSchema,
   FormCalculationsReorderResultSchema,
   FormCopyResultSchema,
+  FormRepeatAsSchema,
+  FormRepeatResultSchema,
   FormFieldCreateResultSchema,
   FormFieldDeleteResultSchema,
   FormFieldUpdateResultSchema,
@@ -164,6 +166,13 @@ export const ChangeOpWireSchema = z.discriminatedUnion('type', [
     page: PageRefSchema.optional(),
     offset: z.object({ x: z.number().finite(), y: z.number().finite() }).strict().optional(),
     values: z.boolean().optional(),
+    objectNumbers: z.array(z.number().int().positive()).optional(),
+  }),
+  op({
+    type: z.literal('forms.repeat'),
+    field: FormFieldRefSchema,
+    pages: z.union([z.literal('all'), z.array(PageRefSchema).min(1)]),
+    as: FormRepeatAsSchema.optional(),
     objectNumbers: z.array(z.number().int().positive()).optional(),
   }),
   op({
@@ -397,6 +406,7 @@ export const ChangeItemSchema = closed(
     itemOf('forms.reset', FormResetResultSchema, { skipped: SkippedFieldsSchema }),
     itemOf('forms.create', FormFieldCreateResultSchema),
     itemOf('forms.copy', FormCopyResultSchema),
+    itemOf('forms.repeat', FormRepeatResultSchema, { undone: z.boolean().optional() }),
     itemOf('forms.update', FormFieldUpdateResultSchema, { skipped: SkippedFieldsSchema }),
     itemOf('forms.delete', FormFieldDeleteResultSchema),
     z.object({

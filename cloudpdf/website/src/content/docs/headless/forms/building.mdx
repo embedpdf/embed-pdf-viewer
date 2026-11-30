@@ -652,6 +652,62 @@ One call makes at most 10,000 new fields: the engine's item
 In design mode, [Duplicate the selection](../annotations/selecting#duplicate-the-selection)
 does this for the selected boxes, together with the annotations selected beside them.
 
+## The same field on more pages
+
+Initials at the foot of every page, a reference number in every header: place the field once, then
+repeat it.
+
+```ts
+// or a list of pages, as refs or indexes
+await form.repeat(initials.ref, { pages: 'all' });
+```
+
+Each copy stands at the same place on its page, and all of them are one change and one step to
+undo, however many pages there are. What a copy becomes follows from what the field holds:
+
+- **A value is one answer.** A text box, a checkbox or a dropdown gets one more box on each page,
+  all of the same field: fill one in, and every page shows it.
+- **A mark is made on each page.** An [image field](#image-fields), such as initials, becomes a
+  new field on each page, named after the original, so each is filled in on its own and each can
+  be required.
+- **A signature field isn't repeated.** A signer signs once; put their initials on the other pages.
+
+Pass `as: 'boxes'` or `as: 'fields'` to choose yourself.
+
+| Option  | What it does                                                       | Default                 |
+| :------ | :----------------------------------------------------------------- | :---------------------- |
+| `pages` | The pages the field goes on: `'all'`, or a list of refs or indexes. | none: say which         |
+| `as`    | What each page gets: `'boxes'` or `'fields'`.                      | by what the field holds |
+
+- **What is repeated** is what the field shows on its first page: every box it has on the page of
+  its first box. A reference number in the header and the footer of page one goes into both on
+  every page.
+- **The same place** is measured from the top-left corner of the page as it is shown. On a page
+  that is [shown turned](#on-a-turned-page) another way, a copy stands where you see the original
+  and reads the same way. On a smaller page, a copy that would stand past the edge is moved in.
+- **A page the field already shows on is left as it is,** so after you add pages, repeating again
+  reaches only the new ones. That holds for boxes: as fields, every page but the field's own gets
+  a new field each time.
+- **A radio group** is a value: its buttons go on the other pages with the same values, and
+  `repeat()` turns on the group's `radiosInUnison`, so the buttons of one value go on and off
+  together.
+- **A new box** has the look, the flags and the actions of the one it repeats, and shows the
+  picture an image field holds.
+- **A new field** is what [`duplicate()`](#copy-fields) makes: the original's settings, look and
+  scripts under the next free name (`initials_2`), who it is for, what it is for and its
+  placeholder among them. It has no answer and no picture.
+
+It resolves `{ fields, widgets, dropped }`, as `duplicate()` does: the new fields in the pages'
+order, or for boxes the field as it is now; the new boxes; and what was left out, such as a
+script when `canWriteScripts()` is false. With no page to go on, it changes nothing. A signature
+field is refused with `invalid-input`, and `canRepeat(ref)` says beforehand whether a field can
+be repeated.
+
+It is the engine's [`doc.forms.repeat()`](/docs/engine/forms/authoring#the-same-field-on-more-pages):
+one write, and the copies show when the engine answers. One call reaches at most 2,000 pages by
+default. More is refused with `invalid-input`, `details.limit` is `'pages'`, and nothing is made:
+repeat a range of pages at a time.
+
 ## Scripts and calculations
 
 A field's scripts go in `actions` when you create or change it: a calculated total, a formatted
@@ -705,6 +761,7 @@ What `useForm()` gives you for building forms. Reading, filling and the form's s
 | `addWidget(ref, placement?)`            | Shows a field in one more place: a radio group's next choice, a checkbox's next box. Resolves `{ field, widget }`. [One more button for a group](#one-more-button-for-a-group)                        |
 | `duplicate(fields, options?)`           | Copies whole fields, each as a new field. Resolves `{ fields, widgets, dropped }`. [Copy fields](#copy-fields)                                                                                        |
 | `duplicateWidgets(widgets, options?)`   | Copies boxes: a radio button joins its group, any other box becomes a new field. Resolves `{ fields, widgets, dropped }`. [Copy fields](#copy-fields)                                                 |
+| `repeat(ref, options)`                  | Shows a field at the same place on more pages: `{ pages, as }`. Resolves `{ fields, widgets, dropped }`. [The same field on more pages](#the-same-field-on-more-pages)                                |
 | `delete(ref)`                           | Removes a field and every box it has. [Remove a field](#remove-a-field)                                                                                                                               |
 | `updateWidget(widget, patch)`           | Changes one box's place, turn or look; pass only what changes. Resolves `{ widget }`. [Change a field's settings](#change-a-fields-settings), [Turn a field](#turn-a-field)                            |
 | `getFieldSettings(ref)`                 | A field's settings described for a panel: `{ properties, values }`, or `null`. [Change a field's settings](#change-a-fields-settings)                                                                 |
@@ -713,6 +770,7 @@ What `useForm()` gives you for building forms. Reading, filling and the form's s
 | `reorderCalculations(fields, position)` | Moves fields in the order calculate scripts run in. Resolves `{ calculationOrder }`. [Scripts and calculations](#scripts-and-calculations)                                                            |
 | `repair(options?)`                      | Fixes a form other PDF apps read differently, such as fields missing from the form's list, and resolves what it fixed. See [Repair a broken form](/docs/engine/forms/authoring#repair-a-broken-form). |
 | `canDesign()`                           | Whether adding, changing and removing fields is allowed. [Permissions](#permissions)                                                                                                                  |
+| `canRepeat(ref)`                        | Whether `repeat()` takes this field: design is allowed, the field shows on a page, and it is no signature field. [The same field on more pages](#the-same-field-on-more-pages)                        |
 | `setDesignGroup(groupId)`               | Says who the next fields are for: a field placed with a tool goes into this group; with `null` it is in none. Fires <Fw only={['react', 'vue', 'svelte']}>`onDesignGroupChanged`</Fw><Fw only="angular">`designGroupChanged$`</Fw>. [Place fields for a signer](#place-fields-for-a-signer) |
 | `setDesignAssignment(assignment)`       | Says who the next fields are for: a group, anyone or nobody. Fires <Fw only={['react', 'vue', 'svelte']}>`onDesignGroupChanged`</Fw><Fw only="angular">`designGroupChanged$`</Fw>. [Place fields anyone fills in](#place-fields-anyone-fills-in) |
 | `moveToGroup(fields, groupId)`          | Puts fields in a group, or with `null` takes them out of theirs, as one step to undo. Resolves `{ fields }`. [Give fields to a signer](#give-fields-to-a-signer) |

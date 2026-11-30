@@ -384,6 +384,10 @@ const ROUND_TRIPS: { readonly [T in ChangeOp['type']]: RoundTrip } = {
       },
     ],
   },
+  'forms.repeat': {
+    // The name field on a second page: it is merged with its widget, so the new widget splits it.
+    ops: () => [{ type: 'forms.repeat', field: NAME, pages: [EMPTY_PAGE] }],
+  },
   'forms.update': {
     ops: () => [
       {

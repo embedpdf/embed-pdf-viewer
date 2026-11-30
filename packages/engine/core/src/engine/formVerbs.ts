@@ -6,13 +6,13 @@ import type { WriteOptions } from '../mutation/WriteOptions';
 import { AbortablePromise } from '../promise/AbortablePromise';
 
 /** The verbs of `doc.forms` that are each one op of a change. */
-export type FormChangeVerb = 'copy' | 'setButtonImage';
+export type FormChangeVerb = 'copy' | 'repeat' | 'setButtonImage';
 
 /**
  * `doc.forms` on any engine: what `rest` holds (every read and write the
- * engine has a job of its own for), and `copy` and `setButtonImage` as one-op
- * changes through `apply`, so each has its op's checks, events and undo
- * (its `opId` undoes it).
+ * engine has a job of its own for), and `copy`, `repeat` and
+ * `setButtonImage` as one-op changes through `apply`, so each has its op's
+ * checks, events and undo (its `opId` undoes it).
  */
 export function formVerbs(
   rest: Omit<DocumentFormsService, FormChangeVerb>,
@@ -58,6 +58,24 @@ export function formVerbs(
         if (item.type !== 'forms.copy') throw wroteNothing(item.type);
         const { type: _type, ...copied } = item;
         return copied;
+      }),
+    repeat: (ref, options) =>
+      AbortablePromise.run(async (signal) => {
+        const { opId, pages, as, objectNumbers } = options;
+        const item = await applyOne(
+          apply,
+          {
+            type: 'forms.repeat',
+            field: ref,
+            pages,
+            ...(as === undefined ? {} : { as }),
+            ...(objectNumbers === undefined ? {} : { objectNumbers }),
+          },
+          opId,
+        ).abortWith(signal);
+        if (item.type !== 'forms.repeat') throw wroteNothing(item.type);
+        const { type: _type, ...repeated } = item;
+        return repeated;
       }),
     setButtonImage: (ref, image, options = {}) =>
       AbortablePromise.run(async (signal) => {

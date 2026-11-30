@@ -54,6 +54,31 @@ function itemEvents(item: ChangeItem): DocumentEventInit[] {
       const { type: _type, ...result } = item;
       return formImportFacts(result).map((fact) => ({ type: 'forms.created' as const, ...fact }));
     }
+    case 'forms.repeat': {
+      const { type: _type, as, dropped: _dropped, undone, ...result } = item;
+      // As fields, one `forms.created` per field made, as a copy publishes;
+      // once undone, one `forms.deleted` per field that went.
+      if (as === 'fields') {
+        const facts = formImportFacts({ ...result, refMap: [], dropped: [] });
+        return undone
+          ? facts.map(({ field, widgets: _widgets, ...gone }) => ({
+              type: 'forms.deleted' as const,
+              deleted: field.ref,
+              ...gone,
+            }))
+          : facts.map((fact) => ({ type: 'forms.created' as const, ...fact }));
+      }
+      // As boxes, one event for the field: its new widgets' rows, or, once
+      // undone, that they went. None when no page got anything.
+      const [field] = result.fields;
+      if (!field) return [];
+      const link = { field, widgets: result.widgets, meta: result.meta };
+      return [
+        undone
+          ? { type: 'forms.widgetRemoved' as const, ...link }
+          : { type: 'forms.widgetAdded' as const, ...link },
+      ];
+    }
     case 'forms.importValues': {
       const { type: _type, ...result } = item;
       return formValuesImportFacts(result).map((fact) => ({

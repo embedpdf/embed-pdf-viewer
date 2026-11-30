@@ -16,6 +16,7 @@ export type ChangeItem =
     | CloudPDF.ChangeItem.FormsReset
     | CloudPDF.ChangeItem.FormsCreate
     | CloudPDF.ChangeItem.FormsCopy
+    | CloudPDF.ChangeItem.FormsRepeat
     | CloudPDF.ChangeItem.FormsUpdate
     | CloudPDF.ChangeItem.FormsDelete
     | CloudPDF.ChangeItem.FormsRestore
@@ -67,6 +68,7 @@ export namespace ChangeItem {
             FormsReset: "forms.reset",
             FormsCreate: "forms.create",
             FormsCopy: "forms.copy",
+            FormsRepeat: "forms.repeat",
             FormsUpdate: "forms.update",
             FormsDelete: "forms.delete",
             FormsAddWidget: "forms.addWidget",
@@ -259,6 +261,46 @@ export namespace ChangeItem {
             }
         }
 
+        export type Dropped = Dropped.Item[];
+
+        export namespace Dropped {
+            export interface Item {
+                ref: CloudPDF.FormFieldRef | null;
+                widget?: CloudPDF.AnnotationRef | undefined;
+                field?: string | undefined;
+                reason: Item.Reason;
+            }
+
+            export namespace Item {
+                export const Reason = {
+                    NameConflict: "name-conflict",
+                    NoField: "no-field",
+                    UnsupportedKind: "unsupported-kind",
+                    ScriptNotAllowed: "script-not-allowed",
+                    UnsupportedAction: "unsupported-action",
+                } as const;
+                export type Reason = (typeof Reason)[keyof typeof Reason];
+            }
+        }
+    }
+
+    export interface FormsRepeat {
+        type: "forms.repeat";
+        undone?: boolean | undefined;
+        as: ChangeItemFormsRepeat.As;
+        fields: CloudPDF.FormField[];
+        widgets: CloudPDF.WidgetAnnotation[];
+        dropped: ChangeItemFormsRepeat.Dropped.Item[];
+        calculationOrder?: CloudPDF.FormFieldRef[] | undefined;
+        meta: CloudPDF.FormMutationMeta;
+    }
+
+    export namespace ChangeItemFormsRepeat {
+        export const As = {
+            Boxes: "boxes",
+            Fields: "fields",
+        } as const;
+        export type As = (typeof As)[keyof typeof As];
         export type Dropped = Dropped.Item[];
 
         export namespace Dropped {

@@ -24,6 +24,7 @@ export const FormToken = createCapabilityToken<FormCapability>('form', {
     addWidget: true,
     duplicate: true,
     duplicateWidgets: true,
+    repeat: true,
     update: true,
     moveToGroup: true,
     assign: true,

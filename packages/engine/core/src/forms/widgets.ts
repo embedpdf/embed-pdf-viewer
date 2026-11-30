@@ -2,7 +2,7 @@
  * What a form widget takes, by its field's kind: the rules the engine
  * checks a widget placement or patch with, and the row a patch leaves.
  */
-import type { FormFieldKind } from './field';
+import type { FormField, FormFieldKind } from './field';
 import type { WidgetAnnotation, WidgetPatch } from '../annotation/kinds/widget';
 import type { WidgetCheckStyle, WidgetLayout } from '../annotation/primitives';
 import { EngineError } from '../errors/EngineError';
@@ -99,4 +99,21 @@ export function standingRectOf<B extends { x: number; y: number; width: number; 
     width: height,
     height: width,
   };
+}
+
+/**
+ * Whether a widget added to `field` with the on-state `exportValue` shows
+ * checked: the field shows one value in every place. A checkbox's widgets of
+ * one value are on together, and so are a radio group's that moves in unison
+ * (`radiosInUnison`, or `unison` for a write that turns it on); any other
+ * new widget starts off.
+ */
+export function addedWidgetChecked<C extends Coordinates>(
+  field: FormField<C>,
+  exportValue: string,
+  unison = false,
+): boolean {
+  if (field.kind !== 'checkbox' && field.kind !== 'radio') return false;
+  if (field.kind === 'radio' && !field.radiosInUnison && !unison) return false;
+  return field.widgets.some((widget) => widget.checked && widget.exportValue === exportValue);
 }

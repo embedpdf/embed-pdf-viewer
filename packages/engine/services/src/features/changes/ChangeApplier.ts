@@ -43,6 +43,9 @@ import {
   removeField,
   removeWidget,
   reorderWidgets,
+  repeatField,
+  repeatFieldsBack,
+  repeatWidgetsBack,
   reset,
   restoreField,
   restoreWidget,
@@ -256,6 +259,8 @@ function runOp(
       return createField(ctx, op);
     case 'forms.copy':
       return copyFields(ctx, op);
+    case 'forms.repeat':
+      return repeatField(ctx, op);
     case 'forms.update':
       return updateField(ctx, op, at);
     case 'forms.delete':
@@ -337,6 +342,10 @@ function runStep(ctx: ChangeContext, step: ReverseStep): Done {
       return restoreWidget(ctx, step);
     case 'widget.delete':
       return deleteRestoredWidget(ctx, step);
+    case 'widgets.repeat':
+      return repeatWidgetsBack(ctx, step);
+    case 'fields.repeat':
+      return repeatFieldsBack(ctx, step);
     case 'calculations.restore':
       return restoreCalculationOrder(ctx, step);
     case 'metadata.revert':
