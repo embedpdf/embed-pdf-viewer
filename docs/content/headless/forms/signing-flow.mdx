@@ -172,12 +172,13 @@ One call seals the signer's part:
    `{ status: 'incomplete' }` with what is `missing` and what is `invalid`.
 4. **Asks for your `signingKey`.**
 5. **Writes the day of signing** into their `date-signed` fields.
-6. **Checks once more,** with that date, and with what changed while the signer was asked for
-   a PIN.
-7. **Signs their signature field** with the key, keeping the mark they placed.
-8. **Adds the validation data and the document timestamp,** when the plugin has them set.
+6. **Has the engine prepare the signing.** From here it takes no change, from anyone.
+7. **Checks once more,** the form the engine prepared: with that date, and with what changed
+   while the signer was asked for a PIN.
+8. **Signs their signature field** with the key, keeping the mark they placed.
+9. **Adds the validation data and the document timestamp,** when the plugin has them set.
 
-The signature covers everything up to step 7, the date among it, and locks the signer's group:
+The signature covers everything up to step 8, the date among it, and locks the signer's group:
 every field in it is final, in this viewer and in every other PDF app.
 
 - **Ask for consent before you call it.** What the signer agrees to is your app's text, not the

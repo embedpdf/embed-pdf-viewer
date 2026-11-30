@@ -10,6 +10,7 @@ import type {
   AnnotationRef,
   FormEffect,
   FormFieldRef,
+  FormSnapshot,
   PageRef,
   PdfActionTargetRef,
 } from '@embedpdf/engine-core/runtime';
@@ -29,6 +30,7 @@ import type {
   FormCapability,
   FormCommitResult,
   FormSetValueResult,
+  FormValuesValidation,
   FormWidgetAnchor,
 } from './contract';
 import type { Box, ShownWidget } from './model';
@@ -209,6 +211,22 @@ export interface FormHostCapability extends FormCapability {
    * `onValueChanged` per field. Rejects `operation-cancelled`.
    */
   setSigningDate(options?: OperationOptions): Promise<BatchResult<FormFieldRef, FormFieldRef>>;
+  /**
+   * `validateValues()` of the form as the engine holds it: read from the engine for this check,
+   * with none of this session's pending changes in it, and with the form that was read. For a
+   * caller that has made the engine refuse changes and must judge exactly what it holds: the
+   * signature plugin's `finish()`, between preparing a signing and asking the key to sign.
+   * `validateValues()` checks the form as the user sees it, where a change may still be
+   * refused. It runs the same rules in a realm of its own, writes nothing, and doesn't change
+   * what the form plugin shows. Rejects as `validateValues()` does.
+   */
+  validateConfirmed(options?: OperationOptions): Promise<FormConfirmedValidation>;
+}
+
+/** What `validateConfirmed()` resolves: the check, and the form it was made of. */
+export interface FormConfirmedValidation extends FormValuesValidation {
+  /** The form as the engine holds it: every field and every box of the form that was checked. */
+  readonly snapshot: FormSnapshot;
 }
 
 export const FormToken = createHostToken<FormHostCapability>(PublicFormToken);

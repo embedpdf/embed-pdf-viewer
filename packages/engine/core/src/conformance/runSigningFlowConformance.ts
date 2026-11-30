@@ -8,6 +8,9 @@
  *     that was drawn in, or nothing for a field that holds none;
  *   - what was written before the signing is inside the signed revision, the
  *     day of signing among it;
+ *   - once a signing is prepared the form reads as it will be sealed and takes
+ *     no change, until the signing is completed or cancelled: what a last
+ *     check of the form reads there is what the signature covers;
  *   - the signature locks its signer's group and leaves the next signer's
  *     fields open;
  *   - after the next signer finished the same way, what changed since the
@@ -350,6 +353,47 @@ export function runSigningFlowConformance(
             }),
           ),
         ).toBe(EngineErrorCode.ProtectedDocument);
+      });
+    });
+
+    test('a prepared signing: the form reads as it will be sealed, and takes no change until it is cancelled', async () => {
+      await withDoc(signerScope('buyer'), BUYER, contract, async (doc) => {
+        await doc.forms.setValue(field('buyer_name'), { value: 'Dana Smith' });
+        await doc.forms.setSignatureAppearance(field('buyer_sig'), BANDS_PNG);
+        const prepared = await doc.signatures.prepare({ field: field('buyer_sig') });
+
+        /** The name and whether the signature field holds a mark, as the form lists them now. */
+        const held = async () => {
+          const name = await doc.forms.get(field('buyer_name'));
+          return ['value' in name ? name.value : null, (await boxOf(doc, 'buyer_sig')).hasMark];
+        };
+        // What was written before the prepare reads back, the mark among it.
+        expect(await held()).toEqual(['Dana Smith', true]);
+        // A value, a change with one op, and the mark taken out are each refused.
+        expect(await outcome(doc.forms.setValue(field('buyer_name'), { value: '' }))).toBe(
+          EngineErrorCode.SigningPending,
+        );
+        expect(
+          await outcome(
+            doc.apply({
+              ops: [
+                { type: 'forms.setValue', field: field('buyer_name'), value: { value: 'Other' } },
+              ],
+            }),
+          ),
+        ).toBe(EngineErrorCode.SigningPending);
+        expect(await outcome(doc.forms.setSignatureAppearance(field('buyer_sig'), null))).toBe(
+          EngineErrorCode.SigningPending,
+        );
+        // None of them reads back: the form is still the one that was prepared.
+        expect(await held()).toEqual(['Dana Smith', true]);
+
+        // Cancelled, the same change goes through.
+        expect((await doc.signatures.cancel(prepared.signingId)).status).toBe('cancelled');
+        expect(await outcome(doc.forms.setValue(field('buyer_name'), { value: '' }))).toBe(
+          'resolved',
+        );
+        expect(await held()).toEqual(['', true]);
       });
     });
 

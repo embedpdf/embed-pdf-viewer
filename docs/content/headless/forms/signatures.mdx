@@ -146,11 +146,14 @@ if (result.status === 'incomplete') {
    missing before they're asked for a PIN.
 5. **Writes the day of signing** into the user's own `date-signed` fields, in each field's date
    pattern, as one change.
-6. **Checks again.** A rule of the form may read the day of signing, and the form may have
-   changed while the key was asked for. A form that's no longer complete resolves `incomplete`
-   too, with nothing signed.
-7. **Signs the field** with the key, keeping the mark that's in it.
-8. **Adds the validation data and the document timestamp,** as `sign()` does.
+6. **Has the engine prepare the signing,** after writing what was typed meanwhile. From here
+   until the signing is done the engine takes no change, from anyone.
+7. **Checks the form the engine prepared.** It's the check of step 3, of the form as the engine
+   holds it: a rule may read the day of signing, and the form may have changed since step 3.
+   A form that's no longer complete resolves `incomplete` too: the prepared signing is
+   cancelled, and the key signs nothing.
+8. **Signs the field** with the key, keeping the mark that's in it.
+9. **Adds the validation data and the document timestamp,** as `sign()` does.
 
 Then it resolves `{ status: 'signed', field, result }`.
 
@@ -166,7 +169,8 @@ Then it resolves `{ status: 'signed', field, result }`.
   - **A field in no group** locks every field in no group that holds a value: text that isn't
     empty, a ticked checkbox, a chosen radio button, a selected option, an image field's
     picture. The day of signing is among them. Empty fields and the other signature fields stay
-    open, so the next person fills in theirs and signs.
+    open, so the next person fills in theirs and signs. They are the fields of the form that is
+    signed: one filled in while `finish()` ran is locked with the rest.
   - **A signature field with a lock of its own** in the PDF keeps that one.
   - **`lock` says it yourself,** as for `sign()`. `lock: null` adds no lock of `finish()`'s own:
     the signing locks what `sign()` locks by itself.
@@ -180,10 +184,14 @@ Then it resolves `{ status: 'signed', field, result }`.
 A signing can't be undone, and it empties the history: the mark, the values and the date before
 it are no longer steps to undo.
 
-What is sealed is what the last check saw: the date is written before it, and nothing is
-written between it and the seal. So a return date that a rule compares with the day of signing
-is checked against the day that is signed.
+What is sealed is what the last check saw. That check is made once the engine has stopped
+taking changes, and of the form the engine holds, with the date in it. So a return date that a
+rule compares with the day of signing is checked against the day that is signed.
 
+- **A change made while it runs is checked, or refused.** One made before the signing is
+  prepared, such as while the signer is asked for a PIN, is part of the last check: a value
+  that passes is signed, and one that leaves the form incomplete resolves `incomplete`. One
+  made after it rejects `conflict` and is no part of what is signed.
 - **A form incomplete at the first check has no date written,** and the key isn't asked for.
   One that's incomplete at the last check has today's date in its `date-signed` fields.
 - **Typed text the form refuses is invalid.** When the form's own rules refuse what was typed,
@@ -192,7 +200,7 @@ is checked against the day that is signed.
   <Fw only={['react', 'vue', 'svelte']}>`onValidationRejected`</Fw><Fw only="angular">`validationRejected$`</Fw>.
 - **Keep the form still while it runs.** <Fw only={['react', 'vue', 'svelte']}>`busy`</Fw><Fw only="angular">`busy()`</Fw> is `true` from the first step to the seal,
   also while another signature call ends meanwhile, so disable your form by it. Once the
-  signing is under way, the engine refuses every change until it's done.
+  signing is prepared, the engine refuses every change until it's done.
 
 ### When finish() rejects
 
@@ -215,6 +223,10 @@ It also rejects when a step fails on the way:
 - **The key refuses to sign, or the timestamp authority fails.** It rejects as `sign()` does.
   The day of signing is written by then and stays: nothing is signed, no field is locked, no
   signing is left pending, and `finish()` can be called again.
+- **The form keeps changing.** For a field in no group, the lock names the fields that hold a
+  value, and it's part of what the engine prepares. When a field is filled in or emptied right
+  as the signing is prepared, `finish()` prepares it again with the lock of the form as it is.
+  After three tries it rejects `conflict`, with nothing signed.
 
 [A signing flow](signing-flow) builds a flow for several signers on it.
 

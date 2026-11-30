@@ -101,11 +101,14 @@ export function createSigning(
 
   /**
    * One-shot signing, without the busy bracket and the permission check: `sign()` and
-   * `finish()` both seal through it, each after its own refusals.
+   * `finish()` both seal through it, each after its own refusals. `afterPrepare` runs once the
+   * engine has prepared the signing and refuses every change, before the key signs: what
+   * rejects there cancels the signing and comes out of `seal()` as it is.
    */
   const seal = async (
     input: SignFieldInput,
     options?: OperationOptions,
+    steps: { afterPrepare?: () => Promise<void> } = {},
   ): Promise<SignFieldResult> => {
     const doc = sealUnlessCancelled(options?.signal);
     // The cryptography loads the first time someone signs.
@@ -129,6 +132,7 @@ export function createSigning(
       lock: input.lock,
       ...(appearance ? { appearance } : {}),
       ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
+      ...(steps.afterPrepare ? { afterPrepare: steps.afterPrepare } : {}),
     });
     target.clearIfTarget(input.field);
     return afterSeal(result, options?.signal);

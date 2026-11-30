@@ -190,9 +190,9 @@ export interface SignatureFinishOptions extends OperationOptions {
   /**
    * What the signature locks. Left out, it is the signer's part:
    *   - a field in a group locks its group, as `sign()` does;
-   *   - a field in no group locks every field in no group that holds a value now, the ones
-   *     anyone fills in and the day of signing among them. The empty ones and the signature
-   *     fields stay open for whoever comes next;
+   *   - a field in no group locks every field in no group that holds a value in the form that
+   *     is signed, the ones anyone fills in and the day of signing among them. The empty ones
+   *     and the signature fields stay open for whoever comes next;
    *   - a signature field that carries a lock of its own keeps that one.
    * `null`: `finish()` adds no lock of its own, and the signing locks what `sign()` locks by
    * itself.
@@ -202,7 +202,7 @@ export interface SignatureFinishOptions extends OperationOptions {
 
 /**
  * What `finish()` resolves. `'signed'`: the field it signed and, in `result`, everything
- * `sign()` resolves. `'incomplete'`: nothing was written; `missing` and `invalid` are what the
+ * `sign()` resolves. `'incomplete'`: nothing was signed; `missing` and `invalid` are what the
  * form plugin's `validateValues()` lists, and `missing` also holds the signature field while no
  * mark is drawn in it, required or not.
  */
@@ -460,22 +460,26 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * `options.field`); write the text you are still typing into a box, as leaving the box
    * would; check your fields as the form plugin's `validateValues()` does, and that the
    * signature field holds a mark; ask for the key; write today's date into your
-   * `date-signed` fields, as one change; check again, since a rule of the form may read that
-   * date and the form may have changed while the key was asked for; sign the field with the
-   * key, keeping the mark that is in it; add the validation data and the document timestamp
-   * as `sign()` does. So what is sealed is what the last check saw.
+   * `date-signed` fields, as one change; write what was typed meanwhile and have the engine
+   * prepare the signing, from where it takes no change from anyone; check the form the engine
+   * prepared, as it holds it, since a rule of the form may read that date and the form may
+   * have changed while the key was asked for; sign the field with the key, keeping the mark
+   * that is in it; add the validation data and the document timestamp as `sign()` does. So
+   * what is sealed is what the last check saw: a change made while `finish()` runs is part of
+   * that check, or refused by the engine (`conflict`).
    *
    * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
    * invalid }` when something is missing or invalid at either check: nothing is signed then,
    * and it never rejects for that. Typed text the form's own rules refuse counts as invalid,
    * with no message: its field kept the value it had. A form incomplete at the first check has
-   * no date written; one incomplete at the last check has. It writes no other value: a name
-   * or an email address is `prefill()`'s when the person starts, and a field they emptied
-   * stays empty. It works in every `mode`. `isBusy()` is `true` from its first step to its
-   * last. Fires `onSigned`.
+   * no date written; one incomplete at the last check has, and its prepared signing is
+   * cancelled before the key signs. It writes no other value: a name or an email address is
+   * `prefill()`'s when the person starts, and a field they emptied stays empty. It works in
+   * every `mode`. `isBusy()` is `true` from its first step to its last. Fires `onSigned`.
    *
    * The signature locks the signer's part (`options.lock`): the group of a field in a group,
-   * and for a field in no group the fields in no group that hold a value.
+   * and for a field in no group the fields in no group that hold a value in the form that is
+   * signed.
    *
    * Rejects before anything is checked or written: `not-found` when there is no signature
    * field for you to sign (`canFinish`) or `options.field` names none, `permission-denied` for a
@@ -486,7 +490,9 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Rejects with what a `signingKey` function rejects with when it hands over no key: nothing
    * is written. Rejects as `sign()` does when the key refuses to sign or the timestamp
    * authority fails: the date is written by then and stays, nothing is signed and no field is
-   * locked, and `finish()` can be called again.
+   * locked, and `finish()` can be called again. Rejects `conflict` when the fields a signature
+   * in no group locks changed right as the signing was prepared, three times in a row: nothing
+   * is signed.
    */
   finish(options?: SignatureFinishOptions): Promise<SignatureFinishResult>;
   /**

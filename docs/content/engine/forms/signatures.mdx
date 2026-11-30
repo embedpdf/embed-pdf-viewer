@@ -71,8 +71,9 @@ the engine prepared, `sign()` fails with `SignatureRefused` and the message says
 
 ### Options
 
-`sign()` and `prepare()` take these options. `sign()` also takes the `key`, and
-`timestampAuthority` and `timestampTrust` to [timestamp the signature](#timestamp-a-signature):
+`sign()` and `prepare()` take these options. `sign()` also takes the `key`,
+`timestampAuthority` and `timestampTrust` to [timestamp the signature](#timestamp-a-signature),
+and `afterPrepare` for [a last check](#a-last-check-before-the-key-signs):
 
 | Option              | What it is                                                                        | Default                                       |
 | :------------------ | :-------------------------------------------------------------------------------- | :-------------------------------------------- |
@@ -100,6 +101,27 @@ is turned. `{ pdf: bytes }` still works, for a one-page PDF only: an image under
 The field needs a widget to carry an `appearance`; without one, the call fails with
 `SignatureRefused`. Bytes of another format fail with `InvalidArg`, and so does a PDF with more
 than one page; take the page you want out first with `doc.pages.extract()`.
+
+### A last check before the key signs
+
+From the moment a signing is prepared until it's done, the engine refuses every change to the
+document with `SigningPending`. `afterPrepare` runs in that window, before your `key` is asked
+to sign, so what you read there is exactly what the signature will cover:
+
+```ts
+await sign(doc, {
+  field,
+  key,
+  afterPrepare: async () => {
+    const { fields } = await doc.forms.list();
+    if (!complete(fields)) throw new Error('The form is not complete');
+  },
+});
+```
+
+When `afterPrepare` rejects, `sign()` cancels the signing and rejects with the same error: the
+key signs nothing, and the document takes changes again. A check made before `sign()` can't
+promise this: a change may still land between that check and the signing.
 
 ## Timestamp a signature
 

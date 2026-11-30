@@ -224,6 +224,8 @@ interface BootOptions {
   readonly config?: SignatureConfig;
   /** Whether the document's scripts run: the actions plugin with JavaScript on. */
   readonly scripts?: boolean;
+  /** Called each time a script realm is started: a check of the form's values starts its own. */
+  readonly onScriptRealm?: () => void;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
@@ -248,7 +250,13 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
       ...(options.scripts
         ? [
             actionsPlugin({
-              javascript: { enabled: true, sandboxFactory: () => createQuickJsSandbox() },
+              javascript: {
+                enabled: true,
+                sandboxFactory: () => {
+                  options.onScriptRealm?.();
+                  return createQuickJsSandbox();
+                },
+              },
             }),
           ]
         : []),
@@ -848,6 +856,185 @@ describe('the form is checked again once the key is in hand', () => {
       expect(signature.listSignatures()).toEqual([]);
       expect(signature.isBusy()).toBe(false);
       expect(signature.canFinish()).toBe(true);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+/**
+ * A change made while `finish()` runs, at every moment a probe can reach. The last check is
+ * made once the engine has prepared the signing and refuses every change, so each such change
+ * either comes before the prepare, and is checked, or after it, and is refused.
+ */
+describe('a change made while finish() runs', () => {
+  /** How a write ended: its status, or the code it rejected with. */
+  const ended = (write: Promise<{ status: string } | void>): Promise<string> =>
+    write.then(
+      (result) => (result ? result.status : 'applied'),
+      (error: { code?: string }) => String(error.code),
+    );
+
+  /** A key that makes `change` after `ticks` promise ticks from the moment it is handed over. */
+  const keyThenChange = (ticks: number, change: () => void) => (): SignerPort => {
+    let wait = Promise.resolve();
+    for (let tick = 0; tick < ticks; tick += 1) wait = wait.then(() => undefined);
+    void wait.then(change);
+    return dana;
+  };
+
+  /** A change a callback makes later: whether it was made, and how it ended. */
+  const laterChange = () => {
+    let made: Promise<string> | null = null;
+    return {
+      make: (change: Promise<string>): void => void (made = change),
+      wasMade: (): boolean => made !== null,
+      ended: (): Promise<string> => made ?? Promise.resolve('not made'),
+    };
+  };
+
+  /** The furthest tick tried: past the engine's prepare, where every change is refused. */
+  const TICKS = 60;
+
+  it('a required field emptied at any tick after the key is never signed empty', async () => {
+    const seen = new Set<string>();
+    for (let ticks = 0; ticks <= TICKS; ticks += 1) {
+      const late = laterChange();
+      const session = await boot(plain, {
+        identity: DANA,
+        config: {
+          signingKey: keyThenChange(ticks, () => {
+            late.make(ended(session.form.setValue(ref('name'), { value: '' })));
+          }),
+        },
+      });
+      try {
+        const { form, signature } = session;
+        await form.prefill();
+        await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+        const finished = await signature.finish();
+        const write = await late.ended();
+        if (finished.status === 'signed') {
+          // Signed: the name is in what the signature covers, and the late write was refused.
+          expect(await session.sealedValueOf(finished.field, 'name')).toBe('Dana Smith');
+          expect(write).toBe('conflict');
+          expect(session.valueOf('name')).toBe('Dana Smith');
+        } else {
+          // Not signed: the write came first, and the check saw it.
+          expect(finished.missing.map((field) => field.name)).toEqual(['name']);
+          expect(write).toBe('applied');
+          expect(signature.listSignatures()).toEqual([]);
+          expect(signature.getPending()).toBe(null);
+        }
+        seen.add(`${finished.status}, the write ${write}`);
+      } finally {
+        await session.destroy();
+      }
+    }
+    // The ticks tried reach both sides of the prepare.
+    expect([...seen].sort()).toEqual([
+      'incomplete, the write applied',
+      'signed, the write conflict',
+    ]);
+  }, 120_000);
+
+  it('a field filled in at any tick after the key is locked when it is signed, and open when it is not', async () => {
+    const seen = new Set<string>();
+    for (let ticks = 0; ticks <= TICKS; ticks += 1) {
+      const late = laterChange();
+      const session = await boot(plain, {
+        identity: DANA,
+        config: {
+          signingKey: keyThenChange(ticks, () => {
+            late.make(ended(session.form.setValue(ref('notes'), { value: 'added late' })));
+          }),
+        },
+      });
+      try {
+        const { form, signature } = session;
+        await form.prefill();
+        await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+        const finished = await signature.finish();
+        if (finished.status !== 'signed') throw new Error('not signed');
+        const write = await late.ended();
+        const sealed = await session.sealedValueOf(finished.field, 'notes');
+        const locked = form.get(ref('notes'))!.lockedBy !== null;
+        // What the signature covers and what it locks are of one form.
+        expect([write, sealed, locked]).toEqual(
+          write === 'applied' ? ['applied', 'added late', true] : ['conflict', '', false],
+        );
+        seen.add(write);
+      } finally {
+        await session.destroy();
+      }
+    }
+    expect([...seen].sort()).toEqual(['applied', 'conflict']);
+  }, 120_000);
+
+  it('a mark taken out at any tick after the key is never signed without', async () => {
+    const seen = new Set<string>();
+    for (let ticks = 0; ticks <= TICKS; ticks += 1) {
+      const late = laterChange();
+      const session = await boot(plain, {
+        identity: DANA,
+        config: {
+          signingKey: keyThenChange(ticks, () => {
+            late.make(ended(session.signature.clearField(ref('sig'))));
+          }),
+        },
+      });
+      try {
+        const { form, signature } = session;
+        await form.prefill();
+        await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+        const finished = await signature.finish();
+        const cleared = await late.ended();
+        if (finished.status === 'signed') {
+          expect(cleared).not.toBe('applied');
+        } else {
+          expect(finished.missing.map((field) => field.name)).toEqual(['sig']);
+          expect(cleared).toBe('applied');
+          expect(signature.listSignatures()).toEqual([]);
+        }
+        seen.add(`${finished.status}, the mark ${cleared === 'applied' ? 'taken out' : 'kept'}`);
+      } finally {
+        await session.destroy();
+      }
+    }
+    expect([...seen].sort()).toEqual(['incomplete, the mark taken out', 'signed, the mark kept']);
+  }, 120_000);
+
+  it('a required field emptied while the last check runs its rules is refused, and what was checked is signed', async () => {
+    let armed = false;
+    const late = laterChange();
+    const session = await boot(loan, {
+      identity: DANA,
+      scripts: true,
+      config: {
+        // The key is asked for after the first check: the next realm is the last check's.
+        signingKey: () => {
+          armed = true;
+          return dana;
+        },
+      },
+      onScriptRealm: () => {
+        if (!armed || late.wasMade()) return;
+        late.make(ended(session.form.setValue(ref('borrower'), { value: '' })));
+      },
+    });
+    try {
+      const { form, signature, valueOf } = session;
+      await form.prefill();
+      await form.setValue(ref('borrower'), { value: 'Dana Smith' });
+      await form.setValue(ref('return'), { value: '2026-12-05' });
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      const finished = await signature.finish();
+      if (finished.status !== 'signed') throw new Error('not signed');
+      // The engine had prepared the signing by then: it took no change.
+      expect(await late.ended()).toBe('conflict');
+      expect(await session.sealedValueOf(finished.field, 'borrower')).toBe('Dana Smith');
+      expect(valueOf('borrower')).toBe('Dana Smith');
+      expect((await form.validateValues()).valid).toBe(true);
     } finally {
       await session.destroy();
     }

@@ -2,37 +2,48 @@
  * Signing as the last step. `finish()` seals one person's part with one signature: it picks
  * their signature field, writes what they are still typing, checks their fields with the form
  * plugin's `validateValues()` and that the signature field holds a mark, asks for the key,
- * writes the day of signing into their `date-signed` fields, checks again, and signs through
- * the one-shot sealing of `write/sign.ts`, which keeps the mark the field shows. The signature
+ * writes the day of signing into their `date-signed` fields, has the engine prepare the
+ * signing, checks the form the engine prepared, and only then lets the key sign, through the
+ * one-shot sealing of `write/sign.ts`, which keeps the mark the field shows. The signature
  * covers the revision the date was written into, and its lock makes the person's fields final.
  *
  * What is sealed is what was checked, and what the person sees:
  *   - text typed into a box and not left yet is written first, as a download writes it, and
  *     so is every change still held back. Typed text the form's own rules refuse makes the
  *     form incomplete: the person meant another value than the one the field kept;
- *   - the date is written before the last check, not after it: a rule or a calculation of
- *     the form may read the day of signing, so the last check is of the form with it;
- *   - nothing is written to the engine between that check and the seal.
+ *   - the last check is made after the engine has prepared the signing. From the prepare on
+ *     the engine refuses every change, whoever makes it, so nothing changes between that check
+ *     and the seal. The date is written before it: a rule or a calculation of the form may
+ *     read the day of signing;
+ *   - that check is of the form as the engine holds it, read from the engine for it
+ *     (`validateConfirmed()`): the values, the mark in the signature field, and the fields the
+ *     lock names. The form as it shows is not asked: a change shown there may be one the
+ *     engine is about to refuse.
  *
  * Whatever can refuse does so before anything is checked or written. The key is asked for
- * only once the form is complete, since a key may ask the person for something, and the form
- * is checked again after it, since they may have changed it meanwhile. A form found
+ * only once the form is complete, since a key may ask the person for something. A form found
  * incomplete at the first check has only the typed text written, and a key that isn't handed
- * over rejects with no date written. A form found incomplete at the last check, and a signing
- * that fails, leave the date: it is today's date, and the next `finish()` writes it again.
+ * over rejects with no date written. A form found incomplete once the signing is prepared has
+ * that signing cancelled, with the key not asked to sign; it leaves the date, and so does a
+ * signing that fails: it is today's date, and the next `finish()` writes it again.
  *
  * What the signature locks is the engine's to say for a field in a group (its group) and the
  * field's own for one that carries a `/Lock`. For a field in no group `finish()` says it: the
  * fields in no group that hold a value, so what the person signed stays as they signed it
- * and what is still empty stays open for whoever comes next.
+ * and what is still empty stays open for whoever comes next. The lock is part of what the
+ * engine prepares, so it is chosen before the prepare and compared after it with the form the
+ * engine holds. Where they differ, a change got in between: the signing is cancelled and
+ * prepared again with the lock of the form the engine held.
  */
 import { PluginError } from '@embedpdf/core';
+import type { SignerPort } from '@embedpdf/core-signature';
 import {
   fieldHoldsValue,
   fieldValueFactsOf,
   type FieldLockSpec,
   type FormField,
   type FormFieldRef,
+  type FormSnapshot,
 } from '@embedpdf/engine-core/runtime';
 
 import type {
@@ -40,12 +51,74 @@ import type {
   SignatureFinishOptions,
   SignatureFinishResult,
 } from '../contract';
-import { sameFieldRef } from '../model';
 import type { SignatureReads } from '../read/signatures';
 import type { SignatureContext, SignatureServices } from '../services';
 import { verb } from '../services/errors';
 import type { SignaturesMirror } from '../sync/signatures';
 import type { SignatureSigning } from './sign';
+
+type Incomplete = Extract<SignatureFinishResult, { status: 'incomplete' }>;
+
+/**
+ * A prepared signing that was cancelled because the form the engine held takes another lock
+ * than the one prepared: `filled` are the fields in no group that hold a value in that form.
+ */
+interface Changed {
+  readonly status: 'changed';
+  readonly filled: readonly string[];
+}
+
+/**
+ * How often `finish()` prepares a signing before it gives up: once, and again each time the
+ * form the engine prepared takes another lock than the one chosen before the prepare.
+ */
+const ATTEMPTS = 3;
+
+/**
+ * The lock one prepare asks for. `own` are the names `finish()` chose itself, to compare with
+ * the prepared form; `null` where the lock isn't its to choose (the call's, the field's own,
+ * or the engine's for a group).
+ */
+interface ChosenLock {
+  readonly lock: FieldLockSpec | undefined;
+  readonly own: readonly string[] | null;
+}
+
+/**
+ * Why a prepared signing is stopped before the key signs: the form the engine holds is
+ * incomplete, or takes another lock than the one prepared. Thrown from `afterPrepare`, which
+ * cancels the signing, and caught in this module.
+ */
+class Stopped extends Error {
+  constructor(readonly outcome: Incomplete | Changed) {
+    super('finish() stopped a prepared signing');
+  }
+}
+
+/** The fields in no group that hold a value, by name: what a signature in no group locks. */
+const filledInNoGroup = (fields: readonly FormField[]): string[] =>
+  fields
+    .filter(
+      (each) =>
+        each.groupId === null &&
+        each.kind !== 'signature' &&
+        fieldHoldsValue(fieldValueFactsOf(each)),
+    )
+    .map((each) => each.name);
+
+const sameNames = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((name) => right.includes(name));
+
+/** Whether a mark is drawn in one of the field's boxes, in a form read from the engine. */
+const holdsMarkIn = (snapshot: FormSnapshot, field: FormField): boolean =>
+  field.widgets.some((widget) =>
+    snapshot.widgets.some(
+      (row) =>
+        row.hasMark &&
+        row.ref.kind === 'objectNumber' &&
+        row.ref.objectNumber === widget.objectNumber,
+    ),
+  );
 
 export function createFinishing(
   ctx: SignatureContext,
@@ -83,24 +156,6 @@ export function createFinishing(
     return signature.field;
   };
 
-  /** Whether a mark is drawn in one of the field's boxes: what the signature will show. */
-  const holdsMark = (field: FormFieldRef): boolean =>
-    form.getWidgets(field).some((widget) => widget.hasMark);
-
-  /**
-   * What the form still asks for, with the signature field itself while it holds no mark: a
-   * field that isn't required is no part of `missing`, and `finish()` signs no empty box.
-   */
-  const missingWith = (
-    missing: readonly FormField[],
-    field: FormFieldRef,
-  ): readonly FormField[] => {
-    if (holdsMark(field)) return missing;
-    const own = form.get(field);
-    if (!own || missing.some((other) => sameFieldRef(other.ref, own.ref))) return missing;
-    return [...missing, own];
-  };
-
   /**
    * Write what the person is still typing, and send every change that is held back: a signing
    * seals what they see, as a download saves it. Resolves the fields whose typed text the
@@ -113,25 +168,44 @@ export function createFinishing(
   };
 
   /**
-   * What is still missing or invalid, as `finish()` resolves it; `null` for a complete form.
-   * `refused` are the fields whose typed text was refused: each is invalid, with no message of
-   * its own, since the refusal was reported when the text was written (`onValidationRejected`).
+   * What `finish()` resolves for a form with something missing or invalid; `null` for a
+   * complete one. `own` is the signature field while it holds no mark: a field that isn't
+   * required is no part of `missing`, and `finish()` signs no empty box. `refused` are the
+   * fields whose typed text was refused: each is invalid, with no message of its own, since
+   * the refusal was reported when the text was written (`onValidationRejected`).
    */
-  const incompleteOf = async (
-    field: FormFieldRef,
-    signal: AbortSignal | undefined,
-    refused: readonly FormField[] = [],
-  ): Promise<Extract<SignatureFinishResult, { status: 'incomplete' }> | null> => {
-    const check = await form.validateValues({ signal });
-    const missing = missingWith(check.missing, field);
+  const incompleteOf = (
+    check: { readonly missing: readonly FormField[]; readonly invalid: Incomplete['invalid'] },
+    own: FormField | null,
+    refused: readonly FormField[],
+  ): Incomplete | null => {
+    const missing =
+      own && !check.missing.some((other) => other.name === own.name)
+        ? [...check.missing, own]
+        : check.missing;
     const invalid = [
       ...refused
-        .filter((typed) => !check.invalid.some((other) => sameFieldRef(other.field.ref, typed.ref)))
+        .filter((typed) => !check.invalid.some((other) => other.field.name === typed.name))
         .map((typed) => ({ field: typed, message: null })),
       ...check.invalid,
     ];
     if (missing.length === 0 && invalid.length === 0) return null;
     return { status: 'incomplete', missing, invalid };
+  };
+
+  /**
+   * The form as it shows, checked: for the first check, which keeps an incomplete form from
+   * costing the person their key, and for typed text the form refused. It decides no seal.
+   */
+  const incompleteAsShown = async (
+    field: FormFieldRef,
+    signal: AbortSignal | undefined,
+    refused: readonly FormField[],
+  ): Promise<Incomplete | null> => {
+    const check = await form.validateValues({ signal });
+    const own = form.get(field);
+    const unmarked = own && !form.getWidgets(field).some((widget) => widget.hasMark) ? own : null;
+    return incompleteOf(check, unmarked, refused);
   };
 
   /**
@@ -141,35 +215,92 @@ export function createFinishing(
    * asks for another. A field in no group locks the fields in no group that hold a value now
    * (`fieldHoldsValue`, the engine's own rule), the ones anyone fills in among them, which the
    * engine's default would have locked. Signature fields are left out: a locked one can't be
-   * signed, and the next person still signs theirs.
+   * signed, and the next person still signs theirs. `filled` are those fields as a prepare of
+   * this `finish()` last read them from the engine; before the first prepare, the form as it
+   * shows says them.
    */
-  const lockFor = (
+  const chooseLock = (
     field: FormFieldRef,
     asked: FieldLockSpec | null | undefined,
-  ): FieldLockSpec | undefined => {
-    if (asked !== undefined) return asked ?? undefined;
-    const own = form.get(field);
-    if (!own || own.groupId !== null || findSignature(field)?.lock) return undefined;
-    const fields = (form.getSnapshot()?.fields ?? [])
-      .filter(
-        (each) =>
-          each.groupId === null &&
-          each.kind !== 'signature' &&
-          fieldHoldsValue(fieldValueFactsOf(each)),
-      )
-      .map((each) => each.name);
-    return fields.length > 0 ? { action: 'include', fields } : undefined;
+    filled: readonly string[] | null,
+  ): ChosenLock => {
+    if (asked !== undefined) return { lock: asked ?? undefined, own: null };
+    const signed = form.get(field);
+    if (!signed || signed.groupId !== null || findSignature(field)?.lock) {
+      return { lock: undefined, own: null };
+    }
+    const own = filled ?? filledInNoGroup(form.getSnapshot()?.fields ?? []);
+    return { lock: own.length > 0 ? { action: 'include', fields: [...own] } : undefined, own };
+  };
+
+  /**
+   * The last check, with the signing prepared: of the form as the engine holds it, read from
+   * the engine now. Resolves why the signing must stop, or `null` when the key may sign.
+   */
+  const stopOf = async (
+    name: string,
+    chosen: ChosenLock,
+    signal: AbortSignal | undefined,
+  ): Promise<Incomplete | Changed | null> => {
+    const confirmed = await form.validateConfirmed({ signal });
+    const { fields } = confirmed.snapshot;
+    const own = fields.find((each) => each.name === name);
+    if (!own) throw new PluginError('not-found', 'signature', `'${name}' is no longer a field`);
+    const incomplete = incompleteOf(
+      confirmed,
+      holdsMarkIn(confirmed.snapshot, own) ? null : own,
+      [],
+    );
+    if (incomplete) return incomplete;
+    const filled = filledInNoGroup(fields);
+    return chosen.own && !sameNames(chosen.own, filled) ? { status: 'changed', filled } : null;
+  };
+
+  /**
+   * One prepared signing: the typed text written, the lock chosen, the engine's prepare, the
+   * last check, and the seal. `changed` when the prepared form takes another lock than the
+   * one chosen: nothing is signed, and the caller prepares again with that form's.
+   */
+  const sealChecked = async (
+    field: FormFieldRef,
+    name: string,
+    key: SignerPort,
+    { lock: asked, signal, ...about }: Omit<SignatureFinishOptions, 'field' | 'signingKey'>,
+    filled: readonly string[] | null,
+  ): Promise<SignatureFinishResult | Changed> => {
+    // Typed text the form refuses is known before anything is prepared.
+    const refused = await writeTyping();
+    const mistyped = refused.length > 0 ? await incompleteAsShown(field, signal, refused) : null;
+    if (mistyped) return mistyped;
+    const chosen = chooseLock(field, asked, filled);
+    try {
+      const result = await seal(
+        { field, ...about, signingKey: key, ...(chosen.lock ? { lock: chosen.lock } : {}) },
+        { signal },
+        {
+          afterPrepare: async () => {
+            const stop = await stopOf(name, chosen, signal);
+            if (stop) throw new Stopped(stop);
+          },
+        },
+      );
+      return { status: 'signed', field, result };
+    } catch (error) {
+      if (error instanceof Stopped) return error.outcome;
+      throw error;
+    }
   };
 
   const finish = async (options: SignatureFinishOptions = {}): Promise<SignatureFinishResult> => {
-    const { field: named, signal, signingKey, lock: asked, ...about } = options;
+    const { field: named, signingKey, ...rest } = options;
+    const { signal } = rest;
     if (signal?.aborted) throw cancelled(signal);
     // The fields and the signatures are read before a field is picked from them.
     if (!snapshot()) await ctx.cancellable(signal, mirror.settled());
     if (!form.getSnapshot()) await form.refresh({ signal });
 
     const field = pick(named);
-    assertMaySign({ field, certify: about.certify }, 'signature.finish');
+    assertMaySign({ field, certify: rest.certify }, 'signature.finish');
     if (finishing) {
       throw new PluginError('conflict', 'signature', 'another finish() is running');
     }
@@ -189,14 +320,17 @@ export function createFinishing(
         'no key: set the `key` setting or pass one with the call',
       );
     }
+    const name = findSignature(field)?.fieldName;
+    if (!name)
+      throw new PluginError('not-found', 'signature', 'no signature field at that address');
 
     finishing = true;
     try {
       return await withBusy(async () => {
-        const incomplete = await incompleteOf(field, signal, await writeTyping());
+        const incomplete = await incompleteAsShown(field, signal, await writeTyping());
         if (incomplete) return incomplete;
         // The key may take its time: a function may ask the person for a PIN. The cryptography
-        // loads here too, so nothing waits between the last check and the seal.
+        // loads here too, so the prepared signing doesn't wait for it.
         const key = await ctx.cancellable(signal, resolveKey(signingKey));
         await ctx.cancellable(signal, import('@embedpdf/core-signature'));
         // The day of signing, as one change: the signature covers the revision that holds it.
@@ -207,16 +341,17 @@ export function createFinishing(
             details: { field: undated.ref },
           });
         }
-        // The last check is of the form as it will be sealed: with the date, which a rule of
-        // the form may read, and with what changed or was typed while the key was asked for.
-        const changed = await incompleteOf(field, signal, await writeTyping());
-        if (changed) return changed;
-        const lock = lockFor(field, asked);
-        const result = await seal(
-          { field, ...about, signingKey: key, ...(lock ? { lock } : {}) },
-          { signal },
+        let filled: readonly string[] | null = null;
+        for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+          const outcome = await sealChecked(field, name, key, rest, filled);
+          if (outcome.status !== 'changed') return outcome;
+          ({ filled } = outcome);
+        }
+        throw new PluginError(
+          'conflict',
+          'signature',
+          'the form kept changing while it was being signed; nothing is signed',
         );
-        return { status: 'signed', field, result };
       });
     } finally {
       finishing = false;

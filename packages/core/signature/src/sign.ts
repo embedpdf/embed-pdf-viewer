@@ -51,6 +51,14 @@ export type SignInput = SignaturePrepareInput & {
    * For `kind: 'timestamp'` it judges the key, which is the authority.
    */
   timestampTrust?: TrustPort;
+  /**
+   * Called once the engine has prepared the signing, before the key is asked to sign. From the
+   * prepare until the signing completes or is cancelled the engine refuses every change to the
+   * document, so what is read here is what the signature will cover: the place for a last check
+   * of it. Reject to stop the signing: the candidate is cancelled, the key signs nothing, and
+   * `sign()` rejects with the same error.
+   */
+  afterPrepare?: (prepared: SignaturePrepared) => Promise<void> | void;
 };
 
 /** The room `sign()` reserves for a signature that will carry a timestamp token. */
@@ -82,11 +90,11 @@ export function profileFor(subFilter: SignatureSubFilter | 'ETSI.RFC3161'): Comp
 }
 
 /**
- * Sign a field in one call: `prepare` on the engine, the key turns the
- * digest into a CMS (or a raw signature this package wraps), and
- * {@link completeSignature} checks it, timestamps it when a
- * `timestampAuthority` is given, and installs it. Any failure cancels the
- * candidate and rethrows; the document is never left with a pending
+ * Sign a field in one call: `prepare` on the engine, `afterPrepare` when
+ * one is given, the key turns the digest into a CMS (or a raw signature this
+ * package wraps), and {@link completeSignature} checks it, timestamps it
+ * when a `timestampAuthority` is given, and installs it. Any failure cancels
+ * the candidate and rethrows; the document is never left with a pending
  * signing. A timestamp that was asked for and can't be had fails the
  * signing: it never signs without one.
  */
@@ -94,7 +102,7 @@ export async function sign(
   doc: DocumentHandle,
   input: SignInput,
 ): Promise<SignatureCompleteResult> {
-  const { key, timestampAuthority, timestampTrust, ...rest } = input;
+  const { key, timestampAuthority, timestampTrust, afterPrepare, ...rest } = input;
   const timestamp = rest.kind === 'timestamp';
   if (timestamp && key.kind !== 'cms') {
     throw new EngineError(
@@ -116,6 +124,7 @@ export async function sign(
       : {}),
   });
   try {
+    await afterPrepare?.(prepared);
     const cms = await cmsFor(key, prepared, subFilter, profile);
     return await completePrepared(doc, { prepared, cms, timestampAuthority, timestampTrust });
   } catch (error) {

@@ -2,8 +2,8 @@
  * `finish` mode and `finish()`, each outcome on its own: the signature plugin over a real
  * engine document with one signature field, and the form plugin stubbed at its contract, so a
  * case says what the form answers (what is missing, what is invalid, typed text it refuses, a
- * check that can't run, a date that can't be written) and reads what the plugin does with it,
- * in which order.
+ * check that can't run, a date that can't be written, what the engine's own form holds once a
+ * signing is prepared) and reads what the plugin does with it, in which order.
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -14,7 +14,12 @@ import { createTestContext, type TestContext } from '@embedpdf/core/testing';
 import { createTestSigner, type TestSigner } from '@embedpdf/core-signature';
 import { createLocalEngine } from '@embedpdf/engine';
 import { BANDS_PNG } from '@embedpdf/engine-core/conformance';
-import type { DocumentHandle, FormField, FormFieldRef } from '@embedpdf/engine-core/runtime';
+import type {
+  DocumentHandle,
+  FormField,
+  FormFieldRef,
+  FormSnapshot,
+} from '@embedpdf/engine-core/runtime';
 import { FormToken } from '@embedpdf/plugin-form/contract';
 
 import { SIGNATURE_DEFAULTS, type SignatureConfig, type SignatureSettings } from '../src/contract';
@@ -65,6 +70,18 @@ interface FormAnswers {
   dateFails?: boolean;
   /** The fields whose typed text the form's own rules refuse when it is written. */
   typingRefused?: readonly FormField[];
+  /** What `validateConfirmed()` lists as missing and invalid in the form the engine prepared. */
+  confirmedMissing?: readonly FormField[];
+  confirmedInvalid?: readonly { field: FormField; message: string | null }[];
+  /**
+   * The form `validateConfirmed()` says the engine holds, from the one it does hold: for a
+   * form that differs from what is shown. `call` counts from 1.
+   */
+  confirmedForm?: (held: FormSnapshot, call: number) => FormSnapshot;
+  /** The fields the form shows, where it shows other ones than the engine holds. */
+  shownFields?: readonly FormField[];
+  /** The form shows a mark in the signature field that the engine doesn't hold. */
+  shownMarked?: boolean;
 }
 
 /**
@@ -82,7 +99,8 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
   const own = async () =>
     (await doc.forms.list()).fields.find((field) => field.name === 'sig') ?? null;
   let sig = await own();
-  let rows = (await doc.forms.list()).widgets;
+  let shown = await doc.forms.list();
+  let confirmedCalls = 0;
   const form = {
     getFieldForWidget: () => null,
     get: (ref: FormFieldRef) =>
@@ -93,9 +111,10 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
         : sig?.ref.kind === 'objectNumber' && ref.objectNumber === sig.ref.objectNumber
           ? sig
           : null,
-    getSnapshot: () => ({}),
+    getSnapshot: () => ({ fields: answers.shownFields ?? shown.fields }),
     refresh: vi.fn(async () => undefined),
-    getWidgets: () => rows,
+    getWidgets: () =>
+      answers.shownMarked ? shown.widgets.map((row) => ({ ...row, hasMark: true })) : shown.widgets,
     commitDraftTexts: vi.fn(async () => {
       calls.push('commitDraftTexts');
       return (answers.typingRefused ?? []).map((field) => ({ field, status: 'rejected' }));
@@ -110,6 +129,19 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
         required: missing,
         missing,
         invalid,
+      };
+    }),
+    validateConfirmed: vi.fn(async () => {
+      calls.push('validateConfirmed');
+      const held = await doc.forms.list();
+      const missing = answers.confirmedMissing ?? [];
+      const invalid = answers.confirmedInvalid ?? [];
+      return {
+        valid: missing.length === 0 && invalid.length === 0,
+        required: missing,
+        missing,
+        invalid,
+        snapshot: answers.confirmedForm?.(held, ++confirmedCalls) ?? held,
       };
     }),
     setSigningDate: vi.fn(async () => {
@@ -152,7 +184,7 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
   /** Read the form's rows again, as the form plugin's mirror does after a change. */
   const reread = async () => {
     sig = await own();
-    rows = (await doc.forms.list()).widgets;
+    shown = await doc.forms.list();
   };
   /** Draw a mark into the field, and let the stubbed form see it. */
   const mark = async () => {
@@ -192,12 +224,15 @@ describe('finish mode', () => {
 });
 
 describe('finish()', () => {
-  it('signs the field with the mark in it: typing, check, key, date, typing, check, in that order', async () => {
-    // The key is a function, so the order shows when it is asked for.
+  it('signs the field with the mark in it: typing, check, key, date, typing, the check of the prepared form, the key signs', async () => {
+    // The key is a function, so the order shows when it is asked for, and when it signs.
     let order: string[] = [];
     const signingKey = () => {
       order.push('signingKey');
-      return signer;
+      return {
+        ...signer,
+        sign: (data: Uint8Array) => (order.push('the key signs'), signer.sign(data)),
+      };
     };
     const { signature, calls, mark } = await open({ mode: 'finish', signingKey });
     order = calls;
@@ -212,7 +247,8 @@ describe('finish()', () => {
       'signingKey',
       'setSigningDate',
       'commitDraftTexts',
-      'validateValues',
+      'validateConfirmed',
+      'the key signs',
     ]);
     if (finished.status !== 'signed') throw new Error('not signed');
     expect(finished.field).toEqual(signature.getSignature(SIG)!.field);
@@ -245,23 +281,117 @@ describe('finish()', () => {
     expect(signature.isBusy()).toBe(false);
   });
 
-  it('checks again once the key is in hand and the date is written: a form no longer complete is not signed', async () => {
-    const answers: { missing?: readonly FormField[] } = {};
+  it('the last check is of the form the engine prepared: one no longer complete is not signed, and the key signs nothing', async () => {
+    const answers: FormAnswers = {};
+    let signed = 0;
     const signingKey = vi.fn(() => {
-      // The person empties a required field while they are asked for the key.
-      answers.missing = [EMAIL];
-      return signer;
+      // The person empties a required field while they are first asked for the key.
+      if (signingKey.mock.calls.length === 1) answers.confirmedMissing = [EMAIL];
+      return { ...signer, sign: (data: Uint8Array) => (signed++, signer.sign(data)) };
     });
-    const { doc, signature, form, mark } = await open({ mode: 'finish', signingKey }, answers);
+    const { doc, signature, form, calls, mark } = await open(
+      { mode: 'finish', signingKey },
+      answers,
+    );
     await mark();
     const finished = await signature.finish();
     expect(finished).toEqual({ status: 'incomplete', missing: [EMAIL], invalid: [] });
     expect(signingKey).toHaveBeenCalledTimes(1);
-    expect(form.validateValues).toHaveBeenCalledTimes(2);
-    // The date is written before the last check, so the check is of the form with it.
-    expect(form.setSigningDate).toHaveBeenCalledTimes(1);
+    expect(signed).toBe(0);
+    // The form as it shows is asked once, before the key. The date is written before the
+    // signing is prepared, so the last check is of the form with it.
+    expect(calls).toEqual([
+      'commitDraftTexts',
+      'validateValues',
+      'setSigningDate',
+      'commitDraftTexts',
+      'validateConfirmed',
+    ]);
     expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
     expect(signature.isBusy()).toBe(false);
+    // The prepared signing was cancelled: nothing is pending, and the document takes changes.
+    expect(signature.getPending()).toBe(null);
+    answers.confirmedMissing = [];
+    expect((await signature.finish()).status).toBe('signed');
+    expect(signed).toBe(1);
+  });
+
+  it('a value the prepared form holds and a rule refuses is not signed', async () => {
+    const invalid = [{ field: QUANTITY, message: 'A quantity is a whole number' }];
+    const { doc, signature, mark } = await open(
+      { mode: 'finish', signingKey: signer },
+      { confirmedInvalid: invalid },
+    );
+    await mark();
+    expect(await signature.finish()).toEqual({ status: 'incomplete', missing: [], invalid });
+    expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+    expect(signature.getPending()).toBe(null);
+  });
+
+  it('a mark the form shows and the engine does not hold is no mark: the field is missing', async () => {
+    // A mark placed while the signing was prepared is shown, and refused by the engine.
+    const { doc, signature } = await open(
+      { mode: 'finish', signingKey: signer },
+      { shownMarked: true },
+    );
+    const finished = await signature.finish();
+    expect(finished.status === 'incomplete' && finished.missing.map((field) => field.name)).toEqual(
+      ['sig'],
+    );
+    expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+    expect(signature.getPending()).toBe(null);
+  });
+
+  it('locks the fields the prepared form holds a value in: one filled in after the lock was chosen prepares again', async () => {
+    // The form shows no filled field when the lock is chosen; the engine holds one.
+    const { doc, signature, form, mark } = await open(
+      { mode: 'finish', signingKey: signer },
+      { shownFields: [] },
+    );
+    await mark();
+    const finished = await signature.finish();
+    expect(finished.status).toBe('signed');
+    // Prepared with no lock, cancelled, and prepared again with the lock of the form it held.
+    expect(form.validateConfirmed).toHaveBeenCalledTimes(2);
+    const total = (await doc.forms.list()).fields.find((field) => field.name === 'group.total')!;
+    expect(total.lockedBy).not.toBe(null);
+  });
+
+  it('gives up with conflict when the form keeps changing under the lock, and signs nothing', async () => {
+    let signed = 0;
+    const key = { ...signer, sign: (data: Uint8Array) => (signed++, signer.sign(data)) };
+    // Every other read of the engine's form finds the filled field empty.
+    const emptied = (held: FormSnapshot): FormSnapshot => ({
+      ...held,
+      fields: held.fields.map((field) =>
+        field.name === 'group.total' ? ({ ...field, value: '' } as FormField) : field,
+      ),
+    });
+    const { doc, signature, form, mark } = await open(
+      { mode: 'finish', signingKey: key },
+      { confirmedForm: (held, call) => (call % 2 === 1 ? emptied(held) : held) },
+    );
+    await mark();
+    await expect(signature.finish()).rejects.toMatchObject({
+      name: 'PluginError',
+      code: 'conflict',
+      capability: 'signature',
+    });
+    expect(form.validateConfirmed).toHaveBeenCalledTimes(3);
+    expect(signed).toBe(0);
+    expect((await doc.signatures.list()).signatures.every((each) => !each.signed)).toBe(true);
+    expect(signature.getPending()).toBe(null);
+    expect(signature.isBusy()).toBe(false);
+  });
+
+  it('a lock of the call, and none, are taken as they are: the prepared form is not compared', async () => {
+    const { signature, form, mark } = await open(
+      { mode: 'finish', signingKey: signer },
+      { shownFields: [] },
+    );
+    await mark();
+    expect((await signature.finish({ lock: null })).status).toBe('signed');
+    expect(form.validateConfirmed).toHaveBeenCalledTimes(1);
   });
 
   it('typed text the form refuses makes it incomplete, before the key is asked for', async () => {
