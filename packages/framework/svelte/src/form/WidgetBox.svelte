@@ -28,6 +28,9 @@
   every click that passes through it (`claimClick`), so the app's box leaves that click alone. It
   claims with a native listener, which runs while the click bubbles, before the handlers Svelte
   hands to the app's root: the app's box reads the claim from one of those.
+
+  A press on the layer's own control puts the cursor in it in every browser (`bindPressFocus`):
+  Safari gives a pressed button none of its own.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -37,6 +40,7 @@
   import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
   import {
     bindFieldFocus,
+    bindPressFocus,
     bindWidgetEvents,
     claimClick,
     cssText,
@@ -99,9 +103,16 @@
 
   /** The widget's event surface; inside a control of the app's, only the claim on its clicks. */
   function eventSurface(box: HTMLElement): () => void {
+    // A press puts the cursor in the layer's own control where the browser leaves it out: also
+    // in a box the form's cursor passes over, and inside a control of the app's. Never the
+    // app's box.
+    const releasePress = custom ? () => {} : bindPressFocus(box);
     if (embedded) {
       box.addEventListener('click', claimClick);
-      return () => box.removeEventListener('click', claimClick);
+      return () => {
+        box.removeEventListener('click', claimClick);
+        releasePress();
+      };
     }
     const release = isolatePointerDown(box);
     const unbind = bindWidgetEvents(box, (event) => {
@@ -112,6 +123,7 @@
     return () => {
       release();
       unbind();
+      releasePress();
     };
   }
 

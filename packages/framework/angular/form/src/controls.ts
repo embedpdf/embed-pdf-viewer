@@ -20,6 +20,10 @@
  * An empty text box, dropdown or signature field with a purpose shows the purpose's name
  * (`item.placeholder`), as the layer's paint over the picture.
  *
+ * Whichever control holds the cursor shows the form's focus ring, however the cursor got there
+ * (Tab, `focus()`, `focusNext()`, a press): each control hears its element's focus and blur and
+ * draws the ring while it has the focus, and the browser's own outline never shows.
+ *
  * The text-editing, toggle and list policies, the field looks, the controls' styles and the
  * colors are `@embedpdf/web`'s, the same for every framework.
  */
@@ -50,6 +54,7 @@ import {
   autocompleteOf,
   createTextFieldEditor,
   fieldPlaceholderStyleOf,
+  FORM_BUTTON_FILL,
   FORM_CONTROL_FILL,
   formFocusRingStyleOf,
   listBoxControlStyleOf,
@@ -65,7 +70,8 @@ import { FormWidgetBox, type WidgetOf } from './widget-box';
 /**
  * The focus ring of a field whose control is see-through or is the box itself: painted above
  * the field's picture, because an outline on the box would sit under an opaque child, and a
- * checkbox or a dropdown would look unfocused while it has the focus.
+ * checkbox or a dropdown would look unfocused while it has the focus. Every control but the
+ * text box draws it while its element has the focus; the text box's editor draws the same line.
  */
 @Component({
   selector: 'span[epdfFormFocusRing]',
@@ -429,6 +435,7 @@ export class FormListControl extends FormWidgetBox<WidgetOf<'choice'>> {
 /** A push button: a native click target over its picture that runs its action. */
 @Component({
   selector: 'div[epdfFormButton]',
+  imports: [FormFocusRing],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[style.cursor]': "item().disabled ? 'default' : 'pointer'" },
   template: `
@@ -438,18 +445,21 @@ export class FormListControl extends FormWidgetBox<WidgetOf<'choice'>> {
       [disabled]="item().disabled"
       [style]="buttonStyle()"
       (click)="activate()"
+      (focus)="focused.set(true)"
+      (blur)="focused.set(false)"
     ></button>
+    <!-- A button that turns disabled keeps no cursor, and may tell no blur. -->
+    @if (focused() && !item().disabled) {
+      <span epdfFormFocusRing [color]="colors().focus"></span>
+    }
   `,
 })
 export class FormButtonControl extends FormWidgetBox<WidgetOf<'button'>> {
   protected override readonly drawsEdge = false;
+  protected readonly focused = signal(false);
 
   protected readonly buttonStyle = computed(() => ({
-    ...FORM_CONTROL_FILL,
-    padding: '0',
-    border: '0',
-    background: 'transparent',
-    cursor: 'inherit',
+    ...FORM_BUTTON_FILL,
     // The box is the event surface; a disabled button must not swallow the pointer.
     'pointer-events': this.item().disabled ? 'none' : 'auto',
   }));
@@ -462,7 +472,7 @@ export class FormButtonControl extends FormWidgetBox<WidgetOf<'button'>> {
  */
 @Component({
   selector: 'div[epdfFormSignature]',
-  imports: [FormFieldPlaceholder],
+  imports: [FormFocusRing, FormFieldPlaceholder],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[style.cursor]': "actionable() ? 'pointer' : 'default'" },
   template: `
@@ -473,10 +483,15 @@ export class FormButtonControl extends FormWidgetBox<WidgetOf<'button'>> {
         [attr.data-signed]="signed() ? '' : null"
         [style]="buttonStyle"
         (click)="open()"
+        (focus)="focused.set(true)"
+        (blur)="focused.set(false)"
       ></button>
     }
     @if (item().placeholder !== null) {
       <span epdfFormPlaceholder [item]="item()"></span>
+    }
+    @if (focused() && actionable()) {
+      <span epdfFormFocusRing [color]="colors().focus"></span>
     }
   `,
 })
@@ -502,14 +517,17 @@ export class FormSignatureControl extends FormWidgetBox<WidgetOf<'signature'>> {
   );
   // Without the signature plugin the box has nothing to focus: the cursor passes over it.
   protected override readonly focusable = this.actionable;
+  protected readonly focused = signal(false);
 
-  protected readonly buttonStyle = {
-    ...FORM_CONTROL_FILL,
-    padding: '0',
-    border: '0',
-    background: 'transparent',
-    cursor: 'inherit',
-  };
+  protected readonly buttonStyle = FORM_BUTTON_FILL;
+
+  constructor() {
+    super();
+    // A button that goes away while it holds the cursor tells no blur: its focus ends with it.
+    effect(() => {
+      if (!this.actionable()) this.focused.set(false);
+    });
+  }
 
   protected open(): void {
     const signature = this.signature.capability();
@@ -527,7 +545,7 @@ export class FormSignatureControl extends FormWidgetBox<WidgetOf<'signature'>> {
  */
 @Component({
   selector: 'div[epdfFormImage]',
-  imports: [FormFieldPlaceholder],
+  imports: [FormFocusRing, FormFieldPlaceholder],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[style.cursor]': "actionable() ? 'pointer' : 'default'" },
   template: `
@@ -538,10 +556,15 @@ export class FormSignatureControl extends FormWidgetBox<WidgetOf<'signature'>> {
         [attr.data-has-image]="item().hasImage ? '' : null"
         [style]="buttonStyle"
         (click)="open()"
+        (focus)="focused.set(true)"
+        (blur)="focused.set(false)"
       ></button>
     }
     @if (item().placeholder !== null) {
       <span epdfFormPlaceholder [item]="item()"></span>
+    }
+    @if (focused() && actionable()) {
+      <span epdfFormFocusRing [color]="colors().focus"></span>
     }
   `,
 })
@@ -557,14 +580,17 @@ export class FormImageControl extends FormWidgetBox<WidgetOf<'image'>> {
   );
   // Without the signature plugin the box has nothing to focus: the cursor passes over it.
   protected override readonly focusable = this.actionable;
+  protected readonly focused = signal(false);
 
-  protected readonly buttonStyle = {
-    ...FORM_CONTROL_FILL,
-    padding: '0',
-    border: '0',
-    background: 'transparent',
-    cursor: 'inherit',
-  };
+  protected readonly buttonStyle = FORM_BUTTON_FILL;
+
+  constructor() {
+    super();
+    // A button that goes away while it holds the cursor tells no blur: its focus ends with it.
+    effect(() => {
+      if (!this.actionable()) this.focused.set(false);
+    });
+  }
 
   protected open(): void {
     this.signature.capability()?.setTarget(this.item().fieldRef);

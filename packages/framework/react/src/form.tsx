@@ -18,6 +18,11 @@
  *   button → a native click target over the picture; activation runs the
  *            widget's action.
  *
+ * Whichever control holds the cursor shows the form's focus ring, however the
+ * cursor got there (Tab, `focus()`, `focusNext()`, a press): each control
+ * hears its element's focus and blur and mounts the ring while it has the
+ * focus, and the browser's own outline never shows.
+ *
  * What the viewer draws itself (the focus ring, the edge of a field without a
  * border, the editor) takes its colors from the form settings, which the
  * `--epdf-form-*` CSS variables override.
@@ -73,6 +78,7 @@ import {
   toggleSaysRequired,
   autocompleteOf,
   bindFieldFocus,
+  bindPressFocus,
   claimClick,
   createFieldControlPress,
   createShownUrls,
@@ -80,6 +86,7 @@ import {
   fieldControlFor,
   fieldControlPlaceOf,
   fieldPlaceholderStyleOf,
+  FORM_BUTTON_FILL,
   FORM_CONTROL_FILL,
   formColorsOf,
   isClickClaimed,
@@ -234,6 +241,9 @@ interface ControlProps<C extends FormWidgetItem['control']> {
  * Inside a control of the app's ({@link EmbeddedContext}) the box only fills
  * the place it is given: the app's box around it sends the widget's events
  * and takes the cursor, and a click this one handled is left alone there.
+ *
+ * A press on the layer's own control puts the cursor in it in every browser
+ * (`bindPressFocus`): Safari gives a pressed button none of its own.
  */
 function WidgetBox({
   item,
@@ -271,6 +281,12 @@ function WidgetBox({
         ? bindFieldFocus(wrap.current, form, widget, { radio, custom, focusable })
         : undefined,
     [wrap, form, widget, takesInput, radio, custom, focusable],
+  );
+  // A press puts the cursor in the layer's own control where the browser leaves it out: also in
+  // a box the form's cursor passes over, and inside a control of the app's. Never the app's box.
+  useEffect(
+    () => (wrap.current && !custom ? bindPressFocus(wrap.current) : undefined),
+    [wrap, custom],
   );
   if (embedded) {
     return (
@@ -339,6 +355,20 @@ function FieldPlaceholder({ item, page }: { item: FormWidgetItem; page: PageCont
       {item.placeholder}
     </span>
   );
+}
+
+/**
+ * Whether a control that is there only while `mounted` has the focus, as its
+ * element's focus and blur say. An element that goes away while it holds the
+ * cursor tells no blur, so the focus ends with it: the ring never outlives
+ * the control it is for.
+ */
+function useFocusOf(mounted: boolean): [boolean, (focused: boolean) => void] {
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!mounted) setFocused(false);
+  }, [mounted]);
+  return [focused && mounted, setFocused];
 }
 
 // ── the controls ───────────────────────────────────────────────────────────
@@ -549,6 +579,7 @@ const ButtonControl = React.memo(function ButtonControl({
   colors,
 }: ControlProps<'button'>) {
   const activate = useWidgetActivation(item.annotationRef);
+  const [focused, setFocused] = useState(false);
   return (
     <WidgetBox
       item={item}
@@ -562,16 +593,16 @@ const ButtonControl = React.memo(function ButtonControl({
         aria-label={item.label}
         disabled={item.disabled}
         onClick={activate}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         style={{
-          ...FORM_CONTROL_FILL,
-          padding: 0,
-          border: 0,
-          background: 'transparent',
-          cursor: 'inherit',
+          ...FORM_BUTTON_FILL,
           // The box is the event surface; a disabled button must not swallow the pointer.
           pointerEvents: item.disabled ? 'none' : 'auto',
         }}
       />
+      {/* A button that turns disabled keeps no cursor, and may tell no blur. */}
+      <FormFocusRing visible={focused && !item.disabled} color={colors.focus} />
     </WidgetBox>
   );
 });
@@ -596,6 +627,7 @@ const SignatureControl = React.memo(function SignatureControl({
     item.signed,
   );
   const actionable = signature !== null && (signed || !item.disabled);
+  const [focused, setFocused] = useFocusOf(actionable);
   return (
     <WidgetBox
       item={item}
@@ -610,16 +642,13 @@ const SignatureControl = React.memo(function SignatureControl({
           aria-label={item.label}
           data-signed={signed ? '' : undefined}
           onClick={() => (signed ? signature.requestInspection(ref) : signature.setTarget(ref))}
-          style={{
-            ...FORM_CONTROL_FILL,
-            padding: 0,
-            border: 0,
-            background: 'transparent',
-            cursor: 'inherit',
-          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={FORM_BUTTON_FILL}
         />
       ) : null}
       {item.placeholder !== null ? <FieldPlaceholder item={item} page={page} /> : null}
+      <FormFocusRing visible={focused} color={colors.focus} />
     </WidgetBox>
   );
 });
@@ -636,6 +665,7 @@ const ImageControl = React.memo(function ImageControl({
 }: ControlProps<'image'>) {
   const signature = useOptionalCapability(SignatureToken);
   const actionable = signature !== null && !item.disabled;
+  const [focused, setFocused] = useFocusOf(actionable);
   return (
     <WidgetBox
       item={item}
@@ -650,16 +680,13 @@ const ImageControl = React.memo(function ImageControl({
           aria-label={item.label}
           data-has-image={item.hasImage ? '' : undefined}
           onClick={() => signature.setTarget(item.fieldRef)}
-          style={{
-            ...FORM_CONTROL_FILL,
-            padding: 0,
-            border: 0,
-            background: 'transparent',
-            cursor: 'inherit',
-          }}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={FORM_BUTTON_FILL}
         />
       ) : null}
       {item.placeholder !== null ? <FieldPlaceholder item={item} page={page} /> : null}
+      <FormFocusRing visible={focused} color={colors.focus} />
     </WidgetBox>
   );
 });

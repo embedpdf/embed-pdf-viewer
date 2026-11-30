@@ -236,6 +236,13 @@ A signature field is a stop when something can sign it: the signature plugin mak
 [control of your own](forms/controls) draws it. With neither, the field is only its picture, and
 the cursor passes over it.
 
+The field the cursor is in shows a ring in the form's [`focus.color`](#settings), whatever its
+kind: a text box, a checkbox, a radio button, a dropdown, a list, a push button, an image field
+or a signature field. It shows however the cursor got there, by Tab, `focus()`, `focusNext()` or
+a press, and the browser's own focus outline never shows on a field. A press puts the cursor in
+the field in every browser: Safari gives a pressed button no focus of its own, so the layer puts
+it there.
+
 Your code moves the cursor too. `focus(ref)` brings a field into view, on whatever page it is, and
 puts the cursor in it; `focusNext()` goes on from the field the cursor is in, or was in last:
 
@@ -594,7 +601,7 @@ Set them when you register the plugin, and change them while the app runs with
 | Setting             | What it does                                                               | Default                      | From CSS                       |
 | :------------------ | :------------------------------------------------------------------------- | :--------------------------- | :----------------------------- |
 | `validation`        | Run the form's own checks (`'scripts'`), or accept every value (`'none'`)  | `'scripts'`                  | —                              |
-| `focus.color`       | The ring around the field being filled in                                  | the viewer's accent          | `--epdf-form-focus`            |
+| `focus.color`       | The ring around the field the cursor is in                                 | the viewer's accent          | `--epdf-form-focus`            |
 | `fields.border`     | The edge of a field that has no border of its own and no tint: on the fields the user fills in, and on every field in design mode. See [A field's look and its tint](#a-fields-look-and-its-tint) | the viewer's accent at 55%   | `--epdf-form-field-border`     |
 | `fields.background` | Inside a field that has no background of its own                           | `'rgb(255 255 255 / 0.92)'`    | `--epdf-form-field-background` |
 | `fields.color`      | The check mark and text of a field that has no color of its own            | `'#1f2a44'`                    | `--epdf-form-field-color`      |

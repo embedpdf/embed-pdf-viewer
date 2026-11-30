@@ -1,7 +1,7 @@
 /**
  * The styles of the form layer's elements, the same in every framework: the
- * box over each widget, the text field's editor, the list box and the focus
- * ring. Each is a style record (camelCase names, lengths with their units),
+ * box over each widget, the text field's editor, the list box, the see-through
+ * button and the focus ring. Each is a style record (camelCase names, lengths with their units),
  * the shape a style object takes in React, Vue and Angular; Svelte writes one
  * as CSS text with `cssText`. Each is a type alias, so it fits Vue's
  * `CSSProperties` (see the note in `form-field`). The field's own look inside them comes from
@@ -46,6 +46,25 @@ export const FORM_CONTROL_FILL = Object.freeze({
 
 /** {@link FORM_CONTROL_FILL}'s shape. */
 export type FormControlFill = typeof FORM_CONTROL_FILL;
+
+/**
+ * A see-through button that fills the widget's box, over the field's picture:
+ * the click target of a push button, a signature field and an image field. It
+ * draws nothing of its own, the browser's focus outline included: while it
+ * holds the cursor the layer draws its focus ring above it
+ * ({@link formFocusRingStyleOf}), as it does for every other control.
+ */
+export const FORM_BUTTON_FILL = Object.freeze({
+  ...FORM_CONTROL_FILL,
+  padding: '0',
+  border: '0',
+  background: 'transparent',
+  cursor: 'inherit',
+  outline: 'none',
+} as const);
+
+/** {@link FORM_BUTTON_FILL}'s shape. */
+export type FormButtonFill = typeof FORM_BUTTON_FILL;
 
 /** The box a widget's control sits in, placed over the widget on the page. */
 export type WidgetBoxStyle = {
@@ -299,7 +318,12 @@ export type FormFocusRingStyle = {
  * The style of a field's focus ring in `color` (the form's focus color): an
  * element of its own above the field's picture and its control. An outline on
  * the box would sit under an opaque child, so a rectangular checkbox or a
- * dropdown would look unfocused while it has the focus.
+ * dropdown would look unfocused while it has the focus. Every control that
+ * holds the cursor shows it, however the cursor got there: a checkbox, a radio
+ * button, a dropdown, a list, a push button, a signature field and an image
+ * field mount it while their control has the focus, and a text field's editor
+ * draws the same line itself ({@link textFieldEditorStyleOf}). It takes no
+ * pointer, so a press goes through to the control.
  */
 export function formFocusRingStyleOf(color: string): FormFocusRingStyle {
   return {

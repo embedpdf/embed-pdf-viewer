@@ -167,6 +167,13 @@ cursor is anywhere inside your control, the field is the focused field. An eleme
 disabled or inert doesn't count. A control with no element that does takes no cursor: Tab,
 `focus()` and `focusNext()` pass over its field.
 
+The layer draws its [focus ring](../forms#move-between-fields) on its own controls, `native`
+among them. On what you draw yourself it draws none: `focused` says when to show yours.
+
+Safari gives a pressed `<button>` no focus. The layer puts the cursor in its own controls after
+a press there, `native` among them. If a press on a button of yours should make its field the
+focused one too, call `focus()` on the button in its click handler.
+
 A box that is `disabled` takes no input: draw it, and leave out what people would click.
 
 ## What a box tells you
