@@ -67,8 +67,9 @@ export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
      *
      * A check is no edit, so it runs in a realm of its own: a scripts engine started for it,
      * with the document's open scripts run on the form as `form` has it, and thrown away when
-     * `body` is done. Nothing a rule does there reaches the realm the writes run in, and two
-     * checks of one form hear the same. What the open scripts ask for is dropped with the realm.
+     * `body` is done. Nothing a rule does there reaches the realm the writes run in, and every
+     * check starts with the scripts' own variables as the open scripts leave them, whatever ran
+     * before it. What the open scripts ask for is dropped with the realm.
      */
     checker: (
       form: FieldIndex,

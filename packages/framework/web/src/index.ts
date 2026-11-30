@@ -263,6 +263,7 @@ export {
   createTextFieldEditor,
   ariaDescriptionOf,
   ariaRequiredOf,
+  toggleSaysRequired,
   autocompleteOf,
   fieldPlaceholderStyleOf,
   fieldTintOf,

@@ -703,6 +703,35 @@ describe('validateValues(), when the form could not be read', () => {
     }
   });
 
+  it('rejects after a refresh that failed, though the form was read before', async () => {
+    let fails = false;
+    const session = await boot(await formWith([{ name: 'who', required: true }]), {
+      readFails: () => fails,
+    });
+    try {
+      const { form } = session;
+      await form.refresh();
+      expect(said(await form.validateValues()).missing).toEqual(['who']);
+      // The form is read again and that read fails: what it shows may be behind the document.
+      fails = true;
+      await expect(form.refresh()).rejects.toMatchObject({ code: 'operation-failed' });
+      expect(form.getStatus()).toBe('error');
+      await expect(form.validateValues()).rejects.toMatchObject({
+        code: 'operation-failed',
+        message: 'the form could not be read',
+      });
+      fails = false;
+      expect(said(await form.validateValues())).toEqual({
+        valid: false,
+        missing: ['who'],
+        invalid: [],
+      });
+      expect(form.getStatus()).toBe('ready');
+    } finally {
+      session.destroy();
+    }
+  });
+
   it('rejects `permission-denied` for a session that may not read the form', async () => {
     const session = await boot(await formWith([{ name: 'who', required: true }]), {
       scope: ['doc.open'],
@@ -749,6 +778,30 @@ describe('validateValues(), with the document’s scripts off', () => {
     const bytes = await formWith([
       { name: 'day', format: { kind: 'date', pattern: 'dd/mm/yyyy' }, value: 'tomorrow' },
       { name: 'on', format: { kind: 'date', pattern: 'mmm d, yyyy' }, value: 'March 5, 2026' },
+    ]);
+    const answers = [];
+    for (const scripts of [true, false]) {
+      const session = await boot(bytes, { scripts });
+      try {
+        answers.push(said(await session.form.validateValues()));
+      } finally {
+        session.destroy();
+      }
+    }
+    expect(answers[0]).toEqual(answers[1]);
+    expect(answers[0]!.invalid).toEqual([['day', NO_DATE('day', 'dd/mm/yyyy')]]);
+  });
+
+  it('gives a dropdown’s date the same answer too, though no dropdown’s keystroke script is run', async () => {
+    const dropdown = {
+      kind: 'combobox',
+      edit: true,
+      options: [{ label: '01/02/2026', value: '01/02/2026' }],
+      format: { kind: 'date', pattern: 'dd/mm/yyyy' },
+    };
+    const bytes = await formWith([
+      { ...dropdown, name: 'day', value: 'tomorrow' },
+      { ...dropdown, name: 'picked', value: '01/02/2026' },
     ]);
     const answers = [];
     for (const scripts of [true, false]) {

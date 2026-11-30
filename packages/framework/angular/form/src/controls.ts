@@ -56,6 +56,7 @@ import {
   pressToggle,
   rectInPixels,
   textFieldEditorStyleOf,
+  toggleSaysRequired,
   type TextFieldEditorState,
 } from '@embedpdf/web';
 import { FormListBox } from './list-box';
@@ -256,7 +257,7 @@ export class FormTextControl extends FormWidgetBox<WidgetOf<'text'>> {
     '[attr.aria-label]': 'item().label',
     '[attr.aria-posinset]': 'inGroup()?.position',
     '[attr.aria-setsize]': 'inGroup()?.size',
-    '[attr.aria-required]': "item().required ? 'true' : null",
+    '[attr.aria-required]': "saysRequired() ? 'true' : null",
     '[attr.tabindex]': 'item().disabled ? -1 : 0',
     '[style.cursor]': "item().disabled ? 'default' : 'pointer'",
     '[style.outline]': "'none'",
@@ -277,6 +278,7 @@ export class FormToggleControl extends FormWidgetBox<WidgetOf<'toggle'>> {
     const item = this.item();
     return item.kind === 'radio' ? item.inGroup : null;
   });
+  protected readonly saysRequired = computed(() => toggleSaysRequired(this.item()));
 
   /** The value first, then the widget's action (Acrobat's order), so its script reads the new state. */
   protected press(): void {

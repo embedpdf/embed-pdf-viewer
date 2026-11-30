@@ -800,12 +800,15 @@ export interface FormCapability extends SettingsApi<FormSettings> {
    * changes no value, runs no calculation or format script, raises no alert
    * and fires no event. The scripts run in an engine started for the check
    * and thrown away after it, with the document's own scripts run afresh and
-   * the fields checked in page order: the form's scripts are as they were, two
-   * checks of one form say the same, and what a script changed in a variable
-   * earlier in the session isn't there for the check. A form that could not
-   * be read is read again, and never called valid: rejects with that read's
-   * error, `permission-denied` without `doc.forms.read`, `operation-failed`
-   * when a script can't run to its end, `operation-cancelled`.
+   * the fields checked in page order: the form's scripts are as they were,
+   * and every check starts with the scripts' own variables as a fresh open
+   * leaves them, so what a script changed in one earlier in the session, in
+   * an edit or in another check, isn't there for it. A rule that reads the
+   * clock can still answer differently later. A form that could not be read,
+   * or whose last read failed, is read again and never called valid: rejects
+   * with that read's error, `permission-denied` without `doc.forms.read`,
+   * `operation-failed` when a script can't run to its end,
+   * `operation-cancelled`.
    */
   validateValues(options?: OperationOptions): Promise<FormValuesValidation>;
   /** Every value, keyed by full name, as plain data. Fields without a value are left out. */

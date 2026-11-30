@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   ariaRequiredOf,
+  toggleSaysRequired,
   autocompleteOf,
   bindWidgetEvents,
   createOptimisticSelection,
@@ -91,6 +92,13 @@ describe('a required field that is still empty', () => {
   it('says so to a screen reader, and says nothing for a field that isn’t required', () => {
     expect(ariaRequiredOf(true)).toEqual({ 'aria-required': true });
     expect(ariaRequiredOf(false)).toEqual({});
+  });
+
+  it('a checkbox says it, and a radio button doesn’t: the state is a radio group’s', () => {
+    expect(toggleSaysRequired({ kind: 'checkbox', required: true })).toBe(true);
+    expect(toggleSaysRequired({ kind: 'checkbox', required: false })).toBe(false);
+    expect(toggleSaysRequired({ kind: 'radio', required: true })).toBe(false);
+    expect(toggleSaysRequired({ kind: 'radio', required: false })).toBe(false);
   });
 });
 

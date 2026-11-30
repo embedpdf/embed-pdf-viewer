@@ -35,6 +35,7 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import type { FormUiEffect } from '../contract';
+import { shownTextOf } from '../model';
 import {
   applyEffects,
   canonicalEffects,
@@ -560,13 +561,19 @@ export class FormScriptingController {
         );
       }
       if (!program) continue;
+      // A dropdown's format script is given what the dropdown shows, the chosen option's label,
+      // and its field keeps the value the option exports.
+      const shown =
+        field.kind === 'combobox' && typeof overlayField.value === 'string'
+          ? shownTextOf(overlayField.options ?? [], overlayField.value)
+          : overlayField.value;
       const format = await run(
         program,
         world(overlay.fields, {
           kind: 'field-format',
           target: formatRef,
           ...(hasProposedValue ? { source: ref } : {}),
-          value: overlayField.value,
+          value: shown,
         }),
       );
       if (format.error && format.error.kind !== 'exception') {

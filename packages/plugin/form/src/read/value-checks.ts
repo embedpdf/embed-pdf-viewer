@@ -9,15 +9,17 @@
  *
  * - where the document's scripts run, the field's keystroke and validate scripts
  *   (`FormScripts.check`), in a realm of the check's own (services/scripting.ts): the form's
- *   scripts are after it as they were before it;
+ *   scripts are after it as they were before it. A dropdown's date or time rule is no script
+ *   the pipeline runs, so the field's own check stands in for it, as in a write;
  * - where they don't, a date or a time field's own check (write/own-format.ts), the one a write
  *   makes there.
  *
  * It is the app's own question, so the `validation` setting, which says what a write runs,
  * doesn't switch it off. It takes its turn on the form's queue, after the fills on their way:
  * their scripts have run, and the form shows what they wrote. Every part of its answer is of
- * the form as it shows when that turn comes. A form that could not be read has no answer: the
- * check rejects, and never calls it valid.
+ * the form as it shows when that turn comes. A form that could not be read, or whose last read
+ * failed, has no answer: the check reads it again, rejects when that fails, and never calls it
+ * valid.
  */
 import { PluginError, toPluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormField } from '@embedpdf/engine-core/runtime';
@@ -31,7 +33,7 @@ import type {
 import { isSigningDate, type FieldIndex } from '../model';
 import type { FormContext, FormServices } from '../services';
 import { throwIfCancelled } from '../write/cancelled';
-import { ownFormatOf } from '../write/own-format';
+import { ownFormatOf, standsInForKeystroke } from '../write/own-format';
 import { isEmptyIn, valueOf } from './fields';
 
 const OPERATION = 'form.validateValues';
@@ -56,15 +58,17 @@ export function createValueChecks(
   },
 ) {
   /**
-   * The form's fields, read. A read that failed is made again, and its failure is the check's:
-   * an unread form has no field to name, so its empty lists would say "valid".
+   * The form's fields, read, and no read of them failed since. A read that failed is made
+   * again, and its failure is the check's. An unread form has no field to name, so its empty
+   * lists would say "valid"; a form whose last read failed (a refresh, a reload after an event)
+   * keeps what it had, which may be behind the document.
    */
   const formRead = async (): Promise<void> => {
-    if (fields.view().snapshot) return;
+    if (fields.getStatus() === 'ready') return;
     await fields.settled();
-    if (fields.view().snapshot) return;
+    if (fields.getStatus() === 'ready') return;
     await fields.ensureLoaded();
-    if (fields.view().snapshot) return;
+    if (fields.getStatus() === 'ready') return;
     // A session that may not read the form: the read is never made, so it never fails.
     ctx.assertAllowed('doc.forms.read', OPERATION);
     throw new PluginError('not-ready', 'form', 'the form has not been read');
@@ -104,26 +108,33 @@ export function createValueChecks(
         return refused ? [refused] : [];
       });
     }
-    const scripted = mine.filter(hasRule);
-    if (scripted.length === 0) return [];
-    // One realm for the whole check, the fields in page order: every rule reads the same form,
-    // and one that keeps something in a variable leaves it for the rules after it.
-    return inOwnRealm(async (scripts) => {
-      const invalid: FormInvalidValue[] = [];
-      for (const field of scripted) {
-        throwIfCancelled(options);
-        const result = await scripts.check(form, field.ref);
-        if (result.status === 'failed') {
-          throw new PluginError(
-            'operation-failed',
-            'form',
-            result.error?.message ?? `the rules of field '${field.name}' could not be run`,
-          );
+    // A rule the pipeline doesn't run comes first, as in a write: a value it refuses never
+    // reaches the field's scripts.
+    const refused = new Map<FormField, FormInvalidValue>();
+    for (const field of mine) {
+      const own = standsInForKeystroke(field) ? ownCheck(field) : null;
+      if (own) refused.set(field, own);
+    }
+    const scripted = mine.filter((field) => !refused.has(field) && hasRule(field));
+    if (scripted.length > 0) {
+      // One realm for the whole check, the fields in page order: every rule reads the same
+      // form, and one that keeps something in a variable leaves it for the rules after it.
+      await inOwnRealm(async (scripts) => {
+        for (const field of scripted) {
+          throwIfCancelled(options);
+          const result = await scripts.check(form, field.ref);
+          if (result.status === 'failed') {
+            throw new PluginError(
+              'operation-failed',
+              'form',
+              result.error?.message ?? `the rules of field '${field.name}' could not be run`,
+            );
+          }
+          if (result.status === 'rejected') refused.set(field, { field, message: result.message });
         }
-        if (result.status === 'rejected') invalid.push({ field, message: result.message });
-      }
-      return invalid;
-    });
+      });
+    }
+    return mine.flatMap((field) => refused.get(field) ?? []);
   };
 
   const validateValues: FormCapability['validateValues'] = async (options) => {

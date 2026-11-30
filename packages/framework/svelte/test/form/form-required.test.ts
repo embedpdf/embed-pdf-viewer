@@ -125,14 +125,16 @@ describe('a required field', () => {
         const boxOf = (label: string) => control(label).parentElement as HTMLElement;
         const required = (label: string) => control(label).getAttribute('aria-required');
 
-        // The control of a required field says so: a text box, filled in or not, a checkbox, each
-        // radio button, a dropdown and a list.
+        // The control of a required field says so: a text box, filled in or not, a checkbox, a
+        // dropdown and a list.
         await waitFor(() => expect(control('who')).not.toBeNull());
         for (const label of ['who', 'mail', 'agree', 'country', 'regions']) {
           expect(required(label)).toBe('true');
         }
-        expect(required('plan: monthly')).toBe('true');
-        expect(required('plan: yearly')).toBe('true');
+        // A radio button doesn't: the state is a radio group's, and the buttons have no group
+        // element around them.
+        expect(control('plan: monthly').hasAttribute('aria-required')).toBe(false);
+        expect(control('plan: yearly').hasAttribute('aria-required')).toBe(false);
         // One that isn't required says nothing, and a button has no such state.
         expect(control('plain').hasAttribute('aria-required')).toBe(false);
         expect(control('sign').tagName).toBe('BUTTON');

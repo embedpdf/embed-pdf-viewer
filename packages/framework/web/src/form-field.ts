@@ -89,12 +89,25 @@ export function requiredEdgeOf(
 
 /**
  * A control's `aria-required` for a field the form asks for a value (the form plugin's
- * `required`), on a control whose role has the state: a text box, a checkbox, a radio button, a
- * dropdown, a list. Nothing for a field that isn't required. An attribute object, as
+ * `required`), on a control whose role has the state: a text box, a checkbox, a dropdown, a
+ * list. Nothing for a field that isn't required. An attribute object, as
  * {@link ariaDescriptionOf} is.
  */
 export function ariaRequiredOf(required: boolean): { 'aria-required'?: true } {
   return required ? { 'aria-required': true } : {};
+}
+
+/**
+ * Whether the control of a checkbox or a radio button says its field is required
+ * (`aria-required`). A checkbox does. A radio button doesn't: the state is a radio group's, not
+ * a button's, and a field's buttons stand apart on the page with no element around them, so
+ * the layer has no group to say it on.
+ */
+export function toggleSaysRequired(toggle: {
+  readonly kind: 'checkbox' | 'radio';
+  readonly required: boolean;
+}): boolean {
+  return toggle.required && toggle.kind === 'checkbox';
 }
 
 /**

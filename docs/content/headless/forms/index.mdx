@@ -158,8 +158,8 @@ taking the mark out makes the field empty again.
 
 To show people what the form still asks for, give `fields.required` a color: each required field
 of the user's that is still empty then has an edge in it, until it's filled in. It's off at
-first. Screen readers hear that a field is required either way; see
-[Screen readers](#screen-readers).
+first. Screen readers hear that a text box, a checkbox, a dropdown or a list is required either
+way; see [Screen readers](#screen-readers).
 
 <Example name="form/validate" />
 
@@ -192,12 +192,13 @@ value a rule refuses, in page order, each as `{ field, message }`. `valid` is `t
 - **It leaves the scripts as they are.** The rules run in a scripts engine started for the check
   and thrown away after it, with the values the form holds now and a fresh copy of the functions
   and variables the document defines for all its fields. So a check never changes what the next
-  edit is told, and two checks of the same form say the same. What a script changed in a
-  variable earlier in the session isn't there for the check. The fields are checked in page
-  order in that one engine, so a rule sees what the rule of a field before it left there.
+  edit is told, and its own answer doesn't depend on the checks and the edits before it: what a
+  script changed in a variable earlier in the session isn't there for the check. A rule that
+  reads the clock can still answer differently later. The fields are checked in page order in
+  that one engine, so a rule sees what the rule of a field before it left there.
 - **It never calls a form valid that it couldn't check.** When the form's fields couldn't be
-  read, it reads them again, and rejects with that read's error when it fails too. It rejects as
-  well when a script can't run to its end.
+  read, or the last read of them failed, it reads them again, and rejects with that read's error
+  when it fails too. It rejects as well when a script can't run to its end.
 - **`message` is the rule's own:** what its script would say in an alert, such as "Invalid
   date/time: please ensure that the date/time exists". It's `null` for a rule that refuses
   without a word.
@@ -304,6 +305,15 @@ This works with JavaScript on or off. With it on, the field's own scripts do it.
 form plugin checks and writes the date itself, with the same code those scripts run, so the PDF
 holds the same text either way. An `'other'` format needs its script: with JavaScript off, such a
 field takes any text.
+
+A dropdown with a date or a time format is checked the same way. What is checked, and shown the
+way the pattern writes it, is what the dropdown shows: the label of the option that is chosen,
+or the text itself where it's none of the options (an editable dropdown takes such text). The
+field keeps the value the option exports. With JavaScript on, the form plugin makes
+this check itself too, where the dropdown's keystroke script is the one its format goes with,
+as it is for a format set here or in Acrobat: a dropdown's keystroke script is not run. A
+dropdown whose PDF only has the script that shows a date, and none that checks one, takes any
+text with JavaScript on.
 
 For a date picker of your own, `formatDate()` writes a date the way a pattern asks, and
 `parseDate()` reads one back:
@@ -678,14 +688,24 @@ the arrow keys go round), since a group's buttons stand apart on the page. A fie
 [group you named](#fields-for-several-people) says whose it is last: `Plan: monthly, Dana Smith`,
 and a field [anyone fills in](#fields-anyone-fills-in) says `Anyone`.
 
-A required field says so: the control of a text box, a checkbox, a radio button, a dropdown and
-a list has `aria-required`, whether or not `fields.required` draws an edge. A signature field's
-and an image field's control is a button, and a button has no such state.
+A required field says so where its control can: the control of a text box, a checkbox, a
+dropdown and a list has `aria-required`, whether or not `fields.required` draws an edge. Three
+controls don't say it:
+
+- **A radio button.** The state belongs to a radio group, not to a button in it, and a group's
+  buttons stand apart on the page with no element around them. So the layer's radio buttons
+  don't expose that their group is required.
+- **A signature field and an image field.** Their control is a button, and a button has no such
+  state.
+
+All of them still count in [`validate()`](#check-required-fields) and show the `fields.required`
+edge.
 
 When you draw the fields
 yourself, each entry of `listWidgets(page)` carries the name as `label`, whether the form asks
 for a value as `required`, and a radio button its place as `inGroup`, `{ position, size }`, for
-`aria-posinset` and `aria-setsize`.
+`aria-posinset` and `aria-setsize`. Where you put a group's buttons in an element of your own
+with the role `radiogroup`, that element is the place for `aria-required`.
 
 ### Turned fields
 

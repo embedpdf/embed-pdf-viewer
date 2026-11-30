@@ -70,6 +70,7 @@ import { RenderToken } from '@embedpdf/plugin-render/contract/host';
 import { SignatureToken } from '@embedpdf/plugin-signature/contract';
 import {
   ariaRequiredOf,
+  toggleSaysRequired,
   autocompleteOf,
   bindFieldFocus,
   claimClick,
@@ -437,7 +438,7 @@ const ToggleControl = React.memo(function ToggleControl({
       aria-label={item.label}
       aria-posinset={inGroup?.position}
       aria-setsize={inGroup?.size}
-      {...ariaRequiredOf(item.required)}
+      {...ariaRequiredOf(toggleSaysRequired(item))}
       tabIndex={item.disabled ? -1 : 0}
       onClick={press}
       onFocus={() => setFocused(true)}
