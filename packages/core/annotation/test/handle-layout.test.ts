@@ -287,6 +287,96 @@ describe('a handle that would leave the page comes back onto it', () => {
   });
 });
 
+describe('a handle the page’s edge keeps over its box is grabbed where it is drawn', () => {
+  // A 20 px box in the page's top left corner: its north-west handle is drawn
+  // about the corner point, and the quarter of it on the page lies over the box.
+  const cornered = () => selecting(boxRecord('box', squareAt(0, 0, 20)));
+
+  it('a press on the drawn handle takes it, with a mouse and with a finger', () => {
+    const model = cornered();
+    expect(placesOf(model)[0]).toEqual({ x: 0, y: 0 });
+    for (const chromeGeometry of [MOUSE, TOUCH]) {
+      expect(hitAt(model, { x: 0, y: 0 }, chromeGeometry)).toMatchObject({
+        kind: 'handle',
+        handle: 'nw',
+      });
+      expect(hitAt(model, { x: 3.5, y: 3.5 }, chromeGeometry)).toMatchObject({
+        kind: 'handle',
+        handle: 'nw',
+      });
+    }
+  });
+
+  it('past the drawn handle the inside is still the body', () => {
+    const model = cornered();
+    for (const chromeGeometry of [MOUSE, TOUCH]) {
+      // The handle is drawn 4 px each way from its middle, its edge left out.
+      expect(hitAt(model, { x: 4, y: 4 }, chromeGeometry)).toMatchObject({ kind: 'annot' });
+      expect(hitAt(model, { x: 3.5, y: 5 }, chromeGeometry)).toMatchObject({ kind: 'annot' });
+      expect(hitAt(model, { x: 10, y: 10 }, chromeGeometry)).toMatchObject({ kind: 'annot' });
+    }
+  });
+
+  it('a drag from there resizes the box by the travel', () => {
+    let model = cornered();
+    model = run(model, [
+      pointer('down', { x: 2, y: 2 }),
+      pointer('move', { x: 8, y: 7 }),
+      pointer('up', { x: 8, y: 7 }),
+    ]);
+    expect(boxOf(model, 'box')).toEqual({ x: 6, y: 5, width: 14, height: 15 });
+  });
+
+  it('one pixel in from both edges, the handle is taken on the box and beside it', () => {
+    const model = selecting(boxRecord('box', squareAt(1, 1, 20)));
+    expect(placesOf(model)[0]).toEqual({ x: 0, y: 0 });
+    expect(hitAt(model, { x: 3, y: 3 })).toMatchObject({ kind: 'handle', handle: 'nw' });
+    expect(hitAt(model, { x: 0.5, y: 0.5 })).toMatchObject({ kind: 'handle', handle: 'nw' });
+    expect(hitAt(model, { x: 5, y: 5 })).toMatchObject({ kind: 'annot' });
+  });
+
+  it('against one edge only, the handle stands past the other side and no part of it is over the box', () => {
+    const model = selecting(boxRecord('box', squareAt(0, 100, 20)));
+    expect(placesOf(model)[0]).toEqual({ x: 0, y: 96 });
+    expect(hitAt(model, { x: 2, y: 96 })).toMatchObject({ kind: 'handle', handle: 'nw' });
+    expect(hitAt(model, { x: 2, y: 100 })).toMatchObject({ kind: 'annot' });
+    expect(hitAt(model, { x: 2, y: 102 })).toMatchObject({ kind: 'annot' });
+  });
+
+  it('a box away from the edges has no handle over it: its corner point is its body', () => {
+    const model = selecting(boxRecord('box', squareAt(100, 100, 20)));
+    for (const chromeGeometry of [MOUSE, TOUCH]) {
+      expect(hitAt(model, { x: 100, y: 100 }, chromeGeometry)).toMatchObject({ kind: 'annot' });
+      expect(hitAt(model, { x: 120, y: 120 }, chromeGeometry)).toMatchObject({ kind: 'annot' });
+    }
+    const turned = selecting(boxRecord('box', squareAt(100, 100, 20), 'square', 30));
+    const shape = shapeOf(turned.byId[named('box', PAGE).id]!.annotation);
+    for (const corner of geomHandles(shape)) {
+      if (!['nw', 'ne', 'se', 'sw'].includes(corner.id)) continue;
+      expect(hitAt(turned, corner.at)).toMatchObject({ kind: 'annot' });
+    }
+  });
+
+  it('turned a quarter, the handle over the box is the one of the corner that lies there', () => {
+    // Turned 90° clockwise about its middle, the box's own bottom left corner
+    // lies in the page's top left corner.
+    const model = selecting(boxRecord('box', squareAt(0, 0, 20), 'square', 90));
+    expect(hitAt(model, { x: 2, y: 2 })).toMatchObject({ kind: 'handle', handle: 'sw' });
+    expect(hitAt(model, { x: 10, y: 10 })).toMatchObject({ kind: 'annot' });
+  });
+
+  it('the box around a multi-selection in the corner follows the same rule', () => {
+    const model = selecting(
+      boxRecord('a', squareAt(0, 0, 12)),
+      boxRecord('b', squareAt(24, 0, 12)),
+    );
+    expect(placesOf(model)[0]).toEqual({ x: 0, y: 0 });
+    expect(hitAt(model, { x: 2, y: 2 })).toMatchObject({ kind: 'group-handle', handle: 'nw' });
+    expect(hitAt(model, { x: 6, y: 6 })).toMatchObject({ kind: 'annot' });
+    expect(hitAt(model, { x: 18, y: 6 })).toMatchObject({ kind: 'annot' });
+  });
+});
+
 describe('where a small box is grabbed', () => {
   const box = squareAt(100, 100, 20);
   const model = selecting(boxRecord('box', box, 'widget-toggle'));
@@ -357,6 +447,88 @@ describe('where a small box is grabbed', () => {
     expect(placesOf(selected)).toEqual(outsideCorners({ x: 100, y: 100, width: 80, height: 16 }));
     expect(hitAt(selected, { x: 104, y: 104 })).toMatchObject({ kind: 'annot' });
     expect(hitAt(selected, { x: 96, y: 96 })).toMatchObject({ kind: 'handle', handle: 'nw' });
+  });
+});
+
+describe('a callout’s tip and knee over its small text box', () => {
+  // A text box of 120 by 40 px, small, with its line's end on its left side.
+  const box = { x: 200, y: 200, width: 120, height: 40 };
+  const callout = (knee: Point, tip: Point = { x: 120, y: 320 }) =>
+    selecting(
+      recordOf({
+        ...named('callout', PAGE),
+        page: PAGE,
+        subtype: 'free-text-callout',
+        geometry: {
+          kind: 'text-box',
+          box,
+          rotation: 0,
+          calloutLine: [tip, knee, { x: 200, y: 220 }],
+          lineEnding: 'open-arrow',
+        },
+        style: STYLE,
+        flags: DRAWN_FLAGS,
+        source: 'vector',
+      }),
+    );
+  const lineOf = (model: Model) => {
+    const shape = shapeOf(model.byId[named('callout', PAGE).id]!.annotation);
+    if (shape.kind !== 'text-box' || !shape.calloutLine) throw new Error('not a callout');
+    return shape;
+  };
+
+  it('a knee inside the box is taken where it shows, as anywhere', () => {
+    const model = callout({ x: 240, y: 220 });
+    for (const chromeGeometry of [MOUSE, TOUCH]) {
+      expect(hitAt(model, { x: 240, y: 220 }, chromeGeometry)).toMatchObject({
+        kind: 'handle',
+        handle: 'callout-knee',
+      });
+    }
+    expect(hitAt(model, { x: 248, y: 228 })).toMatchObject({
+      kind: 'handle',
+      handle: 'callout-knee',
+    });
+  });
+
+  it('a tip inside the box is taken too', () => {
+    const model = callout({ x: 160, y: 260 }, { x: 290, y: 225 });
+    expect(hitAt(model, { x: 290, y: 225 })).toMatchObject({
+      kind: 'handle',
+      handle: 'callout-tip',
+    });
+  });
+
+  it('the rest of the inside moves the annotation, and the corner handles stand outside it', () => {
+    const model = callout({ x: 240, y: 220 });
+    expect(hitAt(model, { x: 300, y: 230 })).toMatchObject({ kind: 'annot' });
+    expect(hitAt(model, { x: 204, y: 204 })).toMatchObject({ kind: 'annot' });
+    expect(hitAt(model, { x: 196, y: 196 })).toMatchObject({ kind: 'handle', handle: 'nw' });
+    expect(hitAt(model, { x: 324, y: 244 })).toMatchObject({ kind: 'handle', handle: 'se' });
+  });
+
+  it('a drag of the knee from inside the box moves the knee, not the box', () => {
+    let model = callout({ x: 240, y: 220 });
+    model = run(model, [
+      pointer('down', { x: 242, y: 221 }),
+      pointer('move', { x: 172, y: 251 }),
+      pointer('up', { x: 172, y: 251 }),
+    ]);
+    const shape = lineOf(model);
+    expect(shape.box).toEqual(box);
+    expect(shape.calloutLine![1]).toEqual({ x: 170, y: 250 });
+  });
+
+  it('a knee outside the box is taken as before', () => {
+    const model = callout({ x: 160, y: 220 });
+    expect(hitAt(model, { x: 160, y: 220 })).toMatchObject({
+      kind: 'handle',
+      handle: 'callout-knee',
+    });
+    expect(hitAt(model, { x: 120, y: 320 })).toMatchObject({
+      kind: 'handle',
+      handle: 'callout-tip',
+    });
   });
 });
 
@@ -480,6 +652,68 @@ describe('a handle moves by the pointer’s travel', () => {
     const dragged = handlesOf(chromeOf(model)).find((handle) => handle.active)!;
     // Pressed 3 px right of and 2 px below the handle's middle; still so.
     expect(dragged.at).toEqual({ x: 128, y: 131 });
+  });
+});
+
+describe('a handle dragged past the page’s edge takes its box to the edge', () => {
+  // The page is 600 wide. Each box ends at 570.
+  const dragged = (box: Rect, from: Point, ...to: Point[]): Rect => {
+    let model = selecting(boxRecord('box', box));
+    model = run(model, [
+      pointer('down', from),
+      ...to.map((point) => pointer('move', point)),
+      pointer('up', to[to.length - 1]),
+    ]);
+    return boxOf(model, 'box');
+  };
+
+  it('a small box pressed on its handle’s middle, 4 px outside its corner, reaches the edge', () => {
+    const box = dragged(squareAt(550, 100, 20), { x: 574, y: 124 }, { x: 630, y: 124 });
+    expect(box).toEqual({ x: 550, y: 100, width: 50, height: 20 });
+  });
+
+  it('a big box pressed outward of its handle reaches the edge, and pressed inward of it stops there', () => {
+    const big = squareAt(510, 100, 60);
+    expect(dragged(big, { x: 574, y: 160 }, { x: 630, y: 160 })).toEqual({
+      x: 510,
+      y: 100,
+      width: 90,
+      height: 60,
+    });
+    const inward = dragged(big, { x: 566, y: 160 }, { x: 630, y: 160 });
+    expect(inward.x + inward.width).toBeCloseTo(600, 6);
+  });
+
+  it('past the edge the corner slides along it with the pointer', () => {
+    const box = dragged(squareAt(550, 100, 20), { x: 574, y: 124 }, { x: 630, y: 150 });
+    expect(box).toEqual({ x: 550, y: 100, width: 50, height: 46 });
+  });
+
+  it('back on the page the corner is as far from the pointer as when pressed', () => {
+    const box = dragged(
+      squareAt(550, 100, 20),
+      { x: 574, y: 124 },
+      { x: 630, y: 124 },
+      { x: 590, y: 124 },
+    );
+    expect(box).toEqual({ x: 550, y: 100, width: 36, height: 20 });
+  });
+
+  it('the top left corner reaches the page’s corner the same way', () => {
+    const box = dragged(squareAt(30, 30, 20), { x: 26, y: 26 }, { x: -40, y: -40 });
+    expect(box).toEqual({ x: 0, y: 0, width: 50, height: 50 });
+  });
+
+  it('the box around a multi-selection reaches the edge too', () => {
+    let model = selecting(
+      boxRecord('a', squareAt(530, 100, 12)),
+      boxRecord('b', squareAt(558, 100, 12)),
+    );
+    model = run(model, [pointer('down', { x: 574, y: 116 }), pointer('move', { x: 630, y: 116 })]);
+    expect(model.draft).toMatchObject({
+      kind: 'group',
+      current: { x: 530, y: 100, width: 70, height: 12 },
+    });
   });
 });
 
@@ -623,15 +857,67 @@ describe('the rotate knob beside the corner handles of a 12 px box', () => {
     for (const at of outsideCorners(box)) expect(hitAt(model, at).kind).toBe('handle');
   });
 
-  it('with a finger their zones meet and the knob wins there; each is still grabbed on itself', () => {
+  it('with a finger their zones meet, and the nearer of the knob and a handle takes the press', () => {
     expect(hitAt(model, { x: 306, y: 268 }, TOUCH).kind).toBe('rotate');
-    // Between the knob and the top handles: in both zones, the knob's.
-    expect(hitAt(model, { x: 300, y: 285 }, TOUCH).kind).toBe('rotate');
-    // The handles themselves, and everything below the knob's zone, are the handles'.
+    // In both zones: 10 px from the knob, 19 from the north-west handle.
+    expect(hitAt(model, { x: 303, y: 278 }, TOUCH).kind).toBe('rotate');
+    // In both zones: 18 px from the knob, 12 from the north-west handle.
+    expect(hitAt(model, { x: 300, y: 285 }, TOUCH)).toMatchObject({ kind: 'handle', handle: 'nw' });
     for (const at of outsideCorners(box)) {
       expect(hitAt(model, at, TOUCH).kind).toBe('handle');
     }
     expect(hitAt(model, { x: 296, y: 293 }, TOUCH)).toMatchObject({ kind: 'handle', handle: 'nw' });
+  });
+
+  it('at every turn and size a finger on a handle’s middle takes that handle, and on the knob’s the knob', () => {
+    for (const side of [8, 12, 18, 24, 36, 47, 100]) {
+      for (let degrees = 0; degrees < 360; degrees += 5) {
+        const turned = selecting(boxRecord('box', squareAt(300, 300, side), 'square', degrees));
+        const shape = shapeOf(turned.byId[named('box', PAGE).id]!.annotation);
+        for (const handle of geomHandles(shape, geomHandleLayout(shape, HANDLE, PAGE_BOX))) {
+          expect(hitAt(turned, handle.at, TOUCH)).toMatchObject({
+            kind: 'handle',
+            handle: handle.id,
+          });
+        }
+        const knob = selectionKnob(turned, PAGE, PAGE_BOX, TOUCH.knobOffset)!;
+        expect(hitAt(turned, knob.at, TOUCH).kind).toBe('rotate');
+      }
+    }
+  });
+
+  it('on a big box a finger between the knob and the top handle takes the nearer, the knob when as near', () => {
+    // The top handle is at (300, 300), the knob 32 px above it.
+    const big = selecting(boxRecord('box', { x: 250, y: 300, width: 100, height: 100 }));
+    expect(hitAt(big, { x: 300, y: 283 }, TOUCH).kind).toBe('rotate');
+    expect(hitAt(big, { x: 300, y: 284 }, TOUCH).kind).toBe('rotate');
+    expect(hitAt(big, { x: 300, y: 285 }, TOUCH)).toMatchObject({ kind: 'handle', handle: 'n' });
+    // With a mouse their zones are 8 px apart.
+    expect(hitAt(big, { x: 300, y: 280 }).kind).toBe('rotate');
+    expect(hitAt(big, { x: 300, y: 284 }).kind).toBe('empty');
+    expect(hitAt(big, { x: 300, y: 288 })).toMatchObject({ kind: 'handle', handle: 'n' });
+  });
+
+  it('the box around a multi-selection weighs its knob against its handles the same way', () => {
+    // Two 6 px squares: their union is 20 by 6, its knob 32 px above its top.
+    const pair = selecting(
+      boxRecord('a', squareAt(300, 300, 6)),
+      boxRecord('b', squareAt(314, 300, 6)),
+    );
+    const knob = selectionKnob(pair, PAGE, PAGE_BOX, TOUCH.knobOffset)!;
+    expect(knob.at).toEqual({ x: 310, y: 268 });
+    expect(hitAt(pair, knob.at, TOUCH).kind).toBe('rotate');
+    for (const at of outsideCorners({ x: 300, y: 300, width: 20, height: 6 }).slice(0, 2)) {
+      // A top handle's middle is 14 px across and 28 px down from the knob: outside its zone.
+      expect(hitAt(pair, at, TOUCH).kind).toBe('group-handle');
+    }
+    // In both zones: 10 px from the knob, 20 from the north-west handle.
+    expect(hitAt(pair, { x: 307, y: 278 }, TOUCH).kind).toBe('rotate');
+    // In both zones: 21 px from the knob, 9 from the north-west handle.
+    expect(hitAt(pair, { x: 303, y: 288 }, TOUCH)).toMatchObject({
+      kind: 'group-handle',
+      handle: 'nw',
+    });
   });
 });
 

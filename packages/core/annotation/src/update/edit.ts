@@ -205,6 +205,18 @@ export function editDown(model: Model, input: PointerInput): [Model, Effect[]] {
   return [{ ...model, selected: [] }, []]; // empty (the handler usually pre-empts via 'deselect')
 }
 
+/**
+ * Where a dragged point that was at `from` when the press landed at `start`
+ * is now: as far from `from` as the pointer has travelled, and on the page.
+ * The pointer itself may be past the page's edge, so its travel is taken
+ * first and the point it gives is kept on the page after.
+ */
+const pointAfterTravel = (from: Point, start: Point, input: PointerInput): Point =>
+  clampPointToBox(
+    { x: from.x + input.point.x - start.x, y: from.y + input.point.y - start.y },
+    input.pageBox,
+  );
+
 export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
   const draft = model.draft!;
   // Foreign coordinate frame (see the page-bound gesture rules above) — ignore.
@@ -277,13 +289,17 @@ export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
   if (draft.kind === 'handle') {
     // The handle's own point on the base (what the view shows), a box's
     // corner or side or a vertex, moves as far as the pointer has travelled
-    // since the press, so it never jumps to the pointer. A draft without the
-    // press point takes the pointer.
+    // since the press, so it never jumps to the pointer. The travel is the
+    // pointer's own, past the page's edge too, and the point it gives is
+    // what stays on the page: a press beside the handle still takes the
+    // point all the way to the edge. A draft without the press point takes
+    // the pointer.
     const record = model.byId[draft.id];
     const from = geomHandles(draft.base).find((handle) => handle.id === draft.handle)?.at ?? point;
+    const to = draft.start ? pointAfterTravel(from, draft.start, input) : point;
     const draggedBy = (delta: Point) =>
       geomDragHandle(draft.base, draft.handle, { x: from.x + delta.x, y: from.y + delta.y });
-    const delta = deltaOnPage(input.pageBox, sub(point, draft.start ?? from), (moved) => {
+    const delta = deltaOnPage(input.pageBox, sub(to, from), (moved) => {
       const geometry = draggedBy(moved);
       return annotationSelectionFrame(record, undefined, { geometry }).corners;
     });
@@ -299,12 +315,7 @@ export function editMove(model: Model, input: PointerInput): [Model, Effect[]] {
     // The handle's point on the group box moves as far as the pointer has
     // travelled since the press, as a single box's does.
     const from = rectHandlePoint(draft.base, draft.handle as RectHandle);
-    const to = draft.start
-      ? clampPointToBox(
-          { x: from.x + point.x - draft.start.x, y: from.y + point.y - draft.start.y },
-          input.pageBox,
-        )
-      : point;
+    const to = draft.start ? pointAfterTravel(from, draft.start, input) : point;
     return [
       {
         ...model,
