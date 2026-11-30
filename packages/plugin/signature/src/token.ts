@@ -12,6 +12,7 @@ export const SignatureToken = createCapabilityToken<SignatureCapability>('signat
     prepareSignature: true,
     completeSignature: true,
     cancelPending: true,
+    finish: true,
     fillField: true,
     clearField: true,
     placeMark: true,

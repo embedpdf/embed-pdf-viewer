@@ -2615,9 +2615,18 @@ importers:
         specifier: workspace:*
         version: link:../stamp
     devDependencies:
+      '@embedpdf/core-js-sandbox':
+        specifier: workspace:*
+        version: link:../../core/js-sandbox
       '@embedpdf/engine':
         specifier: workspace:*
         version: link:../../engine/main
+      '@embedpdf/plugin-actions':
+        specifier: workspace:*
+        version: link:../actions
+      '@embedpdf/plugin-history':
+        specifier: workspace:*
+        version: link:../history
       '@embedpdf/tooling-build':
         specifier: workspace:*
         version: link:../../../tooling/build

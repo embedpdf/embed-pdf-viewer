@@ -1,9 +1,10 @@
+import { fieldHoldsValue } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import { PageIndexLookup } from './buttonImage';
 import { readFieldAssignment, readFieldGroup } from './fieldAttribution';
 import { acquireFormModel } from './formModelCache';
-import { FAMILY_BY_CODE, fieldHoldsValue } from './readFormSnapshot';
+import { FAMILY_BY_CODE, readFieldValueFacts } from './readFormSnapshot';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { readUtf16String } from '../../../runtime/memory/strings';
 
@@ -48,7 +49,8 @@ export function groupLockFields(
  * The fields anyone fills in that hold a value now, by full name: what a
  * signer's signing locks besides their group when it names no lock. Read at
  * the signing, so a value the sender put in counts, and a field still empty
- * stays open for the next signer.
+ * stays open for the next signer. "Holds a value" is `fieldHoldsValue()` of
+ * `@embedpdf/engine-core`, the rule a viewer works a lock out with too.
  */
 export function filledAnyoneFields(runtime: PdfRuntimeModule, session: DocumentSession): string[] {
   const { fn, mem } = runtime;
@@ -59,7 +61,7 @@ export function filledAnyoneFields(runtime: PdfRuntimeModule, session: DocumentS
   const count = fn.EPDFForm_CountFields(model);
   for (let index = 0; index < count; index++) {
     if (readFieldAssignment(runtime, model, index).kind !== 'anyone') continue;
-    if (!fieldHoldsValue(runtime, model, index, docPtr, pages)) continue;
+    if (!fieldHoldsValue(readFieldValueFacts(runtime, model, index, docPtr, pages))) continue;
     const name = readUtf16String(mem, (buf, cap) =>
       fn.EPDFForm_GetFieldName(model, index, buf, cap),
     );
