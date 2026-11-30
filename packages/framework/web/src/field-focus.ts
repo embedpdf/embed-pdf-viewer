@@ -9,10 +9,8 @@
  * a radio button, the arrow keys move between its group's buttons and pick the one they reach. The
  * adapters' form layers bind each field box with it; the rule lives here.
  *
- * A press on the layer's own control puts the cursor in it in every browser. Most do that
- * themselves; Safari gives a pressed button no focus, and without the cursor the field would not
- * be the focused field, would show no focus ring, and `focusNext()` would go on from the field
- * before.
+ * A press puts the cursor in the layer's own control in every browser ({@link bindPressFocus}),
+ * also in a box the form's cursor passes over.
  *
  * A box that holds nothing to focus is bound too, and its target says it takes no cursor, so
  * the form passes over it: a box that is only the field's picture (`focusable: false`, a
@@ -102,6 +100,42 @@ const isWithin = (node: Node, holder: Node): boolean => {
   return false;
 };
 
+/**
+ * A press on the control of a field box puts the cursor in it, where the browser left it out.
+ * Most browsers focus what is pressed; Safari gives a pressed button no focus, and the cursor
+ * goes to the body, or to a focusable element around the button. Without the cursor the field
+ * would not be the form's focused field, would show no focus ring, and `focusNext()` would go on
+ * from the field before.
+ *
+ * The adapters bind every box that is the layer's own with it: also one the form's cursor passes
+ * over (a signed signature field still takes a press, to be inspected, in a session that may not
+ * fill it in), and the layer's own control drawn inside a control of an app's. Never the app's
+ * box: what an app draws decides for itself.
+ *
+ * Only a press by hand: a click a script makes moves no cursor in any browser, whatever click
+ * count it gives itself, and neither does a click from the keyboard. Only when the press left
+ * the cursor nowhere, or in something around the box that took it in the control's place: a
+ * press that moved it elsewhere (into a card the control opened) keeps it there. A control that
+ * takes no focus (a disabled one, a box that is only a picture) is left as it is. Returns the
+ * unbind.
+ */
+export function bindPressFocus(box: HTMLElement): () => void {
+  const onClick = (event: MouseEvent) => {
+    if (!event.isTrusted || event.detail === 0) return;
+    // The box when it takes focus itself (a checkbox, also one Tab passes over), else the form
+    // control in it; a box that is only a picture has neither.
+    const control = box.hasAttribute('tabindex')
+      ? box
+      : box.querySelector<HTMLElement>('input, textarea, select, button');
+    if (!control || !control.contains(event.target as Node | null)) return;
+    const active = deepActiveElementOf(box.ownerDocument);
+    if (active === control) return;
+    if (active === null || isWithin(box, active)) control.focus({ preventScroll: true });
+  };
+  box.addEventListener('click', onClick);
+  return () => box.removeEventListener('click', onClick);
+}
+
 /** Bind a field box to the form's cursor. Returns the unbind. */
 export function bindFieldFocus<Widget>(
   box: HTMLElement,
@@ -147,26 +181,9 @@ export function bindFieldFocus<Widget>(
       event.preventDefault();
     }
   };
-  /**
-   * A press on the box's own control puts the cursor in it, where the browser left it out. Only
-   * a press by hand: a click from a script or from the keyboard moves no cursor in any browser.
-   * Only when the press left the cursor nowhere, or in something around the box that took it in
-   * the control's place: a press that moved it elsewhere (into a card the control opened) keeps
-   * it there. And never in a control of an app's own, which decides for itself.
-   */
-  const onClick = (event: MouseEvent) => {
-    if (options.custom || event.detail === 0) return;
-    const [control] = controls();
-    if (!control || !control.contains(event.target as Node | null)) return;
-    const active = deepActiveElementOf(box.ownerDocument);
-    if (active === control) return;
-    if (active === null || isWithin(box, active)) control.focus({ preventScroll: true });
-  };
   box.addEventListener('keydown', onKeyDown);
-  box.addEventListener('click', onClick);
   return () => {
     box.removeEventListener('keydown', onKeyDown);
-    box.removeEventListener('click', onClick);
     detach();
   };
 }

@@ -12,7 +12,9 @@
  *   see where to fill in (lists and buttons draw their own);
  * - the form's cursor reaches the control here: `focus()` and Tab go through the form, in the
  *   document's order (`bindFieldFocus`); a box with nothing to focus says so (`focusable`), and
- *   the cursor passes over it.
+ *   the cursor passes over it;
+ * - a press on the layer's own control puts the cursor in it in every browser
+ *   (`bindPressFocus`): Safari gives a pressed button none of its own.
  *
  * Each control (`controls.ts`) is a component whose host element is its box: it extends this
  * class and adds its own control inside. The listeners, the box's style and the colors are
@@ -40,6 +42,7 @@ import type { FormWidgetItem } from '@embedpdf/plugin-form';
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
 import {
   bindFieldFocus,
+  bindPressFocus,
   bindWidgetEvents,
   claimClick,
   isolatePointerDown,
@@ -132,6 +135,12 @@ export abstract class FormWidgetBox<Item extends FormWidgetItem> {
 
   constructor() {
     if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
+    // A press puts the cursor in the layer's own control where the browser leaves it out: also
+    // in a box the form's cursor passes over, and inside a control of the app's. Never the
+    // app's box, which says so (`custom`) after this constructor, so it is read in an effect.
+    effect((onCleanup) => {
+      if (!this.custom) onCleanup(bindPressFocus(this.element));
+    });
     if (this.embedded) {
       // The app's box around it sends the widget's events, keeps the press from the Stage and
       // takes the cursor. A click here is this control's: the app's box leaves it alone.

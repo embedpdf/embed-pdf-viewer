@@ -28,6 +28,16 @@ const RING = '[data-embedpdf-form-focus-ring]';
 const PLACEHOLDER = '[data-epdf-placeholder]';
 
 /**
+ * A press by hand on `element`: the click a mouse or a finger ends with. Only the browser can
+ * make one, so the test marks it; `trusted: false` is a click a script made with a click count.
+ */
+const pressed = (element: HTMLElement, trusted = true) => {
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+  Object.defineProperty(event, 'isTrusted', { value: trusted });
+  element.dispatchEvent(event);
+};
+
+/**
  * Whichever control holds the cursor shows the form's focus ring: a push button, an image field
  * and a signature field as a checkbox does, while their button has the focus and no longer.
  */
@@ -99,6 +109,12 @@ describe('the focus ring of a push button, an image field and a signature field'
           name: 'sign',
           widgets: [{ page, rect: at(180) }],
         });
+        await form.create({
+          kind: 'checkbox',
+          name: 'fixed',
+          readOnly: true,
+          widgets: [{ page, rect: at(220) }],
+        });
         act(() =>
           setPage(
             makePageContext(
@@ -146,6 +162,24 @@ describe('the focus ring of a push button, an image field and a signature field'
           act(() => button.blur());
           expect(box.querySelector(RING), name).toBeNull();
         }
+
+        // A press puts the cursor in the layer's own control where the browser left it out, as
+        // Safari does for a button: the push button takes it and shows the ring.
+        const send = screen.getByLabelText('send');
+        expect(document.activeElement).not.toBe(send);
+        act(() => pressed(send));
+        expect(document.activeElement).toBe(send);
+        expect((send.parentElement as HTMLElement).querySelector(RING)).not.toBeNull();
+        act(() => send.blur());
+        // A click a script makes moves no cursor, whatever click count it gives itself.
+        act(() => pressed(send, false));
+        expect(document.activeElement).not.toBe(send);
+        expect(document.querySelector(RING)).toBeNull();
+        // A box the form's cursor passes over is bound too: a read-only checkbox takes a press.
+        const fixed = screen.getByLabelText('fixed');
+        act(() => pressed(fixed));
+        expect(document.activeElement).toBe(fixed);
+        act(() => fixed.blur());
 
         // An empty image field keeps saying what it is for under the ring.
         const initials = screen.getByLabelText('initials');

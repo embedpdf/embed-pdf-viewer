@@ -78,6 +78,7 @@ import {
   toggleSaysRequired,
   autocompleteOf,
   bindFieldFocus,
+  bindPressFocus,
   claimClick,
   createFieldControlPress,
   createShownUrls,
@@ -240,6 +241,9 @@ interface ControlProps<C extends FormWidgetItem['control']> {
  * Inside a control of the app's ({@link EmbeddedContext}) the box only fills
  * the place it is given: the app's box around it sends the widget's events
  * and takes the cursor, and a click this one handled is left alone there.
+ *
+ * A press on the layer's own control puts the cursor in it in every browser
+ * (`bindPressFocus`): Safari gives a pressed button none of its own.
  */
 function WidgetBox({
   item,
@@ -277,6 +281,12 @@ function WidgetBox({
         ? bindFieldFocus(wrap.current, form, widget, { radio, custom, focusable })
         : undefined,
     [wrap, form, widget, takesInput, radio, custom, focusable],
+  );
+  // A press puts the cursor in the layer's own control where the browser leaves it out: also in
+  // a box the form's cursor passes over, and inside a control of the app's. Never the app's box.
+  useEffect(
+    () => (wrap.current && !custom ? bindPressFocus(wrap.current) : undefined),
+    [wrap, custom],
   );
   if (embedded) {
     return (

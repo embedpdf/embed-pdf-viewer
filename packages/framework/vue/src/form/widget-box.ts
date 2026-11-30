@@ -13,6 +13,7 @@ import type { FormWidgetItem } from '@embedpdf/plugin-form';
 import { FormToken as FormHostToken } from '@embedpdf/plugin-form/contract/host';
 import {
   bindFieldFocus,
+  bindPressFocus,
   bindWidgetEvents,
   claimClick,
   isolatePointerDown,
@@ -72,6 +73,9 @@ export interface WidgetBox {
  * action. Focus is `focusin`/`focusout`, so a control's own blur (where a
  * text field starts its commit) runs before the box sends "blur", and a blur
  * script sees the committed value.
+ *
+ * A press on the layer's own control puts the cursor in it in every browser
+ * (`bindPressFocus`): Safari gives a pressed button none of its own.
  */
 export function useWidgetBox(
   item: () => FormWidgetItem,
@@ -90,9 +94,16 @@ export function useWidgetBox(
     element,
     (box, _previous, onCleanup) => {
       if (!box) return;
+      // A press puts the cursor in the layer's own control where the browser leaves it out: also
+      // in a box the form's cursor passes over, and inside a control of the app's. Never the
+      // app's box.
+      const releasePress = custom ? () => {} : bindPressFocus(box);
       if (embedded) {
         box.addEventListener('click', claimClick);
-        onCleanup(() => box.removeEventListener('click', claimClick));
+        onCleanup(() => {
+          box.removeEventListener('click', claimClick);
+          releasePress();
+        });
         return;
       }
       const release = isolatePointerDown(box);
@@ -104,6 +115,7 @@ export function useWidgetBox(
       onCleanup(() => {
         release();
         unbind();
+        releasePress();
       });
     },
     { immediate: true, flush: 'post' },

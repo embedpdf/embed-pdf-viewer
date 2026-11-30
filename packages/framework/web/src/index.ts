@@ -411,7 +411,7 @@ export { attachMenuKeys, menuItemLabelOf, typeaheadMatchOf } from './menu-keys';
 export type { MenuKeysOptions } from './menu-keys';
 export { attachFocusTrap, moveFocusInto } from './focus-trap';
 export type { FocusTrapOptions } from './focus-trap';
-export { bindFieldFocus } from './field-focus';
+export { bindFieldFocus, bindPressFocus } from './field-focus';
 export type { FieldFocusForm, FieldFocusOptions } from './field-focus';
 export {
   claimClick,
