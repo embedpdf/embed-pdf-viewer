@@ -19,7 +19,6 @@ import * as React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createQuickJsSandbox } from '../../../core/js-sandbox/src/index';
-import { BANDS_PNG } from '../../../engine/core/src/conformance';
 import { FormLayer } from '../src/form';
 import { makePageContext, PageProvider, useKernel, Viewer } from '../src/runtime';
 import type { PageContextValue } from '../src/runtime';
@@ -38,6 +37,14 @@ const IN_DECEMBER = {
       ' app.alert("Return in December"); event.rc = false; }',
   },
 };
+
+/** A 30 by 10 PNG of three bands: the mark the signer drew. */
+const MARK_PNG = Uint8Array.from(
+  atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAB4AAAAKCAIAAAAsFXl4AAAAGklEQVR42mP4z8CABzFQIj1q9KjRo0aTIg0AQXcq5OunV0AAAAAASUVORK5CYII=',
+  ),
+  (char) => char.charCodeAt(0),
+);
 
 const RETURN = toFieldRef('return');
 const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -130,7 +137,7 @@ async function mountLoan() {
   const signature = kernel!.capability(SignatureToken);
   await form.refresh();
   await signature.refresh();
-  await signature.placeMark({ source: BANDS_PNG }, { field: toFieldRef('sig') });
+  await signature.placeMark({ source: MARK_PNG }, { field: toFieldRef('sig') });
   const page = kernel!.documents.getPage(0, 'loan')!.ref;
   act(() =>
     setPage(
