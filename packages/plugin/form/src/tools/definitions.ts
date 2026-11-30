@@ -24,6 +24,7 @@ import {
   checkedPlaceholder,
   checkedPurpose,
   formatWriteOf,
+  takesImageWriteOf,
   type FormFieldKind,
   type WidgetAppearance,
 } from '@embedpdf/engine-core/runtime';
@@ -159,8 +160,9 @@ export const FORM_TOOLS: readonly FormToolDefinition[] = [
     cursor: 'crosshair',
     field: { purpose: 'signature' },
   },
-  // Image fields, as Acrobat's Image field tool makes them: a push button that shows its image
-  // alone (`layout: 'image'`) and does nothing of its own. The person puts the picture in.
+  // Image fields, as Acrobat's Image field tool makes them: a push button that takes an image
+  // (`takesImage`, its press asks for a picture) and shows it alone (`layout: 'image'`). The
+  // person puts the picture in.
   imageTool('form-initials', { width: 72, height: 36 }, 'initials'),
   imageTool('form-image', { width: 120, height: 90 }),
   // The values a person fills in: a text field that says what it is for. `prefill()` writes
@@ -182,7 +184,10 @@ export const FORM_TOOLS: readonly FormToolDefinition[] = [
   },
 ];
 
-/** An image field's tool: a push button whose box shows its image alone, with a purpose or none. */
+/**
+ * An image field's tool: a push button that takes an image (`takesImage`), in a box that shows
+ * the image alone, with a purpose or none.
+ */
 function imageTool(
   id: string,
   clickCreate: { width: number; height: number },
@@ -196,7 +201,7 @@ function imageTool(
     upright: true,
     defaults: { ...FIELD_CHROME, layout: 'image' },
     cursor: 'crosshair',
-    ...(purpose ? { field: { purpose } } : {}),
+    field: { takesImage: true, ...(purpose ? { purpose } : {}) },
   };
 }
 
@@ -219,8 +224,9 @@ export const FORM_TOOL_BY_ID: ReadonlyMap<string, FormToolDefinition> = new Map(
 );
 
 /**
- * Refuse a tool whose `field` names a purpose, a placeholder or a format no field of its kind
- * can have, with the engine's own reason: what the engine would refuse at every click.
+ * Refuse a tool whose `field` names a purpose, a placeholder, a format or `takesImage` no field
+ * of its kind can have, with the engine's own reason: what the engine would refuse at every
+ * click.
  */
 function checkField(tool: FormToolDefinition): void {
   const field = tool.field as
@@ -231,6 +237,7 @@ function checkField(tool: FormToolDefinition): void {
     if (field.purpose !== undefined) checkedPurpose(field.purpose);
     if (field.placeholder !== undefined) checkedPlaceholder(field.placeholder);
     formatWriteOf({ format: field.format }, tool.fieldKind);
+    takesImageWriteOf(field, tool.fieldKind);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`[form] tool '${tool.id}': ${reason}`);
@@ -244,7 +251,7 @@ function checkField(tool: FormToolDefinition): void {
  * an entry gives goes over what the tool had: `field` and `defaults` member by member,
  * `clickCreate` whole. Throws for an entry that names no tool, for one that `extends` under the
  * id of a tool there is (it would replace that tool unasked), and for a `field` whose purpose,
- * placeholder or format a field of the tool's kind can't have.
+ * placeholder, format or `takesImage` a field of the tool's kind can't have.
  */
 export function resolveFormTools(
   entries: readonly FormToolInput[] = [],

@@ -90,12 +90,14 @@ export type {
   WidgetActionsPatch,
 } from './dto/PdfAction';
 export {
+  actionReadOf,
   actionWriteOf,
   decodeSubmitFormFlags,
   encodeSubmitFormFlags,
   fieldScriptOf,
   isFieldScript,
   needsScriptRight,
+  widgetActionsAfter,
   widgetActionsOf,
   writesScripts,
   WIDGET_ACTION_EVENTS,
@@ -759,6 +761,22 @@ export {
   FIELD_PLACEHOLDER_MAX_LENGTH,
   isFieldPlaceholder,
 } from './forms/placeholder';
+export {
+  assertTakesImage,
+  assertTakesImageDraft,
+  IMPORT_ICON_SCRIPT,
+  imageFieldWidgetActions,
+  importIconAction,
+  isImportIconScript,
+  pressImportsIcon,
+  pressPatchOf,
+  pressWriteOf,
+  takesImageOf,
+  takesImageWriteOf,
+  type PressEvent,
+  type PressWrite,
+  type WidgetPress,
+} from './forms/takesImage';
 export { checkedPurpose, isFieldPurpose } from './forms/purpose';
 export {
   assignmentAfter,

@@ -1,10 +1,14 @@
 /**
- * Image fields on a real engine: a push button's box that shows its image alone and does nothing
- * of its own is an image box (`control: 'image'`), whatever the field is called; any action but
- * Acrobat's import-icon script keeps it a button. `setButtonImage()` puts a picture in as one
- * change, gated by the right to fill the field in; an empty one is empty, a required one is on
- * `validate()`'s list, and `prefill()` leaves it. The two tools place one, `addWidget()` copies
- * its layout, and a picture anyone put in is locked by the next signature.
+ * Image fields on a real engine. A push button is an image field when the engine says it takes
+ * an image (`takesImage`: every box's press runs Acrobat's import-icon script and nothing
+ * else), and then every one of its boxes is an image box (`control: 'image'`). Nothing else
+ * decides: a button that only shows a picture, such as a logo, is a button, and so is one with
+ * the script on some of its boxes only. The plugin keeps the fact true as boxes change, with no
+ * reload. `setButtonImage()` puts a picture into an image field as one change, gated by the
+ * right to fill the field in, and refuses any other push button; cancelled while its picture
+ * loads, it writes nothing. An empty one is empty, a required one is on `validate()`'s list, and
+ * `prefill()` leaves it. The two tools place one, `addWidget()` keeps it one, and a picture
+ * anyone put in is locked by the next signature.
  */
 import { createKernel, timerClock, type DocumentHandle, type Engine } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
@@ -12,6 +16,7 @@ import {
   ANYONE_FIELDS_PDF,
   ANYONE_FIELD_TOKENS,
   BANDS_PNG,
+  IMAGE_FIELD_PDF,
   PICTURE_BUTTON_PDF,
 } from '@embedpdf/engine-core/conformance';
 import {
@@ -22,7 +27,7 @@ import {
   type FormField,
   type FormFieldRef,
   type PageRef,
-  type WidgetActionsPatch,
+  type PdfActionWrite,
 } from '@embedpdf/engine-core/runtime';
 import { annotationPlugin } from '@embedpdf/plugin-annotation';
 import { AnnotationToken } from '@embedpdf/plugin-annotation/contract/host';
@@ -32,12 +37,20 @@ import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 import { renderPlugin } from '@embedpdf/plugin-render';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import type { FormConfig } from '../src/contract';
 import { formPlugin } from '../src/form.plugin';
 import { FormToken } from '../src/host-contract';
 
 let engine: Engine;
+/** The picture-button fixture with its three picture-only buttons made image fields. */
+let imageFields: Uint8Array;
 beforeAll(async () => {
   engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
+  imageFields = await authored(PICTURE_BUTTON_PDF, async (doc) => {
+    for (const name of ['acrobat_image', 'buyer_initials', 'seller_initials']) {
+      await doc.forms.update(ref(name), { takesImage: true });
+    }
+  });
 });
 afterAll(async () => {
   await engine.destroy();
@@ -45,9 +58,17 @@ afterAll(async () => {
 
 const ref = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 const EVERYTHING = { scope: ['*'], identity: {} };
+/** A tint for every field that takes a value: by default only a group's or anyone's field has one. */
+const TINTED: FormConfig = { fields: { tintColor: '#fde68a' } };
 
 /** A signature's bytes: the engine stores them and judges nothing by them. */
 const PLACEHOLDER_CMS = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02]);
+
+/** Acrobat's image field press, as a write. */
+const IMPORT_ICON: PdfActionWrite = {
+  type: 'javascript',
+  script: 'event.target.buttonImportIcon();',
+};
 
 interface Session {
   readonly scope: readonly string[];
@@ -87,7 +108,7 @@ function recording(inner: Engine, sent: ChangeOp[][], opened: (doc: DocumentHand
   }) as Engine;
 }
 
-async function boot(bytes: Uint8Array, session: Session = EVERYTHING) {
+async function boot(bytes: Uint8Array, session: Session = EVERYTHING, config: FormConfig = {}) {
   const sent: ChangeOp[][] = [];
   let inner: DocumentHandle | null = null;
   const kernel = createKernel({
@@ -97,7 +118,7 @@ async function boot(bytes: Uint8Array, session: Session = EVERYTHING) {
       interactionPlugin(),
       renderPlugin(),
       annotationPlugin(),
-      formPlugin(),
+      formPlugin(config),
       historyPlugin(),
     ],
   });
@@ -115,8 +136,35 @@ async function boot(bytes: Uint8Array, session: Session = EVERYTHING) {
   await annotation.whenSynced();
   const page = (await doc.pages.list()).pages[0]!.ref as PageRef;
   await form.ensureLoaded(page);
-  const boxOf = (name: string) =>
-    form.listWidgets(page).find((item) => form.get(item.fieldRef)?.name === name);
+  /** A field's boxes on the page, in the field's own order. */
+  const boxesOf = (name: string) => {
+    const items = form.listWidgets(page);
+    return (form.get(ref(name))?.widgets ?? []).flatMap((widget) => {
+      const item = items.find((candidate) => candidate.annotObjectNumber === widget.objectNumber);
+      return item ? [item] : [];
+    });
+  };
+  const boxOf = (name: string) => boxesOf(name)[0];
+  /** What the box under the middle of each of a field's boxes is. */
+  const hitsOn = (name: string) =>
+    boxesOf(name).map(({ rect }) =>
+      form.getWidgetAt(page, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }),
+    );
+  /** A field's boxes as the annotation plugin shows them while the form is designed. */
+  const lentOf = (name: string) => {
+    const items = annotation.listPageItems(page);
+    return (form.get(ref(name))?.widgets ?? []).map((widget) =>
+      items.find(
+        (item) =>
+          item.id ===
+          annotationKey({
+            kind: 'objectNumber',
+            page: widget.page!,
+            objectNumber: widget.objectNumber,
+          }),
+      ),
+    );
+  };
   const pointer = (phase: 'move' | 'down' | 'up', point: { x: number; y: number }) =>
     interaction.dispatchPointer({
       phase,
@@ -151,6 +199,12 @@ async function boot(bytes: Uint8Array, session: Session = EVERYTHING) {
       });
       history.undo();
     });
+  /** What the plugin says a push button is, beside what the engine reads now. */
+  const factOf = async (name: string) => ({
+    plugin: (form.get(ref(name)) as { takesImage?: boolean } | null)?.takesImage,
+    engine: ((await doc.forms.get(ref(name))) as { takesImage?: boolean } | null)?.takesImage,
+    controls: boxesOf(name).map((item) => item.control),
+  });
   return {
     kernel,
     doc,
@@ -160,9 +214,13 @@ async function boot(bytes: Uint8Array, session: Session = EVERYTHING) {
     page,
     sent,
     boxOf,
+    boxesOf,
+    hitsOn,
+    lentOf,
     pointer,
     place,
     undo,
+    factOf,
     destroy: () => kernel.destroy(),
   };
 }
@@ -191,105 +249,263 @@ async function authored(
   return out;
 }
 
-/** The first box of a field, as an annotation ref. */
-async function boxRefOf(doc: DocumentHandle, name: string): Promise<AnnotationRef> {
-  const field = (await doc.forms.get(ref(name))) as FormField;
-  const widget = field.widgets[0]!;
+/** A field's box, as an annotation ref. */
+function boxRefOf(field: FormField | null, at = 0): AnnotationRef {
+  const widget = field!.widgets[at]!;
   return { kind: 'objectNumber', page: widget.page!, objectNumber: widget.objectNumber };
 }
 
-/** Acrobat's image field press. */
-const IMPORT_ICON: WidgetActionsPatch = {
-  activate: { type: 'javascript', script: 'event.target.buttonImportIcon();' },
-};
-
-describe('which box is an image box', () => {
-  it('shows its image alone and does nothing of its own; any other action keeps it a button', async () => {
-    const bytes = await authored(PICTURE_BUTTON_PDF, async (doc, page) => {
-      // Acrobat's own press on an image field: still an image box.
-      await doc.forms.updateWidget(await boxRefOf(doc, 'buyer_initials'), {
-        actions: IMPORT_ICON,
-      });
-      // The same script on mouse-up: still an image box.
-      await doc.forms.updateWidget(await boxRefOf(doc, 'acrobat_image'), {
-        actions: { mouseUp: IMPORT_ICON.activate },
-      });
-      // An icon-only print button: a button.
-      await doc.forms.updateWidget(await boxRefOf(doc, 'seller_initials'), {
-        actions: { activate: { type: 'named', name: 'Print' } },
-      });
-      // The script and something more on another event: a button.
-      await doc.forms.updateWidget(await boxRefOf(doc, 'layout_1'), {
-        actions: { ...IMPORT_ICON, cursorEnter: { type: 'named', name: 'NextPage' } },
-      });
-      // Named like Acrobat's image fields, with a caption: a button.
-      await doc.forms.create({
-        kind: 'pushbutton',
-        name: '_af_image',
-        widgets: [{ page, rect: { x: 300, y: 40, width: 90, height: 30 }, caption: 'Go' }],
-      });
-    });
-    const sender = await boot(bytes);
+describe('which push button is an image field', () => {
+  it('the engine’s fact decides, for every box of the button', async () => {
+    const sender = await boot(IMAGE_FIELD_PDF);
     try {
       const controls = Object.fromEntries(
         [
-          'acrobat_image',
-          'buyer_initials',
-          'seller_initials',
-          'layout_1',
-          'layout_0',
-          'layout_none',
-          '_af_image',
-        ].map((name) => [name, sender.boxOf(name)?.control]),
+          'Image10_af_image',
+          'on_mouse_up',
+          'spaced_script',
+          'other_events',
+          'logo',
+          'submit_icon',
+          'other_script',
+          'more_statements',
+          'chained',
+          'both_events',
+          'mixed_boxes',
+          'two_boxes',
+          'plain_button',
+        ].map((name) => [name, sender.boxesOf(name).map((item) => item.control)]),
       );
       expect(controls).toEqual({
-        acrobat_image: 'image',
-        buyer_initials: 'image',
-        seller_initials: 'button',
-        layout_1: 'button',
-        layout_0: 'button',
-        layout_none: 'button',
-        _af_image: 'button',
+        // As Acrobat's Image field tool writes one: one object that is field and box, the
+        // script as its activation action, icon only.
+        Image10_af_image: ['image'],
+        on_mouse_up: ['image'],
+        spaced_script: ['image'],
+        other_events: ['image'],
+        // A picture in a box that shows it alone, and no action: a button.
+        logo: ['button'],
+        submit_icon: ['button'],
+        other_script: ['button'],
+        more_statements: ['button'],
+        chained: ['button'],
+        both_events: ['button'],
+        // The script on one box and none on the other: a button, both boxes.
+        mixed_boxes: ['button', 'button'],
+        two_boxes: ['image', 'image'],
+        plain_button: ['button'],
       });
-      // The standard's image field holds its icon; the fixture's initials hold none yet.
-      expect(sender.boxOf('acrobat_image')).toMatchObject({ hasImage: true, empty: false });
-      expect(sender.boxOf('buyer_initials')).toMatchObject({ hasImage: false, empty: true });
-      // A button holds no value: never empty, never yours.
-      expect(sender.boxOf('layout_0')).toMatchObject({ empty: false, yours: false });
+      // The hit test says the same of each box.
+      expect(sender.hitsOn('Image10_af_image').map((hit) => hit?.imageBox)).toEqual([true]);
+      expect(sender.hitsOn('two_boxes').map((hit) => hit?.imageBox)).toEqual([true, true]);
+      expect(sender.hitsOn('logo').map((hit) => hit?.imageBox)).toEqual([false]);
+      expect(sender.hitsOn('mixed_boxes').map((hit) => hit?.imageBox)).toEqual([false, false]);
+      expect(sender.hitsOn('submit_icon').map((hit) => hit?.imageBox)).toEqual([false]);
+      // Acrobat's image field is one to fill in: empty, and the user's.
+      expect(sender.boxOf('Image10_af_image')).toMatchObject({
+        hasImage: false,
+        empty: true,
+        yours: true,
+      });
     } finally {
       await sender.destroy();
     }
   });
 
-  it('`getWidgetAt()` says so of the box under the point', async () => {
-    const bytes = await authored(PICTURE_BUTTON_PDF, async (doc, page) => {
-      // An icon-only button that resets the form.
-      await doc.forms.create({
-        kind: 'pushbutton',
-        name: 'reset_icon',
-        widgets: [
-          {
-            page,
-            rect: { x: 300, y: 40, width: 36, height: 24 },
-            layout: 'image',
-            actions: { activate: { type: 'reset-form', fields: null, exclude: false } },
-          },
-        ],
-      });
+  it('a button that only shows a picture, and one with the script on some boxes, are buttons in every answer', async () => {
+    const bytes = await authored(IMAGE_FIELD_PDF, async (doc) => {
+      for (const name of ['logo', 'mixed_boxes', 'Image10_af_image']) {
+        await doc.forms.update(ref(name), {
+          required: true,
+          purpose: 'initials',
+          placeholder: 'Put a picture here',
+        });
+      }
     });
-    const sender = await boot(bytes);
+    const sender = await boot(bytes, EVERYTHING, TINTED);
     try {
-      const hitOn = (name: string) => {
-        const { rect } = sender.boxOf(name)!;
-        const middle = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-        return sender.form.getWidgetAt(sender.page, middle);
-      };
-      expect(hitOn('buyer_initials')).toMatchObject({
-        field: { name: 'buyer_initials' },
-        imageBox: true,
+      const { form, sent, interaction } = sender;
+      expect(form.get(ref('logo'))).toMatchObject({ hasImage: true, takesImage: false });
+      expect(form.get(ref('mixed_boxes'))).toMatchObject({ takesImage: false });
+      for (const name of ['logo', 'mixed_boxes']) {
+        for (const box of sender.boxesOf(name)) {
+          // A button holds no value: never empty, never the user's, as the PDF has it.
+          expect(box).toMatchObject({
+            control: 'button',
+            yours: false,
+            empty: false,
+            accent: null,
+            placeholder: null,
+          });
+        }
+      }
+      // The image field beside them is the user's, tinted, and says what goes in it.
+      expect(sender.boxOf('Image10_af_image')).toMatchObject({
+        control: 'image',
+        yours: true,
+        empty: true,
+        accent: { color: '#fde68a' },
+        placeholder: 'Put a picture here',
       });
-      expect(hitOn('reset_icon')).toMatchObject({ field: { name: 'reset_icon' }, imageBox: false });
-      expect(sender.boxOf('reset_icon')?.control).toBe('button');
+      // Required, and still not asked for: only the image field is.
+      expect(form.validate().missing.map((field) => field.name)).toEqual(['Image10_af_image']);
+      // No picture goes in, and none comes out: nothing is sent.
+      const before = sent.length;
+      for (const name of ['logo', 'mixed_boxes']) {
+        expect(await refusalOf(form.setButtonImage(ref(name), { source: BANDS_PNG }))).toBe(
+          'invalid-input',
+        );
+        expect(await refusalOf(form.setButtonImage(ref(name), null))).toBe('invalid-input');
+      }
+      expect(sent.length).toBe(before);
+      expect(form.get(ref('logo'))).toMatchObject({ hasImage: true });
+      // Designed, a button shows no tint and no placeholder; the image field shows both.
+      interaction.activateTool('form-edit');
+      for (const name of ['logo', 'mixed_boxes']) {
+        for (const lent of sender.lentOf(name)) {
+          expect(lent).toBeDefined();
+          expect(lent?.accent ?? null).toBeNull();
+          expect(lent?.placeholder ?? null).toBeNull();
+        }
+      }
+      const [image] = sender.lentOf('Image10_af_image');
+      expect(image?.accent).toMatchObject({ color: '#fde68a' });
+      expect(image?.placeholder).toMatchObject({ text: 'Put a picture here', align: 'center' });
+    } finally {
+      await sender.destroy();
+    }
+  });
+});
+
+describe('the fact follows the button’s boxes, with no reload', () => {
+  it('a box’s new press changes what its button is, and undo changes it back', async () => {
+    const sender = await boot(IMAGE_FIELD_PDF);
+    try {
+      const { form } = sender;
+      expect(await sender.factOf('two_boxes')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image', 'image'],
+      });
+      // One box's press goes: the button is a button, both boxes.
+      await form.updateWidget(boxRefOf(form.get(ref('two_boxes'))), {
+        actions: { activate: null },
+      });
+      expect(await sender.factOf('two_boxes')).toEqual({
+        plugin: false,
+        engine: false,
+        controls: ['button', 'button'],
+      });
+      await sender.undo();
+      await vi.waitFor(async () =>
+        expect(await sender.factOf('two_boxes')).toEqual({
+          plugin: true,
+          engine: true,
+          controls: ['image', 'image'],
+        }),
+      );
+      // The box that lacked the script gets it: the button is an image field, both boxes.
+      await form.updateWidget(boxRefOf(form.get(ref('mixed_boxes')), 1), {
+        actions: { activate: IMPORT_ICON },
+      });
+      expect(await sender.factOf('mixed_boxes')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image', 'image'],
+      });
+      // An event that is no press says nothing either way.
+      await form.updateWidget(boxRefOf(form.get(ref('mixed_boxes'))), {
+        actions: { cursorEnter: { type: 'named', name: 'NextPage' } },
+      });
+      expect(await sender.factOf('mixed_boxes')).toMatchObject({ plugin: true, engine: true });
+    } finally {
+      await sender.destroy();
+    }
+  });
+
+  it('`update({ takesImage })` switches a button either way, and never over a press that does something', async () => {
+    const sender = await boot(IMAGE_FIELD_PDF);
+    try {
+      const { form } = sender;
+      // The logo made a field people fill in: it keeps its picture, and takes another.
+      await form.update(ref('logo'), { takesImage: true });
+      expect(await sender.factOf('logo')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image'],
+      });
+      expect(sender.boxOf('logo')).toMatchObject({ hasImage: true, empty: false, yours: true });
+      await form.update(ref('logo'), { takesImage: false });
+      expect(await sender.factOf('logo')).toEqual({
+        plugin: false,
+        engine: false,
+        controls: ['button'],
+      });
+      // A button whose press submits the form keeps its action: the write is refused.
+      expect(await refusalOf(form.update(ref('submit_icon'), { takesImage: true }))).toBe(
+        'invalid-input',
+      );
+      expect(await sender.factOf('submit_icon')).toEqual({
+        plugin: false,
+        engine: false,
+        controls: ['button'],
+      });
+    } finally {
+      await sender.destroy();
+    }
+  });
+
+  it('a box that goes, and one that comes, change it too', async () => {
+    const sender = await boot(IMAGE_FIELD_PDF);
+    try {
+      const { form } = sender;
+      // The box without the script is deleted: what is left is an image field.
+      await form.deleteWidget(boxRefOf(form.get(ref('mixed_boxes')), 1));
+      expect(await sender.factOf('mixed_boxes')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image'],
+      });
+      await sender.undo();
+      await vi.waitFor(async () =>
+        expect(await sender.factOf('mixed_boxes')).toEqual({
+          plugin: false,
+          engine: false,
+          controls: ['button', 'button'],
+        }),
+      );
+      // The same box taken out of the field, and left on the page.
+      await form.removeWidget(ref('mixed_boxes'), boxRefOf(form.get(ref('mixed_boxes')), 1));
+      expect(await sender.factOf('mixed_boxes')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image'],
+      });
+      // One more place of an image field is an image box.
+      const { widget } = await form.addWidget(ref('two_boxes'));
+      expect(widget).toMatchObject({ layout: 'image' });
+      expect(await sender.factOf('two_boxes')).toEqual({
+        plugin: true,
+        engine: true,
+        controls: ['image', 'image', 'image'],
+      });
+      // A place with a press of its own makes the button a button.
+      await form.addWidget(ref('two_boxes'), {
+        actions: { activate: { type: 'named', name: 'Print' } },
+      });
+      expect(await sender.factOf('two_boxes')).toEqual({
+        plugin: false,
+        engine: false,
+        controls: ['button', 'button', 'button', 'button'],
+      });
+      await sender.undo();
+      await vi.waitFor(async () =>
+        expect(await sender.factOf('two_boxes')).toEqual({
+          plugin: true,
+          engine: true,
+          controls: ['image', 'image', 'image'],
+        }),
+      );
     } finally {
       await sender.destroy();
     }
@@ -298,7 +514,7 @@ describe('which box is an image box', () => {
 
 describe('a picture in an image field', () => {
   it('goes in as one change and one step to undo, said at once and drawn once the engine answers', async () => {
-    const filler = await boot(PICTURE_BUTTON_PDF, PICTURE_BUTTON_TOKENS_FILLER);
+    const filler = await boot(imageFields, FILLER);
     try {
       const { form, sent } = filler;
       expect(filler.boxOf('buyer_initials')).toMatchObject({ yours: true, empty: true });
@@ -309,7 +525,7 @@ describe('a picture in an image field', () => {
         expect(filler.boxOf('buyer_initials')).toMatchObject({ hasImage: true, empty: false }),
       );
       const { field } = await written;
-      expect(field).toMatchObject({ kind: 'pushbutton', hasImage: true });
+      expect(field).toMatchObject({ kind: 'pushbutton', hasImage: true, takesImage: true });
       expect(sent.length - before).toBe(1);
       expect(sent.at(-1)!).toEqual([
         { type: 'forms.setButtonImage', field: field.ref, image: expect.any(Uint8Array) },
@@ -320,6 +536,7 @@ describe('a picture in an image field', () => {
         expect(filler.boxOf('buyer_initials')).toMatchObject({ hasImage: false, empty: true }),
       );
       // `null` takes a picture out.
+      expect(form.get(ref('acrobat_image'))).toMatchObject({ hasImage: true });
       await form.setButtonImage(ref('acrobat_image'), null);
       expect(form.get(ref('acrobat_image'))).toMatchObject({ hasImage: false });
     } finally {
@@ -327,8 +544,8 @@ describe('a picture in an image field', () => {
     }
   });
 
-  it('is filling in: refused for a field the session may not fill in, and for a field that is no push button', async () => {
-    const buyer = await boot(PICTURE_BUTTON_PDF, BUYER);
+  it('is filling in: refused for a field the session may not fill in, and for a field that is no image field', async () => {
+    const buyer = await boot(imageFields, BUYER);
     try {
       const { form } = buyer;
       expect(form.canFill(ref('buyer_initials'))).toBe(true);
@@ -343,18 +560,63 @@ describe('a picture in an image field', () => {
     } finally {
       await buyer.destroy();
     }
-    const everything = await boot(PICTURE_BUTTON_PDF);
+    const everything = await boot(imageFields);
     try {
-      expect(
-        await refusalOf(everything.form.setButtonImage(ref('text_field'), { source: BANDS_PNG })),
-      ).toBe('invalid-input');
+      const { form, sent } = everything;
+      const before = sent.length;
+      expect(await refusalOf(form.setButtonImage(ref('text_field'), { source: BANDS_PNG }))).toBe(
+        'invalid-input',
+      );
+      // A push button whose box shows its image alone, and that takes none.
+      expect(everything.boxOf('layout_1')).toMatchObject({ control: 'button' });
+      expect(await refusalOf(form.setButtonImage(ref('layout_1'), { source: BANDS_PNG }))).toBe(
+        'invalid-input',
+      );
+      expect(sent.length).toBe(before);
     } finally {
       await everything.destroy();
     }
   });
 
+  it('cancelled while its picture loads, it writes nothing', async () => {
+    const filler = await boot(imageFields, FILLER);
+    try {
+      const { form, sent } = filler;
+      // A picture whose bytes come when the test lets them.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const slow = new Blob([BANDS_PNG], { type: 'image/png' });
+      const read = slow.arrayBuffer.bind(slow);
+      const asked = vi.fn();
+      slow.arrayBuffer = async () => {
+        asked();
+        await held;
+        return read();
+      };
+      const before = sent.length;
+      const cancel = new AbortController();
+      const written = refusalOf(
+        form.setButtonImage(ref('buyer_initials'), { source: slow }, { signal: cancel.signal }),
+      );
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      cancel.abort();
+      release();
+      expect(await written).toBe('operation-cancelled');
+      // Nothing was staged: no change went to the engine, and the field holds no picture.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(sent.length).toBe(before);
+      expect(filler.boxOf('buyer_initials')).toMatchObject({ hasImage: false, empty: true });
+      expect(await filler.doc.forms.get(ref('buyer_initials'))).toMatchObject({ hasImage: false });
+      // The same call, not cancelled, writes.
+      await form.setButtonImage(ref('buyer_initials'), { source: new Blob([BANDS_PNG]) });
+      expect(sent.length - before).toBe(1);
+    } finally {
+      await filler.destroy();
+    }
+  });
+
   it('a required empty one is still to fill in, until it holds a picture; prefill() leaves it', async () => {
-    const bytes = await authored(PICTURE_BUTTON_PDF, async (doc) => {
+    const bytes = await authored(imageFields, async (doc) => {
       await doc.forms.update(ref('buyer_initials'), { required: true, purpose: 'initials' });
     });
     const buyer = await boot(bytes, BUYER);
@@ -386,6 +648,7 @@ describe('a picture in an image field', () => {
         kind: 'pushbutton',
         name: 'anyone_initials',
         assignment: { kind: 'anyone' },
+        takesImage: true,
         widgets: [{ page, rect: { x: 200, y: 200, width: 72, height: 36 }, layout: 'image' }],
       });
     });
@@ -410,6 +673,7 @@ describe('a picture in an image field', () => {
     try {
       expect(ada.form.get(ref('anyone_initials'))).toMatchObject({
         hasImage: true,
+        takesImage: true,
         readOnly: true,
       });
       expect(ada.boxOf('anyone_initials')).toMatchObject({
@@ -425,37 +689,37 @@ describe('a picture in an image field', () => {
 });
 
 describe('placing an image field', () => {
-  it('the two tools place one, shown before the click; addWidget() keeps its layout', async () => {
-    const sender = await boot(PICTURE_BUTTON_PDF);
+  it('the two tools place one, shown before the click; addWidget() keeps it one', async () => {
+    const sender = await boot(PICTURE_BUTTON_PDF, EVERYTHING, TINTED);
     try {
       const { form, annotation, interaction, page } = sender;
-      // Before the click: the box it places, see-through, with what it's for.
+      // Before the click: the image field it places, see-through, tinted, with what it's for.
       interaction.activateTool('form-initials');
       sender.pointer('move', { x: 420, y: 400 });
       const ghost = annotation.listPageItems(page).find((item) => item.source === 'ghost');
-      expect(ghost).toMatchObject({ placeholder: { text: 'Initials' }, ghostOpacity: 0.5 });
+      expect(ghost).toMatchObject({
+        placeholder: { text: 'Initials', align: 'center' },
+        ghostOpacity: 0.5,
+        accent: { color: '#fde68a' },
+      });
 
       const initials = await sender.place('form-initials', { x: 420, y: 400 });
-      expect(initials).toMatchObject({ kind: 'pushbutton', purpose: 'initials', hasImage: false });
-      const row = form.getWidget({
-        kind: 'objectNumber',
-        page: initials.widgets[0]!.page!,
-        objectNumber: initials.widgets[0]!.objectNumber,
+      expect(initials).toMatchObject({
+        kind: 'pushbutton',
+        purpose: 'initials',
+        hasImage: false,
+        takesImage: true,
       });
+      // As the engine reads it back: Acrobat's press on the box.
+      expect(await sender.doc.forms.get(initials.ref)).toMatchObject({ takesImage: true });
+      const row = form.getWidget(boxRefOf(initials));
       expect(row).toMatchObject({ layout: 'image', caption: null });
-      const lent = annotation.listPageItems(page).find(
-        (item) =>
-          item.id ===
-          annotationKey({
-            kind: 'objectNumber',
-            page: initials.widgets[0]!.page!,
-            objectNumber: initials.widgets[0]!.objectNumber,
-          }),
-      );
+      const [lent] = sender.lentOf(initials.name);
       expect(lent?.placeholder).toMatchObject({ text: 'Initials' });
+      expect(lent?.accent).toMatchObject({ color: '#fde68a' });
 
       const image = await sender.place('form-image', { x: 420, y: 520 });
-      expect(image).toMatchObject({ kind: 'pushbutton', purpose: null });
+      expect(image).toMatchObject({ kind: 'pushbutton', purpose: null, takesImage: true });
 
       // One more place shows the same picture, as an image box too.
       const { widget } = await form.addWidget(initials.ref);
@@ -463,12 +727,10 @@ describe('placing an image field', () => {
 
       interaction.activateTool('pointer');
       await vi.waitFor(() =>
-        expect(
-          form
-            .listWidgets(page)
-            .filter((item) => item.fieldRef && form.get(item.fieldRef)?.name === initials.name)
-            .map((item) => item.control),
-        ).toEqual(['image', 'image']),
+        expect(sender.boxesOf(initials.name).map((item) => item.control)).toEqual([
+          'image',
+          'image',
+        ]),
       );
       expect(sender.boxOf(initials.name)).toMatchObject({ placeholder: 'Initials', yours: true });
       expect(sender.boxOf(image.name)).toMatchObject({ control: 'image', placeholder: null });
@@ -476,9 +738,46 @@ describe('placing an image field', () => {
       await sender.destroy();
     }
   });
+
+  it('an app’s own tool made from one places an image field too, and the button tool a button', async () => {
+    const sender = await boot(PICTURE_BUTTON_PDF, EVERYTHING, {
+      ...TINTED,
+      tools: [{ id: 'form-photo', extends: 'form-image', field: { purpose: 'photo' } }],
+    });
+    try {
+      const { annotation, interaction, page } = sender;
+      interaction.activateTool('form-photo');
+      sender.pointer('move', { x: 420, y: 400 });
+      const ghost = annotation.listPageItems(page).find((item) => item.source === 'ghost');
+      expect(ghost?.accent).toMatchObject({ color: '#fde68a' });
+      const photo = await sender.place('form-photo', { x: 420, y: 400 });
+      expect(photo).toMatchObject({ kind: 'pushbutton', purpose: 'photo', takesImage: true });
+      expect(sender.lentOf(photo.name)[0]?.accent).toMatchObject({ color: '#fde68a' });
+
+      // The button tool's ghost and its button: no tint, a button takes no value.
+      interaction.activateTool('form-button');
+      sender.pointer('move', { x: 420, y: 520 });
+      const buttonGhost = annotation.listPageItems(page).find((item) => item.source === 'ghost');
+      expect(buttonGhost).toBeDefined();
+      expect(buttonGhost?.accent ?? null).toBeNull();
+
+      const button = await sender.place('form-button', { x: 420, y: 520 });
+      expect(button).toMatchObject({ kind: 'pushbutton', takesImage: false });
+      expect(sender.lentOf(button.name)[0]?.accent ?? null).toBeNull();
+      interaction.activateTool('pointer');
+      await vi.waitFor(() =>
+        expect([sender.boxOf(photo.name)?.control, sender.boxOf(button.name)?.control]).toEqual([
+          'image',
+          'button',
+        ]),
+      );
+    } finally {
+      await sender.destroy();
+    }
+  });
 });
 
-const PICTURE_BUTTON_TOKENS_FILLER: Session = {
+const FILLER: Session = {
   scope: ['doc.open', 'doc.render', 'doc.forms.fill'],
   identity: {},
 };

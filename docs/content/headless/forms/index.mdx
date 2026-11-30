@@ -104,8 +104,11 @@ resolves `{ field }`.
 
 - **It's filling in.** It takes what `setValue()` takes, `form.canFill(ref)`, so a signer puts
   pictures into their own image fields and the ones [anyone fills in](#fields-anyone-fills-in).
+- **Only an image field takes one.** Any other push button rejects `invalid-input`, a button
+  that only shows a picture, such as a logo, among them: nobody fills that in.
 - **One change, one step to undo.** The box says it holds a picture (`empty` is `false`) at once,
-  and the picture shows once the engine has drawn it.
+  and the picture shows once the engine has drawn it. Cancelled with its `signal` while the
+  picture loads, it writes nothing.
 - **An empty one is empty.** A required image field is on the list of
   [what's still to fill in](#check-required-fields) until it holds a picture.
 - **`prefill()` leaves it alone:** the app knows no picture for a purpose.

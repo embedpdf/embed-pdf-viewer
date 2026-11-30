@@ -399,10 +399,12 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Do what a click with an armed mark does: in a field, sign, fill or ask
    * (`onSignRequested`), by `mode`; anywhere else, place it as a stamp. In
-   * an image field (a push button), whatever the mode, put the mark in as its
-   * picture with the form plugin's `setButtonImage()`: filling in, with the
-   * right to fill it in, one step to undo; it never signs or asks, resolves
-   * `'filled'` and fires `onFilled`. Rejects like the verb it runs.
+   * an image field (a push button that takes an image, its `takesImage`),
+   * whatever the mode, put the mark in as its picture with the form plugin's
+   * `setButtonImage()`: filling in, with the right to fill it in, one step to
+   * undo; it never signs or asks, resolves `'filled'` and fires `onFilled`.
+   * No other push button takes a mark, one that only shows a picture among
+   * them: `invalid-input`. Rejects like the verb it runs.
    */
   placeMark(
     mark: Mark,
@@ -412,7 +414,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Make a field the target, where the next mark the person picks goes: a signature field, or an
    * image field (the form layer's press on either does this); `null` clears. Fires
-   * `onTargetChanged`.
+   * `onTargetChanged`. It holds the ref as given and checks nothing about the field: a push
+   * button that is no image field can be named, and `placeMark()` then rejects it.
    */
   setTarget(field: FormFieldRef | null): void;
   /** Ask your UI to show a signed field's details, as clicking it does. Fires `onInspectionRequested`. */

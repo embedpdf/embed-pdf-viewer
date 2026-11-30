@@ -143,6 +143,8 @@ export namespace FormFieldDraft {
         placeholder?: (string | null) | undefined;
         actions?: CloudPDF.FieldActionsPatch | undefined;
         widgets?: CloudPDF.WidgetPlacement[] | undefined;
+        /** Make the push button an image field: the engine writes Acrobat's import-icon script as each widget's activation action. It needs a widget, and can't go beside a widget's `actions.activate` or `actions.mouseUp`. */
+        takesImage?: boolean | undefined;
     }
 
     export interface Signature {

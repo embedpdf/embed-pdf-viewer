@@ -1,7 +1,8 @@
 /**
  * Visual fills: the mark becomes the widget's appearance, nothing is sealed; a clear takes it
- * out. An image field (a push button) takes the mark as its picture, through the form plugin's
- * `setButtonImage()`: filling in, with the right to fill it in, and one step to undo.
+ * out. An image field (a push button that takes an image) takes the mark as its picture, through
+ * the form plugin's `setButtonImage()`: filling in, with the right to fill it in, and one step
+ * to undo. That write refuses any other push button.
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef } from '@embedpdf/engine-core/runtime';

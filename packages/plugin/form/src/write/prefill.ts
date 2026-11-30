@@ -8,9 +8,10 @@
  * first to open the document would put theirs there for everyone. So is a day of signing that
  * another tool made anyone's: this plugin never makes one (`takesAnyone`).
  */
-import { PluginError, type OperationOptions } from '@embedpdf/core';
+import type { OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef, FormFieldValue } from '@embedpdf/engine-core/runtime';
 
+import { throwIfCancelled } from './cancelled';
 import type { FormCapability, FormPrefillResult, FormPrefillSkipReason } from '../contract';
 import { isEmpty } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
@@ -28,11 +29,7 @@ export function createPrefill(
   fillPlain: FillPlain,
 ) {
   const prefill: FormCapability['prefill'] = async (options) => {
-    if (options?.signal?.aborted) {
-      throw new PluginError('operation-cancelled', 'form', 'operation cancelled', {
-        cause: options.signal.reason,
-      });
-    }
+    throwIfCancelled(options);
     if (!fields.view().snapshot) await fields.settled();
     const entries: { ref: FormFieldRef; value: FormFieldValue }[] = [];
     const skipped: { ref: FormFieldRef; reason: FormPrefillSkipReason }[] = [];

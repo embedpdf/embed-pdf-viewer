@@ -236,6 +236,13 @@ export const FormFieldDTOSchema: z.ZodType<FormField> = withCatchAll(
       ...FormFieldBaseShape,
       kind: z.literal('pushbutton'),
       hasImage: z.boolean(),
+      takesImage: z
+        .boolean()
+        .describe(
+          'Whether the push button is an image field, which a person fills with a picture: it ' +
+            "has a widget, and every widget's press runs Acrobat's import-icon script " +
+            '(`event.target.buttonImportIcon()`) and nothing else.',
+        ),
     }),
     z.object({
       ...FormFieldBaseShape,
@@ -362,7 +369,20 @@ export const FormFieldDraftSchema: z.ZodType<FormFieldDraft> = z.discriminatedUn
       defaultValue: z.array(z.string()).optional(),
     })
     .strict(),
-  z.object({ ...FormFieldDraftBaseShape, kind: z.literal('pushbutton') }).strict(),
+  z
+    .object({
+      ...FormFieldDraftBaseShape,
+      kind: z.literal('pushbutton'),
+      takesImage: z
+        .boolean()
+        .optional()
+        .describe(
+          "Make the push button an image field: the engine writes Acrobat's import-icon script " +
+            "as each widget's activation action. It needs a widget, and can't go beside a " +
+            "widget's `actions.activate` or `actions.mouseUp`.",
+        ),
+    })
+    .strict(),
   z.object({ ...FormFieldDraftBaseShape, kind: z.literal('signature') }).strict(),
 ]) as unknown as z.ZodType<FormFieldDraft>;
 
@@ -407,5 +427,14 @@ export const FormFieldPatchSchema: z.ZodType<FormFieldPatch> = z
     options: z.array(FormFieldOptionInputSchema).optional(),
     // A text field's or a dropdown's.
     format: FormFieldFormatWritableSchema.nullable().optional(),
+    takesImage: z
+      .boolean()
+      .optional()
+      .describe(
+        "A push button's: `true` makes it an image field, writing Acrobat's import-icon script " +
+          'as the activation action of each widget whose press does nothing, and is refused ' +
+          "while a widget's press runs another action. `false` takes the script off each widget " +
+          'whose press is exactly it.',
+      ),
   })
   .strict() as unknown as z.ZodType<FormFieldPatch>;

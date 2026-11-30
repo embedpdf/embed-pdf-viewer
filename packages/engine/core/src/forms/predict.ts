@@ -8,9 +8,15 @@
  * What these can't know is left as it was, and a read after the write tells:
  * dates and who created a field, the fonts a document's own default
  * appearance names, and a `/V` an ancestor field holds (a cleared value then
- * reads as an empty string, not as none). Scripts written through `actions`
- * are left to that read too, with the format they give the field; a `format`
- * write is worked out here, its two scripts included.
+ * reads as an empty string, not as none). A field's own scripts written
+ * through its `actions` are left to that read too, with the format they
+ * give the field; a `format` write is worked out here, its two scripts
+ * included.
+ *
+ * A widget's actions are worked out: each event as a read gives it
+ * (`widgetActionsAfter`), from a placement and from a widget patch. So are
+ * a `takesImage` write, with the press script of each widget, and the fact
+ * a created push button's rows give it.
  */
 import { assignmentAfter, draftAssignment, groupIdOfAssignment } from './assignment';
 import type { FormFieldOptionInput, FormFieldDraft, WidgetPlacement } from './draft';
@@ -26,13 +32,26 @@ import {
 import type { FormFieldPatch } from './patch';
 import { checkedPlaceholder } from './placeholder';
 import { checkedPurpose } from './purpose';
+import {
+  assertTakesImage,
+  assertTakesImageDraft,
+  imageFieldWidgetActions,
+  pressPatchOf,
+  pressWriteOf,
+  takesImageOf,
+  takesImageWriteOf,
+} from './takesImage';
 import type { FormFieldValue } from './value';
 import type { FormValueEntry } from './value-entry';
 import { standingRectOf } from './widgets';
 import { assertChoiceDefault, fieldValueWriteOf } from './write';
 import type { Annotation } from '../annotation/kinds';
 import type { WidgetAnnotation } from '../annotation/kinds/widget';
-import type { PdfFieldActions } from '../dto/PdfAction';
+import {
+  widgetActionsAfter,
+  type PdfAnnotationActions,
+  type PdfFieldActions,
+} from '../dto/PdfAction';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
 import type { AnnotationRef } from '../identity/AnnotationRef';
@@ -211,12 +230,18 @@ export function formFieldOfDraft(
   context: FieldDraftContext,
 ): FieldWithWidgets {
   const placements = draft.widgets ?? [];
+  // An image field is its widgets' press script, which a read gives back.
+  const takesImage = takesImageWriteOf(draft, draft.kind);
+  assertTakesImageDraft(takesImage, placements);
   const rows = placements.map((placement, at) =>
-    widgetRowOfPlacement(draft, placement, {
-      ref: context.widgets[at]!,
-      field: context.objectNumber,
-      nm: context.widgetNames?.[at],
-    }),
+    widgetRowOfPlacement(
+      draft,
+      // An image field's widget is placed with the import-icon script as its press.
+      takesImage
+        ? { ...placement, actions: imageFieldWidgetActions(placement.actions) }
+        : placement,
+      { ref: context.widgets[at]!, field: context.objectNumber, nm: context.widgetNames?.[at] },
+    ),
   );
   const widgets: FormFieldWidget[] = rows.map((row) =>
     formWidget(objectNumberOf(row.ref), row.page),
@@ -331,7 +356,14 @@ export function formFieldOfDraft(
     }
     case 'pushbutton':
       // A created button holds no image: `setButtonImage()` puts one in.
-      field = { ...base, kind: 'pushbutton', hasImage: false, widgets };
+      field = {
+        ...base,
+        kind: 'pushbutton',
+        hasImage: false,
+        // Read from its widgets' press: the fact a draft names, and a press script a placement writes.
+        takesImage: takesImageOf(rows.map((row) => row.actions)),
+        widgets,
+      };
       break;
     default:
       field = { ...base, kind: draft.kind, widgets };
@@ -401,7 +433,39 @@ export function formFieldAfter<C extends Coordinates>(
     }
   }
   const after = { ...current, field: field as FormField<C> };
+  const takesImage = takesImageWriteOf(patch, field.kind);
+  if (takesImage !== undefined) return withTakesImage(after, takesImage);
   return redraw ? redrawn(after.field, after) : after;
+}
+
+/**
+ * A push button after a `takesImage` write: the fact, and each widget's
+ * press as the write leaves it. `true` is checked against every widget
+ * first, so one refused leaves them all as they were. `current.widgets`
+ * holds a row for each widget a page shows: a widget of the field without
+ * one is on no page.
+ */
+function withTakesImage<C extends Coordinates>(
+  current: FieldWithWidgets<C>,
+  takesImage: boolean,
+): FieldWithWidgets<C> {
+  if (current.field.kind !== 'pushbutton') return current;
+  const own = new Set(current.field.widgets.map((widget) => widget.objectNumber));
+  const isOwn = (row: WidgetAnnotation<C>) => own.has(objectNumberOf(row.ref));
+  const rows = current.widgets.filter(isOwn);
+  if (takesImage) {
+    assertTakesImage(
+      rows.map((row) => row.actions),
+      current.field.widgets.length - rows.length,
+    );
+  }
+  const widgets = current.widgets.map((row) => {
+    if (!isOwn(row)) return row;
+    const patch = pressPatchOf(pressWriteOf(row.actions, takesImage));
+    const actions = widgetActionsAfter(row.actions as PdfAnnotationActions<unknown> | null, patch);
+    return actions === (row.actions ?? null) ? row : ({ ...row, actions } as WidgetAnnotation<C>);
+  });
+  return { field: { ...current.field, takesImage }, widgets };
 }
 
 const FLAGS = [

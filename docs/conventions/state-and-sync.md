@@ -208,18 +208,23 @@ export function foldFormEvent(
    queued. When the load lands, the queued events are replayed in arrival
    order, skipping those the snapshot already contains
    (`origin.serverId <= cursor`). Replaying confirmed records in order is
-   idempotent, so engines without a cursor replay everything.
+   idempotent, so engines without a cursor replay everything. An event that
+   arrives while they are replayed (whoever hears of a change may send one at
+   once) waits behind them.
 4. **Degrade on failure.** A failed load keeps the previous value, applies the
    queued events to it, and reports `forbidden` (a `permission-denied`
    rejection) or `error` through `getStatus()`. The mirror stays live. A
-   failed page reload does the same: the value is stale for those pages, and
-   says so, until a full load succeeds.
+   failed page reload is reported and followed by a full load: what the page
+   read couldn't read, the full load does, and only its failure sets the
+   status.
 5. **Resync.** `stream.desynced` and `document.versioned` start a full reload.
    `fold` never sees them.
 6. **Throwing folds.** A `fold` that throws is reported and starts a full
    reload.
-7. **Coalescing.** A reload requested while one runs schedules exactly one
-   more after it.
+7. **One read at a time.** A full load or a page reload runs alone, so a
+   read never lands after one that started later. What is requested while it
+   runs is read after it: a full load once, or the requested pages together.
+   A full load takes the place of the pages requested before it.
 8. **Storage.** The value lives in a store cell of its own
    (`<plugin id>::<document id>/mirror/<name>`), revoked when the instance
    closes. It is reactive through the ordinary change stream, and a closed
@@ -231,7 +236,24 @@ The kernel tests each step in `packages/core/main/test/mirror.test.ts`.
 
 `fold` returns `reload()` to read everything again, or `reload({ pages })` to
 read only some pages through `loadPages`. Without `loadPages`, a page-scoped
-request reloads everything. The annotation records mirror
+request reloads everything.
+
+Events that arrive while a page reload runs are folded at once, so a verb
+that awaits its engine call still sees its own write in `get()`. The engine
+may have made the read before such an event's write, and the read must not
+undo it: when the reload lands, the pages it read are merged into the value
+from before those events, and the events are folded over the result, in
+arrival order. One that asks for a reload there, given what the read brought,
+gets it next.
+
+A change of this session whose event asked for the reload is answered, and
+the value doesn't hold it until the read lands. Until then `view()` draws it
+in the place of its event: what the change shows, with every event confirmed
+since folded over that. So what the engine confirmed later shows later,
+whoever made it: a redo confirmed while an undo's page reload runs shows over
+the undo, and so does another session's change to the same record.
+
+The annotation records mirror
 (`packages/plugin/annotation/src/sync/records.ts`) re-reads only the pages a
 redaction or a flatten touched:
 
@@ -259,14 +281,14 @@ interface MirrorChange<V> {
 
 ### Status and control
 
-| Member           | Behavior                                                                                                                                                                 |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get()`          | The value the engine confirmed.                                                                                                                                          |
-| `view()`         | What the user sees: `get()` with this session's pending changes replayed on top through `predict`. `get()` when the spec has no `predict`.                               |
-| `getStatus()`    | `idle` until the first load starts, `loading` while it runs, then `ready`. Stays `ready` while a reload runs. `forbidden` or `error` after a failed load or page reload. |
-| `ensureLoaded()` | Load unless loaded or loading: shares a load in flight, resolves at once when loaded, tries again after a failed load. Rejects when the load fails.                      |
-| `refresh()`      | Reload everything. Joins a running load; rejects when the load fails.                                                                                                    |
-| `settled()`      | Resolves once no load or page reload runs, including reloads started while it waits. Never rejects.                                                                      |
+| Member           | Behavior                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get()`          | The value the engine confirmed.                                                                                                                           |
+| `view()`         | What the user sees: `get()` with this session's pending changes replayed on top through `predict`. `get()` when the spec has no `predict`.                |
+| `getStatus()`    | `idle` until the first load starts, `loading` while it runs, then `ready`. Stays `ready` while a reload runs. `forbidden` or `error` after a failed load. |
+| `ensureLoaded()` | Load unless loaded or loading: shares a load in flight, resolves at once when loaded, tries again after a failed load. Rejects when the load fails.       |
+| `refresh()`      | Reload everything. Joins a running load; rejects when the load fails.                                                                                     |
+| `settled()`      | Resolves once no load or page reload runs, including reloads started while it waits. Never rejects.                                                       |
 
 A capability usually passes these through: `getStatus: metadata.getStatus`,
 `refresh: () => metadata.refresh()`.
