@@ -1,5 +1,17 @@
 # @embedpdf/engine-runtime
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1191](https://github.com/embedpdf/embed-pdf-viewer/pull/1191) by [@bobsingor](https://github.com/bobsingor) – `EPDFForm_AttachWidget` takes the new widget's value (`export_value`, before `split_objnum`). A checkbox or radio group may name its values in a list in the field (`/Opt`), as Acrobat does for values that repeat or aren't plain names: a widget's value is the list's entry at its place, and its on-state only a key. The new widget's value now goes in that list at its place, so it reads back as given; before, it had no entry and read `Yes`. A field without a list refuses a value other than the on-state. `EPDFForm_DetachWidget` takes the widget's entry out of the list, so the widgets after it keep their values; before, each read the value of the widget before it. A list that is an object of its own, or a parent field's, stays as it is: the field gets a list of its own. The new `EPDFForm_HasFieldValuesList` reads from the form model whether a checkbox or radio group has such a list.
+
+### Patch Changes
+
+- [#1185](https://github.com/embedpdf/embed-pdf-viewer/pull/1185) by [@bobsingor](https://github.com/bobsingor) – Redoing a page's delete deletes the page again after its annotations or form fields were drawn. When the page held annotations or fields of the file without a stored appearance, drawing them for the first time after the undo left a copy of each among the document's changes, so the redo took the page for one someone had changed and left it in place.
+
+- [#1184](https://github.com/embedpdf/embed-pdf-viewer/pull/1184) by [@bobsingor](https://github.com/bobsingor) – Undoing a change to a text field, a dropdown or a list box brings back its drawing, so the field shows what it showed before the change. The value and the look already went back, but the drawing stayed as the change left it, on the page and in a downloaded file, until the field was written again. That goes for a new value, a reset, a text a format script shows and a new look.
+
 ## 3.4.0
 
 ### Minor Changes

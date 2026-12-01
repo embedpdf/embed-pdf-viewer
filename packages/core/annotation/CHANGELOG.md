@@ -1,5 +1,27 @@
 # @embedpdf/core-annotation
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – A lent record can carry a `placeholder` (`RecordPlaceholder`: a few words and their color), which its render item hands to the layer: what an empty form field is for, shown in design mode.
+
+  A lent record can carry an `outline` too (`RecordOutline`: the lender's edge for a record with no border and no accent), and an accent can name the setting its color is the value of (`setting`, a path such as `'form.fields.tintColor'`), so a renderer lets what overrides that setting, its CSS variable on the web, win over the color. `unmadeItem()` takes the lender's paint (`LentPaint`: drawing, accent, outline, placeholder), so a tool's ghost is painted through the same path as the record it places.
+
+- [#1170](https://github.com/embedpdf/embed-pdf-viewer/pull/1170) by [@bobsingor](https://github.com/bobsingor) – A lent record's placeholder (`RecordPlaceholder`) can say where its words sit across the box with `align`: `'left'`, `'center'` or `'right'`. Left out, they follow the record's own text alignment, as before.
+
+- [#1186](https://github.com/embedpdf/embed-pdf-viewer/pull/1186) by [@bobsingor](https://github.com/bobsingor) – A small box shows its four corner handles only, outside its corners, and is moved by its inside. `ChromeGeometry` has an optional `handleSize` and `chrome()` takes the same size as an optional sixth argument: with it, a box with a side shorter than six handles (a checkbox, a one-line text field, any box on a zoomed-out page) gets four corner handles, each half a handle outside its corner, where eight on its outline covered it and took every press. `hitTest()` gives the inside of such a box to the box, so a drag there moves it, and gives a handle a press on it or outward from it. A handle that would leave the page stays on it, and where that puts it over its box, in the page's corner, a press on the handle as it is drawn takes it. A callout's tip and knee are taken inside its small text box as anywhere. The box around a multi-selection follows the same rule, and the layout follows a box while it is resized, with the handle being dragged always drawn. Without a handle size, as from a `ChromeGeometry` built for 3.4 or a `chrome()` call with five arguments, every box keeps all eight handles on its outline.
+
+  `geomHandleLayout(shape, handleSize, page?)` gives that layout as a `HandleLayout` (`small`, and a `HandleSpread` saying how far the handles stand out from each side). `geomHandles(shape, layout?)` and a `ShapeFamily`'s `handles(shape, layout?)` take it, and a family may answer the new optional `handleLayout()` for its own boxes.
+
+  A handle drag moves a box's corner or side, or a line's or polygon's point, as far as the pointer has travelled since the press: the `handle` and `group` drafts carry the press as an optional `start`. It went to the pointer, so a press beside a handle made the box jump by up to the grab size. The travel is the pointer's own, past the page's edge too, so a handle dragged off the page takes its box to the edge wherever on the handle the press landed. A corner, a line's end or a group box that starts past the page's edge stays where it is until the pointer moves it, comes onto the page with the pointer, and goes no further out. Where the grab zones of two handles meet, `hitTest()` takes the nearer handle; it took the first in the list. The rotate knob is weighed with them: where its zone and a handle's both hold a press, the nearer of the two takes it, the knob when they are as near. The knob took every press in its zone, so a finger on a corner handle of a small or turned box could start a rotation. With the default sizes the zones only meet for a finger, and on a big box the top handle's reach towards the knob grows from 8 to 16 px.
+
+### Patch Changes
+
+- [#1176](https://github.com/embedpdf/embed-pdf-viewer/pull/1176) by [@bobsingor](https://github.com/bobsingor) – Every render item says how it blends with the page, a drawing in progress included: `blend` is now set for a highlighter stroke, a polygon, a measurement, a callout and a text highlight while they are being made. It was set only for a made annotation, a tool's ghost and a box or a line being dragged out, and the others left the blend to their shapes. A painter puts the blend on the item's frame, so a drawing the annotation layer raises above the form's fields multiplies with the page while it is drawn, as it does once made.
+
+- [#1169](https://github.com/embedpdf/embed-pdf-viewer/pull/1169) by [@bobsingor](https://github.com/bobsingor) – `widgetAppearanceOf()` carries a form tool's `layout` default to the widget it places.
+
 ## 3.4.0
 
 ### Minor Changes

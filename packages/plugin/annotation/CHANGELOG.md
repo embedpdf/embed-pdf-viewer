@@ -1,5 +1,35 @@
 # @embedpdf/plugin-annotation
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1180](https://github.com/embedpdf/embed-pdf-viewer/pull/1180) by [@bobsingor](https://github.com/bobsingor) – An armed stamp's preview in a box says what it sits in. `hoverGhostIn({ page, box, rot, into })` takes the address of what a click puts the stamp into (the signature plugin's mark into a form field's box), and `getImageGhost(page).into` gives it, so the plugin that draws that box can leave out what the stamp will cover. `ImageGhost` and `ImageGhostPlace` gain the optional `into`; a preview at the pointer has none.
+
+  Escape puts an armed stamp away. `createAnnotationCommands()` has a second command, `annotation:disarm-stamp` (label `commands.annotation.disarmStamp`, "Cancel stamp"), with the shortcut `Escape`. It is enabled only while a stamp is armed and calls `stamps.disarm()`, so the tool goes back to the one from before the arm, as it does when a signature mark goes into a field. Each framework's `annotationCommands` and `standardCommands` carry it: an app that uses one of them with the command shortcuts gets the key, and takes it from the page only while a stamp is armed.
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – A lender says everything it paints over a record in one call, `paintOf()`: its live drawing, its accent, a placeholder (the words an empty form field shows for its purpose, which the annotation layer writes in the field's box in design mode) and an outline (the edge of a record with no border of its own and no accent). A lender without `paintOf()` is asked for `painter()` and `accentOf()` as before, and `painter()` can now be left out.
+
+  A lent record follows its lender's live drawing: when the lender lists its records again and draws one another way, or no longer draws it, the record is made again. Before, it kept the drawing it had first, with `painter()` too. A lender keeps a record as it is by handing out the same function for it.
+
+  A lender can also paint what its tools place with `toolPaintOf()`, which gives the same paint: a form field tool's ghost is then the field it places, see-through, with its look, tint, outline and placeholder.
+
+- [#1169](https://github.com/embedpdf/embed-pdf-viewer/pull/1169) by [@bobsingor](https://github.com/bobsingor) – A push button's tool (`widget-button`) may set `layout` in its defaults, so a form tool can place a button whose box shows its image alone, as the image field tools do.
+
+- [#1170](https://github.com/embedpdf/embed-pdf-viewer/pull/1170) by [@bobsingor](https://github.com/bobsingor) – Disarming a stamp goes back to the tool that was active when it was armed: `stamps.disarm()`, and through it the stamp plugin's `disarm()` and a signature mark that goes into a field. When that tool is gone, it goes to the default tool. Before, the `stamp` tool stayed active with nothing armed, so the form layer stayed down and the next click asked for a file. A stamp stays armed while it's placed, a second arm keeps the first one's tool, and switching to another tool still disarms the stamp and keeps the tool picked.
+
+  The armed stamp's preview can show in a box a sibling plugin's click would put it in, instead of at the pointer: `hoverGhostIn({ page, box, rot })` on the host lens, `null` to give it back to the pointer, with the new `ImageGhostPlace` type. A new or dropped arm and a tool change clear it. The signature plugin uses it to show a mark in the field it goes into.
+
+- [#1186](https://github.com/embedpdf/embed-pdf-viewer/pull/1186) by [@bobsingor](https://github.com/bobsingor) – A selected box that is small on screen shows four corner handles outside its corners and moves when its inside is dragged. With eight handles on its outline, a checkbox or radio button in the form builder was covered by its own handles, and every press on it resized it. A box with a side under six times `chrome.handles.size` (48 px by default, measured on screen, so zooming in brings the side handles back) now shows its corner handles only, each just outside its corner. Its outline stays on its own edge, a drag of its inside moves it, and its handles are grabbed on themselves and outward, with a mouse and with a finger alike. `listChromeNodes()` lists those four `handle` nodes at their places, so a custom handle component draws them there unchanged. The box around several selected annotations follows the same rule, the layout follows a box while it is resized, and a box with both sides of 48 px or more looks as it did.
+
+  A handle moves as far as the pointer travels from the press: a press beside a handle no longer makes a box's corner or a line's end jump to the pointer. Dragged past the page's edge, a handle takes its box to the edge. Where the grab zones of two handles meet, the nearer one is taken, and the rotation handle is weighed with them: with a finger, a press on a resize handle of a small or turned box no longer starts a rotation where the two zones overlap.
+
+- [#1189](https://github.com/embedpdf/embed-pdf-viewer/pull/1189) by [@bobsingor](https://github.com/bobsingor) – A tool with fixed stamp bytes (`source: { kind: 'bytes', source }`) shows its ghost: the stamp's image, see-through, in the box a click places it in, as an armed stamp does. Before, such a tool showed no ghost at all, whatever its `ghost` setting. The bytes are read once, at the first hover or click, and bytes that aren't a picture are reported once instead of at every click.
+
+  A stamp places the bytes it was sized and previewed from. A click with a tool's fixed bytes or an armed stamp, and `stamps.place()`, send the engine a copy taken when the bytes were read, so a caller that reuses its buffer afterwards no longer gets the new picture in the old picture's box.
+
+  `ImageGhost` gains `preview`, which renders the ghost's image at a device pixel width: the same function while the ghost shows the same stamp. Each call returns bytes of its own, which the caller may keep or transfer to a worker; before, every request for a stamp's preview shared one buffer, so a transfer left later requests with no bytes. `getImageGhost(page)` covers a tool's fixed bytes as well as the armed stamp. `renderArmedStampPreview()` on the host lens is deprecated in favour of `getImageGhost(page)?.preview`.
+
 ## 3.4.0
 
 ### Minor Changes

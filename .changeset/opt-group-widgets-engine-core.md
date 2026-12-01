@@ -1,5 +1,0 @@
----
-'@embedpdf/engine-core': minor
----
-
-A checkbox's and a radio group's `hasValuesList` says whether the PDF names its widgets' values in a list in the field (`/Opt`), as Acrobat does for values that repeat or aren't plain names: each widget's `exportValue` is then the list's entry at its place, and its `onState` only a key. An answer from a server without it reads `false`. `addedToggleStates` gives the on-state names of new checkbox or radio widgets: the one given, else the one the field's widgets of the same value have, else the value itself, or in a group with `hasValuesList` the lowest number its widgets don't use. `planFormRepeats` keeps each copy's on-state (`PlannedRepeatWidget.onState`), so the copies of one value go on together in such a group too. `runFormRepeatConformance` checks such groups: copies and new buttons read back their values and switch in unison, a list that repeats the on-state names, a list of one `Yes`, a deleted button, and undo and redo with the list read from the saved file.
