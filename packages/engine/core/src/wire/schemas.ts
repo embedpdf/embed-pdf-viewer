@@ -205,6 +205,7 @@ import type {
   FormValuesImportOptions,
   FormValuesImportResult,
 } from '../transfer/formImport';
+import type { FormRepeatResult } from '../transfer/formRepeat';
 import { closed, readsUnknownAs } from './reading';
 export type { CacheDelta, MutationMeta } from '../mutation/MutationMeta';
 
@@ -1366,6 +1367,19 @@ export const FormImportResultSchema: z.ZodType<FormImportResult> = z.object(
 export const FormCopyResultSchema: z.ZodType<FormCopyResult> = z.object(
   fieldsMadeShape,
 ) as unknown as z.ZodType<FormCopyResult>;
+
+/** What each page of a repeat gets: one more widget of the field, or a new field. */
+export const FormRepeatAsSchema = z.enum(['boxes', 'fields']);
+
+/** What a repeat answers: what each page got, the field or the fields made, and the new widgets. */
+export const FormRepeatResultSchema: z.ZodType<FormRepeatResult> = z.object({
+  as: closed(FormRepeatAsSchema),
+  fields: fieldsMadeShape.fields,
+  widgets: fieldsMadeShape.widgets,
+  dropped: fieldsMadeShape.dropped,
+  calculationOrder: fieldsMadeShape.calculationOrder,
+  meta: fieldsMadeShape.meta,
+}) as unknown as z.ZodType<FormRepeatResult>;
 
 export const FormValuesImportResultSchema: z.ZodType<FormValuesImportResult> = z.object({
   fields: z.array(FormFieldDTOSchema),

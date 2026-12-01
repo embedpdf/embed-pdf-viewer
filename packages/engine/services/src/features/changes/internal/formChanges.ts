@@ -10,6 +10,7 @@ import {
   authorizeFieldAssignment,
   authorizeFieldWrite,
   authorizeUnprotected,
+  fieldNameTaken,
   fieldValueOf,
   EngineError,
   EngineErrorCode,
@@ -29,6 +30,7 @@ import {
   isWritableFormat,
   type FieldAssignment,
   type FormField,
+  type FormImportDrop,
   type FormFieldFormat,
   type FormFieldPatch,
   type FormFieldRef,
@@ -36,11 +38,13 @@ import {
   type FormMutationMeta,
   type AnnotationRef,
   type FormWidget,
+  type PageRef,
   type PdfCoordinates,
   type RecordedOp,
   type WidgetAnnotation,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
+import { NULL_PTR } from '@embedpdf/engine-runtime';
 
 import {
   assertNewNameFree,
@@ -49,7 +53,15 @@ import {
   reordered,
   writeUpdate as writeAnnotationUpdate,
 } from './annotationChanges';
-import { exportAnnots, exportField, importAnnots, importField } from './captures';
+import {
+  canonicalDict,
+  exportAnnots,
+  exportDict,
+  exportField,
+  importAnnots,
+  importDict,
+  importField,
+} from './captures';
 import { assertExpected, leftAlone, type ChangeContext, type Done } from './changeContext';
 import {
   captureAfter,
@@ -58,6 +70,8 @@ import {
   unchangedSince,
   type PendingCapture,
 } from './objectCaptures';
+import { withScratch } from '../../../runtime/memory/scratch';
+import { readUtf16String } from '../../../runtime/memory/strings';
 import { valuesEqual } from '../../../shared/valuesEqual';
 import { AnnotationMutator } from '../../annotations/AnnotationMutator';
 import { resolveAnnotIndexRaw } from '../../annotations/internal/identity/resolveAnnotIndexRaw';
@@ -66,6 +80,7 @@ import { promoteInlineAnnotations } from '../../annotations/internal/write/promo
 import { FormCopier } from '../../forms/FormCopier';
 import { FormImporter } from '../../forms/FormImporter';
 import { FormMutator } from '../../forms/FormMutator';
+import { FormRepeater } from '../../forms/FormRepeater';
 import {
   orderBack,
   readCalculationOrder,
@@ -84,7 +99,9 @@ import type {
   CapturedObject,
   FieldRemoveStep,
   FieldRestoreStep,
+  AddedWidgetsStep,
   ObjectsRevertStep,
+  RepeatedFieldsStep,
   ReverseStep,
   RevertFallback,
   StepRights,
@@ -208,7 +225,7 @@ export function createField(ctx: ChangeContext, op: Op<'forms.create'>): Done {
   // Its undo deletes the field, which takes it out of the calculation order too.
   return {
     item: { type: 'forms.create', ...fieldResult(ctx, field), ...orderResult(calculationOrder) },
-    reverse: [{ kind: 'field.remove', objectNumber: numberOf(field.ref), left: field }],
+    reverse: [removeStepOf(ctx, field)],
   };
 }
 
@@ -237,14 +254,556 @@ export function copyFields(ctx: ChangeContext, op: Op<'forms.copy'>): Done {
     },
     ctx.signal,
   );
-  const reverse = result.fields.map(
-    (field): FieldRemoveStep => ({
-      kind: 'field.remove',
-      objectNumber: numberOf(field.ref),
-      left: field,
-    }),
-  );
+  const reverse = result.fields.map((field) => removeStepOf(ctx, field));
   return { item: { type: 'forms.copy', ...result }, reverse: reverse.reverse() };
+}
+
+/**
+ * `forms.repeat`: a field on more pages (see `FormRepeater`). Its reverse is
+ * one step either way, so an undo costs what the repeat cost. As fields
+ * ({@link repeatFieldsBack}) the fields it made are deleted together. As
+ * boxes ({@link repeatWidgetsBack}) the new widgets leave their pages and
+ * the field's dictionary goes back as it was: only that dictionary is
+ * captured, so the record stays small however many pages there are.
+ */
+export function repeatField(ctx: ChangeContext, op: Op<'forms.repeat'>): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  const repeater = new FormRepeater(ctx.runtime, ctx.session, ctx.fonts);
+  const plan = repeater.plan(
+    {
+      field: op.field,
+      pages: op.pages,
+      ...(op.as ? { as: op.as } : {}),
+      ...(op.objectNumbers ? { objectNumbers: op.objectNumbers } : {}),
+      mayScript: allowsCapability(ctx.authority, 'doc.forms.script'),
+      limits: ctx.limits,
+    },
+    ctx.signal,
+  );
+  const dropped = [...plan.dropped];
+  if (plan.pages.length === 0) {
+    const meta = formMutationMeta(ctx.session.writeStamp(), [], []);
+    return {
+      item: { type: 'forms.repeat', as: plan.as, fields: [], widgets: [], dropped, meta },
+      reverse: [],
+    };
+  }
+  if (plan.as === 'fields') {
+    const made = repeater.createFields(
+      plan,
+      {
+        ...(op.objectNumbers ? { objectNumbers: op.objectNumbers } : {}),
+        actor: ctx.authority.identity,
+        // A new field is the caller's own create: it keeps the field's
+        // assignment when the caller may give it.
+        assignmentOf: (assignment) => newFieldAssignment(ctx, assignment),
+      },
+      ctx.signal,
+    );
+    return {
+      item: { type: 'forms.repeat', as: 'fields', ...made, dropped },
+      reverse: [
+        {
+          kind: 'fields.repeat',
+          direction: 'remove',
+          left: made.fields,
+          guards: made.fields.map((field) => widgetGuards(ctx, field.widgets as FormWidget[])),
+          captures: [],
+        },
+      ],
+    };
+  }
+
+  const before = readField(ctx, op.field);
+  const { split: merged, mergedEntry } = splitAhead(ctx, before);
+  const pending = captureBefore(ctx.runtime, ctx.session, [
+    { objectNumber: before.objectNumber, deep: WIDGET_KEYS },
+  ]);
+  const { added, split } = repeater.addBoxes(plan, op.objectNumbers, ctx.signal);
+  const step = addedWidgetsStep(ctx, 'forms.repeat', before.objectNumber, pending, added, {
+    merged,
+    mergedEntry,
+    widget: split[0] ?? null,
+  });
+  return {
+    item: repeatedBoxes(ctx, before.objectNumber, [...movedOf(step), ...added], dropped),
+    reverse: [step],
+  };
+}
+
+/**
+ * A field stored as one object with its widget, before an add splits it:
+ * its widget, and its entry on its page as it is (put back by the add's
+ * undo). Nulls for any other field.
+ */
+function splitAhead(
+  ctx: ChangeContext,
+  before: ReadField,
+): { split: FormWidget | null; mergedEntry: Uint8Array | null } {
+  const merged = (before.field.widgets as FormWidget[]).find(
+    (widget) => widget.objectNumber === before.objectNumber && widget.page,
+  );
+  if (!merged?.page) return { split: null, mergedEntry: null };
+  const { pageIndex } = ctx.session.resolvePageRef(merged.page);
+  const docPtr = ctx.session.requireDocPtr();
+  const index = ctx.runtime.fn.EPDFPage_GetAnnotIndexByObjectNumberRaw(
+    docPtr,
+    pageIndex,
+    merged.objectNumber,
+  );
+  if (index < 0) return { split: null, mergedEntry: null };
+  return { split: merged, mergedEntry: exportAnnots(ctx.runtime, docPtr, pageIndex, [index]) };
+}
+
+/**
+ * The step that takes away the widgets an op just added to the field at
+ * `fieldObjectNumber`: the field's dictionary (`pending`, captured before
+ * the op), and each widget it made as the op left it.
+ */
+function addedWidgetsStep(
+  ctx: ChangeContext,
+  reports: AddedWidgetsStep['reports'],
+  fieldObjectNumber: number,
+  pending: readonly PendingCapture[],
+  added: readonly FormWidget[],
+  split: {
+    merged: FormWidget | null;
+    mergedEntry: Uint8Array | null;
+    widget: FormWidget | null;
+  },
+): AddedWidgetsStep {
+  const step: AddedWidgetsStep = {
+    kind: 'widgets.added',
+    reports,
+    direction: 'remove',
+    fieldObjectNumber,
+    added,
+    split:
+      split.merged && split.mergedEntry && split.widget
+        ? { merged: split.merged, mergedEntry: split.mergedEntry, widget: split.widget }
+        : null,
+    objects: captureAfter(ctx.runtime, ctx.session, pending),
+    guards: [],
+    kids: [],
+    states: [],
+    values: [],
+    widgets: [],
+    captures: [],
+  };
+  // Each widget's on-state and value, which joining the field again takes (empty for a kind
+  // without them).
+  const { field } = readFieldByNumber(ctx, fieldObjectNumber);
+  const toggleOf = new Map(
+    field.widgets.map((w) => [
+      w.objectNumber,
+      'onState' in w ? { state: w.onState, value: w.exportValue } : null,
+    ]),
+  );
+  const made = madeOf(step);
+  return {
+    ...step,
+    guards: widgetGuards(ctx, made),
+    kids: field.widgets.map((widget) => widget.objectNumber),
+    states: made.map((widget) => toggleOf.get(widget.objectNumber)?.state ?? ''),
+    values: made.map((widget) => toggleOf.get(widget.objectNumber)?.value ?? ''),
+  };
+}
+
+/** The widgets a split moved: the field's own widget as it was, and the one it became. */
+const movedOf = (step: AddedWidgetsStep): FormWidget[] =>
+  step.split ? [step.split.merged, step.split.widget] : [];
+
+/** Every widget an add made, in the order the field lists them: a split's first, then the added ones. */
+const madeOf = (step: AddedWidgetsStep): FormWidget[] =>
+  step.split ? [step.split.widget, ...step.added] : [...step.added];
+
+/** Each widget as it is now, the guard a step compares with before it writes. */
+function widgetGuards(ctx: ChangeContext, widgets: readonly FormWidget[]): CapturedObject[] {
+  return captureAfter(
+    ctx.runtime,
+    ctx.session,
+    widgets.map((widget) => ({ objectNumber: widget.objectNumber, deep: [], before: null })),
+  );
+}
+
+/**
+ * The widgets an add made, taken away again (its undo) or brought back (its
+ * redo), when the field and each widget the add made still read as the step
+ * before left them.
+ *
+ * - **Undo.** Each widget leaves the field, through the field's own list of
+ *   widgets wherever the file keeps it (`EPDFForm_DetachWidget`), and then
+ *   its page, through the page's list, captured as it goes. A field the add
+ *   split goes back onto its page where its split widget is now. Then the
+ *   field's dictionary goes back as it was.
+ * - **Redo.** Each widget goes back onto its page at its place, the field's
+ *   dictionary goes back as the undo found it without these widgets, and
+ *   each widget joins the field again in its order (`EPDFForm_AttachWidget`)
+ *   and is put back exactly as it was, look and all. A split field leaves
+ *   its page again, its split widget taking its place there.
+ *
+ * A page that is gone took its widgets with it.
+ */
+export function addedWidgetsBack(ctx: ChangeContext, step: AddedWidgetsStep): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  const removes = step.direction === 'remove';
+  const undone = step.reports === 'forms.addWidget' ? 'forms.removeWidget' : 'forms.repeat';
+  const leaves = removes ? undone : step.reports;
+  if (
+    !unchangedSince(ctx.runtime, ctx.session, step.objects) ||
+    !unchangedSince(ctx.runtime, ctx.session, step.guards) ||
+    !sameNumbers(widgetNumbersOf(ctx, step.fieldObjectNumber), step.kids)
+  ) {
+    return leftAlone(ctx, leaves);
+  }
+  const { fn, mem } = ctx.runtime;
+  const docPtr = ctx.session.requireDocPtr();
+  const pageIndexOf = (page: PageRef): number | null => {
+    try {
+      return ctx.session.resolvePageRef(page).pageIndex;
+    } catch {
+      return null;
+    }
+  };
+  const indexOn = (pageIndex: number, objectNumber: number): number =>
+    fn.EPDFPage_GetAnnotIndexByObjectNumberRaw(docPtr, pageIndex, objectNumber);
+  const removeAt = (pageIndex: number, index: number, what: string): void => {
+    if (!fn.EPDFPage_RemoveAnnotRaw(docPtr, pageIndex, index)) {
+      throw new EngineError(EngineErrorCode.Unknown, `${what} could not leave its page`);
+    }
+  };
+  /** Moves the entry of `objectNumber` on a page to `to`: where the one it stands in for was. */
+  const moveTo = (pageIndex: number, objectNumber: number, to: number): void => {
+    const at = indexOn(pageIndex, objectNumber);
+    if (at < 0 || to < 0 || at === to) return;
+    const moved = withScratch(mem, 4, (indexPtr) => {
+      mem.poke(indexPtr, 'i32', at, 0);
+      return fn.EPDFPage_MoveAnnotsRaw(docPtr, pageIndex, indexPtr, 1, to);
+    });
+    if (!moved) throw new EngineError(EngineErrorCode.Unknown, 'an annotation could not move');
+  };
+  const field = step.fieldObjectNumber;
+  const { split } = step;
+  const made = madeOf(step);
+  const splitPage = split?.merged.page ? pageIndexOf(split.merged.page) : null;
+  const captures: { page: PageRef; capture: Uint8Array }[] = [];
+  let widgets: { objectNumber: number; capture: Uint8Array }[] = [];
+  let widgetEntry: Uint8Array | undefined;
+  let objects: CapturedObject[];
+
+  if (removes) {
+    // Each widget as it is, to put back exactly on a redo; then it leaves the field's list.
+    widgets = made.map((widget) => ({
+      objectNumber: widget.objectNumber,
+      capture: exportDict(ctx.runtime, docPtr, widget.objectNumber, WIDGET_KEYS),
+    }));
+    for (const widget of made) {
+      if (!fn.EPDFForm_DetachWidget(docPtr, field, widget.objectNumber)) {
+        throw new EngineError(EngineErrorCode.Unknown, 'a widget could not leave its field');
+      }
+    }
+    const byPage = new Map<number, FormWidget[]>();
+    for (const widget of step.added) {
+      if (!widget.page) continue;
+      const list = byPage.get(widget.page.objectNumber) ?? [];
+      list.push(widget);
+      byPage.set(widget.page.objectNumber, list);
+    }
+    for (const [pageObjectNumber, onPage] of byPage) {
+      const page = onPage[0]!.page!;
+      if (pageIndexOf(page) === null) continue;
+      // An annotation born inline is named by its place: it gets a number before entries move.
+      promoteInlineAnnotations(ctx.runtime, ctx.session, pageObjectNumber);
+      const pageIndex = pageIndexOf(page)!;
+      const indexes = onPage
+        .map((widget) => indexOn(pageIndex, widget.objectNumber))
+        .filter((index) => index >= 0)
+        .sort((left, right) => left - right);
+      if (indexes.length === 0) continue;
+      captures.push({ page, capture: exportAnnots(ctx.runtime, docPtr, pageIndex, indexes) });
+      // The last first, so the places of the ones still to go hold.
+      for (const index of [...indexes].reverse()) removeAt(pageIndex, index, 'a widget');
+    }
+    // The split widget leaves its page, and the field takes its place there: where it is now.
+    if (split && splitPage !== null) {
+      const index = indexOn(splitPage, split.widget.objectNumber);
+      if (index >= 0) {
+        widgetEntry = exportAnnots(ctx.runtime, docPtr, splitPage, [index]);
+        removeAt(splitPage, index, 'the split widget');
+      }
+      importAnnots(ctx.runtime, docPtr, splitPage, split.mergedEntry);
+      moveTo(splitPage, split.merged.objectNumber, index);
+    }
+    ctx.session.invalidateDerived();
+    // The field's dictionary as it was; the redo starts from it as it is now, without these widgets.
+    objects = revertObjects(ctx.runtime, ctx.session, step.objects);
+  } else {
+    // Every page is checked before the first widget goes back.
+    const targets = step.captures.map(({ page, capture }) => ({
+      pageIndex: pageIndexOf(page),
+      capture,
+    }));
+    if (targets.some(({ pageIndex }) => pageIndex === null)) return leftAlone(ctx, leaves);
+    if (split && (splitPage === null || !split.widgetEntry)) return leftAlone(ctx, leaves);
+    // The field leaves its widget's place on the page, and the split widget takes it again.
+    if (split && splitPage !== null && split.widgetEntry) {
+      const index = indexOn(splitPage, split.merged.objectNumber);
+      if (index >= 0) {
+        // The field is no object the add made: its entry leaves the page, and it stays.
+        removeAt(splitPage, index, 'the field');
+        assertStays(ctx, split.merged.objectNumber);
+      }
+      importAnnots(ctx.runtime, docPtr, splitPage, split.widgetEntry);
+      moveTo(splitPage, split.widget.objectNumber, index);
+    }
+    for (const { pageIndex, capture } of targets) {
+      importAnnots(ctx.runtime, docPtr, pageIndex!, capture);
+    }
+    ctx.session.invalidateDerived();
+    const reverted = revertObjects(ctx.runtime, ctx.session, step.objects);
+    // Each widget joins the field's own list again, in its order, its value back in a list of
+    // values the field has (/Opt), then reads as it did.
+    made.forEach((widget, at) => {
+      const value = step.values[at] ?? '';
+      const valuePtr = value !== '' ? mem.writeU16String(value) : NULL_PTR;
+      let joined: boolean;
+      try {
+        joined = fn.EPDFForm_AttachWidget(
+          docPtr,
+          field,
+          widget.objectNumber,
+          step.states[at] ?? '',
+          valuePtr,
+          0,
+        );
+      } finally {
+        if (valuePtr !== NULL_PTR) mem.free(valuePtr);
+      }
+      if (!joined) {
+        throw new EngineError(EngineErrorCode.Unknown, 'a widget could not join its field again');
+      }
+    });
+    for (const { capture } of step.widgets) importDict(ctx.runtime, docPtr, capture);
+    ctx.session.invalidateDerived();
+    objects = reverted.map((object) => ({
+      ...object,
+      after: canonicalDict(ctx.runtime, docPtr, object.objectNumber, []),
+    }));
+  }
+  const changed = [...movedOf(step), ...step.added];
+  return {
+    item:
+      step.reports === 'forms.repeat'
+        ? repeatedBoxes(ctx, field, changed, [], removes)
+        : linkItem(ctx, leaves, field, changed),
+    reverse: [
+      {
+        ...step,
+        direction: removes ? 'restore' : 'remove',
+        objects,
+        guards: removes ? [] : widgetGuards(ctx, made),
+        kids: widgetNumbersOf(ctx, field) ?? [],
+        widgets: removes ? widgets : [],
+        captures: removes ? captures : [],
+        split: split
+          ? {
+              merged: split.merged,
+              mergedEntry: split.mergedEntry,
+              widget: split.widget,
+              ...(removes && widgetEntry ? { widgetEntry } : {}),
+            }
+          : null,
+      },
+    ],
+  };
+}
+
+/** The object numbers of a field's widgets, in its order; `null` for a field the form doesn't have. */
+function widgetNumbersOf(ctx: ChangeContext, fieldObjectNumber: number): number[] | null {
+  return (
+    tryReadFieldByNumber(ctx, fieldObjectNumber)?.field.widgets.map(
+      (widget) => widget.objectNumber,
+    ) ?? null
+  );
+}
+
+const sameNumbers = (now: readonly number[] | null, then: readonly number[]): boolean =>
+  now !== null && now.length === then.length && now.every((number, at) => number === then[at]);
+
+/**
+ * Refuses, and so takes the whole change back, when the object at
+ * `objectNumber` is gone: an entry that leaves a page takes the object with it
+ * when the change made the object itself.
+ */
+function assertStays(ctx: ChangeContext, objectNumber: number): void {
+  try {
+    canonicalDict(ctx.runtime, ctx.session.requireDocPtr(), objectNumber, []);
+  } catch {
+    throw new EngineError(
+      EngineErrorCode.Unknown,
+      `object ${objectNumber} went with its entry on the page`,
+    );
+  }
+}
+
+/** A `forms.addWidget` or `forms.removeWidget` item: the field, and the rows of `widgets` a page shows. */
+function linkItem(
+  ctx: ChangeContext,
+  type: ChangeItemType,
+  fieldObjectNumber: number,
+  widgets: readonly FormWidget[],
+): ChangeItem<PdfCoordinates> {
+  const { field } = readFieldByNumber(ctx, fieldObjectNumber);
+  return {
+    type,
+    ...rows(ctx, {
+      field,
+      meta: formMutationMeta(ctx.session.writeStamp(), [field.ref], [...widgets]),
+    }),
+  } as ChangeItem<PdfCoordinates>;
+}
+
+/**
+ * A repeat's fields taken away again (its undo) or brought back (its redo),
+ * with the form read once for all of them. A remove deletes each field that
+ * still reads as the step before left it, capturing it as it goes; a restore
+ * brings back each whose name is free and whose pages are there. The undo's
+ * item names the fields that went in `fields`, each as it was.
+ */
+export function repeatFieldsBack(ctx: ChangeContext, step: RepeatedFieldsStep): Done {
+  authorizeCapability(ctx.authority, 'doc.forms.modify');
+  const docPtr = ctx.session.requireDocPtr();
+  if (step.direction === 'remove') {
+    // A field, or a widget of it, someone changed since stays.
+    const going = step.left.flatMap((left, at) => {
+      const now = tryReadFieldByNumber(ctx, numberOf(left.ref));
+      return now &&
+        valuesEqual(now.field, left) &&
+        unchangedSince(ctx.runtime, ctx.session, step.guards[at] ?? [])
+        ? [now]
+        : [];
+    });
+    if (going.length === 0) return leftAlone(ctx, 'forms.repeat');
+    // Each field as its delete removes it, captured before the first one goes.
+    const captures = going.map(({ objectNumber, field }) => ({
+      objectNumber,
+      name: field.name,
+      pages: field.widgets.flatMap((widget) => (widget.page ? [widget.page] : [])),
+      capture: exportField(ctx.runtime, docPtr, objectNumber),
+    }));
+    const { removedWidgets, calculationOrder } = new FormMutator(
+      ctx.runtime,
+      ctx.session,
+    ).deleteFields(
+      going.map(({ objectNumber }) => fieldRefOf(objectNumber)),
+      ctx.signal,
+    );
+    const fields = going.map(({ field }) => field);
+    return {
+      item: {
+        type: 'forms.repeat',
+        as: 'fields',
+        undone: true,
+        fields,
+        widgets: [],
+        dropped: [],
+        ...orderResult(calculationOrder),
+        meta: formMutationMeta(
+          ctx.session.writeStamp(),
+          fields.map((field) => field.ref),
+          removedWidgets,
+          [],
+        ),
+      },
+      // The redo brings the fields back first, then into the calculation order.
+      reverse: [
+        { kind: 'fields.repeat', direction: 'restore', left: [], guards: [], captures },
+        ...(calculationOrder ? [orderStep(calculationOrder)] : []),
+      ],
+    };
+  }
+
+  // A name another field has, or one it sits under or above, is taken.
+  const taken = fieldNamesOf(ctx);
+  const back = step.captures.filter(({ name, pages }) => {
+    if (fieldNameTaken(taken, name)) return false;
+    try {
+      for (const page of pages) ctx.session.resolvePageRef(page);
+    } catch {
+      return false;
+    }
+    taken.add(name);
+    return true;
+  });
+  if (back.length === 0) return leftAlone(ctx, 'forms.repeat');
+  for (const { capture } of back) importField(ctx.runtime, docPtr, capture);
+  ctx.session.invalidateDerived();
+  const fields = back.map(({ objectNumber }) => readFieldByNumber(ctx, objectNumber).field);
+  return {
+    item: {
+      type: 'forms.repeat',
+      as: 'fields',
+      ...rows(ctx, {
+        fields,
+        meta: formMutationMeta(
+          ctx.session.writeStamp(),
+          fields.map((field) => field.ref),
+          fields.flatMap((field) => field.widgets as FormWidget[]),
+        ),
+      }),
+      dropped: [],
+    },
+    reverse: [
+      {
+        kind: 'fields.repeat',
+        direction: 'remove',
+        left: fields,
+        guards: fields.map((field) => widgetGuards(ctx, field.widgets as FormWidget[])),
+        captures: [],
+      },
+    ],
+  };
+}
+
+/** The full name of every field of the form, read by name alone. */
+function fieldNamesOf(ctx: ChangeContext): Set<string> {
+  const { fn, mem } = ctx.runtime;
+  const model = acquireFormModel(ctx.runtime, ctx.session);
+  const names = new Set<string>();
+  const count = fn.EPDFForm_CountFields(model);
+  for (let index = 0; index < count; index++) {
+    const name = readUtf16String(mem, (buf, cap) =>
+      fn.EPDFForm_GetFieldName(model, index, buf, cap),
+    );
+    if (name) names.add(name);
+  }
+  return names;
+}
+
+/**
+ * What a repeat as boxes answers, and its undo (`undone`) and redo: the
+ * field as it is now, and of `widgets` (the ones the repeat added or moved)
+ * the rows of those a page shows. After an undo that is none of the added
+ * ones: the meta names them all, and one without a row is gone.
+ */
+function repeatedBoxes(
+  ctx: ChangeContext,
+  fieldObjectNumber: number,
+  widgets: readonly FormWidget[],
+  dropped: FormImportDrop[] = [],
+  undone = false,
+): ChangeItem<PdfCoordinates> {
+  const { field } = readFieldByNumber(ctx, fieldObjectNumber);
+  return {
+    type: 'forms.repeat',
+    as: 'boxes',
+    ...rows(ctx, {
+      fields: [field],
+      meta: formMutationMeta(ctx.session.writeStamp(), [field.ref], [...widgets]),
+    }),
+    dropped,
+    ...(undone ? { undone: true } : {}),
+  };
 }
 
 /**
@@ -275,25 +834,19 @@ export function deleteField(ctx: ChangeContext, op: Op<'forms.delete'>, opIndex:
 }
 
 /**
- * `forms.addWidget`. Its reverse puts back the field and the pages the widget
- * went onto, which leaves the new widget (and a merged field's split one)
- * reaching nothing.
+ * `forms.addWidget`. Its reverse is one step ({@link addedWidgetsBack}): the
+ * new widget leaves its page, a field it split takes its widget's place
+ * again, and the field's dictionary goes back as it was.
  */
 export function addWidget(ctx: ChangeContext, op: Op<'forms.addWidget'>): Done {
   authorizeCapability(ctx.authority, 'doc.forms.modify');
   if (writesScripts(op.placement.actions)) authorizeCapability(ctx.authority, 'doc.forms.script');
   const before = readField(ctx, op.field);
-  const pages = new Set([op.placement.page.objectNumber]);
-  for (const widget of before.field.widgets) {
-    if (widget.objectNumber === before.objectNumber && widget.page) {
-      pages.add(widget.page.objectNumber);
-    }
-  }
+  const { split: merged, mergedEntry } = splitAhead(ctx, before);
   const pending = captureBefore(ctx.runtime, ctx.session, [
-    ...objectsOf(before),
-    ...[...pages].map((page) => ({ objectNumber: page, deep: [] })),
+    { objectNumber: before.objectNumber, deep: WIDGET_KEYS },
   ]);
-  const { field } = new FormMutator(ctx.runtime, ctx.session, ctx.fonts).addWidget(
+  const { field, widget } = new FormMutator(ctx.runtime, ctx.session, ctx.fonts).addWidget(
     op.field,
     op.placement,
     ctx.signal,
@@ -305,13 +858,16 @@ export function addWidget(ctx: ChangeContext, op: Op<'forms.addWidget'>): Done {
   // The new widget, and a merged field's widget half at its new number: both are new to the
   // field, and both are the answer's widgets, so a reader knows where the split one went.
   const known = new Set(before.field.widgets.map((w) => w.objectNumber));
-  const added = field.widgets.filter((w) => !known.has(w.objectNumber));
-  const made: PendingCapture[] = added.map((w) => ({
-    objectNumber: w.objectNumber,
-    deep: WIDGET_KEYS,
-    before: null,
-  }));
-  const objects = captureAfter(ctx.runtime, ctx.session, [...pending, ...made]);
+  const added = (field.widgets as FormWidget[]).filter((w) => !known.has(w.objectNumber));
+  const split = added.find((w) => w.objectNumber !== widget.objectNumber) ?? null;
+  const step = addedWidgetsStep(
+    ctx,
+    'forms.addWidget',
+    before.objectNumber,
+    pending,
+    added.filter((w) => w.objectNumber === widget.objectNumber),
+    { merged, mergedEntry, widget: split },
+  );
   return {
     item: {
       type: 'forms.addWidget',
@@ -320,7 +876,7 @@ export function addWidget(ctx: ChangeContext, op: Op<'forms.addWidget'>): Done {
         meta: formMutationMeta(ctx.session.writeStamp(), [field.ref], added),
       }),
     },
-    reverse: [revertStep('forms.removeWidget', objects, [before.objectNumber])],
+    reverse: [step],
   };
 }
 
@@ -587,14 +1143,7 @@ export function importForm(ctx: ChangeContext, op: FormImportOp): Done {
     },
     ctx.signal,
   );
-  const reverse = result.fields.map(
-    (field): FieldRemoveStep => ({
-      kind: 'field.remove',
-      objectNumber: numberOf(field.ref),
-      left: field,
-      ...(rights ? { rights } : {}),
-    }),
-  );
+  const reverse = result.fields.map((field) => removeStepOf(ctx, field, rights));
   return { item: { type: 'forms.import', ...result }, reverse: reverse.reverse() };
 }
 
@@ -884,12 +1433,36 @@ function nameIsFree(ctx: ChangeContext, fullName: string, segment: string): bool
   return tryReadField(ctx, { kind: 'fqn', name: parent + segment }) === null;
 }
 
-/** Deletes a field a create or an import made, when nobody changed it since. */
+/** The step that deletes `field` again, a field a write just made: it and its widgets as they are now. */
+function removeStepOf(
+  ctx: ChangeContext,
+  field: FormField<PdfCoordinates>,
+  rights?: StepRights,
+): FieldRemoveStep {
+  return {
+    kind: 'field.remove',
+    objectNumber: numberOf(field.ref),
+    left: field,
+    widgets: widgetGuards(ctx, field.widgets as FormWidget[]),
+    ...(rights ? { rights } : {}),
+  };
+}
+
+/**
+ * Deletes a field a create or an import made, when nobody changed it, or
+ * any of its widgets, since.
+ */
 export function removeField(ctx: ChangeContext, step: FieldRemoveStep): Done {
   authorizeCapability(ctx.authority, 'doc.forms.modify');
   if (step.rights) authorizeCapability(ctx.authority, 'doc.forms.import');
   const current = tryReadFieldByNumber(ctx, step.objectNumber);
-  if (!current || !valuesEqual(current.field, step.left)) return leftAlone(ctx, 'forms.delete');
+  if (
+    !current ||
+    !valuesEqual(current.field, step.left) ||
+    !unchangedSince(ctx.runtime, ctx.session, step.widgets ?? [])
+  ) {
+    return leftAlone(ctx, 'forms.delete');
+  }
   return writeDelete(ctx, current, step.rights);
 }
 
@@ -900,7 +1473,8 @@ export function removeField(ctx: ChangeContext, step: FieldRemoveStep): Done {
 export function restoreField(ctx: ChangeContext, step: FieldRestoreStep): Done {
   authorizeCapability(ctx.authority, 'doc.forms.modify');
   if (step.rights) authorizeCapability(ctx.authority, 'doc.forms.import');
-  if (tryReadField(ctx, { kind: 'fqn', name: step.name })) return leftAlone(ctx, 'forms.restore');
+  // A name another field has, or one it sits under or above, is taken.
+  if (fieldNameTaken(fieldNamesOf(ctx), step.name)) return leftAlone(ctx, 'forms.restore');
   for (const page of step.pages) {
     try {
       ctx.session.resolvePageRef(page);
@@ -913,14 +1487,7 @@ export function restoreField(ctx: ChangeContext, step: FieldRestoreStep): Done {
   const { field } = readFieldByNumber(ctx, step.objectNumber);
   return {
     item: { type: 'forms.restore', ...fieldResult(ctx, field) },
-    reverse: [
-      {
-        kind: 'field.remove',
-        objectNumber: step.objectNumber,
-        left: field,
-        ...(step.rights ? { rights: step.rights } : {}),
-      },
-    ],
+    reverse: [removeStepOf(ctx, field, step.rights)],
   };
 }
 

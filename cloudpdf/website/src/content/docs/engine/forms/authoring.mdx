@@ -604,6 +604,12 @@ const { field: updated } = await doc.forms.addWidget(field.ref, {
 
 The field now shows in both places, with the same value. For a radio group, pass the new
 button's `exportValue` in the same object; a checkbox widget gets `'Yes'` when you leave it out.
+A new checkbox widget is checked when the widgets of its value are, and so is a new button of a
+radio group with `radiosInUnison`. A checkbox or radio group may name its values in a list in the
+field (`/Opt`), as Acrobat does for values that repeat or aren't plain names: a widget's value is
+the list's entry at its place, and its on-state only a key (`'0'`, `'1'`). The new widget's value
+goes in that list. Its on-state is the one the group's widgets of that value have, so they go on
+together, and for a value the group doesn't have yet, the lowest number none of them uses.
 
 A push button that holds an [image](#a-button-with-an-image) puts it in the new place too, as a
 text field shows its value there. Where it shows is the new place's own `layout`, which you give
@@ -671,6 +677,72 @@ by default. More refuses the call with `PayloadTooLarge`, and nothing is copied.
 
 A copy is one change, and one undo takes all of it away. To show the same field in one more
 place, with the same value, use [`addWidget()`](#add-a-widget).
+
+## The same field on more pages
+
+Initials at the foot of every page, a reference number in every header: place the field once,
+then repeat it. `repeat()` shows a field at the same place on more pages, as one change:
+
+```ts
+const { fields, widgets } = await doc.forms.repeat(initials.ref, { pages: 'all' });
+```
+
+What a page gets follows from what the field holds:
+
+- **A value is one answer.** A text field, a checkbox, a radio group or a dropdown gets one more
+  widget on each page, all of the same field, as [`addWidget()`](#add-a-widget) adds one. Fill
+  one in, and every page shows it.
+- **A mark is made on each page.** An [image field](#an-image-field) becomes a new field on each
+  page, as [`copy()`](#copy-a-field) makes one: its settings and scripts under the next free
+  name, and no image.
+- **A signature field isn't repeated.** A signer signs once. The call is refused with
+  `InvalidArg`.
+
+| Option          | What it does                                                  | Default                 |
+| :-------------- | :------------------------------------------------------------ | :---------------------- |
+| `pages`         | The pages the field goes on: `'all'`, or a list of page refs. | none: say which         |
+| `as`            | What each page gets: `'boxes'` or `'fields'`.                 | by what the field holds |
+| `objectNumbers` | The object numbers the new widgets and fields take.           | the next free ones      |
+
+- **What is repeated** is what the field shows on its first page: every widget it has on the
+  page of its first widget. A reference number in the header and the footer of page one goes
+  into both on every page.
+- **The same place** is measured from the top-left corner of the page as it is shown. On a page
+  that is shown turned another way, a copy stands where a reader sees the original and reads the
+  same way. On a smaller page, a copy that would stand past the edge is moved in.
+- **As boxes, a page the field already shows on is left as it is,** so repeating again after
+  pages were added reaches only the new ones. As fields, every page but the field's own gets a
+  new field each time.
+- **A radio group** gets `radiosInUnison` in the same change, so its buttons of one value go on
+  and off together on every page. A copy keeps the value and the on-state of the one it repeats,
+  also in a checkbox or radio group that names its values in a list (`/Opt`).
+- **`'all'` is read when the change is applied,** so a page someone added a moment ago is in it.
+
+It resolves:
+
+| Field     | What it is                                                                |
+| :-------- | :------------------------------------------------------------------------ |
+| `as`      | What each page got: `'boxes'` or `'fields'`                               |
+| `fields`  | As boxes, the field as it is now; as fields, the new fields, page by page |
+| `widgets` | The new widgets' rows, page by page                                       |
+| `dropped` | What was left out, and why, each thing once                               |
+
+With no page to go on, `fields` and `widgets` are empty and nothing is written. A field stored as
+one object with its widget (see [Good to know](#good-to-know)) gets a widget object of its own
+when it takes a second one: that widget's row, at its new ref, is the first of `widgets`.
+
+A repeat leaves out what a copy leaves out: a script or a link without `doc.forms.script`, an
+action the engine can't write. A ref the form doesn't have, or a page the document doesn't,
+refuses the call with `NotFound`.
+
+One call reaches at most as many pages as a bundle holds [pages](import-export#limits), 2,000
+by default, and makes at most as many widgets and fields as it holds items. More refuses the
+call with `PayloadTooLarge`, and nothing is made: repeat a range of pages at a time.
+
+A repeat is one change whatever the number of pages, and one undo takes all of it away. What
+someone changed since stays: as boxes the undo is left alone when the field or one of its new
+widgets changed, and as fields a new field that changed stays while the others go. It is the op
+`forms.repeat`, so it can go in a [change](/docs/engine/documents/changes) with other ops.
 
 ## Delete a widget
 
@@ -848,7 +920,8 @@ Each event carries what the call returned, with the rows of the widgets it chang
 [Events](/docs/engine/concepts/events).
 
 A copy has no event of its own: `copy()` fires `forms.created` for each field it makes, as one
-transaction.
+transaction. A repeat has none either: as boxes it fires one `forms.widgetAdded` for the field,
+with every new widget's row, and as fields `forms.created` for each field it makes.
 
 ## Permissions
 

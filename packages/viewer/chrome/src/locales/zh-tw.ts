@@ -536,6 +536,13 @@ export const zhTW: Locale = {
       addButton: '新增按鈕',
       addBox: '新增核取方塊',
       duplicateGroup: '建立群組副本',
+      repeatTitle: '在更多頁面上',
+      repeatFrom: '起始頁',
+      repeatTo: '結束頁',
+      repeat: '在這些頁面上重複',
+      repeated: '現已位於第 {from} 至 {to} 頁',
+      repeatTooMany: '一次處理的頁面過多。請選擇較少的頁面。',
+      repeatFailed: '無法在這些頁面上重複此欄位。',
     },
     // The style panel's own words around the properties.
     stylePanel: {

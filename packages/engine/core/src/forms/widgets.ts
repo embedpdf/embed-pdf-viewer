@@ -2,7 +2,7 @@
  * What a form widget takes, by its field's kind: the rules the engine
  * checks a widget placement or patch with, and the row a patch leaves.
  */
-import type { FormFieldKind } from './field';
+import type { FormField, FormFieldKind } from './field';
 import type { WidgetAnnotation, WidgetPatch } from '../annotation/kinds/widget';
 import type { WidgetCheckStyle, WidgetLayout } from '../annotation/primitives';
 import { EngineError } from '../errors/EngineError';
@@ -99,4 +99,60 @@ export function standingRectOf<B extends { x: number; y: number; width: number; 
     width: height,
     height: width,
   };
+}
+
+/**
+ * The on-state names of new checkbox or radio widgets of `field`, one for
+ * each of their export values `values`, in order. A widget keeps the name
+ * `given` holds for it (a repeated widget keeps its source's); else it takes
+ * the name the field's widgets of its value have, so that widgets of one
+ * value go on together; else a name of its own. Most fields name each
+ * widget's on-state by its value. A field whose values a list in it names
+ * (`hasValuesList`, as Acrobat writes values that repeat or aren't plain
+ * names) keys its widgets by number instead (`0`, `1`): a new value there
+ * takes the lowest number no widget has.
+ */
+export function addedToggleStates<C extends Coordinates>(
+  field: FormField<C>,
+  values: readonly string[],
+  given: readonly (string | undefined)[] = [],
+): string[] {
+  const toggle = field.kind === 'checkbox' || field.kind === 'radio';
+  const widgets = toggle ? field.widgets : [];
+  const stateOfValue = new Map<string, string>();
+  for (const widget of widgets) {
+    if (widget.onState !== '' && !stateOfValue.has(widget.exportValue)) {
+      stateOfValue.set(widget.exportValue, widget.onState);
+    }
+  }
+  const taken = new Set(widgets.map((widget) => widget.onState));
+  const listed = toggle && field.hasValuesList;
+  const lowestFree = (): string => {
+    let number = 0;
+    while (taken.has(String(number))) number += 1;
+    return String(number);
+  };
+  return values.map((value, at) => {
+    const state = given[at] ?? stateOfValue.get(value) ?? (listed ? lowestFree() : value);
+    taken.add(state);
+    if (!stateOfValue.has(value)) stateOfValue.set(value, state);
+    return state;
+  });
+}
+
+/**
+ * Whether a widget added to `field` with the export value `exportValue`
+ * shows checked: the field shows one value in every place. A checkbox's
+ * widgets of one value are on together, and so are a radio group's that
+ * moves in unison (`radiosInUnison`, or `unison` for a write that turns it
+ * on); any other new widget starts off.
+ */
+export function addedWidgetChecked<C extends Coordinates>(
+  field: FormField<C>,
+  exportValue: string,
+  unison = false,
+): boolean {
+  if (field.kind !== 'checkbox' && field.kind !== 'radio') return false;
+  if (field.kind === 'radio' && !field.radiosInUnison && !unison) return false;
+  return field.widgets.some((widget) => widget.checked && widget.exportValue === exportValue);
 }

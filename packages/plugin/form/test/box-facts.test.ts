@@ -70,6 +70,7 @@ const checkbox = (over: Partial<Extract<FormField, { kind: 'checkbox' }>> = {}):
   widgets: [{ ...formWidget(10, PAGE), onState: 'Yes', exportValue: 'Yes', checked: false }],
   checked: false,
   exportValue: 'Yes',
+  hasValuesList: false,
   ...grouped(over),
 });
 

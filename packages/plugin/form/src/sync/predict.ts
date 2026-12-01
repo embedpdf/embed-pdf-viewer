@@ -157,6 +157,10 @@ function predictOnce(index: FieldIndex, op: PredictedOp): FieldIndex {
         return copiedFields(index, op);
       case 'forms.addWidget':
         return addedWidget(index, op);
+      // Where each copy stands takes its page's size and turn, which a prediction isn't
+      // given: a repeat shows when the engine answers, and so does its undo.
+      case 'forms.repeat':
+        return index;
       case 'forms.update': {
         const field = fieldByRef(index, op.field);
         return field
@@ -469,6 +473,8 @@ function undoOfOp(index: FieldIndex, op: PredictedOp): PredictedOp[] {
               },
             },
           ];
+    case 'forms.repeat':
+      return [];
     case 'forms.update':
     case 'forms.delete': {
       const field = fieldByRef(index, op.field);

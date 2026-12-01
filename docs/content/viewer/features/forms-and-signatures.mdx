@@ -90,6 +90,21 @@ copies, as one step to undo. What a copy becomes follows from what was selected:
 To copy a whole radio group, select one of its buttons and press **Duplicate group** in the
 sidebar: the copy is a new group with the same buttons and the same values.
 
+To put a field on more pages, such as initials at the foot of every page or a reference number
+in every header, select it and look under **On more pages** in the sidebar. **From page** and
+**To page** start at the whole document; change them for a range, then press **Repeat on these
+pages**. Each copy stands at the same place on its page, also on a page that is shown turned,
+and all of them are one step to undo. What a page gets follows from what the field holds:
+
+- **A field with a value,** such as a text box or a checkbox, gets one more box on each page,
+  all of the same field: fill one in, and every page shows it. A page that already shows the
+  field is left as it is.
+- **An image field,** such as initials, becomes a new field on each page, so each is filled in
+  on its own.
+
+A signature field has no **On more pages**: a signer signs once. Neither has a document of one
+page.
+
 For a form people fill in and can't otherwise change, use
 `{ readOnly: { except: ['forms.filling'] } }`: see [Read-only](turning-off#read-only).
 

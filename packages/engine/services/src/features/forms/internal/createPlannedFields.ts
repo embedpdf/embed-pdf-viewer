@@ -16,14 +16,13 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import { writeWidgetFlags } from './authorWidget';
 import { readCalculationOrder, sameOrder } from './calculationOrder';
 import { acquireFormModel } from './formModelCache';
 import { formMutationMeta } from './formMutationMeta';
 import { readFieldAt } from './readFormSnapshot';
 import { withWidgetRows } from './widgetRows';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
-import { openAnnotRaw } from '../../annotations/internal/identity/resolveAnnotIndexRaw';
-import { setAnnotFlags } from '../../annotations/internal/write/annotationWritePrimitives';
 import type { FontRegistrar } from '../../fonts/FontRegistrar';
 import { visibleBoxReader } from '../../pages/PagesReader';
 import { pictureFormatOf } from '../../annotations/internal/pictureFormat';
@@ -95,24 +94,24 @@ export function createPlannedFields(
     const { groupId, assignment: source, ...draft } = pdfFormFieldDraftOf(planned.draft, boxOf);
     const assignment = write.assignmentOf(source ?? assignmentOfGroup(groupId ?? null));
     const [objectNumber, ...widgetObjectNumbers] = planned.objectNumbers ?? [];
-    const { field } = forms.createField(
+    // Not read back here: every field is read once, after the last write.
+    const { objectNumber: made, widgets } = forms.writeField(
       { ...draft, assignment },
       write.signal,
       write.actor,
       objectNumber === undefined ? {} : { objectNumber, widgetObjectNumbers },
     );
-    field.widgets.forEach((widget, index) =>
-      writeFlags(runtime, session, widget, planned.flags[index]!),
+    widgets.forEach((widget, index) =>
+      writeWidgetFlags(runtime, session, widget, planned.flags[index]!),
     );
     planned.images?.forEach((image, index) => {
-      const widget = field.widgets[index];
+      const widget = widgets[index];
       if (image && widget?.ref) {
         setWidgetIcon(runtime, session, widget.ref, drawingOf(runtime, session, image));
       }
     });
     session.invalidateDerived();
-    if (planned.value) forms.setValue(field.ref, planned.value, write.signal);
-    const made = objectNumberOf(field.ref);
+    if (planned.value) forms.setValue(fieldRef(made), planned.value, write.signal);
     write.made?.(made, at);
     return made;
   });
@@ -160,27 +159,6 @@ function drawingOf(
   const { fn, mem } = runtime;
   const format = pictureFormatOf(fn, mem, image.bytes, "a push button's image", false, 'image');
   return drawingFor(fn, mem, session.requireDocPtr(), session.drawingIndex(), image.bytes, format);
-}
-
-/** A new widget's flags, as its source has them: a create writes none. */
-function writeFlags(
-  runtime: PdfRuntimeModule,
-  session: DocumentSession,
-  widget: FormWidget,
-  flags: WidgetFlags,
-): void {
-  if (!widget.ref) return;
-  const annotPtr = openAnnotRaw(runtime, session, widget.ref);
-  try {
-    setAnnotFlags(runtime.fn, annotPtr, flags);
-  } finally {
-    runtime.fn.FPDFPage_CloseAnnot(annotPtr);
-  }
-}
-
-function objectNumberOf(ref: FormFieldRef): number {
-  if (ref.kind !== 'objectNumber') throw new Error('a written field has an object number');
-  return ref.objectNumber;
 }
 
 function fieldRef(objectNumber: number): FormFieldRef {

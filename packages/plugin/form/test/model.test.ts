@@ -546,6 +546,8 @@ const radio = (over: Partial<Extract<FormField, { kind: 'radio' }>> = {}): FormF
   value: 'yearly',
   radiosInUnison: false,
   noToggleToOff: false,
+  // The second button's value is named by a list in the field (/Opt).
+  hasValuesList: true,
   widgets: [
     { ...formWidget(21, toPageRef(3)), onState: 'monthly', exportValue: 'monthly', checked: false },
     { ...formWidget(22, toPageRef(3)), onState: '1', exportValue: 'Pay yearly', checked: true },

@@ -536,6 +536,13 @@ export const de: Locale = {
       addButton: 'Optionsfeld hinzufügen',
       addBox: 'Kästchen hinzufügen',
       duplicateGroup: 'Gruppe duplizieren',
+      repeatTitle: 'Auf weiteren Seiten',
+      repeatFrom: 'Von Seite',
+      repeatTo: 'Bis Seite',
+      repeat: 'Auf diesen Seiten wiederholen',
+      repeated: 'Jetzt auf den Seiten {from} bis {to}',
+      repeatTooMany: 'Zu viele Seiten für einen Schritt. Wählen Sie weniger Seiten.',
+      repeatFailed: 'Das Feld konnte auf diesen Seiten nicht wiederholt werden.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

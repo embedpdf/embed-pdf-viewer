@@ -542,6 +542,13 @@ export const ar: Locale = {
       addButton: 'إضافة زر',
       addBox: 'إضافة خانة',
       duplicateGroup: 'تكرار المجموعة',
+      repeatTitle: 'في صفحات أخرى',
+      repeatFrom: 'من الصفحة',
+      repeatTo: 'إلى الصفحة',
+      repeat: 'تكرار في هذه الصفحات',
+      repeated: 'موجود الآن في الصفحات من {from} إلى {to}',
+      repeatTooMany: 'عدد الصفحات كبير جدًا لخطوة واحدة. اختر صفحات أقل.',
+      repeatFailed: 'تعذّر تكرار الحقل في هذه الصفحات.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

@@ -9,6 +9,7 @@ import type {
   FormField,
   FormFieldPatch,
   FormFieldValue,
+  FormWidget,
   MetadataPatch,
   OutlineItemPatch,
   OutlineItemRef,
@@ -44,6 +45,8 @@ export type ReverseStep =
   | FieldRestoreStep
   | WidgetRestoreStep
   | WidgetDeleteStep
+  | AddedWidgetsStep
+  | RepeatedFieldsStep
   | CalculationOrderStep
   | MetadataRevertStep
   | OutlineRemoveStep
@@ -224,12 +227,98 @@ export interface WidgetDeleteStep {
   readonly left: WidgetAnnotation<PdfCoordinates>;
 }
 
-/** Deletes a field a create or an import made, when nobody changed it since. */
+/**
+ * Takes away the widgets an op added to a field (its undo), or brings them
+ * back (its redo), as one step however many there are: `forms.addWidget`'s
+ * one, or a repeat's on every page. Each widget leaves or joins its page
+ * through the page's list of annotations, wherever the file keeps that
+ * list, and the field's dictionary goes back to what it was before or
+ * after. A field stored as one object with its widget was split by the add:
+ * the undo puts the field back in the widget's place on its page, and the
+ * redo splits it again. Left alone when the field, or any widget the add
+ * made, changed since.
+ */
+export interface AddedWidgetsStep {
+  readonly kind: 'widgets.added';
+  /** The op it reverses: its undo reports `forms.removeWidget` or a repeat undone, its redo the op. */
+  readonly reports: 'forms.addWidget' | 'forms.repeat';
+  /** `'remove'` takes the widgets off their pages; `'restore'` puts them back. */
+  readonly direction: 'remove' | 'restore';
+  readonly fieldObjectNumber: number;
+  /** The widgets the op added, in the order it added them. */
+  readonly added: readonly FormWidget[];
+  /** The split of a field stored as one object with its widget, when the op split it. */
+  readonly split: SplitWidget | null;
+  /** The field's dictionary: before, and as the step before this one left it. */
+  readonly objects: readonly CapturedObject[];
+  /** For a remove: each widget the op made (the split one, then the added ones), as the op left it. */
+  readonly guards: readonly CapturedObject[];
+  /**
+   * The field's widgets, by object number, as the step before left them: a
+   * list of widgets kept as an object of its own changes without the field's
+   * dictionary changing, so the guard compares the list too.
+   */
+  readonly kids: readonly number[];
+  /** Each widget the op made, in the same order: the on-state it joins the field with again. */
+  readonly states: readonly string[];
+  /**
+   * Each widget the op made, in the same order: its value, which goes back in
+   * a list of values in the field (`/Opt`) as it joins again; empty for a kind
+   * without one.
+   */
+  readonly values: readonly string[];
+  /** For a restore: each widget the op made as the undo found it, to put back exactly. */
+  readonly widgets: readonly { readonly objectNumber: number; readonly capture: Uint8Array }[];
+  /** For a restore: each page's added widgets as the undo took them, with their places in its list. */
+  readonly captures: readonly { readonly page: PageRef; readonly capture: Uint8Array }[];
+}
+
+/** A field stored as one object with its widget, split by an add: the widget half got a number of its own. */
+export interface SplitWidget {
+  /** The field's own entry on its page, as it was before the split: where the undo puts it back. */
+  readonly merged: FormWidget;
+  readonly mergedEntry: Uint8Array;
+  /** The widget the split made. For a restore: its entry as the undo took it off the page. */
+  readonly widget: FormWidget;
+  readonly widgetEntry?: Uint8Array;
+}
+
+/**
+ * Takes away the fields a repeat made (its undo), or brings them back (its
+ * redo), as one step however many pages there are: the form is read once,
+ * not once for each field. A field that changed since stays, as a single
+ * field's does; so does one whose name another field took, or whose page is
+ * gone, when they come back.
+ */
+export interface RepeatedFieldsStep {
+  readonly kind: 'fields.repeat';
+  /** `'remove'` deletes the fields; `'restore'` brings them back. */
+  readonly direction: 'remove' | 'restore';
+  /** For a remove: each field as the step before left it, page by page. */
+  readonly left: readonly FormField<PdfCoordinates>[];
+  /** For a remove: each field's widgets as the step before left them, in `left`'s order. */
+  readonly guards: readonly (readonly CapturedObject[])[];
+  /** For a restore: each field as its delete removed it, with its name and its widgets' pages. */
+  readonly captures: readonly {
+    readonly objectNumber: number;
+    readonly name: string;
+    readonly pages: readonly PageRef[];
+    readonly capture: Uint8Array;
+  }[];
+}
+
+/**
+ * Deletes a field a create or an import made, when nobody changed it since:
+ * the field (`left`), and each of its widgets (`widgets`, as the create left
+ * them; a record from before they were kept has none).
+ */
 export interface FieldRemoveStep {
   readonly kind: 'field.remove';
   readonly objectNumber: number;
   /** The field as the change left it. */
   readonly left: FormField<PdfCoordinates>;
+  /** Its widgets as the change left them. */
+  readonly widgets?: readonly CapturedObject[];
   /** The rights it takes beside `doc.forms.modify`: an import's (see {@link StepRights}). */
   readonly rights?: StepRights;
 }
@@ -447,6 +536,21 @@ export function recordBytes(record: ChangeRecord): number {
       case 'field.restore':
       case 'outline.restore':
         bytes += step.capture.byteLength;
+        break;
+      case 'widgets.added':
+        objects(step.objects);
+        objects(step.guards);
+        for (const { capture } of step.widgets) bytes += capture.byteLength;
+        for (const { capture } of step.captures) bytes += capture.byteLength;
+        bytes +=
+          (step.split?.mergedEntry.byteLength ?? 0) + (step.split?.widgetEntry?.byteLength ?? 0);
+        break;
+      case 'fields.repeat':
+        for (const guards of step.guards) objects(guards);
+        for (const { capture } of step.captures) bytes += capture.byteLength;
+        break;
+      case 'field.remove':
+        objects(step.widgets ?? []);
         break;
       case 'outline.remove':
         objects(step.left);

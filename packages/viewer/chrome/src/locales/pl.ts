@@ -540,6 +540,13 @@ export const pl: Locale = {
       addButton: 'Dodaj przycisk',
       addBox: 'Dodaj pole wyboru',
       duplicateGroup: 'Duplikuj grupę',
+      repeatTitle: 'Na kolejnych stronach',
+      repeatFrom: 'Od strony',
+      repeatTo: 'Do strony',
+      repeat: 'Powtórz na tych stronach',
+      repeated: 'Teraz na stronach od {from} do {to}',
+      repeatTooMany: 'Za dużo stron na jeden krok. Wybierz mniej stron.',
+      repeatFailed: 'Nie udało się powtórzyć pola na tych stronach.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

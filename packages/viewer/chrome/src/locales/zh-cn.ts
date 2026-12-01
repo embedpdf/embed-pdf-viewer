@@ -534,6 +534,13 @@ export const zhCN: Locale = {
       addButton: '添加按钮',
       addBox: '添加复选框',
       duplicateGroup: '创建组副本',
+      repeatTitle: '在更多页面上',
+      repeatFrom: '起始页',
+      repeatTo: '结束页',
+      repeat: '在这些页面上重复',
+      repeated: '现已位于第 {from} 至 {to} 页',
+      repeatTooMany: '一次处理的页面过多。请选择较少的页面。',
+      repeatFailed: '无法在这些页面上重复该字段。',
     },
     // The style panel's own words around the properties.
     stylePanel: {

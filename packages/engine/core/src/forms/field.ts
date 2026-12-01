@@ -187,6 +187,14 @@ export interface CheckboxField<C extends Coordinates = PageCoordinates> extends 
   checked: boolean;
   /** The export value reported while checked ("Off" is never exported). */
   exportValue: string;
+  /**
+   * Whether the field names its widgets' values in a list (`/Opt`), as
+   * Acrobat does for values that repeat or aren't plain names: each widget's
+   * `exportValue` is then the list's entry at its place among the field's
+   * widgets, and its `onState` only a key. A new widget's value goes in the
+   * list too.
+   */
+  hasValuesList: boolean;
   widgets: ToggleFieldWidget[];
 }
 
@@ -199,6 +207,14 @@ export interface RadioField<C extends Coordinates = PageCoordinates> extends For
   radiosInUnison: boolean;
   /** The group cannot be cleared once a choice is made. */
   noToggleToOff: boolean;
+  /**
+   * Whether the field names its widgets' values in a list (`/Opt`), as
+   * Acrobat does for values that repeat or aren't plain names: each widget's
+   * `exportValue` is then the list's entry at its place among the field's
+   * widgets, and its `onState` only a key. A new widget's value goes in the
+   * list too.
+   */
+  hasValuesList: boolean;
   widgets: ToggleFieldWidget[];
 }
 

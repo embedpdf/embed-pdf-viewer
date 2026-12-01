@@ -11,6 +11,7 @@ import type { FormFieldRef } from '../identity/FormFieldRef';
 import type { SignatureAppearance } from '../signature/types';
 import type { FormBundle } from '../transfer/FormBundle';
 import type { FormCopyOptions, FormCopyResult } from '../transfer/formCopy';
+import type { FormRepeatOptions, FormRepeatResult } from '../transfer/formRepeat';
 import type { FormExportSelection } from '../transfer/formExport';
 import type {
   FormImportOptions,
@@ -155,6 +156,27 @@ export interface DocumentFormsService {
     fields: readonly FormFieldRef[],
     options?: FormCopyOptions,
   ): AbortablePromise<FormCopyResult>;
+
+  /**
+   * Show a field at the same place on more pages, as one change: on every
+   * page (`pages: 'all'`) or on the pages named. What a page gets follows
+   * from what the field holds unless `options.as` says: one more widget of
+   * the field (`'boxes'`) for a field with a value, a new field
+   * (`'fields'`) for an image field. What is repeated is every widget the
+   * field has on the page of its first one. The place is measured from the
+   * top-left corner of the page as it is shown, and kept on the page. As
+   * boxes a page the field already shows on is left as it is, and a radio
+   * group gets `radiosInUnison`; as fields each page but the field's own
+   * gets a field named as a copy is, with no value. What can't be carried
+   * is left out and reported in `dropped`. It is the op `forms.repeat`
+   * through `doc.apply`, so its `opId` undoes it. Emits one
+   * `forms.widgetAdded` for the field as boxes, with every new widget's row,
+   * and one `forms.created` per field as fields, sharing `origin.tx`. Refused with `NotFound` for a field the form doesn't have
+   * or a page the document doesn't, with `InvalidArg` for a signature field
+   * and a field that shows on no page. Needs `doc.forms.modify`;
+   * `doc.forms.script` to keep scripts, submits and links.
+   */
+  repeat(ref: FormFieldRef, options: FormRepeatOptions): AbortablePromise<FormRepeatResult>;
 
   /**
    * Fill this document's fields from a bundle, by full name, as one change.

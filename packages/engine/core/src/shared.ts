@@ -445,6 +445,23 @@ export type {
   PlannedFieldCopy,
 } from './transfer/formCopy';
 export { copyNameOf, fieldNameTaken, planFormCopies } from './transfer/formCopy';
+export type {
+  FormRepeatAs,
+  FormRepeatLimits,
+  FormRepeatOptions,
+  FormRepeatPage,
+  FormRepeatPlan,
+  FormRepeatScope,
+  FormRepeatResult,
+  PlannedRepeatWidget,
+} from './transfer/formRepeat';
+export {
+  formRepeatDefaultOf,
+  formRepeatPlaceOf,
+  formRepeatRefusalOf,
+  formRepeatScopeOf,
+  planFormRepeats,
+} from './transfer/formRepeat';
 export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 
 // Attachment vocabulary — one set of file metadata fields shared by the
@@ -733,7 +750,12 @@ export {
   type FieldDraftContext,
   type FieldWithWidgets,
 } from './forms/predict';
-export { fitWidgetToFamily, widgetAfterPatch } from './forms/widgets';
+export {
+  addedToggleStates,
+  addedWidgetChecked,
+  fitWidgetToFamily,
+  widgetAfterPatch,
+} from './forms/widgets';
 export type {
   FormSubmissionEntry,
   FormSubmissionRequest,

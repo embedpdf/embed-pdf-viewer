@@ -229,6 +229,7 @@ export function readFieldAt(
         kind: family,
         checked: widgets.some((w) => w.checked),
         exportValue: widgets[0]?.exportValue ?? 'Yes',
+        hasValuesList: runtime.fn.EPDFForm_HasFieldValuesList(model, fieldIndex),
         widgets,
       };
     }
@@ -240,6 +241,7 @@ export function readFieldAt(
         value: widgets.find((widget) => widget.checked)?.exportValue ?? 'Off',
         radiosInUnison: (rawFlags & FF_RADIOS_IN_UNISON) !== 0,
         noToggleToOff: (rawFlags & FF_NO_TOGGLE_TO_OFF) !== 0,
+        hasValuesList: runtime.fn.EPDFForm_HasFieldValuesList(model, fieldIndex),
         widgets,
       };
     }

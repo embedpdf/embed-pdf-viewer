@@ -85,6 +85,7 @@ import type { AnnotationImportResult } from '../transfer/annotationImport';
 import type { WireFormBundle } from '../transfer/FormBundle';
 import type { FormCopyResult } from '../transfer/formCopy';
 import type { FormImportResult, FormValuesImportResult } from '../transfer/formImport';
+import type { FormRepeatAs, FormRepeatResult } from '../transfer/formRepeat';
 import type { BundleImportPages } from '../transfer/bundle';
 import type { BundleLimits } from '../transfer/bundleLimits';
 
@@ -201,6 +202,23 @@ export type ChangeOp<C extends Coordinates = PageCoordinates, R = AnnotationReso
       readonly page?: PageRef;
       readonly offset?: { readonly x: number; readonly y: number };
       readonly values?: boolean;
+      readonly objectNumbers?: readonly number[];
+    }
+  | {
+      /**
+       * A field shown at the same place on more pages (`doc.forms.repeat`):
+       * on every page for `'all'`, read when the op is applied, or on the
+       * pages named. `as` says what each page gets, one more widget of the
+       * field (`'boxes'`) or a new field (`'fields'`); left out, it follows
+       * what the field holds. `objectNumbers` names the copies: as boxes
+       * one for each new widget, then one more for a field whose dictionary
+       * is its widget's too; as fields, for each page the new field's own,
+       * then one for each of its widgets.
+       */
+      readonly type: 'forms.repeat';
+      readonly field: FormFieldRef;
+      readonly pages: 'all' | readonly PageRef[];
+      readonly as?: FormRepeatAs;
       readonly objectNumbers?: readonly number[];
     }
   | {
@@ -505,6 +523,15 @@ export type ChangeItem<C extends Coordinates = PageCoordinates> =
   | ({ type: 'forms.create' } & FormFieldCreateResult<C>)
   | ({ type: 'forms.copy' } & FormCopyResult<C>)
   | ({
+      type: 'forms.repeat';
+      /**
+       * An undo of a repeat: what it made is gone again. As boxes,
+       * `meta.changedWidgets` names the widgets that went; as fields,
+       * `fields` holds the fields that went, each as it was.
+       */
+      undone?: boolean;
+    } & FormRepeatResult<C>)
+  | ({
       type: 'forms.update';
       /** The properties an undo left alone: they no longer showed what the change had set. */
       skipped?: readonly string[];
@@ -588,7 +615,7 @@ export function isSkippedItem<C extends Coordinates>(
 /**
  * Whether an item wrote to the document: not an op an undo left alone, nor
  * an import that left every row of its bundle out, nor a copy that left
- * every annotation or field out.
+ * every annotation or field out, nor a repeat with no page to go on.
  */
 export function itemWrote<C extends Coordinates>(item: ChangeItem<C>): boolean {
   switch (item.type) {
@@ -601,6 +628,9 @@ export function itemWrote<C extends Coordinates>(item: ChangeItem<C>): boolean {
     case 'forms.importValues':
     case 'forms.copy':
       return item.fields.length > 0;
+    case 'forms.repeat':
+      // No page that got anything: no field was written.
+      return item.meta.changedFields.length > 0;
     default:
       return true;
   }
@@ -656,6 +686,7 @@ export function objectNumbersNamedBy<C extends Coordinates, R>(
         named.push(...(op.widgetObjectNumbers ?? []));
         break;
       case 'forms.copy':
+      case 'forms.repeat':
         named.push(...(op.objectNumbers ?? []));
         break;
       case 'forms.addWidget':

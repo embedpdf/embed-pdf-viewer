@@ -14,6 +14,7 @@ export type ChangeOp =
     | CloudPDF.ChangeOp.FormsReset
     | CloudPDF.ChangeOp.FormsCreate
     | CloudPDF.ChangeOp.FormsCopy
+    | CloudPDF.ChangeOp.FormsRepeat
     | CloudPDF.ChangeOp.FormsUpdate
     | CloudPDF.ChangeOp.FormsDelete
     | CloudPDF.ChangeOp.FormsAddWidget
@@ -155,6 +156,23 @@ export namespace ChangeOp {
             x: number;
             y: number;
         }
+    }
+
+    export interface FormsRepeat {
+        type: "forms.repeat";
+        field: CloudPDF.FormFieldRef;
+        pages: ChangeOpFormsRepeat.Pages;
+        as?: ChangeOpFormsRepeat.As | undefined;
+        objectNumbers?: number[] | undefined;
+    }
+
+    export namespace ChangeOpFormsRepeat {
+        export type Pages = "all" | CloudPDF.PageRef[];
+        export const As = {
+            Boxes: "boxes",
+            Fields: "fields",
+        } as const;
+        export type As = (typeof As)[keyof typeof As];
     }
 
     export interface FormsUpdate {

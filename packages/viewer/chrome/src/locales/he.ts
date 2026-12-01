@@ -535,6 +535,13 @@ export const he: Locale = {
       addButton: 'הוסף לחצן',
       addBox: 'הוסף תיבה',
       duplicateGroup: 'שכפל קבוצה',
+      repeatTitle: 'בעמודים נוספים',
+      repeatFrom: 'מעמוד',
+      repeatTo: 'עד עמוד',
+      repeat: 'חזור על השדה בעמודים אלה',
+      repeated: 'כעת בעמודים {from} עד {to}',
+      repeatTooMany: 'יותר מדי עמודים לצעד אחד. בחר פחות עמודים.',
+      repeatFailed: 'לא ניתן היה לחזור על השדה בעמודים אלה.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

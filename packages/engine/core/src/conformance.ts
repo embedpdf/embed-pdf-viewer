@@ -27,6 +27,11 @@ export { runAnnotationExportConformance } from './conformance/runAnnotationExpor
 export { runAnnotationImportConformance } from './conformance/runAnnotationImportConformance';
 export { runAnnotationCopyConformance } from './conformance/runAnnotationCopyConformance';
 export { runFormCopyConformance } from './conformance/runFormCopyConformance';
+export {
+  REPEAT_PAGES_PDF,
+  runFormRepeatConformance,
+  type FormRepeatConformanceOptions,
+} from './conformance/runFormRepeatConformance';
 export { runAnnotationTransferConformance } from './conformance/runAnnotationTransferConformance';
 export type { AnnotationTransferConformanceOptions } from './conformance/runAnnotationTransferConformance';
 export { creatables, iconRect, type Creatable } from './conformance/creatables';

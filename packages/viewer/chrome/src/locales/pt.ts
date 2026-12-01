@@ -539,6 +539,13 @@ export const pt: Locale = {
       addButton: 'Adicionar um botão',
       addBox: 'Adicionar uma caixa',
       duplicateGroup: 'Duplicar grupo',
+      repeatTitle: 'Em mais páginas',
+      repeatFrom: 'Da página',
+      repeatTo: 'Até a página',
+      repeat: 'Repetir nestas páginas',
+      repeated: 'Agora nas páginas {from} a {to}',
+      repeatTooMany: 'Páginas demais para uma só etapa. Escolha menos páginas.',
+      repeatFailed: 'Não foi possível repetir o campo nestas páginas.',
     },
     // The style panel's own words around the properties.
     stylePanel: {

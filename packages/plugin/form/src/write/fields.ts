@@ -19,7 +19,9 @@ import {
   checkedPurpose,
   draftWritesScripts,
   formatWriteOf,
+  formRepeatRefusalOf,
   planFormCopies,
+  formRepeatScopeOf,
   writesScripts,
   type AnnotationRef,
   type ChangeItem,
@@ -30,6 +32,9 @@ import {
   type FormFieldPatch,
   type FormFieldRef,
   type FormImportDrop,
+  type FormRepeatPage,
+  type FormRepeatScope,
+  type PageRef,
   type WidgetAnnotation,
   type WidgetPlacement,
 } from '@embedpdf/engine-core/runtime';
@@ -40,6 +45,7 @@ import type {
   FormDuplicateResult,
   FormFieldResult,
   FormGroupMoveResult,
+  FormRepeatOptions,
 } from '../contract';
 import { anyoneRefusalOf, fieldByRef, fieldKeyOf, takesAnyone, widgetRowOf } from '../model';
 import type { FormContext, FormServices } from '../services';
@@ -332,6 +338,66 @@ export function createFieldWrites(
     return duplicateResultOf(items, copy.copies, copy.dropped);
   };
 
+  /**
+   * The pages a repeat is asked for, each as the document has it: every page, or the ones
+   * named, in the order given. `not-found` for one the document doesn't have, and
+   * `invalid-input` for what names no pages.
+   */
+  const pagesOf = (pages: FormRepeatOptions['pages']): readonly FormRepeatPage[] => {
+    if (pages === 'all') return ctx.document()?.pages ?? [];
+    if (!Array.isArray(pages)) {
+      throw new PluginError('invalid-input', 'form', "repeat: `pages` is 'all' or a list of pages");
+    }
+    return (pages as readonly (PageRef | number)[]).map((page) => ctx.pageOf(page));
+  };
+
+  const repeat: FormCapability['repeat'] = async (ref, options) => {
+    allow('form.repeat');
+    const { as } = options;
+    if (as !== undefined && as !== 'boxes' && as !== 'fields') {
+      throw new PluginError('invalid-input', 'form', "repeat: `as` is 'boxes' or 'fields'");
+    }
+    const { snapshot } = fields.view();
+    if (!snapshot) throw new PluginError('not-ready', 'form', 'the form is still loading');
+    const pages = pagesOf(options.pages);
+    // The engine's own rule says, before anything is sent, whether the field can be repeated
+    // and whether any page gets anything: counted, not planned.
+    let scope: FormRepeatScope;
+    try {
+      scope = formRepeatScopeOf({
+        form: snapshot,
+        field: ref,
+        pages,
+        pageOf: (page) => ctx.getPage(page),
+        ...(as ? { as } : {}),
+      });
+    } catch (error) {
+      throw toPluginError('form', error);
+    }
+    // No page to go on: nothing to stage, and no step of the history.
+    if (scope.count === 0) return { fields: [], widgets: [], dropped: [] };
+    // One op, whatever the number of pages: the engine makes the copies in one pass.
+    const change = stage('repeat', {
+      type: 'forms.repeat',
+      field: scope.field.ref,
+      pages: options.pages === 'all' ? 'all' : pages.map((page) => page.ref),
+      ...(as ? { as } : {}),
+    });
+    const item = await answer<'forms.repeat'>(change, options);
+    return { fields: item.fields, widgets: item.widgets, dropped: item.dropped };
+  };
+
+  const canRepeat: FormCapability['canRepeat'] = (ref) => {
+    if (!ctx.allows(MODIFY)) return false;
+    const index = fields.view();
+    const field = fieldByRef(index, ref);
+    return (
+      field !== null &&
+      index.snapshot !== null &&
+      formRepeatRefusalOf(index.snapshot, field) === null
+    );
+  };
+
   /** The fields `refs` name, in their order; `not-found` for one the form doesn't have. */
   const fieldsOf = (refs: readonly FormFieldRef[]): FormField[] => {
     const index = fields.view();
@@ -419,6 +485,8 @@ export function createFieldWrites(
       addWidget,
       duplicate,
       duplicateWidgets,
+      repeat,
+      canRepeat,
       moveToGroup,
       assign,
       update: async (ref, patch, options) => {
@@ -491,10 +559,10 @@ export function createFieldWrites(
 }
 
 /**
- * What a duplicate of widgets resolves, read off the engine's answer: the
- * fields it made and each field that got a new button, as they are after the
- * last op that named them; the copies' rows, in the order their originals
- * were given; and what was left out, here and by the engine.
+ * What a duplicate of widgets resolves, read off the engine's
+ * answer: the fields it made and each field that got a new widget, as they
+ * are after the last op that named them; the copies' rows, in the order
+ * `copies` names them; and what was left out, here and by the engine.
  */
 function duplicateResultOf(
   items: readonly ChangeItem[],

@@ -246,6 +246,26 @@ function withoutSplitRow(index: FieldIndex, field: FormField): FieldIndex {
   return row ? removeWidgets(index, [{ ref: row.ref, objectNumber: own, page: row.page }]) : index;
 }
 
+/**
+ * The index without the rows of the widgets an event changed that no page shows any more.
+ * The event's rows are every changed widget a page still shows, so one without a row is gone:
+ * a widget taken out of its field stays on its page and has its row, and one whose adding was
+ * undone, alone or with a repeat's others, has none.
+ */
+function withoutGoneWidgets(
+  index: FieldIndex,
+  event: {
+    readonly widgets: readonly WidgetAnnotation[];
+    readonly meta: { readonly changedWidgets: readonly FormWidget[] };
+  },
+): FieldIndex {
+  const shown = new Set(event.widgets.map(widgetNumber));
+  return removeWidgets(
+    index,
+    event.meta.changedWidgets.filter((widget) => !shown.has(widget.objectNumber)),
+  );
+}
+
 function foldFormFacts(index: FieldIndex, event: DocumentEvent): FieldIndex | MirrorReload {
   switch (event.type) {
     case 'forms.widgetAdded':
@@ -253,8 +273,12 @@ function foldFormFacts(index: FieldIndex, event: DocumentEvent): FieldIndex | Mi
         upsertWidgets(upsertFields(index, [event.field]), event.widgets),
         event.field,
       );
-    case 'forms.valueSet':
     case 'forms.widgetRemoved':
+      return upsertWidgets(
+        withoutGoneWidgets(upsertFields(index, [event.field]), event),
+        event.widgets,
+      );
+    case 'forms.valueSet':
     case 'forms.restored':
       return upsertWidgets(upsertFields(index, [event.field]), event.widgets);
     case 'forms.updated':

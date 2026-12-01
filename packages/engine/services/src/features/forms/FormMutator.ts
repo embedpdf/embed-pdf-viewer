@@ -16,9 +16,12 @@ import type {
   ListPosition,
   MutationMeta,
   PdfCoordinates,
+  WidgetFlags,
   WidgetPlacement,
 } from '@embedpdf/engine-core/runtime';
 import {
+  addedToggleStates,
+  addedWidgetChecked,
   assertTakesImage,
   assertTakesImageDraft,
   assignmentAfter,
@@ -43,19 +46,20 @@ import {
   reorderedList,
   scriptsOfFormat,
   takesImageWriteOf,
+  toPageRef,
   valueEntriesEqual,
   type FormValueEntry,
   type ToggleFieldWidget,
 } from '@embedpdf/engine-core/runtime';
 import type { AnnotationActor, AnnotationRef, PlacedWidget } from '@embedpdf/engine-core/runtime';
-import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
+import { NULL_PTR, type PdfRuntimeModule, type Ptr } from '@embedpdf/engine-runtime';
 
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
 import { withI32Array, withScratch, withScratchN } from '../../runtime/memory/scratch';
 import { U64_BYTES, pokeU64 } from '../../runtime/memory/u64';
 import { fontWriteContext, type FontRegistrar } from '../fonts';
-import { createUnattachedWidget } from './internal/authorWidget';
+import { createUnattachedWidget, writeWidgetFlags } from './internal/authorWidget';
 import { flagMasks } from './internal/fieldFlagBits';
 import { acquireFormModel } from './internal/formModelCache';
 import { assertFieldNotLocked, fieldLocksOf, readFieldLocks } from './internal/signatureLocks';
@@ -404,6 +408,25 @@ export class FormMutator {
       readonly widgetObjectNumbers?: readonly number[];
     } = {},
   ): { field: FormField<PdfCoordinates>; calculationOrder: OrderChange | null } {
+    const { objectNumber, calculationOrder } = this.writeField(draft, signal, actor, numbers);
+    return { field: this.readBackField(objectNumber), calculationOrder };
+  }
+
+  /**
+   * {@link createField} without reading the field back: its object number
+   * and its widgets, in `draft.widgets` order. For a caller that makes many
+   * fields and reads them once at the end, since each read after a write
+   * builds the form's model again.
+   */
+  writeField(
+    draft: FormFieldDraft<PdfCoordinates>,
+    signal: AbortSignal,
+    actor: AnnotationActor,
+    numbers: {
+      readonly objectNumber?: number;
+      readonly widgetObjectNumbers?: readonly number[];
+    } = {},
+  ): { objectNumber: number; widgets: FormWidget[]; calculationOrder: OrderChange | null } {
     throwIfAborted(signal);
     const { fn } = this.runtime;
     const docPtr = this.session.requireDocPtr();
@@ -412,7 +435,8 @@ export class FormMutator {
       placedWidgetOf(fitWidgetToFamily(draft.kind, placement)),
     );
     const pageIndexes = placements.map((placement) => this.preflightPlacement(placement));
-    const onStates = placements.map((placement) => onStateOf(draft.kind, placement));
+    // A new field names no values in a list: each checkbox's or radio button's on-state is its value.
+    const onStates = placements.map((placement) => exportValueOf(draft.kind, placement));
     // The default is checked against the draft before anything is written,
     // and so are who fills it in, the purpose, the placeholder, the format
     // and whether it takes an image.
@@ -470,7 +494,7 @@ export class FormMutator {
     if (placeholder !== null) {
       writeFieldPlaceholder(this.runtime, docPtr, fieldObjectNumber, placeholder);
     }
-    placements.forEach((placement, at) => {
+    const widgets = placements.map((placement, at) => {
       const widgetObjectNumber = createUnattachedWidget(
         this.runtime,
         docPtr,
@@ -484,17 +508,25 @@ export class FormMutator {
       );
       // A new field is never merged, so no split number is needed.
       if (
-        !fn.EPDFForm_AttachWidget(docPtr, fieldObjectNumber, widgetObjectNumber, onStates[at]!, 0)
+        !fn.EPDFForm_AttachWidget(
+          docPtr,
+          fieldObjectNumber,
+          widgetObjectNumber,
+          onStates[at]!,
+          NULL_PTR, // the value is the on-state name
+          0,
+        )
       ) {
         throw new EngineError(EngineErrorCode.Unknown, 'widget adoption failed');
       }
+      return formWidget(widgetObjectNumber, placement.page);
     });
     const calculationOrder = this.followCalculateScript(
       fieldObjectNumber,
       draft.actions?.calculate,
     );
     this.session.invalidateDerived();
-    return { field: this.readBackField(fieldObjectNumber), calculationOrder };
+    return { objectNumber: fieldObjectNumber, widgets, calculationOrder };
   }
 
   /** EPDFForm_DeleteField: unlink the field and detach its kid widgets. */
@@ -970,6 +1002,79 @@ export class FormMutator {
   }
 
   /**
+   * Delete several terminal fields and their widgets as one write, each as
+   * {@link deleteField} deletes one. Every field is read and checked before
+   * the first write, the calculation order is written once, and each widget
+   * leaves its page by its own entry in the page's annotations, so the form
+   * is read once however many fields go.
+   */
+  deleteFields(
+    refs: readonly FormFieldRef[],
+    signal: AbortSignal,
+  ): { removedWidgets: FormWidget[]; calculationOrder: OrderChange | null } {
+    throwIfAborted(signal);
+    const { fn } = this.runtime;
+    const docPtr = this.session.requireDocPtr();
+    const model = acquireFormModel(this.runtime, this.session);
+    const locks = fieldLocksOf(this.runtime, this.session);
+    const targets = refs.map((ref) => {
+      const resolved = resolveFieldRef(this.runtime, model, ref);
+      this.assertWritable(resolved);
+      const before = readFieldAt(this.runtime, model, resolved.fieldIndex, docPtr, locks);
+      return {
+        objectNumber: resolved.fieldObjectNumber,
+        widgets: before.widgets.map((w) => formWidget(w.objectNumber, w.page)),
+      };
+    });
+    const going = new Set(targets.map((target) => target.objectNumber));
+    const orderBefore = readCalculationOrder(this.runtime, model);
+    const orderAfter = orderBefore.filter((objectNumber) => !going.has(objectNumber));
+    const calculationOrder = sameOrder(orderBefore, orderAfter)
+      ? null
+      : { before: orderBefore, after: orderAfter };
+
+    // Apply boundary: nothing after it may throw for caller input or cancellation.
+    throwIfAborted(signal);
+    // A deleted field's calculate script runs no more: the fields leave the
+    // order first, while the order can still name them.
+    if (calculationOrder) writeCalculationOrder(this.runtime, docPtr, orderAfter);
+    for (const { objectNumber } of targets) {
+      if (!this.nativeDeleteField(objectNumber)) {
+        throw new EngineError(EngineErrorCode.InvalidArg, 'field cannot be deleted');
+      }
+    }
+    // The fields are out of the tree; their widgets leave their pages, a page at a time.
+    const removedWidgets = targets.flatMap((target) => target.widgets);
+    const byPage = new Map<number, number[]>();
+    for (const widget of removedWidgets) {
+      if (!widget.ref || !widget.page) continue; // direct or unplaced: no /Annots entry to remove
+      const numbers = byPage.get(widget.page.objectNumber) ?? [];
+      numbers.push(widget.objectNumber);
+      byPage.set(widget.page.objectNumber, numbers);
+    }
+    for (const [pageObjectNumber, numbers] of byPage) {
+      // Promotion keeps every position; the raw remove also deletes the indirect object.
+      promoteInlineAnnotations(this.runtime, this.session, pageObjectNumber);
+      const { pageIndex } = this.session.resolvePageRef(toPageRef(pageObjectNumber));
+      const indexes = numbers
+        .map((number) => fn.EPDFPage_GetAnnotIndexByObjectNumberRaw(docPtr, pageIndex, number))
+        .filter((index) => index >= 0)
+        .sort((left, right) => right - left);
+      // The highest position first, so the positions still to go hold.
+      for (const index of indexes) {
+        if (!fn.EPDFPage_RemoveAnnotRaw(docPtr, pageIndex, index)) {
+          throw new EngineError(
+            EngineErrorCode.Unknown,
+            `a widget could not leave page ${pageObjectNumber}`,
+          );
+        }
+      }
+    }
+    this.session.invalidateDerived();
+    return { removedWidgets, calculationOrder };
+  }
+
+  /**
    * Show a field in one more place: create the widget where the placement
    * says, styled by it, and add it to the field, as one change. A failure
    * after the first write rolls the page and the form back. A push button's
@@ -989,8 +1094,45 @@ export class FormMutator {
       readonly splitObjectNumber?: number;
     } = {},
   ): { field: FormField<PdfCoordinates>; widget: FormWidget } {
+    const { objectNumber, splitObjectNumber } = numbers;
+    const { field, widgets } = this.addWidgets(ref, [{ placement }], signal, {
+      ...(objectNumber !== undefined ? { objectNumbers: [objectNumber] } : {}),
+      ...(splitObjectNumber !== undefined ? { splitObjectNumber } : {}),
+    });
+    return { field, widget: widgets[0]! };
+  }
+
+  /**
+   * Show a field in more places, as one change: each widget as
+   * {@link addWidget} makes one, in the order given, with the flags its
+   * place names. The field is read once before the first write and once
+   * after the last, so the work grows with the places and not with their
+   * square. Every placement is checked before the first write.
+   * `radiosInUnison` tells a radio group to switch its buttons of one value
+   * together. A new checkbox or radio button gets the value its placement
+   * names and an on-state name by {@link addedToggleStates}: the one its
+   * place gives (`onState`, as a repeat keeps its source's), else that of the
+   * field's widgets of its value.
+   */
+  addWidgets(
+    ref: FormFieldRef,
+    places: readonly {
+      readonly placement: WidgetPlacement<PdfCoordinates>;
+      readonly flags?: WidgetFlags;
+      /** A new checkbox's or radio button's on-state name. */
+      readonly onState?: string;
+    }[],
+    signal: AbortSignal,
+    numbers: {
+      /** The new widgets' object numbers, in the order of `places`; the next free ones when absent. */
+      readonly objectNumbers?: readonly number[];
+      /** Where a merged field's widget moves; the next free one when absent. */
+      readonly splitObjectNumber?: number;
+      readonly radiosInUnison?: boolean;
+    } = {},
+  ): { field: FormField<PdfCoordinates>; widgets: FormWidget[] } {
     throwIfAborted(signal);
-    const { fn } = this.runtime;
+    const { fn, mem } = this.runtime;
     const docPtr = this.session.requireDocPtr();
     const model = acquireFormModel(this.runtime, this.session);
     const resolved = resolveFieldRef(this.runtime, model, ref);
@@ -1002,13 +1144,30 @@ export class FormMutator {
       docPtr,
       fieldLocksOf(this.runtime, this.session),
     );
-    const placed = placedWidgetOf(fitWidgetToFamily(before.kind, placement));
-    const fitted =
-      before.kind === 'pushbutton' && before.takesImage
-        ? { ...placed, actions: imageFieldWidgetActions(placed.actions) }
-        : placed;
-    const pageIndex = this.preflightPlacement(fitted);
-    const onState = onStateOf(before.kind, fitted);
+    const takesImage = before.kind === 'pushbutton' && before.takesImage;
+    const fitted = places.map(({ placement }) => {
+      const placed = placedWidgetOf(fitWidgetToFamily(before.kind, placement));
+      return takesImage ? { ...placed, actions: imageFieldWidgetActions(placed.actions) } : placed;
+    });
+    const pageIndexes = fitted.map((placement) => this.preflightPlacement(placement));
+    // A checkbox's or radio button's value, and its on-state name; '' for other kinds.
+    const values = fitted.map((placement) => exportValueOf(before.kind, placement));
+    const toggle = before.kind === 'checkbox' || before.kind === 'radio';
+    const onStates = toggle
+      ? addedToggleStates(
+          before,
+          values,
+          places.map((place) => place.onState),
+        )
+      : values;
+    const { objectNumbers } = numbers;
+    if (objectNumbers && objectNumbers.length !== places.length) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `one widget object number per widget: ${objectNumbers.length} for ${places.length}`,
+        { details: { field: 'objectNumbers' } },
+      );
+    }
     // Read before a merged field splits below: the drawing is its own object
     // and keeps its number.
     const image = before.kind === 'pushbutton' && before.hasImage ? this.imageOf(before) : 0;
@@ -1016,7 +1175,7 @@ export class FormMutator {
     // a new number in the same place in that page's /Annots.
     const mergedPage =
       before.widgets.find((w) => w.objectNumber === resolved.fieldObjectNumber)?.page ?? null;
-    if (numbers.objectNumber !== undefined) this.session.claimObjectNumber(numbers.objectNumber);
+    for (const number of objectNumbers ?? []) this.session.claimObjectNumber(number);
     // The split number is used only when the field is merged.
     const splitObjectNumber = mergedPage ? numbers.splitObjectNumber : undefined;
     if (splitObjectNumber !== undefined) this.session.claimObjectNumber(splitObjectNumber);
@@ -1024,29 +1183,92 @@ export class FormMutator {
 
     // A failure from here on aborts the job's layer transaction.
     if (mergedPage) promoteInlineAnnotations(this.runtime, this.session, mergedPage.objectNumber);
-    const widgetObjectNumber = createUnattachedWidget(
-      this.runtime,
-      docPtr,
-      pageIndex,
-      fitted,
-      numbers.objectNumber,
-      fontWriteContext(this.runtime, this.session, this.fonts),
-    );
-    if (
-      !fn.EPDFForm_AttachWidget(
-        docPtr,
-        resolved.fieldObjectNumber,
-        widgetObjectNumber,
-        onState,
-        splitObjectNumber ?? 0, // 0: the next free one
-      )
-    ) {
-      throw new EngineError(EngineErrorCode.InvalidArg, 'the widget could not join the field');
+    if (numbers.radiosInUnison) {
+      const { setBits, clearBits } = flagMasks({ radiosInUnison: true });
+      fn.EPDFForm_SetFieldFlags(docPtr, resolved.fieldObjectNumber, setBits, clearBits);
     }
-    const widget = formWidget(widgetObjectNumber, placement.page);
-    if (image !== 0) setWidgetIcon(this.runtime, this.session, widget.ref!, image);
+    const fonts = fontWriteContext(this.runtime, this.session, this.fonts);
+    const widgets = fitted.map((placement, at) => {
+      const widgetObjectNumber = createUnattachedWidget(
+        this.runtime,
+        docPtr,
+        pageIndexes[at]!,
+        placement,
+        objectNumbers?.[at],
+        fonts,
+      );
+      // The value goes in the field's list of values (/Opt) when it has one.
+      const valuePtr = toggle ? mem.writeU16String(values[at]!) : NULL_PTR;
+      let joined: boolean;
+      try {
+        joined = fn.EPDFForm_AttachWidget(
+          docPtr,
+          resolved.fieldObjectNumber,
+          widgetObjectNumber,
+          onStates[at]!,
+          valuePtr,
+          // Only the first widget splits a merged field. 0: the next free one.
+          (at === 0 ? splitObjectNumber : undefined) ?? 0,
+        );
+      } finally {
+        if (valuePtr !== NULL_PTR) mem.free(valuePtr);
+      }
+      if (!joined) {
+        throw new EngineError(EngineErrorCode.InvalidArg, 'the widget could not join the field');
+      }
+      const widget = formWidget(widgetObjectNumber, placement.page);
+      if (image !== 0) setWidgetIcon(this.runtime, this.session, widget.ref!, image);
+      const flags = places[at]!.flags;
+      if (flags) writeWidgetFlags(this.runtime, this.session, widget, flags);
+      return widget;
+    });
+    // The field shows one value in every place: a new checkbox or radio
+    // button is on where the ones of its value are.
+    const added = values.map((value) => addedWidgetChecked(before, value, numbers.radiosInUnison));
+    if (added.some(Boolean)) {
+      const states = [...(before.widgets as ToggleFieldWidget[]).map((w) => w.checked), ...added];
+      const written = this.withChangedWidgets((buf, cap, countPtr) =>
+        withI32Array(
+          this.runtime.mem,
+          states.map((checked) => (checked ? 1 : 0)),
+          (checkedPtr, count) =>
+            fn.EPDFForm_SetFieldWidgetsChecked(
+              docPtr,
+              resolved.fieldObjectNumber,
+              checkedPtr,
+              count,
+              buf,
+              cap,
+              countPtr,
+            ),
+        ),
+      );
+      if (written === null) {
+        throw new EngineError(
+          EngineErrorCode.Unknown,
+          "the new widgets could not take the field's value",
+        );
+      }
+    }
     this.session.invalidateDerived();
-    return { field: this.readBackField(resolved.fieldObjectNumber), widget };
+    const field = this.readBackField(resolved.fieldObjectNumber);
+    // Each new checkbox or radio button reads back the value it was given; a write the form
+    // reads otherwise is taken back with the job. Other kinds have no value to read.
+    if (toggle) {
+      const valueOf = new Map(
+        field.widgets.map((w) => [w.objectNumber, 'exportValue' in w ? w.exportValue : null]),
+      );
+      for (const [at, widget] of widgets.entries()) {
+        const value = valueOf.get(widget.objectNumber);
+        if (value != null && value !== values[at]) {
+          throw new EngineError(
+            EngineErrorCode.Unknown,
+            `a new widget of '${before.name}' reads '${value}', not '${values[at]}'`,
+          );
+        }
+      }
+    }
+    return { field, widgets };
   }
 
   /** The drawing a push button's image is (`/MK /I`): the first of its places' that has one, or 0. */
@@ -1371,11 +1593,11 @@ function assertPatchFitsFamily(patch: FormFieldPatch, family: FormFieldKind): vo
 }
 
 /**
- * The on-state a new widget of a `kind` field gets: its export value. A
- * radio button needs one other than `'Off'`; a checkbox's is `'Yes'` when
- * left out; other kinds take none.
+ * The export value a new widget of a `kind` field gets. A radio button needs
+ * one other than `'Off'`; a checkbox's is `'Yes'` when left out; other kinds
+ * take none (`''`).
  */
-function onStateOf(family: FormFieldKind, placement: PlacedWidget): string {
+function exportValueOf(family: FormFieldKind, placement: PlacedWidget): string {
   const { exportValue } = placement;
   if (family !== 'checkbox' && family !== 'radio') {
     if (exportValue !== undefined) {

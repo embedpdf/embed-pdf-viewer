@@ -542,6 +542,32 @@ export interface FormDuplicateResult {
   readonly dropped: readonly FormImportDrop[];
 }
 
+/** How `repeat()` repeats a field. */
+export interface FormRepeatOptions {
+  /** The pages the field goes on: `'all'` for every page, or a list, each a ref or an index. */
+  readonly pages: 'all' | readonly (PageRef | number)[];
+  /**
+   * What each page gets: `'boxes'`, one more widget of the same field, or `'fields'`, a new
+   * field. Left out, it follows what the field holds: `'fields'` for an image field, whose
+   * mark is made on each page, and `'boxes'` for every other kind, whose value is one answer.
+   */
+  readonly as?: 'boxes' | 'fields';
+}
+
+/** What `repeat()` resolves. */
+export interface FormRepeatResult {
+  /** The fields that were made, in the pages' order; as widgets, the field as it is now. */
+  readonly fields: readonly FormField[];
+  /**
+   * The new widgets, page by page, each page's in the field's order. A field stored as one
+   * object with its widget gets a widget object of its own as it takes a second one: that
+   * widget, at its new ref, comes first.
+   */
+  readonly widgets: readonly WidgetAnnotation[];
+  /** What was left out, and why. */
+  readonly dropped: readonly FormImportDrop[];
+}
+
 /** Which fields `export()` takes, each whole. Without either, every field. */
 export interface FormExportSelection {
   readonly fields?: readonly FormFieldRef[];
@@ -975,6 +1001,35 @@ export interface FormCapability extends SettingsApi<FormSettings> {
     options?: FormDuplicateOptions & OperationOptions,
   ): Promise<FormDuplicateResult>;
   /**
+   * Show a field at the same place on more pages, `options.pages`: what it shows on the
+   * page of its first widget, on each of them. A place is measured from the top-left corner
+   * of its page as the page is shown, so on a page turned another way a copy stands where
+   * its original is seen and reads the same way; one past the edge of a smaller page is
+   * moved in to stand on it. What a page gets is `options.as`, else what the field holds:
+   *
+   * - `'boxes'`: one more widget of the same field, with the look, the flags and the actions
+   *   of the one it repeats, so every page shows the field's one value. A page the field
+   *   already shows on is left as it is. A radio group's buttons on the other pages go on
+   *   and off with the ones they repeat: the group is told to (`radiosInUnison`). Fires
+   *   `onFieldUpdated` once, for the field.
+   * - `'fields'`: a new field, as `duplicate()` makes one: named after the original, with
+   *   its settings and scripts, empty. Its own page gets none. Fires `onFieldCreated` for
+   *   each.
+   *
+   * It is the engine's `doc.forms.repeat()`: one write whatever the number of pages, and
+   * one step to undo. The copies show when the engine answers. It resolves the fields made,
+   * or the field as it is now, the new widgets and what was left out; with no page to go on,
+   * nothing changes. Rejects `permission-denied` without `doc.forms.modify`,
+   * `invalid-input` for a field that isn't repeated (`canRepeat`) and for more pages than
+   * the engine takes in one call (`details.limit` is `'pages'`), `not-found` for a field or
+   * a page the document doesn't have, `unsupported` against a server older than the verb.
+   * Nothing changes when it rejects.
+   */
+  repeat(
+    ref: FormFieldRef,
+    options: FormRepeatOptions & OperationOptions,
+  ): Promise<FormRepeatResult>;
+  /**
    * Say who this document's groups are, for the people who look at it: the
    * whole list, and an empty one clears it. A field's group is an id in the
    * PDF; its name and its color are the app's, and never written there. The
@@ -1104,6 +1159,12 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   canFill(field: FormFieldRef): boolean;
   /** Whether adding, changing and removing fields is allowed: `doc.forms.modify`. */
   canDesign(): boolean;
+  /**
+   * Whether `repeat()` takes this field: `doc.forms.modify`, and the field shows on a page
+   * and is no signature field, which a signer signs once. `false` for a field the form
+   * doesn't have.
+   */
+  canRepeat(ref: FormFieldRef): boolean;
   /**
    * Whether the user may put a field in this group, with `create()`,
    * `update()` or a tool: `doc.forms.modify`, and the group is the user's

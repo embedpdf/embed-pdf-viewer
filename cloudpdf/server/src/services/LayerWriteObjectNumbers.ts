@@ -55,6 +55,12 @@ export const OBJECT_NUMBER_ESTIMATES = {
    * checkbox six, a radio group about five a button. Room for a group of six.
    */
   copiedFields: (count: number) => 32 * count,
+  /**
+   * The pages a field is repeated on. A page gets a widget and its
+   * appearances for each widget repeated, and a field too when it gets a
+   * field of its own: as a copied field, room for a group of six.
+   */
+  repeatedPages: (count: number) => 32 * count,
 } as const;
 
 /**

@@ -15,6 +15,7 @@ import type {
   PageScaleResult,
 } from '@embedpdf/engine-core/runtime';
 import {
+  DEFAULT_BUNDLE_LIMITS,
   EngineError,
   EngineErrorCode,
   changeFingerprint,
@@ -1776,7 +1777,10 @@ export class LayerService {
         input.docId,
         input.layerName,
         () => ({
-          estimate: objectNumberEstimateOf(input.changes),
+          estimate: objectNumberEstimateOf(
+            input.changes,
+            (input.limits ?? DEFAULT_BUNDLE_LIMITS).pages,
+          ),
           named: numbersNamedBy(input.changes.filter(({ opId }) => !kept.has(opId))),
         }),
         async (current) => {
