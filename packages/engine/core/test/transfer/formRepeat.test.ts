@@ -441,29 +441,39 @@ describe('planFormRepeats: what it refuses', () => {
     ).toThrowError(expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }));
   });
 
-  test('a group whose values a list names repeats as fields only', () => {
+  test("a group whose values a list names repeats as boxes, each copy with its source's on-state", () => {
+    const button = (objectNumber: number, exportValue: string, onState: string) => ({
+      ref: widgetRef(objectNumber),
+      objectNumber,
+      page: HOME.ref,
+      exportValue,
+      onState,
+      checked: false,
+    });
     const listed = {
       ...text(10, 'choice', [[11, HOME.ref]]),
       kind: 'radio',
       radiosInUnison: false,
       noToggleToOff: true,
-      widgets: [
-        {
-          ref: widgetRef(11),
-          objectNumber: 11,
-          page: HOME.ref,
-          exportValue: 'pick-a',
-          onState: '0',
-          checked: false,
-        },
-      ],
+      hasValuesList: true,
+      widgets: [button(11, 'pick-a', '0'), button(12, 'pick-b', '1')],
     } as unknown as FormField;
-    const form = formOf([listed], [row(11, { fieldKind: 'radio' })]);
-    expect(formRepeatRefusalOf(form, listed)).toMatch(/\/Opt/);
-    expect(formRepeatRefusalOf(form, listed, 'fields')).toBeNull();
-    expect(() => plan(form, fieldRef(10))).toThrowError(
-      expect.objectContaining({ code: EngineErrorCode.InvalidArg }),
+    const form = formOf(
+      [listed],
+      [row(11, { fieldKind: 'radio' }), row(12, { fieldKind: 'radio' })],
     );
+    expect(formRepeatRefusalOf(form, listed)).toBeNull();
+    const planned = plan(form, fieldRef(10), { pages: [SECOND] });
+    expect(
+      planned.widgets.map(({ placement, onState }) => ({
+        value: placement.exportValue,
+        onState,
+      })),
+    ).toEqual([
+      { value: 'pick-a', onState: '0' },
+      { value: 'pick-b', onState: '1' },
+    ]);
+    expect(planned.unison).toBe(true);
     expect(plan(form, fieldRef(10), { as: 'fields', pages: [SECOND] }).creates).toHaveLength(1);
   });
 

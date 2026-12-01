@@ -67,6 +67,7 @@ const agree: FormField = {
   defaultValueEntry: { kind: 'none' },
   checked: false,
   exportValue: 'Yes',
+  hasValuesList: false,
   widgets: [toggle(11, 'Yes'), toggle(12, 'Yes')],
 };
 
@@ -80,6 +81,7 @@ const size: FormField = {
   value: 'Off',
   radiosInUnison: false,
   noToggleToOff: false,
+  hasValuesList: false,
   widgets: [toggle(21, 'S'), toggle(22, 'L')],
 };
 

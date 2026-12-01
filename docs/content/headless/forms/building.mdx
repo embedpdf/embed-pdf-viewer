@@ -688,8 +688,8 @@ Pass `as: 'boxes'` or `as: 'fields'` to choose yourself.
   a new field each time.
 - **A radio group** is a value: its buttons go on the other pages with the same values, and
   `repeat()` turns on the group's `radiosInUnison`, so the buttons of one value go on and off
-  together. A checkbox or radio group whose values the PDF names in a list (`/Opt`) takes no new
-  box: `canRepeat()` is false for it, and with `as: 'fields'` each page gets a group of its own.
+  together. That holds for a checkbox or radio group whose values the PDF names in a list
+  (`/Opt`) too.
 - **A new box** has the look, the flags and the actions of the one it repeats, and shows the
   picture an image field holds.
 - **A new field** is what [`duplicate()`](#copy-fields) makes: the original's settings, look and

@@ -41,6 +41,7 @@ const RADIO: FormField = {
   value: 'male',
   radiosInUnison: false,
   noToggleToOff: false,
+  hasValuesList: false,
   widgets: [
     {
       ref: {
@@ -191,6 +192,15 @@ describe('form schemas', () => {
     // Closed: an assignment this client doesn't know is no field it can read.
     const unknown = { ...RADIO, assignment: { kind: 'everyone' } };
     expect(FormFieldDTOSchema.safeParse(unknown).success).toBe(false);
+  });
+
+  test('a group from a server older than `hasValuesList` reads as naming no list', () => {
+    const { hasValuesList: _list, ...older } = RADIO as unknown as Record<string, unknown>;
+    expect(FormFieldDTOSchema.parse(older)).toEqual(RADIO);
+    const listed = { ...RADIO, hasValuesList: true };
+    expect(FormFieldDTOSchema.parse(listed)).toEqual(listed);
+    // A field of another kind gets no such member.
+    expect(FormFieldDTOSchema.parse(LISTBOX)).toEqual(LISTBOX);
   });
 
   test('a draft and a patch take a purpose, or null for none, and none with space around it', () => {

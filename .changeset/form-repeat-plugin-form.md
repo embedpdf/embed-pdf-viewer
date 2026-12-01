@@ -12,6 +12,4 @@ What is repeated is what the field shows on the page of its first widget, every 
 
 It resolves `{ fields, widgets, dropped }` (`FormRepeatResult`): the new fields in the pages' order, or for widgets the field as it is now; the new widgets; and what was left out, such as a script without `doc.forms.script`. It needs `doc.forms.modify`. The copies show when the engine answers, and it fires `onFieldUpdated` once for the field, or `onFieldCreated` for each new field. One call reaches at most as many pages as the engine takes (2,000 by default): more is rejected with `invalid-input`, `details.limit` is `'pages'`, and nothing is made. Against a server older than the verb it rejects with `unsupported`.
 
-`canRepeat()` is false for a checkbox or radio group whose values a list in the field names (`/Opt`): it takes no new widget. `repeat(ref, { pages, as: 'fields' })` still gives each page a group of its own.
-
 The form's mirror now drops the row of a widget whose adding was undone: after an undo of `addWidget()`, or of a repeat, `getWidget()` no longer answers the widget that went.

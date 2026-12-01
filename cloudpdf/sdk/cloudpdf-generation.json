@@ -5,7 +5,7 @@
   "source": {
     "repository": "embedpdf/embed-pdf-viewer",
     "openapi": "cloudpdf/contract/openapi.json",
-    "openapiSha256": "5afb8cf920161bdde26dd4d9530a6d32da917809d33692da17590d765d1b5dbe",
+    "openapiSha256": "14be9d39887cffc4e5f92b7100bbaa8b81d608f65d694dc8374e462f3e67784b",
     "gitCommit": null,
     "gitCommitIsDirty": null
   },

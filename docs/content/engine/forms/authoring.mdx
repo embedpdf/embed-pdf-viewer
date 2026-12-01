@@ -603,9 +603,11 @@ const { field: updated } = await doc.forms.addWidget(field.ref, {
 The field now shows in both places, with the same value. For a radio group, pass the new
 button's `exportValue` in the same object; a checkbox widget gets `'Yes'` when you leave it out.
 A new checkbox widget is checked when the widgets of its value are, and so is a new button of a
-radio group with `radiosInUnison`. A checkbox or radio group whose values the PDF names in a list
-in the field (`/Opt`) takes no new widget: the list names each widget's value by its place, and a
-new one has no entry there. `addWidget()` refuses it with `InvalidArg`.
+radio group with `radiosInUnison`. A checkbox or radio group may name its values in a list in the
+field (`/Opt`), as Acrobat does for values that repeat or aren't plain names: a widget's value is
+the list's entry at its place, and its on-state only a key (`'0'`, `'1'`). The new widget's value
+goes in that list. Its on-state is the one the group's widgets of that value have, so they go on
+together, and for a value the group doesn't have yet, the lowest number none of them uses.
 
 A push button that holds an [image](#a-button-with-an-image) puts it in the new place too, as a
 text field shows its value there. Where it shows is the new place's own `layout`, which you give
@@ -710,9 +712,8 @@ What a page gets follows from what the field holds:
   pages were added reaches only the new ones. As fields, every page but the field's own gets a
   new field each time.
 - **A radio group** gets `radiosInUnison` in the same change, so its buttons of one value go on
-  and off together on every page. A checkbox or radio group whose values the PDF names in a list
-  (`/Opt`) takes no new widget, as with `addWidget()`: as boxes it is refused with `InvalidArg`,
-  and as fields each page gets a group of its own.
+  and off together on every page. A copy keeps the value and the on-state of the one it repeats,
+  also in a checkbox or radio group that names its values in a list (`/Opt`).
 - **`'all'` is read when the change is applied,** so a page someone added a moment ago is in it.
 
 It resolves:

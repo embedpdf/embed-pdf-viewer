@@ -367,7 +367,7 @@ export interface PdfFunctions {
   EPDFFontResolution_GetWeight: (arg0: Ptr, arg1: number) => number;
   EPDFFontResolution_IsDegraded: (arg0: Ptr, arg1: number) => boolean;
   EPDFFontResolution_IsItalic: (arg0: Ptr, arg1: number) => boolean;
-  EPDFForm_AttachWidget: (arg0: Ptr, arg1: number, arg2: number, arg3: string, arg4: number) => boolean;
+  EPDFForm_AttachWidget: (arg0: Ptr, arg1: number, arg2: number, arg3: string, arg4: Ptr, arg5: number) => boolean;
   EPDFForm_ClearFieldEmbedMetadata: (arg0: Ptr, arg1: number) => boolean;
   EPDFForm_ClearFieldEmbedMetadataKey: (arg0: Ptr, arg1: number, arg2: string) => boolean;
   EPDFForm_CloseModel: (arg0: Ptr) => void;
@@ -415,6 +415,7 @@ export interface PdfFunctions {
   EPDFForm_GetFormKind: (arg0: Ptr) => number;
   EPDFForm_GetNeedAppearances: (arg0: Ptr) => boolean;
   EPDFForm_HasFieldEmbedMetadata: (arg0: Ptr, arg1: number) => boolean;
+  EPDFForm_HasFieldValuesList: (arg0: Ptr, arg1: number) => boolean;
   EPDFForm_ImportFieldRaw: (arg0: Ptr, arg1: Ptr, arg2: number) => boolean;
   EPDFForm_IsFieldOptionSelected: (arg0: Ptr, arg1: number, arg2: number) => boolean;
   EPDFForm_IsFieldWidgetChecked: (arg0: Ptr, arg1: number, arg2: number) => boolean;
@@ -1471,7 +1472,7 @@ EPDFFontResolution_GetSource 3 1 3
 EPDFFontResolution_GetWeight 3 1 3
 EPDFFontResolution_IsDegraded 0 1 3
 EPDFFontResolution_IsItalic 0 1 3
-EPDFForm_AttachWidget 0 1 3 3 2 3
+EPDFForm_AttachWidget 0 1 3 3 2 1 3
 EPDFForm_ClearFieldEmbedMetadata 0 1 3
 EPDFForm_ClearFieldEmbedMetadataKey 0 1 3 2
 EPDFForm_CloseModel - 1
@@ -1519,6 +1520,7 @@ EPDFForm_GetFieldWidgetRect 0 1 3 3 1
 EPDFForm_GetFormKind 3 1
 EPDFForm_GetNeedAppearances 0 1
 EPDFForm_HasFieldEmbedMetadata 0 1 3
+EPDFForm_HasFieldValuesList 0 1 3
 EPDFForm_ImportFieldRaw 0 1 1 3
 EPDFForm_IsFieldOptionSelected 0 1 3 3
 EPDFForm_IsFieldWidgetChecked 0 1 3 3

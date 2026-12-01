@@ -21949,6 +21949,10 @@
               },
               "exportValue": {
                 "type": "string"
+              },
+              "hasValuesList": {
+                "type": "boolean",
+                "description": "Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for values that repeat or aren't plain names: each widget's `exportValue` is then the list's entry at its place, and its `onState` only a key."
               }
             },
             "required": [
@@ -21976,7 +21980,8 @@
               "widgets",
               "kind",
               "checked",
-              "exportValue"
+              "exportValue",
+              "hasValuesList"
             ],
             "additionalProperties": false
           },
@@ -22067,6 +22072,10 @@
               },
               "noToggleToOff": {
                 "type": "boolean"
+              },
+              "hasValuesList": {
+                "type": "boolean",
+                "description": "Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for values that repeat or aren't plain names: each widget's `exportValue` is then the list's entry at its place, and its `onState` only a key."
               }
             },
             "required": [
@@ -22095,7 +22104,8 @@
               "kind",
               "value",
               "radiosInUnison",
-              "noToggleToOff"
+              "noToggleToOff",
+              "hasValuesList"
             ],
             "additionalProperties": false
           },

@@ -18,6 +18,7 @@ import type { FormFieldPatch } from './patch';
 import type { FormField, FormFieldOption, FormFieldWidget, ToggleFieldWidget } from './field';
 import { FIELD_PLACEHOLDER_MAX_LENGTH, isFieldPlaceholder, withPlaceholder } from './placeholder';
 import { FIELD_PURPOSE_MAX_LENGTH, isFieldPurpose } from './purpose';
+import { withValuesList } from './valuesList';
 import type { FormKind, FormSnapshot } from './snapshot';
 import type { FormFieldValue } from './value';
 import type { FormValueEntry } from './value-entry';
@@ -204,6 +205,13 @@ export const FormFieldDTOSchema: z.ZodType<FormField> = withCatchAll(
       kind: z.literal('checkbox'),
       checked: z.boolean(),
       exportValue: z.string(),
+      hasValuesList: z
+        .boolean()
+        .describe(
+          "Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for " +
+            "values that repeat or aren't plain names: each widget's `exportValue` is then the " +
+            "list's entry at its place, and its `onState` only a key.",
+        ),
       widgets: z.array(ToggleFieldWidgetSchema),
     }),
     z.object({
@@ -212,6 +220,13 @@ export const FormFieldDTOSchema: z.ZodType<FormField> = withCatchAll(
       value: z.string(),
       radiosInUnison: z.boolean(),
       noToggleToOff: z.boolean(),
+      hasValuesList: z
+        .boolean()
+        .describe(
+          "Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for " +
+            "values that repeat or aren't plain names: each widget's `exportValue` is then the " +
+            "list's entry at its place, and its `onState` only a key.",
+        ),
       widgets: z.array(ToggleFieldWidgetSchema),
     }),
     z.object({
@@ -257,7 +272,9 @@ export const FormFieldDTOSchema: z.ZodType<FormField> = withCatchAll(
   'unknown',
   (field) => ({ ...field, rawValue: typeof field.rawValue === 'string' ? field.rawValue : '' }),
   (field) =>
-    withLockedBy(withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(field))))),
+    withValuesList(
+      withLockedBy(withPlaceholder(withAssignment(withButtonImage(withPurposeAndFormat(field))))),
+    ),
 ).describe(
   'A form field, by its `family`. A newer server can add families: read one your client ' +
     "doesn't know as `unknown`, keeping the fields every field has, with `rawValue` an empty " +

@@ -56,7 +56,7 @@ export function createTimestampField(
     }
     if (
       widgetObjectNumber <= 0 ||
-      !fn.EPDFForm_AttachWidget(docPtr, fieldObjectNumber, widgetObjectNumber, '', 0)
+      !fn.EPDFForm_AttachWidget(docPtr, fieldObjectNumber, widgetObjectNumber, '', NULL_PTR, 0)
     ) {
       throw new EngineError(
         EngineErrorCode.Unknown,

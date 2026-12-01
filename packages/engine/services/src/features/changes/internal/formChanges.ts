@@ -44,6 +44,7 @@ import {
   type WidgetAnnotation,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
+import { NULL_PTR } from '@embedpdf/engine-runtime';
 
 import {
   assertNewNameFree,
@@ -385,20 +386,26 @@ function addedWidgetsStep(
     guards: [],
     kids: [],
     states: [],
+    values: [],
     widgets: [],
     captures: [],
   };
-  // Each widget's on-state, which joining the field again takes (empty for a kind without one).
+  // Each widget's on-state and value, which joining the field again takes (empty for a kind
+  // without them).
   const { field } = readFieldByNumber(ctx, fieldObjectNumber);
-  const stateOf = new Map(
-    field.widgets.map((w) => [w.objectNumber, 'onState' in w ? w.onState : '']),
+  const toggleOf = new Map(
+    field.widgets.map((w) => [
+      w.objectNumber,
+      'onState' in w ? { state: w.onState, value: w.exportValue } : null,
+    ]),
   );
   const made = madeOf(step);
   return {
     ...step,
     guards: widgetGuards(ctx, made),
     kids: field.widgets.map((widget) => widget.objectNumber),
-    states: made.map((widget) => stateOf.get(widget.objectNumber) ?? ''),
+    states: made.map((widget) => toggleOf.get(widget.objectNumber)?.state ?? ''),
+    values: made.map((widget) => toggleOf.get(widget.objectNumber)?.value ?? ''),
   };
 }
 
@@ -554,9 +561,25 @@ export function addedWidgetsBack(ctx: ChangeContext, step: AddedWidgetsStep): Do
     }
     ctx.session.invalidateDerived();
     const reverted = revertObjects(ctx.runtime, ctx.session, step.objects);
-    // Each widget joins the field's own list again, in its order, then reads as it did.
+    // Each widget joins the field's own list again, in its order, its value back in a list of
+    // values the field has (/Opt), then reads as it did.
     made.forEach((widget, at) => {
-      if (!fn.EPDFForm_AttachWidget(docPtr, field, widget.objectNumber, step.states[at] ?? '', 0)) {
+      const value = step.values[at] ?? '';
+      const valuePtr = value !== '' ? mem.writeU16String(value) : NULL_PTR;
+      let joined: boolean;
+      try {
+        joined = fn.EPDFForm_AttachWidget(
+          docPtr,
+          field,
+          widget.objectNumber,
+          step.states[at] ?? '',
+          valuePtr,
+          0,
+        );
+      } finally {
+        if (valuePtr !== NULL_PTR) mem.free(valuePtr);
+      }
+      if (!joined) {
         throw new EngineError(EngineErrorCode.Unknown, 'a widget could not join its field again');
       }
     });
