@@ -78,6 +78,53 @@ const LISTED_RADIO_PDF = pdfOf([
   '<< /Length 0 >>\nstream\n\nendstream',
 ]);
 
+/**
+ * Two pages of 300 × 300, and a text field `name` (7) whose list of widgets
+ * is an object of its own (`/Kids 8 0 R`), holding one widget (9) on page 3.
+ */
+const LISTED_KIDS_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R] >> >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [9 0 R] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
+  '<< /Length 0 >>\nstream\n\nendstream',
+  '<< /Length 0 >>\nstream\n\nendstream',
+  '<< /FT /Tx /T (name) /V (Ann) /Kids 8 0 R >>',
+  '[9 0 R]',
+  '<< /Type /Annot /Subtype /Widget /Parent 7 0 R /Rect [40 240 140 260] /P 3 0 R /F 4 >>',
+]);
+
+/** Two pages of 300 × 300; page 3 holds two fields stored as one object with their widget: `name` (5) and `other` (6). */
+const TWO_MERGED_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>',
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [5 0 R 6 0 R] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [40 240 140 260] /P 3 0 R /F 4 >>',
+  '<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /Rect [40 200 140 220] /P 3 0 R /F 4 >>',
+]);
+
+/**
+ * The last version a saved file holds of the array object `objectNumber`, by
+ * the numbers it refers to, and those of them the file has no object for.
+ * Read from the file's text: an array kept in a compressed object stream
+ * fails the read instead of passing it.
+ */
+function savedArrayOf(
+  bytes: Uint8Array,
+  objectNumber: number,
+): { refs: number[]; missing: number[] } {
+  const text = new TextDecoder('latin1').decode(bytes);
+  const present = new Set([...text.matchAll(/(\d+) 0 obj/g)].map((match) => Number(match[1])));
+  const versions = [
+    ...text.matchAll(new RegExp(`(?:^|\\s)${objectNumber} 0 obj\\s*\\[([^\\]]*)\\]`, 'g')),
+  ];
+  const last = versions[versions.length - 1];
+  if (!last) throw new Error(`the saved file has no array object ${objectNumber} in its text`);
+  const refs = [...last[1]!.matchAll(/(\d+) 0 R/g)].map((match) => Number(match[1]));
+  return { refs, missing: refs.filter((ref) => !present.has(ref)) };
+}
+
 const FIRST = toPageRef(3);
 const SECOND = toPageRef(4);
 const TURNED = toPageRef(5);
@@ -507,6 +554,75 @@ export function runFormRepeatConformance(
           expect(await doc.forms.list()).toEqual(before);
         }, MERGED_FIELD_PDF);
       }
+    });
+
+    test("an undo takes the new widgets out of the field's own list, wherever the file keeps it", async () => {
+      for (const via of ['repeat', 'addWidget'] as const) {
+        await withDocument(async (doc) => {
+          const field = { kind: 'fqn', name: 'name' } as const;
+          const before = await doc.forms.list();
+          let grown = before;
+          // Three rounds of add and undo, then a redo: the saved list never names a widget the
+          // file doesn't have.
+          for (let round = 0; round < 3; round++) {
+            const opId =
+              via === 'repeat'
+                ? (await doc.forms.repeat(field, { pages: [SECOND] })).meta.opId
+                : (
+                    await doc.apply({
+                      ops: [
+                        {
+                          type: 'forms.addWidget',
+                          field,
+                          placement: { page: SECOND, rect: box(40, 40) },
+                        },
+                      ],
+                    })
+                  ).meta.opId;
+            grown = await doc.forms.list();
+            const undo = await doc.apply({ undoOf: opId });
+            expect(await doc.forms.list()).toEqual(before);
+            expect(savedArrayOf(await doc.download(), 8)).toEqual({ refs: [9], missing: [] });
+            if (round < 2) continue;
+            const redo = await doc.apply({ undoOf: undo.meta.opId });
+            expect(await doc.forms.list()).toEqual(grown);
+            const added = grown.fields[0]!.widgets[1]!.objectNumber;
+            expect(savedArrayOf(await doc.download(), 8)).toEqual({
+              refs: [9, added],
+              missing: [],
+            });
+            await doc.apply({ undoOf: redo.meta.opId });
+            expect(await doc.forms.list()).toEqual(before);
+          }
+        }, LISTED_KIDS_PDF);
+      }
+    });
+
+    test('an undo puts a split field back where its widget stands now', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'name' } as const;
+        const onFirst = async (): Promise<number[]> =>
+          (await doc.forms.list()).widgets
+            .filter((row) => row.page.objectNumber === FIRST.objectNumber)
+            .map((row) => (row.ref.kind === 'objectNumber' ? row.ref.objectNumber : -1));
+        expect(await onFirst()).toEqual([5, 6]);
+        const result = await doc.forms.repeat(field, { pages: [SECOND] });
+        const split = (await doc.forms.get(field)).widgets.find(
+          (widget) => widget.page?.objectNumber === FIRST.objectNumber,
+        )!;
+        // Moved behind the other field after the repeat: the undo keeps that order.
+        await doc.forms.reorderWidgets([split.ref!], 'end');
+        expect(await onFirst()).toEqual([6, split.objectNumber]);
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        expect(await onFirst()).toEqual([6, 5]);
+        // Moved back in front again: the redo splits it where it stands then.
+        await doc.forms.reorderWidgets(
+          [{ kind: 'objectNumber', page: FIRST, objectNumber: 5 }],
+          'start',
+        );
+        await doc.apply({ undoOf: undo.meta.opId });
+        expect(await onFirst()).toEqual([split.objectNumber, 6]);
+      }, TWO_MERGED_PDF);
     });
 
     test('a group whose values a list names takes no new button, and repeats as fields', async () => {

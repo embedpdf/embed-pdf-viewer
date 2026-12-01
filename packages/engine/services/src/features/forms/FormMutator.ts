@@ -1235,16 +1235,21 @@ export class FormMutator {
     this.session.invalidateDerived();
     const field = this.readBackField(resolved.fieldObjectNumber);
     // Each new checkbox or radio button reads back the value it was given: a list in the field
-    // that the check above couldn't see would name it otherwise.
-    for (const [at, widget] of widgets.entries()) {
-      const state = onStates[at]!;
-      const read = field.widgets.find((w) => w.objectNumber === widget.objectNumber);
-      if (state !== '' && read && 'exportValue' in read && read.exportValue !== state) {
-        throw new EngineError(
-          EngineErrorCode.InvalidArg,
-          `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
-          { details: { field: 'field' } },
-        );
+    // that the check above couldn't see would name it otherwise. Other kinds have no value to read.
+    if (onStates.some((state) => state !== '')) {
+      const valueOf = new Map(
+        field.widgets.map((w) => [w.objectNumber, 'exportValue' in w ? w.exportValue : null]),
+      );
+      for (const [at, widget] of widgets.entries()) {
+        const state = onStates[at]!;
+        const value = valueOf.get(widget.objectNumber);
+        if (state !== '' && value != null && value !== state) {
+          throw new EngineError(
+            EngineErrorCode.InvalidArg,
+            `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
+            { details: { field: 'field' } },
+          );
+        }
       }
     }
     return { field, widgets };

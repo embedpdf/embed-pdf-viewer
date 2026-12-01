@@ -451,6 +451,7 @@ export type {
   FormRepeatOptions,
   FormRepeatPage,
   FormRepeatPlan,
+  FormRepeatScope,
   FormRepeatResult,
   PlannedRepeatWidget,
 } from './transfer/formRepeat';
@@ -458,6 +459,7 @@ export {
   formRepeatDefaultOf,
   formRepeatPlaceOf,
   formRepeatRefusalOf,
+  formRepeatScopeOf,
   planFormRepeats,
   valuesNamedByList,
 } from './transfer/formRepeat';

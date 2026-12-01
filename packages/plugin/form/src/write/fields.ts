@@ -21,7 +21,7 @@ import {
   formatWriteOf,
   formRepeatRefusalOf,
   planFormCopies,
-  planFormRepeats,
+  formRepeatScopeOf,
   writesScripts,
   type AnnotationRef,
   type ChangeItem,
@@ -33,7 +33,7 @@ import {
   type FormFieldRef,
   type FormImportDrop,
   type FormRepeatPage,
-  type FormRepeatPlan,
+  type FormRepeatScope,
   type PageRef,
   type WidgetAnnotation,
   type WidgetPlacement,
@@ -361,26 +361,25 @@ export function createFieldWrites(
     if (!snapshot) throw new PluginError('not-ready', 'form', 'the form is still loading');
     const pages = pagesOf(options.pages);
     // The engine's own rule says, before anything is sent, whether the field can be repeated
-    // and whether any page gets anything.
-    let plan: FormRepeatPlan;
+    // and whether any page gets anything: counted, not planned.
+    let scope: FormRepeatScope;
     try {
-      plan = planFormRepeats({
+      scope = formRepeatScopeOf({
         form: snapshot,
         field: ref,
         pages,
         pageOf: (page) => ctx.getPage(page),
         ...(as ? { as } : {}),
-        mayScript: ctx.allows(SCRIPT),
       });
     } catch (error) {
       throw toPluginError('form', error);
     }
     // No page to go on: nothing to stage, and no step of the history.
-    if (plan.needs === 0) return { fields: [], widgets: [], dropped: [] };
+    if (scope.count === 0) return { fields: [], widgets: [], dropped: [] };
     // One op, whatever the number of pages: the engine makes the copies in one pass.
     const change = stage('repeat', {
       type: 'forms.repeat',
-      field: plan.field.ref,
+      field: scope.field.ref,
       pages: options.pages === 'all' ? 'all' : pages.map((page) => page.ref),
       ...(as ? { as } : {}),
     });

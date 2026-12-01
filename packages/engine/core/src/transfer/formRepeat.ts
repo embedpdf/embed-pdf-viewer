@@ -271,38 +271,36 @@ function assertWithin(
   );
 }
 
+/** What a repeat would reach, before anything of it is planned. */
+export interface FormRepeatScope {
+  readonly as: FormRepeatAs;
+  /** The field repeated, as the form has it. */
+  readonly field: FormField;
+  /** What is repeated: the field's widgets on the page of its first one, in its order. */
+  readonly template: readonly WidgetAnnotation[];
+  /** The page the field is repeated from. */
+  readonly from: FormRepeatPage;
+  /** The pages that get something, each once, in the order given. */
+  readonly targets: readonly FormRepeatPage[];
+  /** How many new widgets and fields the repeat makes. */
+  readonly count: number;
+}
+
 /**
- * What repeating `field`, a field of `form` (in page space), on `pages`
- * makes: each page once, in the order given. `pageOf` gives a page by its
- * ref, for the page the field is repeated from. With `limits`, a repeat that
- * would reach more pages or make more widgets and fields than they allow is
- * refused with `PayloadTooLarge` before anything is planned.
- *
- * - **As boxes**, a page the field already shows on is left as it is, so
- *   repeating again reaches only the pages that are new. Each new widget has
- *   the look, the flags, the actions and, for a checkbox or a radio button,
- *   the value of the one it repeats. A radio group's buttons on other pages
- *   go on and off with the ones they repeat, which the group is told to do
- *   (`radiosInUnison`).
- * - **As fields**, each page but the field's own gets a new field with those
- *   widgets, as a copy makes one: the field's settings and scripts under the
- *   next free name, and no value.
- *
- * Each script, submit or link is left out when `mayScript` is false, and so
- * is each action a write can't make; `dropped` lists each once. `NotFound`
- * for a field the form doesn't have, or a page `pageOf` doesn't; `InvalidArg`
- * for a field that can't be repeated ({@link formRepeatRefusalOf}).
+ * What repeating `field` on `pages` would reach, and nothing more: the
+ * refusals and the limits of {@link planFormRepeats}, and the pages that get
+ * something, counted without building any of it. A viewer asks it before it
+ * sends a repeat; the engine plans from it.
  */
-export function planFormRepeats(input: {
-  readonly form: Pick<FormSnapshot, 'fields' | 'widgets' | 'calculationOrder'>;
+export function formRepeatScopeOf(input: {
+  readonly form: Pick<FormSnapshot, 'fields' | 'widgets'>;
   readonly field: FormFieldRef;
   readonly pages: readonly FormRepeatPage[];
   readonly pageOf: (page: PageRef) => FormRepeatPage | null;
   readonly as?: FormRepeatAs;
-  readonly mayScript: boolean;
   readonly limits?: FormRepeatLimits;
-}): FormRepeatPlan {
-  const { form, mayScript, limits } = input;
+}): FormRepeatScope {
+  const { form, limits } = input;
   const field = form.fields.find((candidate) => fieldMatches(candidate, input.field));
   if (!field) {
     throw new EngineError(
@@ -336,13 +334,46 @@ export function planFormRepeats(input: {
     shown.add(page.ref.objectNumber);
     targets.push(page);
   }
-  // Counted before anything is planned: what a refused repeat would make is never built.
+  const count = targets.length * (as === 'boxes' ? template.length : 1 + template.length);
   assertWithin(limits, 'pages', targets.length);
-  assertWithin(
-    limits,
-    'items',
-    targets.length * (as === 'boxes' ? template.length : 1 + template.length),
-  );
+  assertWithin(limits, 'items', count);
+  return { as, field, template, from, targets, count };
+}
+
+/**
+ * What repeating `field`, a field of `form` (in page space), on `pages`
+ * makes: each page once, in the order given. `pageOf` gives a page by its
+ * ref, for the page the field is repeated from. With `limits`, a repeat that
+ * would reach more pages or make more widgets and fields than they allow is
+ * refused with `PayloadTooLarge` before anything is planned
+ * ({@link formRepeatScopeOf}).
+ *
+ * - **As boxes**, a page the field already shows on is left as it is, so
+ *   repeating again reaches only the pages that are new. Each new widget has
+ *   the look, the flags, the actions and, for a checkbox or a radio button,
+ *   the value of the one it repeats. A radio group's buttons on other pages
+ *   go on and off with the ones they repeat, which the group is told to do
+ *   (`radiosInUnison`).
+ * - **As fields**, each page but the field's own gets a new field with those
+ *   widgets, as a copy makes one: the field's settings and scripts under the
+ *   next free name, and no value.
+ *
+ * Each script, submit or link is left out when `mayScript` is false, and so
+ * is each action a write can't make; `dropped` lists each once. `NotFound`
+ * for a field the form doesn't have, or a page `pageOf` doesn't; `InvalidArg`
+ * for a field that can't be repeated ({@link formRepeatRefusalOf}).
+ */
+export function planFormRepeats(input: {
+  readonly form: Pick<FormSnapshot, 'fields' | 'widgets' | 'calculationOrder'>;
+  readonly field: FormFieldRef;
+  readonly pages: readonly FormRepeatPage[];
+  readonly pageOf: (page: PageRef) => FormRepeatPage | null;
+  readonly as?: FormRepeatAs;
+  readonly mayScript: boolean;
+  readonly limits?: FormRepeatLimits;
+}): FormRepeatPlan {
+  const { form, mayScript } = input;
+  const { as, field, template, from, targets } = formRepeatScopeOf(input);
   const base = { as, field, pages: targets.map((page) => page.ref) };
   const nothing = { widgets: [], unison: false, splits: false, creates: [], calculationOrder: [] };
   if (targets.length === 0) return { ...base, ...nothing, dropped: [], needs: 0 };

@@ -11,6 +11,7 @@ import {
   formRepeatDefaultOf,
   formRepeatPlaceOf,
   formRepeatRefusalOf,
+  formRepeatScopeOf,
   planFormRepeats,
   type FormRepeatPage,
 } from '../../src/transfer/formRepeat';
@@ -413,6 +414,31 @@ describe('planFormRepeats: what it refuses', () => {
         }
       })(),
     ).toEqual({ limit: 'items', max: 300, value: 303 });
+  });
+
+  test('the scope counts what a repeat would make without planning it', () => {
+    const many = Array.from({ length: 100 }, (_, at) => [100 + at, HOME.ref] as const);
+    const wide = formOf(
+      [text(90, 'wide', many)],
+      many.map(([number]) => row(number)),
+    );
+    const scope = formRepeatScopeOf({ form: wide, field: fieldRef(90), pages: PAGES, pageOf });
+    expect(scope).toMatchObject({ as: 'boxes', count: 300 });
+    expect(scope.targets.map((page) => page.ref)).toEqual([SECOND.ref, TURNED.ref, SMALL.ref]);
+    expect(scope.template).toHaveLength(100);
+    expect(
+      formRepeatScopeOf({ form: wide, field: fieldRef(90), pages: PAGES, pageOf, as: 'fields' })
+        .count,
+    ).toBe(303);
+    expect(() =>
+      formRepeatScopeOf({
+        form: wide,
+        field: fieldRef(90),
+        pages: PAGES,
+        pageOf,
+        limits: { pages: 2, items: 10_000 },
+      }),
+    ).toThrowError(expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }));
   });
 
   test('a group whose values a list names repeats as fields only', () => {

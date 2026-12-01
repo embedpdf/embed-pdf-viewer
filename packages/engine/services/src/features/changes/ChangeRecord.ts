@@ -251,8 +251,12 @@ export interface AddedWidgetsStep {
   readonly split: SplitWidget | null;
   /** The field's dictionary: before, and as the step before this one left it. */
   readonly objects: readonly CapturedObject[];
-  /** For a remove: each widget the op made (the added ones, the split one), as the op left it. */
+  /** For a remove: each widget the op made (the split one, then the added ones), as the op left it. */
   readonly guards: readonly CapturedObject[];
+  /** Each widget the op made, in the same order: the on-state it joins the field with again. */
+  readonly states: readonly string[];
+  /** For a restore: each widget the op made as the undo found it, to put back exactly. */
+  readonly widgets: readonly { readonly objectNumber: number; readonly capture: Uint8Array }[];
   /** For a restore: each page's added widgets as the undo took them, with their places in its list. */
   readonly captures: readonly { readonly page: PageRef; readonly capture: Uint8Array }[];
 }
@@ -524,6 +528,7 @@ export function recordBytes(record: ChangeRecord): number {
       case 'widgets.added':
         objects(step.objects);
         objects(step.guards);
+        for (const { capture } of step.widgets) bytes += capture.byteLength;
         for (const { capture } of step.captures) bytes += capture.byteLength;
         bytes +=
           (step.split?.mergedEntry.byteLength ?? 0) + (step.split?.widgetEntry?.byteLength ?? 0);
