@@ -1,5 +1,54 @@
 # @embedpdf/engine
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1163](https://github.com/embedpdf/embed-pdf-viewer/pull/1163) by [@bobsingor](https://github.com/bobsingor) – A form field's `assignment` says who fills it in: one group's signers, anyone, or no one in particular. `doc.forms.create()` and `doc.forms.update()` take it, every read returns `field.assignment` (a `FieldAssignment`, which this package exports), and `doc.security.allowsField('fill', field)` answers for it. Every signer may fill in a field anyone fills in, whatever group their permission names.
+
+  ```ts
+  await doc.forms.create({
+    kind: 'text',
+    name: 'delivery.date',
+    assignment: { kind: 'anyone' },
+    widgets,
+  });
+  await doc.forms.update(field.ref, {
+    assignment: { kind: 'group', groupId: 'buyer' },
+  });
+  ```
+
+  `groupId` stays: it reads the group's id (`null` for anyone and unassigned), and writing it works from any assignment, a group id for that group and `null` for unassigned. A write names one of the two: both, or anyone on a signature field, fail with `InvalidArg`. Giving a field to anyone takes `fields:set-group:all`. A signature without a `lock` of its own locks every field anyone fills in that holds a value at that signing, beside the rest of the signer's group; one still empty stays open for the next signer. A document in which no field is anyone's behaves as before.
+
+- [#1168](https://github.com/embedpdf/embed-pdf-viewer/pull/1168) by [@bobsingor](https://github.com/bobsingor) – A form field says which signed signature locked it: `field.lockedBy` is `{ signatureIndex, source }`, or `null`, whether or not the field is marked read-only. `doc.security.allowsField('fill', field)` now answers `false` for such a field, as a write fails with `ProtectedDocument`, and `allowsField('sign', field)` for a locked signature field, which can't be signed. Both follow a signing in the same session at once, also for a field read before it.
+
+  Under `signedDocumentPolicy: 'permit'`, a field still names its lock and `allowsField('fill', field)` answers `true`; a locked signature field still can't be signed, so `allowsField('sign', field)` stays `false`. An app that passed `allowsField()` the whole field gets the new answer; one that passed only `{ groupId }` gets the old one.
+
+- [#1173](https://github.com/embedpdf/embed-pdf-viewer/pull/1173) by [@bobsingor](https://github.com/bobsingor) – A form field holds a placeholder: the text its author wants shown while the field is empty, such as an example of what to type. `doc.forms.create()` and `doc.forms.update()` take `placeholder`, every read returns `field.placeholder`, and it stays with the field through a save, an undo, a copy and an import.
+
+  ```ts
+  const { field } = await doc.forms.create({
+    kind: 'text',
+    name: 'iban',
+    placeholder: 'NL12 ABCD 0123 4567 89',
+    widgets,
+  });
+  field.placeholder; // 'NL12 ABCD 0123 4567 89'
+  await doc.forms.update(field.ref, { placeholder: null }); // none
+  ```
+
+  It is the author's text and never the field's value: a fill leaves it alone, and it is kept in the field's own private entry, not in the tooltip or the default value. It takes 1 to 256 characters in any language, with no white space at its start or end; anything else fails with `InvalidArg`. Every kind of field holds one, and setting it takes `doc.forms.modify`. The engine reads nothing into it: what shows it is up to your app, or to the viewer.
+
+- [#1165](https://github.com/embedpdf/embed-pdf-viewer/pull/1165) by [@bobsingor](https://github.com/bobsingor) – `doc.forms.setButtonImage(field, image | null)` puts a PNG, a JPEG or a one-page PDF in every widget of a push button, or takes it out: an image field, as Acrobat makes one. A push button reads `hasImage`, and its widgets a `layout` (`'caption'`, `'image'`, `'caption-below'` and four more) that a create and `updateWidget()` write. It is filling in, one change with one undo step (the op `forms.setButtonImage`): a field anyone fills in takes any signer's image, and a signing locks it once it holds one. A field marked `noExport` exports without its image. A widget added later with `addWidget()` gets the field's image too, shown as its `layout` says. The change analysis counts the image as filling in, as Acrobat does: after an approval signature or a certification for form filling, `analyze()` reads it as `permitted`.
+
+  A push button reads `takesImage`, whether it is an image field, which a person fills with a picture: every one of its widgets runs Acrobat's import-icon script (`event.target.buttonImportIcon()`) on a press, and nothing else. `takesImage: true` in `create()` or `update()` writes that script on each widget, so a click on the field in Acrobat asks for a picture, and `false` takes it off; neither takes `doc.forms.script`, and an action a widget's press already runs is never overwritten (`InvalidArg`). A button that only shows an image, a logo say, reads `false`. A widget added later, a copy and an import keep the fact.
+
+  A picture shown in many places is stored once: a mark in ten signature fields now saves as one image, as ten stamps already did.
+
+### Patch Changes
+
+- [#1162](https://github.com/embedpdf/embed-pdf-viewer/pull/1162) by [@bobsingor](https://github.com/bobsingor) – Fill in a field, or draw a mark into a signature field and sign it, after another signature, and that signature now stays valid in Acrobat and in `analyze()`. A fill records nobody now, so `importValues()` needs only what a fill needs, no longer `doc.forms.import`.
+
 ## 3.4.0
 
 ### Minor Changes

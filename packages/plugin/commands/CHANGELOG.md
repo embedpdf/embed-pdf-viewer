@@ -1,5 +1,11 @@
 # @embedpdf/plugin-commands
 
+## 3.5.0
+
+### Patch Changes
+
+- [#1180](https://github.com/embedpdf/embed-pdf-viewer/pull/1180) by [@bobsingor](https://github.com/bobsingor) – `createStandardCommands()` keeps the commands it had: the annotation plugin's new `annotation:disarm-stamp` is not in it. Your framework package's `standardCommands` has it.
+
 ## 3.4.0
 
 ## 3.3.0

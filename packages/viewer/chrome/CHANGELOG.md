@@ -1,5 +1,29 @@
 # @embedpdf/viewer-chrome
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1180](https://github.com/embedpdf/embed-pdf-viewer/pull/1180) by [@bobsingor](https://github.com/bobsingor) – Escape puts an armed stamp or signature away, and the tool goes back to the one from before. The viewer has a new command for it, `annotation:disarm-stamp` (label `commands.annotate.disarmStamp`, "Cancel stamp", in all fifteen languages), enabled only while a stamp is armed, and the shortcuts sheet lists it under Editing. Before, Escape did nothing while a stamp was armed.
+
+- [#1174](https://github.com/embedpdf/embed-pdf-viewer/pull/1174) by [@bobsingor](https://github.com/bobsingor) – The form designer's sidebar has a Placeholder setting, next to the tooltip, for a text field, a dropdown, a signature field and an image field: the text the field shows while it is empty, in place of its purpose's label. What is typed is written without the white space at its ends, and an emptied input takes the placeholder away. The input stops at the most characters a placeholder takes, 256: typing stops there, and a longer paste is cut to it. Its label, `form.settings.placeholder`, is translated in all fifteen languages.
+
+- [#1190](https://github.com/embedpdf/embed-pdf-viewer/pull/1190) by [@bobsingor](https://github.com/bobsingor) – The form designer's sidebar repeats the selected field on more pages. Under **On more pages** it has **From page** and **To page**, which start at the whole document, and **Repeat on these pages**: a field with a value gets one more box on each page, all of the same field, and an image field such as initials becomes a new field on each page. Each copy stands at the same place on its page, and all of them are one step to undo. A line under the button says which pages the field is on now, or that it couldn't be done. The section doesn't show for a signature field, for a document of one page, or without the right to design the form. Its seven labels, `formDesign.repeatTitle`, `repeatFrom`, `repeatTo`, `repeat`, `repeated`, `repeatTooMany` and `repeatFailed`, are translated in all fifteen languages.
+
+### Patch Changes
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – The form designer's sidebar shows the settings it showed: a field's new `purpose` and `format` settings are left out of it for now. Their labels, `form.settings.purpose` and `form.settings.format`, are translated in all fifteen languages.
+
+  The day of signing's hint, `form.hints.date-signed` ("Filled in when you sign"), is in every language the viewer has.
+
+  The sidebar leaves a field's new `assignment` setting out too, and keeps showing its group; the setting's label, `form.settings.assignment`, and what a field anyone fills in reads as after its name, `form.anyone`, are in every language the viewer has.
+
+  What an empty field shows for its purpose (`form.purposes.name` and the six others) is in every language the viewer has too, and so are the labels of the eight field tools the viewer has no command of its own for (`commands.tool.signer-signature`, `signer-initials`, `signer-date-signed`, `signer-name`, `signer-email`, `signer-organization`, `signer-organization-title`, `form-image`): what a button an app adds for one is called.
+
+- [#1183](https://github.com/embedpdf/embed-pdf-viewer/pull/1183) by [@bobsingor](https://github.com/bobsingor) – The Form design switch follows the form plugin's `isDesigning()`, where it knew seven tool ids. Under any other field tool, such as `form-image` or a tool of your own, it read off while the form was being designed, a press on it switched design on again where it should end it, and picking a field in the design sidebar dropped the tool for `form-edit`. A user who may not design no longer sees the switch on under `form-edit`.
+
+  `isFormDesignTool()` of `@embedpdf/viewer-chrome/commands` is deprecated: it knows those ids only. Ask `form.isDesigning()`, or `isDesigningForm()` in a command.
+
 ## 3.4.0
 
 ### Minor Changes

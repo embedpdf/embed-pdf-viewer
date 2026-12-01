@@ -1,5 +1,48 @@
 # @embedpdf/angular
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1175](https://github.com/embedpdf/embed-pdf-viewer/pull/1175) by [@bobsingor](https://github.com/bobsingor) – Every method a docs page's Methods table lists is on its Angular service. Twenty were missing, though React, Vue and Svelte had them:
+  - `EpdfForm`: `getFieldSettings()`, `addWidget()`, `updateWidget()`, `setButtonImage()`.
+  - `EpdfCommands`: `getRefusal()`, `disableCommand()`, `enableCommand()`, `setDisabledCommands()`, `getDisabledCommands()`, `isCommandDisabled()`.
+  - `EpdfRender`: `canRenderThumbnail()`, `handOverPictures()`, `getPicturePainter()`.
+  - `EpdfDocuments`: `identify()`, `declineIdentity()`.
+  - `EpdfAnnotation`: `isEditable()`.
+  - `EpdfInteraction`: `canUseTool()`.
+  - The Stage (`EpdfStage`, `EpdfStageRef`): `getCurrentDestination()`, `lockSettings()`, `getLock()`.
+
+  Each has the plugin's own name and does what the plugin's method does. A read (`get*`, `is*`, `can*`) updates a template or a `computed()` that calls it, as the service's other reads do.
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – `<epdf-form-layer>` shows what an empty field is for: the label of its purpose, in the `fields.placeholder` color, in a text box, a dropdown and a signature field, and on the field in design mode. A text box whose purpose is one of the web's names for a value (`name`, `email`, `organization`, `organization-title`) carries it as `autocomplete`. A field without a purpose is drawn as before. `EpdfForm` gains `prefill()` and `listPurposes()`, and `@embedpdf/angular/form` exports `formatDate()` and `parseDate()` for a date picker of your own.
+
+  <epdf-form-layer> paints only the fields the user fills in: a box that isn't theirs (another person's field, a read-only one) gets no edge and no placeholder, and looks as the PDF has it. The day of signing gives the person whose date it is its hint as the box's tooltip and the control's `aria-description`. In design mode <epdf-annotation-layer> draws a lent field's outline, and a field tool's ghost carries the field's tint, outline and placeholder, see-through.
+
+  <epdf-form-layer> paints a field anyone fills in in its own tint (`fields.anyoneTintColor`) and reads "Anyone" after its name; a box the `fillable` setting leaves out gets no tint. `EpdfForm` gains `designAssignment()` as a signal, and `setDesignAssignment()`, `getDesignAssignment()`, `assign()` and `canAssign()`.
+
+- [#1181](https://github.com/embedpdf/embed-pdf-viewer/pull/1181) by [@bobsingor](https://github.com/bobsingor) – The form layer says which fields are required. The control of a required field has `aria-required`: a text box, a checkbox, a dropdown and a list. A radio button has none: the state is a radio group's, and a group's buttons stand apart on the page with no element around them. A signature field's and an image field's control is a button, whose role has no such state, so it has none either. Once the form's `fields.required` setting gives a color, a required field of the user's that is still empty has its edge in it, until it holds something; `--epdf-form-field-required` wins over the color. With no color given, a field looks as it did. `EpdfForm` has `validateValues()`.
+
+- [#1183](https://github.com/embedpdf/embed-pdf-viewer/pull/1183) by [@bobsingor](https://github.com/bobsingor) – `EpdfForm` gains `isDesigning()` and the signal `designing()`: whether the form is being designed now.
+
+- [#1190](https://github.com/embedpdf/embed-pdf-viewer/pull/1190) by [@bobsingor](https://github.com/bobsingor) – `EpdfForm` has `repeat()` and `canRepeat()`, the form plugin's new methods: a field shown at the same place on more pages as one step to undo, and whether a field can be repeated. `canRepeat()` is a read, so a template or a `computed()` that calls it updates.
+
+- [#1169](https://github.com/embedpdf/embed-pdf-viewer/pull/1169) by [@bobsingor](https://github.com/bobsingor) – `<epdf-form-layer>` draws an image field's box (`control: 'image'`): with the signature plugin it is a button whose press makes the field the target, empty or filled, where the next mark goes in as its picture; it runs no script. Without the signature plugin the box is only its picture. An empty one shows its purpose, such as "Initials".
+
+- [#1170](https://github.com/embedpdf/embed-pdf-viewer/pull/1170) by [@bobsingor](https://github.com/bobsingor) – `<epdf-form-layer>` shows its controls under any tool that neither fills nor designs the form, such as a stamp, a pen or zoom: the fields keep their tints, edges and placeholders, but the layer is `inert`, so they take no input and no pointer and the tool works over them. Before, the controls stood down under such a tool, so an empty field with no border of its own couldn't be seen while a mark was armed. Controls of the app's own do the same. The placeholder of a signature field and an image field is centred, where the mark and the picture go.
+
+  `<epdf-annotation-layer>` draws a tool's preview, the armed stamp's preview and a drawing in progress above the form's fields, so a pen stroke or a mark over a field stays in sight, tint and all. Each `<epdf-stage>` and `<epdf-page-view>` page is its own stacking context now (`isolation: isolate`), so what a layer raises stays inside the page, under the next page and the Stage's overlays.
+
+- [#1187](https://github.com/embedpdf/embed-pdf-viewer/pull/1187) by [@bobsingor](https://github.com/bobsingor) – `EpdfSignature` has `finish()` and `canFinish()`, the signature plugin's own: `finish()` seals a signer's part as their last step, and `canFinish()` says whether there is a field for them to sign. `canFinish()` updates a template or a `computed()` that calls it, as the service's other reads do.
+
+### Patch Changes
+
+- [#1188](https://github.com/embedpdf/embed-pdf-viewer/pull/1188) by [@bobsingor](https://github.com/bobsingor) – Show the form's focus ring on a push button, an image field and a signature field while they hold the cursor. `<epdf-form-layer>` drew the ring, in the form's `focus.color`, for a text box, a checkbox, a radio button, a dropdown and a list only: after `form.focus()`, `form.focusNext()` or a press these three showed nothing, and after Tab they showed the browser's own outline. They now show the same ring as the other fields, however the cursor got there, and the browser's outline no longer shows on them. A control of your own is drawn as before: the layer adds no ring to it.
+
+  A press on one of the three now puts the cursor in it in Safari too, which gives a pressed button no focus of its own: the field is then the form's focused field, it shows the ring, and `form.focusNext()` goes on from it, as in every other browser. That holds for a signed signature field a session may only inspect, and for the layer's own control inside a control of yours (`native`).
+
+- [#1189](https://github.com/embedpdf/embed-pdf-viewer/pull/1189) by [@bobsingor](https://github.com/bobsingor) – The annotation layer shows the ghost of a tool with fixed stamp bytes (`source: { kind: 'bytes', source }`): the stamp's image at the pointer, as for an armed stamp. Before, nothing showed. The layer now loads the ghost's image from the ghost itself (`getImageGhost(page).preview`).
+
 ## 3.4.0
 
 ### Minor Changes

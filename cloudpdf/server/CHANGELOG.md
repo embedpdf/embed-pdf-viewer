@@ -1,5 +1,29 @@
 # @cloudpdf/server
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1163](https://github.com/embedpdf/embed-pdf-viewer/pull/1163) by [@bobsingor](https://github.com/bobsingor) – Who fills a form field in, as one `assignment`: a create (`POST .../form/fields`), an update (`PATCH .../form/fields/{field}`) and the `forms.create` and `forms.update` ops of a change take it beside `groupId`, and every field a response carries has it. Every token that may fill in some field fills in a field anyone fills in; giving a field to anyone takes `fields:set-group:all`. A signature without a lock of its own locks every such field that holds a value.
+
+  The form's and the form export's engine values are raised, so answers with the new member get new URLs.
+
+- [#1168](https://github.com/embedpdf/embed-pdf-viewer/pull/1168) by [@bobsingor](https://github.com/bobsingor) – Every form field a response carries says which signed signature locked it (`lockedBy`), or `null`.
+
+  The form's and the form export's engine values are raised, so answers with the new member get new URLs.
+
+- [#1173](https://github.com/embedpdf/embed-pdf-viewer/pull/1173) by [@bobsingor](https://github.com/bobsingor) – A form field holds a placeholder, the text its author wants shown while the field is empty: a create (`POST .../form/fields`), an update (`PATCH .../form/fields/{field}`) and the `forms.create` and `forms.update` ops of a change take `placeholder`, and every field a response carries has it, a form export's too. It takes 1 to 256 characters with no white space at its start or end, or `null` for none; anything else is refused with `InvalidArg`. Writing it takes `doc.forms.modify`.
+
+  The form's and the form export's engine values are raised, so answers with the new member get new URLs.
+
+- [#1190](https://github.com/embedpdf/embed-pdf-viewer/pull/1190) by [@bobsingor](https://github.com/bobsingor) – `POST …/changes` takes the new op `forms.repeat`: a form field shown at the same place on every page (`pages: 'all'`) or on the pages named, as one more widget of the field or as a new field on each page. It is one op whatever the number of pages, so the limit of 512 ops in a change plays no part. It needs `doc.forms.modify`, and `doc.forms.script` to keep scripts, submits and links. A field the form doesn't have, or a page the document doesn't, refuses the change with `NotFound`, and a signature field with `InvalidArg`. A repeat stays within the server's `bundleLimits`: more pages than `pages`, or more widgets and fields than `items`, refuses its change with `PayloadTooLarge`. On the event stream, a client that says a version before 3.5 gets `full-refresh` in place of a change with this op.
+
+- [#1165](https://github.com/embedpdf/embed-pdf-viewer/pull/1165) by [@bobsingor](https://github.com/bobsingor) – The change op `forms.setButtonImage` puts a push button's image in (its `image` part) or takes it out (`null`), and a widget's `layout` is read and written. The op `forms.addWidget` gives a push button's new widget the field's image. A push button reads `takesImage`, whether it is an image field, and a create and an update write it (`POST` and `PATCH` of a field, and the ops `forms.create` and `forms.update`): the server writes Acrobat's import-icon script on each widget's press with `doc.forms.modify` alone, and `forms.addWidget` gives an image field's new widget the script. The change analysis counts a push button's image as filling in, as Acrobat does. A mark in a signature field is stored once however many fields show it. The `form` and `formExport` engine values are raised: their answers carry `hasImage`, `takesImage`, `layout`, and a push button's image in a bundle.
+
+### Patch Changes
+
+- [#1162](https://github.com/embedpdf/embed-pdf-viewer/pull/1162) by [@bobsingor](https://github.com/bobsingor) – Fill in a field, or draw a mark into a signature field and sign it, after another signature, and that signature now stays valid in Acrobat and in the analysis. A fill records nobody now, so a values import needs only what a fill needs, no longer `doc.forms.import`, and form reads give `filledBy`, `filledByName` and `filledAt` as `null` (cached form reads get new URLs).
+
 ## 3.4.0
 
 ### Minor Changes

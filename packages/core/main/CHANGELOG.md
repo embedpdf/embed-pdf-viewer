@@ -1,5 +1,19 @@
 # @embedpdf/core
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1180](https://github.com/embedpdf/embed-pdf-viewer/pull/1180) by [@bobsingor](https://github.com/bobsingor) – `AssignedField`, what `ctx.allowsField()` and `ctx.assertAllowedField()` take, has the field's `name`. The engine finds a signed signature's lock on a field by that name, so a plugin passes the whole field: a field a signature locked is then refused, whatever the session's permissions. A caller that passes `{ groupId }` or `{ groupId, assignment }` alone is answered by the permissions, as before.
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – A plugin's clock says what day it is: `ctx.clock.today()` gives the host's calendar day (`CalendarDay`: `year`, `month` from 1, `day`), the device's own in its time zone unless the host clock passes `today()`. `manualClock({ today })` fixes the day for a test.
+
+  `ctx.allowsField()` and `ctx.assertAllowedField()` take a field's `assignment` beside its `groupId` (`AssignedField`), and pass both to the session's own check, which reads the assignment first: a field anyone fills in is every signer's, as the engine has it, and a refusal for one names `doc.forms.fill` (`doc.sign`), as the engine's does. A caller that passes `{ groupId }` alone is answered as before.
+
+### Patch Changes
+
+- [#1179](https://github.com/embedpdf/embed-pdf-viewer/pull/1179) by [@bobsingor](https://github.com/bobsingor) – A mirror's page reload no longer undoes a change that was confirmed while it ran: an annotation deleted, restored by an undo and deleted again by a quick redo stays deleted on screen. A page reload (`reload({ pages })`, read through `loadPages`) wrote the pages as the engine held them when it made the read, over events that had been folded since. Now those events, still folded as they arrive, are folded again over what the read brought: the pages are merged into the value from before them, so each holds once, and one that asks for a reload there gets it. A change that waits for its page reload is drawn in `view()` in the place of its event, with every event confirmed since folded over what it shows, so what the engine confirmed later shows later, whoever made it: a redo shows over the undo at every moment, and so does another session's change. A mirror also runs one read at a time, a full load or a page reload, so a read never lands after one that started later: the pages requested while a read runs are read after it, together, and a change that made several page reloads stays in `view()` until the last one lands. An event sent the moment the mirror tells of a change keeps its place behind the one being told, also while a load lands. A failed page reload is reported and followed by a full load, instead of leaving the mirror in `error` with the change it kept drawn over everything that came after; the status is `error` only when that full load fails too.
+
 ## 3.4.0
 
 ## 3.3.0

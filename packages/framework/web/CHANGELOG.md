@@ -1,5 +1,31 @@
 # @embedpdf/web
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – Add what the form layers share to show an empty field's purpose: `fieldPlaceholderStyleOf()` and `recordPlaceholderStyleOf()` for the placeholder's style, in the new `--epdf-form-field-placeholder` color, and `autocompleteOf()`, which gives a text box its `autocomplete` from the field's purpose (`name`, `email`, `organization`, `organization-title`). The placeholder sits on the same side of the screen as the field's value, on a right-to-left page too, and its words read in their own direction: a Hebrew label reads from the right on any page.
+
+  A field in no group can show the form's `fields.tintColor`, which the new `--epdf-form-field-tint-color` wins over. `widgetBoxStyleOf()` takes a box's `yours`: a box that isn't the user's gets no edge, as the PDF has it. New: `recordOutlineStyleOf()` for a lent field's outline in `fields.border`, and `ariaDescriptionOf()` for a field's hint.
+
+  A field anyone fills in shows the form's `fields.anyoneTintColor`, which the new `--epdf-form-field-anyone-tint-color` wins over. `fieldTintOf()` reads which setting an accent's color is the value of (`setting`) and lets that setting's variable win.
+
+- [#1181](https://github.com/embedpdf/embed-pdf-viewer/pull/1181) by [@bobsingor](https://github.com/bobsingor) – The form layer's helpers draw the edge of a required field that is still empty, and say that a field is required. `formColorsOf()` reads the form's `fields.required` into `colors.required` (`null` while the setting gives no color), `requiredEdgeOf(widget, colors)` gives that color for a box that is the user's, required and empty, and `widgetBoxStyleOf()` and `listBoxStyleOf()` paint it: over the box's tint edge or its `fields.border` edge, and on a field with a border of its own too. `ariaRequiredOf(required)` is the `aria-required` attribute of a control, and `toggleSaysRequired(toggle)` says whether the control of a checkbox or a radio button has it: a checkbox does, a radio button doesn't, since the state is a radio group's. The theme has `--epdf-form-field-required`, which wins over the setting's color. `FieldAsked` is the new type for what a box says about being asked for. With no color given, every box is styled as it was.
+
+- [#1188](https://github.com/embedpdf/embed-pdf-viewer/pull/1188) by [@bobsingor](https://github.com/bobsingor) – Add `FORM_BUTTON_FILL`, the style of the see-through button the form layer puts over a push button, a signature field and an image field. It fills the field's box and shows no outline of its own, so the browser's focus outline never shows on these fields: the layer draws its focus ring (`formFocusRingStyleOf()`) above them while they hold the cursor.
+
+  Add `bindPressFocus()`, which puts the cursor in a field box's own control after a press by hand that left the cursor nowhere, or in an element around the box. Safari gives a pressed button no focus, so there a pressed push button, signature field or image field was not the form's focused field. It acts on a click the browser made for a press only: a click from a script, whatever click count it gives itself, and a click from the keyboard move no cursor, and a press that moved the cursor elsewhere keeps it there.
+
+- [#1170](https://github.com/embedpdf/embed-pdf-viewer/pull/1170) by [@bobsingor](https://github.com/bobsingor) – `fieldPlaceholderStyleOf()` places the words where the form plugin says the value will be (`placeholderAlign`, falling back to the field's text alignment), and `recordPlaceholderStyleOf()` where a lent placeholder says (`align`, falling back to the record's alignment). A signature field's and an image field's placeholder are centred.
+
+  `previewZIndexOf(source)` and `PREVIEW_Z_INDEX` say how a page layer stacks what isn't made yet: a tool's preview (`ghost`) and a drawing in progress (`draft`) rise above the layers after the annotation layer, the form's fields among them.
+
+### Patch Changes
+
+- [#1187](https://github.com/embedpdf/embed-pdf-viewer/pull/1187) by [@bobsingor](https://github.com/bobsingor) – A form text box that someone typed in asks the form when it is left, also when its text reads as the field's value. Before, `createTextFieldEditor` took equal strings for "nothing was edited" and gave the edit up (`discardDraftText()`). That was wrong while something else was writing the box's text, such as a download or the signature plugin's `finish()` with the cursor still in the box: the form shows a text from the first step of its write, so the box read its own text back as the field's value. Leaving the box in that moment dropped the edit, the form then refused the text, and nothing remembered it: a signing after it signed the value the field had kept. The React, Vue, Svelte and Angular form layers use this editor, so the fix reaches all four.
+
+  One thing changes for a box where the cursor is: text typed and then typed back to the field's value is written when the box is left, which runs the field's scripts and changes nothing, where before nothing was asked. A box nobody typed in still gives its edit up when it is left showing its field's value.
+
 ## 3.4.0
 
 ### Minor Changes

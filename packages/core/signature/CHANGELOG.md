@@ -1,5 +1,11 @@
 # @embedpdf/core-signature
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1187](https://github.com/embedpdf/embed-pdf-viewer/pull/1187) by [@bobsingor](https://github.com/bobsingor) – `sign()` takes `afterPrepare`, a function it calls once the engine has prepared the signing and before the key is asked to sign. From the prepare until the signing is done the engine refuses every change to the document, so what is read there is exactly what the signature will cover: the place for a last check of it. When `afterPrepare` rejects, `sign()` cancels the signing and rejects with the same error, and the key signs nothing. Without the option `sign()` does what it did.
+
 ## 3.4.0
 
 ### Patch Changes

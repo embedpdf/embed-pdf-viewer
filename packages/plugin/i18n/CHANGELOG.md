@@ -1,5 +1,19 @@
 # @embedpdf/plugin-i18n
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1180](https://github.com/embedpdf/embed-pdf-viewer/pull/1180) by [@bobsingor](https://github.com/bobsingor) – Add the label of the annotation plugin's `annotation:disarm-stamp` command, `commands.annotation.disarmStamp` ("Cancel stamp"), in the eight built-in languages.
+
+- [#1167](https://github.com/embedpdf/embed-pdf-viewer/pull/1167) by [@bobsingor](https://github.com/bobsingor) – Add the names of what a form field is for (`form.purposes.name`, `email`, `organization`, `organization-title`, `date-signed`, `signature`, `initials`) and the labels of six signing tools (`commands.tool.signer-signature`, `signer-name`, `signer-email`, `signer-organization`, `signer-organization-title`, `signer-date-signed`), in the eight built-in languages.
+
+  Add the day of signing's hint, `form.hints.date-signed` ("Filled in when you sign"), in the same eight languages.
+
+  Add what a field anyone fills in reads as after its name, `form.anyone` ("Anyone"), in the same eight languages.
+
+- [#1169](https://github.com/embedpdf/embed-pdf-viewer/pull/1169) by [@bobsingor](https://github.com/bobsingor) – Add the labels of the two image field tools, `commands.tool.signer-initials` ("Initials field") and `commands.tool.form-image` ("Image field"), in the eight built-in languages.
+
 ## 3.4.0
 
 ## 3.3.0

@@ -1,5 +1,23 @@
 # @cloudpdf/engine
 
+## 3.5.0
+
+### Minor Changes
+
+- [#1163](https://github.com/embedpdf/embed-pdf-viewer/pull/1163) by [@bobsingor](https://github.com/bobsingor) – A form field's `assignment` says who fills it in: one group's signers, anyone, or no one in particular. `doc.forms.create()`, `doc.forms.update()` and the `forms.create` and `forms.update` ops of `doc.apply()` take it beside `groupId`, every read returns `field.assignment` (a `FieldAssignment`, which this package exports), and `doc.security.allowsField('fill', field)` answers for a field anyone fills in.
+
+  A server older than 3.5 knows only `groupId`: a group's or an unassigned field's assignment goes to it as that, in what an update expects too, and any other assignment goes as it is, for that server to refuse. A field anyone fills in is never sent to it: such a create, update or change fails with `NotImplemented`, and `details.needs` and `details.serverVersion` say which side to update. So does an import (`doc.forms.import()`) of a bundle with such a field, which an older server would make an unassigned one. Reading works against an older server: each field reads its assignment from its group, in an exported bundle too.
+
+- [#1168](https://github.com/embedpdf/embed-pdf-viewer/pull/1168) by [@bobsingor](https://github.com/bobsingor) – A form field says which signed signature locked it: `field.lockedBy` is `{ signatureIndex, source }`, or `null`. `doc.security.allowsField('fill' | 'sign', field)` answers `false` for a locked field, as the server refuses the write, and follows a signing at once. A server older than 3.5 names no lock: each of its fields reads `lockedBy: null`, in an exported bundle too.
+
+- [#1173](https://github.com/embedpdf/embed-pdf-viewer/pull/1173) by [@bobsingor](https://github.com/bobsingor) – A form field's `placeholder` is the text its author wants shown while the field is empty. `doc.forms.create()`, `doc.forms.update()` and the `forms.create` and `forms.update` ops of `doc.apply()` take it, and every read returns `field.placeholder`, in an exported bundle too.
+
+  A server older than 3.5 keeps no placeholder, so one is never sent to it: a create, an update or a change that names `placeholder` (`null` too, and in what an op expects) fails with `NotImplemented` before anything goes out, and `details.needs` and `details.serverVersion` say which side to update. So does an import (`doc.forms.import()`) of a bundle with a field that holds one, which an older server would make without it. Reading works against an older server: each field reads `placeholder: null`.
+
+- [#1165](https://github.com/embedpdf/embed-pdf-viewer/pull/1165) by [@bobsingor](https://github.com/bobsingor) – `doc.forms.setButtonImage(field, image | null)` puts a PNG, a JPEG or a one-page PDF in every widget of a push button, or takes it out, and the image travels as a part of the change, as a stamp's does. A push button reads `hasImage`, and its widgets a `layout` that a create, `addWidget()` and `updateWidget()` write. It also reads `takesImage`, whether it is an image field, which a create and an update write: the server then writes Acrobat's import-icon script on each widget's press, with no `doc.forms.script`.
+
+  They need a server of version 3.5. An older one is never sent them: `setButtonImage()`, the op `forms.setButtonImage`, a write that names a `layout` or `takesImage` (in a draft, a patch or what an op expects), and an import of a bundle with a button that shows an image or with an image field fail with `NotImplemented` before anything is sent, and `details.needs` and `details.serverVersion` say which side to update. Reading works against an older server: its push buttons read `hasImage: false` and `takesImage: false`, and its widgets `layout: 'caption'` for a push button's and `null` for the rest.
+
 ## 3.4.0
 
 ### Minor Changes
