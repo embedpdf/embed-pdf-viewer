@@ -308,6 +308,8 @@ export function formFieldOfDraft(
         kind: 'checkbox',
         checked: false,
         exportValue: toggles[0]?.exportValue ?? 'Yes',
+        // A new field names its values by its widgets' on-states.
+        hasValuesList: false,
         widgets: toggles,
       };
       break;
@@ -322,6 +324,7 @@ export function formFieldOfDraft(
         value: 'Off',
         radiosInUnison: draft.radiosInUnison ?? false,
         noToggleToOff: draft.noToggleToOff ?? false,
+        hasValuesList: false,
         widgets: toggles,
       };
       break;

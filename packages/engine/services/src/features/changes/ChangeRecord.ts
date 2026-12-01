@@ -261,6 +261,12 @@ export interface AddedWidgetsStep {
   readonly kids: readonly number[];
   /** Each widget the op made, in the same order: the on-state it joins the field with again. */
   readonly states: readonly string[];
+  /**
+   * Each widget the op made, in the same order: its value, which goes back in
+   * a list of values in the field (`/Opt`) as it joins again; empty for a kind
+   * without one.
+   */
+  readonly values: readonly string[];
   /** For a restore: each widget the op made as the undo found it, to put back exactly. */
   readonly widgets: readonly { readonly objectNumber: number; readonly capture: Uint8Array }[];
   /** For a restore: each page's added widgets as the undo took them, with their places in its list. */

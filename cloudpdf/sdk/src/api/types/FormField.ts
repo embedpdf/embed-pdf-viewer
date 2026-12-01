@@ -86,6 +86,8 @@ export namespace FormField {
         widgets: FormFieldCheckbox.Widgets.Item[];
         checked: boolean;
         exportValue: string;
+        /** Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for values that repeat or aren't plain names: each widget's `exportValue` is then the list's entry at its place, and its `onState` only a key. */
+        hasValuesList: boolean;
     }
 
     export namespace FormFieldCheckbox {
@@ -136,6 +138,8 @@ export namespace FormField {
         value: string;
         radiosInUnison: boolean;
         noToggleToOff: boolean;
+        /** Whether the field names its widgets' values in a list (`/Opt`), as Acrobat does for values that repeat or aren't plain names: each widget's `exportValue` is then the list's entry at its place, and its `onState` only a key. */
+        hasValuesList: boolean;
     }
 
     export namespace FormFieldRadio {

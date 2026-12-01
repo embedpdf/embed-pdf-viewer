@@ -461,7 +461,6 @@ export {
   formRepeatRefusalOf,
   formRepeatScopeOf,
   planFormRepeats,
-  valuesNamedByList,
 } from './transfer/formRepeat';
 export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 
@@ -751,7 +750,12 @@ export {
   type FieldDraftContext,
   type FieldWithWidgets,
 } from './forms/predict';
-export { addedWidgetChecked, fitWidgetToFamily, widgetAfterPatch } from './forms/widgets';
+export {
+  addedToggleStates,
+  addedWidgetChecked,
+  fitWidgetToFamily,
+  widgetAfterPatch,
+} from './forms/widgets';
 export type {
   FormSubmissionEntry,
   FormSubmissionRequest,

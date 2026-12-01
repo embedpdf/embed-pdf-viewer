@@ -65,16 +65,44 @@ const MERGED_FIELD_PDF = pdfOf([
  * on-states are 0 and 1 and whose values a list in the field names (`/Opt`):
  * `pick-a` and `pick-b`.
  */
-const LISTED_RADIO_PDF = pdfOf([
-  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>',
+const LISTED_RADIO_PDF = listedRadioPdf('(pick-a) (pick-b)');
+
+/**
+ * Two pages of 300 × 300, and a radio group `choice` (5) on page 3 whose
+ * buttons' on-states are 0 and 1 and whose values a list in the field
+ * (`/Opt`) names as `entries` give them.
+ */
+function listedRadioPdf(entries: string): Uint8Array {
+  return pdfOf([
+    '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>',
+    '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [6 0 R 7 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
+    `<< /FT /Btn /Ff 49152 /T (choice) /Opt [${entries}] /V /Off /Kids [6 0 R 7 0 R] >>`,
+    '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 240 56 256] /P 3 0 R /F 4 /AS /Off ' +
+      '/AP << /N << /0 8 0 R /Off 8 0 R >> >> >>',
+    '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 200 56 216] /P 3 0 R /F 4 /AS /Off ' +
+      '/AP << /N << /1 8 0 R /Off 8 0 R >> >> >>',
+    '<< /Length 0 >>\nstream\n\nendstream',
+  ]);
+}
+
+/**
+ * Two pages of 300 × 300, and on page 3 a checkbox `agree` (5) and a
+ * one-button radio group `plan` (6), each with the on-state `Yes` and a list
+ * of values in the field that names it as such (`/Opt [(Yes)]`).
+ */
+const LISTED_YES_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R] >> >>',
   '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [6 0 R 7 0 R] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [7 0 R 8 0 R] >>',
   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> >>',
-  '<< /FT /Btn /Ff 49152 /T (choice) /Opt [(pick-a) (pick-b)] /V /Off /Kids [6 0 R 7 0 R] >>',
+  '<< /FT /Btn /T (agree) /Opt [(Yes)] /V /Off /Kids [7 0 R] >>',
+  '<< /FT /Btn /Ff 49152 /T (plan) /Opt [(Yes)] /V /Off /Kids [8 0 R] >>',
   '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 240 56 256] /P 3 0 R /F 4 /AS /Off ' +
-    '/AP << /N << /0 8 0 R /Off 8 0 R >> >> >>',
-  '<< /Type /Annot /Subtype /Widget /Parent 5 0 R /Rect [40 200 56 216] /P 3 0 R /F 4 /AS /Off ' +
-    '/AP << /N << /1 8 0 R /Off 8 0 R >> >> >>',
+    '/AP << /N << /Yes 9 0 R /Off 9 0 R >> >> >>',
+  '<< /Type /Annot /Subtype /Widget /Parent 6 0 R /Rect [40 200 56 216] /P 3 0 R /F 4 /AS /Off ' +
+    '/AP << /N << /Yes 9 0 R /Off 9 0 R >> >> >>',
   '<< /Length 0 >>\nstream\n\nendstream',
 ]);
 
@@ -123,6 +151,25 @@ function savedArrayOf(
   if (!last) throw new Error(`the saved file has no array object ${objectNumber} in its text`);
   const refs = [...last[1]!.matchAll(/(\d+) 0 R/g)].map((match) => Number(match[1]));
   return { refs, missing: refs.filter((ref) => !present.has(ref)) };
+}
+
+/**
+ * The entries of the list of values (`/Opt`) in the last version a saved
+ * file holds of the field dictionary `objectNumber`, each as written between
+ * its brackets or parentheses; `null` when that dictionary has none.
+ */
+function savedValuesListOf(bytes: Uint8Array, objectNumber: number): string[] | null {
+  const text = new TextDecoder('latin1').decode(bytes);
+  const versions = [
+    ...text.matchAll(new RegExp(`(?:^|\\s)${objectNumber} 0 obj([\\s\\S]*?)endobj`, 'g')),
+  ];
+  const last = versions[versions.length - 1];
+  if (!last) throw new Error(`the saved file has no object ${objectNumber} in its text`);
+  const list = /\/Opt\s*\[([^\]]*)\]/.exec(last[1]!);
+  if (!list) return null;
+  return [...list[1]!.matchAll(/\(((?:[^()\\]|\\.)*)\)|<([0-9A-Fa-f\s]*)>/g)].map(
+    (entry) => entry[1] ?? entry[2]!,
+  );
 }
 
 const FIRST = toPageRef(3);
@@ -641,29 +688,91 @@ export function runFormRepeatConformance(
       }, TWO_MERGED_PDF);
     });
 
-    test('a group whose values a list names takes no new button, and repeats as fields', async () => {
+    test('a group whose values a list names repeats with its values', async () => {
       await withDocument(async (doc) => {
         const field = { kind: 'fqn', name: 'choice' } as const;
+        /** Each button's value, on-state, whether it is on, and its page. */
+        const buttons = async () =>
+          (await doc.forms.get(field)).widgets.map((widget) => ({
+            value: 'exportValue' in widget ? widget.exportValue : null,
+            onState: 'onState' in widget ? widget.onState : null,
+            checked: 'checked' in widget ? widget.checked : null,
+            page: widget.page?.objectNumber ?? null,
+          }));
         const before = await doc.forms.list();
-        expect(
-          before.fields[0]!.widgets.map((widget) => 'exportValue' in widget && widget.exportValue),
-        ).toEqual(['pick-a', 'pick-b']);
+        const opIds: string[] = [];
+        expect(await buttons()).toEqual([
+          { value: 'pick-a', onState: '0', checked: false, page: 3 },
+          { value: 'pick-b', onState: '1', checked: false, page: 3 },
+        ]);
 
-        // A new button would read back another value than its source's: refused, nothing written.
-        await expect(doc.forms.repeat(field, { pages: [SECOND] })).rejects.toMatchObject({
-          code: 'InvalidArg',
+        // As boxes each copy has its source's value and on-state, and the group switches in
+        // unison: every button of a value goes on together.
+        const repeated = await doc.forms.repeat(field, { pages: [SECOND] });
+        opIds.push(repeated.meta.opId);
+        expect(await doc.forms.get(field)).toMatchObject({ radiosInUnison: true });
+        expect(await buttons()).toEqual([
+          { value: 'pick-a', onState: '0', checked: false, page: 3 },
+          { value: 'pick-b', onState: '1', checked: false, page: 3 },
+          { value: 'pick-a', onState: '0', checked: false, page: 4 },
+          { value: 'pick-b', onState: '1', checked: false, page: 4 },
+        ]);
+        opIds.push((await doc.forms.setValue(field, { value: 'pick-b' })).meta.opId);
+        expect((await buttons()).map((button) => button.checked)).toEqual([
+          false,
+          true,
+          false,
+          true,
+        ]);
+        opIds.push((await doc.forms.setValue(field, { value: 'pick-a' })).meta.opId);
+        expect((await buttons()).map((button) => button.checked)).toEqual([
+          true,
+          false,
+          true,
+          false,
+        ]);
+
+        // One by one: a value the group has takes that value's on-state, a new one the lowest
+        // number free.
+        const added = await doc.forms.addWidget(field, {
+          page: SECOND,
+          rect: box(40, 40, 16, 16),
+          exportValue: 'pick-c',
         });
-        await expect(
-          doc.apply({
-            ops: [
-              {
-                type: 'forms.addWidget',
-                field,
-                placement: { page: SECOND, rect: box(40, 40, 16, 16), exportValue: 'pick-b' },
-              },
-            ],
-          }),
-        ).rejects.toMatchObject({ code: 'InvalidArg' });
+        opIds.push(added.meta.opId);
+        const again = await doc.forms.addWidget(field, {
+          page: SECOND,
+          rect: box(80, 40, 16, 16),
+          exportValue: 'pick-b',
+        });
+        opIds.push(again.meta.opId);
+        expect((await buttons()).slice(4)).toEqual([
+          { value: 'pick-c', onState: '2', checked: false, page: 4 },
+          { value: 'pick-b', onState: '1', checked: false, page: 4 },
+        ]);
+
+        // A button that leaves takes its value with it: the ones after it keep theirs.
+        opIds.push((await doc.forms.deleteWidget(repeated.widgets[0]!.ref)).meta.opId);
+        expect((await buttons()).map((button) => button.value)).toEqual([
+          'pick-a',
+          'pick-b',
+          'pick-b',
+          'pick-c',
+          'pick-b',
+        ]);
+        opIds.push((await doc.forms.setValue(field, { value: 'pick-c' })).meta.opId);
+        const picked = await doc.forms.get(field);
+        expect(picked.widgets.map((widget) => 'checked' in widget && widget.checked)).toEqual([
+          false,
+          false,
+          false,
+          true,
+          false,
+        ]);
+        expect(picked.widgets[3]!.objectNumber).toBe(added.field.widgets[4]!.objectNumber);
+
+        // Each change undone, last first, the group is as it was.
+        for (const opId of opIds.reverse()) await doc.apply({ undoOf: opId });
         expect(await doc.forms.list()).toEqual(before);
 
         // As fields each page gets a group of its own, with the values the source shows.
@@ -680,6 +789,114 @@ export function runFormRepeatConformance(
           { value: 'pick-b', checked: true },
         ]);
       }, LISTED_RADIO_PDF);
+    });
+
+    test('a group whose values a list names undoes and redoes with its values', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'choice' } as const;
+        const values = async () =>
+          (await doc.forms.get(field)).widgets.map((widget) =>
+            'exportValue' in widget ? `${widget.exportValue}/${widget.onState}` : null,
+          );
+        const listOf = async () => savedValuesListOf(await doc.download(), 5);
+        const before = await doc.forms.list();
+        expect(before.fields[0]).toMatchObject({ kind: 'radio', hasValuesList: true });
+        expect(await listOf()).toEqual(['pick-a', 'pick-b']);
+
+        // A repeat: its undo takes the copies' entries back out of the list, its redo puts them back.
+        const repeated = await doc.forms.repeat(field, { pages: [SECOND] });
+        const grown = await doc.forms.list();
+        const fourList = ['pick-a', 'pick-b', 'pick-a', 'pick-b'];
+        expect(await listOf()).toEqual(fourList);
+        const undo = await doc.apply({ undoOf: repeated.meta.opId });
+        expect(await doc.forms.list()).toEqual(before);
+        expect(await listOf()).toEqual(['pick-a', 'pick-b']);
+        await doc.apply({ undoOf: undo.meta.opId });
+        expect(await doc.forms.list()).toEqual(grown);
+        expect(await listOf()).toEqual(fourList);
+        expect(await values()).toEqual(['pick-a/0', 'pick-b/1', 'pick-a/0', 'pick-b/1']);
+
+        // One more button of a new value: the same, through addWidget's own undo and redo.
+        const added = await doc.forms.addWidget(field, {
+          page: SECOND,
+          rect: box(80, 40, 16, 16),
+          exportValue: 'pick-c',
+        });
+        const withC = await doc.forms.list();
+        expect(await listOf()).toEqual([...fourList, 'pick-c']);
+        const undoC = await doc.apply({ undoOf: added.meta.opId });
+        expect(await doc.forms.list()).toEqual(grown);
+        expect(await listOf()).toEqual(fourList);
+        await doc.apply({ undoOf: undoC.meta.opId });
+        expect(await doc.forms.list()).toEqual(withC);
+        expect(await listOf()).toEqual([...fourList, 'pick-c']);
+        expect((await values()).at(-1)).toBe('pick-c/2');
+      }, LISTED_RADIO_PDF);
+    });
+
+    test('a group whose list repeats its on-state names still names its values in a list', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'choice' } as const;
+        // `/Opt [(0) (1)]` over the on-states 0 and 1: the values read as the names do.
+        const before = await doc.forms.get(field);
+        expect(before).toMatchObject({ hasValuesList: true });
+        expect(
+          before.widgets.map((widget) => 'exportValue' in widget && widget.exportValue),
+        ).toEqual(['0', '1']);
+
+        await doc.forms.repeat(field, { pages: [SECOND] });
+        // A new value takes the lowest number no button has, and its entry in the list.
+        await doc.forms.addWidget(field, {
+          page: SECOND,
+          rect: box(80, 40, 16, 16),
+          exportValue: 'pick-c',
+        });
+        const after = await doc.forms.get(field);
+        expect(
+          after.widgets.map((widget) =>
+            'exportValue' in widget ? `${widget.exportValue}/${widget.onState}` : null,
+          ),
+        ).toEqual(['0/0', '1/1', '0/0', '1/1', 'pick-c/2']);
+        expect(savedValuesListOf(await doc.download(), 5)).toEqual(['0', '1', '0', '1', 'pick-c']);
+
+        // A group the engine makes names its values by its on-states.
+        const { field: made } = await doc.forms.create({
+          kind: 'radio',
+          name: 'size',
+          widgets: [{ page: FIRST, rect: box(100, 100, 16, 16), exportValue: 'S' }],
+        });
+        expect(made).toMatchObject({ hasValuesList: false });
+      }, listedRadioPdf('(0) (1)'));
+    });
+
+    test('a checkbox and a group of one button whose list names Yes get an entry per widget', async () => {
+      for (const via of ['repeat', 'addWidget'] as const) {
+        await withDocument(async (doc) => {
+          for (const [name, objectNumber] of [
+            ['agree', 5],
+            ['plan', 6],
+          ] as const) {
+            const field = { kind: 'fqn', name } as const;
+            expect(await doc.forms.get(field)).toMatchObject({ hasValuesList: true });
+            if (via === 'repeat') await doc.forms.repeat(field, { pages: [SECOND] });
+            else {
+              await doc.forms.addWidget(field, {
+                page: SECOND,
+                rect: box(40, 40, 16, 16),
+                exportValue: 'Yes',
+              });
+            }
+            const after = await doc.forms.get(field);
+            expect(
+              after.widgets.map((widget) =>
+                'exportValue' in widget ? `${widget.exportValue}/${widget.onState}` : null,
+              ),
+            ).toEqual(['Yes/Yes', 'Yes/Yes']);
+            // Two widgets, two entries: the list doesn't stop short of the new one.
+            expect(savedValuesListOf(await doc.download(), objectNumber)).toEqual(['Yes', 'Yes']);
+          }
+        }, LISTED_YES_PDF);
+      }
     });
 
     test('an undo leaves what someone changed since', async () => {

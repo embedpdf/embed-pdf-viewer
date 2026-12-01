@@ -49,8 +49,9 @@ const FIELDS: Readonly<Record<CachedReadKind, number>> = {
   // 2 (3.4): a field's purpose and format. 3 (3.5): who fills a field in
   // (`assignment`, and a fill that names nobody reads `filledBy`, `filledByName` and
   // `filledAt` as `null`), a push button's `hasImage` and `takesImage`, a widget's
-  // layout, a push button's image in a bundle, a field's placeholder, and the
-  // signature that locked a field (`lockedBy`).
+  // layout, a push button's image in a bundle, a field's placeholder, the
+  // signature that locked a field (`lockedBy`), and whether a checkbox or radio group
+  // names its values in a list (`hasValuesList`).
   form: 3,
   formExport: 3,
   metadata: 1,

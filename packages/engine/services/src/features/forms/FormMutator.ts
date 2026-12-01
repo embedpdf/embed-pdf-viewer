@@ -20,9 +20,9 @@ import type {
   WidgetPlacement,
 } from '@embedpdf/engine-core/runtime';
 import {
+  addedToggleStates,
   addedWidgetChecked,
   assertTakesImage,
-  valuesNamedByList,
   assertTakesImageDraft,
   assignmentAfter,
   checkedPlaceholder,
@@ -52,7 +52,7 @@ import {
   type ToggleFieldWidget,
 } from '@embedpdf/engine-core/runtime';
 import type { AnnotationActor, AnnotationRef, PlacedWidget } from '@embedpdf/engine-core/runtime';
-import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
+import { NULL_PTR, type PdfRuntimeModule, type Ptr } from '@embedpdf/engine-runtime';
 
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
@@ -435,7 +435,8 @@ export class FormMutator {
       placedWidgetOf(fitWidgetToFamily(draft.kind, placement)),
     );
     const pageIndexes = placements.map((placement) => this.preflightPlacement(placement));
-    const onStates = placements.map((placement) => onStateOf(draft.kind, placement));
+    // A new field names no values in a list: each checkbox's or radio button's on-state is its value.
+    const onStates = placements.map((placement) => exportValueOf(draft.kind, placement));
     // The default is checked against the draft before anything is written,
     // and so are who fills it in, the purpose, the placeholder, the format
     // and whether it takes an image.
@@ -507,7 +508,14 @@ export class FormMutator {
       );
       // A new field is never merged, so no split number is needed.
       if (
-        !fn.EPDFForm_AttachWidget(docPtr, fieldObjectNumber, widgetObjectNumber, onStates[at]!, 0)
+        !fn.EPDFForm_AttachWidget(
+          docPtr,
+          fieldObjectNumber,
+          widgetObjectNumber,
+          onStates[at]!,
+          NULL_PTR, // the value is the on-state name
+          0,
+        )
       ) {
         throw new EngineError(EngineErrorCode.Unknown, 'widget adoption failed');
       }
@@ -1101,13 +1109,18 @@ export class FormMutator {
    * after the last, so the work grows with the places and not with their
    * square. Every placement is checked before the first write.
    * `radiosInUnison` tells a radio group to switch its buttons of one value
-   * together.
+   * together. A new checkbox or radio button gets the value its placement
+   * names and an on-state name by {@link addedToggleStates}: the one its
+   * place gives (`onState`, as a repeat keeps its source's), else that of the
+   * field's widgets of its value.
    */
   addWidgets(
     ref: FormFieldRef,
     places: readonly {
       readonly placement: WidgetPlacement<PdfCoordinates>;
       readonly flags?: WidgetFlags;
+      /** A new checkbox's or radio button's on-state name. */
+      readonly onState?: string;
     }[],
     signal: AbortSignal,
     numbers: {
@@ -1119,7 +1132,7 @@ export class FormMutator {
     } = {},
   ): { field: FormField<PdfCoordinates>; widgets: FormWidget[] } {
     throwIfAborted(signal);
-    const { fn } = this.runtime;
+    const { fn, mem } = this.runtime;
     const docPtr = this.session.requireDocPtr();
     const model = acquireFormModel(this.runtime, this.session);
     const resolved = resolveFieldRef(this.runtime, model, ref);
@@ -1137,16 +1150,16 @@ export class FormMutator {
       return takesImage ? { ...placed, actions: imageFieldWidgetActions(placed.actions) } : placed;
     });
     const pageIndexes = fitted.map((placement) => this.preflightPlacement(placement));
-    const onStates = fitted.map((placement) => onStateOf(before.kind, placement));
-    // A list in the field (/Opt) names its widgets' values by their place: a new widget has no
-    // entry there, and the engine writes none.
-    if (onStates.some((state) => state !== '') && valuesNamedByList(before)) {
-      throw new EngineError(
-        EngineErrorCode.InvalidArg,
-        `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
-        { details: { field: 'field' } },
-      );
-    }
+    // A checkbox's or radio button's value, and its on-state name; '' for other kinds.
+    const values = fitted.map((placement) => exportValueOf(before.kind, placement));
+    const toggle = before.kind === 'checkbox' || before.kind === 'radio';
+    const onStates = toggle
+      ? addedToggleStates(
+          before,
+          values,
+          places.map((place) => place.onState),
+        )
+      : values;
     const { objectNumbers } = numbers;
     if (objectNumbers && objectNumbers.length !== places.length) {
       throw new EngineError(
@@ -1184,16 +1197,23 @@ export class FormMutator {
         objectNumbers?.[at],
         fonts,
       );
-      if (
-        !fn.EPDFForm_AttachWidget(
+      // The value goes in the field's list of values (/Opt) when it has one.
+      const valuePtr = toggle ? mem.writeU16String(values[at]!) : NULL_PTR;
+      let joined: boolean;
+      try {
+        joined = fn.EPDFForm_AttachWidget(
           docPtr,
           resolved.fieldObjectNumber,
           widgetObjectNumber,
           onStates[at]!,
+          valuePtr,
           // Only the first widget splits a merged field. 0: the next free one.
           (at === 0 ? splitObjectNumber : undefined) ?? 0,
-        )
-      ) {
+        );
+      } finally {
+        if (valuePtr !== NULL_PTR) mem.free(valuePtr);
+      }
+      if (!joined) {
         throw new EngineError(EngineErrorCode.InvalidArg, 'the widget could not join the field');
       }
       const widget = formWidget(widgetObjectNumber, placement.page);
@@ -1204,9 +1224,7 @@ export class FormMutator {
     });
     // The field shows one value in every place: a new checkbox or radio
     // button is on where the ones of its value are.
-    const added = onStates.map((state) =>
-      addedWidgetChecked(before, state, numbers.radiosInUnison),
-    );
+    const added = values.map((value) => addedWidgetChecked(before, value, numbers.radiosInUnison));
     if (added.some(Boolean)) {
       const states = [...(before.widgets as ToggleFieldWidget[]).map((w) => w.checked), ...added];
       const written = this.withChangedWidgets((buf, cap, countPtr) =>
@@ -1234,20 +1252,18 @@ export class FormMutator {
     }
     this.session.invalidateDerived();
     const field = this.readBackField(resolved.fieldObjectNumber);
-    // Each new checkbox or radio button reads back the value it was given: a list in the field
-    // that the check above couldn't see would name it otherwise. Other kinds have no value to read.
-    if (onStates.some((state) => state !== '')) {
+    // Each new checkbox or radio button reads back the value it was given; a write the form
+    // reads otherwise is taken back with the job. Other kinds have no value to read.
+    if (toggle) {
       const valueOf = new Map(
         field.widgets.map((w) => [w.objectNumber, 'exportValue' in w ? w.exportValue : null]),
       );
       for (const [at, widget] of widgets.entries()) {
-        const state = onStates[at]!;
         const value = valueOf.get(widget.objectNumber);
-        if (state !== '' && value != null && value !== state) {
+        if (value != null && value !== values[at]) {
           throw new EngineError(
-            EngineErrorCode.InvalidArg,
-            `'${before.name}' names its values in a list (/Opt), which a new widget can't join`,
-            { details: { field: 'field' } },
+            EngineErrorCode.Unknown,
+            `a new widget of '${before.name}' reads '${value}', not '${values[at]}'`,
           );
         }
       }
@@ -1577,11 +1593,11 @@ function assertPatchFitsFamily(patch: FormFieldPatch, family: FormFieldKind): vo
 }
 
 /**
- * The on-state a new widget of a `kind` field gets: its export value. A
- * radio button needs one other than `'Off'`; a checkbox's is `'Yes'` when
- * left out; other kinds take none.
+ * The export value a new widget of a `kind` field gets. A radio button needs
+ * one other than `'Off'`; a checkbox's is `'Yes'` when left out; other kinds
+ * take none (`''`).
  */
-function onStateOf(family: FormFieldKind, placement: PlacedWidget): string {
+function exportValueOf(family: FormFieldKind, placement: PlacedWidget): string {
   const { exportValue } = placement;
   if (family !== 'checkbox' && family !== 'radio') {
     if (exportValue !== undefined) {

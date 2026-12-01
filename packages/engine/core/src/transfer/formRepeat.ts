@@ -96,6 +96,12 @@ export interface PlannedRepeatWidget {
   readonly placement: WidgetPlacement;
   /** Its flags, as its source has them. */
   readonly flags: WidgetFlags;
+  /**
+   * A checkbox's or radio button's on-state name, its source's: widgets of
+   * one value share it to go on together, whether the field names its values
+   * by their on-states or in a list (`/Opt`).
+   */
+  readonly onState?: string;
 }
 
 export interface FormRepeatPlan {
@@ -141,16 +147,6 @@ function templateOf(form: Rows, field: FormField): WidgetAnnotation[] {
 }
 
 /**
- * Whether a checkbox's or radio group's values are named by a list in the
- * field (`/Opt`): a widget's value is then the list's entry for its place
- * among the field's widgets, not its on-state. A new widget has no entry,
- * and the engine writes none, so the field takes no new widget.
- */
-export const valuesNamedByList = <C extends Coordinates>(field: FormField<C>): boolean =>
-  (field.kind === 'checkbox' || field.kind === 'radio') &&
-  field.widgets.some((widget) => widget.exportValue !== widget.onState);
-
-/**
  * Why a field can't be repeated `as` (by default what it holds), or `null`
  * when it can.
  */
@@ -163,9 +159,6 @@ export function formRepeatRefusalOf(
     return 'a signature field shows in one place: a signer signs once';
   }
   if (field.kind === 'unknown') return 'a field of a kind the engine does not model';
-  if (as === 'boxes' && valuesNamedByList(field)) {
-    return "the field's values are named by a list in the field (/Opt), which a new widget can't join: repeat it as fields";
-  }
   return templateOf(form, field).length > 0 ? null : 'the field shows on no page';
 }
 
@@ -397,12 +390,24 @@ export function planFormRepeats(input: {
     });
 
   if (as === 'boxes') {
+    const onStates = new Map(
+      field.kind === 'checkbox' || field.kind === 'radio'
+        ? field.widgets.flatMap((widget) =>
+            widget.ref ? [[annotationKey(widget.ref), widget.onState] as const] : [],
+          )
+        : [],
+    );
     const widgets = targets.flatMap((page) =>
-      placementsOn(page).map((placement, at) => ({
-        source: looks[at]!.row.ref,
-        placement,
-        flags: widgetFlagsOf(looks[at]!.row),
-      })),
+      placementsOn(page).map((placement, at) => {
+        const source = looks[at]!.row.ref;
+        const onState = onStates.get(annotationKey(source));
+        return {
+          source,
+          placement,
+          flags: widgetFlagsOf(looks[at]!.row),
+          ...(onState ? { onState } : {}),
+        };
+      }),
     );
     const splits = isMerged(field);
     return {

@@ -154,9 +154,10 @@ export class FormRepeater {
       this.fonts,
     ).addWidgets(
       plan.field.ref,
-      plan.widgets.map(({ placement, flags }) => ({
+      plan.widgets.map(({ placement, flags, onState }) => ({
         placement: pdfWidgetPlacementOf(placement, boxOf),
         flags,
+        ...(onState !== undefined ? { onState } : {}),
       })),
       signal,
       {

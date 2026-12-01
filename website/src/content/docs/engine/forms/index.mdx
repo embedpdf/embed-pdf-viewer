@@ -69,8 +69,8 @@ if (field.kind === 'listbox') console.log(field.selectedValues); // string[]
 | Family       | Its value                                                          | Also                                                                                             |
 | :----------- | :----------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
 | `text`       | `value`, a string                                                  | `defaultValue`, `maxLength` (`null`: no limit), `multiline`, `password`, `comb`, `format`        |
-| `checkbox`   | `checked`                                                          | `exportValue`: what the form data holds while it's checked                                       |
-| `radio`      | `value`: the export value of the chosen button, or `'Off'`         | `noToggleToOff`, `radiosInUnison`                                                                |
+| `checkbox`   | `checked`                                                          | `exportValue`: what the form data holds while it's checked; `hasValuesList`                      |
+| `radio`      | `value`: the export value of the chosen button, or `'Off'`         | `noToggleToOff`, `radiosInUnison`, `hasValuesList`                                               |
 | `combobox`   | `value`                                                            | `options`, `edit` (free text allowed), `defaultValue`, `format`                                  |
 | `listbox`    | `selectedValues`, in option order                                  | `options`, `multiSelect`, `defaultValue` (option values), `topIndex` (the option in its top row) |
 | `pushbutton` | none: a button runs an action, or shows an image                   | `hasImage`, `takesImage`; each widget's `caption` and `layout`, on its row in `widgets`          |
@@ -83,6 +83,12 @@ A push button's `hasImage` is `true` when it holds an image, its `takesImage` is
 is an image field, which a person fills with a picture, and each of its widgets' `layout` says
 where it shows its caption and its image; see
 [A button with an image](/docs/engine/forms/authoring#a-button-with-an-image).
+
+A checkbox's or radio group's `hasValuesList` is `true` when the PDF names its widgets' values in
+a list in the field (`/Opt`), as Acrobat does for values that repeat or aren't plain names. Each
+widget's `exportValue` is then the list's entry at its place, and its `onState` only a key
+(`'0'`, `'1'`), which the widgets of one value share. You read and write the values the same way
+either way.
 
 A text field's or a dropdown's `format` is the shape its value has: a date
 (`{ kind: 'date', pattern: 'dd/mm/yyyy' }`), a time, another format (`{ kind: 'other' }`), or
