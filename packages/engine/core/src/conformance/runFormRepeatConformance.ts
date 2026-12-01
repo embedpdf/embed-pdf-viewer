@@ -598,6 +598,22 @@ export function runFormRepeatConformance(
       }
     });
 
+    test('an undo leaves a field whose own list of widgets changed since', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'name' } as const;
+        const result = await doc.forms.repeat(field, { pages: [SECOND] });
+        const added = result.widgets[0]!.ref;
+        // The field's first widget is deleted since: only the field's list of widgets, an object
+        // of its own here, shows it.
+        await doc.forms.deleteWidget({ kind: 'objectNumber', page: FIRST, objectNumber: 9 });
+        const kept = await doc.forms.list();
+        const undo = await doc.apply({ undoOf: result.meta.opId });
+        expect(undo.items.map((item) => item.type)).toEqual(['skipped']);
+        expect(await doc.forms.list()).toEqual(kept);
+        expect((await doc.forms.get(field)).widgets.map((widget) => widget.ref)).toEqual([added]);
+      }, LISTED_KIDS_PDF);
+    });
+
     test('an undo puts a split field back where its widget stands now', async () => {
       await withDocument(async (doc) => {
         const field = { kind: 'fqn', name: 'name' } as const;

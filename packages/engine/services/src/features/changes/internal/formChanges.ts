@@ -383,6 +383,7 @@ function addedWidgetsStep(
         : null,
     objects: captureAfter(ctx.runtime, ctx.session, pending),
     guards: [],
+    kids: [],
     states: [],
     widgets: [],
     captures: [],
@@ -396,6 +397,7 @@ function addedWidgetsStep(
   return {
     ...step,
     guards: widgetGuards(ctx, made),
+    kids: field.widgets.map((widget) => widget.objectNumber),
     states: made.map((widget) => stateOf.get(widget.objectNumber) ?? ''),
   };
 }
@@ -442,7 +444,8 @@ export function addedWidgetsBack(ctx: ChangeContext, step: AddedWidgetsStep): Do
   const leaves = removes ? undone : step.reports;
   if (
     !unchangedSince(ctx.runtime, ctx.session, step.objects) ||
-    !unchangedSince(ctx.runtime, ctx.session, step.guards)
+    !unchangedSince(ctx.runtime, ctx.session, step.guards) ||
+    !sameNumbers(widgetNumbersOf(ctx, step.fieldObjectNumber), step.kids)
   ) {
     return leftAlone(ctx, leaves);
   }
@@ -576,6 +579,7 @@ export function addedWidgetsBack(ctx: ChangeContext, step: AddedWidgetsStep): Do
         direction: removes ? 'restore' : 'remove',
         objects,
         guards: removes ? [] : widgetGuards(ctx, made),
+        kids: widgetNumbersOf(ctx, field) ?? [],
         widgets: removes ? widgets : [],
         captures: removes ? captures : [],
         split: split
@@ -590,6 +594,18 @@ export function addedWidgetsBack(ctx: ChangeContext, step: AddedWidgetsStep): Do
     ],
   };
 }
+
+/** The object numbers of a field's widgets, in its order; `null` for a field the form doesn't have. */
+function widgetNumbersOf(ctx: ChangeContext, fieldObjectNumber: number): number[] | null {
+  return (
+    tryReadFieldByNumber(ctx, fieldObjectNumber)?.field.widgets.map(
+      (widget) => widget.objectNumber,
+    ) ?? null
+  );
+}
+
+const sameNumbers = (now: readonly number[] | null, then: readonly number[]): boolean =>
+  now !== null && now.length === then.length && now.every((number, at) => number === then[at]);
 
 /**
  * Refuses, and so takes the whole change back, when the object at

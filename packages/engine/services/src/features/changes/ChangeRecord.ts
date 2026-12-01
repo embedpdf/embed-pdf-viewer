@@ -253,6 +253,12 @@ export interface AddedWidgetsStep {
   readonly objects: readonly CapturedObject[];
   /** For a remove: each widget the op made (the split one, then the added ones), as the op left it. */
   readonly guards: readonly CapturedObject[];
+  /**
+   * The field's widgets, by object number, as the step before left them: a
+   * list of widgets kept as an object of its own changes without the field's
+   * dictionary changing, so the guard compares the list too.
+   */
+  readonly kids: readonly number[];
   /** Each widget the op made, in the same order: the on-state it joins the field with again. */
   readonly states: readonly string[];
   /** For a restore: each widget the op made as the undo found it, to put back exactly. */
