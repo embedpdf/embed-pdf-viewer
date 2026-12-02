@@ -43,6 +43,7 @@ import {
 import { distanceDrawnBounds, distanceLayout, measurementOf } from '../measurement';
 import { shapeMeasurementLayout } from '../measurement-shape';
 import { rectCornerPoints, unionRect } from '../rect';
+import { markupDrawnBounds } from '../scene';
 import { familyOf } from '../shapes';
 import type { Rect } from '../types';
 import { shapeOf } from './shape';
@@ -60,7 +61,9 @@ const rectFollowsDrawing = (annotation: Annotation): boolean =>
 function drawnBoundsOf(annotation: Annotation): Rect {
   const shape = shapeOf(annotation);
   const style = styleOf(annotation);
-  const bounds = familyOf(shape).rect(shape, style);
+  const bounds =
+    (shape.kind === 'quads' ? markupDrawnBounds(annotation.subtype, shape.quadPoints) : null) ??
+    familyOf(shape).rect(shape, style);
   const measure = measurementOf(annotation);
   if (!measure) return bounds;
   if (measure.intent === 'line-dimension') {

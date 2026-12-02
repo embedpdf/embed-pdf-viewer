@@ -16,10 +16,10 @@ import {
   readStructurePosition,
 } from './annotationReadPrimitives';
 import { readAnnotationRelationship, readLinkedAnnotationRef } from './readAnnotationRelationship';
-import { readEmbedMetadata } from './readEmbedMetadata';
+import { readEmbedMetadata, readEmbedMetadataString } from './readEmbedMetadata';
 import { pdfDateToIso } from '../../../../shared/pdf-date';
 import { ActionReadBudgetTracker, readActionModel } from '../../../actions/ActionModelReader';
-import { blendModeFromCode } from '../blendMode';
+import { blendModeFromCode, isBlendMode, TEXT_MARKUP_BLEND_MODE_KEY } from '../blendMode';
 import { annotationRefOf } from '../identity/annotationName';
 
 /** `FPDF_ANNOT_APPEARANCEMODE_NORMAL`: the `/AP /N` stream. */
@@ -50,7 +50,17 @@ export function readAnnotationBase(
   const author = readAnnotString(fn, mem, annotPtr, 'T');
   const createdRaw = readAnnotString(fn, mem, annotPtr, 'CreationDate');
   const modifiedRaw = readAnnotString(fn, mem, annotPtr, 'M');
-  const blendMode = blendModeFromCode(fn.EPDFAnnot_GetBlendMode(annotPtr));
+  const rawBlendMode = blendModeFromCode(fn.EPDFAnnot_GetBlendMode(annotPtr));
+  const fallbackBlendMode =
+    rawBlendMode === 'normal'
+      ? readEmbedMetadataString(fn, mem, annotPtr, TEXT_MARKUP_BLEND_MODE_KEY)
+      : undefined;
+  const blendMode =
+    rawBlendMode !== 'normal'
+      ? rawBlendMode
+      : fallbackBlendMode && isBlendMode(fallbackBlendMode)
+        ? fallbackBlendMode
+        : 'normal';
   // /EMBD_Metadata is absent for anonymous annotations and those written by other tools.
   const embd = readEmbedMetadata(fn, mem, annotPtr);
   const relationship = readAnnotationRelationship(fn, mem, docPtr, annotPtr, pageObjectNumber);

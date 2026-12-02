@@ -11,7 +11,7 @@
  */
 import { distanceScene, measurementCaptionScene } from './measurement';
 import { shapeMeasurementLayout } from './measurement-shape';
-import { quadBounds, quadRing } from '@embedpdf/core-geometry';
+import { quadBounds, quadCorners, quadRing } from '@embedpdf/core-geometry';
 import { geomScene } from './geometry';
 import {
   defaultPaintFonts,
@@ -24,6 +24,8 @@ import {
 import { drawsLive } from './appearance';
 import { fileAttachmentIconScene, noteIconScene } from './icons';
 import { blendFor, dashOf } from './kinds/styles';
+import type { PaintedPiece } from './painted';
+import { unionRect } from './rect';
 import { CARET_STROKE_WIDTH } from './shapes/caret';
 import type {
   Shape,
@@ -61,19 +63,145 @@ function shapePaint(style: Style, closed: boolean): Paint {
   };
 }
 
+interface MarkupFrame {
+  readonly normal: Point;
+  readonly direction: Point;
+  readonly baselineLength: number;
+  readonly lw: number;
+  readonly amp: number;
+  readonly half: number;
+  readonly segments: number;
+}
+
+function markupFrame(quad: Quad): MarkupFrame | null {
+  const down = {
+    x: quad.lowerLeft.x - quad.upperLeft.x,
+    y: quad.lowerLeft.y - quad.upperLeft.y,
+  };
+  const inkHeight = Math.hypot(down.x, down.y);
+  const wVec = {
+    x: quad.lowerRight.x - quad.lowerLeft.x,
+    y: quad.lowerRight.y - quad.lowerLeft.y,
+  };
+  const baselineLength = Math.hypot(wVec.x, wVec.y);
+  if (baselineLength <= 0 || inkHeight <= 0) return null;
+  const amp = Math.min(2, Math.max(1, inkHeight * 0.08));
+  const half = Math.max(2, amp * 1.5);
+  return {
+    normal: { x: down.x / inkHeight, y: down.y / inkHeight },
+    direction: { x: wVec.x / baselineLength, y: wVec.y / baselineLength },
+    baselineLength,
+    lw: Math.min(2.5, Math.max(0.75, inkHeight * 0.06)),
+    amp,
+    half,
+    segments: Math.max(1, Math.floor((baselineLength + 0.5) / half)),
+  };
+}
+
+function markupExtent(
+  subtype: 'underline' | 'squiggly',
+  frame: MarkupFrame,
+): { outerExtent: number; capAlong: number; endAlong: number } {
+  const { lw, amp, half, segments, baselineLength } = frame;
+  if (subtype === 'underline') {
+    return { outerExtent: 1.5 * lw, capAlong: 0, endAlong: baselineLength };
+  }
+  const waveEnd = segments * half;
+  const capAlong = (lw / 2) * (amp / Math.hypot(amp, half / 2));
+  return {
+    outerExtent: 1.5 * lw + (segments >= 2 ? amp : 0.5 * amp),
+    capAlong,
+    endAlong: Math.max(baselineLength, waveEnd) + capAlong,
+  };
+}
+
+const outerMarkupSubtype = (subtype: KindName): 'underline' | 'squiggly' | null =>
+  subtype === 'underline' ? 'underline' : subtype === 'squiggly' ? 'squiggly' : null;
+
+/**
+ * Tight bounds enclosing all quad corners and any underline or squiggly stroke
+ * drawn outside the quad bottom edge. Returns `null` for other subtypes or an
+ * empty quad list.
+ */
+export function markupDrawnBounds(subtype: KindName, quads: readonly Quad[]): Rect | null {
+  const kind = outerMarkupSubtype(subtype);
+  if (!kind || quads.length === 0) return null;
+  const points: Point[] = [];
+  for (const quad of quads) {
+    points.push(...quadCorners(quad));
+    const frame = markupFrame(quad);
+    if (!frame) continue;
+    const { normal, direction, lw, half, segments } = frame;
+    const { outerExtent, capAlong } = markupExtent(kind, frame);
+    if (kind === 'underline') {
+      const topOffset = 0.5 * lw;
+      for (const corner of [quad.lowerLeft, quad.lowerRight]) {
+        points.push(
+          { x: corner.x + normal.x * topOffset, y: corner.y + normal.y * topOffset },
+          { x: corner.x + normal.x * outerExtent, y: corner.y + normal.y * outerExtent },
+        );
+      }
+      continue;
+    }
+    const waveEnd = segments * half;
+    const minNormalOffset = 0.5 * lw;
+    for (const along of [-capAlong, waveEnd + capAlong]) {
+      for (const normalOffset of [minNormalOffset, outerExtent]) {
+        points.push({
+          x: quad.lowerLeft.x + direction.x * along + normal.x * normalOffset,
+          y: quad.lowerLeft.y + direction.y * along + normal.y * normalOffset,
+        });
+      }
+    }
+  }
+  return unionRect(points);
+}
+
+/**
+ * Hit-testable areas covering each quad and any underline or squiggly stroke
+ * drawn outside the quad bottom edge. Returns `null` for other subtypes or an
+ * empty quad list.
+ */
+export function markupPainted(subtype: KindName, quads: readonly Quad[]): PaintedPiece[] | null {
+  const kind = outerMarkupSubtype(subtype);
+  if (!kind || quads.length === 0) return null;
+  const pieces: PaintedPiece[] = [];
+  for (const quad of quads) {
+    const frame = markupFrame(quad);
+    if (!frame) {
+      pieces.push({ kind: 'area', ring: quadRing(quad) });
+      continue;
+    }
+    const { normal, direction } = frame;
+    const { outerExtent, capAlong, endAlong } = markupExtent(kind, frame);
+    const extendedLowerLeft = {
+      x: quad.lowerLeft.x - direction.x * capAlong + normal.x * outerExtent,
+      y: quad.lowerLeft.y - direction.y * capAlong + normal.y * outerExtent,
+    };
+    const extendedLowerRight = {
+      x: quad.lowerLeft.x + direction.x * endAlong + normal.x * outerExtent,
+      y: quad.lowerLeft.y + direction.y * endAlong + normal.y * outerExtent,
+    };
+    pieces.push({
+      kind: 'area',
+      ring: [quad.upperLeft, quad.upperRight, extendedLowerRight, extendedLowerLeft],
+    });
+  }
+  return pieces;
+}
+
 /** A smooth squiggle (quadratic-bezier wave) along an arbitrary baseline,
- *  generated in the (û, n̂) basis: one `Q` hump then reflected `T` segments
- *  alternate across the run. Reflection is affine-invariant, so an upright
- *  quad reproduces the old axis-aligned wave byte-for-byte. `n̂` points from
- *  the baseline toward the ascent side; humps rise toward the text. */
+ *  generated in the (u, n) basis: one `Q` hump then reflected `T` segments
+ *  alternate across the run. `n` points from the centerline toward the text
+ *  so humps rise toward the ascent side. */
 function squigglePath(
   start: Point,
   direction: Point,
   normal: Point,
-  length: number,
+  half: number,
+  segments: number,
   amp: number,
 ): string {
-  const half = Math.max(2, amp * 1.5); // half a wavelength
   const at = (distance: number, off: number): Point => ({
     x: start.x + direction.x * distance + normal.x * off,
     y: start.y + direction.y * distance + normal.y * off,
@@ -81,8 +209,8 @@ function squigglePath(
   const formatPoint = (point: Point) => `${num(point.x)} ${num(point.y)}`;
   const hump = at(half / 2, amp);
   let pathData = `M ${formatPoint(at(0, 0))} Q ${formatPoint(hump)} ${formatPoint(at(half, 0))}`;
-  for (let position = half; position + half <= length + 0.5; position += half) {
-    pathData += ` T ${formatPoint(at(position + half, 0))}`;
+  for (let index = 1; index < segments; index++) {
+    pathData += ` T ${formatPoint(at((index + 1) * half, 0))}`;
   }
   return pathData;
 }
@@ -90,32 +218,21 @@ function squigglePath(
 /** Per-subtype markup nodes on the quads' own edges (upper = ascent side,
  *  lower = baseline side, left → right along the frame).
  *  The colour is the markup `/C` (our model keeps stroke==fill). Rotated and
- *  sheared cells draw along their true baselines; upright output is identical
- *  to the old axis-aligned math. */
+ *  sheared cells draw along their true baselines. */
 function markupScene(subtype: KindName, quads: Quad[], style: Style): SceneNode[] {
   const color = style.color ?? undefined;
   const opacity = style.opacity;
   const nodes: SceneNode[] = [];
   for (const quad of quads) {
-    const down = {
-      x: quad.lowerLeft.x - quad.upperLeft.x,
-      y: quad.lowerLeft.y - quad.upperLeft.y,
-    };
-    const inkHeight = Math.hypot(down.x, down.y); // true ink height
-    const wVec = {
-      x: quad.lowerRight.x - quad.lowerLeft.x,
-      y: quad.lowerRight.y - quad.lowerLeft.y,
-    };
-    const baselineLength = Math.hypot(wVec.x, wVec.y); // true baseline length
-    if (baselineLength <= 0 || inkHeight <= 0) continue;
-    const normal = { x: down.x / inkHeight, y: down.y / inkHeight }; // unit, toward the baseline
-    const lw = Math.min(2.5, Math.max(0.75, inkHeight * 0.06));
+    const frame = markupFrame(quad);
+    if (!frame) continue;
+    const { normal, direction, lw, amp, half, segments } = frame;
     if (subtype === 'underline') {
-      // the baseline edge, inset lw off the descent side (the old `y + h − lw`)
+      // Offset outward from the quad bottom edge so the top ink edge clears glyphs with zero descent room.
       nodes.push({
         kind: 'line',
-        a: { x: quad.lowerLeft.x - normal.x * lw, y: quad.lowerLeft.y - normal.y * lw },
-        b: { x: quad.lowerRight.x - normal.x * lw, y: quad.lowerRight.y - normal.y * lw },
+        a: { x: quad.lowerLeft.x + normal.x * lw, y: quad.lowerLeft.y + normal.y * lw },
+        b: { x: quad.lowerRight.x + normal.x * lw, y: quad.lowerRight.y + normal.y * lw },
         paint: { stroke: color, width: lw, opacity, blend: blendFor(style) },
       });
     } else if (subtype === 'strikeout') {
@@ -132,16 +249,15 @@ function markupScene(subtype: KindName, quads: Quad[], style: Style): SceneNode[
         paint: { stroke: color, width: lw, opacity, blend: blendFor(style) },
       });
     } else if (subtype === 'squiggly') {
-      const amp = Math.min(2, Math.max(1, inkHeight * 0.08));
-      const direction = { x: wVec.x / baselineLength, y: wVec.y / baselineLength };
+      const centerOffset = lw + 0.5 * amp;
       const start = {
-        x: quad.lowerLeft.x - normal.x * amp,
-        y: quad.lowerLeft.y - normal.y * amp,
+        x: quad.lowerLeft.x + normal.x * centerOffset,
+        y: quad.lowerLeft.y + normal.y * centerOffset,
       };
       nodes.push({
         kind: 'path',
-        // n̂ toward ascent = −(toward baseline)
-        d: squigglePath(start, direction, { x: -normal.x, y: -normal.y }, baselineLength, amp),
+        // Wave normal points toward the ascent side so peaks stay clear of the quad bottom edge.
+        d: squigglePath(start, direction, { x: -normal.x, y: -normal.y }, half, segments, amp),
         paint: { stroke: color, width: lw, opacity, blend: blendFor(style) },
       });
     } else {

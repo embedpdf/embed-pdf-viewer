@@ -29,7 +29,6 @@ import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
 import { pdfPageCountOf } from './internal/write/stampDrawing';
 import { AnnotationBatchApplier } from './AnnotationBatchApplier';
-import { blendModeFromCode } from './internal/blendMode';
 import { assertCaptionMetadataWritable } from './internal/mutations/captionMetadata';
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
@@ -179,11 +178,6 @@ export class AnnotationMutator {
 
       const writeContext = this.writeContext(resources);
 
-      // Blend mode lives inside the existing /AP graphics state rather than in
-      // the annotation dictionary. Capture it before re-baking so an unrelated
-      // patch (colour, geometry, contents...) cannot silently reset it.
-      const previousBlendMode = blendModeFromCode(fn.EPDFAnnot_GetBlendMode(annotPtr));
-
       // Pre-patch DTO for the appearance classifier: it value-diffs the patch
       // against this, so no-op keys (full-projection clients) drop away and a
       // pure move is recognized no matter how verbose the patch is.
@@ -323,7 +317,7 @@ export class AnnotationMutator {
       } else {
         let ok: boolean;
         if (currentDto.subtype !== 'widget') {
-          ok = generateAppearance(fn, annotPtr, patch.blendMode ?? previousBlendMode);
+          ok = generateAppearance(fn, mem, annotPtr, patch.blendMode ?? currentDto.blendMode);
         } else if (currentDto.hasMark) {
           // A mark in the widget stays, and is fitted into the box as it now
           // stands and turns: a stamp's drawing is re-fitted the same way.

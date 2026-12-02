@@ -24,6 +24,7 @@ import { isTransformableByHand } from './editable';
 import { annotInteractive, viewable } from './flags';
 import { anchoredGeometry, anchoredStrokeWidth, anchorModeOf, type ViewEnv } from './anchor';
 import { paintedNear, type PaintedPiece } from './painted';
+import { markupPainted } from './scene';
 import {
   type ModelAnnotation,
   type ChromeGeometry,
@@ -130,7 +131,11 @@ export function paintedOf(record: ModelAnnotation, view?: ViewEnv): readonly Pai
     if (distance) return distancePainted(distance, stroke.strokeWidth);
   }
   const caption = measure ? measurementLayout(geometry, measure, stroke)?.caption : null;
-  const shape = geomPainted(geometry, stroke, isFilled(record));
+  const markup =
+    geometry.kind === 'quads'
+      ? markupPainted(record.annotation.subtype, geometry.quadPoints)
+      : null;
+  const shape = markup ?? geomPainted(geometry, stroke, isFilled(record));
   return caption ? [...captionPainted(caption), ...shape] : shape;
 }
 
