@@ -76,10 +76,11 @@ export class EpdfSelectionLayer {
   constructor() {
     // Read the page's text geometry as soon as the page is shown, so the first press can find
     // the text under it at once. Without permission to select, nothing is read.
-    effect(() => {
+    // It is held while the page is shown: the plugin lets go of pages nothing holds.
+    effect((onCleanup) => {
       const selection = this.selection.capability();
       const page = this.page.ref;
-      if (selection) untracked(() => void selection.ensureLoaded(page));
+      if (selection) onCleanup(untracked(() => selection.hold(page)));
     });
   }
 }

@@ -84,11 +84,10 @@ export function SelectionLayer() {
   const accent = useViewerSettings((settings) => settings.accent);
 
   // Warm this page's text geometry as soon as it's on screen, so the first
-  // pointer-down can hit-test without waiting on the engine round-trip.
+  // pointer-down can hit-test without waiting on the engine round-trip, and
+  // hold it while the page is shown: the plugin lets go of pages nothing holds.
   // (A no-op without doc.text.select — nothing warms, nothing renders.)
-  useEffect(() => {
-    void selection.ensureLoaded(page.ref);
-  }, [selection, page.ref]);
+  useEffect(() => selection.hold(page.ref), [selection, page.ref]);
 
   if (!visible) return null;
 
