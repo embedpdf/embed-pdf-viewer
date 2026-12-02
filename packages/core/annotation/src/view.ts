@@ -53,6 +53,7 @@ import {
   type ViewEnv,
 } from './anchor';
 import { isDrag, placedShape } from './placement';
+import { markupDrawnBounds } from './scene';
 import {
   calloutBox,
   calloutUprightRot,
@@ -205,6 +206,20 @@ function lentPaintOf(
  * `lent` is what a lender paints over what its tool places (a form field's
  * look, tint, outline and placeholder), as it paints over the made one.
  */
+function visualBoxOf(
+  subtype: string,
+  geometry: Shape,
+  style: { strokeWidth: number },
+  distance?: { visualBounds: Rect } | null,
+): Rect {
+  if (distance) return distance.visualBounds;
+  if (geometry.kind === 'quads') {
+    const bounds = markupDrawnBounds(subtype, geometry.quadPoints);
+    if (bounds) return bounds;
+  }
+  return geomVisualBounds(geometry, style);
+}
+
 export function unmadeItem(
   id: Id,
   annotation: Annotation,
@@ -218,12 +233,13 @@ export function unmadeItem(
   const style = effStyle(annotation, view);
   const distance = measure && measurementLayout(geometry, measure, style);
   const text = textOf(annotation);
-  const box = distance?.visualBounds ?? geomVisualBounds(geometry, style);
+  const subtype = kindOf(annotation).name;
+  const box = visualBoxOf(subtype, geometry, style, distance);
   return placed(
     {
       id,
       ref: null,
-      subtype: kindOf(annotation).name,
+      subtype,
       geometry,
       box,
       style,
@@ -276,14 +292,15 @@ export function pageItems(model: Model, page: PageRef, view?: ViewEnv): RenderIt
     const ap = rasterPlacement(model, id, view, geometry);
     const measure = effMeasure(model, id);
     const distance = measure && measurementLayout(geometry, measure, style);
-    const box = distance?.visualBounds ?? geomVisualBounds(geometry, style);
+    const subtype = kindOf(record.annotation).name;
+    const box = visualBoxOf(subtype, geometry, style, distance);
     items.push(
       placed(
         {
           id,
           ref: refOf(record),
           annotation: record.annotation,
-          subtype: kindOf(record.annotation).name,
+          subtype,
           geometry,
           box,
           apBox: ap.box,
@@ -415,7 +432,7 @@ export function pageItems(model: Model, page: PageRef, view?: ViewEnv): RenderIt
         ref: null,
         subtype: model.preview.subtype,
         geometry,
-        box: geomVisualBounds(geometry, { strokeWidth: 0 }),
+        box: visualBoxOf(model.preview.subtype, geometry, { strokeWidth: 0 }),
         style: styleOf(toolAnnotation(model, model.preview.subtype, model.preview.preset)),
         source: 'draft',
         selected: false,
@@ -477,15 +494,16 @@ export function selectedItems(model: Model, view?: ViewEnv): RenderItem[] {
     if (!record) continue;
     const geometry = effectiveGeometry(model, id, view);
     const style = effStyle(record.annotation, view);
+    const subtype = kindOf(record.annotation).name;
     items.push(
       placed(
         {
           id,
           ref: refOf(record),
           annotation: record.annotation,
-          subtype: kindOf(record.annotation).name,
+          subtype,
           geometry,
-          box: geomVisualBounds(geometry, style),
+          box: visualBoxOf(subtype, geometry, style),
           style,
           source: record.source,
           selected: true,
