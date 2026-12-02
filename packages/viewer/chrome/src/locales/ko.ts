@@ -176,6 +176,8 @@ export const ko: Locale = {
         previous: '이전 페이지',
         first: '첫 페이지',
         last: '마지막 페이지',
+        screenDown: '다음 화면',
+        screenUp: '이전 화면',
         goTo: '페이지로 이동',
       },
       find: '찾기',

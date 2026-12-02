@@ -176,6 +176,8 @@ export const zhCN: Locale = {
         previous: '上一页',
         first: '第一页',
         last: '最后一页',
+        screenDown: '下一屏',
+        screenUp: '上一屏',
         goTo: '转到页面',
       },
       find: '查找',

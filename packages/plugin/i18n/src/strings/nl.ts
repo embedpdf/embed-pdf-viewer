@@ -9,6 +9,8 @@ export const nl: EmbedpdfStrings = {
       previous: 'Vorige pagina',
       first: 'Eerste pagina',
       last: 'Laatste pagina',
+      screenDown: 'Volgend scherm',
+      screenUp: 'Vorig scherm',
     },
     view: { rotateClockwise: 'Rechtsom draaien', rotateCounterclockwise: 'Linksom draaien' },
     selection: { copy: 'Kopiëren' },
