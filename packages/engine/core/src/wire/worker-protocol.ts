@@ -38,7 +38,7 @@ import type { FormFieldDraft, WidgetPlacement } from '../forms/draft';
 import type { FormFieldPatch } from '../forms/patch';
 import type { FormSnapshot } from '../forms/snapshot';
 import type { FormFieldValue } from '../forms/value';
-import type { PdfRect } from '../geometry/primitives';
+import type { PdfRect, PdfSize } from '../geometry/primitives';
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { FormFieldRef, FormWidget } from '../identity/FormFieldRef';
 import type { ObjectNumberRange } from '../identity/ObjectNumbers';
@@ -1123,6 +1123,8 @@ export interface EncodedAppearanceWire<C extends Coordinates = PageCoordinates> 
   mode: AnnotationAppearanceMode;
   state: string | null;
   rect: C['box'];
+  /** Unrotated size of the underlying `contain`-fitted drawing, when applicable. */
+  drawingSize?: PdfSize;
   image: EncodedImageWire;
 }
 

@@ -7,7 +7,7 @@ import type {
   PageRaster,
   PageScreenViewport,
 } from './PageRender';
-import type { PdfRotation } from '../geometry/primitives';
+import type { PdfRotation, PdfSize } from '../geometry/primitives';
 import { annotationKey } from '../identity/annotationKey';
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { PageRef } from '../identity/PageRef';
@@ -155,6 +155,11 @@ export interface AnnotationAppearanceRaster<C extends Coordinates = PageCoordina
    */
   state: string | null;
   rect: C['box'];
+  /**
+   * Unrotated size in PDF points of the underlying drawing when fitted by
+   * `contain`, so consumers can scale across letterbox margins.
+   */
+  drawingSize?: PdfSize;
   raster: PageRaster;
 }
 
@@ -182,6 +187,8 @@ export interface AnnotationAppearanceImage<C extends Coordinates = PageCoordinat
   /** Placement box (unrotated for rotation-stripped renders) — see
    *  {@link AnnotationAppearanceRaster}. */
   rect: C['box'];
+  /** Unrotated size of the underlying `contain`-fitted drawing, when applicable. */
+  drawingSize?: PdfSize;
   image: PageImageHandle;
 }
 
@@ -208,6 +215,8 @@ export interface AnnotationAppearanceBatchEntry<C extends Coordinates = PageCoor
   mode: AnnotationAppearanceMode;
   state: string | null;
   rect: C['box'];
+  /** Unrotated size of the underlying `contain`-fitted drawing, when applicable. */
+  drawingSize?: PdfSize;
   width: number;
   height: number;
   format: PageNetworkRenderFormat;

@@ -7,6 +7,8 @@
  * turns or scales anything itself.
  */
 
+import type { AppearanceUrl } from './object-urls';
+
 /** A box in page points and its turn, degrees clockwise about its middle. */
 export interface TurnedBox {
   box: { x: number; y: number; width: number; height: number };
@@ -16,6 +18,17 @@ export interface TurnedBox {
 /** A frame: its box and turn, and how large the page draws it relative to its own size. */
 export interface FrameBox extends TurnedBox {
   scale: number;
+}
+
+/** What {@link pictureInFrame} reads from a render item. */
+export interface PictureFrameItem {
+  readonly frame: FrameBox;
+  readonly raster: TurnedBox | null;
+  readonly pictureVersion?: number;
+  readonly annotation?: {
+    readonly subtype: string;
+    readonly fit?: 'contain' | 'cover' | 'fill' | null;
+  };
 }
 
 /** What a page layer converts with: its transform's `toPixels`, its turn, and its zoom (1 = 100%). */
@@ -93,6 +106,87 @@ export function rasterInFrame(raster: TurnedBox, frame: TurnedBox): FrameFractio
     height: percent(raster.box.height, frame.box.height),
     transform: turnCss(raster.rotation),
   };
+}
+
+const SAME_SIZE_EPSILON = 1e-6;
+
+const isPositiveSize = (width: number, height: number): boolean =>
+  width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height);
+
+/**
+ * Where a picture shown inside an item's frame goes. At rest, every picture
+ * follows the item's raster directly. During a resize (or while a stale `contain`
+ * stamp picture waits for its re-baked raster), the `contain` stamp scales by
+ * its underlying `drawingSize` when available, or centers at its own proportions
+ * while stale, so letterbox margins neither stretch nor double-shrink.
+ */
+export function pictureInFrame(
+  item: PictureFrameItem,
+  picture: AppearanceUrl,
+): FrameFraction | null {
+  if (!item.raster) return null;
+  const { annotation, frame, raster } = item;
+  if (annotation?.subtype !== 'stamp' || annotation.fit !== 'contain') {
+    return rasterInFrame(raster, frame);
+  }
+
+  const { width: pictureWidth, height: pictureHeight } = picture.box;
+  const { width: frameWidth, height: frameHeight } = frame.box;
+  if (!isPositiveSize(pictureWidth, pictureHeight) || !isPositiveSize(frameWidth, frameHeight)) {
+    return rasterInFrame(raster, frame);
+  }
+
+  const stale = picture.version !== (item.pictureVersion ?? 0);
+  const sameSize =
+    Math.abs(frameWidth - pictureWidth) <= SAME_SIZE_EPSILON &&
+    Math.abs(frameHeight - pictureHeight) <= SAME_SIZE_EPSILON;
+  if (!stale && sameSize) {
+    return rasterInFrame(raster, frame);
+  }
+
+  const drawing = picture.drawingSize;
+  if (drawing && isPositiveSize(drawing.width, drawing.height)) {
+    const fromScale = Math.min(pictureWidth / drawing.width, pictureHeight / drawing.height);
+    const toScale = Math.min(frameWidth / drawing.width, frameHeight / drawing.height);
+    if (!(fromScale > 0) || !(toScale > 0)) {
+      return rasterInFrame(raster, frame);
+    }
+    const ratio = toScale / fromScale;
+    const width = pictureWidth * ratio;
+    const height = pictureHeight * ratio;
+    return rasterInFrame(
+      {
+        box: {
+          x: (frameWidth - width) / 2,
+          y: (frameHeight - height) / 2,
+          width,
+          height,
+        },
+        rotation: raster.rotation,
+      },
+      frame,
+    );
+  }
+
+  if (!stale) {
+    return rasterInFrame(raster, frame);
+  }
+
+  const scale = Math.min(frameWidth / pictureWidth, frameHeight / pictureHeight);
+  const width = pictureWidth * scale;
+  const height = pictureHeight * scale;
+  return rasterInFrame(
+    {
+      box: {
+        x: (frameWidth - width) / 2,
+        y: (frameHeight - height) / 2,
+        width,
+        height,
+      },
+      rotation: raster.rotation,
+    },
+    frame,
+  );
 }
 
 /** The frame a renderer's look draws into: the size to draw at, its turn on screen, and its scale. */

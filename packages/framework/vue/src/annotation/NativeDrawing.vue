@@ -15,8 +15,8 @@ import { hasLiveDrawing, type RenderItem } from '@embedpdf/core-annotation';
 import {
   frameInPixels,
   ghostOpacity,
+  pictureInFrame,
   pictureOrPainting,
-  rasterInFrame,
   recordAccentStyleOf,
   recordOutlineStyleOf,
   recordPlaceholderStyleOf,
@@ -54,12 +54,13 @@ const shows = computed(() => {
   });
 });
 
-/** The engine's raster inside the item's frame, where `item.raster` puts it, at any frame size. */
+/** The engine's raster inside the item's frame, proportional across stale and letterboxed frames. */
 const baked = computed((): { url: string; style: CSSProperties } | null => {
   const { item } = props;
   const look = shows.value;
-  if (look?.kind !== 'picture' || !item.raster) return null;
-  const box = rasterInFrame(item.raster, item.frame);
+  if (look?.kind !== 'picture') return null;
+  const box = pictureInFrame(item, look.picture);
+  if (!box) return null;
   return {
     url: look.picture.url,
     style: {

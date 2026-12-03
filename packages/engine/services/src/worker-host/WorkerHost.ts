@@ -2139,6 +2139,7 @@ export class WorkerHost {
         mode: a.mode,
         state: a.state,
         rect: a.rect,
+        ...(a.drawingSize ? { drawingSize: a.drawingSize } : {}),
         image: await this.encodeRaster(a.raster, encode, signal),
       });
     }

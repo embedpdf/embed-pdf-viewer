@@ -79,10 +79,10 @@ import {
   lookFrameOf,
   ownTextBoxOf,
   pickRequestedFile,
+  pictureInFrame,
   pictureOrPainting,
   PREVIEW_Z_INDEX,
   previewZIndexOf,
-  rasterInFrame,
   recordAccentStyleOf,
   recordOutlineStyleOf,
   recordPlaceholderStyleOf,
@@ -838,12 +838,13 @@ export function AnnotationLayer({ renderers, components }: AnnotationLayerProps 
           loaded: urls !== null,
           paint: () => (hasLiveDrawing(item) ? item : null),
         });
+        const pictureBox = shows?.kind === 'picture' ? pictureInFrame(item, shows.picture) : null;
         const drawn: React.ReactNode =
           shows?.kind === 'painting' ? (
             // shapes, cloudy, markup: all painted via scene()
             <Shape item={item} />
-          ) : shows?.kind === 'picture' && item.raster ? (
-            <BakedImage url={shows.picture.url} box={rasterInFrame(item.raster, item.frame)} />
+          ) : shows?.kind === 'picture' && pictureBox ? (
+            <BakedImage url={shows.picture.url} box={pictureBox} />
           ) : null;
         // A lent record's accent (a form field's tint) fills its frame, above its drawing, or
         // its outline edges it; its placeholder (what an empty field is for) is written over

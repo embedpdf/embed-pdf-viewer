@@ -125,6 +125,7 @@ export function renderAppearanceImages(
         mode: appearance.mode,
         state: appearance.state,
         rect: appearance.rect,
+        ...(appearance.drawingSize ? { drawingSize: appearance.drawingSize } : {}),
         image,
       });
     }
