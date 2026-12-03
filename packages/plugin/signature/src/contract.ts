@@ -168,6 +168,14 @@ export interface SignFieldInput {
   appearance?: BinarySource;
   certify?: { permission: DocMdpPermission };
   lock?: FieldLockSpec;
+  /**
+   * The room the file reserves for the signature, in bytes, from 256 to 4 MiB. Left out, it is
+   * 8192, or 16384 with a timestamp authority. A signature larger than the room is refused
+   * after the key signed, and the key has to sign again: a signature made for one room fits no
+   * other. Ask for more when the key's signatures may be large, such as a signing service's
+   * that carries its own timestamp. The file grows by twice the room, filled or not.
+   */
+  contentsSizeBytes?: number;
 }
 
 /**
@@ -198,6 +206,8 @@ export interface SignatureFinishOptions extends OperationOptions {
    * itself.
    */
   readonly lock?: FieldLockSpec | null;
+  /** The room reserved for the signature, as for {@link SignFieldInput.contentsSizeBytes}. */
+  readonly contentsSizeBytes?: number;
 }
 
 /**
@@ -231,6 +241,8 @@ export interface PrepareSignatureInput {
   digest?: Exclude<DigestAlgorithm, 'sha1'>;
   /** A per-call timestamp authority; `null` seals this one without a timestamp. The setting otherwise. */
   timestampAuthority?: CmsSigner | null;
+  /** The room reserved for the signature, as for {@link SignFieldInput.contentsSizeBytes}. */
+  contentsSizeBytes?: number;
 }
 
 /** The stamp-library kind that holds people's marks: one library per person. */

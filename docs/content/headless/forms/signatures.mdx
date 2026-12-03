@@ -187,8 +187,8 @@ Then it resolves `{ status: 'signed', field, result }`.
   - **A signature field with a lock of its own** in the PDF keeps that one.
   - **`lock` says it yourself,** as for `sign()`. `lock: null` adds no lock of `finish()`'s own:
     the signing locks what `sign()` locks by itself.
-- **`signer`, `certify`, `signingKey` and `timestampAuthority`** are passed as for `sign()`:
-  `finish({ signer: { reason } })`.
+- **`signer`, `certify`, `signingKey`, `timestampAuthority` and `contentsSizeBytes`** are passed
+  as for `sign()`: `finish({ signer: { reason } })`.
 - **It needs a key,** the `signingKey` setting or one with the call, and works in every `mode`.
 - **`canFinish()` says whether there's a field for this user to sign.** Show your Finish button by
   it: it's `false` once they finished.
@@ -343,6 +343,28 @@ signaturePlugin({
   },
 });
 ```
+
+### Room for the signature
+
+The file reserves room for the signature before the key signs: 8 KB, or 16 KB with a timestamp
+authority. That fits a signature with a short certificate chain and its timestamp. A signature
+that turns out larger is refused after the key has signed, and the key has to sign again, since
+a signature made for one room fits no other. The refusal's message names the room to ask for.
+
+When you don't know how large your key's signatures are, such as a signing service's that adds
+its own timestamp, give them room with a margin. `sign()`, `finish()` and `prepareSignature()`
+take `contentsSizeBytes`, from 256 bytes to 4 MiB:
+
+```ts
+const { signingId, digest } = await signature.prepareSignature({
+  field,
+  mark: { assetId },
+  contentsSizeBytes: 32768,
+});
+```
+
+The room is written into the file whether the signature fills it or not, as two hex digits per
+byte: 32 KB of room adds 64 KB to the file.
 
 ### Keep a signature checkable for years
 
@@ -534,7 +556,7 @@ Everything `useSignature()` gives you.
 
 | Method                                                    | What it does                                                                                                                              |
 | :-------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
-| `sign({ field, mark })`                                   | Signs a field: the mark becomes what it shows, and the key seals the document. Without `mark`, the field keeps what it shows. Also takes `signer`, a per-call `signingKey` and `timestampAuthority`, `certify` and `lock`, and resolves `{ signature, version, protection, validationInfo, validationInfoError }`. [Sign a field](#sign-a-field) |
+| `sign({ field, mark })`                                   | Signs a field: the mark becomes what it shows, and the key seals the document. Without `mark`, the field keeps what it shows. Also takes `signer`, a per-call `signingKey` and `timestampAuthority`, `certify`, `lock` and [`contentsSizeBytes`](#room-for-the-signature), and resolves `{ signature, version, protection, validationInfo, validationInfoError }`. [Sign a field](#sign-a-field) |
 | `placeMark(mark, { field })`, `placeMark(mark, { page, center })` | Does what a click with an armed mark does: in a field, signs, fills or asks, by `mode` (`'visual'` and `'finish'` fill); in an image field, always puts the mark in as its picture; anywhere else, places a stamp. Resolves what it did as `kind`: `'signed'`, `'filled'`, `'requested'` or `'placed'`. [Let people click to sign](#let-people-click-to-sign) |
 | `fillField(field, mark)`, `clearField(field)`             | Draws a mark into a field without signing, or takes it out again, each as one step to undo. Refused on a signed field. [Fill a field without signing](#fill-a-field-without-signing) |
 | `finish(options?)`                                        | Seals the user's part as the last step: picks their signature field, writes the day of signing, checks their fields, signs with the mark that's in the field, and adds the validation data. Resolves `{ status: 'signed', field, result }` or `{ status: 'incomplete', missing, invalid }`. [Sign as the last step](#sign-as-the-last-step) |

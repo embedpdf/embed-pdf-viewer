@@ -1359,6 +1359,129 @@ describe('timestamps', () => {
   });
 });
 
+describe('the room reserved for the signature', () => {
+  const mark = { assetId: 'people:signature' };
+  /**
+   * The room a sealed signature's `/Contents` holds in the file, in bytes: the gap its byte
+   * range leaves, without the two brackets, as hex digits.
+   */
+  const roomOf = (sealed: Signature): number => {
+    const [start, firstLength, secondStart] = sealed.byteRange!;
+    return (secondStart - start - firstLength - 2) / 2;
+  };
+  /** A CAdES signature over what was prepared, as a signing service would return it. */
+  const cmsFor = (prepared: SignaturePrepared, signer: TestSigner) =>
+    buildDetachedCms({
+      digest: prepared.digest,
+      hash: prepared.algorithm,
+      profile: profileFor('ETSI.CAdES.detached'),
+      signer,
+    });
+
+  it('sign() reserves the room the call asks for, and 8192 when it asks for none', async () => {
+    const signer = await createTestSigner();
+    for (const asked of [undefined, 32768]) {
+      const doc = await openDoc();
+      try {
+        const { signature } = makeSignature(
+          doc,
+          { signingKey: signer },
+          { stamp: stampStub(artwork) },
+        );
+        await signature.refresh();
+        const result = await signature.sign({
+          field: SIG,
+          mark,
+          ...(asked ? { contentsSizeBytes: asked } : {}),
+        });
+        expect(roomOf(result.signature), String(asked)).toBe(asked ?? 8192);
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
+  it('prepareSignature() reserves the room the call asks for, also with a timestamp authority', async () => {
+    const signer = await createTestSigner();
+    const timestampAuthority = await createTestTimestampAuthority();
+    const doc = await openDoc();
+    try {
+      const { signature } = makeSignature(
+        doc,
+        { timestampAuthority },
+        { stamp: stampStub(artwork) },
+      );
+      await signature.refresh();
+      const prepared = await signature.prepareSignature({
+        field: SIG,
+        mark,
+        contentsSizeBytes: 32768,
+      });
+      // The call's room, not the 16384 an authority is given when the call names none.
+      expect(prepared.contentsSizeBytes).toBe(32768);
+      const result = await signature.completeSignature(
+        prepared.signingId,
+        await cmsFor(prepared, signer),
+      );
+      expect(roomOf(result.signature)).toBe(32768);
+      expect((await signature.validate())[0]!.timestamp).toMatchObject({ cryptography: 'valid' });
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('a signature larger than the room is refused with the room to ask for, and that room takes it', async () => {
+    const signer = await createTestSigner();
+    const doc = await openDoc();
+    try {
+      const { signature } = makeSignature(doc, {}, { stamp: stampStub(artwork) });
+      await signature.refresh();
+      const small = await signature.prepareSignature({ field: SIG, mark, contentsSizeBytes: 1024 });
+      const tooLarge = await cmsFor(small, signer);
+      expect(tooLarge.byteLength).toBeGreaterThan(1024);
+      await expect(signature.completeSignature(small.signingId, tooLarge)).rejects.toMatchObject({
+        name: 'PluginError',
+        code: 'operation-failed',
+        details: { reason: 'too-large' },
+        cause: { code: 'SignatureRefused' },
+        message: expect.stringContaining('`contentsSizeBytes: 4096`'),
+      });
+      expect(signature.getPending()?.signingId).toBe(small.signingId);
+
+      // The room the refusal names is one the plugin takes.
+      await signature.cancelPending();
+      const room = await signature.prepareSignature({ field: SIG, mark, contentsSizeBytes: 4096 });
+      const result = await signature.completeSignature(room.signingId, await cmsFor(room, signer));
+      expect(roomOf(result.signature)).toBe(4096);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('a room outside 256 bytes to 4 MiB is refused, and nothing is prepared', async () => {
+    const doc = await openDoc();
+    try {
+      const { signature } = makeSignature(doc, {}, { stamp: stampStub(artwork) });
+      await signature.refresh();
+      for (const contentsSizeBytes of [255, 4 * 1024 * 1024 + 1, 8192.5]) {
+        await expect(
+          signature.prepareSignature({ field: SIG, mark, contentsSizeBytes }),
+          String(contentsSizeBytes),
+        ).rejects.toMatchObject({ name: 'PluginError', message: expect.stringMatching(/256/) });
+        expect(signature.getPending()).toBeNull();
+      }
+      // The bounds themselves are rooms.
+      for (const contentsSizeBytes of [256, 4 * 1024 * 1024]) {
+        const prepared = await signature.prepareSignature({ field: SIG, mark, contentsSizeBytes });
+        expect(prepared.contentsSizeBytes).toBe(contentsSizeBytes);
+        await signature.cancelPending();
+      }
+    } finally {
+      await doc.close();
+    }
+  });
+});
+
 describe('facts from every session', () => {
   it('fires onSigned, parks and releases the signing, and shows the sealed field for a signing another session completed', async () => {
     // The facts of an unsigned document, read from the real engine; the
