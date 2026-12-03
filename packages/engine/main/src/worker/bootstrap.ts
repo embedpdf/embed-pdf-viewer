@@ -23,7 +23,7 @@ import type { WirePack, WorkerResponse } from '@embedpdf/engine-core/runtime';
 import { WorkerHost } from '@embedpdf/engine-services';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 
-import { hostOptionsOf, type EngineMemoryOptions } from '../engine-options';
+import { hostOptionsOf, type EngineMemoryOptions, type EnginePageColors } from '../engine-options';
 import type { WorkerRequest } from './protocol';
 
 /** The first message every engine worker expects. */
@@ -36,6 +36,8 @@ export interface EngineWorkerInit {
   wasmBinary?: ArrayBuffer;
   /** What the engine keeps in memory between jobs. Omitted = the defaults. */
   memory?: EngineMemoryOptions;
+  /** The colours pages are drawn in for the screen. Omitted = as they are. */
+  pageColors?: EnginePageColors;
 }
 
 /**

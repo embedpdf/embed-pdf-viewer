@@ -47,7 +47,7 @@ import {
   type WasmSourceOptions,
   type WorkerSource,
 } from './wasm-source';
-import type { EngineHostSettings, EngineMemoryOptions } from './engine-options';
+import type { EngineHostSettings, EngineMemoryOptions, EnginePageColors } from './engine-options';
 import type { EngineWorkerInit } from './worker/bootstrap';
 import { nextJobId } from './worker/jobIds';
 import type { JobId } from './worker/protocol';
@@ -64,7 +64,7 @@ export type { Transport } from './transport/Transport';
 export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
 export { LazyTransport } from './transport/LazyTransport';
 export type { WorkerRequest, WorkerResponse } from './worker/protocol';
-export type { EngineHostSettings, EngineMemoryOptions } from './engine-options';
+export type { EngineHostSettings, EngineMemoryOptions, EnginePageColors } from './engine-options';
 export type { EngineWorkerInit } from './worker/bootstrap';
 export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
 export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
@@ -84,6 +84,8 @@ export interface CreateLocalEngineOptions extends Omit<LocalEngineOptions, 'tran
   runtime?: CreatePdfRuntimeOptions;
   /** What the engine keeps in its memory between jobs. See {@link EngineMemoryOptions}. */
   memory?: EngineMemoryOptions;
+  /** The colours pages are drawn in for the screen. See {@link EnginePageColors}. */
+  pageColors?: EnginePageColors;
 }
 
 /**
@@ -251,6 +253,7 @@ function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource, host?: EngineH
   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
   if (host?.memory) init.memory = host.memory;
+  if (host?.pageColors) init.pageColors = host.pageColors;
   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
 }
 
@@ -394,6 +397,13 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
    * worker and a little more parsing when a page is come back to.
    */
   memory?: EngineMemoryOptions;
+  /**
+   * The colours pages are drawn in for the screen, for a dark or a tinted theme: every pixel's
+   * lightness mapped between a foreground and a background colour, the page's pictures left as
+   * they are, print pictures never recoloured. An engine draws in the colours it was made
+   * with: for other colours, make another.
+   */
+  pageColors?: EnginePageColors;
   /** Custom raster encoder (thumbnails / image export). */
   imageEncoder?: LocalImageEncoder;
   /**
@@ -499,6 +509,7 @@ async function startInlineTransport(
   const { createInlineTransport } = await import('#inline-transport');
   return createInlineTransport(runtime, () => resolveDefaultWasmSource(wasm), {
     memory: host.memory,
+    pageColors: host.pageColors,
   });
 }
 
