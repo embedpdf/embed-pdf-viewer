@@ -48,9 +48,10 @@ export interface PagePointerPage {
 
 /** The sample the listener hands the hub: structurally the interaction plugin's `PointerSample`. */
 export interface PagePointerSample {
-  phase: 'down' | 'move' | 'up';
+  phase: 'down' | 'move' | 'up' | 'cancel';
   viewport: PointerPoint;
-  page: {
+  /** The page and the point on it; absent on the move that says the pointer left the page. */
+  page?: {
     ref: PageRef;
     point: PointerPoint;
     scale: number;
@@ -72,7 +73,9 @@ export interface PagePointerHub {
  * Listen to the pointer on `element` for the page `page()` gives when an event arrives (a zoom
  * changes it, and a drag carries on through it), and dispatch every event to `hub`. A press
  * starts on the element; while it lasts the window listens, so a drag goes on outside the page.
- * Returns the function that stops listening.
+ * The rules are the Stage's (`createStageGestureController`): a press belongs to the pointer
+ * that started it, a second finger on a finger's press cancels it, a mouse or pen press ignores
+ * other pointers, and leaving the page ends the hover. Returns the function that stops listening.
  */
 export function attachPagePointer(
   element: HTMLElement,
@@ -115,36 +118,76 @@ export function attachPagePointer(
       pointerType: (event.pointerType || 'mouse') as PagePointerSample['pointerType'],
     };
   };
-  let dragging = false;
+  // The pointer whose press is in progress; only its moves and release are the press's.
+  let owner: { id: number; touch: boolean } | null = null;
+  // The fingers of a press a second finger cancelled: two fingers are a pinch, not the tool's,
+  // so nothing starts again until both are up.
+  const cancelled = new Set<number>();
+  // The press's pointer left the page and hasn't come back (see `leave`).
+  let ownerLeft = false;
+  const idle = () => owner === null && cancelled.size === 0;
 
   const down = (event: PointerEvent) => {
     if (event.button !== 0) return;
-    dragging = true;
+    const touch = event.pointerType === 'touch';
+    if (owner?.touch && touch) {
+      hub.dispatchPointer(sample('cancel', event));
+      cancelled.add(owner.id).add(event.pointerId);
+      owner = null;
+      return;
+    }
+    if (!idle()) return;
+    owner = { id: event.pointerId, touch };
+    ownerLeft = false;
     hub.dispatchPointer(sample('down', event, clicks(Date.now(), event.clientX, event.clientY)));
   };
   // Hovering, with no press: cursor feedback only, from the element.
   const hover = (event: PointerEvent) => {
-    if (dragging) return;
+    if (!idle()) return;
     hub.dispatchPointer(sample('move', event));
   };
   const drag = (event: PointerEvent) => {
-    if (!dragging) return;
+    if (event.pointerId !== owner?.id) return;
     hub.dispatchPointer(sample('move', event));
   };
-  const up = (event: PointerEvent) => {
-    if (!dragging) return;
-    dragging = false;
-    hub.dispatchPointer(sample('up', event));
+  const end = (event: PointerEvent, phase: 'up' | 'cancel') => {
+    if (cancelled.delete(event.pointerId) || event.pointerId !== owner?.id) return;
+    owner = null;
+    hub.dispatchPointer(sample(phase, event));
+    if (ownerLeft) hub.dispatchPointer(left(event));
+  };
+  const up = (event: PointerEvent) => end(event, 'up');
+  const cancel = (event: PointerEvent) => end(event, 'cancel');
+  // Leaving the page ends the hover: a fast move can leave without one move near the edge.
+  // During a press the window keeps following the pointer, so the press's end reports it.
+  // A finger leaves only when it lifts, so its leave is not reported.
+  const left = (event: PointerEvent): PagePointerSample => ({
+    ...sample('move', event),
+    page: undefined,
+  });
+  const leave = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') return;
+    if (idle()) hub.dispatchPointer(left(event));
+    else if (event.pointerId === owner?.id) ownerLeft = true;
+  };
+  const enter = (event: PointerEvent) => {
+    if (event.pointerId === owner?.id) ownerLeft = false;
   };
 
   element.addEventListener('pointerdown', down);
   element.addEventListener('pointermove', hover);
+  element.addEventListener('pointerleave', leave);
+  element.addEventListener('pointerenter', enter);
   window.addEventListener('pointermove', drag);
   window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
   return () => {
     element.removeEventListener('pointerdown', down);
     element.removeEventListener('pointermove', hover);
+    element.removeEventListener('pointerleave', leave);
+    element.removeEventListener('pointerenter', enter);
     window.removeEventListener('pointermove', drag);
     window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', cancel);
   };
 }

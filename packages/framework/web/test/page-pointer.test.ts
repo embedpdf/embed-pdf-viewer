@@ -41,6 +41,7 @@ describe('attachPagePointer', () => {
   }
 
   const pointer = (fields: Record<string, unknown> = {}) => ({
+    pointerId: 1,
     button: 0,
     clientX: 140,
     clientY: 90,

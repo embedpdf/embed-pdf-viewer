@@ -58,6 +58,7 @@ export interface StageSurfaceHost extends StageGestureHost {
 export interface StageSurfaceSample {
   phase: 'down' | 'move' | 'up' | 'cancel';
   viewport: SurfacePoint;
+  /** The page under the pointer; absent over a gap, or once the pointer left the surface. */
   page?: {
     ref: PageRef;
     point: SurfacePoint;
@@ -186,6 +187,9 @@ export function createStageSurface(
         up: (event) => forward('up', event),
         cancel: (event) => forward('cancel', event),
         hover: (event) => forward('move', event), // no owner → the hub routes to onHover
+        // A hover over no page, whatever a hit test where the pointer left finds:
+        // a page can reach past the surface's edge, clipped from view.
+        leave: (event) => hub.dispatchPointer({ ...sampleOf('move', event), page: undefined }),
         // Touch long-press = a word-select down (clickCount 2 keeps the
         // word-selection contract; the `gesture` marker is the honest
         // long-press signal for haptics/pickup handlers).

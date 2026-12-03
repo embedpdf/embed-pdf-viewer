@@ -104,5 +104,7 @@ page, so a card or a scrolling list can't cut it off.
 ### Pointer input
 
 A `<PageView>` takes pointer input for the tools when the interaction plugin is registered, so text
-selection and annotation editing work in it too. On a touch screen, the Stage is the better choice:
-it has the gestures.
+selection and annotation editing work in it too. It follows the Stage's rules for several
+pointers: a press belongs to the pointer that started it, so another finger or a click elsewhere
+neither moves nor ends it, and a second finger on a finger's press cancels it, the way a pinch
+does on the Stage. On a touch screen, the Stage is the better choice: it has the gestures.
