@@ -445,6 +445,7 @@ export function createTestContext<S = void, T extends object = NoSettings>(
     cleanup: (fn) => {
       cleanups.push(fn);
     },
+    isLive: () => lease.live,
     clock: instanceClock(options.clock ?? timerClock, lifetime.signal),
     measurer: options.measurer ? instanceMeasurer(options.measurer, lifetime.signal) : null,
     onSettle: (flush) => {

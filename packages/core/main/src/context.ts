@@ -388,6 +388,7 @@ export function createPluginContext(
       return (changeQueue ??= session.changes.forPlugin(plugin.id));
     },
     cleanup: (teardown) => scope.defer(teardown),
+    isLive: () => lease.live,
     clock: instanceClock(services.clock, lifetime),
     measurer: services.measurer && instanceMeasurer(services.measurer, lifetime),
     onSettle(flush) {

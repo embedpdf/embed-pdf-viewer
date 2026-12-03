@@ -232,7 +232,9 @@ export function createInteractionController(
     setToolCursor: (id, cursors) => {
       if (cursors === null) toolCursors.delete(id);
       else toolCursors.set(id, cursors);
-      syncCursor();
+      // A layer gives its tool's cursor back as it unmounts, which for the layers of a document
+      // that closed is after the instance has: there is no cursor left to resolve then.
+      if (ctx.isLive()) syncCursor();
     },
     registerTool: (tool, options) => {
       const stored = addTool(tool, options?.replace ?? false);
