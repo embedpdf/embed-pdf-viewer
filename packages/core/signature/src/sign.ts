@@ -13,6 +13,7 @@ import { buildDetachedCms, type RawSigner, type SignatureProfile } from './cms/b
 import { checkTimestampToken } from './cms/verify-timestamp';
 import { verifyForCompletion, type CompletionProfile } from './gate';
 import { signingRefused } from './refusal';
+import { roomFor } from './room';
 import type { TrustPort } from './trust';
 
 /**
@@ -24,6 +25,13 @@ export interface CmsSigner {
   readonly kind: 'cms';
   /** The hash this key prefers: the default digest of `sign()`. The `algorithm` of a call always wins. */
   readonly hash?: Exclude<DigestAlgorithm, 'sha1'>;
+  /**
+   * The largest CMS this service returns, in bytes, from 1 to 4 MiB: a signature with all it
+   * carries, or a timestamp token. `sign()` reserves room for it when the call gives no
+   * `contentsSizeBytes`; the `contentsSizeBytes` of a call always wins. Left out, the room is the
+   * default, and a larger answer is refused once the service has answered.
+   */
+  readonly maxCmsBytes?: number;
   /**
    * The CMS for a digest: a detached signature, or for `'ETSI.RFC3161'` (a
    * document timestamp) the RFC 3161 token a timestamp authority returns.
@@ -61,9 +69,6 @@ export type SignInput = SignaturePrepareInput & {
   afterPrepare?: (prepared: SignaturePrepared) => Promise<void> | void;
 };
 
-/** The room `sign()` reserves for a signature that will carry a timestamp token. */
-const TIMESTAMPED_CONTENTS_SIZE = 16384;
-
 /**
  * The CMS shape a `/SubFilter` promises (`'timestamp'` for an RFC 3161
  * token); `InvalidArg` for one this package doesn't know.
@@ -97,6 +102,15 @@ export function profileFor(subFilter: SignatureSubFilter | 'ETSI.RFC3161'): Comp
  * the candidate and rethrows; the document is never left with a pending
  * signing. A timestamp that was asked for and can't be had fails the
  * signing: it never signs without one.
+ *
+ * Left out, `contentsSizeBytes` is worked out from what is known before the key signs. A raw
+ * key's signature is measured: its CMS is built around a stand-in as long as the key's longest
+ * signature. A CMS key's is its {@link CmsSigner.maxCmsBytes}. A timestamp token adds its
+ * authority's `maxCmsBytes`, or 10 KB. The sum is rounded up to 4096 and is never less than
+ * 8192, or 16384 with a `timestampAuthority`: a signing that fits those reserves just that. A
+ * CMS key without a `maxCmsBytes` gets that too. A room given that a raw key's signature can't
+ * fit is refused before anything is prepared, with `SignatureRefused` and `details.reason:
+ * 'too-large'`, as a signature that turns out too large is refused after the key signed.
  */
 export async function sign(
   doc: DocumentHandle,
@@ -114,15 +128,17 @@ export async function sign(
   assertTimestampOptions(timestamp, timestampAuthority, timestampTrust);
   const subFilter = timestamp ? 'ETSI.RFC3161' : (rest.subFilter ?? 'ETSI.CAdES.detached');
   const profile = profileFor(subFilter);
+  const contentsSizeBytes = roomFor({
+    key,
+    profile,
+    timestampAuthority,
+    contentsSizeBytes: rest.contentsSizeBytes,
+  });
   const prepared = await doc.signatures.prepare({
     ...rest,
     ...(timestamp ? {} : { subFilter: subFilter as SignatureSubFilter }),
     digest: rest.digest ?? key.hash ?? 'sha256',
-    // A public authority's token, with the certificate `httpTimestampAuthority()` asks for, is 4
-    // to 8 KB: the default reserve would fail late, after the key signed.
-    ...(timestampAuthority && rest.contentsSizeBytes === undefined
-      ? { contentsSizeBytes: TIMESTAMPED_CONTENTS_SIZE }
-      : {}),
+    ...(contentsSizeBytes !== undefined ? { contentsSizeBytes } : {}),
   });
   try {
     await afterPrepare?.(prepared);

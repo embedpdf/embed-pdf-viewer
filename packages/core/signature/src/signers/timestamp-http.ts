@@ -23,6 +23,11 @@ export interface HttpTimestampAuthorityOptions {
   timeoutMs?: number;
   /** Further attempts when no answer came. Default 1. */
   retries?: number;
+  /**
+   * The largest token the authority returns, in bytes: {@link CmsSigner.maxCmsBytes}. Left out,
+   * `sign()` allows 10 KB for a signature's token.
+   */
+  maxCmsBytes?: number;
 }
 
 /** How long to wait before another attempt, in milliseconds. */
@@ -107,6 +112,7 @@ export function httpTimestampAuthority(options: HttpTimestampAuthorityOptions): 
   return {
     kind: 'cms',
     hash: options.hash ?? 'sha256',
+    ...(options.maxCmsBytes !== undefined ? { maxCmsBytes: options.maxCmsBytes } : {}),
     async sign({ digest, algorithm, subFilter }) {
       if (subFilter !== 'ETSI.RFC3161') {
         throw new EngineError(

@@ -17,6 +17,32 @@ export interface TestIdentity {
 
 const DAY = 24 * 3600 * 1000;
 
+/** A key a test identity signs with. */
+export type TestKey =
+  | { name: 'RSA'; bits: 2048 | 4096 }
+  | { name: 'ECDSA'; curve: 'P-256' | 'P-384' };
+
+/** A private extension under the enterprise number RFC 5612 sets aside for examples. */
+const FILLER_EXTENSION = '1.3.6.1.4.1.32473.1';
+
+async function keysFor(key: TestKey = { name: 'RSA', bits: 2048 }): Promise<CryptoKeyPair> {
+  if (key.name === 'RSA' && key.bits === 2048) {
+    return generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
+  }
+  return (await globalThis.crypto.subtle.generateKey(
+    key.name === 'ECDSA'
+      ? { name: 'ECDSA', namedCurve: key.curve }
+      : {
+          name: 'RSASSA-PKCS1-v1_5',
+          modulusLength: key.bits,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: 'SHA-256',
+        },
+    true,
+    ['sign', 'verify'],
+  )) as CryptoKeyPair;
+}
+
 /**
  * Make a certificate: self-signed, or issued by `issuer`. `ca` makes it a certificate authority
  * (key usage `digitalSignature | keyCertSign`); otherwise its key usage is `digitalSignature`
@@ -30,9 +56,16 @@ export async function createIdentity(input: {
   purposesCritical?: boolean;
   notBefore?: Date;
   notAfter?: Date;
+  /** The identity's key. Default RSA 2048. */
+  key?: TestKey;
+  /**
+   * Bytes of filler in a private extension, which readers ignore: the room a real certificate's
+   * policies and statements take.
+   */
+  padding?: number;
 }): Promise<TestIdentity> {
   ensureEngine();
-  const keys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
+  const keys = await keysFor(input.key);
   const cert = new pkijs.Certificate();
   cert.version = 2;
   cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
@@ -61,6 +94,17 @@ export async function createIdentity(input: {
     }),
     new pkijs.Extension({ extnID: OID.keyUsage, critical: true, extnValue: keyUsage.toBER(false) }),
   ];
+  if (input.padding) {
+    cert.extensions.push(
+      new pkijs.Extension({
+        extnID: FILLER_EXTENSION,
+        critical: false,
+        extnValue: new asn1js.OctetString({
+          valueHex: new Uint8Array(input.padding).buffer,
+        }).toBER(false),
+      }),
+    );
+  }
   if (input.purposes) {
     const extendedKeyUsage = new pkijs.ExtKeyUsage({ keyPurposes: input.purposes });
     cert.extensions.push(
@@ -81,6 +125,7 @@ export async function createIdentity(input: {
     signer: webCryptoSigner({
       privateKey: keys.privateKey,
       certificateChain: [certificate, ...(input.issuer?.signer.certificateChain ?? [])],
+      hash: 'sha256',
     }),
   };
 }

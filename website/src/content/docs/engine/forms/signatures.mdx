@@ -77,17 +77,17 @@ the engine prepared, `sign()` fails with `SignatureRefused` and the message says
 `timestampAuthority` and `timestampTrust` to [timestamp the signature](#timestamp-a-signature),
 and `afterPrepare` for [a last check](#a-last-check-before-the-key-signs):
 
-| Option              | What it is                                                                        | Default                                       |
-| :------------------ | :-------------------------------------------------------------------------------- | :-------------------------------------------- |
-| `field`             | The signature field to sign. It must not be signed yet.                           |                                               |
-| `kind`              | `'signature'`, or `'timestamp'` for a [document timestamp](#document-timestamps). | `'signature'`                                 |
-| `signer`            | `{ name, reason, location, contactInfo, signedAt }`, written into the signature.  | none; `signedAt` now                          |
-| `appearance`        | The mark the field's box shows: a PNG, a JPEG or a one-page PDF.                  | none                                          |
-| `certify`           | `{ permission: 1 \| 2 \| 3 }`: [certify](#certify-a-document) the document.       | not certified                                 |
-| `lock`              | Fields this signature [locks](#lock-fields).                                      | none                                          |
-| `digest`            | `'sha256'`, `'sha384'` or `'sha512'`.                                             | `'sha256'`, or the `key`'s hash with `sign()` |
-| `subFilter`         | `'ETSI.CAdES.detached'` or `'adbe.pkcs7.detached'`.                               | `'ETSI.CAdES.detached'`                       |
-| `contentsSizeBytes` | Bytes reserved for the signature, from 256 to 4 MiB.                              | `8192`; `16384` with a `timestampAuthority`   |
+| Option              | What it is                                                                        | Default                                                     |
+| :------------------ | :-------------------------------------------------------------------------------- | :---------------------------------------------------------- |
+| `field`             | The signature field to sign. It must not be signed yet.                           |                                                             |
+| `kind`              | `'signature'`, or `'timestamp'` for a [document timestamp](#document-timestamps). | `'signature'`                                               |
+| `signer`            | `{ name, reason, location, contactInfo, signedAt }`, written into the signature.  | none; `signedAt` now                                        |
+| `appearance`        | The mark the field's box shows: a PNG, a JPEG or a one-page PDF.                  | none                                                        |
+| `certify`           | `{ permission: 1 \| 2 \| 3 }`: [certify](#certify-a-document) the document.       | not certified                                               |
+| `lock`              | Fields this signature [locks](#lock-fields).                                      | none                                                        |
+| `digest`            | `'sha256'`, `'sha384'` or `'sha512'`.                                             | `'sha256'`, or the `key`'s hash with `sign()`               |
+| `subFilter`         | `'ETSI.CAdES.detached'` or `'adbe.pkcs7.detached'`.                               | `'ETSI.CAdES.detached'`                                     |
+| `contentsSizeBytes` | Bytes reserved for the signature, from 256 to 4 MiB.                              | `8192`; [worked out](#room-for-the-signature) with `sign()` |
 
 `appearance` is the mark the field shows once it is signed. Pass the picture's bytes, a
 `Uint8Array` or a `Blob`, in the formats a [stamp](/docs/engine/annotations/stamps) takes: a
@@ -124,6 +124,33 @@ await sign(doc, {
 When `afterPrepare` rejects, `sign()` cancels the signing and rejects with the same error: the
 key signs nothing, and the document takes changes again. A check made before `sign()` can't
 promise this: a change may still land between that check and the signing.
+
+### Room for the signature
+
+The file reserves room for the signature before your key signs, since the room is part of what
+the signature covers. A signature that turns out larger is refused after the key signed, and the
+key has to sign again. So `sign()` works the room out from what it knows before the key signs:
+
+- **A key you describe** (`webCryptoSigner()`, or a `RawSigner` of your own) is measured: its
+  certificates and the length of its longest signature give the size of what it will make.
+  Nothing is sent to the key.
+- **A signing service** (`remoteSigner()`) returns a finished signature that only the service
+  knows the size of. Its `maxCmsBytes` says how large that gets; see
+  [Sign with a signing service](#sign-with-a-signing-service).
+- **A timestamp authority** adds room for its token: its `maxCmsBytes`, or 10 KB. As the `key`
+  of a [document timestamp](#document-timestamps), its `maxCmsBytes` is the room.
+
+The room is rounded up to 4 KB, and is never less than 8 KB, or 16 KB with a
+`timestampAuthority`. A key whose size isn't known, such as a signing service without
+`maxCmsBytes`, gets just that.
+
+Pass `contentsSizeBytes` to choose the room yourself. When a key you describe can't fit it,
+`sign()` fails with `SignatureRefused` (`details.reason: 'too-large'`) before the key signs,
+and nothing is prepared. `prepare()` doesn't know your key, so it reserves 8 KB unless you pass
+`contentsSizeBytes`.
+
+The room is written into the file whether the signature fills it or not, as two hex digits per
+byte: 16 KB of room adds 32 KB to the file.
 
 ## Timestamp a signature
 
@@ -181,15 +208,16 @@ certificate usually runs a timestamp authority too.
 
 `httpTimestampAuthority()` takes:
 
-| Option      | What it is                                                         | Default    |
-| :---------- | :----------------------------------------------------------------- | :--------- |
-| `url`       | The authority's address, or your own route in front of it.         |            |
-| `hash`      | The hash it stamps with: `'sha256'`, `'sha384'` or `'sha512'`.     | `'sha256'` |
-| `policy`    | The policy to ask for, when the authority offers several (an OID). | none       |
-| `headers`   | Sent with each request, such as an API key.                        | none       |
-| `fetch`     | The `fetch` to use, for what `headers` can't do.                   | the global |
-| `timeoutMs` | How long one attempt may take, in milliseconds.                    | `10000`    |
-| `retries`   | Further attempts when no answer came.                              | `1`        |
+| Option        | What it is                                                                                  | Default       |
+| :------------ | :------------------------------------------------------------------------------------------ | :------------ |
+| `url`         | The authority's address, or your own route in front of it.                                  |               |
+| `hash`        | The hash it stamps with: `'sha256'`, `'sha384'` or `'sha512'`.                              | `'sha256'`    |
+| `policy`      | The policy to ask for, when the authority offers several (an OID).                          | none          |
+| `headers`     | Sent with each request, such as an API key.                                                 | none          |
+| `fetch`       | The `fetch` to use, for what `headers` can't do.                                            | the global    |
+| `timeoutMs`   | How long one attempt may take, in milliseconds.                                             | `10000`       |
+| `retries`     | Further attempts when no answer came.                                                       | `1`           |
+| `maxCmsBytes` | The largest token it returns, in bytes: the [room](#room-for-the-signature) its token gets. | 10 KB allowed |
 
 It tries again only when no answer came: a network failure, a timeout, or a busy server (a 5xx
 or 429 status). A refusal, or an answer that isn't what was asked for, fails at once. Your key
@@ -588,10 +616,16 @@ import { remoteSigner, sign } from '@embedpdf/core-signature';
 const key = remoteSigner({
   sign: ({ digest, algorithm, subFilter }) =>
     signingService.sign(digest, algorithm, subFilter),
+  maxCmsBytes: 12_000,
 });
 
 await sign(doc, { field, key });
 ```
+
+`maxCmsBytes` is the largest signature the service returns, with all it carries: its
+certificates, and a timestamp of its own. `sign()` reserves [room](#room-for-the-signature) for
+it. Measure a few of the service's signatures and add a margin. Left out, the room is 8 KB, and
+a larger signature is refused after the service signed.
 
 When the service takes its time, for example because a person approves on their phone, sign in
 [two steps](#sign-in-two-steps) instead. When its signature already carries a timestamp, leave

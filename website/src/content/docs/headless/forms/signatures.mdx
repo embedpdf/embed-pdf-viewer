@@ -348,14 +348,25 @@ signaturePlugin({
 
 ### Room for the signature
 
-The file reserves room for the signature before the key signs: 8 KB, or 16 KB with a timestamp
-authority. That fits a signature with a short certificate chain and its timestamp. A signature
-that turns out larger is refused after the key has signed, and the key has to sign again, since
-a signature made for one room fits no other. The refusal's message names the room to ask for.
+The file reserves room for the signature before the key signs. A signature that turns out
+larger is refused after the key signed, and the key has to sign again. `sign()` and `finish()`
+work the room out from the key, as the engine's
+[`sign()`](/docs/engine/forms/signatures#room-for-the-signature) does: a key of your own is
+measured, and a timestamp authority's token gets 10 KB. A signing service's signatures can't be
+measured beforehand, so say how large they get when you make its key:
 
-When you don't know how large your key's signatures are, such as a signing service's that adds
-its own timestamp, give them room with a margin. `sign()`, `finish()` and `prepareSignature()`
-take `contentsSizeBytes`, from 256 bytes to 4 MiB:
+```ts
+signaturePlugin({
+  signingKey: remoteSigner({
+    sign: ({ digest, algorithm, subFilter }) => api.sign(digest, algorithm, subFilter),
+    maxCmsBytes: 12_000, // the largest signature the service returns
+  }),
+});
+```
+
+`prepareSignature()` reserves 8 KB, or 16 KB with a timestamp authority: the key that signs is
+outside the plugin. When your service's signatures may be larger, pass `contentsSizeBytes`, from
+256 bytes to 4 MiB. `sign()` and `finish()` take it too, to choose the room yourself:
 
 ```ts
 const { signingId, digest } = await signature.prepareSignature({
