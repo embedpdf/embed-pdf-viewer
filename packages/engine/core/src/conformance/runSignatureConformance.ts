@@ -7,6 +7,7 @@ import { isLocalDocument, type LocalDocumentHandle } from '../engine/LocalDocume
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { EVERY_PERMISSION } from './fixtureScope';
+import type { SignaturePrepareInput } from '../signature/types';
 
 export interface SignatureConformanceFixtures {
   /** A form with no signature fields at all. */
@@ -33,6 +34,12 @@ export interface SignatureConformanceFixtures {
    * it, the test of what such a certification refuses is skipped.
    */
   certifiedNoChanges?: ConformanceFixture;
+  /**
+   * A password-protected file with a trailer `/ID`, opened with `password`.
+   * Without it, the tests of what a candidate's digest tells skip the
+   * encrypted file.
+   */
+  encrypted?: ConformanceFixture & { password: string };
 }
 
 export interface SignatureConformanceOptions {
@@ -383,6 +390,12 @@ export function runSignatureConformance(
 
     if (options.openKind !== 'id') {
       runSigningTests(
+        runner,
+        options,
+        () => engine,
+        () => supported,
+      );
+      runCandidateDigestTests(
         runner,
         options,
         () => engine,
@@ -1030,6 +1043,136 @@ function runSigningTests(
   }
 }
 
+/**
+ * What a candidate's digest tells. A key or a timestamp authority receives only
+ * the digest, but for a document made from a known template a guess at its
+ * values could be confirmed by hashing the guess. Every candidate's revision
+ * holds 16 new secure random bytes, the second half of the trailer's `/ID`
+ * (the changing identifier), so two candidates made from the same document,
+ * with the same inputs and signing time, have different digests. An encrypted
+ * file keeps the first half, which its file key is derived from.
+ */
+function runCandidateDigestTests(
+  runner: ConformanceTestRunner,
+  opts: SignatureConformanceOptions,
+  engineOf: () => Engine,
+  supported: () => boolean,
+): void {
+  const { test, expect } = runner;
+  const fx = () => opts.fixtures.unsignedSigField;
+  const signature = (): SignaturePrepareInput => ({
+    field: { kind: 'fqn', name: fx().fieldName },
+    subFilter: 'ETSI.CAdES.detached',
+    digest: 'sha256',
+    signer: { reason: 'conformance', signedAt: '2026-12-03T12:00:00Z' },
+  });
+  const timestamp: SignaturePrepareInput = { kind: 'timestamp', digest: 'sha256' };
+
+  /** Prepares `input` twice in one session, cancelling each, and returns both digests. */
+  async function twoDigests(doc: DocumentHandle, input: SignaturePrepareInput): Promise<string[]> {
+    const digests: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const prepared = await doc.signatures.prepare(input);
+      digests.push(toHex(prepared.digest));
+      expect((await doc.signatures.cancel(prepared.signingId)).status).toBe('cancelled');
+    }
+    return digests;
+  }
+
+  /** Signs a fresh session of `fixture` with a placeholder CMS and returns the signed file. */
+  async function signed(
+    fixture: ConformanceFixture,
+    input: SignaturePrepareInput,
+    password?: string,
+  ): Promise<Uint8Array> {
+    const doc = await openLocal(engineOf(), opts, fixture, password);
+    try {
+      const prepared = await doc.signatures.prepare(input);
+      await doc.signatures.complete({
+        signingId: prepared.signingId,
+        cms: FAKE_CMS,
+        expectedVersion: prepared.expectedVersion,
+      });
+      return await doc.download();
+    } finally {
+      await doc.close();
+    }
+  }
+
+  test('digest: two candidates from the same inputs and signing time differ', async () => {
+    if (!supported()) return;
+    const doc = await openLocal(engineOf(), opts, fx());
+    try {
+      const [first, second] = await twoDigests(doc, signature());
+      expect(first === second).toBe(false);
+      const [firstStamp, secondStamp] = await twoDigests(doc, timestamp);
+      expect(firstStamp === secondStamp).toBe(false);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('digest: two candidates of an encrypted file differ too', async () => {
+    const encrypted = opts.fixtures.encrypted;
+    if (!supported() || !encrypted) return;
+    const doc = await openLocal(engineOf(), opts, encrypted, encrypted.password);
+    try {
+      const [first, second] = await twoDigests(doc, timestamp);
+      expect(first === second).toBe(false);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test("digest: a signed revision's /ID gets a new second half; an encrypted file keeps its first", async () => {
+    if (!supported()) return;
+    const [first, second] = await Promise.all([
+      signed(fx(), signature()),
+      signed(fx(), signature()),
+    ]).then((files) => files.map(lastFileIdentifier));
+    expect(first?.changing).toMatch(/^[0-9a-f]{32}$/);
+    expect(second?.changing).toMatch(/^[0-9a-f]{32}$/);
+    expect(first!.changing === second!.changing).toBe(false);
+
+    const encrypted = opts.fixtures.encrypted;
+    if (!encrypted) return;
+    const base = lastFileIdentifier(await encrypted.bytes())!;
+    const files = [
+      await signed(encrypted, timestamp, encrypted.password),
+      await signed(encrypted, timestamp, encrypted.password),
+    ];
+    const [a, b] = files.map((file) => lastFileIdentifier(file)!);
+    expect(a.permanent).toBe(base.permanent);
+    expect(b.permanent).toBe(base.permanent);
+    expect(a.changing === base.changing).toBe(false);
+    expect(a.changing === b.changing).toBe(false);
+    // The file key comes from the first half: the signed file opens with its password.
+    const reopened = await reopen(
+      engineOf(),
+      opts,
+      `${encrypted.id}-stamped`,
+      files[0]!,
+      encrypted.password,
+    );
+    try {
+      expect((await reopened.pages.list()).pageCount >= 1).toBe(true);
+      expect((await reopened.signatures.list()).signatures).toHaveLength(1);
+    } finally {
+      await reopened.close();
+    }
+  });
+}
+
+/** The newest trailer's `/ID`, as lowercase hex: the permanent and the changing identifier. */
+function lastFileIdentifier(bytes: Uint8Array): { permanent: string; changing: string } | null {
+  const text = new TextDecoder('latin1').decode(bytes);
+  const matches = [...text.matchAll(/\/ID\s*\[\s*<([0-9A-Fa-f\s]*)>\s*<([0-9A-Fa-f\s]*)>\s*\]/g)];
+  const last = matches[matches.length - 1];
+  if (!last) return null;
+  const hex = (value: string) => value.replace(/\s/g, '').toLowerCase();
+  return { permanent: hex(last[1]!), changing: hex(last[2]!) };
+}
+
 /** One DER object, as a store holds them: a sequence around `label` as an octet string. */
 function derEntry(label: string): Uint8Array {
   const text = new TextEncoder().encode(label);
@@ -1362,11 +1505,15 @@ async function reopen(
   opts: SignatureConformanceOptions,
   id: string,
   bytes: Uint8Array,
+  password?: string,
 ): Promise<DocumentHandle> {
   if (opts.openKind === 'layerBytes') {
-    return engine.open({ kind: 'layerBytes', id, baseBytes: bytes });
+    return engine.open(
+      { kind: 'layerBytes', id, baseBytes: bytes },
+      { ...EVERY_PERMISSION, password },
+    );
   }
-  return engine.open({ kind: 'bytes', id, bytes }, EVERY_PERMISSION);
+  return engine.open({ kind: 'bytes', id, bytes }, { ...EVERY_PERMISSION, password });
 }
 
 /** A document the signing tests open: they run on the local engine, which has `version()` and layers. */
@@ -1374,8 +1521,9 @@ async function openLocal(
   engine: Engine,
   opts: SignatureConformanceOptions,
   fixture: ConformanceFixture,
+  password?: string,
 ): Promise<LocalDocumentHandle> {
-  const doc = await open(engine, opts, fixture);
+  const doc = await open(engine, opts, fixture, password);
   if (!isLocalDocument(doc)) throw new Error('the signing tests run on the local engine');
   return doc;
 }
@@ -1384,19 +1532,19 @@ async function open(
   engine: Engine,
   opts: SignatureConformanceOptions,
   fixture: ConformanceFixture,
+  password?: string,
 ): Promise<DocumentHandle> {
   if (opts.openKind === 'bytes') {
     return engine.open(
       { kind: 'bytes', id: fixture.id, bytes: await fixture.bytes() },
-      EVERY_PERMISSION,
+      { ...EVERY_PERMISSION, password },
     );
   }
   if (opts.openKind === 'layerBytes') {
-    return engine.open({
-      kind: 'layerBytes',
-      id: `${fixture.id}-layer`,
-      baseBytes: await fixture.bytes(),
-    });
+    return engine.open(
+      { kind: 'layerBytes', id: `${fixture.id}-layer`, baseBytes: await fixture.bytes() },
+      { ...EVERY_PERMISSION, password },
+    );
   }
   return engine.open({ kind: 'id', id: fixture.cloudId ?? fixture.id });
 }

@@ -52,6 +52,12 @@ const fixtures: SignatureConformanceFixtures = {
     'signed-certified-no-changes-pdf',
     'signature-long-term/ours-certified-p1-b-t.pdf',
   ),
+  // RC4 (user password `âge`) has no IV: without a new /ID half, two candidates of it are the
+  // same bytes.
+  encrypted: {
+    ...fixture('encrypted-rc4-pdf', 'encrypted_hello_world_r3.pdf'),
+    password: '\u00e2ge',
+  },
 };
 
 for (const openKind of ['bytes', 'layerBytes'] as const) {
