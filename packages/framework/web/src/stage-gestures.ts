@@ -71,6 +71,13 @@ export interface StageGestureSink {
   cancel(event: PointerEvent): void;
   /** Pointer travel with no gesture in flight — cursor feedback. */
   hover(event: PointerEvent): void;
+  /**
+   * The pointer left the surface, so nothing on it is under the pointer any
+   * more: called when it leaves with no gesture in flight, or right after a
+   * gesture that ended with it outside. A finger leaves only when it lifts, so
+   * its leave is not reported.
+   */
+  leave?(event: PointerEvent): void;
   /** A touch press held still: hand the gesture to the hub (the adapter
    *  typically forwards it as a word-select down). Subsequent move/up arrive
    *  via {@link move}/{@link up}. */
@@ -197,6 +204,8 @@ export function createStageGestureController(
   // path would apply a stray end-of-pinch zoom. Any recent touch activity
   // therefore suppresses gesture events; desktop trackpads never have any.
   let lastTouchAt = -Infinity;
+  // The tool gesture's pointer left the surface and hasn't come back (see `onLeave`).
+  let toolLeft = false;
 
   // rAF application state
   let frame = 0;
@@ -387,6 +396,7 @@ export function createStageGestureController(
       if (sink) {
         // tool-first, exactly the pre-existing hub behavior
         mode = 'tool';
+        toolLeft = false;
         sink.down(event, clickCount(event));
       } else {
         mode = 'mousedrag';
@@ -543,6 +553,23 @@ export function createStageGestureController(
     if (mode === 'idle' && sink) sink.hover(event);
   };
 
+  // Leaving the surface ends the hover: a fast move can leave from over a page
+  // without one move between it and the edge. A gesture in flight keeps the
+  // pointer (the window follows it), so its end reports the leave instead.
+  const onLeave = (event: PointerEvent) => {
+    if (event.pointerType === 'touch') return;
+    if (mode === 'idle') sink?.leave?.(event);
+    else if (mode === 'tool' && pointers.has(event.pointerId)) toolLeft = true;
+  };
+  const onEnter = (event: PointerEvent) => {
+    if (mode === 'tool' && pointers.has(event.pointerId)) toolLeft = false;
+  };
+  const endedOutside = (event: PointerEvent) => {
+    if (!toolLeft) return;
+    toolLeft = false;
+    sink?.leave?.(event);
+  };
+
   const backToSingleFinger = (): boolean => {
     const rest = touches();
     if (rest.length !== 1) return false;
@@ -650,6 +677,7 @@ export function createStageGestureController(
       case 'tool': {
         sink?.up(event);
         toIdle();
+        endedOutside(event);
         break;
       }
       case 'mousedrag': {
@@ -671,6 +699,7 @@ export function createStageGestureController(
     if (mode === 'tool') {
       sink?.cancel(event);
       toIdle();
+      endedOutside(event);
       return;
     }
     if (mode === 'pinch' && backToSingleFinger()) return;
@@ -735,6 +764,8 @@ export function createStageGestureController(
 
   element.addEventListener('pointerdown', onDown);
   element.addEventListener('pointermove', onHoverMove);
+  element.addEventListener('pointerleave', onLeave);
+  element.addEventListener('pointerenter', onEnter);
   window.addEventListener('pointermove', onWindowMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onCancel);
@@ -749,6 +780,8 @@ export function createStageGestureController(
   return () => {
     element.removeEventListener('pointerdown', onDown);
     element.removeEventListener('pointermove', onHoverMove);
+    element.removeEventListener('pointerleave', onLeave);
+    element.removeEventListener('pointerenter', onEnter);
     window.removeEventListener('pointermove', onWindowMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);

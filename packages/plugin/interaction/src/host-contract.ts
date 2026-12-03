@@ -37,7 +37,9 @@ export type Phase = 'down' | 'move' | 'up' | 'cancel';
 /**
  * One normalized pointer event. `viewport` is the source container's px. `page`
  * is the resolved page hit (its `ref` and page-space point), present when the
- * pointer is over a page, absent over gaps.
+ * pointer is over a page, absent over gaps. A move without `page` and with no
+ * gesture in flight is also how a source says the pointer left its surface, so
+ * every hover state ends there as it does over a gap.
  */
 export interface PointerSample {
   phase: Phase;
