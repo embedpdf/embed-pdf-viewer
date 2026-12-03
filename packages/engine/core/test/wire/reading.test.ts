@@ -235,4 +235,38 @@ describe('readingProblems', () => {
     expect(readingProblems(AnnotationAppearanceBatchSchema)).toEqual([]);
     expect(readingProblems(EditSessionStatusSchema)).toEqual([]);
   });
+
+  test('the appearance batch schema accepts entries with and without drawingSize', () => {
+    const page = { kind: 'objectNumber' as const, objectNumber: 3 };
+    const parsed = AnnotationAppearanceBatchSchema.parse({
+      page,
+      appearances: [
+        {
+          resources: { image: 'appearance-0' },
+          ref: { kind: 'objectNumber', page, objectNumber: 10 },
+          mode: 'normal',
+          state: null,
+          rect: { x: 10, y: 20, width: 200, height: 100 },
+          drawingSize: { width: 100, height: 50 },
+          width: 200,
+          height: 100,
+          format: 'png',
+          mimeType: 'image/png',
+        },
+        {
+          resources: { image: 'appearance-1' },
+          ref: { kind: 'objectNumber', page, objectNumber: 11 },
+          mode: 'normal',
+          state: null,
+          rect: { x: 10, y: 20, width: 80, height: 40 },
+          width: 80,
+          height: 40,
+          format: 'png',
+          mimeType: 'image/png',
+        },
+      ],
+    });
+    expect(parsed.appearances[0]!.drawingSize).toEqual({ width: 100, height: 50 });
+    expect(parsed.appearances[1]!.drawingSize).toBeUndefined();
+  });
 });

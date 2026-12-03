@@ -137,6 +137,33 @@ describe('loadAppearanceUrls', () => {
     expect(signal!.aborted).toBe(true);
     expect(onLoaded).not.toHaveBeenCalled();
   });
+
+  it('forwards drawingSize when present and omits it when absent', async () => {
+    const shown = createShownUrls();
+    const withDrawing = { ...picture('a'), drawingSize: { width: 200, height: 100 } };
+    const withoutDrawing = picture('b');
+    const onLoaded = vi.fn();
+    loadAppearanceUrls(
+      shown,
+      async () => [withDrawing, withoutDrawing],
+      (ref) => `key:${ref}`,
+      onLoaded,
+    );
+    await flush();
+    const urls = onLoaded.mock.calls[0]![0];
+    expect(urls['key:a|']).toEqual({
+      url: 'url:a',
+      box: withDrawing.rect,
+      version: 2,
+      drawingSize: { width: 200, height: 100 },
+    });
+    expect(urls['key:b|']).toEqual({
+      url: 'url:b',
+      box: withoutDrawing.rect,
+      version: 2,
+    });
+    expect('drawingSize' in urls['key:b|']!).toBe(false);
+  });
 });
 
 describe('every state of every item', () => {

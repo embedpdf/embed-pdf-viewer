@@ -74,7 +74,7 @@ export {
  */
 export interface AnnotationAppearancePicture extends Pick<
   AnnotationAppearanceImage,
-  'ref' | 'mode' | 'state' | 'rect'
+  'ref' | 'mode' | 'state' | 'rect' | 'drawingSize'
 > {
   readonly image: ImageSource;
   readonly version: number;

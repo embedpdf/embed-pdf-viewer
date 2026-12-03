@@ -30,8 +30,15 @@ export class DrawingIndex {
    */
   readonly hashes = new WeakMap<ArrayBuffer, string>();
 
+  /**
+   * Drawing object number → unrotated canonical drawing size in PDF points,
+   * cached so repeated appearance reads avoid re-exporting the drawing.
+   */
+  readonly sizes = new Map<number, { readonly width: number; readonly height: number }>();
+
   forget(): void {
     this.byContent = null;
     this.bySource.clear();
+    this.sizes.clear();
   }
 }

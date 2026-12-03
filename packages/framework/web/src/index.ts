@@ -61,13 +61,14 @@ export type {
   PageViewEnv,
   ViewProjector,
 } from './anchored-position';
-export { frameInPixels, lookFrameOf, rasterInFrame } from './annotation-frame';
+export { frameInPixels, lookFrameOf, pictureInFrame, rasterInFrame } from './annotation-frame';
 export type {
   AnnotationLookFrame,
   FrameBox,
   FrameFraction,
   FramePixels,
   PageLayerTransform,
+  PictureFrameItem,
   PixelBox,
   TurnedBox,
 } from './annotation-frame';

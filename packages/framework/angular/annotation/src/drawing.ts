@@ -13,8 +13,8 @@ import { MITER_LIMIT, scene, type RenderItem } from '@embedpdf/core-annotation';
 import {
   frameInPixels,
   ghostOpacity,
+  pictureInFrame,
   previewZIndexOf,
-  rasterInFrame,
   recordAccentStyleOf,
   recordOutlineStyleOf,
   recordPlaceholderStyleOf,
@@ -153,8 +153,8 @@ export class EpdfAnnotationNative {
     return shows?.kind === 'picture' ? shows.picture.url : null;
   });
   protected readonly raster = computed(() => {
-    const item = this.item();
-    return item.raster ? rasterInFrame(item.raster, item.frame) : null;
+    const shows = this.shows();
+    return shows?.kind === 'picture' ? pictureInFrame(this.item(), shows.picture) : null;
   });
   /** A ghost's paint is see-through, as its drawing is. */
   private readonly seeThrough = computed(() => {

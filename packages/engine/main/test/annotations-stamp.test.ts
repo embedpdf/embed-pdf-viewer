@@ -412,4 +412,100 @@ describe('stamp annotations: engine-local (inline transport, wasm runtime)', () 
     expect(reread?.contents).toBe('before');
     if (reread?.subtype === 'stamp') expect(reread.name).toBe(customName);
   });
+
+  test('contain stamp reports invariant drawingSize across resizes, rotation, and save/reopen; fill and non-stamps omit it', async () => {
+    const page = handle.page(toPageRef(PAGE_OBJECT_NUMBER));
+    const png = makePng(8, 4, [255, 0, 0, 255]); // 2:1 artwork
+
+    const { annotation: containStamp } = await page.annotations.create(
+      {
+        subtype: 'stamp',
+        box: { x: 40, y: 40, width: 160, height: 80 },
+        fit: 'contain',
+      },
+      { resources: { appearance: png } },
+    );
+    const { annotation: sharedContainStamp } = await page.annotations.create(
+      {
+        subtype: 'stamp',
+        box: { x: 220, y: 40, width: 120, height: 60 },
+        fit: 'contain',
+      },
+      { resources: { appearance: png } },
+    );
+    const { annotation: fillStamp } = await page.annotations.create(
+      {
+        subtype: 'stamp',
+        box: { x: 40, y: 150, width: 160, height: 80 },
+        fit: 'fill',
+      },
+      { resources: { appearance: png } },
+    );
+    const { annotation: square } = await page.annotations.create({
+      subtype: 'square',
+      box: { x: 40, y: 260, width: 80, height: 40 },
+    });
+
+    const findRaw = async (doc: LocalDocumentHandle, targetRef: StampAnnotation['ref']) => {
+      const rendered = await doc
+        .page(toPageRef(PAGE_OBJECT_NUMBER))
+        .annotations.renderAppearancesRaw();
+      return rendered.appearances.find(
+        (entry) =>
+          entry.ref.kind === 'objectNumber' &&
+          targetRef.kind === 'objectNumber' &&
+          entry.ref.objectNumber === targetRef.objectNumber,
+      );
+    };
+
+    const initialRaw = await findRaw(handle, containStamp.ref);
+    expect(initialRaw?.drawingSize).toBeDefined();
+    expect(initialRaw!.drawingSize!.width / initialRaw!.drawingSize!.height).toBeCloseTo(2, 4);
+
+    // Encoded appearance path (`renderAppearances`) must forward the exact same `drawingSize`.
+    const encoded = await page.annotations.renderAppearances();
+    const initialEncoded = encoded.appearances.find(
+      (entry) =>
+        entry.ref.kind === 'objectNumber' &&
+        containStamp.ref.kind === 'objectNumber' &&
+        entry.ref.objectNumber === containStamp.ref.objectNumber,
+    );
+    expect(initialEncoded?.drawingSize).toEqual(initialRaw!.drawingSize);
+
+    // Sibling stamp sharing the same canonical drawing also carries `drawingSize`.
+    const sharedRaw = await findRaw(handle, sharedContainStamp.ref);
+    expect(sharedRaw?.drawingSize).toEqual(initialRaw!.drawingSize);
+
+    // `fill` stamp and non-stamp annotations omit `drawingSize`.
+    expect((await findRaw(handle, fillStamp.ref))?.drawingSize).toBeUndefined();
+    expect((await findRaw(handle, square.ref))?.drawingSize).toBeUndefined();
+
+    // Non-uniform resizes (4:1 wide, 1:1 tall, and 90° rotated) keep `drawingSize` invariant while `rect` tracks the resized box.
+    for (const next of [
+      { box: { x: 40, y: 40, width: 320, height: 80 } },
+      { box: { x: 40, y: 40, width: 160, height: 160 } },
+      { box: { x: 40, y: 40, width: 240, height: 80 }, rotation: 90 as const },
+    ]) {
+      await page.annotations.update(containStamp.ref, { subtype: 'stamp', ...next });
+      const resizedRaw = await findRaw(handle, containStamp.ref);
+      expect(resizedRaw?.drawingSize).toEqual(initialRaw!.drawingSize);
+      expect(resizedRaw!.rect.width).toBeCloseTo(next.box.width, 0);
+      expect(resizedRaw!.rect.height).toBeCloseTo(next.box.height, 0);
+    }
+
+    // Survives save → reopen.
+    const saved = await handle.download();
+    const reopened = await engine.open({
+      kind: 'bytes',
+      id: 'stamp-drawing-size-reopen',
+      bytes: saved,
+    });
+    try {
+      const reopenedRaw = await findRaw(reopened, containStamp.ref);
+      expect(reopenedRaw?.drawingSize).toBeDefined();
+      expect(reopenedRaw!.drawingSize!.width / reopenedRaw!.drawingSize!.height).toBeCloseTo(2, 4);
+    } finally {
+      await reopened.close();
+    }
+  });
 });

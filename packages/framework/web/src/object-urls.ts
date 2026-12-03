@@ -70,6 +70,8 @@ export interface AppearancePicture<Ref> {
   readonly state: string | null;
   /** The box it was rendered into, in page points. */
   readonly rect: { x: number; y: number; width: number; height: number };
+  /** Source drawing dimensions when rendered with `contain` fit; omitted otherwise. */
+  readonly drawingSize?: { readonly width: number; readonly height: number };
   /** The version of its item it shows: an item at another version looks different now. */
   readonly version: number;
   readonly image: ObjectUrlImageSource;
@@ -83,6 +85,8 @@ export interface AppearanceUrl {
    * draw the picture where the item is now, not here.
    */
   box: { x: number; y: number; width: number; height: number };
+  /** Source drawing dimensions when rendered with `contain` fit; omitted otherwise. */
+  drawingSize?: { width: number; height: number };
   version: number;
 }
 
@@ -203,7 +207,12 @@ function loadPictureUrls<Picture extends AppearancePicture<unknown>>(
       const urls: Record<string, AppearanceUrl> = {};
       // Placed by its own rect (the box it was rendered into), never a recomputed bound.
       pictures.forEach((picture, index) => {
-        urls[keyOf(picture)] = { url: minted[index]!, box: picture.rect, version: picture.version };
+        urls[keyOf(picture)] = {
+          url: minted[index]!,
+          box: picture.rect,
+          ...(picture.drawingSize ? { drawingSize: picture.drawingSize } : {}),
+          version: picture.version,
+        };
       });
       onLoaded(urls);
       (shown as ShownUrlsHolder).replace(made);

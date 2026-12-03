@@ -10,6 +10,7 @@ import type {
   PdfCoordinates,
   PdfRect,
   PdfRotation,
+  PdfSize,
 } from '@embedpdf/engine-core/runtime';
 import {
   appearanceModesOf,
@@ -17,6 +18,7 @@ import {
   EngineError,
   EngineErrorCode,
   normalizePdfRect,
+  PdfAnnotationSubtypeCode,
   subtypeFromCode,
   toPageRef,
 } from '@embedpdf/engine-core/runtime';
@@ -27,10 +29,18 @@ import type {
   Ptr,
 } from '@embedpdf/engine-runtime';
 
+import { readAppearanceFit } from './internal/appearanceFit';
 import { freeTextIntentFromName } from './internal/freeTextIntent';
 import type { DocumentSession } from '../../document-session/DocumentSession';
+import type { DrawingIndex } from '../../document-session/DrawingIndex';
 import { withScratch } from '../../runtime/memory/scratch';
-import { RECTF_BYTES, readRectF, writeRectF } from '../../runtime/memory/structs';
+import {
+  RECTF_BYTES,
+  SIZEF_BYTES,
+  readRectF,
+  readSizeF,
+  writeRectF,
+} from '../../runtime/memory/structs';
 import { FPDF_REVERSE_BYTE_ORDER, rasterize, readPageBox } from '../render/deviceRaster';
 import {
   readAnnotRect,
@@ -166,6 +176,11 @@ export class AnnotationAppearanceReader {
               ? turn
               : undefined;
           const rect = stripped ? normalizePdfRect(stripped.box) : pageRect;
+          const drawingSize =
+            subtypeCode === PdfAnnotationSubtypeCode.STAMP &&
+            readAppearanceFit(fn, mem, annotPtr) === 'contain'
+              ? readDrawingSize(fn, mem, docPtr, annotPtr, this.session.drawingIndex())
+              : undefined;
 
           for (const mode of modes) {
             const stored = !!(available & mode.bit);
@@ -191,6 +206,7 @@ export class AnnotationAppearanceReader {
                 mode: mode.name,
                 state: state.label,
                 rect: box,
+                ...(drawingSize ? { drawingSize } : {}),
                 raster,
               });
             }
@@ -284,6 +300,45 @@ export class AnnotationAppearanceReader {
 
 /** The normal appearance (`/AP /N`): the one PDFium draws in memory when the file has none. */
 const NORMAL = APPEARANCE_MODES[0]!;
+
+/**
+ * Unrotated size in PDF points of a stamp's underlying canonical drawing,
+ * cached on {@link DrawingIndex} per drawing object number.
+ */
+function readDrawingSize(
+  fn: PdfFunctions,
+  mem: PdfRuntimeMemory,
+  docPtr: Ptr,
+  annotPtr: Ptr,
+  index: DrawingIndex,
+): PdfSize | undefined {
+  const drawing = fn.EPDFAnnot_GetDrawing(annotPtr);
+  if (!drawing) return undefined;
+  const cached = index.sizes.get(drawing);
+  if (cached) return cached;
+  const exportedPtr = fn.EPDFDoc_ExportDrawing(docPtr, drawing);
+  if (!exportedPtr) return undefined;
+  try {
+    const size = withScratch(mem, SIZEF_BYTES, (buf) =>
+      fn.FPDF_GetPageSizeByIndexF(exportedPtr, 0, buf) ? readSizeF(mem, buf) : undefined,
+    );
+    if (
+      !size ||
+      !(
+        size.width > 0 &&
+        size.height > 0 &&
+        Number.isFinite(size.width) &&
+        Number.isFinite(size.height)
+      )
+    ) {
+      return undefined;
+    }
+    index.sizes.set(drawing, size);
+    return size;
+  } finally {
+    fn.FPDF_CloseDocument(exportedPtr);
+  }
+}
 
 /**
  * Where PDFium draws the annotation's normal appearance in memory, in the

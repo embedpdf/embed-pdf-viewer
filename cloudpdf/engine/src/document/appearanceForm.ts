@@ -62,6 +62,7 @@ export async function parseAppearanceForm(
         mode: entry.mode,
         state: entry.state,
         rect: entry.rect,
+        ...(entry.drawingSize ? { drawingSize: entry.drawingSize } : {}),
         image,
       };
     }),

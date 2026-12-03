@@ -41,7 +41,8 @@ const FIELDS: Readonly<Record<CachedReadKind, number>> = {
   text: 1,
   geometry: 1,
   render: 1,
-  annotationAppearances: 1,
+  // 2 (3.6): a contain stamp's source drawing size (`drawingSize`).
+  annotationAppearances: 2,
   widgetAppearances: 1,
   annotations: 1,
   annotationsAll: 1,
