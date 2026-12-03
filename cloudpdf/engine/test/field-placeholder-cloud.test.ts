@@ -13,7 +13,7 @@ import {
   type DocumentHandle,
   type FormFieldRef,
 } from '@embedpdf/engine-core/runtime';
-import { FIELD_PLACEHOLDER_SINCE } from '@embedpdf/engine-core/wire';
+import { API_VERSION, FIELD_PLACEHOLDER_SINCE } from '@embedpdf/engine-core/wire';
 import { cloudEngine } from '../src/index';
 import {
   bundlePlaceholderTheServerLacks,
@@ -30,7 +30,7 @@ import {
 const TENANT_ID = 'cloud-field-placeholder-wire-tenant';
 const named = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 const HEBREW = '\u05e9\u05dd \u05de\u05dc\u05d0';
-/** Older than this build (3.4) and than `placeholder` (3.5). */
+/** Older than this build and than `placeholder` (3.5). */
 const OLDER = '3.3';
 
 let fx: DbSeededFixture | undefined;
@@ -181,8 +181,7 @@ describe("a field's placeholder on the wire", () => {
   });
 
   test('a server older than placeholders is never sent one, and the refusal names both versions', async () => {
-    // The packages still carry the version before the one it arrives in, and
-    // a side of this build's own version is never read as lacking: an older one is.
+    // A side of this build's own version is never read as lacking: an older one is.
     const { fetchFn, sent } = recordingFetch(OLDER);
     const doc = await open(fetchFn);
     try {
@@ -311,7 +310,7 @@ describe('what a server lacks, asked before anything is sent', () => {
         needs: FIELD_PLACEHOLDER_SINCE,
         serverVersion: OLDER,
       });
-      for (const version of ['3.4', FIELD_PLACEHOLDER_SINCE, '4.0', null]) {
+      for (const version of [API_VERSION, FIELD_PLACEHOLDER_SINCE, '4.0', null]) {
         expect(fieldFactsTheServerLacks(version, write)).toBe(null);
       }
     }
@@ -334,7 +333,7 @@ describe('what a server lacks, asked before anything is sent', () => {
     });
     expect(bundlePlaceholderTheServerLacks(OLDER, bundleOf(null, undefined))).toBe(null);
     expect(bundlePlaceholderTheServerLacks(OLDER, bundleOf())).toBe(null);
-    for (const version of ['3.4', FIELD_PLACEHOLDER_SINCE, null]) {
+    for (const version of [API_VERSION, FIELD_PLACEHOLDER_SINCE, null]) {
       expect(bundlePlaceholderTheServerLacks(version, bundleOf('hint'))).toBe(null);
     }
   });
