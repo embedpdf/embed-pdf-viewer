@@ -1,46 +1,46 @@
 {
   "fork": "embedpdf/runtime",
-  "sha": "42f70f65428f01d2918dcdf6af188667cf33c3ab",
+  "sha": "d70edea379fbd6e40cd4748d0ee7029e72bbe00e",
   "upstream": {
-    "sha": "31e80351ba22dc50160116aad33e2e5b329b2658",
-    "date": "2026-11-25T16:01:46-08:00"
+    "sha": "2f366eae34dfecae3265b88eed906d21688407ca",
+    "date": "2026-12-02T11:20:06-08:00"
   },
   "artifacts": {
     "darwin-arm64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-darwin-arm64-42f70f654.tar.gz",
-      "sha256": "5f9c1e9e0d55783e57bfe36853a644412873a85dab7eceee2183dadf0097c5c9"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-darwin-arm64-d70edea37.tar.gz",
+      "sha256": "2a3834eb261f6f456377a2d22a7b3f0eccddc29242d4c7b1315b97e35405f52b"
     },
     "darwin-x64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-darwin-x64-42f70f654.tar.gz",
-      "sha256": "a560c0b3c148b0f7befac880dfb80eadab8cd1bddb5e801fd794ef410b2906a8"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-darwin-x64-d70edea37.tar.gz",
+      "sha256": "90836c18f9b32d808b2202c0a6886a24c25aa964f123b40977bed19ea29cef87"
     },
     "linux-arm64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-linux-arm64-42f70f654.tar.gz",
-      "sha256": "90deed320e963acf644593b0806fb55089ec74dabace73233282b9b15afa1af8"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-linux-arm64-d70edea37.tar.gz",
+      "sha256": "2398efb8ac02a7d81f2f60c75af148af2377675c063c7b6e28d408b4ce394ba0"
     },
     "linux-x64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-linux-x64-42f70f654.tar.gz",
-      "sha256": "30fc8a09f9e5a1137575d17a41353e20fb47f79b4c238fc3f22d6308add057dd"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-linux-x64-d70edea37.tar.gz",
+      "sha256": "6414657042b203427d25b6b736eee96d430726abfa7aa7b56fd9ff54cbd603c1"
     },
     "linuxmusl-arm64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-linuxmusl-arm64-42f70f654.tar.gz",
-      "sha256": "deff841dd911a58ff6471d7d084ae497c91674d7b31f447fdabce3e1cd599bdb"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-linuxmusl-arm64-d70edea37.tar.gz",
+      "sha256": "4c7cf4ca2d6d6b2f891c58cc9adcaf062a82499be072040400062da0c7e7cf6e"
     },
     "linuxmusl-x64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-linuxmusl-x64-42f70f654.tar.gz",
-      "sha256": "c04dd494bdae0451b6fbea56e2e1dc778eeb2c7a9123fc8adee95c802121a361"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-linuxmusl-x64-d70edea37.tar.gz",
+      "sha256": "9ec4fe9a1d8221cf12df266540df5c23c1cdf8abe03dd04eead45a33ca3247b5"
     },
     "wasm32": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-wasm32-42f70f654.tar.gz",
-      "sha256": "f0d5d4a4861a6764675469fb7424cc32c3c5f033c6d2cd33f4fe15485a118443"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-wasm32-d70edea37.tar.gz",
+      "sha256": "980e49fa86ef9983c0004c9700d46942b705adc6641a656786c3e21389a99965"
     },
     "win32-arm64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-win32-arm64-42f70f654.tar.gz",
-      "sha256": "80107a527d78d63a9b8a4a7e2954d6b9fffdd655408c389c097ef47c80627232"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-win32-arm64-d70edea37.tar.gz",
+      "sha256": "216fbb0d6ff539ea354c3037fbabc5640d3565b76d281bd4676f918ff601251e"
     },
     "win32-x64": {
-      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-42f70f65428f01d2918dcdf6af188667cf33c3ab/libembedpdf-runtime-win32-x64-42f70f654.tar.gz",
-      "sha256": "5758d8437f14b7c0d320f04cdb5c6cc895cc4ff7ed59fd323048a9cd89c5d725"
+      "url": "https://github.com/embedpdf/runtime/releases/download/runtime-d70edea379fbd6e40cd4748d0ee7029e72bbe00e/libembedpdf-runtime-win32-x64-d70edea37.tar.gz",
+      "sha256": "4cf67cf956d00843563496696fb0f3ac7e67fb0ac84e36939f7f361ee8b71acb"
     }
   }
 }
