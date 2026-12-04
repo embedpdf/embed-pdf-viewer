@@ -1,5 +1,19 @@
 # @embedpdf/plugin-signature
 
+## 3.6.0
+
+### Minor Changes
+
+- [#1207](https://github.com/embedpdf/embed-pdf-viewer/pull/1207) by [@bobsingor](https://github.com/bobsingor) – `sign()`, `finish()` and `prepareSignature()` take `contentsSizeBytes`: the room the file reserves for the signature, in bytes, from 256 to 4 MiB, as the engine's `prepare()` takes it. Left out, `sign()` and `finish()` work it out from the key as `sign()` of `@embedpdf/core-signature` does, and `prepareSignature()` reserves 8192, or 16384 with a timestamp authority, as before. A signature larger than its room is refused after the key signed, and a signature made for one room fits no other, so a signing service whose signatures may be larger, such as one that adds its own timestamp, can now be given room with a margin. The refusal's message names a room to ask for, which the plugin now takes.
+
+### Patch Changes
+
+- [#1211](https://github.com/embedpdf/embed-pdf-viewer/pull/1211) by [@bobsingor](https://github.com/bobsingor) – A document closed while its signatures are being checked no longer reports an error. Before, closing a document moments after `sign()`, or after an edit to a signed document, made the kernel report `a state update after the instance closed … dropped`, and a close while the engine was still reading the signatures logged `[signature] validation failed`. A check that ends after the close now publishes nothing: no verdicts and no `onValidated`.
+  - **`validate()` and `validateField()` reject `instance-closed` the moment the document closes**, without waiting for what their check is waiting for, such as the trust anchors. Before, they waited for it, then resolved and wrote their verdicts into the closed document. Once a call has published its verdicts it resolves, even when an `onValidated` listener closes the document.
+  - **No `onValidated` after the close starts.** A store subscriber that closes the document as the verdicts land no longer hears an `onValidated` for them.
+  - **The newer of two overlapping checks wins.** The plugin checks again by itself after the signatures load and after an edit; when a new check starts while one is running, the older one is cancelled. Before, whichever ended last was kept, which could be the older one.
+  - **`validateField()` resolves its own check's verdict.** Before, it read the field's verdict from the last published verdicts, so a check the plugin started by itself, ending at the same moment, could answer in its place: with the working copy's verdict when `until: 'persisted'` was asked for.
+
 ## 3.5.0
 
 ### Minor Changes
