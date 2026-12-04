@@ -606,6 +606,12 @@ A certificate that PDF apps such as Acrobat trust out of the box usually comes w
 key stays in the provider's certified hardware. So the provider signs for you, and what leaves
 your app is only a fingerprint. Services answer in one of two ways, and each fits a `key`.
 
+The fingerprint tells the service nothing about the document. Before it is taken, every signing
+adds 16 random bytes to the file (the second half of its `/ID`), so the same document signed
+twice, with the same details at the same moment, gives two different fingerprints. Someone who
+knows the template a document was made from can't confirm a guess at what was filled in by
+working out its fingerprint. The same holds for what a timestamp authority receives.
+
 **The service returns a finished signature** (a CMS). That is a `remoteSigner`:
 
 ```ts

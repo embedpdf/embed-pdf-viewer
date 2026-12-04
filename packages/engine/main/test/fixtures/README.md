@@ -46,6 +46,13 @@ cd packages/engine/runtime/runtime-src/testing/resources && cp \
 If the vendored list keeps growing, replace the manual copy with a sync
 script instead of adding more entries here.
 
+## An RC4-encrypted file
+
+`encrypted_hello_world_r3.pdf` is the runtime fork's `testing/resources/` copy (RC4, 128-bit
+key, security handler revision 3, user password `âge`), from submodule commit
+`d70edea379fbd6e40cd4748d0ee7029e72bbe00e`. `signatures.test.ts` signs it: RC4 has no IV, so
+the new second half of the trailer's `/ID` is all that tells two signing candidates of it apart.
+
 ## A word split by a line-end hyphen
 
 `search_cross_run_bug.pdf` was contributed by Gianluca Guarini with GitHub issue #848 and
