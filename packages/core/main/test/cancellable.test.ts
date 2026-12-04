@@ -89,3 +89,41 @@ describe('ctx.cancellable', () => {
     await kernel.destroy();
   });
 });
+
+/** `ctx.whileOpen`: a wait the instance's close ends, for work that isn't the engine's. */
+describe('ctx.whileOpen', () => {
+  const closed = expect.objectContaining({ code: 'instance-closed', capability: 'probe' });
+
+  it('settles as the task does while the instance is open', async () => {
+    const { kernel, ctx } = await workspaceContext();
+    const resolving = engineCall<number>();
+    const failing = engineCall<number>();
+    const running = [ctx.whileOpen(resolving.task), ctx.whileOpen(failing.task)];
+    resolving.resolve(42);
+    failing.reject(new EngineError('NotFound', 'gone'));
+    await expect(running[0]).resolves.toBe(42);
+    await expect(running[1]).rejects.toMatchObject({ code: 'not-found', capability: 'probe' });
+    await kernel.destroy();
+  });
+
+  it('the close rejects instance-closed at once and aborts the task', async () => {
+    const { kernel, ctx } = await workspaceContext();
+    const call = engineCall<number>();
+    // An app's callback that never answers: the close can't abort it, only stop waiting for it.
+    const callback = new Promise<number>(() => {});
+    const running = [ctx.whileOpen(call.task), ctx.whileOpen(callback)];
+    const destroying = kernel.destroy();
+    for (const waiting of running) await expect(waiting).rejects.toEqual(closed);
+    expect(call.aborted).toHaveBeenCalledOnce();
+    call.resolve(42); // a late value goes nowhere
+    await destroying;
+  });
+
+  it('an instance already closed rejects at once', async () => {
+    const { kernel, ctx } = await workspaceContext();
+    await kernel.destroy();
+    const call = engineCall<number>();
+    await expect(ctx.whileOpen(call.task)).rejects.toEqual(closed);
+    expect(call.aborted).toHaveBeenCalledOnce();
+  });
+});

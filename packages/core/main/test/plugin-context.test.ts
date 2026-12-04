@@ -120,7 +120,7 @@ describe('create() controller hook', () => {
     await kernel.destroy();
   });
 
-  it('isOpen() is false from the moment the close starts, when a state write would be dropped', async () => {
+  it('isOpen() is false from the moment the close starts, also to the subscribers it tells', async () => {
     const contexts: PluginContext<{ count: number }>[] = [];
     const reported: unknown[] = [];
     const probe: AnyPlugin = {
@@ -142,8 +142,18 @@ describe('create() controller hook', () => {
     await kernel.documents.open(bytesInput('d'));
     const ctx = contexts[0]!;
     expect(ctx.isOpen()).toBe(true);
+    // The close's own steps (the document hidden, the state lease revoked) tell the store's
+    // subscribers as they happen, before the close is through.
+    const heardDuringClose: boolean[] = [];
+    let closeStarted = false;
+    kernel.subscribe(() => {
+      if (closeStarted) heardDuringClose.push(ctx.isOpen());
+    });
 
+    closeStarted = true;
     const closing = kernel.documents.close('d');
+    expect(heardDuringClose.length).toBeGreaterThanOrEqual(2);
+    expect(heardDuringClose).not.toContain(true);
     expect(ctx.isOpen()).toBe(false);
     // The write it warns of: dropped and reported.
     ctx.state.update(bump);

@@ -512,11 +512,20 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
   // ── lifetime and async ──
   /**
    * Whether this instance is still open: false from the moment its document starts closing
-   * (for a workspace plugin, the kernel being destroyed). A verb that finishes async work the
-   * close doesn't cancel asks it right before it writes state or fires an event, and rejects
-   * `instance-closed` instead: a state write after the close is dropped and reported.
+   * (for a workspace plugin, the kernel being destroyed), also inside the store subscribers the
+   * close's own steps call. From then on a state write is dropped and reported. A verb asks it
+   * right before it writes state or fires an event where the close can have come since its last
+   * check: a store subscriber can close the document while a state write runs, before the event
+   * that follows it.
    */
   isOpen(): boolean;
+  /**
+   * Wait for `task` while the instance is open: when it closes, the task is aborted (if it can
+   * be) and the returned promise rejects `instance-closed` at once. For work a verb waits for that
+   * isn't the engine's, such as an app's callback or a network check: an engine call through
+   * `ctx.doc` ends at the close already. An instance already closed rejects straight away.
+   */
+  whileOpen<T>(task: Promise<T>): Promise<T>;
   /**
    * Register a resource teardown owned by this plugin instance. Document-
    * scoped callbacks run when that document closes; workspace callbacks run

@@ -3,7 +3,8 @@
  * engine: signing starts a judgement, and an app that closes the document a moment after `sign()`
  * resolves closes it during that judgement. Nothing is reported to the kernel and nothing is
  * logged, whether the close comes a moment after, while the judgement waits for the trust
- * anchors, or during a `validate()` the app asked for, which rejects `instance-closed`.
+ * anchors, during a `validate()` the app asked for, which rejects `instance-closed` without
+ * waiting for the anchors, or from a store subscriber as the verdicts land.
  */
 import { createKernel, timerClock } from '@embedpdf/core';
 import { createTestSigner, type TestSigner } from '@embedpdf/core-signature';
@@ -51,18 +52,23 @@ afterAll(async () => {
 function heldAnchors() {
   let letGo!: () => void;
   const released = new Promise<void>((resolve) => (letGo = resolve));
-  let reached!: () => void;
-  const asked = new Promise<void>((resolve) => (reached = resolve));
+  let asks = 0;
+  const waiting: { asks: number; reached: () => void }[] = [];
   return {
     trust: {
       anchors: async () => {
-        reached();
+        asks += 1;
+        for (const wait of waiting) if (asks >= wait.asks) wait.reached();
         await released;
         return [signer.certificate];
       },
     },
-    /** Resolves once a judgement asked for the anchors. */
-    asked,
+    /** Resolves once `count` judgements asked for the anchors. */
+    asked: (count: number) =>
+      new Promise<void>((reached) => {
+        if (asks >= count) reached();
+        else waiting.push({ asks: count, reached });
+      }),
     letGo,
   };
 }
@@ -98,18 +104,13 @@ async function boot(trust?: ReturnType<typeof heldAnchors>['trust']) {
   const signature: SignatureCapability = kernel.capability(SignatureToken);
   await signature.refresh();
   const validatedAfterClose: unknown[] = [];
-  let closed = false;
+  let closing: Promise<void> | null = null;
   signature.onValidated((event) => {
-    if (closed) validatedAfterClose.push(event);
+    if (closing) validatedAfterClose.push(event);
   });
-  return {
-    signature,
-    validatedAfterClose,
-    close: async () => {
-      closed = true;
-      await kernel.documents.close(id);
-    },
-  };
+  /** Starts the close at once; resolves when it's through. */
+  const close = () => (closing ??= kernel.documents.close(id));
+  return { kernel, id, signature, validatedAfterClose, close };
 }
 
 /** Longer than the pause before a re-judgement and than a judgement on this one-page form. */
@@ -133,7 +134,7 @@ describe('a document closed while its signatures are judged', () => {
     const anchors = heldAnchors();
     const { signature, validatedAfterClose, close } = await boot(anchors.trust);
     await signature.sign({ field: { kind: 'fqn', name: 'sig' } });
-    await anchors.asked;
+    await anchors.asked(1);
     await close();
     anchors.letGo();
     await settle();
@@ -147,12 +148,33 @@ describe('a document closed while its signatures are judged', () => {
     const anchors = heldAnchors();
     const { signature, validatedAfterClose, close } = await boot(anchors.trust);
     await signature.sign({ field: { kind: 'fqn', name: 'sig' } });
+    await anchors.asked(1); // the judgement the signing started
     const asked = signature.validate();
-    await anchors.asked;
+    await anchors.asked(2);
     await close();
-    anchors.letGo();
 
+    // Still held: the call doesn't wait for the anchors.
     await expect(asked).rejects.toMatchObject({ code: 'instance-closed' });
+    anchors.letGo();
+    await settle();
+    expect(reported).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+    expect(validatedAfterClose).toEqual([]);
+  });
+
+  it('fires no onValidated when a store subscriber closes it as the verdicts land', async () => {
+    const { kernel, id, signature, validatedAfterClose, close } = await boot();
+    await signature.sign({ field: { kind: 'fqn', name: 'sig' } });
+    await settle();
+    const slice = () => kernel.getState().plugins[`signature::${id}`] as { verdicts: unknown };
+    const before = slice().verdicts;
+    kernel.subscribe(() => {
+      if (slice()?.verdicts !== before) void close();
+    });
+
+    // Published before the close: the call has its verdicts, and no listener hears of them.
+    await expect(signature.validate()).resolves.toHaveLength(1);
+    await close();
     await settle();
     expect(reported).toEqual([]);
     expect(logged).not.toHaveBeenCalled();

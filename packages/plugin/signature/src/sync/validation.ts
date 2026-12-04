@@ -5,11 +5,13 @@
  * `onValidated` fires where it does. Re-judging after an edit waits for a
  * pause: a pen stroke is many events, one analysis.
  *
- * A judgement that ends after the document closed publishes nothing. The
- * plugin's own judgements (after a load or an edit) run on a newest-wins lane:
- * starting one cancels the one before, whose verdicts would be out of date. The
- * ones a caller asks for are the caller's: they run side by side, nothing but
- * the caller's signal cancels them, and each publishes its own verdicts.
+ * The document's close ends a judgement at once, whatever it waits for, and
+ * it publishes nothing; one that published as the document closed fires no
+ * `onValidated`. The plugin's own judgements (after a load or an edit) run on
+ * a newest-wins lane: starting one cancels the one before, whose verdicts would
+ * be out of date. The ones a caller asks for are the caller's: they run side by
+ * side, only the caller's signal or the close ends them, and each publishes its
+ * own verdicts.
  */
 import { isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
@@ -29,17 +31,24 @@ export function createValidation(
   /** The plugin's own judgements. */
   const background = ctx.latest('validation');
 
+  /**
+   * Wait for `task` until the caller cancels or the document closes, whatever it waits for: the
+   * app's trust anchors and the revocation checks are no engine calls the close would end.
+   */
+  const whileWanted = <T>(signal: AbortSignal | undefined, task: Promise<T>): Promise<T> =>
+    ctx.cancellable(signal, ctx.whileOpen(task));
+
   /** The verdicts, or `null` when the engine can't judge signatures. Publishes nothing. */
   const judge = async (
     options: SignatureValidateOptions,
   ): Promise<readonly SignatureVerdict[] | null> => {
     if (!ctx.doc.signatures) return null;
     // The cryptography loads the first time a signature is checked.
-    const { validateSignatures } = await ctx.cancellable(
+    const { validateSignatures } = await whileWanted(
       options.signal,
       import('@embedpdf/core-signature'),
     );
-    return ctx.cancellable(
+    return whileWanted(
       options.signal,
       validateSignatures(ctx.doc, {
         trust: settings.get().trust,
@@ -51,7 +60,8 @@ export function createValidation(
 
   const publish = (verdicts: readonly SignatureVerdict[]): void => {
     ctx.state.update(setVerdicts, verdicts);
-    validated.emit({ verdicts });
+    // A store subscriber can close the document as the verdicts land.
+    if (ctx.isOpen()) validated.emit({ verdicts });
   };
 
   const validate = async (

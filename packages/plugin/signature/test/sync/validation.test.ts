@@ -2,7 +2,8 @@
  * Validation's two kinds of judgement, with judgements the test answers itself (the validator is
  * replaced, so a test decides when each one ends and what it finds): the plugin's own, where a
  * newer one wins whatever order they end in, and the ones a caller asks for, which run side by
- * side and are cancelled by nothing but their caller. Neither publishes once the document closed.
+ * side and end only when their caller cancels or the document closes. Neither publishes once the
+ * document closed.
  */
 import { createTestContext, type TestContext } from '@embedpdf/core/testing';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
@@ -101,6 +102,18 @@ describe("the plugin's own judgements", () => {
     expect(logged).not.toHaveBeenCalled();
   });
 
+  it('fire no onValidated when a state listener closes the document as the verdicts land', async () => {
+    ctx.state.onChange(() => void ctx.destroy());
+    validation.validateNow();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
   it('log a judgement that failed', async () => {
     validation.validateNow();
     await flush();
@@ -143,16 +156,30 @@ describe('the judgements a caller asks for', () => {
     expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
   });
 
-  it('reject instance-closed and publish nothing when the document closes first', async () => {
+  it('reject instance-closed at once and publish nothing when the document closes first', async () => {
     const asked = validation.validate();
     await flush();
     await ctx.destroy();
-    judgements[0]!.resolve(verdicts('valid'));
 
+    // The judgement is still running: the close doesn't wait for it.
     await expect(asked).rejects.toMatchObject({ code: 'instance-closed' });
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
     expect(ctx.state.get().verdicts).toBeNull();
     expect(published).toEqual([]);
     expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('fire no onValidated when a state listener closes the document as the verdicts land', async () => {
+    ctx.state.onChange(() => void ctx.destroy());
+    const asked = validation.validate();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+
+    // Published before the close: the call has its verdicts, and no listener hears of them.
+    await expect(asked).resolves.toEqual(verdicts('valid'));
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([]);
   });
 
   it('resolve with their verdicts when an onValidated listener closes the document', async () => {
