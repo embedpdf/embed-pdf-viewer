@@ -154,8 +154,7 @@ describe("a field's purpose and format on the wire", () => {
   });
 
   test('a server older than both is never sent either, and the refusal names both versions', async () => {
-    // The packages still carry the version before the one both arrive in, and
-    // a side of this build's own version is never read as lacking: an older one is.
+    // A side of this build's own version is never read as lacking: an older one is.
     const { fetchFn, sent } = recordingFetch('3.2');
     const doc = await open(fetchFn);
     try {

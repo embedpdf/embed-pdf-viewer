@@ -30,7 +30,7 @@ const named = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 const ANYONE: FieldAssignment = { kind: 'anyone' };
 const UNASSIGNED: FieldAssignment = { kind: 'unassigned' };
 const inGroup = (groupId: string): FieldAssignment => ({ kind: 'group', groupId });
-/** Older than this build (3.4) and than `assignment` (3.5). */
+/** Older than this build and than `assignment` (3.5). */
 const OLDER = '3.3';
 
 let fx: DbSeededFixture | undefined;

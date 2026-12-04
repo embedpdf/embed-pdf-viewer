@@ -15,7 +15,7 @@ import {
   type FormField,
   type FormFieldRef,
 } from '@embedpdf/engine-core/runtime';
-import { BUTTON_IMAGE_AND_LAYOUT_SINCE } from '@embedpdf/engine-core/wire';
+import { API_VERSION, BUTTON_IMAGE_AND_LAYOUT_SINCE } from '@embedpdf/engine-core/wire';
 import { cloudEngine } from '../src/index';
 import {
   bundleTakesImageTheServerLacks,
@@ -33,7 +33,7 @@ const TENANT_ID = 'cloud-image-field-wire-tenant';
 const PAGE = toPageRef(3);
 const named = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 const factOf = (field: FormField) => (field.kind === 'pushbutton' ? field.takesImage : undefined);
-/** Older than this build (3.4) and than `takesImage` (3.5). */
+/** Older than this build and than `takesImage` (3.5). */
 const OLDER = '3.3';
 
 let fx: DbSeededFixture | undefined;
@@ -191,8 +191,7 @@ describe('whether a push button takes an image, on the wire', () => {
   });
 
   test('a server older than the fact is never sent it, and the refusal names both versions', async () => {
-    // The packages still carry the version before the one it arrives in, and
-    // a side of this build's own version is never read as lacking: an older one is.
+    // A side of this build's own version is never read as lacking: an older one is.
     const { fetchFn, sent } = recordingFetch(OLDER);
     const doc = await open(fetchFn);
     try {
@@ -314,7 +313,7 @@ describe('what a server lacks, asked before anything is sent', () => {
         needs: BUTTON_IMAGE_AND_LAYOUT_SINCE,
         serverVersion: OLDER,
       });
-      for (const version of ['3.4', BUTTON_IMAGE_AND_LAYOUT_SINCE, '4.0', null]) {
+      for (const version of [API_VERSION, BUTTON_IMAGE_AND_LAYOUT_SINCE, '4.0', null]) {
         expect(fieldFactsTheServerLacks(version, write)).toBe(null);
       }
     }
@@ -333,7 +332,7 @@ describe('what a server lacks, asked before anything is sent', () => {
     });
     expect(bundleTakesImageTheServerLacks(OLDER, bundleOf(false, undefined))).toBe(null);
     expect(bundleTakesImageTheServerLacks(OLDER, bundleOf())).toBe(null);
-    for (const version of ['3.4', BUTTON_IMAGE_AND_LAYOUT_SINCE, null]) {
+    for (const version of [API_VERSION, BUTTON_IMAGE_AND_LAYOUT_SINCE, null]) {
       expect(bundleTakesImageTheServerLacks(version, bundleOf(true))).toBe(null);
     }
   });

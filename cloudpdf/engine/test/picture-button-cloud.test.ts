@@ -28,11 +28,7 @@ const TENANT_ID = 'cloud-picture-button-wire-tenant';
 const PAGE = toPageRef(3);
 const named = (name: string): FormFieldRef => ({ kind: 'fqn', name });
 const box = (row: number) => ({ x: 300, y: 40 + row * 40, width: 90, height: 30 });
-/**
- * An older server. The packages still carry 3.4, the version before the one
- * both arrive in, and a side of this build's own version is never read as
- * lacking: an older one is. After the release a 3.4 server is gated the same way.
- */
+/** Older than this build and than the version both arrive in (3.5). */
 const OLDER = '3.3';
 
 let fx: DbSeededFixture | undefined;
