@@ -196,6 +196,10 @@ export function createSigning(
       certify: input.certify,
       lock: input.lock,
       ...(appearance ? { appearance } : {}),
+      // Left out, `sign()` of core-signature reserves its default, larger with an authority.
+      ...(input.contentsSizeBytes !== undefined
+        ? { contentsSizeBytes: input.contentsSizeBytes }
+        : {}),
       ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
       ...(afterPrepare ? { afterPrepare } : {}),
     });
@@ -224,6 +228,9 @@ export function createSigning(
       // The mark's bytes may take their time: cancelled meanwhile, nothing is written.
       const appearance = await ctx.cancellable(signal, appearanceOf(input));
       const timestampAuthority = resolveTimestampAuthority(input.timestampAuthority);
+      // The token has to fit the room reserved now: the completion can't make more.
+      const contentsSizeBytes =
+        input.contentsSizeBytes ?? (timestampAuthority ? TIMESTAMPED_CONTENTS_SIZE : undefined);
       await requireTypingWritten();
       const pending = signatures.prepare({
         field: input.field,
@@ -233,8 +240,7 @@ export function createSigning(
         subFilter: input.subFilter,
         digest: input.digest,
         ...(appearance ? { appearance } : {}),
-        // The token has to fit the room reserved now: the completion can't make more.
-        ...(timestampAuthority ? { contentsSizeBytes: TIMESTAMPED_CONTENTS_SIZE } : {}),
+        ...(contentsSizeBytes !== undefined ? { contentsSizeBytes } : {}),
       });
       const result = await ctx.cancellable(signal, pending);
       prepared.set(result.signingId, { prepared: result, timestampAuthority });

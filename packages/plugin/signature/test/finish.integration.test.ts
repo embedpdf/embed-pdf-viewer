@@ -673,6 +673,25 @@ describe('a form with no groups', () => {
     }
   });
 
+  it('the room reserved for the signature is the one the call asks for', async () => {
+    const session = await boot(plain, { identity: DANA, config: trusting(dana) });
+    try {
+      const { form, signature, calendar } = session;
+      await form.prefill();
+      await signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+      calendar.today = FINISHED;
+      const finished = await signature.finish({ contentsSizeBytes: 32768 });
+      if (finished.status !== 'signed') throw new Error('not signed');
+      // The gap the byte range leaves around `/Contents`, without its brackets, as hex digits.
+      const [start, firstLength, secondStart] = finished.result.signature.byteRange!;
+      expect((secondStart - start - firstLength - 2) / 2).toBe(32768);
+      const [verdict] = await signature.validate();
+      expect(verdict).toMatchObject({ summary: 'valid', integrity: 'valid' });
+    } finally {
+      await session.destroy();
+    }
+  });
+
   it('two people sign one after the other: the second fills in what the first left, and both verify', async () => {
     let afterFirst: Uint8Array;
     const first = await boot(pair, { identity: DANA, config: trusting(dana) });

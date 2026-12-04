@@ -118,7 +118,8 @@ export async function sign(
     ...rest,
     ...(timestamp ? {} : { subFilter: subFilter as SignatureSubFilter }),
     digest: rest.digest ?? key.hash ?? 'sha256',
-    // A token is commonly 1.5 to 6 KB: the default reserve would fail late, after the key signed.
+    // A public authority's token, with the certificate `httpTimestampAuthority()` asks for, is 4
+    // to 8 KB: the default reserve would fail late, after the key signed.
     ...(timestampAuthority && rest.contentsSizeBytes === undefined
       ? { contentsSizeBytes: TIMESTAMPED_CONTENTS_SIZE }
       : {}),
