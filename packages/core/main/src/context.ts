@@ -387,6 +387,9 @@ export function createPluginContext(
       }
       return (changeQueue ??= session.changes.forPlugin(plugin.id));
     },
+    // Never true once a write would be dropped: a document's close revokes its state lease and
+    // aborts `lifetime` in one synchronous step, and the kernel's destroy aborts `lifetime` first.
+    isOpen: () => !lifetime.aborted,
     cleanup: (teardown) => scope.defer(teardown),
     clock: instanceClock(services.clock, lifetime),
     measurer: services.measurer && instanceMeasurer(services.measurer, lifetime),

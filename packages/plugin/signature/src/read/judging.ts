@@ -22,7 +22,7 @@ export function createJudging(
   { store }: Pick<SignatureServices, 'store'>,
   { validate }: Pick<SignatureValidation, 'validate'>,
   signatures: Mirror<SignatureRecord>,
-  { findSignature, getVerdict }: Pick<SignatureReads, 'findSignature' | 'getVerdict'>,
+  { findSignature, findVerdict }: Pick<SignatureReads, 'findSignature' | 'findVerdict'>,
 ) {
   const { requireSignatures } = store;
 
@@ -34,8 +34,8 @@ export function createJudging(
       validate: verb(validate),
       validateField: verb(
         async (field: SignatureFieldAddress, options?: SignatureValidateOptions) => {
-          await validate(options);
-          const verdict = getVerdict(field);
+          // This call's own verdicts: another check may have published others since it ended.
+          const verdict = findVerdict(field, await validate(options));
           if (!verdict) {
             throw new PluginError('not-found', 'signature', 'no signed field at that address');
           }

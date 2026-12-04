@@ -150,9 +150,9 @@ describe('a document closed while its signatures are judged', () => {
     const asked = signature.validate();
     await anchors.asked;
     await close();
+    anchors.letGo();
 
     await expect(asked).rejects.toMatchObject({ code: 'instance-closed' });
-    anchors.letGo();
     await settle();
     expect(reported).toEqual([]);
     expect(logged).not.toHaveBeenCalled();

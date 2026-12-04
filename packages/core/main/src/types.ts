@@ -511,6 +511,13 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
 
   // ── lifetime and async ──
   /**
+   * Whether this instance is still open: false from the moment its document starts closing
+   * (for a workspace plugin, the kernel being destroyed). A verb that finishes async work the
+   * close doesn't cancel asks it right before it writes state or fires an event, and rejects
+   * `instance-closed` instead: a state write after the close is dropped and reported.
+   */
+  isOpen(): boolean;
+  /**
    * Register a resource teardown owned by this plugin instance. Document-
    * scoped callbacks run when that document closes; workspace callbacks run
    * when the kernel is destroyed. Asynchronous teardowns are awaited.

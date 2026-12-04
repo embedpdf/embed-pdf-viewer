@@ -5,13 +5,13 @@
  * `onValidated` fires where it does. Re-judging after an edit waits for a
  * pause: a pen stroke is many events, one analysis.
  *
- * Every judgement runs on a lane of the kernel's, so one that ends after the
- * document closed publishes nothing. The plugin's own judgements (after a load
- * or an edit) are newest-wins: starting one cancels the one before, whose
- * verdicts would be out of date. The ones a caller asks for run one at a time,
- * in call order, and nothing but their caller cancels them.
+ * A judgement that ends after the document closed publishes nothing. The
+ * plugin's own judgements (after a load or an edit) run on a newest-wins lane:
+ * starting one cancels the one before, whose verdicts would be out of date. The
+ * ones a caller asks for are the caller's: they run side by side, nothing but
+ * the caller's signal cancels them, and each publishes its own verdicts.
  */
-import { isPluginError } from '@embedpdf/core';
+import { isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
@@ -28,12 +28,6 @@ export function createValidation(
   const settings = ctx.settings();
   /** The plugin's own judgements. */
   const background = ctx.latest('validation');
-  /**
-   * The judgements callers ask for. The queue runs one at a time, so their
-   * lane never holds two and none cancels another.
-   */
-  const asked = ctx.serialQueue('validate');
-  const askedLane = ctx.latest('validate');
 
   /** The verdicts, or `null` when the engine can't judge signatures. Publishes nothing. */
   const judge = async (
@@ -60,18 +54,21 @@ export function createValidation(
     validated.emit({ verdicts });
   };
 
-  const validate = (options: SignatureValidateOptions = {}): Promise<readonly SignatureVerdict[]> =>
-    asked(
-      () =>
-        askedLane.run(async (run) => {
-          const verdicts = await judge({ ...options, signal: run.signal });
-          if (!verdicts) return [];
-          // After the close the commit runs nothing, and the lane rejects `instance-closed`.
-          run.commit(() => publish(verdicts));
-          return verdicts;
-        }, options),
-      options,
-    );
+  const validate = async (
+    options: SignatureValidateOptions = {},
+  ): Promise<readonly SignatureVerdict[]> => {
+    const verdicts = await judge(options);
+    if (!verdicts) return [];
+    if (!ctx.isOpen()) {
+      throw new PluginError(
+        'instance-closed',
+        'signature',
+        'the document closed during validate()',
+      );
+    }
+    publish(verdicts);
+    return verdicts;
+  };
 
   let cancelRevalidate: (() => void) | null = null;
   const cancelScheduled = (): void => {

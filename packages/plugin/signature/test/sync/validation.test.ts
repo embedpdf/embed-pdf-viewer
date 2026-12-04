@@ -1,8 +1,8 @@
 /**
  * Validation's two kinds of judgement, with judgements the test answers itself (the validator is
  * replaced, so a test decides when each one ends and what it finds): the plugin's own, where a
- * newer one wins whatever order they end in, and the ones a caller asks for, which run one at a
- * time and are cancelled by nothing but their caller. Neither publishes once the document closed.
+ * newer one wins whatever order they end in, and the ones a caller asks for, which run side by
+ * side and are cancelled by nothing but their caller. Neither publishes once the document closed.
  */
 import { createTestContext, type TestContext } from '@embedpdf/core/testing';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
@@ -20,6 +20,8 @@ const judgements: {
   reject: (error: unknown) => void;
 }[] = [];
 
+// The plugin imports the validator when it first judges. Two imports started in the same tick
+// don't both get this stand-in, so the cases start their calls a tick apart.
 vi.mock('@embedpdf/core-signature', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@embedpdf/core-signature')>()),
   validateSignatures: () =>
@@ -41,6 +43,7 @@ const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdi
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let ctx: TestContext<SignatureModel, SignatureSettings>;
+let events: ReturnType<typeof createEvents>;
 let validation: ReturnType<typeof createValidation>;
 let published: (readonly SignatureVerdict[])[];
 let logged: ReturnType<typeof vi.spyOn>;
@@ -58,7 +61,7 @@ beforeEach(() => {
     settings: { defaults: SIGNATURE_DEFAULTS },
     doc: { signatures: {} as DocumentHandle['signatures'] },
   });
-  const events = createEvents(ctx);
+  events = createEvents(ctx);
   published = [];
   events.validated.on(({ verdicts: list }) => published.push(list));
   validation = createValidation(ctx, { events });
@@ -125,44 +128,56 @@ describe('the judgements a caller asks for', () => {
     expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
   });
 
-  it('run one at a time, in call order, each resolving with its own verdicts', async () => {
+  it('run side by side, each resolving with its own verdicts', async () => {
     const first = validation.validate();
+    await flush();
     const second = validation.validate({ until: 'persisted' });
     await flush();
-    expect(judgements).toHaveLength(1);
-
-    judgements[0]!.resolve(verdicts('invalid'));
-    await expect(first).resolves.toEqual(verdicts('invalid'));
-    await flush();
     expect(judgements).toHaveLength(2);
+
     judgements[1]!.resolve(verdicts('valid'));
     await expect(second).resolves.toEqual(verdicts('valid'));
+    judgements[0]!.resolve(verdicts('invalid'));
+    await expect(first).resolves.toEqual(verdicts('invalid'));
 
-    expect(published).toEqual([verdicts('invalid'), verdicts('valid')]);
+    expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
   });
 
   it('reject instance-closed and publish nothing when the document closes first', async () => {
     const asked = validation.validate();
     await flush();
     await ctx.destroy();
+    judgements[0]!.resolve(verdicts('valid'));
 
     await expect(asked).rejects.toMatchObject({ code: 'instance-closed' });
-    judgements[0]!.resolve(verdicts('valid'));
-    await flush();
     expect(ctx.state.get().verdicts).toBeNull();
     expect(published).toEqual([]);
     expect(logged).not.toHaveBeenCalled();
   });
 
-  it('reject operation-cancelled when their caller cancels, and publish nothing', async () => {
+  it('resolve with their verdicts when an onValidated listener closes the document', async () => {
+    events.validated.on(() => void ctx.destroy());
+    const asked = validation.validate();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+
+    await expect(asked).resolves.toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('reject operation-cancelled at once when their caller cancels, also while another runs', async () => {
+    const running = validation.validate();
+    await flush();
     const controller = new AbortController();
     const asked = validation.validate({ signal: controller.signal });
     await flush();
+    expect(judgements).toHaveLength(2);
     controller.abort();
 
     await expect(asked).rejects.toMatchObject({ code: 'operation-cancelled' });
+    judgements[1]!.resolve(verdicts('invalid'));
     judgements[0]!.resolve(verdicts('valid'));
-    await flush();
-    expect(published).toEqual([]);
+    await expect(running).resolves.toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
   });
 });
