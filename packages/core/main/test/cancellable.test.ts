@@ -126,4 +126,18 @@ describe('ctx.whileOpen', () => {
     await expect(ctx.whileOpen(call.task)).rejects.toEqual(closed);
     expect(call.aborted).toHaveBeenCalledOnce();
   });
+
+  it("nested in ctx.cancellable, the caller's cancel reaches the task and lets go of the close", async () => {
+    const { kernel, ctx } = await workspaceContext();
+    // A task that never settles and counts what aborts it.
+    const task = Object.assign(new Promise<number>(() => {}), { abort: vi.fn() });
+    const controller = new AbortController();
+    const running = ctx.cancellable(controller.signal, ctx.whileOpen(task));
+    controller.abort();
+    await expect(running).rejects.toEqual(cancelled);
+    expect(task.abort).toHaveBeenCalledOnce();
+    // The inner wait no longer listens for the close: the close doesn't reach the task again.
+    await kernel.destroy();
+    expect(task.abort).toHaveBeenCalledOnce();
+  });
 });

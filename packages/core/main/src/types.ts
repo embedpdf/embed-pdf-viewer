@@ -523,7 +523,8 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
    * Wait for `task` while the instance is open: when it closes, the task is aborted (if it can
    * be) and the returned promise rejects `instance-closed` at once. For work a verb waits for that
    * isn't the engine's, such as an app's callback or a network check: an engine call through
-   * `ctx.doc` ends at the close already. An instance already closed rejects straight away.
+   * `ctx.doc` ends at the close already. An instance already closed rejects straight away. In
+   * `ctx.cancellable(signal, ctx.whileOpen(task))`, the caller's cancel reaches the task too.
    */
   whileOpen<T>(task: Promise<T>): Promise<T>;
   /**

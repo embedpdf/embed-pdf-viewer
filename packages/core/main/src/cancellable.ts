@@ -10,6 +10,12 @@ import { PluginError, toPluginError } from './errors';
  * notice. When the lifetime ends, the same happens with `instance-closed`, as
  * the guarded handle does for engine calls (guarded-handle.ts). A signal that
  * fires after the call settled changes nothing.
+ *
+ * The returned promise carries `abort()` too, which stops it the way a cancel
+ * does. So one race nested in another, `ctx.cancellable(signal,
+ * ctx.whileOpen(task))`, passes a cancel through: the inner race lets go of
+ * the lifetime then, instead of listening to it until the task settles, and
+ * the task is aborted if it can be.
  */
 export function cancellable<T>(
   capability: string,
@@ -19,7 +25,8 @@ export function cancellable<T>(
 ): Promise<T> {
   if (!signal && !lifetime) return task;
   const abortable = task as Promise<T> & { abort?: (reason?: unknown) => void };
-  return new Promise<T>((resolve, reject) => {
+  let abort!: (reason?: unknown) => void;
+  const raced = new Promise<T>((resolve, reject) => {
     const detach = () => {
       signal?.removeEventListener('abort', onCancel);
       lifetime?.removeEventListener('abort', onClose);
@@ -43,6 +50,13 @@ export function cancellable<T>(
           cause: lifetime?.reason,
         }),
       );
+    abort = (reason) =>
+      stop(
+        reason,
+        new PluginError('operation-cancelled', capability, 'operation cancelled', {
+          cause: reason,
+        }),
+      );
     // Listened to even after a stop: settling a settled promise changes
     // nothing, and the call's late rejection is then never left unhandled.
     task.then(
@@ -62,4 +76,5 @@ export function cancellable<T>(
       lifetime?.addEventListener('abort', onClose, { once: true });
     }
   });
+  return Object.assign(raced, { abort });
 }
