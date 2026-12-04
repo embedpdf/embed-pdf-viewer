@@ -519,6 +519,13 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
    */
   cleanup(fn: () => void | Promise<void>): void;
   /**
+   * Whether this instance is still open: false once its document closed, or the kernel was
+   * destroyed. For what something outside the kernel calls late, such as a layer that gives a
+   * cursor back as it unmounts: a state update after the instance closed is reported as a bug,
+   * and such a call has nothing left to update.
+   */
+  isLive(): boolean;
+  /**
    * Time, from the host: `after(ms, run)` and `nextFrame(run)`, each returning
    * its cancel, and `hasFrames`. What the instance schedules is cancelled when
    * it closes. Plugins never read timers or frames from the environment.

@@ -256,6 +256,24 @@ describe('interaction hub', () => {
     await kernel.destroy();
   });
 
+  it("a tool's cursor given back after the document closed reports nothing", async () => {
+    const reports: unknown[] = [];
+    const kernel = createKernel({
+      engine: engine(),
+      plugins: [interactionPlugin()],
+      report: (error) => reports.push(error),
+    });
+    await kernel.start();
+    await kernel.documents.open({ kind: 'bytes', id: 'd', bytes: new Uint8Array() });
+    const hub = kernel.capability(InteractionToken, 'd');
+    hub.setToolCursor('pointer', { text: 'url(ibeam.svg), text' });
+    await kernel.documents.close('d');
+    // What a layer's unmount does, a moment after its document closed.
+    hub.setToolCursor('pointer', null);
+    expect(reports).toEqual([]);
+    await kernel.destroy();
+  });
+
   it('lens scoping: a source-bound handler only sees its own lens; unstamped samples route everywhere', async () => {
     const { kernel, hub } = await boot();
     const log: string[] = [];
