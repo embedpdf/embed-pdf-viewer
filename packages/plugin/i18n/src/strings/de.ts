@@ -14,6 +14,8 @@ export const de: EmbedpdfStrings = {
       previous: 'Vorherige Seite',
       first: 'Erste Seite',
       last: 'Letzte Seite',
+      screenDown: 'Bildschirm weiter',
+      screenUp: 'Bildschirm zurück',
     },
     view: {
       rotateClockwise: 'Im Uhrzeigersinn drehen',

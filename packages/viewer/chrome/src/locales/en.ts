@@ -173,6 +173,8 @@ export const en: Locale = {
         previous: 'Previous Page',
         first: 'First Page',
         last: 'Last Page',
+        screenDown: 'Next Screen',
+        screenUp: 'Previous Screen',
         goTo: 'Go to Page',
       },
       find: 'Find',

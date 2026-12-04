@@ -14,6 +14,8 @@ export const es: EmbedpdfStrings = {
       previous: 'Página anterior',
       first: 'Primera página',
       last: 'Última página',
+      screenDown: 'Pantalla siguiente',
+      screenUp: 'Pantalla anterior',
     },
     view: { rotateClockwise: 'Girar a la derecha', rotateCounterclockwise: 'Girar a la izquierda' },
     selection: { copy: 'Copiar' },

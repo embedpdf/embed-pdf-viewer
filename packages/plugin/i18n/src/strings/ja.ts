@@ -9,6 +9,8 @@ export const ja: EmbedpdfStrings = {
       previous: '前のページ',
       first: '最初のページ',
       last: '最後のページ',
+      screenDown: '次の画面',
+      screenUp: '前の画面',
     },
     view: { rotateClockwise: '右に回転', rotateCounterclockwise: '左に回転' },
     selection: { copy: 'コピー' },

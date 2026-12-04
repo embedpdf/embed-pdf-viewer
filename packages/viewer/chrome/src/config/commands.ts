@@ -481,6 +481,28 @@ export const defaultCommands: CommandDefinition[] = [
     visible: manyPages,
   },
   {
+    // A screen at a time (nine tenths of it, so a line stays in sight to read on from), as
+    // Page Down, Page Up and Space do in every reader.
+    id: 'page:screen-down',
+    labelKey: 'commands.page.screenDown',
+    shortcut: ['PageDown', 'Space'],
+    run: (commandContext) => {
+      const view = stage(commandContext);
+      view?.scrollBy({ top: view.getViewportSize().height * 0.9 });
+    },
+    enabled: (commandContext) => stage(commandContext) != null,
+  },
+  {
+    id: 'page:screen-up',
+    labelKey: 'commands.page.screenUp',
+    shortcut: ['PageUp', 'Shift+Space'],
+    run: (commandContext) => {
+      const view = stage(commandContext);
+      view?.scrollBy({ top: -view.getViewportSize().height * 0.9 });
+    },
+    enabled: (commandContext) => stage(commandContext) != null,
+  },
+  {
     // `execute('page:go-to', { args: { page: 3 } })` goes to page 3 (people count from 1; past
     // either end is that end); without a page it asks for one in a dialog.
     id: 'page:go-to',

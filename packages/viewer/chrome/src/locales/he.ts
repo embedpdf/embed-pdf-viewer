@@ -177,6 +177,8 @@ export const he: Locale = {
         previous: 'העמוד הקודם',
         first: 'העמוד הראשון',
         last: 'העמוד האחרון',
+        screenDown: 'המסך הבא',
+        screenUp: 'המסך הקודם',
         goTo: 'עבור לעמוד',
       },
       find: 'חיפוש',

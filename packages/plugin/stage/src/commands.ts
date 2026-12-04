@@ -14,6 +14,16 @@ const stageOf = (context: CommandContext) => context.tryGet(StageToken);
 /** Enabled while the document has a Stage. */
 const hasStage = (context: CommandContext): boolean => stageOf(context) !== null;
 
+/** How much of the viewport a screen step moves by: a line or two stay in sight, to read on from. */
+export const SCREEN_STEP = 0.9;
+
+/** Scroll down (1) or up (-1) by a screen, as Page Down and Page Up do in every reader. */
+function scrollByScreen(context: CommandContext, direction: 1 | -1): void {
+  const stage = stageOf(context);
+  if (!stage) return;
+  stage.scrollBy({ top: direction * stage.getViewportSize().height * SCREEN_STEP });
+}
+
 /** The Stage's commands: `zoom:*`, `page:*` and `view:rotate-*`. */
 export function createStageCommands(): readonly CommandDefinition[] {
   return [
@@ -99,6 +109,24 @@ export function createStageCommands(): readonly CommandDefinition[] {
       categories: ['page'],
       run: (context) => stageOf(context)?.goToLastPage(),
       enabled: (context) => stageOf(context)?.canGoNext() ?? false,
+    },
+    {
+      id: 'page:screen-down',
+      labelKey: 'commands.page.screenDown',
+      label: 'Next screen',
+      shortcut: ['PageDown', 'Space'],
+      categories: ['page'],
+      run: (context) => scrollByScreen(context, 1),
+      enabled: hasStage,
+    },
+    {
+      id: 'page:screen-up',
+      labelKey: 'commands.page.screenUp',
+      label: 'Previous screen',
+      shortcut: ['PageUp', 'Shift+Space'],
+      categories: ['page'],
+      run: (context) => scrollByScreen(context, -1),
+      enabled: hasStage,
     },
 
     // ── view rotation: how the pages show, nothing written to the PDF ──
