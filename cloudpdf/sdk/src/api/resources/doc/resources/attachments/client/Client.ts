@@ -49,7 +49,7 @@ export class AttachmentsClient {
             this._options?.headers,
             mergeOnlyDefinedHeaders({
                 "X-Document-Password": documentPassword,
-                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.5",
+                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.6",
             }),
             requestOptions?.headers,
         );
@@ -142,7 +142,7 @@ export class AttachmentsClient {
             this._options?.headers,
             mergeOnlyDefinedHeaders({
                 "X-Document-Password": documentPassword,
-                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.5",
+                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.6",
             }),
             requestOptions?.headers,
         );

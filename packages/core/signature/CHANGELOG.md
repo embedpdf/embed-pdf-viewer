@@ -1,5 +1,17 @@
 # @embedpdf/core-signature
 
+## 3.6.0
+
+### Minor Changes
+
+- [#1208](https://github.com/embedpdf/embed-pdf-viewer/pull/1208) by [@bobsingor](https://github.com/bobsingor) – `sign()` works out the room for the signature when the call gives no `contentsSizeBytes`, and a signing service or timestamp authority can say how large its answers get with `maxCmsBytes`. A raw key's signature is measured from its certificates and key before it signs. A CMS key's room is its `maxCmsBytes`, which `CmsSigner`, `remoteSigner()` and `httpTimestampAuthority()` take, and a timestamp token adds its authority's `maxCmsBytes`, or 10 KB. The room is rounded up to 4096 and is never less than before, 8192, or 16384 with a timestamp authority, so a signing that fit keeps its room. A `contentsSizeBytes` that a raw key's signature can't fit is refused before the key signs, with `SignatureRefused` and `details.reason: 'too-large'`.
+
+### Patch Changes
+
+- [#1209](https://github.com/embedpdf/embed-pdf-viewer/pull/1209) by [@bobsingor](https://github.com/bobsingor) – A certificate path that leads to one of your anchors is trusted when the certificates offered with it also hold a cross-signed copy of that anchor. Before, the copy, whose own issuer was not offered, stopped the search for every path: the signer or the timestamp's authority read as untrusted, and the reason named the anchor as a certificate without an issuer. DigiCert's public timestamp authority sends such a copy of "DigiCert Trusted Root G4" with its tokens, so its timestamps read as untrusted with that root among your anchors. A cross-signed intermediate whose other issuer is not offered did the same.
+
+  The search now follows only issuers that lead to an anchor. A path that reaches an anchor and fails there for another reason, such as an expired certificate, gives that reason. Validation also finishes when two of the certificates offered issued each other; before, it never did.
+
 ## 3.5.0
 
 ### Minor Changes

@@ -1,5 +1,7 @@
 # @embedpdf/core-geometry
 
+## 3.6.0
+
 ## 3.5.0
 
 ## 3.4.0
