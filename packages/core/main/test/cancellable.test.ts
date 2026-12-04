@@ -140,4 +140,22 @@ describe('ctx.whileOpen', () => {
     await kernel.destroy();
     expect(task.abort).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ['the close, then the cancel', ['close', 'cancel']],
+    ['the cancel, then the close', ['cancel', 'close']],
+  ])('nested in ctx.cancellable, %s in one turn abort the task once', async (_, order) => {
+    const { kernel, ctx } = await workspaceContext();
+    const task = Object.assign(new Promise<number>(() => {}), { abort: vi.fn() });
+    const controller = new AbortController();
+    const running = ctx.cancellable(controller.signal, ctx.whileOpen(task));
+    let destroying: Promise<void> | null = null;
+    for (const step of order) {
+      if (step === 'close') destroying = kernel.destroy();
+      else controller.abort();
+    }
+    await expect(running).rejects.toMatchObject({ capability: 'probe' });
+    expect(task.abort).toHaveBeenCalledOnce();
+    await destroying;
+  });
 });

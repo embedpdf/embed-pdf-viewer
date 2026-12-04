@@ -27,11 +27,16 @@ export function cancellable<T>(
   const abortable = task as Promise<T> & { abort?: (reason?: unknown) => void };
   let abort!: (reason?: unknown) => void;
   const raced = new Promise<T>((resolve, reject) => {
+    // Once it stopped or its task settled, the race is over: a second stop, such as the
+    // caller's cancel right after the close in one turn, would abort the task twice.
+    let over = false;
     const detach = () => {
+      over = true;
       signal?.removeEventListener('abort', onCancel);
       lifetime?.removeEventListener('abort', onClose);
     };
     const stop = (reason: unknown, error: PluginError) => {
+      if (over) return;
       detach();
       abortable.abort?.(reason);
       reject(error);
