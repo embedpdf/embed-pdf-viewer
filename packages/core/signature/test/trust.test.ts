@@ -15,6 +15,7 @@ import {
   createAuthorityRoot,
   createIdentity,
   createTimestampAuthorityIdentity,
+  reissued,
   type TestIdentity,
 } from './helpers/pki';
 import { buildTestToken } from './helpers/tokens';
@@ -25,6 +26,8 @@ const DAY = 24 * 3600 * 1000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY);
 const same = (left: Uint8Array, right: Uint8Array) =>
   expect(Array.from(left)).toEqual(Array.from(right));
+const samePath = (path: Uint8Array[] | undefined, expected: Uint8Array[]) =>
+  expect(path?.map((der) => Array.from(der))).toEqual(expected.map((der) => Array.from(der)));
 
 /** A CAdES signature by `signer`, carrying `carried` after the signer's own certificate. */
 function signatureBy(signer: TestIdentity, carried: Uint8Array[] = []): Promise<Uint8Array> {
@@ -290,5 +293,129 @@ describe("a timestamp authority's trust", () => {
       const then = await authorityTrust(authority, trust, { genTime, at: daysAgo(15) });
       expect(then.status).toBe('trusted');
     }
+  });
+});
+
+describe('cross-signed and reissued certificates', () => {
+  /** An anchor, a cross-signed copy of it under another root, and a CA the anchor issued. */
+  async function crossSignedAnchor() {
+    const anchor = await createAuthorityRoot('the anchor');
+    const crossSigned = await reissued(anchor, await createAuthorityRoot('an older root'));
+    const ca = await createAuthorityRoot('the issuing ca', anchor);
+    return { anchor, crossSigned, ca, trust: { anchors: async () => [anchor.certificate] } };
+  }
+
+  test('a signer is trusted through its anchor when the CMS carries a cross-signed copy of it', async () => {
+    const { anchor, crossSigned, ca, trust } = await crossSignedAnchor();
+    const signer = await createIdentity({ commonName: 'the signer', issuer: ca });
+
+    for (const carried of [
+      [ca.certificate, crossSigned],
+      [crossSigned, ca.certificate],
+    ]) {
+      const verdict = await validateChain(await signatureBy(signer, carried), trust);
+      expect(verdict.status).toBe('trusted');
+      samePath(verdict.path, [signer.certificate, ca.certificate, anchor.certificate]);
+    }
+  });
+
+  test('a timestamp authority is trusted through its anchor when a cross-signed copy is offered', async () => {
+    const { anchor, crossSigned, ca } = await crossSignedAnchor();
+    const authority = await createTimestampAuthorityIdentity('authority', ca);
+
+    const verdict = await authorityTrust(
+      authority,
+      { anchors: async () => [], timestampAnchors: async () => [anchor.certificate] },
+      { certificates: [ca.certificate, crossSigned] },
+    );
+    expect(verdict.status).toBe('trusted');
+    samePath(verdict.path, [authority.certificate, ca.certificate, anchor.certificate]);
+  });
+
+  test('a cross-signed intermediate whose other issuer is not offered validates through the one that is', async () => {
+    const root = await createAuthorityRoot('the root');
+    const intermediate = await createAuthorityRoot('the intermediate', root);
+    const crossSigned = await reissued(intermediate, await createAuthorityRoot('another root'));
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const trust = { anchors: async () => [root.certificate] };
+
+    for (const carried of [
+      [intermediate.certificate, crossSigned],
+      [crossSigned, intermediate.certificate],
+    ]) {
+      const verdict = await validateChain(await signatureBy(signer, carried), trust);
+      expect(verdict.status).toBe('trusted');
+      samePath(verdict.path, [signer.certificate, intermediate.certificate, root.certificate]);
+    }
+  });
+
+  test('a root rolled over to a new key leads to the old root', async () => {
+    // The new root's certificate signed by the old root's key, under the same name: the step a
+    // path needs, though its subject is the anchor's and its bytes are not.
+    const oldRoot = await createAuthorityRoot('the root');
+    const newRoot = await createAuthorityRoot('the root');
+    const rollover = await reissued(newRoot, oldRoot);
+    const ca = await createAuthorityRoot('the issuing ca', newRoot);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: ca });
+
+    const verdict = await validateChain(await signatureBy(signer, [ca.certificate, rollover]), {
+      anchors: async () => [oldRoot.certificate],
+    });
+    expect(verdict.status).toBe('trusted');
+    samePath(verdict.path, [signer.certificate, ca.certificate, rollover, oldRoot.certificate]);
+  });
+
+  test('a dead end at the cross-signed copy is named when no anchor is reached', async () => {
+    const { crossSigned, ca } = await crossSignedAnchor();
+    const signer = await createIdentity({ commonName: 'the signer', issuer: ca });
+    const unrelated = await createAuthorityRoot('an unrelated root');
+
+    const verdict = await validateChain(await signatureBy(signer, [ca.certificate, crossSigned]), {
+      anchors: async () => [unrelated.certificate],
+    });
+    expect(verdict.status).toBe('untrusted');
+    expect(verdict.reason).toBe('no certificate was found that issued "the anchor"');
+    same(verdict.withoutIssuer!, crossSigned);
+  });
+
+  test('a path that reaches the anchor and fails there is not blamed on the copy', async () => {
+    const { crossSigned, ca, trust } = await crossSignedAnchor();
+    const signer = await createIdentity({
+      commonName: 'expired signer',
+      issuer: ca,
+      notBefore: daysAgo(30),
+      notAfter: daysAgo(10),
+    });
+
+    const verdict = await validateChain(
+      await signatureBy(signer, [ca.certificate, crossSigned]),
+      trust,
+    );
+    expect(verdict).toMatchObject({
+      status: 'untrusted',
+      reason: 'The certificate is either not yet valid or expired',
+    });
+    expect(verdict.withoutIssuer).toBeUndefined();
+  });
+
+  test('certificates that issued each other end the search', async () => {
+    const root = await createAuthorityRoot('the root');
+    const intermediate = await createAuthorityRoot('the intermediate', root);
+    const bridge = await createAuthorityRoot('the bridge');
+    const intermediateByBridge = await reissued(intermediate, bridge);
+    const bridgeByIntermediate = await reissued(bridge, intermediate);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const trust = { anchors: async () => [root.certificate] };
+    const loop = [intermediateByBridge, bridgeByIntermediate];
+
+    const withWayOut = await validateChain(
+      await signatureBy(signer, [...loop, intermediate.certificate]),
+      trust,
+    );
+    expect(withWayOut.status).toBe('trusted');
+    samePath(withWayOut.path, [signer.certificate, intermediate.certificate, root.certificate]);
+
+    const without = await validateChain(await signatureBy(signer, loop), trust);
+    expect(without.status).toBe('untrusted');
   });
 });

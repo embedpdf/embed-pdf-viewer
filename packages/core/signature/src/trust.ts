@@ -254,14 +254,16 @@ async function validatePath(input: {
       .map(certificateFromDer);
     // A target that is itself an anchor is handed over as the last trusted certificate too: its
     // second copy is the one dropped, which leaves the first one last.
+    const trustedCerts = targetIsAnchor ? [...otherAnchors, target] : otherAnchors;
     const chainEngine = new pkijs.CertificateChainValidationEngine({
       certs: targetIsAnchor ? [target] : [...others, target],
-      trustedCerts: targetIsAnchor ? [...otherAnchors, target] : otherAnchors,
+      trustedCerts,
       checkDate: at,
+      findIssuer: issuersTowardAnchors(target),
     });
     const result = await chainEngine.verify();
     if (!result.result) {
-      const orphan = firstWithoutIssuer(target, [...others, ...otherAnchors]);
+      const orphan = firstWithoutIssuer(target, trustedCerts, others);
       return {
         status: 'untrusted',
         reason: orphan
@@ -284,18 +286,83 @@ async function validatePath(input: {
 }
 
 /**
- * The first certificate on the way up from `target` whose issuer is not in `pool`, or null when
- * the way ends at a certificate that issued itself.
+ * A PKI.js `findIssuer` that answers, for each certificate, only with the issuers one step closer
+ * to an anchor. PKI.js gives up on the whole search when any issuer it tries has no issuer of its
+ * own, so a cross-signed copy of an anchor, whose other issuer is not offered, would hide the path
+ * through the anchor itself. Each step getting closer also keeps the search out of loops between
+ * certificates that issued each other.
+ */
+function issuersTowardAnchors(target: pkijs.Certificate): pkijs.FindIssuerCallback {
+  let graph: Promise<IssuerGraph> | undefined;
+  return async (certificate, engine, crypto) => {
+    graph ??= issuerGraph(target, engine, crypto);
+    const { issuers, steps } = await graph;
+    const own = steps.get(certificate);
+    if (own === undefined) return [];
+    return (issuers.get(certificate) ?? []).filter((issuer) => steps.get(issuer) === own - 1);
+  };
+}
+
+interface IssuerGraph {
+  /** The verified issuers of each certificate reached from the target, itself left out. */
+  issuers: Map<pkijs.Certificate, pkijs.Certificate[]>;
+  /** How many issuers up the closest anchor is, for each certificate that leads to one. */
+  steps: Map<pkijs.Certificate, number>;
+}
+
+/**
+ * Every certificate reachable up from `target` among those `engine` holds, with how far each is
+ * from an anchor. PKI.js's own lookup verifies each issuer's signature, so it runs once per
+ * certificate.
+ */
+async function issuerGraph(
+  target: pkijs.Certificate,
+  engine: pkijs.CertificateChainValidationEngine,
+  crypto: pkijs.ICryptoEngine | undefined,
+): Promise<IssuerGraph> {
+  const isAnchor = (certificate: pkijs.Certificate) =>
+    engine.trustedCerts.some((anchor) => bytesEqual(anchor.tbsView, certificate.tbsView));
+  const issuers = new Map<pkijs.Certificate, pkijs.Certificate[]>();
+  const pending = [target];
+  while (pending.length > 0) {
+    const certificate = pending.pop()!;
+    if (issuers.has(certificate)) continue;
+    const found = isAnchor(certificate)
+      ? []
+      : await engine.defaultFindIssuer(certificate, engine, crypto);
+    const up = found.filter((issuer) => !bytesEqual(issuer.tbsView, certificate.tbsView));
+    issuers.set(certificate, up);
+    pending.push(...up);
+  }
+  const steps = new Map<pkijs.Certificate, number>();
+  let reached = [...issuers.keys()].filter(isAnchor);
+  for (let step = 0; reached.length > 0; step++) {
+    for (const certificate of reached) steps.set(certificate, step);
+    reached = [...issuers]
+      .filter(
+        ([certificate, up]) => !steps.has(certificate) && up.some((issuer) => steps.has(issuer)),
+      )
+      .map(([certificate]) => certificate);
+  }
+  return { issuers, steps };
+}
+
+/**
+ * The first certificate on the way up from `target` whose issuer is not offered, or null when the
+ * way ends at an anchor or at a certificate that issued itself. Anchors are looked in first: a
+ * cross-signed copy of an anchor has the anchor's name, and its own issuer is often not offered.
  */
 function firstWithoutIssuer(
   target: pkijs.Certificate,
-  pool: pkijs.Certificate[],
+  anchors: pkijs.Certificate[],
+  others: pkijs.Certificate[],
 ): pkijs.Certificate | null {
+  const pool = [...anchors, ...others];
   const visited = new Set<pkijs.Certificate>();
   let current = target;
   while (!visited.has(current)) {
     visited.add(current);
-    if (current.issuer.isEqual(current.subject)) return null;
+    if (anchors.includes(current) || current.issuer.isEqual(current.subject)) return null;
     const issuer = pool.find((candidate) => candidate.subject.isEqual(current.issuer));
     if (!issuer) return current;
     current = issuer;

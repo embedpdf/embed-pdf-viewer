@@ -85,6 +85,27 @@ export async function createIdentity(input: {
   };
 }
 
+/**
+ * `identity`'s certificate issued again by `issuer`: the same subject, key, validity and
+ * extensions, under another issuer and serial number. With a root as `identity` this is a
+ * cross-signed root; with a root of the same name as `issuer`, it rolls that root over to a new key.
+ */
+export async function reissued(identity: TestIdentity, issuer: TestIdentity): Promise<Uint8Array> {
+  ensureEngine();
+  const original = pkijs.Certificate.fromBER(toArrayBuffer(identity.certificate));
+  const cert = new pkijs.Certificate();
+  cert.version = 2;
+  cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
+  cert.subject = original.subject;
+  cert.issuer = pkijs.Certificate.fromBER(toArrayBuffer(issuer.certificate)).subject;
+  cert.notBefore = original.notBefore;
+  cert.notAfter = original.notAfter;
+  cert.extensions = original.extensions;
+  cert.subjectPublicKeyInfo = original.subjectPublicKeyInfo;
+  await cert.sign(issuer.keys.privateKey, 'SHA-256');
+  return new Uint8Array(cert.toSchema(true).toBER(false));
+}
+
 /** A certificate authority: self-signed, or issued by another one. */
 export function createAuthorityRoot(
   commonName: string,
