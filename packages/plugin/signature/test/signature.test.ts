@@ -1401,6 +1401,29 @@ describe('the room reserved for the signature', () => {
     }
   });
 
+  it("sign() with a signing service in the settings reserves the service's maxCmsBytes", async () => {
+    const signer = await createTestSigner();
+    const service = remoteSigner({
+      sign: ({ digest, algorithm }) =>
+        buildDetachedCms({ digest, hash: algorithm, profile: 'cades-b', signer }),
+      maxCmsBytes: 12_000,
+    });
+    const doc = await openDoc();
+    try {
+      const { signature } = makeSignature(
+        doc,
+        { signingKey: service },
+        { stamp: stampStub(artwork) },
+      );
+      await signature.refresh();
+      // As the viewer's own button signs: the call names no room.
+      const result = await signature.sign({ field: SIG, mark });
+      expect(roomOf(result.signature)).toBe(12_288);
+    } finally {
+      await doc.close();
+    }
+  });
+
   it('prepareSignature() reserves the room the call asks for, also with a timestamp authority', async () => {
     const signer = await createTestSigner();
     const timestampAuthority = await createTestTimestampAuthority();

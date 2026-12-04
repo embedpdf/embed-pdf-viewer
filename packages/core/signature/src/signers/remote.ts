@@ -12,9 +12,12 @@ export function remoteSigner(input: {
     algorithm: 'sha256' | 'sha384' | 'sha512';
     subFilter: 'adbe.pkcs7.detached' | 'ETSI.CAdES.detached' | 'ETSI.RFC3161';
   }) => Promise<Uint8Array>;
+  /** The largest CMS the service returns, in bytes: {@link CmsSigner.maxCmsBytes}. */
+  maxCmsBytes?: number;
 }): CmsSigner {
   return {
     kind: 'cms',
+    ...(input.maxCmsBytes !== undefined ? { maxCmsBytes: input.maxCmsBytes } : {}),
     sign: (request) => input.sign(request),
   };
 }

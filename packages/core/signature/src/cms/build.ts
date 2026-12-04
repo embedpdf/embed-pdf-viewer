@@ -69,6 +69,50 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
       `the signer hashes with ${input.signer.hash}, the document was prepared with ${input.hash}`,
     );
   }
+  const certificateHash =
+    input.profile === 'cades-b' && input.signer.certificateChain[0]
+      ? new Uint8Array(
+          await engine.digest('SHA-256', toArrayBuffer(input.signer.certificateChain[0])),
+        )
+      : null;
+  const draft = draftCms({ ...input, certificateHash });
+  const raw = await input.signer.sign(signedAttributesDer(draft.signerInfo));
+  return draft.withSignature(raw);
+}
+
+/**
+ * The size of the CMS {@link buildDetachedCms} makes for `signer` with a raw signature of
+ * `signatureLength` bytes. Nothing is signed or hashed: the sizes don't depend on the values.
+ */
+export function detachedCmsSize(input: {
+  hash: Exclude<DigestAlgorithm, 'sha1'>;
+  profile: SignatureProfile;
+  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signatureLength: number;
+  signingTime?: string;
+}): number {
+  const draft = draftCms({
+    ...input,
+    digest: new Uint8Array(DIGEST_LENGTH[input.hash]),
+    certificateHash: input.profile === 'cades-b' ? new Uint8Array(32) : null,
+  });
+  // Every bit set: an ECDSA number then takes its longest DER, with a leading zero.
+  return draft.withSignature(new Uint8Array(input.signatureLength).fill(0xff)).byteLength;
+}
+
+/**
+ * The CMS up to its signature: the SignerInfo whose signed attributes the key signs, and the
+ * SignedData around it once the raw signature is in. `certificateHash` is the SHA-256 of the
+ * signer's certificate, for CAdES-B's signing-certificate-v2.
+ */
+function draftCms(input: {
+  digest: Uint8Array;
+  hash: Exclude<DigestAlgorithm, 'sha1'>;
+  profile: SignatureProfile;
+  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signingTime?: string;
+  certificateHash: Uint8Array | null;
+}): { signerInfo: pkijs.SignerInfo; withSignature(raw: Uint8Array): Uint8Array } {
   if (input.signer.certificateChain.length === 0) {
     throw new Error('the signer carries no certificate');
   }
@@ -95,11 +139,7 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
       }),
     );
   }
-  if (input.profile === 'cades-b') {
-    const certHash = await engine.digest(
-      'SHA-256',
-      toArrayBuffer(input.signer.certificateChain[0]),
-    );
+  if (input.profile === 'cades-b' && input.certificateHash) {
     const issuerSerial = new pkijs.IssuerSerial({
       issuer: new pkijs.GeneralNames({
         names: [new pkijs.GeneralName({ type: 4, value: signerCert.issuer })],
@@ -108,7 +148,10 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
     });
     // ESSCertIDv2 with the default hash algorithm (SHA-256) omitted.
     const essCertId = new asn1js.Sequence({
-      value: [new asn1js.OctetString({ valueHex: certHash }), issuerSerial.toSchema()],
+      value: [
+        new asn1js.OctetString({ valueHex: toArrayBuffer(input.certificateHash) }),
+        issuerSerial.toSchema(),
+      ],
     });
     attributes.push(
       new pkijs.Attribute({
@@ -130,23 +173,26 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
     signatureAlgorithm: signatureAlgorithmFor(input.signer.algorithm, input.hash),
   });
 
-  const raw = await input.signer.sign(signedAttributesDer(signerInfo));
-  signerInfo.signature = new asn1js.OctetString({
-    valueHex: cmsSignatureValue(input.signer.algorithm, raw),
-  });
-
-  const signedData = new pkijs.SignedData({
-    version: 1,
-    digestAlgorithms: [digestAlgorithm],
-    encapContentInfo: new pkijs.EncapsulatedContentInfo({ eContentType: OID.data }),
-    certificates: chain,
-    signerInfos: [signerInfo],
-  });
-  const contentInfo = new pkijs.ContentInfo({
-    contentType: OID.signedData,
-    content: signedData.toSchema(true),
-  });
-  return new Uint8Array(contentInfo.toSchema().toBER(false));
+  return {
+    signerInfo,
+    withSignature(raw) {
+      signerInfo.signature = new asn1js.OctetString({
+        valueHex: cmsSignatureValue(input.signer.algorithm, raw),
+      });
+      const signedData = new pkijs.SignedData({
+        version: 1,
+        digestAlgorithms: [digestAlgorithm],
+        encapContentInfo: new pkijs.EncapsulatedContentInfo({ eContentType: OID.data }),
+        certificates: chain,
+        signerInfos: [signerInfo],
+      });
+      const contentInfo = new pkijs.ContentInfo({
+        contentType: OID.signedData,
+        content: signedData.toSchema(true),
+      });
+      return new Uint8Array(contentInfo.toSchema().toBER(false));
+    },
+  };
 }
 
 /** A raw signature as a SignerInfo carries it (ECDSA `r || s` becomes DER). */

@@ -5,10 +5,7 @@ import { bytesEqual } from './cms/engine';
 import { CmsError, parseCmsInternal } from './cms/parse';
 import { verifyCmsSignature } from './cms/verify';
 import { checkTimestampToken, signatureValueOf } from './cms/verify-timestamp';
-
-const RESERVE_STEP = 4096;
-/** The most room `prepare` reserves for a signature: 4 MiB. */
-const LARGEST_RESERVE = 4 * 1024 * 1024;
+import { reserveAdvice } from './room';
 
 /**
  * The shape the CMS must have: a PDF signature's (`pkcs7`, `cades-b`), or a
@@ -123,14 +120,6 @@ export async function verifyForCompletion(input: {
     }
   }
   return { ok: true };
-}
-
-/** The reserve to prepare with for a signature of `size` bytes, in whole steps of 4096. */
-function reserveAdvice(size: number): string {
-  const reserve = Math.ceil(size / RESERVE_STEP) * RESERVE_STEP;
-  return reserve > LARGEST_RESERVE
-    ? 'that is more than a signature may reserve'
-    : `pass \`contentsSizeBytes: ${reserve}\``;
 }
 
 /**

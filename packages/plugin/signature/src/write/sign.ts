@@ -196,7 +196,7 @@ export function createSigning(
       certify: input.certify,
       lock: input.lock,
       ...(appearance ? { appearance } : {}),
-      // Left out, `sign()` of core-signature reserves its default, larger with an authority.
+      // Left out, `sign()` of core-signature works it out from the key and the authority.
       ...(input.contentsSizeBytes !== undefined
         ? { contentsSizeBytes: input.contentsSizeBytes }
         : {}),
