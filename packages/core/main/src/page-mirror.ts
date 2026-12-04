@@ -9,6 +9,11 @@
  * page are shared while in flight. Deleted pages are dropped, and
  * `stream.desynced` / `document.versioned` re-read every loaded page.
  *
+ * A spec with `keep` bounds what stays loaded: beyond that many pages, the
+ * ones used longest ago go back to `idle`, and the next `ensureLoaded` reads
+ * them again. A page something holds (`hold`), is reading, or still shows an
+ * answered change is never let go. Without `keep`, every loaded page stays.
+ *
  * `view(page)` is the page's value with this session's pending changes on
  * top (`predict`), as for whole-document mirrors (mirror.ts): an answered
  * change that made a page read again stays in that page's view until the
@@ -67,6 +72,14 @@ export interface PageMirrorSpec<V> {
   predict?(value: V, op: PredictedOp, page: PageRef): V;
   /** Runs after every load of a page (even one that changed nothing) and every applied change. */
   readonly onChanged?: (change: PageMirrorChange<V>) => void;
+  /**
+   * How many loaded pages stay loaded while nothing holds them (see
+   * {@link PageMirror.hold}). Beyond it the pages used longest ago are let
+   * go: `idle` again, and read on the next `ensureLoaded`. For values that
+   * are large per page, in documents of thousands of pages. Without it,
+   * every loaded page stays loaded.
+   */
+  readonly keep?: number;
 }
 
 export interface PageMirror<V> {
@@ -79,6 +92,12 @@ export interface PageMirror<V> {
   ensureLoaded(page: PageRef, options?: OperationOptions): Promise<void>;
   /** Re-read one page, or every loaded page. */
   refresh(page?: PageRef): Promise<void>;
+  /**
+   * Keep the page from being let go by the spec's `keep` until the returned
+   * function runs: for whatever shows the page, or works on it, for as long
+   * as it does. It loads nothing; holders are counted.
+   */
+  hold(page: PageRef): () => void;
 }
 
 interface PageEntry<V> {
@@ -159,6 +178,37 @@ export function createPageMirror<V>(
 
   const entryOf = (key: string): PageEntry<V> | undefined => entries.get(key);
 
+  /** Per page: how many holders keep it loaded (see `hold`). */
+  const holds = new Map<string, number>();
+
+  /** The page was used now: of the pages `keep` may let go, it is the last. */
+  const touch = (key: string): void => {
+    const entry = entries.get(key);
+    if (!entry || spec.keep === undefined) return;
+    entries.delete(key);
+    entries.set(key, entry);
+  };
+
+  const mayLetGo = (key: string, entry: PageEntry<V>): boolean =>
+    entry.status === 'ready' && !holds.has(key) && !inFlight.has(key) && !kept.has(key);
+
+  /** Beyond `keep`, let go of the pages used longest ago. `entries` is in order of use. */
+  const trim = (): void => {
+    const keep = spec.keep;
+    if (keep === undefined || !cell.live || entries.size <= keep) return;
+    let loose = 0;
+    for (const [key, entry] of entries) if (mayLetGo(key, entry)) loose += 1;
+    if (loose <= keep) return;
+    for (const [key, entry] of entries) {
+      if (loose <= keep) break;
+      if (!mayLetGo(key, entry)) continue;
+      entries.delete(key);
+      views.delete(key);
+      loose -= 1;
+    }
+    cell.write(cell.read() + 1);
+  };
+
   /** Once the cell is revoked, a write changes nothing and returns false, as the cell's own does. */
   const setEntry = (key: string, entry: PageEntry<V> | null): boolean => {
     if (!cell.live) return false;
@@ -217,6 +267,7 @@ export function createPageMirror<V>(
           }
           const previous = entryOf(key)?.value;
           setEntry(key, { page, status: 'ready', value });
+          touch(key);
           announce({ page, cause: 'load', event: null, previous, next: value });
           if (kept.has(key)) releasePage(key, epoch);
         },
@@ -228,6 +279,7 @@ export function createPageMirror<V>(
       )
       .finally(() => {
         if (inFlight.get(key) === request) inFlight.delete(key);
+        trim();
       });
     inFlight.set(key, request);
     return request;
@@ -306,12 +358,32 @@ export function createPageMirror<V>(
       const key = encodePageKey(page);
       const running = inFlight.get(key);
       if (running) return running;
-      if (entryOf(key)?.status === 'ready') return Promise.resolve();
+      if (entryOf(key)?.status === 'ready') {
+        touch(key);
+        return Promise.resolve();
+      }
       return load(page);
     },
     refresh(page) {
       if (page) return load(page);
       return Promise.all(loadedPages().map((loaded) => load(loaded))).then(() => undefined);
+    },
+    hold(page) {
+      const key = encodePageKey(page);
+      holds.set(key, (holds.get(key) ?? 0) + 1);
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        const left = (holds.get(key) ?? 1) - 1;
+        if (left > 0) {
+          holds.set(key, left);
+          return;
+        }
+        holds.delete(key);
+        touch(key);
+        trim();
+      };
     },
   };
 }

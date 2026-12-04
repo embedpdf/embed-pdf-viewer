@@ -16,6 +16,7 @@ import type {
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 import type { PointerSample } from '@embedpdf/plugin-interaction/contract/host';
+import { KEPT_TEXT_LAYOUTS } from '../src/controller';
 import { selectionPlugin } from '../src/selection.plugin';
 import { SELECTION_DEFAULTS, SelectionToken, type SelectionConfig } from '../src/host-contract';
 import { selectionState } from '../src/state';
@@ -770,6 +771,53 @@ describe('selection — invalidation', () => {
     await fixture.kernel.documents.close('d');
     await expect(pending).resolves.toBeUndefined();
     expect(isPluginError(new Error('x'))).toBe(false);
+    await fixture.kernel.destroy();
+  });
+});
+
+describe('selection — what stays loaded', () => {
+  const many: PageFixture[] = Array.from({ length: KEPT_TEXT_LAYOUTS + 4 }, (_, index) => ({
+    pageObjectNumber: 200 + index,
+    geometry: simpleGeometry(4),
+    text: { text: 'abcd', charCount: 4 },
+  }));
+  const ref = (index: number) => toPageRef(200 + index);
+
+  it('keeps the pages used last, a page a layer holds and the pages of the selection; the rest is read again when asked', async () => {
+    const fixture = await boot(many);
+    const { selection } = fixture;
+    const release = selection.hold(ref(0)); // a layer shows the first page
+    selection.select({ page: ref(1), start: 0, count: 2 });
+    for (let index = 2; index < many.length; index++) await selection.ensureLoaded(ref(index));
+    await settle();
+    // Eighteen pages were loaded beside the two: the two used longest ago went.
+    expect(selection.isLoaded(ref(0))).toBe(true);
+    expect(selection.isLoaded(ref(1))).toBe(true);
+    expect(selection.isLoaded(ref(2))).toBe(false);
+    expect(selection.isLoaded(ref(3))).toBe(false);
+    expect(selection.isLoaded(ref(4))).toBe(true);
+    expect(selection.isLoaded(ref(many.length - 1))).toBe(true);
+    expect(selection.listSegments(ref(1))).toHaveLength(1);
+
+    const reads = fixture.geometryReads.mock.calls.length;
+    await selection.ensureLoaded(ref(2));
+    expect(fixture.geometryReads.mock.calls.length).toBe(reads + 1);
+    expect(selection.isLoaded(ref(2))).toBe(true);
+
+    release();
+    release(); // a second call of the same release changes nothing
+    await fixture.kernel.destroy();
+  });
+
+  it('lets the pages of a selection go once it is cleared', async () => {
+    const fixture = await boot(many);
+    const { selection } = fixture;
+    selection.select({ page: ref(0), start: 0, count: 2 });
+    await settle();
+    selection.clear();
+    for (let index = 1; index < many.length; index++) await selection.ensureLoaded(ref(index));
+    await settle();
+    expect(selection.isLoaded(ref(0))).toBe(false);
     await fixture.kernel.destroy();
   });
 });
