@@ -442,6 +442,8 @@ export function createTestContext<S = void, T extends object = NoSettings>(
     tryGet: resolve,
     forDocument: (token) => require(token),
     tryForDocument: (token) => resolve(token),
+    isOpen: () => !lifetime.signal.aborted,
+    whileOpen: (task) => cancellable(id, undefined, task, lifetime.signal),
     cleanup: (fn) => {
       cleanups.push(fn);
     },

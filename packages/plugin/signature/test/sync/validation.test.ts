@@ -1,0 +1,210 @@
+/**
+ * Validation's two kinds of judgement, with judgements the test answers itself (the validator is
+ * replaced, so a test decides when each one ends and what it finds): the plugin's own, where a
+ * newer one wins whatever order they end in, and the ones a caller asks for, which run side by
+ * side and end only when their caller cancels or the document closes. Neither publishes once the
+ * document closed.
+ */
+import { createTestContext, type TestContext } from '@embedpdf/core/testing';
+import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentHandle } from '@embedpdf/engine-core/runtime';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { SIGNATURE_DEFAULTS, type SignatureSettings } from '../../src/contract';
+import { initialSignatureModel, type SignatureModel } from '../../src/model';
+import { createEvents } from '../../src/services/events';
+import { createValidation } from '../../src/sync/validation';
+
+/** The judgements started, in order; each ends when the test settles it. */
+const judgements: {
+  resolve: (verdicts: readonly SignatureVerdict[]) => void;
+  reject: (error: unknown) => void;
+}[] = [];
+
+// The plugin imports the validator when it first judges. Two imports started in the same tick
+// don't both get this stand-in, so the cases start their calls a tick apart.
+vi.mock('@embedpdf/core-signature', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@embedpdf/core-signature')>()),
+  validateSignatures: () =>
+    new Promise((resolve, reject) => {
+      judgements.push({ resolve, reject });
+    }),
+}));
+
+/** A verdict told apart from another by its summary. */
+const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdict[] => [
+  {
+    summary,
+    signature: { index: 0, field: { kind: 'fqn', name: 'sig' } },
+    modifications: { verdict: 'unchanged', basis: 'working-copy', detail: null },
+  } as unknown as SignatureVerdict,
+];
+
+/** Let every promise step that can run, run. */
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+let ctx: TestContext<SignatureModel, SignatureSettings>;
+let events: ReturnType<typeof createEvents>;
+let validation: ReturnType<typeof createValidation>;
+let published: (readonly SignatureVerdict[])[];
+let logged: ReturnType<typeof vi.spyOn>;
+
+// Loaded once, so the plugin's own import of it is answered at once in every case.
+beforeAll(async () => {
+  await import('@embedpdf/core-signature');
+});
+beforeEach(() => {
+  judgements.length = 0;
+  logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  ctx = createTestContext({
+    id: 'signature',
+    state: initialSignatureModel(),
+    settings: { defaults: SIGNATURE_DEFAULTS },
+    doc: { signatures: {} as DocumentHandle['signatures'] },
+  });
+  events = createEvents(ctx);
+  published = [];
+  events.validated.on(({ verdicts: list }) => published.push(list));
+  validation = createValidation(ctx, { events });
+});
+afterEach(async () => {
+  await ctx.destroy();
+  logged.mockRestore();
+});
+
+describe("the plugin's own judgements", () => {
+  it('keep the newer verdicts when the older judgement ends last', async () => {
+    validation.validateNow();
+    await flush();
+    validation.validateNow();
+    await flush();
+    expect(judgements).toHaveLength(2);
+
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    judgements[0]!.resolve(verdicts('invalid'));
+    await flush();
+
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('publish nothing and log nothing when the document closes first', async () => {
+    validation.validateNow();
+    await flush();
+    await ctx.destroy();
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+
+    expect(ctx.state.get().verdicts).toBeNull();
+    expect(published).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('fire no onValidated when a state listener closes the document as the verdicts land', async () => {
+    ctx.state.onChange(() => void ctx.destroy());
+    validation.validateNow();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('log a judgement that failed', async () => {
+    validation.validateNow();
+    await flush();
+    judgements[0]!.reject(new Error('the validator broke'));
+    await flush();
+
+    expect(logged).toHaveBeenCalledWith('[signature] validation failed:', expect.anything());
+    expect(ctx.state.get().verdicts).toBeNull();
+  });
+});
+
+describe('the judgements a caller asks for', () => {
+  it("resolve with their own verdicts and publish them, whatever the plugin's own do meanwhile", async () => {
+    const asked = validation.validate();
+    await flush();
+    validation.validateNow();
+    await flush();
+    expect(judgements).toHaveLength(2);
+
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    judgements[0]!.resolve(verdicts('invalid'));
+
+    await expect(asked).resolves.toEqual(verdicts('invalid'));
+    expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
+  });
+
+  it('run side by side, each resolving with its own verdicts', async () => {
+    const first = validation.validate();
+    await flush();
+    const second = validation.validate({ until: 'persisted' });
+    await flush();
+    expect(judgements).toHaveLength(2);
+
+    judgements[1]!.resolve(verdicts('valid'));
+    await expect(second).resolves.toEqual(verdicts('valid'));
+    judgements[0]!.resolve(verdicts('invalid'));
+    await expect(first).resolves.toEqual(verdicts('invalid'));
+
+    expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
+  });
+
+  it('reject instance-closed at once and publish nothing when the document closes first', async () => {
+    const asked = validation.validate();
+    await flush();
+    await ctx.destroy();
+
+    // The judgement is still running: the close doesn't wait for it.
+    await expect(asked).rejects.toMatchObject({ code: 'instance-closed' });
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+    expect(ctx.state.get().verdicts).toBeNull();
+    expect(published).toEqual([]);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it('fire no onValidated when a state listener closes the document as the verdicts land', async () => {
+    ctx.state.onChange(() => void ctx.destroy());
+    const asked = validation.validate();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+
+    // Published before the close: the call has its verdicts, and no listener hears of them.
+    await expect(asked).resolves.toEqual(verdicts('valid'));
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([]);
+  });
+
+  it('resolve with their verdicts when an onValidated listener closes the document', async () => {
+    events.validated.on(() => void ctx.destroy());
+    const asked = validation.validate();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+
+    await expect(asked).resolves.toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('reject operation-cancelled at once when their caller cancels, also while another runs', async () => {
+    const running = validation.validate();
+    await flush();
+    const controller = new AbortController();
+    const asked = validation.validate({ signal: controller.signal });
+    await flush();
+    expect(judgements).toHaveLength(2);
+    controller.abort();
+
+    await expect(asked).rejects.toMatchObject({ code: 'operation-cancelled' });
+    judgements[1]!.resolve(verdicts('invalid'));
+    judgements[0]!.resolve(verdicts('valid'));
+    await expect(running).resolves.toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
+  });
+});

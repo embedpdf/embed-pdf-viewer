@@ -33,6 +33,9 @@ import { DocumentsToken } from './types';
 export const sliceKey = (pluginId: string, documentId?: string): string =>
   documentId ? `${pluginId}::${documentId}` : pluginId;
 
+/** Where a document's session is in its life; see the kernel's `DocumentSession`. */
+export type SessionPhase = 'opening' | 'locked' | 'bringup' | 'ready' | 'error' | 'closing';
+
 /**
  * The slice of a DocumentSession a context needs — structural, so this module
  * has no cycle with the kernel. Holding the session object (not its id) is
@@ -42,6 +45,8 @@ export const sliceKey = (pluginId: string, documentId?: string): string =>
  */
 export interface SessionRef {
   id: string;
+  /** `'closing'` from the first step of close() on. */
+  readonly phase: SessionPhase;
   /** Unique per open; a reopened id gets a new one. */
   readonly instanceId: string;
   handle: DocumentHandle | null;
@@ -387,6 +392,12 @@ export function createPluginContext(
       }
       return (changeQueue ??= session.changes.forPlugin(plugin.id));
     },
+    // A document's close marks the session closing, hides the document, revokes the state lease
+    // and only then aborts `lifetime`, telling the store's subscribers of each step as it happens:
+    // one that asks in between must hear false already. The kernel's destroy aborts `lifetime`
+    // first for a workspace plugin.
+    isOpen: () => !lifetime.aborted && lease.live && session?.phase !== 'closing',
+    whileOpen: (task) => cancellable(capability, undefined, task, lifetime),
     cleanup: (teardown) => scope.defer(teardown),
     clock: instanceClock(services.clock, lifetime),
     measurer: services.measurer && instanceMeasurer(services.measurer, lifetime),

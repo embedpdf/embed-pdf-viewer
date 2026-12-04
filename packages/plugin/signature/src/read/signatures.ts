@@ -93,20 +93,24 @@ export function createSignatureReads(
     if (!signature) return null;
     return lists().all.find((info) => info.index === signature.index) ?? null;
   };
-  const getVerdict = (field: SignatureFieldAddress): SignatureVerdict | null => {
+  /** A field's verdict among `verdicts`, or null. */
+  const findVerdict = (
+    field: SignatureFieldAddress,
+    verdicts: readonly SignatureVerdict[] | null,
+  ): SignatureVerdict | null => {
     const signature = findSignature(field);
     if (!signature) return null;
-    return (
-      ctx.state.get().verdicts?.find((verdict) => verdict.signature.index === signature.index) ??
-      null
-    );
+    return verdicts?.find((verdict) => verdict.signature.index === signature.index) ?? null;
   };
+  /** A field's verdict in the last validation. */
+  const getVerdict = (field: SignatureFieldAddress): SignatureVerdict | null =>
+    findVerdict(field, ctx.state.get().verdicts);
 
   return {
     snapshot,
     findSignature,
     listOwnUnsigned,
-    getVerdict,
+    findVerdict,
     api: {
       getSnapshot: snapshot,
       getStatus: signatures.getStatus,

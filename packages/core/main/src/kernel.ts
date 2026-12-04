@@ -10,6 +10,7 @@ import {
   runWrapped,
   sliceKey,
   type ContextServices,
+  type SessionPhase,
   type SessionRef,
 } from './context';
 import type { SliceLease } from './store';
@@ -330,7 +331,7 @@ interface DocumentSession extends SessionRef {
   /** The grant the source opened (`{ kind: 'grant' }`), once a function source gave it. */
   grantInput: OpenInputGrant | null;
   openOptions: OpenDocumentOptions | undefined;
-  phase: 'opening' | 'locked' | 'bringup' | 'ready' | 'error' | 'closing';
+  phase: SessionPhase;
   /** In-flight open/unlock — close() cancels, then joins this before disposing,
    *  so "close resolved" means "no producer is still acquiring resources". */
   operation: Promise<unknown> | null;

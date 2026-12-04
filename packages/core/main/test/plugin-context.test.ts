@@ -120,6 +120,54 @@ describe('create() controller hook', () => {
     await kernel.destroy();
   });
 
+  it('isOpen() is false from the moment the close starts, also to the subscribers it tells', async () => {
+    const contexts: PluginContext<{ count: number }>[] = [];
+    const reported: unknown[] = [];
+    const probe: AnyPlugin = {
+      id: 'probe',
+      scope: 'document',
+      token,
+      state: () => ({ count: 0 }),
+      create: (ctx: PluginContext<{ count: number }>) => {
+        contexts.push(ctx);
+        return { api: {} as Api };
+      },
+    };
+    const kernel = createKernel({
+      engine: immediateEngine(),
+      plugins: [probe],
+      report: (error) => reported.push(error),
+    });
+    await kernel.start();
+    await kernel.documents.open(bytesInput('d'));
+    const ctx = contexts[0]!;
+    expect(ctx.isOpen()).toBe(true);
+    // The close's own steps (the document hidden, the state lease revoked) tell the store's
+    // subscribers as they happen, before the close is through.
+    const heardDuringClose: boolean[] = [];
+    let closeStarted = false;
+    kernel.subscribe(() => {
+      if (closeStarted) heardDuringClose.push(ctx.isOpen());
+    });
+
+    closeStarted = true;
+    const closing = kernel.documents.close('d');
+    expect(heardDuringClose.length).toBeGreaterThanOrEqual(2);
+    expect(heardDuringClose).not.toContain(true);
+    expect(ctx.isOpen()).toBe(false);
+    // The write it warns of: dropped and reported.
+    ctx.state.update(bump);
+    expect(reported).toEqual([
+      expect.objectContaining({
+        code: 'instance-closed',
+        message: expect.stringMatching(/dropped/),
+      }),
+    ]);
+    await closing;
+    expect(ctx.isOpen()).toBe(false);
+    await kernel.destroy();
+  });
+
   it('a workspace controller cannot touch `doc` and its lifetime is the kernel’s', async () => {
     let captured: PluginContext<unknown> | null = null;
     const ws: AnyPlugin = {
@@ -134,7 +182,10 @@ describe('create() controller hook', () => {
     await kernel.start();
     expect(() => captured!.doc).toThrow(/has no bound document/);
     const lane = captured!.latest('x');
-    await kernel.destroy();
+    expect(captured!.isOpen()).toBe(true);
+    const destroying = kernel.destroy();
+    expect(captured!.isOpen()).toBe(false);
+    await destroying;
     await expect(lane.run(async () => 1)).rejects.toSatisfy((error) =>
       isPluginError(error, 'instance-closed'),
     );
