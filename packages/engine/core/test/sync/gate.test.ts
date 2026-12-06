@@ -16,6 +16,7 @@ import type { SyncRecord } from '../../src/sync/types';
 import {
   differences,
   fileAnnotations,
+  randomName,
   PAGE_A,
   PAGE_B,
   Random,
@@ -43,6 +44,15 @@ function seedsToRun(): number[] {
 const NOTE = 'named:3:file-note';
 const NOTE_POPUP = 'base:3:obj:11';
 const REPLY = 'named:3:file-reply';
+const SQUARE = 'base:3:obj:12';
+
+/** Messages from device `from` first, then the rest oldest first. */
+const firstFrom =
+  (from: number) =>
+  <M extends { kind: string }>(messages: M[]): M =>
+    messages.find(
+      (message) => message.kind === 'records' && (message as { from?: number }).from === from,
+    ) ?? messages[0]!;
 
 describe('the sync gate with no server', () => {
   it('ends every device the same after random edits delivered in any order, some twice', () => {
@@ -251,17 +261,120 @@ describe('the sync gate with no server', () => {
     }
   });
 
-  it('a rename is a delete of the old key and the annotation under the new one, its replies with it', () => {
+  it('a new name is a change under the same key: the annotation keeps its popup and its reply on every device', () => {
     const network = new SyncNetwork({ devices: 2 });
-    const renamed = network.edit(0, (device) => device.rename(NOTE))!;
-    const keys = renamed.records.map((record) => [encodeSyncKey(record.key), record.data === null]);
-    expect(keys[0]).toEqual([NOTE, true]);
-    expect(keys.map(([key]) => key)).toEqual(expect.arrayContaining([REPLY, NOTE_POPUP]));
+    const renamed = network.edit(0, (device) => device.rename(NOTE, 'new-name'))!;
+    expect(renamed.records.map((record) => encodeSyncKey(record.key))).toEqual([NOTE]);
     network.deliverAll(new Random(6));
     network.expectConverged();
-    const newKey = keys[1]![0] as string;
-    expect(network.devices[1]!.annotationAt(newKey)).not.toBeNull();
-    expect(network.devices[1]!.annotationAt(REPLY)).not.toBeNull();
+    for (const device of network.devices) {
+      expect(device.annotationAt(NOTE)!.nm).toBe('new-name');
+      expect(device.annotationAt(NOTE_POPUP)!.parent).toEqual(device.annotationAt(NOTE)!.ref);
+      expect(device.annotationAt(REPLY)!.reply!.to).toEqual(device.annotationAt(NOTE)!.ref);
+    }
+  });
+
+  it('a name changed while a reply to the annotation is made elsewhere: the reply shows on every device, in either order', () => {
+    for (const first of [0, 1]) {
+      const network = new SyncNetwork({ devices: 3 });
+      network.edit(0, (device) => device.rename(NOTE, 'new-name'));
+      const reply = network.edit(1, (device) => device.create({ replyTo: NOTE }))!;
+      const replyKey = encodeSyncKey(reply.records[0]!.key);
+      network.deliverTo(2, firstFrom(first));
+      network.deliverAll(new Random(20 + first));
+      network.expectConverged();
+      for (const device of network.devices) {
+        const note = device.annotationAt(NOTE)!;
+        expect(note.nm).toBe('new-name');
+        expect(device.annotationAt(replyKey)!.reply!.to).toEqual(note.ref);
+      }
+    }
+  });
+
+  it('two devices that give two annotations one name: both keep it, each under its own key', () => {
+    const network = new SyncNetwork({ devices: 3 });
+    network.edit(0, (device) => device.rename(NOTE, 'one-name'));
+    network.edit(1, (device) => device.rename(SQUARE, 'one-name'));
+    network.deliverAll(new Random(22));
+    network.expectConverged();
+    for (const device of network.devices) {
+      expect(device.annotationAt(NOTE)!.nm).toBe('one-name');
+      expect(device.annotationAt(SQUARE)!.nm).toBe('one-name');
+    }
+    // A local write still refuses a name another annotation on the page has.
+    expect(network.devices[2]!.rename(REPLY, 'one-name')).toBeNull();
+    expect(network.devices[2]!.create({ subtype: 'square', nm: 'one-name' })).toBeNull();
+  });
+
+  // Known to keep one: an annotation is keyed by the name it is made with,
+  // so two made with one name before either device hears of the other's
+  // share a key, and the later replaces the other on every device.
+  it.fails(
+    'two devices that make two annotations with one name at the same moment keep both',
+    () => {
+      const network = new SyncNetwork({ devices: 2 });
+      network.edit(0, (device) => device.create({ subtype: 'square', nm: 'same' }));
+      network.edit(1, (device) => device.create({ subtype: 'circle', nm: 'same' }));
+      network.deliverAll(new Random(26));
+      network.expectConverged();
+      for (const device of network.devices) {
+        const named = device.shownKeys().filter((key) => device.annotationAt(key)!.nm === 'same');
+        expect(named).toHaveLength(2);
+      }
+    },
+  );
+
+  // Known to end differently, from the same: when the later is no note, the
+  // popup the note had keeps the open flag a note's popup leaves out where
+  // it was made, and has none on every other device.
+  it.fails(
+    "a note and a square made with one name at the same moment: the note's popup ends the same on every device",
+    () => {
+      const network = new SyncNetwork({ devices: 2 });
+      network.edit(0, (device) => device.create({ subtype: 'text', nm: 'same' }));
+      network.edit(0, (device) => device.create({ popupOf: 'named:3:same', named: false }));
+      network.edit(1, (device) => device.create({ subtype: 'square', nm: 'same' }));
+      network.deliverAll(new Random(27));
+      expect(network.devices[1]!.annotationAt('named:3:same')!.subtype).toBe('square');
+      network.expectConverged();
+    },
+  );
+
+  it('a create under a name that is a deleted key gets a minted key, and the deleted key stays deleted', () => {
+    const network = new SyncNetwork({ devices: 2 });
+    network.edit(0, (device) => device.delete(REPLY));
+    network.deliverAll(new Random(23));
+    const made = network.edit(1, (device) =>
+      device.create({ subtype: 'square', nm: 'file-reply' }),
+    )!;
+    const key = encodeSyncKey(made.records[0]!.key);
+    expect(key).not.toBe(REPLY);
+    expect(made.records[0]!.data!.nm).toBe('file-reply');
+    network.deliverAll(new Random(23));
+    network.expectConverged();
+    for (const device of network.devices) {
+      expect(device.annotationAt(REPLY)).toBeNull();
+      expect(device.snapshot().deleted).toHaveProperty([REPLY]);
+      expect(device.annotationAt(key)!.nm).toBe('file-reply');
+    }
+  });
+
+  it('an undo of a new name is a change back under the same key, and keeps what was linked to it since', () => {
+    const network = new SyncNetwork({ devices: 3 });
+    network.edit(0, (device) => device.rename(NOTE, 'new-name'));
+    network.deliverAll(new Random(24));
+    const reply = network.edit(1, (device) => device.create({ replyTo: NOTE }))!;
+    const replyKey = encodeSyncKey(reply.records[0]!.key);
+    // The engine's undo of an update is an update back: the old name, under the same key.
+    const undone = network.edit(0, (device) => device.rename(NOTE, 'file-note'))!;
+    expect(undone.records.map((record) => encodeSyncKey(record.key))).toEqual([NOTE]);
+    network.deliverAll(new Random(25));
+    network.expectConverged();
+    for (const device of network.devices) {
+      const note = device.annotationAt(NOTE)!;
+      expect(note.nm).toBe('file-note');
+      expect(device.annotationAt(replyKey)!.reply!.to).toEqual(note.ref);
+    }
   });
 });
 
@@ -302,13 +415,6 @@ describe('the sync gate with authors', () => {
   }
   const BEN_KEY = `named:${PAGE_A.objectNumber}:ben-1`;
   const honest = (net: SyncNetwork) => [0, 2, 3, 4].map((index) => net.devices[index]!);
-  /** Messages from device `from` first, then the rest oldest first. */
-  const firstFrom =
-    (from: number) =>
-    <M extends { kind: string }>(messages: M[]): M =>
-      messages.find(
-        (message) => message.kind === 'records' && (message as { from?: number }).from === from,
-      ) ?? messages[0]!;
   const expectHonestAgree = (net: SyncNetwork) => {
     const [first, ...others] = honest(net).map((device) => device.snapshot());
     for (const other of others) expect(other).toEqual(first);
@@ -446,7 +552,7 @@ describe('the sync gate with authors', () => {
 
   /**
    * A random edit within what `context` allows: an admin changes anything,
-   * anyone else only their own annotations. No renames or undos.
+   * anyone else only their own annotations, a new name included. No undos.
    */
   function editWithin(
     device: SimDevice,
@@ -471,9 +577,16 @@ describe('the sync gate with authors', () => {
       : shown.filter((key) => device.annotationAt(key)!.userId === identity.userId);
     if (theirs.length === 0) return null;
     const key = random.pick(theirs);
-    return choice < 70
-      ? device.update(key, { contents: `${device.session} wrote ${random.int(1000)}` })
-      : device.delete(key);
+    if (choice < 60) {
+      return device.update(key, { contents: `${device.session} wrote ${random.int(1000)}` });
+    }
+    if (choice < 75) {
+      if (random.chance(0.2)) return device.removeName(key);
+      return random.chance(0.4)
+        ? device.rename(key, randomName(device, random))
+        : device.rename(key);
+    }
+    return device.delete(key);
   }
 
   it("ends every device the same after random edits, each within its author's rights, delivered in any order", () => {
@@ -551,23 +664,26 @@ describe('the sync gate with authors', () => {
     },
   );
 
-  // Known to end differently: a device applies its own rename or undo as
-  // it made it, while the others check it as its author's write.
-
-  it.fails("an admin's rename of Ben's annotation ends the same on every device", () => {
+  it("an admin's new name for Ben's annotation keeps it Ben's on every device, changed by the admin", () => {
     const net = network();
     net.edit(0, (device) => device.create({ subtype: 'square' }));
     net.deliverAll(new Random(14));
-    net.edit(2, (device) => device.rename(BEN_KEY));
+    const renamed = net.edit(2, (device) => device.rename(BEN_KEY))!;
+    expect(renamed.records.map((record) => encodeSyncKey(record.key))).toEqual([BEN_KEY]);
     net.deliverAll(new Random(14));
-    const renamed = `named:${PAGE_A.objectNumber}:adm-1`;
-    // The admin's device keeps Ben as the author under the new name; the
-    // others apply the new key as the admin's create.
-    expect(net.devices[2]!.annotationAt(renamed)!.author).toBe('Ben');
-    for (const device of honest(net)) expect(device.annotationAt(renamed)!.author).toBe('Ben');
+    for (const device of honest(net)) {
+      const annotation = device.annotationAt(BEN_KEY)!;
+      expect([annotation.nm, annotation.author, annotation.userId, annotation.modifiedBy]).toEqual([
+        'adm-1',
+        'Ben',
+        'ben',
+        'admin',
+      ]);
+    }
+    expectHonestAgree(net);
   });
 
-  it.fails("a rename of Ben's comment keeps Rita's reply with it on every device", () => {
+  it("a new name for Ben's comment keeps Rita's reply with it on every device", () => {
     const net = network();
     net.edit(0, (device) => device.create({ subtype: 'text' }));
     net.deliverAll(new Random(15));
@@ -576,11 +692,16 @@ describe('the sync gate with authors', () => {
     net.edit(0, (device) => device.rename(BEN_KEY));
     net.deliverAll(new Random(15));
     const reply = `named:${PAGE_A.objectNumber}:rita-1`;
-    // Ben's device links Rita's reply to the new key. The others refuse
-    // Ben's write to Rita's reply, which then waits for the old key.
-    expect(net.devices[0]!.annotationAt(reply)).not.toBeNull();
-    for (const device of honest(net)) expect(device.annotationAt(reply)).not.toBeNull();
+    for (const device of honest(net)) {
+      const comment = device.annotationAt(BEN_KEY)!;
+      expect(comment.nm).toBe('ben-2');
+      expect(device.annotationAt(reply)!.reply!.to).toEqual(comment.ref);
+    }
+    expectHonestAgree(net);
   });
+
+  // Known to end differently: a device applies its own undo as it made it,
+  // while the others check it as its author's write.
 
   it.fails("an admin's undo of a delete of Ben's annotation ends the same on every device", () => {
     const net = network();

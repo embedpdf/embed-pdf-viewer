@@ -46,7 +46,8 @@ import {
  * restores the record's attribution, keeps no undo, and is published as
  * another session's.
  *
- * - `create`, `update`: the record's state, under its key's name.
+ * - `create`, `update`: the record's state, under its key. Its `/NM` is the
+ *   record's `nm`, which need not be the key's name.
  * - `revert`: the annotation as the file as opened holds it.
  * - `remove`: the annotation and what links to it (`members`, the
  *   annotation first), which the engine deletes with it today. They wait.

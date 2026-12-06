@@ -8,10 +8,13 @@ import type { ResourceId } from '../transfer/bundle';
 
 /**
  * The name of an annotation that is the same on every copy of one file.
+ * It is fixed when the annotation is made and never changes.
  *
- * - `named`: the annotation's `/NM` on its page. An annotation a session made
- *   without a `/NM`, or whose `/NM` was removed, keeps a name here all the
- *   same; it is only in the records, never in the PDF.
+ * - `named`: a name on the annotation's page. For one that came with the
+ *   file, its `/NM` in the file as opened; for one a session made, the
+ *   name it was made with, or a minted one when it had none or the device
+ *   had that key already. Its `/NM` can change or go later, and the key
+ *   stays: from then on it is only in the records, never in the PDF.
  * - `base`: an annotation that came with the file without a name, or with a
  *   name another annotation on its page shared in the file as opened: its
  *   ref in that file.
@@ -80,7 +83,8 @@ export type SyncExisting =
  * An annotation as a record carries it: as a read returns it, without its
  * ref, and every link to another annotation by its key. A note's `popup`,
  * which the engine keeps from the popup's `parent`, is left out, so each
- * link is in the record of the annotation that points.
+ * link is in the record of the annotation that points. Its `nm` is the
+ * `/NM` it has now: its key's name, another name, or `null`.
  */
 export type SyncAnnotation = SyncAnnotationOf<Annotation>;
 

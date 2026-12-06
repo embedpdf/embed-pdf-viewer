@@ -6,7 +6,13 @@
 import { encodeSyncKey } from './key';
 import { syncOwnerOf } from './owner';
 import { nextSyncRevision } from './revision';
-import { highestSeenOf, type SyncShown, type SyncState } from './state';
+import {
+  highestSeenOf,
+  holdsSyncKey,
+  type SyncDocumentView,
+  type SyncShown,
+  type SyncState,
+} from './state';
 import type { SyncAnnotation, SyncKey, SyncOwner, SyncRecord } from './types';
 import type { Annotation } from '../annotation/kinds';
 import type { AnnotationResourceRole } from '../annotation/resources';
@@ -16,7 +22,7 @@ import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { ResourceId } from '../transfer/bundle';
 
 /** The document around one local change, as the records of the change need it. */
-export interface SyncLocalContext {
+export interface SyncLocalContext extends Pick<SyncDocumentView, 'cameWithFile'> {
   /** The session that made the change; its records carry it. */
   readonly session: string;
   /**
@@ -24,7 +30,10 @@ export interface SyncLocalContext {
    * `null` for one the change made, or a widget.
    */
   keyOf(ref: AnnotationRef): SyncKey | null;
-  /** A key name for an annotation made without a `/NM`; it stays in the records only. */
+  /**
+   * A key name for an annotation made without a `/NM`, or with one whose
+   * key the device has already; it stays in the records only.
+   */
   mintName(): string;
   /**
    * An annotation as the document holds it after the change; one that is
@@ -33,8 +42,6 @@ export interface SyncLocalContext {
    * flag.
    */
   annotationOf(ref: AnnotationRef): Annotation | null;
-  /** The annotations whose `reply.to`, or popup `parent`, is `ref`, after the change. */
-  linkedTo(ref: AnnotationRef): readonly AnnotationRef[];
   /** The ids of the bytes beside an annotation: a stamp's drawing, an attached file. */
   resourcesOf(
     annotation: Annotation,
@@ -51,7 +58,7 @@ export interface SyncKeyAssignment {
 export interface SyncLocalChange {
   /** One record per key the change wrote, with its last state in the change. */
   readonly records: readonly SyncRecord[];
-  /** The keys the change gave or took: an annotation made, renamed or removed. */
+  /** The keys the change gave or took: an annotation made, brought back or removed. */
   readonly keys: readonly SyncKeyAssignment[];
   /**
    * The annotations a delete removed with the one it named: no record of
@@ -73,14 +80,16 @@ export interface SyncLocalChange {
  * - each annotation made, changed or deleted is one record, its whole
  *   state, under its key; a change that writes one annotation twice sends
  *   its last state;
+ * - an annotation made is keyed by the name it is made with; by a minted
+ *   name when it has none, or when the device has its key already: shown,
+ *   waiting, deleted, held, kept aside, unanswered, or from the file;
+ * - a key never changes: a new `/NM`, or none, is a change like any other
+ *   under the same key, and what links to the annotation stays linked;
  * - a delete is a record for the annotation it names only, with whose
  *   annotation it was; what went with it waits for it on every device,
  *   and comes back with it;
  * - an undo of a delete is a record for the annotation it names; what came
  *   back with it follows from its own records;
- * - a rename is a delete of the old key and a record under the new one,
- *   and the annotations that link to it are sent again linking to the new
- *   key; removing a name keeps the key. A `base` key never changes;
  * - a popup that wrote its note's open flag sends the note's record too,
  *   since the flag travels in the note's record only;
  * - widgets, stacking order and whole-document changes send nothing.
@@ -103,6 +112,14 @@ export function recordsOf(
     gone.delete(annotationKey(ref));
   };
   const remove = (ref: AnnotationRef) => gone.set(annotationKey(ref), ref);
+  const holds = (key: SyncKey) => {
+    const text = encodeSyncKey(key);
+    return (
+      holdsSyncKey(state, text) ||
+      context.cameWithFile(text) ||
+      [...assigned.values()].some((assignment) => encodeSyncKey(assignment.key) === text)
+    );
+  };
 
   // A delete keeps whose annotation it removed.
   const latest = new Map<
@@ -123,8 +140,11 @@ export function recordsOf(
       case 'annotations.created': {
         const { annotation } = event;
         if (!isSynced(annotation)) break;
-        const name = annotation.nm ?? context.mintName();
-        const key: SyncKey = { kind: 'named', page: annotation.ref.page, name };
+        const page = annotation.ref.page;
+        const named: SyncKey | null =
+          annotation.nm !== null ? { kind: 'named', page, name: annotation.nm } : null;
+        const key: SyncKey =
+          named && !holds(named) ? named : { kind: 'named', page, name: context.mintName() };
         assign(annotation.ref, key);
         write(key, annotation);
         break;
@@ -133,19 +153,7 @@ export function recordsOf(
         const { annotation } = event;
         const current = isSynced(annotation) ? keyOf(annotation.ref) : null;
         if (!current) break;
-        if (current.kind === 'named' && annotation.nm !== null && annotation.nm !== current.name) {
-          write(current, null, syncOwnerOf(annotation));
-          const renamed: SyncKey = { kind: 'named', page: current.page, name: annotation.nm };
-          assign(annotation.ref, renamed);
-          write(renamed, annotation);
-          for (const ref of context.linkedTo(annotation.ref)) {
-            const linked = keyOf(ref);
-            const data = context.annotationOf(ref);
-            if (linked && data) write(linked, data);
-          }
-        } else {
-          write(current, annotation);
-        }
+        write(current, annotation);
         const note = sharedOpenNoteOf(annotation, event.meta.changedRefs, context);
         const noteKey = note ? keyOf(note.ref) : null;
         if (note && noteKey) write(noteKey, note);

@@ -11,7 +11,7 @@ import { deletedWith } from '../../src/annotation/relationships';
 import type { DocumentEvent } from '../../src/events/DocumentEvent';
 import { annotationKey } from '../../src/identity/annotationKey';
 import type { AnnotationRef } from '../../src/identity/AnnotationRef';
-import { toPageRef, type PageRef } from '../../src/identity/PageRef';
+import { pageRefsEqual, toPageRef, type PageRef } from '../../src/identity/PageRef';
 import { planSyncAnswer } from '../../src/sync/answer';
 import { decodeSyncKey, encodeSyncKey, pageOfSyncKey } from '../../src/sync/key';
 import { planLocalChange } from '../../src/sync/local';
@@ -292,12 +292,7 @@ export class SimDevice {
           this.annotations.get(annotationKey(ref)) ?? this.lastKnown.get(annotationKey(ref));
         return found ? asAnnotation(found) : null;
       },
-      linkedTo: (ref) =>
-        [...this.annotations.values()]
-          .filter(
-            (annotation) => sameRef(annotation.reply?.to, ref) || sameRef(annotation.parent, ref),
-          )
-          .map((annotation) => annotation.ref),
+      cameWithFile: (key) => this.file.shown.has(key),
       resourcesOf: () => ({}),
     };
     for (const annotation of file.annotations) {
@@ -365,6 +360,14 @@ export class SimDevice {
   private mintName(): string {
     this.minted += 1;
     return `${this.prefix}${this.minted}`;
+  }
+
+  /** Whether another annotation on `page` has the `/NM` `nm`: the engine refuses it to a local write. */
+  private nameTaken(page: PageRef, nm: string, except?: SimAnnotation): boolean {
+    return [...this.annotations.values()].some(
+      (annotation) =>
+        annotation !== except && annotation.nm === nm && pageRefsEqual(annotation.page, page),
+    );
   }
 
   private newRef(page: PageRef): AnnotationRef {
@@ -572,11 +575,16 @@ export class SimDevice {
     } as unknown as DocumentEvent;
   }
 
-  /** A new annotation; `replyTo` makes it a reply, `popupOf` a popup. */
+  /**
+   * A new annotation; `replyTo` makes it a reply, `popupOf` a popup. Its
+   * `/NM` is `nm` when given, else a minted one unless `named` is false.
+   * Not made under a `/NM` another annotation on its page has.
+   */
   create(spec: {
     subtype?: string;
     page?: PageRef;
     named?: boolean;
+    nm?: string;
     replyTo?: string;
     popupOf?: string;
   }): SimChange | null {
@@ -584,13 +592,14 @@ export class SimDevice {
     const parent = spec.popupOf ? this.annotationAt(spec.popupOf) : null;
     if ((spec.replyTo && !replyTo) || (spec.popupOf && (!parent || parent.popup))) return null;
     const page = replyTo?.page ?? parent?.page ?? spec.page ?? PAGE_A;
+    if (spec.nm !== undefined && this.nameTaken(page, spec.nm)) return null;
     const subtype = parent ? 'popup' : replyTo ? 'text' : (spec.subtype ?? 'square');
     const ref = this.newRef(page);
     const annotation: SimAnnotation = {
       subtype,
       ref,
       page,
-      nm: spec.named === false ? null : this.mintName(),
+      nm: spec.nm ?? (spec.named === false ? null : this.mintName()),
       reply: replyTo ? { to: replyTo.ref, type: 'reply' } : null,
       popup: null,
       rect: rectAt(ref.kind === 'objectNumber' ? ref.objectNumber : 0),
@@ -720,9 +729,11 @@ export class SimDevice {
     ]);
   }
 
-  /** Give an annotation a new `/NM`. */
-  rename(key: string): SimChange | null {
-    return this.annotationAt(key) ? this.update(key, { nm: this.mintName() }) : null;
+  /** Give an annotation a new `/NM`: `nm`, or a minted one. Not one another annotation on its page has. */
+  rename(key: string, nm: string = this.mintName()): SimChange | null {
+    const annotation = this.annotationAt(key);
+    if (!annotation || this.nameTaken(annotation.page, nm, annotation)) return null;
+    return this.update(key, { nm });
   }
 
   /** Take an annotation's `/NM` away. */
@@ -1071,6 +1082,41 @@ export function differences(expected: DeviceSnapshot, actual: DeviceSnapshot): s
 }
 
 /** One random edit on `device`; `null` when the edit it chose can't be made there. */
+/**
+ * Names a new `/NM` may be besides the names of keys the device has, so two
+ * annotations may share one: free ones, and the names of keys from the
+ * file. None is a name a device mints, as no caller can guess the engine's.
+ */
+export const RANDOM_NAMES = ['pool-a', 'pool-b', 'file-note', 'file-reply'];
+
+/** The names of the named keys `device` has, on `page` when one is given. */
+function heldNamesOf(device: SimDevice, page?: PageRef): string[] {
+  return [...device.state.keys.keys(), ...device.shownKeys()].flatMap((key) => {
+    const decoded = decodeSyncKey(key);
+    if (decoded?.kind !== 'named') return [];
+    return !page || pageRefsEqual(decoded.page, page) ? [decoded.name] : [];
+  });
+}
+
+/** A name for a new `/NM`: one from {@link RANDOM_NAMES}, or the name of a key the device has. */
+export function randomName(device: SimDevice, random: Random): string {
+  const held = heldNamesOf(device);
+  return held.length > 0 && random.chance(0.5) ? random.pick(held) : random.pick(RANDOM_NAMES);
+}
+
+/**
+ * A name to make an annotation on `page` with: the name of a key the device
+ * has there, which gets a minted key, or one only this device gives. Two
+ * devices that make annotations with one name at the same moment share a
+ * key, which is not settled yet, so random edits never do.
+ */
+function randomCreateName(device: SimDevice, page: PageRef, random: Random): string {
+  const held = heldNamesOf(device, page);
+  return held.length > 0 && random.chance(0.6)
+    ? random.pick(held)
+    : `given-${device.session}-${random.int(1_000_000)}`;
+}
+
 export function randomEdit(device: SimDevice, random: Random): SimChange | null {
   const shown = device.shownKeys();
   const ofKind = (test: (annotation: SimAnnotation) => boolean) =>
@@ -1082,10 +1128,12 @@ export function randomEdit(device: SimDevice, random: Random): SimChange | null 
   const notPopup = (annotation: SimAnnotation) => annotation.subtype !== 'popup';
   const choice = random.int(100);
   if (choice < 14) {
+    const page = random.pick([PAGE_A, PAGE_B]);
     return device.create({
       subtype: random.pick(['square', 'circle', 'text', 'stamp']),
-      page: random.pick([PAGE_A, PAGE_B]),
+      page,
       named: random.chance(0.6),
+      ...(random.chance(0.2) ? { nm: randomCreateName(device, page, random) } : {}),
     });
   }
   if (choice < 26) {
@@ -1122,7 +1170,8 @@ export function randomEdit(device: SimDevice, random: Random): SimChange | null 
     return key ? device.removeName(key) : null;
   }
   const key = target();
-  return key ? device.rename(key) : null;
+  if (!key) return null;
+  return random.chance(0.4) ? device.rename(key, randomName(device, random)) : device.rename(key);
 }
 
 /** A run of random edits on random devices, with messages delivered in between, then all of them. */

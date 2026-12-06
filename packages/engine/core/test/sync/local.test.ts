@@ -79,7 +79,7 @@ describe('planLocalChange', () => {
     expect(on.annotationAt('named:3:waiting')).not.toBeNull();
   });
 
-  it('gives the place to a waiting popup whose key sorts before the new key of a renamed one', () => {
+  it('keeps the place of a popup given a new name, which sorts after a waiting one: its key stays', () => {
     const on = device();
     on.delete(NOTE_POPUP);
     on.create({ popupOf: NOTE, named: true });
@@ -87,9 +87,8 @@ describe('planLocalChange', () => {
     on.receive([popupOf(NOTE, 'n-other')]);
     expect(on.annotationAt(mine)).not.toBeNull();
     expect(on.state.waiting.has('named:3:n-other')).toBe(true);
-    // Renamed to sort after the waiting one: every device that gets the rename shows the waiting one.
-    on.update(mine, { nm: 'z-renamed' });
-    expect(on.annotationAt('named:3:n-other')).not.toBeNull();
-    expect(on.state.waiting.has('named:3:z-renamed')).toBe(true);
+    on.rename(mine, 'z-renamed');
+    expect(on.annotationAt(mine)!.nm).toBe('z-renamed');
+    expect(on.state.waiting.has('named:3:n-other')).toBe(true);
   });
 });

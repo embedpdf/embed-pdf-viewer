@@ -173,6 +173,21 @@ describe('planSyncApply', () => {
     expect(on.annotationAt('named:3:k')!.contents).toBe('two');
   });
 
+  it("applies a record whose name is not its key's, for a named key and a base key", () => {
+    const on = device();
+    const result = on.receive([
+      record(NOTE, [1, 'x'], { subtype: 'text', nm: 'another-name', open: false }),
+      record('base:3:obj:12', [1, 'x'], { nm: 'given' }),
+      record('named:3:made', [1, 'x'], { nm: 'not-made' }),
+    ]);
+    expect(result.dropped).toEqual([]);
+    expect(result.applied).toHaveLength(3);
+    expect(on.annotationAt(NOTE)!.nm).toBe('another-name');
+    expect(on.annotationAt(REPLY)).not.toBeNull();
+    expect(on.annotationAt('base:3:obj:12')!.nm).toBe('given');
+    expect(on.annotationAt('named:3:made')!.nm).toBe('not-made');
+  });
+
   it('removes a deleted annotation with what links to it, which waits for it and comes back with it', () => {
     const on = device();
     const result = on.receive([record(NOTE, [1, 'x'], null)]);

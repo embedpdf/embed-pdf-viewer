@@ -8,7 +8,7 @@ import { toPageRef } from '../../src/identity/PageRef';
 import { encodeSyncKey } from '../../src/sync/key';
 import { recordsOf, type SyncLocalContext } from '../../src/sync/records';
 import { emptySyncState, type SyncState } from '../../src/sync/state';
-import type { SyncKey } from '../../src/sync/types';
+import type { SyncKey, SyncRecord } from '../../src/sync/types';
 
 const page = toPageRef(3);
 const ref = (objectNumber: number): AnnotationRef => ({ kind: 'objectNumber', page, objectNumber });
@@ -32,6 +32,8 @@ class Document {
   readonly held = new Map<string, Annotation>();
   readonly gone = new Map<string, Annotation>();
   readonly keys = new Map<string, SyncKey>();
+  /** The key strings of the annotations the file as opened holds. */
+  readonly fileKeys = new Set<string>();
   private minted = 0;
 
   add(item: Annotation, key: SyncKey | null): Annotation {
@@ -53,13 +55,7 @@ class Document {
     mintName: () => `minted-${++this.minted}`,
     annotationOf: (item) =>
       this.held.get(annotationKey(item)) ?? this.gone.get(annotationKey(item)) ?? null,
-    linkedTo: (item) =>
-      [...this.held.values()]
-        .filter((other) => {
-          const links = [other.reply?.to, other.subtype === 'popup' ? other.parent : null];
-          return links.some((link) => link && annotationKey(link) === annotationKey(item));
-        })
-        .map((other) => other.ref),
+    cameWithFile: (key) => this.fileKeys.has(key),
     resourcesOf: (item) =>
       item.subtype === 'stamp' ? { appearance: `sha256-${'a'.repeat(64)}` } : {},
   };
@@ -238,7 +234,7 @@ describe('recordsOf', () => {
     ]);
   });
 
-  it('sends a rename as a delete of the old key and a record under the new one, with what links to it', () => {
+  it('sends a new name as one record under the same key, and nothing for its popup or its reply', () => {
     const document = thread();
     const renamed = annotation(10, {
       subtype: 'text',
@@ -249,19 +245,46 @@ describe('recordsOf', () => {
     });
     document.add(renamed, named('note'));
     const change = recordsOf([updated(renamed)], emptySyncState(), document.context);
-    expect(
-      change.records.map((record) => [encodeSyncKey(record.key), record.data === null]),
-    ).toEqual([
-      ['named:3:note', true],
-      ['named:3:renamed', false],
-      ['named:3:popup', false],
-      ['named:3:reply', false],
-    ]);
-    expect(change.records[0]!.owner).toEqual(ANNS_OWNER);
-    expect(change.records[1]).not.toHaveProperty('owner');
-    expect(change.records[2]!.data).toHaveProperty('parent', named('renamed'));
-    expect(change.records[3]!.data!.reply!.to).toEqual(named('renamed'));
-    expect(change.keys).toEqual([{ ref: ref(10), key: named('renamed') }]);
+    expect(change.records.map((record) => encodeSyncKey(record.key))).toEqual(['named:3:note']);
+    expect(change.records[0]!.data).toMatchObject({ nm: 'renamed', userId: 'ann' });
+    expect(change.keys).toEqual([]);
+  });
+
+  it('keys an annotation made under a name whose key the device has by a minted name, keeping its /NM', () => {
+    const text = 'named:3:taken';
+    const rev = { n: 1, session: 'o' };
+    const record: SyncRecord = {
+      type: 'annotation',
+      key: named('taken'),
+      rev,
+      data: null,
+      resources: {},
+    };
+    const holding: SyncState[] = [
+      { ...emptySyncState(), keys: new Map([[text, { rev, deleted: true }]]) },
+      { ...emptySyncState(), waiting: new Map([[text, record]]) },
+      { ...emptySyncState(), unconfirmed: new Map([[text, [{ record, author: {} as never }]]]) },
+      { ...emptySyncState(), keptAside: new Map([[text, record]]) },
+      { ...emptySyncState(), unanswered: new Map([[text, [{ opId: 'op', rev }]]]) },
+    ];
+    const fromFile = new Document();
+    fromFile.fileKeys.add(text);
+    const cases: Array<[SyncState, Document]> = [
+      ...holding.map((state): [SyncState, Document] => [state, new Document()]),
+      [emptySyncState(), fromFile],
+    ];
+    for (const [state, document] of cases) {
+      const made = document.add(annotation(20, { nm: 'taken' }), null);
+      const change = recordsOf([created(made)], state, document.context);
+      expect(change.records.map((sent) => sent.key)).toEqual([named('minted-1')]);
+      expect(change.records[0]!.data!.nm).toBe('taken');
+    }
+    // A key an earlier create in the same change was given.
+    const document = new Document();
+    const first = document.add(annotation(21, { nm: 'twice' }), null);
+    const second = document.add(annotation(22, { nm: 'twice' }), null);
+    const change = recordsOf([created(first), created(second)], emptySyncState(), document.context);
+    expect(change.records.map((sent) => sent.key)).toEqual([named('twice'), named('minted-1')]);
   });
 
   it('keeps the key of an annotation whose name is removed', () => {
