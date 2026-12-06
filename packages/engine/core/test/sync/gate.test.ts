@@ -12,14 +12,19 @@ import { describe, expect, it } from 'vitest';
 import { permissionFlagsOf, type Identity } from '../../src/auth/scope';
 import { encodeSyncKey } from '../../src/sync/key';
 import type { SyncAuthorContext } from '../../src/sync/rights';
+import type { SyncRecord } from '../../src/sync/types';
 import {
+  differences,
   fileAnnotations,
   PAGE_A,
+  PAGE_B,
   Random,
   randomRun,
   SyncNetwork,
   withSeed,
+  SimDevice,
   type SimAnnotation,
+  type SimChange,
 } from '../helpers/syncDevices';
 
 const FIXED_SEEDS = [
@@ -260,14 +265,14 @@ describe('the sync gate with no server', () => {
   });
 });
 
-describe('the sync gate with name prefixes', () => {
+describe('the sync gate with authors', () => {
   const flags = permissionFlagsOf(null);
   const contextOf = (
     identity: Identity,
     scope: string[],
-    namePrefix: string,
+    namePrefix?: string,
   ): SyncAuthorContext => ({
-    author: { identity, scope, namePrefix },
+    author: { identity, scope, ...(namePrefix !== undefined ? { namePrefix } : {}) },
     permissionFlags: flags,
     protection: null,
   });
@@ -275,18 +280,36 @@ describe('the sync gate with name prefixes', () => {
   const ben = contextOf({ userId: 'ben', displayName: 'Ben' }, selfOnly, 'ben-');
   const mallory = contextOf({ userId: 'mallory', displayName: 'Mallory' }, selfOnly, 'mal-');
   const admin = contextOf({ userId: 'admin', displayName: 'Admin' }, ['*'], 'adm-');
-  const reader = contextOf({ userId: 'rita', displayName: 'Rita' }, selfOnly, 'rita-');
+  const rita = contextOf({ userId: 'rita', displayName: 'Rita' }, selfOnly, 'rita-');
+  const ron = contextOf({ userId: 'ron', displayName: 'Ron' }, selfOnly, 'ron-');
+  const BENS_OWNER = { author: 'Ben', userId: 'ben', createdBy: 'ben', groupId: null };
 
-  /** Ben, Mallory, an admin and a reader. Mallory's device mints Ben's names, as an attacker's would. */
+  /**
+   * Ben, Mallory, an admin, and two readers. Mallory's device mints Ben's
+   * names, as an attacker's would.
+   */
   function network(): SyncNetwork {
     return new SyncNetwork({
-      devices: 4,
-      authors: [ben, mallory, admin, reader],
-      prefixes: ['ben-', 'ben-', 'adm-', 'rita-'],
+      devices: 5,
+      authors: [ben, mallory, admin, rita, ron],
+      prefixes: ['ben-', 'ben-', 'adm-', 'rita-', 'ron-'],
     });
   }
   const BEN_KEY = `named:${PAGE_A.objectNumber}:ben-1`;
-  const honest = (net: SyncNetwork) => [net.devices[0]!, net.devices[2]!, net.devices[3]!];
+  const honest = (net: SyncNetwork) => [0, 2, 3, 4].map((index) => net.devices[index]!);
+  /** Messages from device `from` first, then the rest oldest first. */
+  const firstFrom =
+    (from: number) =>
+    <M extends { kind: string }>(messages: M[]): M =>
+      messages.find(
+        (message) => message.kind === 'records' && (message as { from?: number }).from === from,
+      ) ?? messages[0]!;
+  const expectHonestAgree = (net: SyncNetwork) => {
+    const [first, ...others] = honest(net).map((device) => device.snapshot());
+    for (const other of others) expect(other).toEqual(first);
+  };
+  const droppedOn = (device: SimDevice) =>
+    device.plans.flatMap((plan) => plan.result.dropped.map((drop) => drop.reason));
 
   it("a record under another author's name that arrives before the original waits, then is dropped", () => {
     const net = network();
@@ -302,8 +325,7 @@ describe('the sync gate with name prefixes', () => {
       expect(device.annotationAt(BEN_KEY)!.userId).toBe('ben');
       expect(device.state.unconfirmed.size).toBe(0);
     }
-    const [first, ...others] = honest(net).map((device) => device.snapshot());
-    for (const other of others) expect(other).toEqual(first);
+    expectHonestAgree(net);
   });
 
   it("a record under another author's name that arrives after the original is dropped", () => {
@@ -312,13 +334,10 @@ describe('the sync gate with name prefixes', () => {
     net.deliverAll(new Random(8));
     net.edit(1, (device) => device.update(BEN_KEY, { contents: 'mallory was here' }));
     net.edit(1, (device) => device.delete(BEN_KEY));
-    for (const index of [0, 2, 3]) net.deliverTo(index);
+    for (const index of [0, 2, 3, 4]) net.deliverTo(index);
     for (const device of honest(net)) {
       expect(device.annotationAt(BEN_KEY)!.contents).toBe('s0 made it');
-      const dropped = device.plans.flatMap((plan) =>
-        plan.result.dropped.map((drop) => drop.reason),
-      );
-      expect(dropped).toEqual(['permission-denied', 'permission-denied']);
+      expect(droppedOn(device)).toEqual(['permission-denied', 'permission-denied']);
     }
   });
 
@@ -327,13 +346,7 @@ describe('the sync gate with name prefixes', () => {
     net.edit(0, (device) => device.create({ subtype: 'square' }));
     net.deliverTo(2);
     net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
-    // The reader gets the admin's change first.
-    net.deliverTo(
-      3,
-      (messages) =>
-        messages.find((message) => message.kind === 'records' && message.from === 2) ??
-        messages[0]!,
-    );
+    net.deliverTo(3, firstFrom(2));
     net.deliverAll(new Random(9));
     for (const device of honest(net)) {
       const annotation = device.annotationAt(BEN_KEY)!;
@@ -341,57 +354,211 @@ describe('the sync gate with name prefixes', () => {
       expect(annotation.userId).toBe('ben');
       expect(annotation.modifiedBy).toBe('admin');
     }
-    const [first, ...others] = honest(net).map((device) => device.snapshot());
-    for (const other of others) expect(other).toEqual(first);
+    expectHonestAgree(net);
   });
 
-  it.fails(
-    "every device ends the same when an admin's later change meets the author's delete",
-    () => {
-      // The admin's change (2, s2) is later than Ben's delete (2, s0). A device
-      // that has the delete first can't let the admin's record make Ben's
-      // annotation again, so it holds it; one that has the change first
-      // applies it, and the delete is then earlier.
-      const net = network();
-      net.edit(0, (device) => device.create({ subtype: 'square' }));
-      net.deliverAll(new Random(10));
-      net.edit(0, (device) => device.delete(BEN_KEY));
-      net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
-      net.deliverTo(
-        3,
-        (messages) =>
-          messages.find((message) => message.kind === 'records' && message.from === 0) ??
-          messages[0]!,
-      );
-      net.deliverAll(new Random(10));
-      expect(net.devices[3]!.snapshot()).toEqual(net.devices[2]!.snapshot());
-    },
-  );
+  it("an admin's change later than the author's delete brings the annotation back on every device, in either order", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverAll(new Random(10));
+    const deleted = net.edit(0, (device) => device.delete(BEN_KEY))!;
+    expect(deleted.records[0]!.owner).toEqual(BENS_OWNER);
+    net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
+    // Rita has the delete first, Ron the admin's change.
+    net.deliverTo(3, firstFrom(0));
+    net.deliverTo(4, firstFrom(2));
+    net.deliverAll(new Random(10));
+    for (const device of honest(net)) {
+      const annotation = device.annotationAt(BEN_KEY)!;
+      expect(annotation.contents).toBe('moderated');
+      expect([annotation.userId, annotation.author, annotation.modifiedBy]).toEqual([
+        'ben',
+        'Ben',
+        'admin',
+      ]);
+    }
+    expectHonestAgree(net);
+  });
 
-  it.fails(
-    "every device holds the same records when another author's later record meets a delete",
-    () => {
-      // Mallory's change (2, s1) is later than Ben's delete (2, s0): a device
-      // that has the delete first holds it unconfirmed for good; one that has
-      // it first drops it.
-      const net = network();
-      net.edit(0, (device) => device.create({ subtype: 'square' }));
-      net.deliverAll(new Random(11));
-      net.edit(0, (device) => device.delete(BEN_KEY));
-      net.edit(1, (device) => device.update(BEN_KEY, { contents: 'mallory was here' }));
-      net.deliverTo(
-        3,
-        (messages) =>
-          messages.find((message) => message.kind === 'records' && message.from === 0) ??
-          messages[0]!,
-      );
-      net.deliverTo(
-        2,
-        (messages) =>
-          messages.find((message) => message.kind === 'records' && message.from === 1) ??
-          messages[0]!,
-      );
-      expect(net.devices[3]!.state.unconfirmed.size).toBe(net.devices[2]!.state.unconfirmed.size);
-    },
-  );
+  it("a reviewer's record later than the author's delete is dropped on every device, in either order", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverAll(new Random(11));
+    net.edit(0, (device) => device.delete(BEN_KEY));
+    net.edit(1, (device) => device.update(BEN_KEY, { contents: 'mallory was here' }));
+    net.deliverTo(3, firstFrom(0));
+    net.deliverTo(4, firstFrom(1));
+    net.deliverAll(new Random(11));
+    for (const device of honest(net)) {
+      expect(device.annotationAt(BEN_KEY)).toBeNull();
+      expect(device.state.unconfirmed.size).toBe(0);
+      expect(device.snapshot().deleted[BEN_KEY]).toEqual(BENS_OWNER);
+      expect(droppedOn(device)).toContain('permission-denied');
+    }
+    expectHonestAgree(net);
+  });
+
+  it('checks a record held for a key again once the key has a delete with an owner', () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverTo(2);
+    net.edit(0, (device) => device.delete(BEN_KEY));
+    net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
+    // Rita gets the admin's change first: a key she has never seen, under
+    // Ben's name, so it is held. Ben's delete then gives the key its owner.
+    net.deliverTo(3, firstFrom(2));
+    const rita = net.devices[3]!;
+    expect(rita.annotationAt(BEN_KEY)!.contents).toBe('moderated');
+    expect(rita.state.unconfirmed.size).toBe(0);
+    net.deliverAll(new Random(12));
+    for (const device of honest(net)) {
+      expect(device.annotationAt(BEN_KEY)!.contents).toBe('moderated');
+    }
+    expectHonestAgree(net);
+  });
+
+  it('keeps the owner of a delete loaded from rows', () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    const row = net.edit(0, (device) => device.delete(BEN_KEY))!.records[0]!;
+    const later = (session: string, contents: string): SyncRecord => ({
+      type: 'annotation',
+      key: row.key,
+      rev: { n: row.rev.n + 1, session },
+      data: { ...net.sent[0]!.data!, contents },
+      resources: {},
+    });
+
+    const loaded = new SimDevice('loader', net.file, false);
+    loaded.receive([row]);
+    expect(loaded.snapshot().deleted[BEN_KEY]).toEqual(BENS_OWNER);
+    expect(loaded.receive([later('s1', 'mallory was here')], mallory).dropped).toHaveLength(1);
+    expect(loaded.annotationAt(BEN_KEY)).toBeNull();
+    loaded.receive([later('s2', 'moderated')], admin);
+    const back = loaded.annotationAt(BEN_KEY)!;
+    expect([back.contents, back.userId, back.modifiedBy]).toEqual(['moderated', 'ben', 'admin']);
+  });
+
+  /**
+   * A random edit within what `context` allows: an admin changes anything,
+   * anyone else only their own annotations. No renames or undos.
+   */
+  function editWithin(
+    device: SimDevice,
+    context: SyncAuthorContext,
+    random: Random,
+  ): SimChange | null {
+    const { identity, scope } = context.author;
+    const shown = device.shownKeys();
+    const choice = random.int(100);
+    if (choice < 20) {
+      return device.create({
+        subtype: random.pick(['square', 'text']),
+        page: random.pick([PAGE_A, PAGE_B]),
+      });
+    }
+    if (choice < 35) {
+      const parents = shown.filter((key) => device.annotationAt(key)!.subtype !== 'popup');
+      return parents.length > 0 ? device.create({ replyTo: random.pick(parents) }) : null;
+    }
+    const theirs = scope.includes('*')
+      ? shown
+      : shown.filter((key) => device.annotationAt(key)!.userId === identity.userId);
+    if (theirs.length === 0) return null;
+    const key = random.pick(theirs);
+    return choice < 70
+      ? device.update(key, { contents: `${device.session} wrote ${random.int(1000)}` })
+      : device.delete(key);
+  }
+
+  it("ends every device the same after random edits, each within its author's rights, delivered in any order", () => {
+    const people = [ben, admin, rita, ron];
+    for (const seed of seedsToRun()) {
+      withSeed(seed, (random) => {
+        const net = new SyncNetwork({
+          devices: people.length,
+          authors: people,
+          prefixes: ['ben-', 'adm-', 'rita-', 'ron-'],
+        });
+        for (let step = 30 + random.int(40); step > 0; step -= 1) {
+          const index = random.int(people.length);
+          net.edit(index, (device) => editWithin(device, people[index]!, random));
+          for (let count = random.int(4); count > 0 && net.pending.length > 0; count -= 1) {
+            net.deliverOne(random, { repeat: 0.25 });
+          }
+        }
+        net.deliverAll(random, { repeat: 0.25 });
+        const [first, ...others] = net.devices.map((device) => device.snapshot());
+        for (const other of others) expect(differences(first!, other)).toEqual([]);
+      });
+    }
+  });
+
+  // Known to end differently: a device applies its own rename or undo as
+  // it made it, while the others check it as its author's write.
+
+  it.fails("an admin's rename of Ben's annotation ends the same on every device", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverAll(new Random(14));
+    net.edit(2, (device) => device.rename(BEN_KEY));
+    net.deliverAll(new Random(14));
+    const renamed = `named:${PAGE_A.objectNumber}:adm-1`;
+    // The admin's device keeps Ben as the author under the new name; the
+    // others apply the new key as the admin's create.
+    expect(net.devices[2]!.annotationAt(renamed)!.author).toBe('Ben');
+    for (const device of honest(net)) expect(device.annotationAt(renamed)!.author).toBe('Ben');
+  });
+
+  it.fails("a rename of Ben's comment keeps Rita's reply with it on every device", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'text' }));
+    net.deliverAll(new Random(15));
+    net.edit(3, (device) => device.create({ replyTo: BEN_KEY }));
+    net.deliverAll(new Random(15));
+    net.edit(0, (device) => device.rename(BEN_KEY));
+    net.deliverAll(new Random(15));
+    const reply = `named:${PAGE_A.objectNumber}:rita-1`;
+    // Ben's device links Rita's reply to the new key. The others refuse
+    // Ben's write to Rita's reply, which then waits for the old key.
+    expect(net.devices[0]!.annotationAt(reply)).not.toBeNull();
+    for (const device of honest(net)) expect(device.annotationAt(reply)).not.toBeNull();
+  });
+
+  it.fails("an admin's undo of a delete of Ben's annotation ends the same on every device", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverAll(new Random(16));
+    net.edit(2, (device) => device.delete(BEN_KEY));
+    net.deliverAll(new Random(16));
+    net.edit(2, (device) => device.undoDelete());
+    net.deliverAll(new Random(16));
+    // The admin's device puts the annotation back as it was, last changed
+    // by Ben; the others apply the undo as the admin's change.
+    expect(net.devices[2]!.annotationAt(BEN_KEY)!.modifiedBy).toBe('ben');
+    for (const device of honest(net)) expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('ben');
+  });
+
+  it("without a name prefix, a reviewer's record later than the author's delete is dropped on every device, in either order", () => {
+    const net = new SyncNetwork({
+      devices: 4,
+      authors: [ben, mallory, rita, ron].map((context) => ({
+        ...context,
+        author: { identity: context.author.identity, scope: context.author.scope },
+      })),
+    });
+    const made = net.edit(0, (device) => device.create({ subtype: 'square' }))!;
+    const key = encodeSyncKey(made.records[0]!.key);
+    net.deliverAll(new Random(13));
+    net.edit(0, (device) => device.delete(key));
+    net.edit(1, (device) => device.update(key, { contents: 'mallory was here' }));
+    net.deliverTo(2, firstFrom(0));
+    net.deliverTo(3, firstFrom(1));
+    net.deliverAll(new Random(13));
+    for (const device of [net.devices[0]!, net.devices[2]!, net.devices[3]!]) {
+      expect(device.annotationAt(key)).toBeNull();
+      expect(droppedOn(device)).toContain('permission-denied');
+    }
+    expect(net.devices[2]!.snapshot()).toEqual(net.devices[3]!.snapshot());
+  });
 });

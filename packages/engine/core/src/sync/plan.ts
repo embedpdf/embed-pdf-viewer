@@ -11,6 +11,7 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
+import { isSyncOwner, syncOwnerOf } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
 import { checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
@@ -27,6 +28,7 @@ import type {
   SyncDrop,
   SyncDropReason,
   SyncKey,
+  SyncOwner,
   SyncRecord,
   SyncRevision,
 } from './types';
@@ -97,6 +99,11 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
   return planner.finish();
 }
 
+/** Where a delete leaves its key: deleted at its revision, with whose annotation it was when the record says. */
+export function deletedEntryOf(record: SyncRecord): SyncKeyEntry {
+  return { rev: record.rev, deleted: true, ...(record.owner ? { owner: record.owner } : {}) };
+}
+
 /** A record that can't be shown yet. */
 export const WAITS = 'waits';
 /** Whether a record can be shown, and which shown popup it would take the place of. */
@@ -119,6 +126,9 @@ export function problemOf(record: SyncRecord, document: SyncDocumentView): SyncD
   if (record?.type !== 'annotation') return 'unsupported-kind';
   if (!isValidSyncRevision(record.rev)) return 'invalid-revision';
   if (!isSyncKey(record.key)) return 'invalid-key';
+  if (record.owner !== undefined && (record.data !== null || !isSyncOwner(record.owner))) {
+    return 'invalid-owner';
+  }
   const key = encodeSyncKey(record.key);
   if (record.key.kind === 'base' && !document.cameWithFile(key)) return 'invalid-key';
   const data = record.data as unknown;
@@ -248,9 +258,16 @@ export class SyncPlanner {
     return this.keys.get(key)?.rev ?? (this.document.cameWithFile(key) ? FILE_REVISION : null);
   }
 
-  /** The annotation `key` names, shown or waiting; `null` when there is none. */
-  existingOf(key: string): SyncAnnotation | null {
-    return this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data ?? null;
+  /**
+   * Whose annotation `key` names: the annotation there, shown or waiting,
+   * or the owner its delete kept; `null` for a key the device has never
+   * seen, or one deleted without an owner.
+   */
+  ownerOf(key: string): SyncOwner | null {
+    const data = this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data;
+    if (data) return syncOwnerOf(data);
+    const entry = this.keys.get(key);
+    return (entry?.deleted && entry.owner) || null;
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
@@ -277,7 +294,7 @@ export class SyncPlanner {
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
   private check(key: string, record: SyncRecord, author: SyncAuthorContext): SyncRecord | null {
-    const verdict = checkSyncRecord(record, this.existingOf(key), author);
+    const verdict = checkSyncRecord(record, this.ownerOf(key), author);
     if (verdict.status === 'refused') {
       this.dropped.push({ record, reason: verdict.reason });
       return null;
@@ -300,9 +317,11 @@ export class SyncPlanner {
     const shown = this.overlay.isShown(key);
     const data = record.data;
     if (data === null) {
-      this.keys.set(key, { rev: record.rev, deleted: true });
+      this.keys.set(key, deletedEntryOf(record));
       this.unwait(key);
       if (shown) this.remove(key);
+      // Records held for the key are now checked against its owner.
+      this.enqueue(key);
       return;
     }
     const placement = this.placementOf(key, data);
@@ -540,7 +559,7 @@ export class SyncPlanner {
 
   private checkUnconfirmed(key: string): void {
     const held = this.unconfirmed.get(key);
-    if (!held || !this.existingOf(key)) return;
+    if (!held || !this.ownerOf(key)) return;
     this.unconfirmed.delete(key);
     for (const { record } of held) {
       this.waitingCount -= 1;

@@ -1,10 +1,14 @@
 import type { SyncAuthorContext } from './rights';
-import type { SyncAnnotation, SyncRecord, SyncRevision } from './types';
+import type { SyncAnnotation, SyncOwner, SyncRecord, SyncRevision } from './types';
 
-/** Where one key stands: the revision of its standing record, and whether that is a delete. */
+/**
+ * Where one key stands: the revision of its standing record, whether that
+ * is a delete, and for a delete whose annotation it was, when that is known.
+ */
 export interface SyncKeyEntry {
   readonly rev: SyncRevision;
   readonly deleted: boolean;
+  readonly owner?: SyncOwner;
 }
 
 /** A local write whose server hasn't answered yet. */

@@ -5,6 +5,7 @@
  * the cheapest checks first.
  */
 import { isSyncKey } from './key';
+import { isSyncOwner } from './owner';
 import {
   SYNC_CHANGE_FORMAT,
   SYNC_CHANGE_VERSION,
@@ -33,7 +34,7 @@ type Payload = 'change' | 'answer';
 
 const CHANGE_FIELDS = ['format', 'version', 'base', 'opId', 'records', 'resources'] as const;
 const ANSWER_FIELDS = ['records', 'none', 'resources'] as const;
-const RECORD_FIELDS = ['type', 'key', 'rev', 'data', 'resources'] as const;
+const RECORD_FIELDS = ['type', 'key', 'rev', 'data', 'owner', 'resources'] as const;
 const RESOURCE_ID_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 /** A resource's entry in the text besides its base64: its id, quotes and separators. */
@@ -221,8 +222,8 @@ function assertBase(base: unknown): void {
 
 /**
  * A record's shape: the fields of a record, a key, a revision of a number
- * and a session, data that is an annotation or `null`, and resources by
- * role that the payload holds.
+ * and a session, data that is an annotation or `null`, an owner on a
+ * delete only, and resources by role that the payload holds.
  */
 function assertRecord(
   payload: Payload,
@@ -254,6 +255,12 @@ function assertRecord(
   const data = record.data;
   if (data !== null && (!isRecord(data) || typeof data.subtype !== 'string')) {
     invalid(payload, `${where} has data that is no annotation`);
+  }
+  if ('owner' in record) {
+    if (data !== null) invalid(payload, `${where} has an owner, which only a delete has`);
+    if (!isSyncOwner(record.owner)) {
+      invalid(payload, `${where} has an owner that is not { author, userId, createdBy, groupId }`);
+    }
   }
   if (!isRecord(record.resources)) invalid(payload, `${where} has no resources`);
   for (const [role, id] of Object.entries(record.resources)) {

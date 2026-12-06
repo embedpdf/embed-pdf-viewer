@@ -28,7 +28,11 @@ describe('planLocalChange', () => {
     const on = device();
     on.delete(NOTE);
     expect([...on.state.waiting.keys()].sort()).toEqual([NOTE_POPUP, REPLY]);
-    expect(on.state.keys.get(NOTE)).toEqual({ rev: { n: 1, session: 'me' }, deleted: true });
+    expect(on.state.keys.get(NOTE)).toEqual({
+      rev: { n: 1, session: 'me' },
+      deleted: true,
+      owner: { author: null, userId: null, createdBy: null, groupId: null },
+    });
   });
 
   it('puts back what an undo brought back as it stands now: deleted elsewhere since, it goes again', () => {

@@ -3,7 +3,7 @@
  * checked with the normal scope rules, as if their session had made it,
  * so a backend can run the same check on its own rows without the PDF.
  */
-import type { SyncAnnotation, SyncRecord } from './types';
+import type { SyncAnnotation, SyncOwner, SyncRecord } from './types';
 import { authorizeAnnotationCreate, authorizeAnnotationUpdate } from '../auth/scope/authority';
 import { checkCollab, collabTargetOf } from '../auth/scope/resolver';
 import type { PdfPermissionFlags, Identity, AnnotationActor } from '../auth/scope/types';
@@ -34,28 +34,36 @@ export interface SyncAuthorContext {
 }
 
 export type SyncRightsVerdict =
-  /** It may be applied, as `record`: stamped as the author's own write would be. */
+  /**
+   * It may be applied, as `record`: stamped as the author's own write
+   * would be, and a delete with whose annotation it deleted.
+   */
   | { readonly status: 'allowed'; readonly record: SyncRecord }
   | { readonly status: 'refused'; readonly reason: 'permission-denied' | 'protected-document' }
   /** It would create an annotation under a name its author may not create: it waits for one to be there. */
   | { readonly status: 'unconfirmed' };
 
 /**
- * Check `record` as its author's write, against `existing`: the annotation
- * its key names, shown or waiting, or `null` when there is none.
+ * Check `record` as its author's write, against `existing`: whose
+ * annotation its key names, as the device knows it. That is the
+ * annotation there, shown or waiting, or the owner a deleted key kept;
+ * `null` when the device knows of none, for a key it has never seen or
+ * one deleted without an owner. The record's own `owner` is never read.
  *
- * - With no annotation there, a record with data creates one: with a name
- *   prefix only under a name that starts with it.
- * - With one there, a record changes it as an update, or deletes it. A
- *   delete is checked for the annotation it names only: what goes with it
- *   was decided where the delete was made.
- * - A delete of an annotation that isn't there removes nothing: under the
- *   author's own prefix, or with no prefix, it is applied; under another
- *   name it waits.
+ * - With an owner, a record is a change to that person's annotation: one
+ *   with data is checked and stamped as an update, so a deleted annotation
+ *   comes back as theirs; a delete is checked as a delete of theirs.
+ * - With none, a record with data creates the annotation: with a name
+ *   prefix only under a name that starts with it, and under any other
+ *   name it waits. A delete of an annotation that isn't there removes
+ *   nothing: under the author's own prefix, or with no prefix, it is
+ *   applied, as the author's own; under another name it waits.
+ * - A delete is checked for the annotation it names only: what goes with
+ *   it was decided where the delete was made.
  */
 export function checkSyncRecord(
   record: SyncRecord,
-  existing: SyncAnnotation | null,
+  existing: SyncOwner | null,
   context: SyncAuthorContext,
 ): SyncRightsVerdict {
   if (protectedCapabilities(context.protection).has('doc.annotate.modify')) {
@@ -65,28 +73,30 @@ export function checkSyncRecord(
   if (!existing && !mayCreate(record, author)) return { status: 'unconfirmed' };
   const grants = { scope: author.scope, permissionFlags: context.permissionFlags };
   const authority = { identity: author.identity, grants };
+  const { owner: _owner, ...rest } = record;
   const data = record.data;
   try {
     if (data === null) {
-      const allowed =
-        !existing ||
-        checkCollab(
+      if (
+        existing &&
+        !checkCollab(
           'delete',
           collabTargetOf(existing),
           author.scope,
           author.identity,
           context.permissionFlags,
-        );
-      return allowed
-        ? { status: 'allowed', record }
-        : { status: 'refused', reason: 'permission-denied' };
+        )
+      ) {
+        return { status: 'refused', reason: 'permission-denied' };
+      }
+      return { status: 'allowed', record: { ...rest, owner: existing ?? ownerAs(author) } };
     }
     if (!existing) {
       const actor = authorizeAnnotationCreate(authority, data.subtype, data.groupId ?? undefined);
-      return { status: 'allowed', record: stamped(record, data, actor, author.identity, null) };
+      return { status: 'allowed', record: stamped(rest, data, actor, author.identity, null) };
     }
     const actor = authorizeAnnotationUpdate(authority, existing, data.groupId);
-    return { status: 'allowed', record: stamped(record, data, actor, author.identity, existing) };
+    return { status: 'allowed', record: stamped(rest, data, actor, author.identity, existing) };
   } catch (error) {
     if (error instanceof EngineError) return { status: 'refused', reason: 'permission-denied' };
     throw error;
@@ -97,6 +107,17 @@ export function checkSyncRecord(
 function mayCreate(record: SyncRecord, author: SyncAuthor): boolean {
   if (author.namePrefix === undefined) return true;
   return record.key.kind === 'named' && record.key.name.startsWith(author.namePrefix);
+}
+
+/** The owner of an annotation `author` would make: theirs, in their group. */
+function ownerAs(author: SyncAuthor): SyncOwner {
+  const { identity } = author;
+  return {
+    author: identity.displayName ?? null,
+    userId: identity.userId ?? null,
+    createdBy: identity.userId ?? null,
+    groupId: identity.groupId ?? null,
+  };
 }
 
 /**
@@ -110,7 +131,7 @@ function stamped(
   data: SyncAnnotation,
   actor: AnnotationActor | undefined,
   identity: Identity,
-  existing: SyncAnnotation | null,
+  existing: SyncOwner | null,
 ): SyncRecord {
   const userId = identity.userId ?? null;
   const attribution = existing
@@ -118,8 +139,8 @@ function stamped(
         author: existing.author,
         userId: existing.userId,
         createdBy: existing.createdBy,
-        modifiedBy: userId ?? existing.modifiedBy,
-        groupId: actor?.groupId ?? existing.groupId ?? null,
+        modifiedBy: userId,
+        groupId: actor?.groupId ?? existing.groupId,
       }
     : {
         author: identity.displayName ?? null,

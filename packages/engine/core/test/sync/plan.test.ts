@@ -21,6 +21,7 @@ import {
 } from '../helpers/syncDevices';
 
 const NOTE = 'named:3:file-note';
+const NO_OWNER = { author: null, userId: null, createdBy: null, groupId: null };
 const NOTE_POPUP = 'base:3:obj:11';
 const REPLY = 'named:3:file-reply';
 
@@ -104,6 +105,11 @@ describe('planSyncApply', () => {
       [record('named:3:a', [1, 's'], { subtype: 'unsupported' }), 'unsupported-kind'],
       [record('named:3:a', [1, 's'], { subtype: 7 }), 'unsupported-kind'],
       [{ ...record('named:3:a', [1, 's']), type: 'form' as never }, 'unsupported-kind'],
+      [{ ...record('named:3:a', [1, 's']), owner: NO_OWNER }, 'invalid-owner'],
+      [
+        { ...record('named:3:a', [1, 's'], null), owner: { userId: 'x' } as never },
+        'invalid-owner',
+      ],
     ];
     const on = device();
     const result = on.receive(cases.map(([item]) => item));
@@ -258,6 +264,32 @@ describe('planSyncApply', () => {
       while (order.length > 0) on.receive(order.splice(0, 1 + random.int(5)));
       expect(on.snapshot()).toEqual(expected);
     }
+  });
+});
+
+describe('planSyncApply and owners', () => {
+  const owner = { author: 'Ann', userId: 'ann', createdBy: 'ann', groupId: null };
+
+  it('keeps the owner a trusted delete names', () => {
+    const on = device();
+    on.receive([{ ...record(NOTE, [1, 'x'], null), owner }]);
+    expect(on.state.keys.get(NOTE)).toEqual({ rev: { n: 1, session: 'x' }, deleted: true, owner });
+    on.receive([record('named:3:none', [1, 'x'], null)]);
+    expect(on.state.keys.get('named:3:none')).toEqual({
+      rev: { n: 1, session: 'x' },
+      deleted: true,
+    });
+  });
+
+  it('takes the owner of a delete applied as an author from what is there, not from the record', () => {
+    const on = device();
+    const as = {
+      author: { identity: { userId: 'admin', displayName: 'Admin' }, scope: ['*'] },
+      permissionFlags: permissionFlagsOf(null),
+      protection: null,
+    };
+    on.receive([{ ...record(NOTE, [1, 'x'], null), owner }], as);
+    expect(on.state.keys.get(NOTE)!.owner).toEqual(NO_OWNER);
   });
 });
 

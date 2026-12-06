@@ -30,6 +30,7 @@ import type {
   SyncAnswer,
   SyncApplyResult,
   SyncKey,
+  SyncOwner,
   SyncRecord,
   SyncRevision,
 } from '../../src/sync/types';
@@ -102,6 +103,16 @@ const sameRef = (left: AnnotationRef | null | undefined, right: AnnotationRef | 
 const asAnnotation = (annotation: SimAnnotation) => annotation as unknown as Annotation;
 const clone = <T>(value: T): T => structuredClone(value);
 
+/** An annotation's attribution when nobody is named in it, as a read returns it. */
+const NO_ATTRIBUTION = {
+  author: null,
+  userId: null,
+  createdBy: null,
+  modifiedBy: null,
+  groupId: null,
+  importedBy: null,
+};
+
 /**
  * The file every device opens: a note with its popup and a reply, a
  * square and a popup without a name, two annotations that share a name, a
@@ -110,7 +121,7 @@ const clone = <T>(value: T): T => structuredClone(value);
 export function fileAnnotations(): SimAnnotation[] {
   const note = objectRef(PAGE_A, 10);
   const notePopup = objectRef(PAGE_A, 11);
-  const base = { reply: null, popup: null, contents: 'from the file' };
+  const base = { reply: null, popup: null, contents: 'from the file', ...NO_ATTRIBUTION };
   return [
     {
       ...base,
@@ -541,7 +552,7 @@ export class SimDevice {
 
   private attribution(): Record<string, unknown> {
     const identity = this.author?.author.identity;
-    if (!identity) return {};
+    if (!identity) return NO_ATTRIBUTION;
     return {
       author: identity.displayName ?? null,
       userId: identity.userId ?? null,
@@ -729,13 +740,19 @@ export class SimDevice {
     )) {
       waiting[key] = { rev: record.rev, data: record.data };
     }
-    return normalized({ shown, waiting });
+    const deleted: Record<string, SyncOwner | null> = {};
+    for (const [key, entry] of this.state.keys) {
+      if (entry.deleted) deleted[key] = entry.owner ?? null;
+    }
+    return normalized({ shown, waiting, deleted });
   }
 }
 
 export interface DeviceSnapshot {
   readonly shown: Record<string, SyncAnnotation>;
   readonly waiting: Record<string, { rev: SyncRevision; data: SyncAnnotation | null }>;
+  /** By deleted key, whose annotation it was, when that is known. */
+  readonly deleted: Record<string, SyncOwner | null>;
 }
 
 /** Without `undefined` fields and with every object's fields sorted, so two snapshots compare by what they hold. */
@@ -790,10 +807,13 @@ export function expectedOf(
     const fromFile = popups.filter((key) => file.shown.has(key)).sort();
     shown.add((fromFile.length > 0 ? fromFile : [...popups].sort())[0]!);
   }
-  const snapshot: DeviceSnapshot = { shown: {}, waiting: {} };
+  const snapshot: DeviceSnapshot = { shown: {}, waiting: {}, deleted: {} };
   for (const [key, record] of [...candidates].sort(([left], [right]) => (left < right ? -1 : 1))) {
     if (shown.has(key)) snapshot.shown[key] = record.data!;
     else snapshot.waiting[key] = { rev: record.rev, data: record.data };
+  }
+  for (const [key, record] of records) {
+    if (record.data === null) snapshot.deleted[key] = record.owner ?? null;
   }
   return normalized(snapshot);
 }
@@ -1028,6 +1048,8 @@ export function differences(expected: DeviceSnapshot, actual: DeviceSnapshot): s
     ...Object.keys(actual.shown),
     ...Object.keys(expected.waiting),
     ...Object.keys(actual.waiting),
+    ...Object.keys(expected.deleted),
+    ...Object.keys(actual.deleted),
   ]);
   for (const key of [...keys].sort()) {
     const want = JSON.stringify(expected.shown[key] ?? null);
@@ -1037,6 +1059,11 @@ export function differences(expected: DeviceSnapshot, actual: DeviceSnapshot): s
     const haveWaiting = JSON.stringify(actual.waiting[key] ?? null);
     if (wantWaiting !== haveWaiting)
       problems.push(`waiting ${key}: expected ${wantWaiting}, got ${haveWaiting}`);
+    const wantDeleted =
+      key in expected.deleted ? JSON.stringify(expected.deleted[key]) : 'not deleted';
+    const haveDeleted = key in actual.deleted ? JSON.stringify(actual.deleted[key]) : 'not deleted';
+    if (wantDeleted !== haveDeleted)
+      problems.push(`deleted ${key}: expected ${wantDeleted}, got ${haveDeleted}`);
   }
   return problems;
 }

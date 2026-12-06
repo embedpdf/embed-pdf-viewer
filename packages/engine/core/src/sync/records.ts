@@ -4,9 +4,10 @@
  * same.
  */
 import { encodeSyncKey } from './key';
+import { syncOwnerOf } from './owner';
 import { nextSyncRevision } from './revision';
 import { highestSeenOf, type SyncShown, type SyncState } from './state';
-import type { SyncAnnotation, SyncKey, SyncRecord } from './types';
+import type { SyncAnnotation, SyncKey, SyncOwner, SyncRecord } from './types';
 import type { Annotation } from '../annotation/kinds';
 import type { AnnotationResourceRole } from '../annotation/resources';
 import type { DocumentEvent } from '../events/DocumentEvent';
@@ -72,8 +73,9 @@ export interface SyncLocalChange {
  * - each annotation made, changed or deleted is one record, its whole
  *   state, under its key; a change that writes one annotation twice sends
  *   its last state;
- * - a delete is a record for the annotation it names only; what went with
- *   it waits for it on every device, and comes back with it;
+ * - a delete is a record for the annotation it names only, with whose
+ *   annotation it was; what went with it waits for it on every device,
+ *   and comes back with it;
  * - an undo of a delete is a record for the annotation it names; what came
  *   back with it follows from its own records;
  * - a rename is a delete of the old key and a record under the new one,
@@ -102,11 +104,15 @@ export function recordsOf(
   };
   const remove = (ref: AnnotationRef) => gone.set(annotationKey(ref), ref);
 
-  const latest = new Map<string, { key: SyncKey; annotation: Annotation | null }>();
-  const write = (key: SyncKey, annotation: Annotation | null) => {
+  // A delete keeps whose annotation it removed.
+  const latest = new Map<
+    string,
+    { key: SyncKey; annotation: Annotation | null; owner: SyncOwner | null }
+  >();
+  const write = (key: SyncKey, annotation: Annotation | null, owner: SyncOwner | null = null) => {
     const text = encodeSyncKey(key);
     latest.delete(text);
-    latest.set(text, { key, annotation });
+    latest.set(text, { key, annotation, owner });
   };
   const removed = new Map<string, { key: SyncKey; annotation: Annotation }>();
   const restored = new Map<string, SyncKey>();
@@ -128,7 +134,7 @@ export function recordsOf(
         const current = isSynced(annotation) ? keyOf(annotation.ref) : null;
         if (!current) break;
         if (current.kind === 'named' && annotation.nm !== null && annotation.nm !== current.name) {
-          write(current, null);
+          write(current, null, syncOwnerOf(annotation));
           const renamed: SyncKey = { kind: 'named', page: current.page, name: annotation.nm };
           assign(annotation.ref, renamed);
           write(renamed, annotation);
@@ -149,8 +155,8 @@ export function recordsOf(
         const [named, ...members] = event.deleted;
         const key = named ? keyOf(named) : null;
         if (!named || !key) break;
-        write(key, null);
         const deleted = context.annotationOf(named);
+        write(key, null, deleted ? syncOwnerOf(deleted) : null);
         for (const link of deleted ? linksOf(deleted, keyOf) : []) {
           unlinked.set(encodeSyncKey(link), link);
         }
@@ -189,9 +195,18 @@ export function recordsOf(
     data: syncAnnotationOf(annotation, keyOf, (ref) => context.annotationOf(ref)),
     resources: context.resourcesOf(annotation),
   });
-  const records: SyncRecord[] = [...latest].map(([text, { key, annotation }]) => {
+  const records: SyncRecord[] = [...latest].map(([text, { key, annotation, owner }]) => {
     const rev = nextSyncRevision(highestSeenOf(state, text), context.session);
-    if (!annotation) return { type: 'annotation', key, rev, data: null, resources: {} };
+    if (!annotation) {
+      return {
+        type: 'annotation',
+        key,
+        rev,
+        data: null,
+        ...(owner ? { owner } : {}),
+        resources: {},
+      };
+    }
     return { type: 'annotation', key, rev, ...shownOf(annotation) };
   });
   return {

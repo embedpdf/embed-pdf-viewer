@@ -474,6 +474,7 @@ export type {
   SyncDrop,
   SyncDropReason,
   SyncKey,
+  SyncOwner,
   SyncRecord,
   SyncReply,
   SyncRevision,
@@ -481,6 +482,7 @@ export type {
 } from './sync/types';
 export { SYNC_CHANGE_FORMAT, SYNC_CHANGE_VERSION } from './sync/types';
 export { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './sync/key';
+export { isSyncOwner, syncOwnerOf } from './sync/owner';
 export {
   compareSyncRevisions,
   FILE_REVISION,

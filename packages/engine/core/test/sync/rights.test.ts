@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { permissionFlagsOf } from '../../src/auth/scope';
 import { toPageRef } from '../../src/identity/PageRef';
+import { syncOwnerOf } from '../../src/sync/owner';
 import { checkSyncRecord, type SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncAnnotation, SyncKey, SyncRecord } from '../../src/sync/types';
 
@@ -153,6 +154,50 @@ describe('checkSyncRecord', () => {
     ).toEqual({
       status: 'refused',
       reason: 'protected-document',
+    });
+  });
+
+  it('checks a record for a deleted key against the owner it kept: an update, never a create, never held', () => {
+    const owner = { author: 'BEN', userId: 'ben', createdBy: 'ben', groupId: 'g1' };
+    const mallory = context('mallory', selfOnly, 'mal-');
+    expect(checkSyncRecord(record(named('ben-1'), {}), owner, mallory)).toEqual({
+      status: 'refused',
+      reason: 'permission-denied',
+    });
+    expect(checkSyncRecord(record(named('ben-1'), null), owner, mallory)).toEqual({
+      status: 'refused',
+      reason: 'permission-denied',
+    });
+    const back = checkSyncRecord(
+      record(named('ben-1'), { contents: 'back' }),
+      owner,
+      context('admin', ['*'], 'adm-'),
+    );
+    expect(back.status).toBe('allowed');
+    expect(back.status === 'allowed' ? back.record.data : null).toMatchObject({
+      userId: 'ben',
+      author: 'BEN',
+      createdBy: 'ben',
+      modifiedBy: 'admin',
+      groupId: 'g1',
+    });
+  });
+
+  it("gives an allowed delete the owner of what is there, never the record's own", () => {
+    const forged = {
+      ...record(named('ben-1'), null),
+      owner: { author: 'X', userId: 'x', createdBy: 'x', groupId: null },
+    };
+    const ben = context('ben', selfOnly, 'ben-');
+    const there = checkSyncRecord(forged, syncOwnerOf(bens), ben);
+    expect(there.status === 'allowed' ? there.record.owner : null).toEqual(syncOwnerOf(bens));
+    // A key never seen, under the author's own name: the author's own.
+    const unseen = checkSyncRecord(forged, null, ben);
+    expect(unseen.status === 'allowed' ? unseen.record.owner : null).toEqual({
+      author: 'BEN',
+      userId: 'ben',
+      createdBy: 'ben',
+      groupId: 'g1',
     });
   });
 });

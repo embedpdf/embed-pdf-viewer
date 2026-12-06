@@ -56,6 +56,18 @@ type SyncAnnotationOf<A> = A extends { readonly subtype: 'popup' }
   : Omit<A, 'ref' | 'popup' | 'reply'> & { reply: SyncReply | null };
 
 /**
+ * Whose annotation a delete removed: the facts a scope check reads of an
+ * annotation, kept after it is gone so a later record for its key is
+ * checked against the same person.
+ */
+export interface SyncOwner {
+  readonly author: string | null;
+  readonly userId: string | null;
+  readonly createdBy: string | null;
+  readonly groupId: string | null;
+}
+
+/**
  * An annotation as a record carries it: as a read returns it, without its
  * ref, and every link to another annotation by its key. A note's `popup`,
  * which the engine keeps from the popup's `parent`, is left out, so each
@@ -73,6 +85,11 @@ export interface SyncRecord {
   readonly rev: SyncRevision;
   /** `null`: deleted. A deleted key keeps its revision, so an older record can't bring it back. */
   readonly data: SyncAnnotation | null;
+  /**
+   * On a delete only: whose annotation it was. Applied as an author it is
+   * never read: the device knows whose annotation it deleted.
+   */
+  readonly owner?: SyncOwner;
   /** The bytes beside the data, by role: a stamp's drawing, an attached file. */
   readonly resources: Readonly<Partial<Record<AnnotationResourceRole, ResourceId>>>;
 }
@@ -118,6 +135,8 @@ export type SyncDropReason =
   | 'invalid-key'
   /** It links to itself, or to an annotation on another page: replies and popups are on their parent's page. */
   | 'invalid-link'
+  /** An owner on a record that is no delete, or one that isn't an owner. */
+  | 'invalid-owner'
   /** A widget or a kind the engine doesn't model: widgets travel with their form field. */
   | 'unsupported-kind'
   /** Applied as an author, whose scope doesn't allow it. */

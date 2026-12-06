@@ -34,6 +34,7 @@ async function change(): Promise<SyncChange> {
     key: { kind: 'base', ref: { kind: 'baseIndex', page, baseIndex: 0 } },
     rev: { n: 1, session: 's' },
     data: null,
+    owner: { author: 'Ann', userId: 'ann', createdBy: 'ann', groupId: null },
     resources: {},
   };
   return {
@@ -86,6 +87,10 @@ describe('stringifySyncChange and parseSyncChange', () => {
       (value) => (value.records[1].resources = { appearance: `sha256-${'b'.repeat(64)}` }),
       (value) => (value.records[0].resources = {}),
       (value) => (value.resources = { 'not-an-id': 'AQID' }),
+      (value) => (value.records[0].owner = value.records[1].owner),
+      (value) => (value.records[1].owner = { userId: 'ann' }),
+      (value) => (value.records[1].owner = { ...value.records[1].owner, extra: 1 }),
+      (value) => (value.records[1].owner = { ...value.records[1].owner, groupId: 7 }),
     ];
     for (const edit of cases)
       await expect(parseSyncChange(await edited(edit))).rejects.toThrow(invalid);

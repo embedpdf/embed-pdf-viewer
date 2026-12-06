@@ -84,11 +84,15 @@ const restored = (...items: Annotation[]) =>
     meta: { changedRefs: items.map((item) => item.ref) },
   });
 
-/** A note with a popup and a reply, each under its own name. */
+/** Ann's attribution, as a read returns it. */
+const ANNS = { author: 'Ann', userId: 'ann', createdBy: 'ann', modifiedBy: 'bob', groupId: 'g1' };
+const ANNS_OWNER = { author: 'Ann', userId: 'ann', createdBy: 'ann', groupId: 'g1' };
+
+/** Ann's note with a popup and a reply, each under its own name. */
 function thread(): Document {
   const document = new Document();
   document.add(
-    annotation(10, { subtype: 'text', nm: 'note', popup: ref(11), open: true }),
+    annotation(10, { subtype: 'text', nm: 'note', popup: ref(11), open: true, ...ANNS }),
     named('note'),
   );
   document.add(annotation(11, { subtype: 'popup', parent: ref(10), open: true }), named('popup'));
@@ -196,6 +200,7 @@ describe('recordsOf', () => {
         type: 'annotation',
         key: named('note'),
         rev: { n: 1, session: 's' },
+        owner: ANNS_OWNER,
         data: null,
         resources: {},
       },
@@ -235,7 +240,13 @@ describe('recordsOf', () => {
 
   it('sends a rename as a delete of the old key and a record under the new one, with what links to it', () => {
     const document = thread();
-    const renamed = annotation(10, { subtype: 'text', nm: 'renamed', popup: ref(11), open: true });
+    const renamed = annotation(10, {
+      subtype: 'text',
+      nm: 'renamed',
+      popup: ref(11),
+      open: true,
+      ...ANNS,
+    });
     document.add(renamed, named('note'));
     const change = recordsOf([updated(renamed)], emptySyncState(), document.context);
     expect(
@@ -246,6 +257,8 @@ describe('recordsOf', () => {
       ['named:3:popup', false],
       ['named:3:reply', false],
     ]);
+    expect(change.records[0]!.owner).toEqual(ANNS_OWNER);
+    expect(change.records[1]).not.toHaveProperty('owner');
     expect(change.records[2]!.data).toHaveProperty('parent', named('renamed'));
     expect(change.records[3]!.data!.reply!.to).toEqual(named('renamed'));
     expect(change.keys).toEqual([{ ref: ref(10), key: named('renamed') }]);
