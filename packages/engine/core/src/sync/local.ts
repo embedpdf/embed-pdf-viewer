@@ -1,7 +1,6 @@
 import { encodeSyncKey } from './key';
 import { deletedEntryOf, SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
 import type { SyncLocalChange } from './records';
-import { FILE_REVISION } from './revision';
 import type { SyncDocumentView, SyncState } from './state';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
 
@@ -35,16 +34,8 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
   );
   for (const removed of input.change.removed) {
     const key = encodeSyncKey(removed.key);
-    const entry = planner.keys.get(key);
-    if (entry?.deleted) continue;
-    const record = {
-      type: 'annotation' as const,
-      key: removed.key,
-      rev: entry?.rev ?? FILE_REVISION,
-      data: removed.data,
-      resources: removed.resources,
-    };
-    if (!planner.hasRoomToWait(key, record)) continue;
+    const record = planner.asItStands(key, removed.data, removed.resources);
+    if (!record || !planner.hasRoomToWait(key, record)) continue;
     planner.keys.set(key, { rev: record.rev, deleted: false });
     planner.wait(key, record);
   }

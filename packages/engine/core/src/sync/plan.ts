@@ -259,6 +259,22 @@ export class SyncPlanner {
   }
 
   /**
+   * `key`'s annotation as it stands, to wait while it is out of the
+   * document: under the revision of what stands for it. `null` when its
+   * delete stands, or nothing does, as for a create the server refused:
+   * then it goes.
+   */
+  asItStands(
+    key: string,
+    data: SyncAnnotation,
+    resources: SyncRecord['resources'],
+  ): SyncRecord | null {
+    const rev = this.standingOf(key);
+    if (rev === null || this.keys.get(key)?.deleted) return null;
+    return { type: 'annotation', key: decodeSyncKey(key)!, rev, data, resources };
+  }
+
+  /**
    * What the device knows of the annotation `key` names: the annotation
    * there, shown or waiting, or the owner its delete kept; `null` for a
    * key the device has never seen, or one deleted without an owner.
@@ -414,7 +430,7 @@ export class SyncPlanner {
   /**
    * Take `key` out of the document with everything that links to it, as a
    * delete does. What goes with it waits, as it stands, unless its own
-   * delete stands.
+   * delete stands or nothing stands for it.
    */
   remove(key: string): void {
     this.takeOut(key, false);
@@ -433,17 +449,10 @@ export class SyncPlanner {
       members: members.map((member) => decodeSyncKey(member)!),
     });
     for (const member of keyWaits ? members : members.slice(1)) {
-      const entry = this.keys.get(member);
-      if (entry?.deleted) continue;
       const shown = this.overlay.shownOf(member)!;
-      const rev = entry?.rev ?? FILE_REVISION;
-      const record: SyncRecord = this.waiting.get(member) ?? {
-        type: 'annotation',
-        key: decodeSyncKey(member)!,
-        rev,
-        data: shown.data,
-        resources: shown.resources,
-      };
+      const standing = this.asItStands(member, shown.data, shown.resources);
+      if (!standing) continue;
+      const record = this.waiting.get(member) ?? standing;
       if (!this.hasRoomToWait(member, record)) {
         this.dropped.push({ record, reason: 'waiting-full' });
         continue;

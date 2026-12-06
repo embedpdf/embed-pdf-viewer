@@ -15,7 +15,7 @@ import { Random, randomRun, SyncNetwork, withSeed } from '../helpers/syncDevices
 
 const FIXED_SEEDS = [
   1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 42, 99, 1234, 4321, 65535,
-  20261206, 31337, 271828, 314159, 8675309,
+  20261206, 31337, 271828, 314159, 8675309, 989769984,
 ];
 
 function seedsToRun(): number[] {
@@ -27,6 +27,7 @@ function seedsToRun(): number[] {
 }
 
 const NOTE = 'named:3:file-note';
+const REPLY = 'named:3:file-reply';
 
 describe('the sync gate with a server', () => {
   it("ends every device as the server's rows are, after random edits, refusals, and answers in any order", () => {
@@ -107,6 +108,33 @@ describe('the sync gate with a server', () => {
     network.expectConverged();
     for (const device of network.devices) expect(device.annotationAt(key)).toBeNull();
     expect(network.server!.rows.has(key)).toBe(false);
+  });
+
+  it('a reply the server refused stays gone when an undo brings back its comment, whose own parent is deleted elsewhere since', () => {
+    const network = new SyncNetwork({ devices: 2, server: true });
+    const device = network.devices[0]!;
+    const reply = network.edit(0, (on) => on.create({ replyTo: REPLY }))!;
+    const replyKey = encodeSyncKey(reply.records[0]!.key);
+    // The delete takes the reply with it, and it waits; then the server refuses the reply.
+    network.edit(0, (on) => on.delete(REPLY));
+    expect(device.state.waiting.has(replyKey)).toBe(true);
+    network.deliverToServer((opId) => opId === reply.opId);
+    network.deliverAll(new Random(7));
+    expect(device.state.waiting.has(replyKey)).toBe(false);
+    // The comment's own parent is deleted elsewhere, and then the delete is undone: the
+    // comment waits for its parent, and the reply goes, as nothing stands for it.
+    network.edit(1, (on) => on.delete(NOTE));
+    network.deliverAll(new Random(8));
+    network.edit(0, (on) => on.undoDelete());
+    expect(device.state.waiting.has(REPLY)).toBe(true);
+    network.deliverAll(new Random(9));
+    network.expectConverged();
+    for (const each of network.devices) {
+      expect(each.annotationAt(replyKey)).toBeNull();
+      expect(each.state.keys.has(replyKey)).toBe(false);
+      expect(each.state.waiting.has(replyKey)).toBe(false);
+      expect(each.state.keptAside.has(replyKey)).toBe(false);
+    }
   });
 
   it('a refused delete of a comment with replies brings the comment and its replies back', () => {
