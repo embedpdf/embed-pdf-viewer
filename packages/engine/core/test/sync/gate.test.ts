@@ -282,6 +282,11 @@ describe('the sync gate with authors', () => {
   const admin = contextOf({ userId: 'admin', displayName: 'Admin' }, ['*'], 'adm-');
   const rita = contextOf({ userId: 'rita', displayName: 'Rita' }, selfOnly, 'rita-');
   const ron = contextOf({ userId: 'ron', displayName: 'Ron' }, selfOnly, 'ron-');
+  const kiosk: SyncAuthorContext = {
+    author: { identity: { displayName: 'Kiosk' }, scope: ['*'], namePrefix: 'kiosk-' },
+    permissionFlags: flags,
+    protection: null,
+  };
   const BENS_OWNER = { author: 'Ben', userId: 'ben', createdBy: 'ben', groupId: null };
 
   /**
@@ -493,6 +498,58 @@ describe('the sync gate with authors', () => {
       });
     }
   });
+
+  it("a change by a writer with no user id keeps who last changed Ben's annotation, on every device, in either order", () => {
+    const net = new SyncNetwork({
+      devices: 4,
+      authors: [ben, kiosk, rita, ron],
+      prefixes: ['ben-', 'kiosk-', 'rita-', 'ron-'],
+    });
+    net.edit(0, (device) => device.create({ subtype: 'square' }));
+    net.deliverTo(1);
+    net.edit(1, (device) => device.update(BEN_KEY, { contents: 'from the kiosk' }));
+    // Rita has Ben's annotation first; Ron the kiosk's change, which waits for it.
+    net.deliverTo(2, firstFrom(0));
+    net.deliverTo(3, firstFrom(1));
+    net.deliverAll(new Random(17));
+    for (const device of net.devices) {
+      const annotation = device.annotationAt(BEN_KEY)!;
+      expect([annotation.contents, annotation.userId, annotation.modifiedBy]).toEqual([
+        'from the kiosk',
+        'ben',
+        'ben',
+      ]);
+    }
+    const [first, ...others] = net.devices.map((device) => device.snapshot());
+    for (const other of others) expect(other).toEqual(first);
+  });
+
+  // Known to end differently: who last changed an annotation is kept from
+  // the annotation each device has when a writer with no user id changes
+  // it, which is not the same everywhere when an earlier change arrives
+  // after it.
+  it.fails(
+    'a change by a writer with no user id ends the same on a device that has it before the change it follows',
+    () => {
+      const net = new SyncNetwork({
+        devices: 4,
+        authors: [ben, kiosk, admin, rita],
+        prefixes: ['ben-', 'kiosk-', 'adm-', 'rita-'],
+      });
+      net.edit(0, (device) => device.create({ subtype: 'square' }));
+      net.deliverAll(new Random(18));
+      net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
+      net.deliverTo(1);
+      net.edit(1, (device) => device.update(BEN_KEY, { contents: 'from the kiosk' }));
+      // Rita has the kiosk's change before the admin's, which it follows.
+      net.deliverTo(3, firstFrom(1));
+      net.deliverAll(new Random(18));
+      expect(net.devices[1]!.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
+      for (const device of net.devices) {
+        expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
+      }
+    },
+  );
 
   // Known to end differently: a device applies its own rename or undo as
   // it made it, while the others check it as its author's write.

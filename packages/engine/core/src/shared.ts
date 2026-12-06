@@ -473,6 +473,7 @@ export type {
   SyncChange,
   SyncDrop,
   SyncDropReason,
+  SyncExisting,
   SyncKey,
   SyncOwner,
   SyncRecord,

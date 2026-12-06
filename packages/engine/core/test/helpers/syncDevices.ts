@@ -617,7 +617,9 @@ export class SimDevice {
     const annotation = this.annotationAt(key);
     if (!annotation) return null;
     Object.assign(annotation, patch);
-    if (this.author) annotation.modifiedBy = this.author.author.identity.userId ?? null;
+    // As the engine's update: who changed it, when the writer has a user id.
+    const userId = this.author?.author.identity.userId;
+    if (userId) annotation.modifiedBy = userId;
     return this.commit([
       this.event('annotations.updated', annotation.page, {
         annotation: asAnnotation(clone(annotation)),

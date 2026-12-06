@@ -11,7 +11,7 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
-import { isSyncOwner, syncOwnerOf } from './owner';
+import { isSyncOwner } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
 import { checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
@@ -27,8 +27,8 @@ import type {
   SyncApplyResult,
   SyncDrop,
   SyncDropReason,
+  SyncExisting,
   SyncKey,
-  SyncOwner,
   SyncRecord,
   SyncRevision,
 } from './types';
@@ -259,15 +259,15 @@ export class SyncPlanner {
   }
 
   /**
-   * Whose annotation `key` names: the annotation there, shown or waiting,
-   * or the owner its delete kept; `null` for a key the device has never
-   * seen, or one deleted without an owner.
+   * What the device knows of the annotation `key` names: the annotation
+   * there, shown or waiting, or the owner its delete kept; `null` for a
+   * key the device has never seen, or one deleted without an owner.
    */
-  ownerOf(key: string): SyncOwner | null {
+  existingOf(key: string): SyncExisting | null {
     const data = this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data;
-    if (data) return syncOwnerOf(data);
+    if (data) return { kind: 'annotation', data };
     const entry = this.keys.get(key);
-    return (entry?.deleted && entry.owner) || null;
+    return entry?.deleted && entry.owner ? { kind: 'deleted', owner: entry.owner } : null;
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
@@ -294,7 +294,7 @@ export class SyncPlanner {
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
   private check(key: string, record: SyncRecord, author: SyncAuthorContext): SyncRecord | null {
-    const verdict = checkSyncRecord(record, this.ownerOf(key), author);
+    const verdict = checkSyncRecord(record, this.existingOf(key), author);
     if (verdict.status === 'refused') {
       this.dropped.push({ record, reason: verdict.reason });
       return null;
@@ -559,7 +559,7 @@ export class SyncPlanner {
 
   private checkUnconfirmed(key: string): void {
     const held = this.unconfirmed.get(key);
-    if (!held || !this.ownerOf(key)) return;
+    if (!held || !this.existingOf(key)) return;
     this.unconfirmed.delete(key);
     for (const { record } of held) {
       this.waitingCount -= 1;

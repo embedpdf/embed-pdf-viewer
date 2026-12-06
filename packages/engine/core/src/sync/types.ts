@@ -68,6 +68,15 @@ export interface SyncOwner {
 }
 
 /**
+ * What a device knows of the annotation a key names, to check a record
+ * for it as its author's write: the annotation, shown or waiting, or,
+ * when its key is deleted, only whose it was.
+ */
+export type SyncExisting =
+  | { readonly kind: 'annotation'; readonly data: SyncAnnotation }
+  | { readonly kind: 'deleted'; readonly owner: SyncOwner };
+
+/**
  * An annotation as a record carries it: as a read returns it, without its
  * ref, and every link to another annotation by its key. A note's `popup`,
  * which the engine keeps from the popup's `parent`, is left out, so each
