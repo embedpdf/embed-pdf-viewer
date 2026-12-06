@@ -53,6 +53,22 @@ describe('planLocalChange', () => {
     expect(on.annotationAt(REPLY)).toBeNull();
   });
 
+  it('writes what an undo brought back only where what stands for it differs from what came back', () => {
+    const on = device();
+    on.delete(NOTE);
+    const reply = on.state.waiting.get(REPLY)!;
+    on.receive([
+      { ...reply, rev: { n: 1, session: 'other' }, data: { ...reply.data!, contents: 'later' } },
+    ]);
+    on.undo();
+    const written = on.plans
+      .at(-1)!
+      .writes.map((write) => encodeSyncKey(write.type === 'remove' ? write.key : write.record.key));
+    expect(written).toEqual([REPLY]);
+    expect(on.annotationAt(REPLY)!.contents).toBe('later');
+    expect(on.annotationAt(NOTE_POPUP)).not.toBeNull();
+  });
+
   it('lets an annotation an undo brought back wait when what it links to has gone since', () => {
     const on = device();
     on.delete(REPLY);

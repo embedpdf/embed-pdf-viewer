@@ -746,20 +746,16 @@ describe('the sync gate with authors', () => {
     }
   });
 
-  // Known to write it once more: what came back with the annotation an
-  // undo named is shown from its waiting record with an update, also when
-  // that record is what the undo put back. The document ends the same.
-  it.fails(
-    "on the device that undid, sync has nothing to write for Rita's reply when what came back is what stands for it",
-    () => {
-      const net = network();
-      const replyKey = thread(net, 23);
-      net.edit(2, (device) => device.delete(BEN_KEY));
-      net.deliverAll(new Random(23));
-      net.edit(2, (device) => device.undo());
-      expect(writtenBy(net.devices[2]!)).not.toContain(replyKey);
-    },
-  );
+  it("on the device that undid, sync has nothing to write for Rita's reply when what came back is what stands for it", () => {
+    const net = network();
+    const replyKey = thread(net, 23);
+    net.edit(2, (device) => device.delete(BEN_KEY));
+    net.deliverAll(new Random(23));
+    net.edit(2, (device) => device.undo());
+    expect(writtenBy(net.devices[2]!)).not.toContain(replyKey);
+    net.deliverAll(new Random(23));
+    expectHonestAgree(net);
+  });
 
   it("Rita's change to her reply while Ben's comment is deleted stands after the admin's undo, on every device, in either order", () => {
     for (const undoFirst of [true, false]) {

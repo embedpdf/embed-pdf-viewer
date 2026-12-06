@@ -32,6 +32,7 @@ import type {
   SyncRecord,
   SyncRevision,
 } from './types';
+import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { pageRefsEqual } from '../identity/PageRef';
@@ -366,7 +367,8 @@ export class SyncPlanner {
   /**
    * Bring a shown annotation in line with what stands for its key, after a
    * local write put it back: what waits for it, or its delete, or nothing,
-   * where a server refused the write that made it.
+   * where a server refused the write that made it. When the document shows
+   * what waits for it already, there is nothing to write.
    */
   reconcile(key: string): void {
     const record = this.waiting.get(key);
@@ -377,10 +379,24 @@ export class SyncPlanner {
         return;
       }
       this.unwait(key);
-      this.show(key, record, placement.holder, 'update');
+      if (!this.showsAlready(key, record)) this.show(key, record, placement.holder, 'update');
+      else if (placement.holder) this.displace(placement.holder);
     } else if (this.keys.get(key)?.deleted || this.standingOf(key) === null) {
       this.remove(key);
     }
+  }
+
+  /**
+   * Whether the document shows `record`'s data and resources under `key`,
+   * equal as the engine judges a write that changes nothing.
+   */
+  private showsAlready(key: string, record: SyncRecord): boolean {
+    const shown = this.overlay.shownOf(key);
+    return (
+      shown !== null &&
+      semanticEqual(shown.data, record.data) &&
+      semanticEqual(shown.resources, record.resources)
+    );
   }
 
   /** Whether `data` under `key` can be shown, and which shown popup it takes the place of. */
