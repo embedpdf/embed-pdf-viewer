@@ -708,31 +708,113 @@ describe('the sync gate with authors', () => {
     expectHonestAgree(net);
   });
 
-  // Known to say who changed the reply before the delete: an undo of a
-  // delete sends a record for the annotation it names only, and what came
-  // back with it shows what stands for it. So on the device that undid,
-  // sync writes the reply back over the undo's own, and every device ends
-  // with the reply as it stood before the delete.
+  /** The keys the latest plan on `device` writes, a remove included. */
+  const writtenBy = (device: SimDevice) =>
+    device.plans
+      .at(-1)!
+      .writes.map((write) => encodeSyncKey(write.type === 'remove' ? write.key : write.record.key));
+
+  /** Ben's comment with Rita's reply, on every device. */
+  function thread(net: SyncNetwork, seed: number): string {
+    const comment = net.edit(0, (device) => device.create({ subtype: 'text' }))!;
+    net.deliverAll(new Random(seed));
+    const reply = net.edit(3, (device) =>
+      device.create({ replyTo: encodeSyncKey(comment.records[0]!.key) }),
+    )!;
+    net.deliverAll(new Random(seed));
+    return encodeSyncKey(reply.records[0]!.key);
+  }
+
+  it("an admin's undo of a delete of Ben's comment says the admin changed the comment only: Rita's reply comes back as it was, on every device", () => {
+    const net = network();
+    const replyKey = thread(net, 21);
+    const before = net.devices[3]!.annotationAt(replyKey)!;
+    net.edit(2, (device) => device.delete(BEN_KEY));
+    net.deliverAll(new Random(21));
+    const undone = net.edit(2, (device) => device.undo())!;
+    expect(undone.records.map((record) => encodeSyncKey(record.key))).toEqual([BEN_KEY]);
+    net.deliverAll(new Random(21));
+    expectHonestAgree(net);
+    for (const device of honest(net)) {
+      expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
+      const reply = device.annotationAt(replyKey)!;
+      expect([reply.userId, reply.modifiedBy, reply.modifiedAt]).toEqual([
+        'rita',
+        'rita',
+        before.modifiedAt,
+      ]);
+    }
+  });
+
+  // Known to write it once more: what came back with the annotation an
+  // undo named is shown from its waiting record with an update, also when
+  // that record is what the undo put back. The document ends the same.
   it.fails(
-    "an admin's undo of a delete of Ben's comment says the admin last changed Rita's reply on every device",
+    "on the device that undid, sync has nothing to write for Rita's reply when what came back is what stands for it",
     () => {
       const net = network();
-      const comment = net.edit(0, (device) => device.create({ subtype: 'text' }))!;
-      net.deliverAll(new Random(21));
-      const reply = net.edit(3, (device) =>
-        device.create({ replyTo: encodeSyncKey(comment.records[0]!.key) }),
-      )!;
-      const replyKey = encodeSyncKey(reply.records[0]!.key);
-      net.deliverAll(new Random(21));
+      const replyKey = thread(net, 23);
       net.edit(2, (device) => device.delete(BEN_KEY));
-      net.deliverAll(new Random(21));
+      net.deliverAll(new Random(23));
       net.edit(2, (device) => device.undo());
-      net.deliverAll(new Random(21));
+      expect(writtenBy(net.devices[2]!)).not.toContain(replyKey);
+    },
+  );
+
+  it("Rita's change to her reply while Ben's comment is deleted stands after the admin's undo, on every device, in either order", () => {
+    for (const undoFirst of [true, false]) {
+      const net = network();
+      const replyKey = thread(net, 22);
+      net.edit(2, (device) => device.delete(BEN_KEY));
+      // Rita hasn't heard of the delete when she changes her reply.
+      const changed = net.edit(3, (device) => device.update(replyKey, { contents: 'later' }))!;
+      if (undoFirst) {
+        net.edit(2, (device) => device.undo());
+      } else {
+        net.deliverTo(2);
+        net.edit(2, (device) => device.undo());
+        // What came back is older than what stands for the reply: sync writes that.
+        expect(writtenBy(net.devices[2]!)).toContain(replyKey);
+      }
+      net.deliverAll(new Random(22));
       expectHonestAgree(net);
       for (const device of honest(net)) {
         expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
-        expect(device.annotationAt(replyKey)!.modifiedBy).toBe('admin');
+        const reply = device.annotationAt(replyKey)!;
+        expect([reply.contents, reply.modifiedBy, reply.modifiedAt]).toEqual([
+          'later',
+          'rita',
+          changed.records[0]!.data!.modifiedAt,
+        ]);
       }
+    }
+  });
+
+  // Known to end differently: opening a popup names the popup, and writes
+  // its note's open flag, which travels in the note's record. The device
+  // that opened keeps who last changed the note; every other device checks
+  // the note's record as the opener's write and says the opener changed it.
+  it.fails(
+    "an admin who opens the popup of Ben's note: the note ends the same on every device, the admin's own included",
+    () => {
+      const net = network();
+      net.edit(0, (device) => device.create({ subtype: 'text' }));
+      const popup = net.edit(0, (device) => device.create({ popupOf: BEN_KEY }))!;
+      const popupKey = encodeSyncKey(popup.records[0]!.key);
+      net.deliverAll(new Random(24));
+      const opened = net.edit(2, (device) => device.setOpen(popupKey, true))!;
+      expect(opened.records.map((record) => encodeSyncKey(record.key)).sort()).toEqual(
+        [BEN_KEY, popupKey].sort(),
+      );
+      net.deliverAll(new Random(24));
+      // Ben's, Rita's and Ron's devices say the admin; the admin's says Ben.
+      expect(honest(net).map((device) => device.annotationAt(BEN_KEY)!.modifiedBy)).toEqual([
+        'admin',
+        'admin',
+        'admin',
+        'admin',
+      ]);
+      expectHonestAgree(net);
     },
   );
 

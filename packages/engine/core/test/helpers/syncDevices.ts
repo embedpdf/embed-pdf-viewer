@@ -738,10 +738,11 @@ export class SimDevice {
   }
 
   /**
-   * Undo this device's last delete or update. With a user id, every
-   * annotation the undo puts back or changes says that person last changed
-   * it, and everything else goes back exactly, the date included; without
-   * one, exactly what was there comes back.
+   * Undo this device's last delete or update. With a user id, the
+   * annotation the step named says that person last changed it, and
+   * everything else goes back exactly, the date included: what comes back
+   * with it, its replies and its popup, as it was. Without one, exactly what
+   * was there comes back.
    */
   undo(): SimChange | null {
     const step = this.undoStack.pop();
@@ -784,11 +785,12 @@ export class SimDevice {
       const key = this.refKeys.get(annotationKey(ref));
       return (key && this.keyRefs.get(key)) || ref;
     };
-    const restored = members.map((member) => {
+    const restored = members.map((member, index) => {
       const copy = clone(member);
       if (copy.reply) copy.reply = { ...copy.reply, to: relinked(copy.reply.to) };
       if (copy.parent) copy.parent = relinked(copy.parent);
-      if (userId) copy.modifiedBy = userId;
+      // Only the annotation the delete named says who made the undo.
+      if (userId && index === 0) copy.modifiedBy = userId;
       return copy;
     });
     for (const member of restored) {
