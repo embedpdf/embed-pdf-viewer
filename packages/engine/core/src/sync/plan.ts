@@ -1,0 +1,608 @@
+/**
+ * What an apply does: which records the document shows, which wait, and
+ * the writes that get it there. An annotation is in the document only
+ * while what it links to is: a reply waits for its parent, a popup for the
+ * annotation it shows, and a delete takes what links to the deleted
+ * annotation with it, to wait for it. So devices that hold the same records
+ * show the same annotations, in whatever order the records came.
+ *
+ * Nothing here touches a document: it is read through a
+ * {@link SyncDocumentView}, with the writes so far kept on top, and the
+ * writes are returned for an engine to make, with the state after them.
+ */
+import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
+import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
+import { checkSyncRecord, type SyncAuthorContext } from './rights';
+import type {
+  SyncDocumentView,
+  SyncKeyEntry,
+  SyncShown,
+  SyncState,
+  SyncUnansweredWrite,
+  SyncUnconfirmedRecord,
+} from './state';
+import type {
+  SyncAnnotation,
+  SyncApplyResult,
+  SyncDrop,
+  SyncDropReason,
+  SyncKey,
+  SyncRecord,
+  SyncRevision,
+} from './types';
+import { EngineError } from '../errors/EngineError';
+import { EngineErrorCode } from '../errors/EngineErrorCode';
+import { pageRefsEqual } from '../identity/PageRef';
+import {
+  DEFAULT_BUNDLE_LIMITS,
+  manifestBytesOf,
+  type BundleLimits,
+} from '../transfer/bundleLimits';
+
+/**
+ * One write a plan asks of the engine. None is a local change: each
+ * restores the record's attribution, keeps no undo, and is published as
+ * another session's.
+ *
+ * - `create`, `update`: the record's state, under its key's name.
+ * - `revert`: the annotation as the file as opened holds it.
+ * - `remove`: the annotation and what links to it (`members`, the
+ *   annotation first), which the engine deletes with it today. They wait.
+ */
+export type SyncWrite =
+  | { readonly type: 'create'; readonly record: SyncRecord }
+  | { readonly type: 'update'; readonly record: SyncRecord }
+  | { readonly type: 'revert'; readonly record: SyncRecord }
+  | { readonly type: 'remove'; readonly key: SyncKey; readonly members: readonly SyncKey[] };
+
+/** The writes of one apply, in order, and the state once they are made. */
+export interface SyncPlan {
+  readonly writes: readonly SyncWrite[];
+  readonly state: SyncState;
+  readonly result: SyncApplyResult;
+}
+
+export interface SyncApplyInput {
+  readonly state: SyncState;
+  readonly records: readonly SyncRecord[];
+  readonly document: SyncDocumentView;
+  /** Check each record as this author's write; left out, the records are trusted. */
+  readonly author?: SyncAuthorContext;
+  readonly limits?: BundleLimits;
+}
+
+/**
+ * Plan applying `records` from elsewhere. A record replaces what the
+ * device has for its key only when it is later; it is then shown when
+ * what it links to is, and waits otherwise. An annotation has one popup:
+ * one that came with the file stands before any other, then the one whose
+ * key string sorts first, and the others wait. Records for an annotation
+ * with an unanswered local write are kept aside.
+ *
+ * `PayloadTooLarge` when there are more records than `limits.items`. A
+ * record that is not valid, or that its author may not write, is dropped
+ * with a reason; nothing else refuses.
+ */
+export function planSyncApply(input: SyncApplyInput): SyncPlan {
+  const limits = input.limits ?? DEFAULT_BUNDLE_LIMITS;
+  if (input.records.length > limits.items) {
+    throw new EngineError(
+      EngineErrorCode.PayloadTooLarge,
+      `the sync change is past its items limit: ${input.records.length} > ${limits.items}`,
+      { details: { limit: 'items', max: limits.items, value: input.records.length } },
+    );
+  }
+  const planner = new SyncPlanner(input.state, input.document, limits);
+  for (const record of input.records) planner.receive(record, input.author);
+  return planner.finish();
+}
+
+/** A record that can't be shown yet. */
+export const WAITS = 'waits';
+/** Whether a record can be shown, and which shown popup it would take the place of. */
+export type Placement = typeof WAITS | { readonly holder: string | null };
+
+/** The keys `data` links to: what it replies to, and the annotation a popup shows. */
+export function syncLinksOf(data: SyncAnnotation): string[] {
+  const links: string[] = [];
+  if (data.reply) links.push(encodeSyncKey(data.reply.to));
+  if (data.subtype === 'popup' && data.parent) links.push(encodeSyncKey(data.parent));
+  return links;
+}
+
+/**
+ * Why `record` can't be applied, or `null`. A link is to an annotation on
+ * the same page and never to itself: replies and popups are on their
+ * parent's page (ISO 32000-2 §12.5.6.2).
+ */
+export function problemOf(record: SyncRecord, document: SyncDocumentView): SyncDropReason | null {
+  if (record?.type !== 'annotation') return 'unsupported-kind';
+  if (!isValidSyncRevision(record.rev)) return 'invalid-revision';
+  if (!isSyncKey(record.key)) return 'invalid-key';
+  const key = encodeSyncKey(record.key);
+  if (record.key.kind === 'base' && !document.cameWithFile(key)) return 'invalid-key';
+  const data = record.data as unknown;
+  if (data === null) return null;
+  if (typeof data !== 'object' || typeof (data as { subtype?: unknown }).subtype !== 'string') {
+    return 'unsupported-kind';
+  }
+  const annotation = data as SyncAnnotation;
+  if (annotation.subtype === 'widget' || annotation.subtype === 'unsupported') {
+    return 'unsupported-kind';
+  }
+  const page = pageOfSyncKey(record.key);
+  if (annotation.page && !pageRefsEqual(annotation.page, page)) return 'invalid-key';
+  const reply = annotation.reply as { to?: unknown; type?: unknown } | null | undefined;
+  if (reply !== null && reply !== undefined) {
+    if (typeof reply !== 'object' || !isLink(reply.to)) return 'invalid-link';
+    if (reply.type !== 'reply' && reply.type !== 'group') return 'invalid-link';
+  }
+  if (annotation.subtype === 'popup' && !isLink(annotation.parent)) return 'invalid-link';
+  return null;
+
+  function isLink(to: unknown): boolean {
+    return isSyncKey(to) && pageRefsEqual(pageOfSyncKey(to), page) && encodeSyncKey(to) !== key;
+  }
+}
+
+/** The document as the writes so far leave it: the view, with what they showed and removed on top. */
+class DocumentOverlay {
+  private readonly changed = new Map<string, SyncShown | null>();
+  /** By link target, the keys the writes showed that link to it. */
+  private readonly children = new Map<string, Set<string>>();
+
+  constructor(private readonly view: SyncDocumentView) {}
+
+  shownOf(key: string): SyncShown | null {
+    return this.changed.has(key) ? this.changed.get(key)! : this.view.shownOf(key);
+  }
+
+  isShown(key: string): boolean {
+    return this.shownOf(key) !== null;
+  }
+
+  show(key: string, shown: SyncShown): void {
+    this.changed.set(key, shown);
+    for (const link of syncLinksOf(shown.data)) {
+      let children = this.children.get(link);
+      if (!children) this.children.set(link, (children = new Set()));
+      children.add(key);
+    }
+  }
+
+  remove(key: string): void {
+    this.changed.set(key, null);
+  }
+
+  /** The shown annotations that link to `key`, by key string. */
+  linkedTo(key: string): string[] {
+    const found = new Set<string>();
+    for (const child of [...this.view.linkedTo(key), ...(this.children.get(key) ?? [])]) {
+      const shown = this.shownOf(child);
+      if (shown && syncLinksOf(shown.data).includes(key)) found.add(child);
+    }
+    return [...found].sort();
+  }
+
+  /** The shown popup that shows `parent`, other than `except`. */
+  popupOf(parent: string, except: string): string | null {
+    for (const child of this.linkedTo(parent)) {
+      const data = this.shownOf(child)!.data;
+      if (child === except || data.subtype !== 'popup' || !data.parent) continue;
+      if (encodeSyncKey(data.parent) === parent) return child;
+    }
+    return null;
+  }
+}
+
+/**
+ * The working state of one apply: the state's tables copied, the document
+ * under the writes so far, and what happened to each record. A local
+ * change and an answer are worked out on it too.
+ */
+export class SyncPlanner {
+  readonly keys: Map<string, SyncKeyEntry>;
+  readonly waiting: Map<string, SyncRecord>;
+  readonly unconfirmed: Map<string, SyncUnconfirmedRecord[]>;
+  readonly unanswered: Map<string, readonly SyncUnansweredWrite[]>;
+  readonly keptAside: Map<string, SyncRecord>;
+  readonly overlay: DocumentOverlay;
+  private waitingBytes: number;
+  private waitingCount: number;
+  private readonly writes: SyncWrite[] = [];
+  /** By link target, the waiting records that link to it. */
+  private readonly waiters = new Map<string, Set<string>>();
+  /** Keys whose waiting and unconfirmed records may now be shown or checked. */
+  private readonly queue = new Set<string>();
+  /**
+   * The records this plan was given, and the unconfirmed records of
+   * earlier plans it checked, with the record each stands as once its
+   * author is stamped.
+   */
+  private readonly received = new Set<SyncRecord>();
+  private readonly stamped = new Map<SyncRecord, SyncRecord>();
+  /** The records this plan made what stands for their key. */
+  private readonly accepted = new Set<SyncRecord>();
+  private readonly dropped: SyncDrop[] = [];
+  private readonly bytes = new WeakMap<SyncRecord, number>();
+
+  constructor(
+    state: SyncState,
+    readonly document: SyncDocumentView,
+    private readonly limits: BundleLimits,
+  ) {
+    this.keys = new Map(state.keys);
+    this.waiting = new Map(state.waiting);
+    this.unconfirmed = new Map([...state.unconfirmed].map(([key, held]) => [key, [...held]]));
+    this.unanswered = new Map(state.unanswered);
+    this.keptAside = new Map(state.keptAside);
+    this.overlay = new DocumentOverlay(document);
+    this.waitingBytes = state.waitingBytes;
+    this.waitingCount = state.waiting.size;
+    for (const held of state.unconfirmed.values()) this.waitingCount += held.length;
+    for (const [key, record] of state.waiting) this.addWaiter(key, record);
+  }
+
+  /** The revision of what stands for `key`: its record, the file's state, or nothing. */
+  standingOf(key: string): SyncRevision | null {
+    return this.keys.get(key)?.rev ?? (this.document.cameWithFile(key) ? FILE_REVISION : null);
+  }
+
+  /** The annotation `key` names, shown or waiting; `null` when there is none. */
+  existingOf(key: string): SyncAnnotation | null {
+    return this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data ?? null;
+  }
+
+  /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
+  receive(record: SyncRecord, author: SyncAuthorContext | undefined): void {
+    this.received.add(record);
+    const problem = problemOf(record, this.document);
+    if (problem) {
+      this.dropped.push({ record, reason: problem });
+      return;
+    }
+    const key = encodeSyncKey(record.key);
+    if (this.unanswered.has(key)) {
+      const effective = author ? this.check(key, record, author) : record;
+      const aside = this.keptAside.get(key) ?? null;
+      if (effective && isLaterRevision(effective.rev, aside?.rev ?? null)) {
+        this.keptAside.set(key, effective);
+      }
+      return;
+    }
+    if (!isLaterRevision(record.rev, this.standingOf(key))) return;
+    const effective = author ? this.check(key, record, author) : record;
+    if (effective) this.accept(key, effective);
+  }
+
+  /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
+  private check(key: string, record: SyncRecord, author: SyncAuthorContext): SyncRecord | null {
+    const verdict = checkSyncRecord(record, this.existingOf(key), author);
+    if (verdict.status === 'refused') {
+      this.dropped.push({ record, reason: verdict.reason });
+      return null;
+    }
+    if (verdict.status === 'unconfirmed') {
+      this.holdUnconfirmed(key, record, author);
+      return null;
+    }
+    this.stamped.set(record, verdict.record);
+    return verdict.record;
+  }
+
+  /**
+   * Make `record` what stands for `key`, whatever stood before: shown
+   * when it can be, waiting otherwise. `revert` writes the file's own
+   * state back instead of creating or updating.
+   */
+  accept(key: string, record: SyncRecord, revert = false): void {
+    this.accepted.add(record);
+    const shown = this.overlay.isShown(key);
+    const data = record.data;
+    if (data === null) {
+      this.keys.set(key, { rev: record.rev, deleted: true });
+      this.unwait(key);
+      if (shown) this.remove(key);
+      return;
+    }
+    const placement = this.placementOf(key, data);
+    if (placement === WAITS) {
+      if (!this.hasRoomToWait(key, record)) {
+        this.dropped.push({ record, reason: 'waiting-full' });
+        return;
+      }
+      this.keys.set(key, { rev: record.rev, deleted: false });
+      if (shown) this.remove(key);
+      this.wait(key, record);
+      return;
+    }
+    this.keys.set(key, { rev: record.rev, deleted: false });
+    this.unwait(key);
+    this.show(key, record, placement.holder, revert ? 'revert' : shown ? 'update' : 'create');
+  }
+
+  /**
+   * Bring a shown annotation in line with what stands for its key, after a
+   * local write put it back: what waits for it, or its delete, or nothing,
+   * where a server refused the write that made it.
+   */
+  reconcile(key: string): void {
+    const record = this.waiting.get(key);
+    if (record) {
+      const placement = this.placementOf(key, record.data!);
+      if (placement === WAITS) {
+        this.remove(key);
+        return;
+      }
+      this.unwait(key);
+      this.show(key, record, placement.holder, 'update');
+    } else if (this.keys.get(key)?.deleted || this.standingOf(key) === null) {
+      this.remove(key);
+    }
+  }
+
+  /** Whether `data` under `key` can be shown, and which shown popup it takes the place of. */
+  placementOf(key: string, data: SyncAnnotation): Placement {
+    const shown = this.overlay.isShown(key);
+    for (const link of syncLinksOf(data)) {
+      if (!this.overlay.isShown(link)) return WAITS;
+      // Shown annotations never link in a circle: a reply to its own reply waits.
+      if (shown && this.leadsTo(link, key)) return WAITS;
+    }
+    if (data.subtype !== 'popup' || !data.parent) return { holder: null };
+    const holder = this.overlay.popupOf(encodeSyncKey(data.parent), key);
+    if (holder && !this.beats(key, holder)) return WAITS;
+    return { holder };
+  }
+
+  /** Whether following links up from `start` through shown annotations reaches `target`. */
+  private leadsTo(start: string, target: string): boolean {
+    const seen = new Set<string>();
+    const pending = [start];
+    while (pending.length > 0) {
+      const key = pending.pop()!;
+      if (key === target) return true;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const shown = this.overlay.shownOf(key);
+      if (shown) pending.push(...syncLinksOf(shown.data));
+    }
+    return false;
+  }
+
+  /** Whether popup `key` stands before popup `holder`: one that came with the file first, then the key string. */
+  private beats(key: string, holder: string): boolean {
+    const fromFile = this.document.cameWithFile(key);
+    if (fromFile !== this.document.cameWithFile(holder)) return fromFile;
+    return key < holder;
+  }
+
+  private show(
+    key: string,
+    record: SyncRecord,
+    holder: string | null,
+    type: 'create' | 'update' | 'revert',
+  ): void {
+    if (holder) this.displace(holder);
+    const previous = this.overlay.shownOf(key);
+    this.writes.push({ type, record });
+    this.overlay.show(key, { data: record.data!, resources: record.resources });
+    // A popup that showed another annotation leaves its place there to another.
+    for (const link of previous ? syncLinksOf(previous.data) : []) this.enqueue(link);
+    this.enqueue(key);
+  }
+
+  /**
+   * Take `key` out of the document with everything that links to it, as a
+   * delete does. What goes with it waits, as it stands, unless its own
+   * delete stands.
+   */
+  remove(key: string): void {
+    this.takeOut(key, false);
+  }
+
+  /** Take a shown popup out of its place for another: it waits too, as it stands. */
+  displace(key: string): void {
+    this.takeOut(key, true);
+  }
+
+  private takeOut(key: string, keyWaits: boolean): void {
+    const members = this.closureOf(key);
+    this.writes.push({
+      type: 'remove',
+      key: decodeSyncKey(key)!,
+      members: members.map((member) => decodeSyncKey(member)!),
+    });
+    for (const member of keyWaits ? members : members.slice(1)) {
+      const entry = this.keys.get(member);
+      if (entry?.deleted) continue;
+      const shown = this.overlay.shownOf(member)!;
+      const rev = entry?.rev ?? FILE_REVISION;
+      const record: SyncRecord = this.waiting.get(member) ?? {
+        type: 'annotation',
+        key: decodeSyncKey(member)!,
+        rev,
+        data: shown.data,
+        resources: shown.resources,
+      };
+      if (!this.hasRoomToWait(member, record)) {
+        this.dropped.push({ record, reason: 'waiting-full' });
+        continue;
+      }
+      this.keys.set(member, { rev: record.rev, deleted: false });
+      this.wait(member, record);
+    }
+    for (const member of members) {
+      const shown = this.overlay.shownOf(member);
+      this.overlay.remove(member);
+      for (const link of shown ? syncLinksOf(shown.data) : []) this.enqueue(link);
+    }
+  }
+
+  /** `key` and every shown annotation that links to it, directly or through another, `key` first. */
+  private closureOf(key: string): string[] {
+    const members: string[] = [];
+    const seen = new Set<string>();
+    const visit = (member: string): void => {
+      if (seen.has(member)) return;
+      seen.add(member);
+      members.push(member);
+      for (const child of this.overlay.linkedTo(member)) visit(child);
+    };
+    visit(key);
+    return members;
+  }
+
+  /** Whether one more record, or this one in place of the key's, stays within the limits. */
+  hasRoomToWait(key: string, record: SyncRecord): boolean {
+    const replacing = this.waiting.get(key);
+    const count = this.waitingCount + (replacing ? 0 : 1);
+    const bytes =
+      this.waitingBytes - (replacing ? this.bytesOf(replacing) : 0) + this.bytesOf(record);
+    return count <= this.limits.items && bytes <= this.limits.manifestBytes;
+  }
+
+  wait(key: string, record: SyncRecord): void {
+    this.unwait(key);
+    this.waiting.set(key, record);
+    this.waitingCount += 1;
+    this.waitingBytes += this.bytesOf(record);
+    this.addWaiter(key, record);
+    this.enqueue(key);
+  }
+
+  unwait(key: string): void {
+    const record = this.waiting.get(key);
+    if (!record) return;
+    this.waiting.delete(key);
+    this.waitingCount -= 1;
+    this.waitingBytes -= this.bytesOf(record);
+  }
+
+  private addWaiter(key: string, record: SyncRecord): void {
+    for (const link of syncLinksOf(record.data!)) {
+      let waiters = this.waiters.get(link);
+      if (!waiters) this.waiters.set(link, (waiters = new Set()));
+      waiters.add(key);
+    }
+  }
+
+  private holdUnconfirmed(key: string, record: SyncRecord, author: SyncAuthorContext): void {
+    const held = this.unconfirmed.get(key) ?? [];
+    if (
+      held.some(
+        (entry) =>
+          entry.record.rev.n === record.rev.n && entry.record.rev.session === record.rev.session,
+      )
+    ) {
+      return;
+    }
+    if (
+      this.waitingCount + 1 > this.limits.items ||
+      this.waitingBytes + this.bytesOf(record) > this.limits.manifestBytes
+    ) {
+      this.dropped.push({ record, reason: 'waiting-full' });
+      return;
+    }
+    this.unconfirmed.set(key, [...held, { record, author }]);
+    this.waitingCount += 1;
+    this.waitingBytes += this.bytesOf(record);
+  }
+
+  enqueue(key: string): void {
+    this.queue.add(key);
+  }
+
+  /**
+   * Show every waiting record that can now be shown, and check every
+   * unconfirmed record whose annotation is now there, until nothing more
+   * changes.
+   */
+  release(): void {
+    while (this.queue.size > 0) {
+      const [key] = this.queue as Set<string>;
+      this.queue.delete(key!);
+      this.checkUnconfirmed(key!);
+      const waiters = this.waiters.get(key!);
+      for (const waiter of [...(waiters ?? [])].sort()) {
+        const record = this.waiting.get(waiter);
+        if (!record || !syncLinksOf(record.data!).includes(key!)) {
+          waiters!.delete(waiter);
+          continue;
+        }
+        const placement = this.placementOf(waiter, record.data!);
+        if (placement === WAITS) continue;
+        this.unwait(waiter);
+        this.show(waiter, record, placement.holder, 'create');
+      }
+    }
+  }
+
+  private checkUnconfirmed(key: string): void {
+    const held = this.unconfirmed.get(key);
+    if (!held || !this.existingOf(key)) return;
+    this.unconfirmed.delete(key);
+    for (const { record } of held) {
+      this.waitingCount -= 1;
+      this.waitingBytes -= this.bytesOf(record);
+    }
+    const ordered = [...held].sort((left, right) =>
+      isLaterRevision(left.record.rev, right.record.rev) ? 1 : -1,
+    );
+    for (const { record, author } of ordered) {
+      this.received.add(record);
+      if (!isLaterRevision(record.rev, this.standingOf(key))) continue;
+      const effective = this.check(key, record, author);
+      if (effective) this.accept(key, effective);
+    }
+  }
+
+  private bytesOf(record: SyncRecord): number {
+    let size = this.bytes.get(record);
+    if (size === undefined) this.bytes.set(record, (size = manifestBytesOf(record)));
+    return size;
+  }
+
+  /** Show what can now be shown, and return the writes, the state and what became of each record. */
+  finish(): SyncPlan {
+    this.release();
+    const state: SyncState = {
+      keys: this.keys,
+      waiting: this.waiting,
+      unconfirmed: this.unconfirmed,
+      unanswered: this.unanswered,
+      keptAside: this.keptAside,
+      waitingBytes: this.waitingBytes,
+    };
+    return { writes: this.writes, state, result: this.resultOf() };
+  }
+
+  private resultOf(): SyncApplyResult {
+    const droppedRecords = new Set(this.dropped.map((drop) => drop.record));
+    const applied: SyncRecord[] = [];
+    const waiting: SyncRecord[] = [];
+    const keptAside: SyncRecord[] = [];
+    const superseded: SyncRecord[] = [];
+    const sameRev = (left: SyncRevision | undefined, right: SyncRevision) =>
+      left !== undefined && left.n === right.n && left.session === right.session;
+    for (const record of this.received) {
+      if (droppedRecords.has(record)) continue;
+      const effective = this.stamped.get(record) ?? record;
+      const key = encodeSyncKey(record.key);
+      if ((this.unconfirmed.get(key) ?? []).some((held) => held.record === record)) {
+        waiting.push(record);
+      } else if (this.keptAside.get(key) === effective) {
+        keptAside.push(record);
+      } else if (!this.accepted.has(effective)) {
+        superseded.push(record);
+      } else if (sameRev(this.waiting.get(key)?.rev, effective.rev)) {
+        waiting.push(record);
+      } else if (sameRev(this.keys.get(key)?.rev, effective.rev) && !this.unanswered.has(key)) {
+        applied.push(record);
+      } else {
+        superseded.push(record);
+      }
+    }
+    return { applied, waiting, keptAside, superseded, dropped: this.dropped };
+  }
+}

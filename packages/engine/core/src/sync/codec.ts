@@ -1,0 +1,331 @@
+/**
+ * Changes and answers as JSON, each resource in base64, for a relay, a
+ * server or a database. Input may be hostile, so a parse checks the shape,
+ * the limits and every resource against its id before anything uses it,
+ * the cheapest checks first.
+ */
+import { isSyncKey } from './key';
+import {
+  SYNC_CHANGE_FORMAT,
+  SYNC_CHANGE_VERSION,
+  type SyncAnswer,
+  type SyncChange,
+  type SyncKey,
+  type SyncRecord,
+} from './types';
+import { ANNOTATION_RESOURCE_ROLE_NAMES } from '../annotation/resources';
+import { EngineError } from '../errors/EngineError';
+import { EngineErrorCode } from '../errors/EngineErrorCode';
+import { decodedLengthOf, fromBase64, toBase64 } from '../resource/base64';
+import { isRecord, resourceIdOf, type ResourceId } from '../transfer/bundle';
+import {
+  DEFAULT_BUNDLE_LIMITS,
+  manifestBytesOf,
+  type BundleLimits,
+} from '../transfer/bundleLimits';
+
+export interface SyncTransferOptions {
+  /** The limits a change or an answer is written and read under; the bundles' otherwise. */
+  readonly limits?: BundleLimits;
+}
+
+type Payload = 'change' | 'answer';
+
+const CHANGE_FIELDS = ['format', 'version', 'base', 'opId', 'records', 'resources'] as const;
+const ANSWER_FIELDS = ['records', 'none', 'resources'] as const;
+const RECORD_FIELDS = ['type', 'key', 'rev', 'data', 'resources'] as const;
+const RESOURCE_ID_PATTERN = /^sha256-[0-9a-f]{64}$/;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+/** A resource's entry in the text besides its base64: its id, quotes and separators. */
+const RESOURCE_ENTRY_CHARACTERS = 81;
+/** The text's own keys and punctuation. */
+const ENVELOPE_CHARACTERS = 512;
+
+/**
+ * The JSON of `change`. Its shape and limits are checked first, so no text
+ * is written that {@link parseSyncChange} refuses for them.
+ */
+export function stringifySyncChange(change: SyncChange, options?: SyncTransferOptions): string {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  assertManifest('change', change, sizesOf(change.resources), limits);
+  const { format, version, base, opId, records } = change;
+  return JSON.stringify({
+    format,
+    version,
+    base,
+    opId,
+    records,
+    resources: encode(change.resources),
+  });
+}
+
+/**
+ * The change a text holds, checked whole: `InvalidArg` for anything that
+ * isn't a change of this format and version, a record of the wrong shape,
+ * a resource that doesn't match its id, a record naming a resource that
+ * isn't there, or a resource no record names; `PayloadTooLarge` past a
+ * limit, before anything is decoded. A record's revision and data are
+ * checked when it is applied, which drops what is wrong in them.
+ */
+export async function parseSyncChange(
+  text: string,
+  options?: SyncTransferOptions,
+): Promise<SyncChange> {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  const { value, sizes } = readText('change', text, limits);
+  assertManifest('change', value, sizes, limits);
+  const resources = await decode('change', value.resources as Record<string, string>);
+  const { format, version, base, opId, records } = value as unknown as SyncChange;
+  return { format, version, base, opId, records, resources };
+}
+
+/** The JSON of `answer`, as a server written in JavaScript gives it. */
+export function stringifySyncAnswer(answer: SyncAnswer, options?: SyncTransferOptions): string {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  const resources = answer.resources ?? {};
+  assertManifest('answer', { ...answer, resources }, sizesOf(resources), limits);
+  return JSON.stringify({
+    records: answer.records,
+    none: answer.none,
+    resources: encode(resources),
+  });
+}
+
+/**
+ * The answer a text holds, checked as {@link parseSyncChange} checks a
+ * change: `{ records, none, resources? }`, every key in `none` a key.
+ */
+export async function parseSyncAnswer(
+  text: string,
+  options?: SyncTransferOptions,
+): Promise<SyncAnswer> {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  const { value, sizes } = readText('answer', text, limits);
+  assertManifest('answer', value, sizes, limits);
+  const resources = await decode('answer', (value.resources ?? {}) as Record<string, string>);
+  return {
+    records: value.records as SyncRecord[],
+    none: value.none as SyncKey[],
+    resources,
+  };
+}
+
+/** Parse the text once its length allows it, and size each resource from its base64. */
+function readText(
+  payload: Payload,
+  text: string,
+  limits: BundleLimits,
+): { value: Record<string, unknown>; sizes: Map<string, number> } {
+  const maxLength =
+    Math.ceil((limits.bundleBytes * 4) / 3) +
+    limits.resources * RESOURCE_ENTRY_CHARACTERS +
+    ENVELOPE_CHARACTERS;
+  if (typeof text !== 'string') invalid(payload, 'it is not text');
+  if (text.length > maxLength) {
+    throw new EngineError(
+      EngineErrorCode.PayloadTooLarge,
+      `the sync ${payload} is ${text.length} characters, more than one within ` +
+        `${limits.bundleBytes} bytes can be`,
+      { details: { limit: 'bundleBytes', max: limits.bundleBytes, fileLength: text.length } },
+    );
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new EngineError(EngineErrorCode.InvalidArg, `the text is not a sync ${payload}`, {
+      cause: error,
+    });
+  }
+  if (!isRecord(value)) invalid(payload, 'it is not an object');
+  const encoded = value.resources ?? (payload === 'answer' ? {} : undefined);
+  if (!isRecord(encoded)) invalid(payload, 'it has no resources');
+  const sizes = new Map<string, number>();
+  for (const [id, base64] of Object.entries(encoded)) {
+    const size = typeof base64 === 'string' ? decodedLengthOf(base64) : null;
+    if (size === null) invalid(payload, `resource ${id} is not base64`);
+    sizes.set(id, size);
+  }
+  return { value, sizes };
+}
+
+/**
+ * Everything but the resources' bytes, given their sizes by id: the
+ * envelope, the limits, each record's shape, and that records and
+ * resources name each other exactly.
+ */
+function assertManifest(
+  payload: Payload,
+  value: unknown,
+  sizes: ReadonlyMap<string, number>,
+  limits: BundleLimits,
+): asserts value is Record<string, unknown> {
+  if (!isRecord(value)) invalid(payload, 'it is not an object');
+  const fields = payload === 'change' ? CHANGE_FIELDS : ANSWER_FIELDS;
+  for (const field of Object.keys(value)) {
+    if (!(fields as readonly string[]).includes(field)) {
+      invalid(payload, `it has an unknown field '${field}'`);
+    }
+  }
+  if (payload === 'change') {
+    if (value.format !== SYNC_CHANGE_FORMAT) {
+      invalid(payload, `unknown format ${JSON.stringify(value.format)}`);
+    }
+    if (value.version !== SYNC_CHANGE_VERSION) {
+      invalid(payload, `unknown version ${JSON.stringify(value.version)}`);
+    }
+    assertBase(value.base);
+    if (typeof value.opId !== 'string' || value.opId.length === 0) {
+      invalid(payload, 'its opId is not a string');
+    }
+  }
+  const { records } = value;
+  if (!Array.isArray(records)) invalid(payload, 'records is not a list');
+  const none = payload === 'answer' ? value.none : [];
+  if (!Array.isArray(none)) invalid(payload, 'none is not a list');
+
+  withinLimit(payload, limits, 'items', records.length + none.length);
+  withinLimit(payload, limits, 'resources', sizes.size);
+  let bytes = manifestBytesOf({ records, none });
+  withinLimit(payload, limits, 'manifestBytes', bytes);
+  for (const size of sizes.values()) {
+    withinLimit(payload, limits, 'resourceBytes', size);
+    bytes += size;
+  }
+  withinLimit(payload, limits, 'bundleBytes', bytes);
+
+  const named = new Set<string>();
+  records.forEach((record, index) => assertRecord(payload, record, index, sizes, named));
+  none.forEach((key, index) => {
+    if (!isSyncKey(key)) invalid(payload, `none ${index} is not a key`);
+  });
+  for (const id of sizes.keys()) {
+    if (!RESOURCE_ID_PATTERN.test(id))
+      invalid(payload, `${JSON.stringify(id)} is not a resource id`);
+    if (!named.has(id)) invalid(payload, `resource ${id} is named by no record`);
+  }
+}
+
+function assertBase(base: unknown): void {
+  if (
+    !isRecord(base) ||
+    Object.keys(base).some((field) => field !== 'sha256' && field !== 'sizeBytes') ||
+    typeof base.sha256 !== 'string' ||
+    !SHA256_PATTERN.test(base.sha256) ||
+    !Number.isSafeInteger(base.sizeBytes) ||
+    (base.sizeBytes as number) < 0
+  ) {
+    invalid('change', 'its base is not a file version: { sha256, sizeBytes }');
+  }
+}
+
+/**
+ * A record's shape: the fields of a record, a key, a revision of a number
+ * and a session, data that is an annotation or `null`, and resources by
+ * role that the payload holds.
+ */
+function assertRecord(
+  payload: Payload,
+  record: unknown,
+  index: number,
+  sizes: ReadonlyMap<string, number>,
+  named: Set<string>,
+): void {
+  const where = `record ${index}`;
+  if (!isRecord(record)) invalid(payload, `${where} is not an object`);
+  for (const field of Object.keys(record)) {
+    if (!(RECORD_FIELDS as readonly string[]).includes(field)) {
+      invalid(payload, `${where} has an unknown field '${field}'`);
+    }
+  }
+  if (record.type !== 'annotation') {
+    invalid(payload, `${where} is of an unknown type ${JSON.stringify(record.type)}`);
+  }
+  if (!isSyncKey(record.key)) invalid(payload, `${where} has no key`);
+  const rev = record.rev;
+  if (
+    !isRecord(rev) ||
+    Object.keys(rev).some((field) => field !== 'n' && field !== 'session') ||
+    typeof rev.n !== 'number' ||
+    typeof rev.session !== 'string'
+  ) {
+    invalid(payload, `${where} has no revision: { n, session }`);
+  }
+  const data = record.data;
+  if (data !== null && (!isRecord(data) || typeof data.subtype !== 'string')) {
+    invalid(payload, `${where} has data that is no annotation`);
+  }
+  if (!isRecord(record.resources)) invalid(payload, `${where} has no resources`);
+  for (const [role, id] of Object.entries(record.resources)) {
+    if (!(ANNOTATION_RESOURCE_ROLE_NAMES as readonly string[]).includes(role)) {
+      invalid(payload, `${where} names an unknown resource role '${role}'`);
+    }
+    if (typeof id !== 'string' || !RESOURCE_ID_PATTERN.test(id)) {
+      invalid(payload, `${where} names ${JSON.stringify(id)}, which is not a resource id`);
+    }
+    if (!sizes.has(id)) invalid(payload, `${where} names ${id}, which the ${payload} doesn't hold`);
+    named.add(id);
+  }
+}
+
+/** Decode each resource and check it against its id. */
+async function decode(
+  payload: Payload,
+  encoded: Readonly<Record<string, string>>,
+): Promise<Record<ResourceId, Uint8Array>> {
+  const resources: Record<ResourceId, Uint8Array> = {};
+  for (const [id, base64] of Object.entries(encoded)) {
+    let bytes: Uint8Array;
+    try {
+      bytes = fromBase64(base64);
+    } catch (error) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `sync ${payload}: resource ${id} is not base64`,
+        {
+          cause: error,
+        },
+      );
+    }
+    if ((await resourceIdOf(bytes)) !== id) {
+      invalid(payload, `resource ${id} doesn't match its id`);
+    }
+    resources[id as ResourceId] = bytes;
+  }
+  return resources;
+}
+
+function encode(resources: Readonly<Record<string, Uint8Array>>): Record<string, string> {
+  const encoded: Record<string, string> = {};
+  for (const [id, bytes] of Object.entries(resources)) encoded[id] = toBase64(bytes);
+  return encoded;
+}
+
+function sizesOf(resources: Readonly<Record<string, Uint8Array>>): Map<string, number> {
+  const sizes = new Map<string, number>();
+  for (const [id, bytes] of Object.entries(resources ?? {})) {
+    if (!(bytes instanceof Uint8Array)) invalid('change', `resource ${id} is not bytes`);
+    sizes.set(id, bytes.length);
+  }
+  return sizes;
+}
+
+/** Refuse `value` past the limit named `limit`, as a bundle past it is refused. */
+function withinLimit(
+  payload: Payload,
+  limits: BundleLimits,
+  limit: keyof BundleLimits,
+  value: number,
+): void {
+  const max = limits[limit];
+  if (value <= max) return;
+  throw new EngineError(
+    EngineErrorCode.PayloadTooLarge,
+    `the sync ${payload} is past its ${limit} limit: ${value} > ${max}`,
+    { details: { limit, max, value } },
+  );
+}
+
+function invalid(payload: Payload, message: string): never {
+  throw new EngineError(EngineErrorCode.InvalidArg, `sync ${payload}: ${message}`);
+}

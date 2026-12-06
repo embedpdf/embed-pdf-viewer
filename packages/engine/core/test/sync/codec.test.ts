@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest';
+
+import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
+import { toPageRef } from '../../src/identity/PageRef';
+import {
+  parseSyncAnswer,
+  parseSyncChange,
+  stringifySyncAnswer,
+  stringifySyncChange,
+} from '../../src/sync/codec';
+import {
+  SYNC_CHANGE_FORMAT,
+  SYNC_CHANGE_VERSION,
+  type SyncChange,
+  type SyncRecord,
+} from '../../src/sync/types';
+import { resourceIdOf, type ResourceId } from '../../src/transfer/bundle';
+import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
+
+const page = toPageRef(3);
+const drawing = new Uint8Array([1, 2, 3, 4, 5]);
+
+async function change(): Promise<SyncChange> {
+  const id = await resourceIdOf(drawing);
+  const stamp: SyncRecord = {
+    type: 'annotation',
+    key: { kind: 'named', page, name: 'stamp' },
+    rev: { n: 3, session: 's' },
+    data: { subtype: 'stamp', page, nm: 'stamp', reply: null, contents: 'approved' } as never,
+    resources: { appearance: id },
+  };
+  const deleted: SyncRecord = {
+    type: 'annotation',
+    key: { kind: 'base', ref: { kind: 'baseIndex', page, baseIndex: 0 } },
+    rev: { n: 1, session: 's' },
+    data: null,
+    resources: {},
+  };
+  return {
+    format: SYNC_CHANGE_FORMAT,
+    version: SYNC_CHANGE_VERSION,
+    base: { sha256: 'a'.repeat(64), sizeBytes: 1000 },
+    opId: 'op-1',
+    records: [stamp, deleted],
+    resources: { [id]: drawing } as Record<ResourceId, Uint8Array>,
+  };
+}
+
+/** The JSON of a change with `edit` made to it. */
+async function edited(edit: (value: Record<string, any>) => void): Promise<string> {
+  const value = JSON.parse(stringifySyncChange(await change()));
+  edit(value);
+  return JSON.stringify(value);
+}
+
+const invalid = expect.objectContaining({ code: EngineErrorCode.InvalidArg });
+const tooLarge = (limit: string) =>
+  expect.objectContaining({
+    code: EngineErrorCode.PayloadTooLarge,
+    details: expect.objectContaining({ limit }),
+  });
+
+describe('stringifySyncChange and parseSyncChange', () => {
+  it('give back the change, its bytes included', async () => {
+    const original = await change();
+    expect(await parseSyncChange(stringifySyncChange(original))).toEqual(original);
+  });
+
+  it('refuse text that is no change of this format', async () => {
+    const cases: Array<(value: Record<string, any>) => void> = [
+      (value) => (value.format = 'other'),
+      (value) => (value.version = 2),
+      (value) => (value.extra = true),
+      (value) => (value.base = { sha256: 'nope', sizeBytes: 1 }),
+      (value) => (value.base = { sha256: 'a'.repeat(64), sizeBytes: -1 }),
+      (value) => (value.opId = ''),
+      (value) => (value.records = {}),
+      (value) => (value.records[0].extra = 1),
+      (value) => (value.records[0].type = 'form-value'),
+      (value) => (value.records[0].key = 'named:3:stamp'),
+      (value) => (value.records[0].rev = { n: '3', session: 's' }),
+      (value) => (value.records[0].rev = { n: 3 }),
+      (value) => (value.records[0].data = { contents: 'no subtype' }),
+      (value) => (value.records[0].resources = { sound: value.records[0].resources.appearance }),
+      (value) => (value.records[0].resources = { appearance: 'sha256-nope' }),
+      (value) => (value.records[1].resources = { appearance: `sha256-${'b'.repeat(64)}` }),
+      (value) => (value.records[0].resources = {}),
+      (value) => (value.resources = { 'not-an-id': 'AQID' }),
+    ];
+    for (const edit of cases)
+      await expect(parseSyncChange(await edited(edit))).rejects.toThrow(invalid);
+    await expect(parseSyncChange('not json')).rejects.toThrow(invalid);
+    await expect(parseSyncChange('[]')).rejects.toThrow(invalid);
+  });
+
+  it('refuse a resource whose bytes do not match its id, or are not base64', async () => {
+    const wrong = await edited((value) => {
+      const [id] = Object.keys(value.resources);
+      value.resources[id!] = 'AAAA';
+    });
+    await expect(parseSyncChange(wrong)).rejects.toThrow(invalid);
+    const notBase64 = await edited((value) => {
+      const [id] = Object.keys(value.resources);
+      value.resources[id!] = '***';
+    });
+    await expect(parseSyncChange(notBase64)).rejects.toThrow(invalid);
+  });
+
+  it('refuse a change past each limit, before decoding anything', async () => {
+    const text = stringifySyncChange(await change());
+    const limits = DEFAULT_BUNDLE_LIMITS;
+    await expect(parseSyncChange(text, { limits: { ...limits, items: 1 } })).rejects.toThrow(
+      tooLarge('items'),
+    );
+    await expect(parseSyncChange(text, { limits: { ...limits, resources: 0 } })).rejects.toThrow(
+      tooLarge('resources'),
+    );
+    await expect(
+      parseSyncChange(text, { limits: { ...limits, manifestBytes: 50 } }),
+    ).rejects.toThrow(tooLarge('manifestBytes'));
+    await expect(
+      parseSyncChange(text, { limits: { ...limits, resourceBytes: 4 } }),
+    ).rejects.toThrow(tooLarge('resourceBytes'));
+    await expect(
+      parseSyncChange(text, { limits: { ...limits, bundleBytes: 300 } }),
+    ).rejects.toThrow(tooLarge('bundleBytes'));
+    // Too long to be within the limits: refused before it is parsed.
+    const long = `${'x'.repeat(2000)}`;
+    await expect(
+      parseSyncChange(long, { limits: { ...limits, bundleBytes: 100, resources: 0 } }),
+    ).rejects.toThrow(tooLarge('bundleBytes'));
+  });
+
+  it('write no change that a parse would refuse for its limits or shape', async () => {
+    const original = await change();
+    expect(() =>
+      stringifySyncChange(original, { limits: { ...DEFAULT_BUNDLE_LIMITS, items: 1 } }),
+    ).toThrow(tooLarge('items'));
+    expect(() => stringifySyncChange({ ...original, resources: {} })).toThrow(invalid);
+  });
+});
+
+describe('stringifySyncAnswer and parseSyncAnswer', () => {
+  it('give back the answer, with or without resources', async () => {
+    const { records, resources } = await change();
+    const answer = { records, none: [{ kind: 'named' as const, page, name: 'gone' }], resources };
+    expect(await parseSyncAnswer(stringifySyncAnswer(answer))).toEqual(answer);
+    const bare = JSON.stringify({ records: [records[1]], none: [] });
+    expect(await parseSyncAnswer(bare)).toEqual({ records: [records[1]], none: [], resources: {} });
+  });
+
+  it('refuse a "none" that is no key, and count it toward the items limit', async () => {
+    await expect(
+      parseSyncAnswer(JSON.stringify({ records: [], none: ['named:3:x'] })),
+    ).rejects.toThrow(invalid);
+    const none = [
+      { kind: 'named', page, name: 'a' },
+      { kind: 'named', page, name: 'b' },
+    ];
+    await expect(
+      parseSyncAnswer(JSON.stringify({ records: [], none }), {
+        limits: { ...DEFAULT_BUNDLE_LIMITS, items: 1 },
+      }),
+    ).rejects.toThrow(tooLarge('items'));
+  });
+});
