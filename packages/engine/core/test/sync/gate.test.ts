@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { permissionFlagsOf, type Identity } from '../../src/auth/scope';
+import { annotationKey } from '../../src/identity/annotationKey';
 import { encodeSyncKey } from '../../src/sync/key';
 import type { SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncRecord } from '../../src/sync/types';
@@ -291,7 +292,7 @@ describe('the sync gate with no server', () => {
     }
   });
 
-  it('two devices that give two annotations one name: both keep it, each under its own key', () => {
+  it('two devices that give two annotations one name by a new name: both keep it, each under its own key', () => {
     const network = new SyncNetwork({ devices: 3 });
     network.edit(0, (device) => device.rename(NOTE, 'one-name'));
     network.edit(1, (device) => device.rename(SQUARE, 'one-name'));
@@ -306,41 +307,51 @@ describe('the sync gate with no server', () => {
     expect(network.devices[2]!.create({ subtype: 'square', nm: 'one-name' })).toBeNull();
   });
 
-  // Known to keep one: an annotation is keyed by the name it is made with,
-  // so two made with one name before either device hears of the other's
-  // share a key, and the later replaces the other on every device.
-  it.fails(
-    'two devices that make two annotations with one name at the same moment keep both',
-    () => {
-      const network = new SyncNetwork({ devices: 2 });
-      network.edit(0, (device) => device.create({ subtype: 'square', nm: 'same' }));
-      network.edit(1, (device) => device.create({ subtype: 'circle', nm: 'same' }));
-      network.deliverAll(new Random(26));
-      network.expectConverged();
-      for (const device of network.devices) {
-        const named = device.shownKeys().filter((key) => device.annotationAt(key)!.nm === 'same');
-        expect(named).toHaveLength(2);
-      }
-    },
-  );
+  it('two devices that give two annotations one name by a create: both keep it, each under a key the engine minted', () => {
+    const network = new SyncNetwork({ devices: 3 });
+    const square = network.edit(0, (device) => device.create({ subtype: 'square', nm: 'same' }))!;
+    const circle = network.edit(1, (device) => device.create({ subtype: 'circle', nm: 'same' }))!;
+    const keys = [square, circle].map((made) => encodeSyncKey(made.records[0]!.key));
+    expect(keys).toEqual(['named:3:s0-1', 'named:3:s1-1']);
+    network.deliverAll(new Random(26));
+    network.expectConverged();
+    for (const device of network.devices) {
+      expect(keys.map((key) => device.annotationAt(key)!.nm)).toEqual(['same', 'same']);
+    }
+    expect(network.devices[2]!.create({ subtype: 'square', nm: 'same' })).toBeNull();
+  });
 
-  // Known to end differently, from the same: when the later is no note, the
-  // popup the note had keeps the open flag a note's popup leaves out where
-  // it was made, and has none on every other device.
-  it.fails(
-    "a note and a square made with one name at the same moment: the note's popup ends the same on every device",
-    () => {
-      const network = new SyncNetwork({ devices: 2 });
-      network.edit(0, (device) => device.create({ subtype: 'text', nm: 'same' }));
-      network.edit(0, (device) => device.create({ popupOf: 'named:3:same', named: false }));
-      network.edit(1, (device) => device.create({ subtype: 'square', nm: 'same' }));
-      network.deliverAll(new Random(27));
-      expect(network.devices[1]!.annotationAt('named:3:same')!.subtype).toBe('square');
-      network.expectConverged();
-    },
-  );
+  it("a note and a square made with one name at the same moment: both are kept, and the note's popup ends the same on every device", () => {
+    const network = new SyncNetwork({ devices: 2 });
+    const note = network.edit(0, (device) => device.create({ subtype: 'text', nm: 'same' }))!;
+    const noteKey = encodeSyncKey(note.records[0]!.key);
+    network.edit(0, (device) => device.setOpen(noteKey, true));
+    network.edit(0, (device) => device.create({ popupOf: noteKey, named: false }));
+    const square = network.edit(1, (device) => device.create({ subtype: 'square', nm: 'same' }))!;
+    network.deliverAll(new Random(27));
+    network.expectConverged();
+    for (const device of network.devices) {
+      const shown = device.annotationAt(noteKey)!;
+      expect(shown.subtype).toBe('text');
+      expect(device.annotations.get(annotationKey(shown.popup!))!.open).toBe(true);
+      expect(device.annotationAt(encodeSyncKey(square.records[0]!.key))!.nm).toBe('same');
+    }
+  });
 
-  it('a create under a name that is a deleted key gets a minted key, and the deleted key stays deleted', () => {
+  it('a create with a name the app picked gets a key the engine minted, and one with a name the engine minted is keyed by it', () => {
+    const network = new SyncNetwork({ devices: 2 });
+    const picked = network.edit(0, (device) => device.create({ subtype: 'square', nm: 'picked' }))!;
+    expect(picked.records[0]!.key).toEqual({ kind: 'named', page: PAGE_A, name: 's0-1' });
+    expect(picked.records[0]!.data!.nm).toBe('picked');
+    const minted = network.edit(0, (device) => device.create({ subtype: 'square' }))!;
+    expect(minted.records[0]!.key).toEqual({ kind: 'named', page: PAGE_A, name: 's0-2' });
+    expect(minted.records[0]!.data!.nm).toBe('s0-2');
+    network.deliverAll(new Random(28));
+    network.expectConverged();
+    expect(network.devices[1]!.annotationAt('named:3:s0-1')!.nm).toBe('picked');
+  });
+
+  it('a create with the name of a deleted key gets a key of its own, and the deleted key stays deleted', () => {
     const network = new SyncNetwork({ devices: 2 });
     network.edit(0, (device) => device.delete(REPLY));
     network.deliverAll(new Random(23));
@@ -434,6 +445,20 @@ describe('the sync gate with authors', () => {
     net.deliverAll(new Random(7));
     for (const device of honest(net)) {
       expect(device.annotationAt(BEN_KEY)!.userId).toBe('ben');
+      expect(device.state.unconfirmed.size).toBe(0);
+    }
+    expectHonestAgree(net);
+  });
+
+  it("a create with a name the app picked gets a key under the author's prefix, and is applied as theirs at once", () => {
+    const net = network();
+    const made = net.edit(0, (device) => device.create({ subtype: 'square', nm: 'picked' }))!;
+    expect(encodeSyncKey(made.records[0]!.key)).toBe(BEN_KEY);
+    for (const index of [2, 3, 4]) net.deliverTo(index);
+    for (const device of honest(net)) {
+      const annotation = device.annotationAt(BEN_KEY)!;
+      expect(annotation.nm).toBe('picked');
+      expect(annotation.userId).toBe('ben');
       expect(device.state.unconfirmed.size).toBe(0);
     }
     expectHonestAgree(net);

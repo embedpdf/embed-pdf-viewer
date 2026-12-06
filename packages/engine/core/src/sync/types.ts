@@ -11,10 +11,10 @@ import type { ResourceId } from '../transfer/bundle';
  * It is fixed when the annotation is made and never changes.
  *
  * - `named`: a name on the annotation's page. For one that came with the
- *   file, its `/NM` in the file as opened; for one a session made, the
- *   name it was made with, or a minted one when it had none or the device
- *   had that key already. Its `/NM` can change or go later, and the key
- *   stays: from then on it is only in the records, never in the PDF.
+ *   file, its `/NM` in the file as opened. For one a session made, a name
+ *   the engine minted: its `/NM` as well when the engine minted that, else
+ *   a name only the records hold. Its `/NM` can change or go later, and the
+ *   key stays.
  * - `base`: an annotation that came with the file without a name, or with a
  *   name another annotation on its page shared in the file as opened: its
  *   ref in that file.

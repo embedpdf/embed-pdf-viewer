@@ -73,22 +73,6 @@ export function highestSeenOf(state: SyncState, key: string): number {
   return highest;
 }
 
-/**
- * Whether the device has anything under `key`: a standing record, shown,
- * waiting or deleted, a record held for its author or kept aside, or a
- * write not yet answered. Whether an annotation came with the file under
- * it is the document's to say.
- */
-export function holdsSyncKey(state: SyncState, key: string): boolean {
-  return (
-    state.keys.has(key) ||
-    state.waiting.has(key) ||
-    state.unconfirmed.has(key) ||
-    state.keptAside.has(key) ||
-    state.unanswered.has(key)
-  );
-}
-
 /** How many records wait: the waiting and the unconfirmed ones. */
 export function waitingCountOf(state: SyncState): number {
   let count = state.waiting.size;

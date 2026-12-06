@@ -6,13 +6,7 @@
 import { encodeSyncKey } from './key';
 import { syncOwnerOf } from './owner';
 import { nextSyncRevision } from './revision';
-import {
-  highestSeenOf,
-  holdsSyncKey,
-  type SyncDocumentView,
-  type SyncShown,
-  type SyncState,
-} from './state';
+import { highestSeenOf, type SyncShown, type SyncState } from './state';
 import type { SyncAnnotation, SyncKey, SyncOwner, SyncRecord } from './types';
 import type { Annotation } from '../annotation/kinds';
 import type { AnnotationResourceRole } from '../annotation/resources';
@@ -22,7 +16,7 @@ import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { ResourceId } from '../transfer/bundle';
 
 /** The document around one local change, as the records of the change need it. */
-export interface SyncLocalContext extends Pick<SyncDocumentView, 'cameWithFile'> {
+export interface SyncLocalContext {
   /** The session that made the change; its records carry it. */
   readonly session: string;
   /**
@@ -31,8 +25,15 @@ export interface SyncLocalContext extends Pick<SyncDocumentView, 'cameWithFile'>
    */
   keyOf(ref: AnnotationRef): SyncKey | null;
   /**
-   * A key name for an annotation made without a `/NM`, or with one whose
-   * key the device has already; it stays in the records only.
+   * Whether the engine minted the `/NM` of an annotation the change made;
+   * `false` when the caller passed one, or `nm: null`. A minted `/NM` is
+   * its key's name too.
+   */
+  engineMintedName(ref: AnnotationRef): boolean;
+  /**
+   * A new key name, as the engine mints a `/NM`: no other key has it, and
+   * with a name prefix it is under the prefix. For an annotation made with
+   * a name the caller passed, or none; it stays in the records only.
    */
   mintName(): string;
   /**
@@ -80,9 +81,9 @@ export interface SyncLocalChange {
  * - each annotation made, changed or deleted is one record, its whole
  *   state, under its key; a change that writes one annotation twice sends
  *   its last state;
- * - an annotation made is keyed by the name it is made with; by a minted
- *   name when it has none, or when the device has its key already: shown,
- *   waiting, deleted, held, kept aside, unanswered, or from the file;
+ * - an annotation made gets a key the engine mints: its `/NM` when the
+ *   engine minted that too, else a name of its own, so two devices never
+ *   make two annotations under one key, whatever names an app gives;
  * - a key never changes: a new `/NM`, or none, is a change like any other
  *   under the same key, and what links to the annotation stays linked;
  * - a delete is a record for the annotation it names only, with whose
@@ -112,14 +113,6 @@ export function recordsOf(
     gone.delete(annotationKey(ref));
   };
   const remove = (ref: AnnotationRef) => gone.set(annotationKey(ref), ref);
-  const holds = (key: SyncKey) => {
-    const text = encodeSyncKey(key);
-    return (
-      holdsSyncKey(state, text) ||
-      context.cameWithFile(text) ||
-      [...assigned.values()].some((assignment) => encodeSyncKey(assignment.key) === text)
-    );
-  };
 
   // A delete keeps whose annotation it removed.
   const latest = new Map<
@@ -140,11 +133,11 @@ export function recordsOf(
       case 'annotations.created': {
         const { annotation } = event;
         if (!isSynced(annotation)) break;
-        const page = annotation.ref.page;
-        const named: SyncKey | null =
-          annotation.nm !== null ? { kind: 'named', page, name: annotation.nm } : null;
-        const key: SyncKey =
-          named && !holds(named) ? named : { kind: 'named', page, name: context.mintName() };
+        const name =
+          annotation.nm !== null && context.engineMintedName(annotation.ref)
+            ? annotation.nm
+            : context.mintName();
+        const key: SyncKey = { kind: 'named', page: annotation.ref.page, name };
         assign(annotation.ref, key);
         write(key, annotation);
         break;
