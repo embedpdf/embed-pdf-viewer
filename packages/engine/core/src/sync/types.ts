@@ -72,12 +72,12 @@ export interface SyncOwner {
 
 /**
  * What a device knows of the annotation a key names, to check a record
- * for it as its author's write: the annotation, shown or waiting, or,
- * when its key is deleted, only whose it was.
+ * for it as its author's write: whose it is, the annotation shown or
+ * waiting, or the owner its deleted key kept.
  */
-export type SyncExisting =
-  | { readonly kind: 'annotation'; readonly data: SyncAnnotation }
-  | { readonly kind: 'deleted'; readonly owner: SyncOwner };
+export interface SyncExisting {
+  readonly owner: SyncOwner;
+}
 
 /**
  * An annotation as a record carries it: as a read returns it, without its

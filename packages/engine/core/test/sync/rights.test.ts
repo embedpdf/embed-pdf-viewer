@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { permissionFlagsOf } from '../../src/auth/scope';
+import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { toPageRef } from '../../src/identity/PageRef';
 import { syncOwnerOf } from '../../src/sync/owner';
 import { checkSyncRecord, type SyncAuthorContext } from '../../src/sync/rights';
@@ -49,15 +50,9 @@ const bens = data({
 });
 const BENS_OWNER: SyncOwner = { author: 'BEN', userId: 'ben', createdBy: 'ben', groupId: 'g1' };
 /** The annotation is there, shown or waiting. */
-const there = (annotation: SyncAnnotation) => ({ kind: 'annotation', data: annotation }) as const;
+const there = (annotation: SyncAnnotation) => ({ owner: syncOwnerOf(annotation) });
 /** Only the owner its deleted key kept is known. */
-const gone = (owner: SyncOwner) => ({ kind: 'deleted', owner }) as const;
-/** A writer with no user id, who may change anything. */
-const kiosk: SyncAuthorContext = {
-  author: { identity: { displayName: 'Kiosk' }, scope: ['*'], namePrefix: 'kiosk-' },
-  permissionFlags: permissionFlagsOf(null),
-  protection: null,
-};
+const gone = (owner: SyncOwner) => ({ owner });
 
 describe('checkSyncRecord', () => {
   it('stamps a create as the author’s own, whatever the record says', () => {
@@ -213,31 +208,29 @@ describe('checkSyncRecord', () => {
     });
   });
 
-  it('keeps who last changed an annotation that is there when the writer has no user id, as the engine does', () => {
-    const verdict = checkSyncRecord(
-      record(named('ben-1'), { contents: 'from the kiosk', modifiedBy: 'forged' }),
-      there(bens),
-      kiosk,
-    );
-    expect(verdict.status === 'allowed' ? verdict.record.data : null).toMatchObject({
-      userId: 'ben',
-      author: 'BEN',
-      modifiedBy: 'ben',
-      contents: 'from the kiosk',
-    });
+  it('refuses an author with no user id with InvalidArg, whatever the record', () => {
+    const kiosk: SyncAuthorContext = {
+      author: { identity: { displayName: 'Kiosk' }, scope: ['*'], namePrefix: 'kiosk-' },
+      permissionFlags: permissionFlagsOf(null),
+      protection: null,
+    };
+    for (const [item, existing] of [
+      [record(named('kiosk-1')), null],
+      [record(named('ben-1'), { contents: 'from the kiosk' }), there(bens)],
+      [record(named('ben-1'), null), gone(BENS_OWNER)],
+    ] as const) {
+      expect(() => checkSyncRecord(item, existing, kiosk)).toThrow(
+        expect.objectContaining({ code: EngineErrorCode.InvalidArg }),
+      );
+    }
   });
 
-  it('names no one as the last to change an annotation a writer with no user id brings back, as only its owner is known', () => {
+  it('says the author changed an annotation, whatever the record or the annotation there says', () => {
     const verdict = checkSyncRecord(
-      record(named('ben-1'), { contents: 'back', modifiedBy: 'forged' }),
-      gone(BENS_OWNER),
-      kiosk,
+      record(named('ben-1'), { contents: 'moderated', modifiedBy: 'forged' }),
+      there(data({ ...bens, modifiedBy: 'rita' })),
+      context('admin', ['*'], 'adm-'),
     );
-    expect(verdict.status === 'allowed' ? verdict.record.data : null).toMatchObject({
-      userId: 'ben',
-      author: 'BEN',
-      modifiedBy: null,
-      contents: 'back',
-    });
+    expect(verdict.status === 'allowed' ? verdict.record.data!.modifiedBy : null).toBe('admin');
   });
 });

@@ -393,4 +393,19 @@ describe('planSyncApply as an author', () => {
     const result = on.receive([record('named:3:a', [1, 's'])], as('admin', ['*'], { protection }));
     expect(result.dropped.map((drop) => drop.reason)).toEqual(['protected-document']);
   });
+
+  it('refuses an author with no user id with InvalidArg once, before any record is looked at', () => {
+    const on = device();
+    const kiosk: SyncAuthorContext = {
+      author: { identity: { displayName: 'Kiosk' }, scope: ['*'] },
+      permissionFlags: flags,
+      protection: null,
+    };
+    // Not a drop per record: an invalid record, and no record at all, throw the same.
+    for (const records of [[record('named:3:a', [1, 's']), record('base:9:obj:1', [1, 's'])], []]) {
+      expect(() =>
+        planSyncApply({ state: on.state, records, document: on.view, author: kiosk }),
+      ).toThrow(expect.objectContaining({ code: EngineErrorCode.InvalidArg }));
+    }
+  });
 });

@@ -250,6 +250,20 @@ export class SimFile {
   }
 }
 
+/**
+ * A step a device can undo and redo: a delete, with what it took as it
+ * was, or an update, with the fields it wrote as they were and as it wrote
+ * them.
+ */
+type SimStep =
+  | { readonly kind: 'delete'; readonly key: string; readonly members: SimAnnotation[] }
+  | {
+      readonly kind: 'update';
+      readonly key: string;
+      readonly before: Record<string, unknown>;
+      readonly after: Record<string, unknown>;
+    };
+
 /** What a device's own edit sends. */
 export interface SimChange {
   readonly opId: string;
@@ -265,7 +279,8 @@ export class SimDevice {
   private readonly keyRefs = new Map<string, AnnotationRef>();
   /** Annotations that are gone, as they were when last in the document. */
   private readonly lastKnown = new Map<string, SimAnnotation>();
-  private readonly undoStack: SimAnnotation[][] = [];
+  private readonly undoStack: SimStep[] = [];
+  private readonly redoStack: SimStep[] = [];
   /** By ref string, the annotations made with a `/NM` this device minted, as the engine mints one. */
   private readonly mintedNames = new Set<string>();
   state: SyncState = emptySyncState();
@@ -276,6 +291,7 @@ export class SimDevice {
   private nextObjectNumber = 1000;
   private minted = 0;
   private edits = 0;
+  private ticks = 0;
 
   constructor(
     readonly session: string,
@@ -568,6 +584,17 @@ export class SimDevice {
     };
   }
 
+  /** The user id this device writes as; `undefined` for none. */
+  private get userId(): string | undefined {
+    return this.author?.author.identity.userId;
+  }
+
+  /** A date later than the last this device wrote. */
+  private now(): string {
+    this.ticks += 1;
+    return new Date(Date.UTC(2026, 11, 6) + this.ticks * 1000).toISOString();
+  }
+
   private event(type: string, page: PageRef, fields: Record<string, unknown>): DocumentEvent {
     return {
       type,
@@ -610,6 +637,7 @@ export class SimDevice {
       contents: `${this.session} made it`,
       ...(subtype === 'text' || subtype === 'popup' ? { open: false } : {}),
       ...this.attribution(),
+      modifiedAt: this.now(),
     };
     if (parent) {
       annotation.parent = parent.ref;
@@ -617,6 +645,7 @@ export class SimDevice {
       if (parent.subtype === 'text') annotation.open = parent.open;
     }
     this.annotations.set(annotationKey(ref), annotation);
+    this.redoStack.length = 0;
     return this.commit([
       this.event('annotations.created', page, {
         annotation: asAnnotation(clone(annotation)),
@@ -625,20 +654,21 @@ export class SimDevice {
     ]);
   }
 
-  /** A change to an annotation's own fields: its text, its box. */
+  /**
+   * A change to an annotation's own fields: its text, its box. As the
+   * engine's update, it says when, and who when the writer has a user id.
+   */
   update(key: string, patch: Record<string, unknown>): SimChange | null {
     const annotation = this.annotationAt(key);
     if (!annotation) return null;
-    Object.assign(annotation, patch);
-    // As the engine's update: who changed it, when the writer has a user id.
-    const userId = this.author?.author.identity.userId;
-    if (userId) annotation.modifiedBy = userId;
-    return this.commit([
-      this.event('annotations.updated', annotation.page, {
-        annotation: asAnnotation(clone(annotation)),
-        meta: { changedRefs: [annotation.ref] },
-      }),
-    ]);
+    const userId = this.userId;
+    const fields = { ...patch, modifiedAt: this.now(), ...(userId ? { modifiedBy: userId } : {}) };
+    const before = Object.fromEntries(
+      Object.keys(fields).map((field) => [field, clone(annotation[field])]),
+    );
+    this.undoStack.push({ kind: 'update', key, before, after: clone(fields) });
+    this.redoStack.length = 0;
+    return this.write(annotation, fields);
   }
 
   /** Open or close a note or a popup: a note and its popup share the flag, and the update names both. */
@@ -646,7 +676,18 @@ export class SimDevice {
     const annotation = this.annotationAt(key);
     if (!annotation || (annotation.subtype !== 'text' && annotation.subtype !== 'popup'))
       return null;
-    annotation.open = open;
+    return this.update(key, { open });
+  }
+
+  /**
+   * Write `fields` to `annotation`, a field `undefined` taken away, and
+   * the open flag to the note or popup that shares it, and send the update.
+   */
+  private write(annotation: SimAnnotation, fields: Record<string, unknown>): SimChange {
+    for (const [field, value] of Object.entries(fields)) {
+      if (value === undefined) delete annotation[field];
+      else annotation[field] = clone(value);
+    }
     const changedRefs = [annotation.ref];
     const partner =
       annotation.subtype === 'text' && annotation.popup
@@ -654,8 +695,12 @@ export class SimDevice {
         : annotation.subtype === 'popup' && annotation.parent
           ? this.annotations.get(annotationKey(annotation.parent))
           : undefined;
-    if (partner && (annotation.subtype === 'text' || partner.subtype === 'text')) {
-      partner.open = open;
+    if (
+      'open' in fields &&
+      partner &&
+      (annotation.subtype === 'text' || partner.subtype === 'text')
+    ) {
+      partner.open = annotation.open;
       changedRefs.push(partner.ref);
     }
     return this.commit([
@@ -668,6 +713,12 @@ export class SimDevice {
 
   /** Delete an annotation, and with it what the engine deletes with it. */
   delete(key: string): SimChange | null {
+    this.redoStack.length = 0;
+    return this.deleteFor(key, this.undoStack);
+  }
+
+  /** Delete the annotation under `key`, with what goes with it, as one step on `steps`. */
+  private deleteFor(key: string, steps: SimStep[]): SimChange | null {
     const annotation = this.annotationAt(key);
     if (!annotation) return null;
     const closure = deletedWith(
@@ -675,7 +726,7 @@ export class SimDevice {
       annotation.ref,
     ).map((member) => this.annotations.get(annotationKey(member.ref))!);
     const ordered = [annotation, ...closure.filter((member) => member !== annotation)];
-    this.undoStack.push(ordered.map(clone));
+    steps.push({ kind: 'delete', key, members: ordered.map(clone) });
     for (const member of ordered) this.take(member);
     const refs = ordered.map((member) => member.ref);
     return this.commit([
@@ -687,15 +738,46 @@ export class SimDevice {
   }
 
   /**
-   * Undo this device's last delete: everything it removed comes back as it
-   * was. A link to an annotation that sync has made again since, under
-   * another ref, is made to that ref, by its key. Not made when an
-   * annotation of it is back already, or when a popup of it would be its
-   * parent's second.
+   * Undo this device's last delete or update. With a user id, every
+   * annotation the undo puts back or changes says that person last changed
+   * it, and everything else goes back exactly, the date included; without
+   * one, exactly what was there comes back.
    */
-  undoDelete(): SimChange | null {
-    const members = this.undoStack.pop();
-    if (!members) return null;
+  undo(): SimChange | null {
+    const step = this.undoStack.pop();
+    if (!step) return null;
+    const change = step.kind === 'delete' ? this.restore(step) : this.revert(step, step.before);
+    if (change) this.redoStack.push(step);
+    return change;
+  }
+
+  /** Redo the step this device undid last, saying who made it as an undo does. */
+  redo(): SimChange | null {
+    const step = this.redoStack.pop();
+    if (!step) return null;
+    if (step.kind === 'delete') return this.deleteFor(step.key, this.undoStack);
+    const change = this.revert(step, step.after);
+    if (change) this.undoStack.push(step);
+    return change;
+  }
+
+  /** An update's fields back to `fields`; who changed it is the undoer, when they have a user id. */
+  private revert(step: Extract<SimStep, { kind: 'update' }>, fields: Record<string, unknown>) {
+    const annotation = this.annotationAt(step.key);
+    if (!annotation) return null;
+    const userId = this.userId;
+    return this.write(annotation, { ...fields, ...(userId ? { modifiedBy: userId } : {}) });
+  }
+
+  /**
+   * Put back what a delete took, as it was. A link to an annotation that
+   * sync has made again since, under another ref, is made to that ref, by
+   * its key. Not made when an annotation of it is back already, or when a
+   * popup of it would be its parent's second.
+   */
+  private restore(step: Extract<SimStep, { kind: 'delete' }>): SimChange | null {
+    const { members } = step;
+    const userId = this.userId;
     const refs = new Set(members.map((member) => annotationKey(member.ref)));
     const relinked = (ref: AnnotationRef): AnnotationRef => {
       if (refs.has(annotationKey(ref)) || this.annotations.has(annotationKey(ref))) return ref;
@@ -706,6 +788,7 @@ export class SimDevice {
       const copy = clone(member);
       if (copy.reply) copy.reply = { ...copy.reply, to: relinked(copy.reply.to) };
       if (copy.parent) copy.parent = relinked(copy.parent);
+      if (userId) copy.modifiedBy = userId;
       return copy;
     });
     for (const member of restored) {
@@ -1158,7 +1241,8 @@ export function randomEdit(device: SimDevice, random: Random): SimChange | null 
     const key = target();
     return key ? device.delete(key) : null;
   }
-  if (choice < 88) return device.undoDelete();
+  if (choice < 84) return device.undo();
+  if (choice < 88) return device.redo();
   if (choice < 94) {
     const key = target((annotation) => annotation.nm !== null);
     return key ? device.removeName(key) : null;

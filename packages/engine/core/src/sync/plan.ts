@@ -11,9 +11,9 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
-import { isSyncOwner } from './owner';
+import { isSyncOwner, syncOwnerOf } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
-import { checkSyncRecord, type SyncAuthorContext } from './rights';
+import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
   SyncDocumentView,
   SyncKeyEntry,
@@ -69,7 +69,10 @@ export interface SyncApplyInput {
   readonly state: SyncState;
   readonly records: readonly SyncRecord[];
   readonly document: SyncDocumentView;
-  /** Check each record as this author's write; left out, the records are trusted. */
+  /**
+   * Check each record as this author's write; the author needs a user id.
+   * Left out, the records are trusted.
+   */
   readonly author?: SyncAuthorContext;
   readonly limits?: BundleLimits;
 }
@@ -82,9 +85,10 @@ export interface SyncApplyInput {
  * key string sorts first, and the others wait. Records for an annotation
  * with an unanswered local write are kept aside.
  *
- * `PayloadTooLarge` when there are more records than `limits.items`. A
- * record that is not valid, or that its author may not write, is dropped
- * with a reason; nothing else refuses.
+ * `PayloadTooLarge` when there are more records than `limits.items`, and
+ * `InvalidArg` when an author has no user id. A record that is not valid,
+ * or that its author may not write, is dropped with a reason; nothing else
+ * refuses.
  */
 export function planSyncApply(input: SyncApplyInput): SyncPlan {
   const limits = input.limits ?? DEFAULT_BUNDLE_LIMITS;
@@ -95,6 +99,7 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
       { details: { limit: 'items', max: limits.items, value: input.records.length } },
     );
   }
+  if (input.author) assertSyncAuthor(input.author);
   const planner = new SyncPlanner(input.state, input.document, limits);
   for (const record of input.records) planner.receive(record, input.author);
   return planner.finish();
@@ -276,15 +281,16 @@ export class SyncPlanner {
   }
 
   /**
-   * What the device knows of the annotation `key` names: the annotation
-   * there, shown or waiting, or the owner its delete kept; `null` for a
-   * key the device has never seen, or one deleted without an owner.
+   * What the device knows of the annotation `key` names: whose the
+   * annotation there is, shown or waiting, or the owner its delete kept;
+   * `null` for a key the device has never seen, or one deleted without an
+   * owner.
    */
   existingOf(key: string): SyncExisting | null {
     const data = this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data;
-    if (data) return { kind: 'annotation', data };
+    if (data) return { owner: syncOwnerOf(data) };
     const entry = this.keys.get(key);
-    return entry?.deleted && entry.owner ? { kind: 'deleted', owner: entry.owner } : null;
+    return entry?.deleted && entry.owner ? { owner: entry.owner } : null;
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */

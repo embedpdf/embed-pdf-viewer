@@ -3,17 +3,22 @@
  * checked with the normal scope rules, as if their session had made it,
  * so a backend can run the same check on its own rows without the PDF.
  */
-import { syncOwnerOf } from './owner';
 import type { SyncAnnotation, SyncExisting, SyncOwner, SyncRecord } from './types';
 import { authorizeAnnotationCreate, authorizeAnnotationUpdate } from '../auth/scope/authority';
 import { checkCollab, collabTargetOf } from '../auth/scope/resolver';
 import type { PdfPermissionFlags, Identity, AnnotationActor } from '../auth/scope/types';
 import { EngineError } from '../errors/EngineError';
+import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { protectedCapabilities } from '../signature/protection';
 import type { DocumentProtection } from '../signature/types';
 
 /** The person a change is applied as. */
 export interface SyncAuthor {
+  /**
+   * Needs a `userId`: who last changed an annotation is the author of the
+   * record, the same in whatever order records arrive. An app with guests
+   * gives each guest an id.
+   */
   readonly identity: Identity;
   readonly scope: readonly string[];
   /**
@@ -44,12 +49,22 @@ export type SyncRightsVerdict =
   /** It would create an annotation under a name its author may not create: it waits for one to be there. */
   | { readonly status: 'unconfirmed' };
 
+/** `InvalidArg` unless the author has a user id. An apply checks it once, before any record. */
+export function assertSyncAuthor(context: SyncAuthorContext): void {
+  if (!context.author.identity.userId) {
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      'a sync author needs a user id: who last changed an annotation is the author of the record',
+    );
+  }
+}
+
 /**
- * Check `record` as its author's write, against `existing`: the annotation
- * its key names as the device knows it, shown or waiting, or the owner a
- * deleted key kept; `null` when the device knows of none, for a key it has
- * never seen or one deleted without an owner. The record's own `owner` is
- * never read.
+ * Check `record` as its author's write, against `existing`: whose the
+ * annotation its key names is, as the device knows it, shown, waiting or
+ * deleted; `null` when the device knows of none, for a key it has never
+ * seen or one deleted without an owner. The record's own `owner` is never
+ * read. `InvalidArg` when the author has no user id.
  *
  * - With an owner, a record is a change to that person's annotation: one
  *   with data is checked and stamped as an update, so a deleted annotation
@@ -67,11 +82,12 @@ export function checkSyncRecord(
   existing: SyncExisting | null,
   context: SyncAuthorContext,
 ): SyncRightsVerdict {
+  assertSyncAuthor(context);
   if (protectedCapabilities(context.protection).has('doc.annotate.modify')) {
     return { status: 'refused', reason: 'protected-document' };
   }
   const { author } = context;
-  const owner = existing && ownerOf(existing);
+  const owner = existing?.owner ?? null;
   if (!owner && !mayCreate(record, author)) return { status: 'unconfirmed' };
   const grants = { scope: author.scope, permissionFlags: context.permissionFlags };
   const authority = { identity: author.identity, grants };
@@ -98,16 +114,11 @@ export function checkSyncRecord(
       return { status: 'allowed', record: stamped(rest, data, actor, author.identity, null) };
     }
     const actor = authorizeAnnotationUpdate(authority, owner, data.groupId);
-    return { status: 'allowed', record: stamped(rest, data, actor, author.identity, existing) };
+    return { status: 'allowed', record: stamped(rest, data, actor, author.identity, owner) };
   } catch (error) {
     if (error instanceof EngineError) return { status: 'refused', reason: 'permission-denied' };
     throw error;
   }
-}
-
-/** Whose annotation `existing` is. */
-function ownerOf(existing: SyncExisting): SyncOwner {
-  return existing.kind === 'annotation' ? syncOwnerOf(existing.data) : existing.owner;
 }
 
 /** Whether `record` may make its annotation: with no prefix any name, else one under it. */
@@ -130,26 +141,23 @@ function ownerAs(author: SyncAuthor): SyncOwner {
 /**
  * `record` with the attribution its author's own write would give it:
  * a create is theirs, in the group the record names; an update keeps
- * whose the annotation is, and says who changed it. A writer with no user
- * id leaves who last changed it as the annotation there has it, or none
- * when only its owner is known. Dates come from the record.
+ * `owner`, whose the annotation is, and says the author changed it. Dates
+ * come from the record.
  */
 function stamped(
   record: SyncRecord,
   data: SyncAnnotation,
   actor: AnnotationActor | undefined,
   identity: Identity,
-  existing: SyncExisting | null,
+  owner: SyncOwner | null,
 ): SyncRecord {
   const userId = identity.userId ?? null;
-  const earlier = existing?.kind === 'annotation' ? (existing.data.modifiedBy ?? null) : null;
-  const owner = existing && ownerOf(existing);
   const attribution = owner
     ? {
         author: owner.author,
         userId: owner.userId,
         createdBy: owner.createdBy,
-        modifiedBy: userId ?? earlier,
+        modifiedBy: userId,
         groupId: actor?.groupId ?? owner.groupId,
       }
     : {

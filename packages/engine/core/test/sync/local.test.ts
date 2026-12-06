@@ -47,7 +47,7 @@ describe('planLocalChange', () => {
         resources: {},
       },
     ]);
-    on.undoDelete();
+    on.undo();
     expect(on.annotationAt(NOTE)).not.toBeNull();
     expect(on.annotationAt(NOTE_POPUP)).not.toBeNull();
     expect(on.annotationAt(REPLY)).toBeNull();
@@ -65,7 +65,7 @@ describe('planLocalChange', () => {
         resources: {},
       },
     ]);
-    const change = on.undoDelete()!;
+    const change = on.undo()!;
     expect(change.records.map((record) => encodeSyncKey(record.key))).toEqual([REPLY]);
     expect(on.annotationAt(REPLY)).toBeNull();
     expect(on.state.waiting.get(REPLY)!.rev).toEqual(change.records[0]!.rev);

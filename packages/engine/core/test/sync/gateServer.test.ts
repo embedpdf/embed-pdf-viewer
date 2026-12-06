@@ -125,7 +125,7 @@ describe('the sync gate with a server', () => {
     // comment waits for its parent, and the reply goes, as nothing stands for it.
     network.edit(1, (on) => on.delete(NOTE));
     network.deliverAll(new Random(8));
-    network.edit(0, (on) => on.undoDelete());
+    network.edit(0, (on) => on.undo());
     expect(device.state.waiting.has(REPLY)).toBe(true);
     network.deliverAll(new Random(9));
     network.expectConverged();
