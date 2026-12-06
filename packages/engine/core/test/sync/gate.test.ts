@@ -17,6 +17,7 @@ import type { SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncRecord } from '../../src/sync/types';
 import {
   differences,
+  disagreements,
   fileAnnotations,
   randomName,
   PAGE_A,
@@ -427,10 +428,7 @@ describe('the sync gate with authors', () => {
   }
   const BEN_KEY = `named:${PAGE_A.objectNumber}:ben-1`;
   const honest = (net: SyncNetwork) => [0, 2, 3, 4].map((index) => net.devices[index]!);
-  const expectHonestAgree = (net: SyncNetwork) => {
-    const [first, ...others] = honest(net).map((device) => device.snapshot());
-    for (const other of others) expect(other).toEqual(first);
-  };
+  const expectHonestAgree = (net: SyncNetwork) => expect(disagreements(honest(net))).toEqual([]);
   const droppedOn = (device: SimDevice) =>
     device.plans.flatMap((plan) => plan.result.dropped.map((drop) => drop.reason));
 
@@ -635,8 +633,7 @@ describe('the sync gate with authors', () => {
           }
         }
         net.deliverAll(random, { repeat: 0.25 });
-        const [first, ...others] = net.devices.map((device) => device.snapshot());
-        for (const other of others) expect(differences(first!, other)).toEqual([]);
+        expect(disagreements(net.devices)).toEqual([]);
       });
     }
   });
@@ -691,23 +688,6 @@ describe('the sync gate with authors', () => {
     expectHonestAgree(net);
   });
 
-  it("an admin's undo of a delete of Ben's annotation says the admin last changed it on every device, the admin's own included", () => {
-    const net = network();
-    net.edit(0, (device) => device.create({ subtype: 'square' }));
-    net.deliverAll(new Random(16));
-    const made = net.devices[0]!.annotationAt(BEN_KEY)!;
-    net.edit(2, (device) => device.delete(BEN_KEY));
-    net.deliverAll(new Random(16));
-    net.edit(2, (device) => device.undo());
-    net.deliverAll(new Random(16));
-    for (const device of honest(net)) {
-      const annotation = device.annotationAt(BEN_KEY)!;
-      expect([annotation.userId, annotation.modifiedBy]).toEqual(['ben', 'admin']);
-      expect(annotation.modifiedAt).toBe(made.modifiedAt);
-    }
-    expectHonestAgree(net);
-  });
-
   /** The keys the latest plan on `device` writes, a remove included. */
   const writtenBy = (device: SimDevice) =>
     device.plans
@@ -724,27 +704,6 @@ describe('the sync gate with authors', () => {
     net.deliverAll(new Random(seed));
     return encodeSyncKey(reply.records[0]!.key);
   }
-
-  it("an admin's undo of a delete of Ben's comment says the admin changed the comment only: Rita's reply comes back as it was, on every device", () => {
-    const net = network();
-    const replyKey = thread(net, 21);
-    const before = net.devices[3]!.annotationAt(replyKey)!;
-    net.edit(2, (device) => device.delete(BEN_KEY));
-    net.deliverAll(new Random(21));
-    const undone = net.edit(2, (device) => device.undo())!;
-    expect(undone.records.map((record) => encodeSyncKey(record.key))).toEqual([BEN_KEY]);
-    net.deliverAll(new Random(21));
-    expectHonestAgree(net);
-    for (const device of honest(net)) {
-      expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
-      const reply = device.annotationAt(replyKey)!;
-      expect([reply.userId, reply.modifiedBy, reply.modifiedAt]).toEqual([
-        'rita',
-        'rita',
-        before.modifiedAt,
-      ]);
-    }
-  });
 
   it("on the device that undid, sync has nothing to write for Rita's reply when what came back is what stands for it", () => {
     const net = network();
@@ -774,8 +733,14 @@ describe('the sync gate with authors', () => {
       }
       net.deliverAll(new Random(22));
       expectHonestAgree(net);
+      // Ben's, the admin's, Rita's and Ron's: the admin's undo put back who had changed it.
+      expect(honest(net).map((device) => device.annotationAt(BEN_KEY)!.modifiedBy)).toEqual([
+        'admin',
+        'ben',
+        'admin',
+        'admin',
+      ]);
       for (const device of honest(net)) {
-        expect(device.annotationAt(BEN_KEY)!.modifiedBy).toBe('admin');
         const reply = device.annotationAt(replyKey)!;
         expect([reply.contents, reply.modifiedBy, reply.modifiedAt]).toEqual([
           'later',
@@ -814,27 +779,6 @@ describe('the sync gate with authors', () => {
     },
   );
 
-  it("an admin's undo of an update to Ben's annotation puts back what was there and says the admin changed it, on every device", () => {
-    const net = network();
-    net.edit(0, (device) => device.create({ subtype: 'square' }));
-    net.deliverAll(new Random(19));
-    const made = net.devices[0]!.annotationAt(BEN_KEY)!;
-    net.edit(2, (device) => device.update(BEN_KEY, { contents: 'moderated' }));
-    net.deliverAll(new Random(19));
-    net.edit(2, (device) => device.undo());
-    net.deliverAll(new Random(19));
-    for (const device of honest(net)) {
-      const annotation = device.annotationAt(BEN_KEY)!;
-      expect([annotation.contents, annotation.userId, annotation.modifiedBy]).toEqual([
-        's0 made it',
-        'ben',
-        'admin',
-      ]);
-      expect(annotation.modifiedAt).toBe(made.modifiedAt);
-    }
-    expectHonestAgree(net);
-  });
-
   it("a redo after an admin's undo of an update to Ben's annotation ends the same on every device", () => {
     const net = network();
     net.edit(0, (device) => device.create({ subtype: 'square' }));
@@ -858,6 +802,120 @@ describe('the sync gate with authors', () => {
       expect(annotation.modifiedAt).toBe(moderated.records[0]!.data!.modifiedAt);
     }
     expectHonestAgree(net);
+  });
+
+  describe('an undo puts back exactly what was there, as the engine does', () => {
+    const moderator = ['doc.annotate.modify', 'annotations:update:all', 'annotations:delete:all'];
+    const alice = contextOf({ userId: 'alice', displayName: 'Alice' }, selfOnly, 'alice-');
+    const benModerates = contextOf({ userId: 'ben', displayName: 'Ben' }, moderator, 'ben-');
+    const ritaModerates = contextOf({ userId: 'rita', displayName: 'Rita' }, moderator, 'rita-');
+    const NOTE_KEY = `named:${PAGE_A.objectNumber}:alice-1`;
+
+    /** Alice, and Ben and Rita, who may change anyone's annotations, with Alice's note on every device. */
+    function withAlicesNote(seed: number): SyncNetwork {
+      const net = new SyncNetwork({
+        devices: 3,
+        authors: [alice, benModerates, ritaModerates],
+        prefixes: ['alice-', 'ben-', 'rita-'],
+      });
+      net.edit(0, (device) => device.create({ subtype: 'text' }));
+      net.deliverAll(new Random(seed));
+      return net;
+    }
+    /** Who last changed `key` on Alice's, Ben's and Rita's devices. */
+    const modifiedByOn = (net: SyncNetwork, key: string) =>
+      net.devices.map((device) => device.annotationAt(key)!.modifiedBy);
+    /** Every device holds exactly the same, `modifiedBy` included. */
+    const expectIdentical = (net: SyncNetwork) => {
+      const [first, ...others] = net.devices.map((device) => device.snapshot());
+      for (const other of others) expect(differences(first!, other)).toEqual([]);
+    };
+
+    it("Ben's undo of his update to Alice's note: Ben's device says Alice, Alice's and Rita's say Ben, until Rita changes it", () => {
+      const net = withAlicesNote(30);
+      const made = net.devices[0]!.annotationAt(NOTE_KEY)!;
+      net.edit(1, (device) => device.update(NOTE_KEY, { contents: 'moderated' }));
+      net.deliverAll(new Random(30));
+      expect(modifiedByOn(net, NOTE_KEY)).toEqual(['ben', 'ben', 'ben']);
+
+      const undone = net.edit(1, (device) => device.undo())!;
+      // The undo sends what it put back: Alice's text, date and label.
+      expect(undone.records[0]!.data).toMatchObject({
+        contents: 's0 made it',
+        modifiedBy: 'alice',
+        modifiedAt: made.modifiedAt,
+      });
+      net.deliverAll(new Random(30));
+      // Alice's and Rita's devices check the record as Ben's write.
+      expect(modifiedByOn(net, NOTE_KEY)).toEqual(['ben', 'alice', 'ben']);
+      for (const device of net.devices) {
+        expect(device.annotationAt(NOTE_KEY)).toMatchObject({
+          contents: 's0 made it',
+          modifiedAt: made.modifiedAt,
+        });
+      }
+      expect([...net.devices[1]!.ownUndoKeys()]).toEqual([NOTE_KEY]);
+      expect(disagreements(net.devices)).toEqual([]);
+
+      net.edit(2, (device) => device.update(NOTE_KEY, { contents: 'reviewed' }));
+      net.deliverAll(new Random(30));
+      expect(modifiedByOn(net, NOTE_KEY)).toEqual(['rita', 'rita', 'rita']);
+      expect(net.devices[1]!.ownUndoKeys().size).toBe(0);
+      expectIdentical(net);
+    });
+
+    it("Ben's undo of his delete of Alice's note with Rita's reply: the reply is as it was everywhere, the note differs on Ben's device in modifiedBy only", () => {
+      const net = withAlicesNote(31);
+      const reply = net.edit(2, (device) => device.create({ replyTo: NOTE_KEY }))!;
+      const replyKey = encodeSyncKey(reply.records[0]!.key);
+      net.deliverAll(new Random(31));
+      const before = net.devices[2]!.view.shownOf(replyKey)!.data;
+
+      net.edit(1, (device) => device.delete(NOTE_KEY));
+      net.deliverAll(new Random(31));
+      const undone = net.edit(1, (device) => device.undo())!;
+      expect(undone.records.map((record) => encodeSyncKey(record.key))).toEqual([NOTE_KEY]);
+      net.deliverAll(new Random(31));
+
+      expect(modifiedByOn(net, NOTE_KEY)).toEqual(['ben', 'alice', 'ben']);
+      for (const device of net.devices) expect(device.view.shownOf(replyKey)!.data).toEqual(before);
+      const [alices, bens, ritas] = net.devices.map((device) => device.snapshot());
+      expect(differences(alices!, ritas!)).toEqual([]);
+      const onBens = differences(bens!, ritas!);
+      expect(onBens).toHaveLength(1);
+      expect(onBens[0]).toMatch(new RegExp(`^shown ${NOTE_KEY}: `));
+      expect(disagreements(net.devices)).toEqual([]);
+    });
+
+    it("a redo after Ben's undo writes his change again, and every device says Ben", () => {
+      const net = withAlicesNote(32);
+      const moderated = net.edit(1, (device) =>
+        device.update(NOTE_KEY, { contents: 'moderated' }),
+      )!;
+      net.deliverAll(new Random(32));
+      net.edit(1, (device) => device.undo());
+      net.deliverAll(new Random(32));
+      const redone = net.edit(1, (device) => device.redo())!;
+      expect(redone.records[0]!.data).toMatchObject({
+        contents: 'moderated',
+        modifiedBy: 'ben',
+        modifiedAt: moderated.records[0]!.data!.modifiedAt,
+      });
+      net.deliverAll(new Random(32));
+      expect(modifiedByOn(net, NOTE_KEY)).toEqual(['ben', 'ben', 'ben']);
+      expectIdentical(net);
+
+      // A delete, undone and done again, is gone on every device, as Alice's.
+      net.edit(1, (device) => device.delete(NOTE_KEY));
+      net.edit(1, (device) => device.undo());
+      net.edit(1, (device) => device.redo());
+      net.deliverAll(new Random(32));
+      for (const device of net.devices) {
+        expect(device.annotationAt(NOTE_KEY)).toBeNull();
+        expect(device.snapshot().deleted[NOTE_KEY]).toMatchObject({ userId: 'alice' });
+      }
+      expectIdentical(net);
+    });
   });
 
   it("without a name prefix, a reviewer's record later than the author's delete is dropped on every device, in either order", () => {

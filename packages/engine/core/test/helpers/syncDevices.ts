@@ -281,6 +281,8 @@ export class SimDevice {
   private readonly lastKnown = new Map<string, SimAnnotation>();
   private readonly undoStack: SimStep[] = [];
   private readonly redoStack: SimStep[] = [];
+  /** By key string, the revision of the last record an undo or a redo of this device sent. */
+  private readonly ownUndoRevisions = new Map<string, SyncRevision>();
   /** By ref string, the annotations made with a `/NM` this device minted, as the engine mints one. */
   private readonly mintedNames = new Set<string>();
   state: SyncState = emptySyncState();
@@ -738,36 +740,54 @@ export class SimDevice {
   }
 
   /**
-   * Undo this device's last delete or update. With a user id, the
-   * annotation the step named says that person last changed it, and
-   * everything else goes back exactly, the date included: what comes back
-   * with it, its replies and its popup, as it was. Without one, exactly what
-   * was there comes back.
+   * Undo this device's last delete or update, as the engine does: exactly
+   * what was there comes back, who last changed it and the date included.
+   * It says nothing of who made the undo.
    */
   undo(): SimChange | null {
     const step = this.undoStack.pop();
     if (!step) return null;
     const change = step.kind === 'delete' ? this.restore(step) : this.revert(step, step.before);
     if (change) this.redoStack.push(step);
-    return change;
+    return this.ownUndo(change);
   }
 
-  /** Redo the step this device undid last, saying who made it as an undo does. */
+  /** Redo the step this device undid last: exactly what the step wrote comes back. */
   redo(): SimChange | null {
     const step = this.redoStack.pop();
     if (!step) return null;
-    if (step.kind === 'delete') return this.deleteFor(step.key, this.undoStack);
+    if (step.kind === 'delete') return this.ownUndo(this.deleteFor(step.key, this.undoStack));
     const change = this.revert(step, step.after);
     if (change) this.undoStack.push(step);
+    return this.ownUndo(change);
+  }
+
+  /** An update's fields back to `fields`, as they were. */
+  private revert(step: Extract<SimStep, { kind: 'update' }>, fields: Record<string, unknown>) {
+    const annotation = this.annotationAt(step.key);
+    return annotation ? this.write(annotation, fields) : null;
+  }
+
+  /** Remember the records an undo or a redo of this device sent. */
+  private ownUndo(change: SimChange | null): SimChange | null {
+    for (const record of change?.records ?? []) {
+      this.ownUndoRevisions.set(encodeSyncKey(record.key), record.rev);
+    }
     return change;
   }
 
-  /** An update's fields back to `fields`; who changed it is the undoer, when they have a user id. */
-  private revert(step: Extract<SimStep, { kind: 'update' }>, fields: Record<string, unknown>) {
-    const annotation = this.annotationAt(step.key);
-    if (!annotation) return null;
-    const userId = this.userId;
-    return this.write(annotation, { ...fields, ...(userId ? { modifiedBy: userId } : {}) });
+  /**
+   * The keys whose standing record here is one this device's own undo or
+   * redo sent. The other devices checked that record as its author's
+   * write, which says the author changed it; the undo put back who had.
+   */
+  ownUndoKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const [key, rev] of this.ownUndoRevisions) {
+      const entry = this.state.keys.get(key);
+      if (entry && compareSyncRevisions(entry.rev, rev) === 0) keys.add(key);
+    }
+    return keys;
   }
 
   /**
@@ -778,19 +798,16 @@ export class SimDevice {
    */
   private restore(step: Extract<SimStep, { kind: 'delete' }>): SimChange | null {
     const { members } = step;
-    const userId = this.userId;
     const refs = new Set(members.map((member) => annotationKey(member.ref)));
     const relinked = (ref: AnnotationRef): AnnotationRef => {
       if (refs.has(annotationKey(ref)) || this.annotations.has(annotationKey(ref))) return ref;
       const key = this.refKeys.get(annotationKey(ref));
       return (key && this.keyRefs.get(key)) || ref;
     };
-    const restored = members.map((member, index) => {
+    const restored = members.map((member) => {
       const copy = clone(member);
       if (copy.reply) copy.reply = { ...copy.reply, to: relinked(copy.reply.to) };
       if (copy.parent) copy.parent = relinked(copy.parent);
-      // Only the annotation the delete named says who made the undo.
-      if (userId && index === 0) copy.modifiedBy = userId;
       return copy;
     });
     for (const member of restored) {
@@ -1168,6 +1185,52 @@ export function differences(expected: DeviceSnapshot, actual: DeviceSnapshot): s
       problems.push(`deleted ${key}: expected ${wantDeleted}, got ${haveDeleted}`);
   }
   return problems;
+}
+
+/**
+ * What differs between every two of `devices`, checked as their authors'
+ * writes. One difference is allowed: an annotation whose standing record
+ * on a device is that device's own undo or redo may differ there in
+ * `modifiedBy` alone, as the undo put back who had changed it while the
+ * others say the record's author did. Every other device agrees on it, and
+ * once anyone writes it again, every device does.
+ */
+export function disagreements(devices: readonly SimDevice[]): string[] {
+  const problems: string[] = [];
+  devices.forEach((left, index) => {
+    for (const right of devices.slice(index + 1)) {
+      const undone = new Set([...left.ownUndoKeys(), ...right.ownUndoKeys()]);
+      const pair = differences(
+        withoutModifiedBy(left.snapshot(), undone),
+        withoutModifiedBy(right.snapshot(), undone),
+      );
+      problems.push(...pair.map((problem) => `${left.session} and ${right.session}: ${problem}`));
+    }
+  });
+  return problems;
+}
+
+/** `snapshot` with `modifiedBy` left out of the annotations under `keys`, shown or waiting. */
+function withoutModifiedBy(snapshot: DeviceSnapshot, keys: ReadonlySet<string>): DeviceSnapshot {
+  const strip = (data: SyncAnnotation): SyncAnnotation => {
+    const { modifiedBy: _modifiedBy, ...rest } = data as SyncAnnotation & { modifiedBy?: unknown };
+    return rest as SyncAnnotation;
+  };
+  return {
+    shown: Object.fromEntries(
+      Object.entries(snapshot.shown).map(([key, data]) => [
+        key,
+        keys.has(key) ? strip(data) : data,
+      ]),
+    ),
+    waiting: Object.fromEntries(
+      Object.entries(snapshot.waiting).map(([key, entry]) => [
+        key,
+        keys.has(key) && entry.data ? { ...entry, data: strip(entry.data) } : entry,
+      ]),
+    ),
+    deleted: snapshot.deleted,
+  };
 }
 
 /**
