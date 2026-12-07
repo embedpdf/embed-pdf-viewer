@@ -18,6 +18,12 @@ export { isLocalEngine } from './engine/LocalEngine';
 export type { LocalEngine } from './engine/LocalEngine';
 export { isLocalDocument } from './engine/LocalDocumentHandle';
 export type { LocalDocumentHandle } from './engine/LocalDocumentHandle';
+export type {
+  DocumentSync,
+  SyncApplyOptions,
+  SyncApplyOrigin,
+  SyncChangeHandler,
+} from './engine/DocumentSync';
 export { isLocalPage } from './engine/LocalPageHandle';
 export type { LocalPageHandle } from './engine/LocalPageHandle';
 export { LOCAL_ENGINE_BRAND } from './engine/localEngineBrand';
@@ -228,6 +234,12 @@ export type {
   AnnotationsReadAppearanceWorkerRequest,
   AnnotationsExportWorkerRequest,
   AnnotationsImportWorkerRequest,
+  SyncApplyWorkerRequest,
+  SyncSnapshotWorkerRequest,
+  SyncOpenRequest,
+  SyncOpenFacts,
+  SyncWriteFacts,
+  SyncWrittenItem,
   AttachmentFileWorkerPayload,
   LayerArtifactWorkerPayload,
   LayerArtifactFileWorkerPayload,

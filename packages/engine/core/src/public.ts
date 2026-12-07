@@ -270,4 +270,31 @@ export type {
   DocumentEventOf,
   DocumentEventType,
   EventOrigin,
+  // Sync: a document's annotations as records, kept the same on other devices.
+  DocumentSync,
+  SyncApplyOptions,
+  SyncApplyOrigin,
+  SyncChangeHandler,
+  SyncAnnotation,
+  SyncAnswer,
+  SyncApplyResult,
+  SyncChange,
+  SyncDrop,
+  SyncDropReason,
+  SyncKey,
+  SyncOwner,
+  SyncRecord,
+  SyncReply,
+  SyncRevision,
+  SyncSnapshot,
+  SyncTransferOptions,
 } from './runtime';
+
+// Sync: each key's one string form, and changes and answers as JSON.
+export { decodeSyncKey, encodeSyncKey } from './sync/key';
+export {
+  parseSyncAnswer,
+  parseSyncChange,
+  stringifySyncAnswer,
+  stringifySyncChange,
+} from './sync/codec';

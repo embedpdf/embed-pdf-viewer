@@ -1,0 +1,60 @@
+import type { AnnotationRef } from '../identity/AnnotationRef';
+import type { AbortablePromise } from '../promise/AbortablePromise';
+import type { SyncApplyResult, SyncChange, SyncKey, SyncSnapshot } from '../sync/types';
+
+/**
+ * Called with the records of each local write, once its events are
+ * published. The write stands at once: nothing the handler returns changes
+ * it.
+ */
+export type SyncChangeHandler = (change: SyncChange) => void | Promise<void>;
+
+/** Who made the records an apply writes, as the events it fires say. */
+export interface SyncApplyOrigin {
+  /** The session that wrote them; left out, each record's `rev.session`. */
+  readonly sessionId?: string;
+  /** When they were written, as an ISO 8601 string; left out, now. */
+  readonly at?: string;
+  /** The server's row id for them, where a server keeps one. */
+  readonly serverSequence?: number | null;
+}
+
+export interface SyncApplyOptions {
+  /** What the events of the apply say of who made it. */
+  readonly origin?: SyncApplyOrigin;
+}
+
+/**
+ * A document's annotations as records, one per annotation, to keep its
+ * copies on other devices the same: every local write is sent as records
+ * (`onChange`), records from elsewhere are applied (`apply`), and
+ * everything that differs from the file as opened is one snapshot.
+ *
+ * Records name each annotation by a key that is the same on every copy of
+ * one file (`keyOf`, `refOf`), and belong to that file's version: `apply`
+ * refuses records of another.
+ */
+export interface DocumentSync {
+  /** Calls `handler` with the records of each local write; returns a stop function. */
+  onChange(handler: SyncChangeHandler): () => void;
+  /**
+   * Applies records written elsewhere, trusted: each as its writer wrote
+   * it, its attribution kept. A record replaces what stands for its key
+   * only when its revision is later. The writes are published as another
+   * session's (`origin.kind: 'remote'`) and keep no undo.
+   *
+   * Needs `doc.annotate.modify` and `doc.annotate.import`. Refused with
+   * `Conflict` (`details.reason: 'other-version'`) when the change's `base`
+   * is not this document's version, and nothing is applied.
+   */
+  apply(
+    change: SyncChange | SyncSnapshot,
+    options?: SyncApplyOptions,
+  ): AbortablePromise<SyncApplyResult>;
+  /** Everything that differs from the file as opened: one record per key, and the bytes they name. */
+  snapshot(): AbortablePromise<SyncSnapshot>;
+  /** The key of the annotation `ref` names, or named while it was in the document; `null` for none, or a widget. */
+  keyOf(ref: AnnotationRef): SyncKey | null;
+  /** The annotation the document shows under `key`; `null` when it shows none. */
+  refOf(key: SyncKey): AnnotationRef | null;
+}

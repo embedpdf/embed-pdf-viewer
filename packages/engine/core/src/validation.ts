@@ -13,7 +13,7 @@ export {
   pdfResolveAnnotationDraft,
   pdfResolveAnnotationPatch,
 } from './annotation/checkWrite';
-export { planAnnotationImport } from './transfer/planAnnotationImport';
+export { planAnnotationImport, writableDraftOf } from './transfer/planAnnotationImport';
 export type { AnnotationImportPlan, PlannedAnnotation } from './transfer/planAnnotationImport';
 export { planAnnotationCopy } from './transfer/planAnnotationCopy';
 export type { AnnotationCopyCreates, PlannedCopyCreate } from './transfer/planAnnotationCopy';

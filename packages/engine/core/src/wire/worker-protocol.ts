@@ -44,7 +44,7 @@ import type { FormFieldRef, FormWidget } from '../identity/FormFieldRef';
 import type { ObjectNumberRange } from '../identity/ObjectNumbers';
 import type { PageRef } from '../identity/PageRef';
 import type { AnnotationFlattenResult } from '../mutation/AnnotationFlattenResult';
-import type { Change, ChangeResult, RecordedChange } from '../mutation/Change';
+import type { Change, ChangeItem, ChangeResult, RecordedChange } from '../mutation/Change';
 import type {
   AnnotationCreateResult,
   AnnotationDeleteResult,
@@ -89,9 +89,11 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
+import type { SyncKeyAssignment } from '../sync/records';
+import type { SyncApplyResult, SyncRecord } from '../sync/types';
 import type { WireAnnotationBundle } from '../transfer/AnnotationBundle';
 import type { AnnotationImportResult } from '../transfer/annotationImport';
-import type { BundleImportPages } from '../transfer/bundle';
+import type { BundleImportPages, ResourceId } from '../transfer/bundle';
 import type { WireFormBundle } from '../transfer/FormBundle';
 import type { FormExportSelection } from '../transfer/formExport';
 import type { FormImportResult, FormValuesImportResult } from '../transfer/formImport';
@@ -176,6 +178,8 @@ export interface OpenFatMemoryWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Keep the document's sync: its keys, and the records of each local write. */
+  sync?: SyncOpenRequest;
 }
 
 export type LayerOpenSource =
@@ -216,6 +220,8 @@ export interface OpenLayerMemoryBaseWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Keep the document's sync: its keys, and the records of each local write. */
+  sync?: SyncOpenRequest;
 }
 
 export interface OpenLayerFileBaseWorkerRequest {
@@ -245,6 +251,45 @@ export interface OpenLayerFileBaseWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Keep the document's sync: its keys, and the records of each local write. */
+  sync?: SyncOpenRequest;
+}
+
+/** What a session that keeps its sync is opened with. */
+export interface SyncOpenRequest {
+  /** The session the records of its local writes carry, as its events name it. */
+  session: string;
+}
+
+/** A session's sync as it opened: the key of every annotation the file holds. */
+export interface SyncOpenFacts {
+  keys: SyncKeyAssignment[];
+}
+
+/**
+ * What one write of a session that keeps its sync sends: the records of the
+ * annotations it wrote, the keys it gave and took, and the bytes the records
+ * name, each once.
+ */
+export interface SyncWriteFacts {
+  opId: string;
+  /** The file the records belong to, as the document is on it now. */
+  base: BaseVersionInfo;
+  records: SyncRecord[];
+  keys: SyncKeyAssignment[];
+  resources: Record<ResourceId, ArrayBuffer>;
+  /**
+   * The writes that brought the document in line with what stands after the
+   * local write (what waited for an annotation it brought back, shown), in
+   * page space: published as the sessions' whose records they show.
+   */
+  settled: SyncWrittenItem[];
+}
+
+/** One write sync made, as its change item says, and the session whose record it shows. */
+export interface SyncWrittenItem<C extends Coordinates = PageCoordinates> {
+  session: string;
+  item: ChangeItem<C>;
 }
 
 export type OpenWorkerRequest =
@@ -692,6 +737,35 @@ export interface AnnotationsImportWorkerRequest extends WriteJobFields {
   /** The limits the bundle must stay within; the defaults otherwise. */
   limits?: BundleLimits;
   artifactPath?: string;
+}
+
+/**
+ * Records written elsewhere, applied to a session that keeps its sync
+ * (`doc.sync.apply`), trusted. Each resource's buffer is on the transfer
+ * list. Records are page space, as the records of local writes are.
+ */
+export interface SyncApplyWorkerRequest extends WriteJobFields {
+  kind: 'sync.apply';
+  effect: 'write';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
+  /** The file the records belong to: refused, with nothing applied, when the document is on another. */
+  base: BaseVersionInfo;
+  records: SyncRecord[];
+  resources: Record<ResourceId, ArrayBuffer>;
+  /** The limits the records must stay within; the defaults otherwise. */
+  limits?: BundleLimits;
+  artifactPath?: string;
+}
+
+/** Everything that differs from the file as opened, as records (`doc.sync.snapshot`). */
+export interface SyncSnapshotWorkerRequest {
+  kind: 'sync.snapshot';
+  effect: 'snapshot';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
 }
 
 /** An annotation's `appearance` resource: its drawing, as a one-page PDF (bytes). A read. */
@@ -1563,6 +1637,8 @@ export interface WritePayloadFacts {
   artifact?: LayerArtifactWorkerPayload;
   artifactFile?: LayerArtifactFileWorkerPayload;
   fontsChanged?: true;
+  /** The write's records, on a session that keeps its sync; absent when it wrote none. */
+  sync?: SyncWriteFacts;
 }
 
 export interface LayerArtifactWorkerPayload {
@@ -1645,6 +1721,8 @@ export type WorkerRequest<C extends Coordinates = PageCoordinates> =
   | AnnotationsReadAppearanceWorkerRequest
   | AnnotationsExportWorkerRequest
   | AnnotationsImportWorkerRequest
+  | SyncApplyWorkerRequest
+  | SyncSnapshotWorkerRequest
   | MeasureViewportsWorkerRequest
   | MeasureSetScaleWorkerRequest
   | PieceInfoReadWorkerRequest
@@ -1726,6 +1804,8 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       objectNumbers?: ObjectNumberRange;
       /** The layer's last object number as it opened; absent for a locked open. */
       lastObjectNumber?: number;
+      /** The document's sync as it opened, when it was asked to keep it; absent for a locked open. */
+      sync?: SyncOpenFacts;
     }
   | { tag: 'objectNumbers.reserve'; range: ObjectNumberRange }
   | { tag: 'signatures.list'; snapshot: SignatureSnapshot }
@@ -1819,6 +1899,21 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       tag: 'annotations.reorder';
       result: AnnotationReorderResult;
     } & WritePayloadFacts)
+  | ({
+      tag: 'sync.apply';
+      result: SyncApplyResult;
+      /** What each write did, in order, as the change items of the same writes say. */
+      written: SyncWrittenItem<C>[];
+      /** The keys the writes gave and took. */
+      keys: SyncKeyAssignment[];
+    } & WritePayloadFacts)
+  | {
+      tag: 'sync.snapshot';
+      /** The file the records belong to. */
+      base: BaseVersionInfo;
+      records: SyncRecord[];
+      resources: Record<ResourceId, ArrayBuffer>;
+    }
   | ({
       tag: 'document.applyChanges';
       /** One per change, in order. */
@@ -1969,6 +2064,8 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       tag: 'document.checkPasswordPermissions';
       security: DocumentSecurityProbeInfo;
       protection?: DocumentProtection | null;
+      /** The document's sync as it unlocked, when its open asked to keep it. */
+      sync?: SyncOpenFacts;
     }
   | { tag: 'fonts.register'; fontKey: string; identity: FontIdentityInfo }
   | { tag: 'fonts.addFallback' }
