@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import {
   annotationKey,
   encodeSyncKey,
+  EngineErrorCode,
   toPageRef,
   type Annotation,
   type AnnotationBundle,
@@ -441,6 +442,34 @@ describe('doc.sync lookups', () => {
     await doc.page(P1).annotations.delete(named(P1, 'twin', 'twin a'));
     expect(await fileKeys(doc)).toEqual(asOpened);
     expect(vi.mocked(readPageKeys)).toHaveBeenCalledTimes(3);
+    await doc.close();
+  });
+
+  test('a write whose kind leaves out a page it changes fails, naming the page, and reads none', async () => {
+    const quiet = await open(two);
+    const asOpened = await fileKeys(quiet);
+    await quiet.close();
+    // A layer document: the failed write is taken back.
+    const doc = await one.open(
+      {
+        kind: 'layerBytes',
+        id: `sync-keys-as-opened-${++opened}`,
+        baseBytes: file.slice(),
+        layer: { kind: 'fresh' },
+      },
+      { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    );
+    vi.mocked(readPageKeys).mockClear();
+    // As if the update named no page.
+    vi.mocked(pagesWrittenBy).mockImplementationOnce(() => []);
+    await expect(
+      doc.page(P1).annotations.update(named(P1, 'only'), { nm: 'renamed' }),
+    ).rejects.toMatchObject({
+      code: EngineErrorCode.Unknown,
+      details: { page: P1.objectNumber },
+    });
+    expect(vi.mocked(readPageKeys)).not.toHaveBeenCalled();
+    expect(await fileKeys(doc)).toEqual(asOpened);
     await doc.close();
   });
 

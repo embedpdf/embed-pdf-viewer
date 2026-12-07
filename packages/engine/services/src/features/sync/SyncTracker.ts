@@ -102,7 +102,7 @@ export interface SyncApplied {
  *
  * - the key of every annotation: of the file as opened, read a page at a
  *   time at its first need, before anything can change the page
- *   ({@link readKeysOf}); and of each one made since;
+ *   ({@link beforeWrite}); and of each one made since;
  * - the sync state (`SyncState`): revisions, waiting records;
  * - what each local write sends: its records, worked out right after it
  *   ran, in its job;
@@ -117,6 +117,8 @@ export class SyncTracker implements SyncKeyTable {
   private readonly readPages = new Set<number>();
   /** Every page's keys are read: none is read again. */
   private everyPageRead = false;
+  /** A write job runs: a page not read yet is not read (see {@link beforeWrite}). */
+  private writing = false;
   /** What the running job changed in the tables below, to take back if its transaction is dropped. */
   private readonly journal = new MapJournal();
   /** By ref string, the key an annotation has, or had when it was last in the document. */
@@ -166,13 +168,28 @@ export class SyncTracker implements SyncKeyTable {
   // --- the keys of the file as opened
 
   /**
-   * Read the keys of `pages` not read yet, or of every page (`'every'`),
-   * each page whole, from the document as it is now. Called before anything
-   * can change those pages, so each is still as the file was opened. A page
-   * read stays read, also when the job that read it is dropped. `signal` is
-   * checked between pages.
+   * A write job is about to run: read the keys of `pages` not read yet, or
+   * of every page (`'every'`), while each is still as the file was opened.
+   * Until {@link writeEnded}, no other page is read: the write may change
+   * it first, so a lookup on a page not read yet fails the job instead.
    */
-  readKeysOf(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
+  beforeWrite(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
+    this.readKeysOf(pages, signal);
+    this.writing = true;
+  }
+
+  /** The write job ended, done or failed. */
+  writeEnded(): void {
+    this.writing = false;
+  }
+
+  /**
+   * Read the keys of `pages` not read yet, or of every page (`'every'`),
+   * each page whole, from the document as it is now. A page read stays
+   * read, also when the job that read it is dropped. `signal` is checked
+   * between pages.
+   */
+  private readKeysOf(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
     if (this.everyPageRead) return;
     if (pages === 'every') {
       const { fn } = this.runtime;
@@ -197,9 +214,20 @@ export class SyncTracker implements SyncKeyTable {
   /** Read one page's keys, if they aren't yet. */
   private readPage(page: number): void {
     if (this.everyPageRead || this.readPages.has(page)) return;
+    if (this.writing) {
+      // The write may have changed the page: its keys now are not the
+      // file's as opened. Its kind must name the page (`pagesWrittenBy`).
+      throw new EngineError(
+        EngineErrorCode.Unknown,
+        `the sync keys of page ${page} were not read before this write`,
+        { details: { page } },
+      );
+    }
     const pageIndex = this.indexOfPage(page);
-    // No such page: it has no keys to read.
-    if (pageIndex !== undefined) this.readPageAt(page, pageIndex);
+    // No such page: it has no keys, and gets none while a page is not read
+    // (a write that adds a page reads every page first).
+    if (pageIndex === undefined) this.readPages.add(page);
+    else this.readPageAt(page, pageIndex);
   }
 
   /**

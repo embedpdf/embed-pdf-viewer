@@ -533,6 +533,8 @@ export class WorkerHost {
     // The sync a write's document keeps follows its transaction: a dropped
     // one puts the table back as the job found it.
     let sync: SyncTracker | undefined;
+    // The sync of the document a write changes, if it keeps one.
+    let writtenSync: SyncTracker | undefined;
     try {
       // A parked signing candidate freezes the session: every mutating kind
       // is refused at dispatch, before any native write, until the signing
@@ -544,9 +546,11 @@ export class WorkerHost {
       if (written && this.options.reportEveryFontChange) trackFontChanges(this.runtime, written);
       // The sync's keys of each page the write can change are read before
       // it runs, while the page is as the file was opened: outside the
-      // write's transaction, so they stay read when it is dropped.
+      // write's transaction, so they stay read when it is dropped. No other
+      // page is read until the job ends.
       if (written && msg.kind !== 'shutdown') {
-        syncTrackerOf(written)?.readKeysOf(pagesWrittenBy(msg), ctrl.signal);
+        writtenSync = syncTrackerOf(written);
+        writtenSync?.beforeWrite(pagesWrittenBy(msg), ctrl.signal);
       }
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
@@ -850,6 +854,7 @@ export class WorkerHost {
       // documents that intent.
       this.post(wirePack({ kind: 'reject', jobId: msg.jobId, error }, EMPTY_TRANSFER));
     } finally {
+      writtenSync?.writeEnded();
       this.aborts.delete(msg.jobId);
       // And after it: the pages the write itself released, done or failed.
       this.closePagesChangedBy(job, effect);

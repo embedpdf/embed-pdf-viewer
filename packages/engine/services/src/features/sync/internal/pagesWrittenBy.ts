@@ -13,7 +13,7 @@ import {
  * another `/NM`: the pages it names, for a kind listed here as touching
  * only those; `'every'` for any other kind, one added later included. A
  * page's keys must be read before the first such write on it (see
- * `SyncTracker.readKeysOf`), so a kind is listed only where its writes are
+ * `SyncTracker.beforeWrite`), so a kind is listed only where its writes are
  * known to stay on the pages it names.
  */
 export function pagesWrittenBy(
