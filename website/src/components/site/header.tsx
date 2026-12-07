@@ -6,14 +6,43 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { EpButton } from './button';
-import { ChevronRightIcon, GitHubIcon, SearchIcon, SparkIcon } from './icons';
+import { ChevronRightIcon, ExtLinkIcon, GitHubIcon, SearchIcon, SparkIcon } from './icons';
 import { PRO_LAUNCHED } from './launch';
 
-const NAV_ITEMS: { label: string; href: string }[] = [
+/** `external` opens in a new tab, marked with an arrow. */
+const NAV_ITEMS: { label: string; href: string; external?: boolean }[] = [
   { label: 'Docs', href: '/docs' },
   { label: 'Demo', href: '/demo' },
   { label: 'Sponsors', href: '/sponsors' },
+  // CloudPDF makes EmbedPDF; its home page explains what it adds.
+  { label: 'Enterprise', href: 'https://www.cloudpdf.com', external: true },
 ];
+
+/**
+ * A nav item. An external one opens in a new tab and keeps the referrer, so
+ * CloudPDF can see which visits came from here.
+ */
+function NavLink({ item, className }: { item: (typeof NAV_ITEMS)[number]; className: string }) {
+  if (!item.external) {
+    return (
+      <Link href={item.href} className={className}>
+        {item.label}
+      </Link>
+    );
+  }
+  return (
+    <a
+      href={item.href}
+      target="_blank"
+      rel="noopener"
+      className={`inline-flex items-center gap-1 ${className}`}
+    >
+      {item.label}
+      <ExtLinkIcon size={14} aria-hidden className="flex-shrink-0 opacity-60" />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}
 
 export function Header() {
   const [open, setOpen] = useState(false);
@@ -63,9 +92,11 @@ export function Header() {
           </Link>
         )}
 
+        {/* Everything after the logo sits on the right at every width. Exactly
+            one of the two search controls shows, and it carries the ml-auto. */}
         <button
           onClick={() => setSearchOpen(true)}
-          className="bg-ep-mist text-ep-subtle hover:bg-ep-mistDeep ml-auto hidden h-10 min-w-0 flex-[0_1_280px] items-center gap-2.5 rounded-lg border border-[#C7DEFF] px-3 font-sans text-sm font-medium transition-all duration-150 hover:border-[#97C9FD] min-[1181px]:flex"
+          className="bg-ep-mist text-ep-subtle hover:bg-ep-mistDeep ml-auto hidden h-10 min-w-0 flex-[0_1_280px] items-center gap-2.5 rounded-lg border border-[#C7DEFF] px-3 font-sans text-sm font-medium transition-all duration-150 hover:border-[#97C9FD] min-[1281px]:flex"
         >
           <SearchIcon size={16} className="text-[#3D4E75]" />
           <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left">
@@ -81,19 +112,25 @@ export function Header() {
           </span>
         </button>
 
-        <nav className="hidden gap-1 min-[769px]:flex">
+        <button
+          onClick={() => setSearchOpen(true)}
+          aria-label="Search docs"
+          className="text-ep-navy hover:text-ep-blue ml-auto rounded-[10px] p-2 transition-colors duration-150 hover:bg-[rgba(8,118,253,0.08)] min-[1281px]:hidden"
+        >
+          <SearchIcon size={22} strokeWidth={2.5} />
+        </button>
+
+        <nav className="hidden gap-1 min-[1025px]:flex">
           {NAV_ITEMS.map((item) => (
-            <Link
+            <NavLink
               key={item.label}
-              href={item.href}
-              className="font-display hover:bg-ep-mist hover:text-ep-blue rounded-lg px-4 py-2.5 text-base font-bold text-black transition-colors duration-150"
-            >
-              {item.label}
-            </Link>
+              item={item}
+              className="font-display hover:bg-ep-mist hover:text-ep-blue rounded-lg px-3 py-2.5 text-base font-bold text-black transition-colors duration-150 min-[1281px]:px-4"
+            />
           ))}
         </nav>
 
-        <div className="hidden flex-shrink-0 items-center gap-4 min-[769px]:flex">
+        <div className="hidden flex-shrink-0 items-center gap-4 min-[1025px]:flex">
           <a
             href="https://github.com/embedpdf/embed-pdf-viewer"
             target="_blank"
@@ -109,14 +146,10 @@ export function Header() {
         </div>
 
         <button
-          onClick={() => setSearchOpen(true)}
-          aria-label="Search"
-          className="ml-auto p-2 min-[769px]:hidden"
+          onClick={() => setOpen(!open)}
+          aria-label="Menu"
+          className="p-2 min-[1025px]:hidden"
         >
-          <SearchIcon size={22} strokeWidth={2.5} className="text-ep-navy" />
-        </button>
-
-        <button onClick={() => setOpen(!open)} aria-label="Menu" className="p-2 min-[769px]:hidden">
           <svg
             width="26"
             height="26"
@@ -140,15 +173,13 @@ export function Header() {
       </div>
 
       {open && (
-        <div className="flex flex-col gap-1 border-t border-[#E9EEFF] bg-white px-[clamp(20px,4vw,78px)] py-4 min-[769px]:hidden">
+        <div className="flex flex-col gap-1 border-t border-[#E9EEFF] bg-white px-[clamp(20px,4vw,78px)] py-4 min-[1025px]:hidden">
           {NAV_ITEMS.map((item) => (
-            <Link
+            <NavLink
               key={item.label}
-              href={item.href}
+              item={item}
               className="font-display hover:bg-ep-mist rounded-lg px-3 py-3.5 text-lg font-bold text-black"
-            >
-              {item.label}
-            </Link>
+            />
           ))}
           <div className="mt-2 self-start">
             <EpButton href="/docs" variant="primary" icon="arrow">
