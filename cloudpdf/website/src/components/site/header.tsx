@@ -13,7 +13,6 @@ import { APP_URL, START_URL } from '../../lib/site-urls';
 const NAV = [
   { label: 'Docs', href: '/docs' },
   { label: 'Pricing', href: '/pricing' },
-  { label: 'Enterprise', salesDialog: true },
 ] as const;
 
 export function Header() {
@@ -65,6 +64,8 @@ export function Header() {
           <img src="/CloudPDF-Logo.svg" alt="CloudPDF" className="block h-[34px] w-auto" />
         </Link>
 
+        {/* Everything after the logo sits on the right at every width. Exactly
+            one of the two search controls shows, and it carries the ml-auto. */}
         <button
           type="button"
           onClick={() => setSearchOpen(true)}
@@ -82,34 +83,30 @@ export function Header() {
           </span>
         </button>
 
-        <nav className="hidden gap-1 max-[1179px]:ml-auto min-[860px]:flex">
-          {NAV.map((item) =>
-            'href' in item ? (
-              <Link
-                key={item.label}
-                href={item.href}
-                className={`font-display hover:bg-cp-surface hover:text-cp-blue rounded-lg px-4 py-2.5 text-base font-bold no-underline transition-colors ${
-                  isActive(item.href) ? 'bg-cp-surface text-cp-blue' : 'text-cp-navy'
-                }`}
-              >
-                {item.label}
-              </Link>
-            ) : (
-              <button
-                className="font-display text-cp-navy hover:bg-cp-surface hover:text-cp-blue cursor-pointer rounded-lg px-4 py-2.5 text-base font-bold transition-colors"
-                key={item.label}
-                onClick={() =>
-                  openSalesDialog({ placement: 'enterprise-nav', productInterest: 'not-sure' })
-                }
-                type="button"
-              >
-                {item.label}
-              </button>
-            ),
-          )}
+        <button
+          type="button"
+          aria-label="Search docs"
+          onClick={() => setSearchOpen(true)}
+          className="hover:bg-cp-surface ml-auto cursor-pointer rounded-[10px] p-2 transition-colors min-[1180px]:hidden"
+        >
+          <SearchIcon width={22} height={22} className="text-[#07204C]" strokeWidth={2.5} />
+        </button>
+
+        <nav className="hidden gap-1 min-[960px]:flex">
+          {NAV.map((item) => (
+            <Link
+              key={item.label}
+              href={item.href}
+              className={`font-display hover:bg-cp-surface hover:text-cp-blue rounded-lg px-4 py-2.5 text-base font-bold no-underline transition-colors ${
+                isActive(item.href) ? 'bg-cp-surface text-cp-blue' : 'text-cp-navy'
+              }`}
+            >
+              {item.label}
+            </Link>
+          ))}
         </nav>
 
-        <div className="hidden flex-shrink-0 items-center gap-3.5 min-[860px]:flex">
+        <div className="hidden flex-shrink-0 items-center gap-3.5 min-[960px]:flex">
           <CpButton
             onClick={() =>
               openSalesDialog({ placement: 'header-contact-sales', productInterest: 'not-sure' })
@@ -125,21 +122,12 @@ export function Header() {
           </CpButton>
         </div>
 
-        {/* Mobile: search + burger */}
-        <button
-          type="button"
-          aria-label="Search"
-          onClick={() => setSearchOpen(true)}
-          className="ml-auto cursor-pointer p-2 min-[860px]:hidden"
-        >
-          <SearchIcon width={22} height={22} className="text-[#07204C]" strokeWidth={2.5} />
-        </button>
         <button
           type="button"
           aria-label="Menu"
           aria-expanded={mobileOpen}
           onClick={() => setMobileOpen((v) => !v)}
-          className="hover:bg-cp-surface relative h-11 w-11 cursor-pointer rounded-[10px] transition-colors min-[860px]:hidden"
+          className="hover:bg-cp-surface relative h-11 w-11 cursor-pointer rounded-[10px] transition-colors min-[960px]:hidden"
         >
           {[0, 1, 2].map((i) => (
             <span
@@ -156,41 +144,24 @@ export function Header() {
 
       {/* Mobile nav panel */}
       <div
-        className={`flex-col gap-0.5 overflow-hidden bg-white px-[clamp(20px,4vw,78px)] transition-all duration-300 min-[860px]:hidden ${
+        className={`flex-col gap-0.5 overflow-hidden bg-white px-[clamp(20px,4vw,78px)] transition-all duration-300 min-[960px]:hidden ${
           mobileOpen
             ? 'flex max-h-[520px] border-t border-[#E9EEFF] pb-[22px] pt-3 opacity-100 shadow-[0_16px_30px_-22px_rgba(10,26,77,0.4)]'
             : 'flex max-h-0 border-t border-transparent opacity-0'
         }`}
       >
-        {NAV.map((item) =>
-          'href' in item ? (
-            <Link
-              key={item.label}
-              href={item.href}
-              onClick={() => setMobileOpen(false)}
-              className={`font-display hover:bg-cp-surface hover:text-cp-blue flex items-center gap-2.5 rounded-[10px] px-3.5 py-[15px] text-[17px] font-bold no-underline transition-colors ${
-                isActive(item.href) ? 'bg-cp-surface text-cp-blue' : 'text-cp-navy'
-              }`}
-            >
-              {item.label}
-            </Link>
-          ) : (
-            <button
-              className="font-display text-cp-navy hover:bg-cp-surface hover:text-cp-blue flex cursor-pointer items-center gap-2.5 rounded-[10px] px-3.5 py-[15px] text-left text-[17px] font-bold transition-colors"
-              key={item.label}
-              onClick={() => {
-                setMobileOpen(false);
-                openSalesDialog({
-                  placement: 'mobile-enterprise-nav',
-                  productInterest: 'not-sure',
-                });
-              }}
-              type="button"
-            >
-              {item.label}
-            </button>
-          ),
-        )}
+        {NAV.map((item) => (
+          <Link
+            key={item.label}
+            href={item.href}
+            onClick={() => setMobileOpen(false)}
+            className={`font-display hover:bg-cp-surface hover:text-cp-blue flex items-center gap-2.5 rounded-[10px] px-3.5 py-[15px] text-[17px] font-bold no-underline transition-colors ${
+              isActive(item.href) ? 'bg-cp-surface text-cp-blue' : 'text-cp-navy'
+            }`}
+          >
+            {item.label}
+          </Link>
+        ))}
         <div className="mx-1 my-2.5 h-px bg-[#EEF2FA]" />
         <CpButton
           className="w-full"
@@ -206,7 +177,12 @@ export function Header() {
         >
           Contact sales
         </CpButton>
-        <CpButton href={signedIn ? APP_URL : START_URL} variant="primary" size="sm" className="mt-2.5 w-full">
+        <CpButton
+          href={signedIn ? APP_URL : START_URL}
+          variant="primary"
+          size="sm"
+          className="mt-2.5 w-full"
+        >
           {signedIn ? 'Open dashboard' : 'Start building'}
         </CpButton>
       </div>
