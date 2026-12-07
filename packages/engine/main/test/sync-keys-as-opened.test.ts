@@ -406,6 +406,30 @@ describe('doc.sync lookups', () => {
     await doc.close();
   });
 
+  test("a deleted page's keys show nothing, and show again after the delete is undone", async () => {
+    const doc = await open(one);
+    const ref = named(P2, 'twin');
+    const key: SyncKey = { kind: 'named', page: P2, name: 'twin' };
+    const { meta } = await doc.pages.delete([P2]);
+    expect(await doc.sync.refOf(key)).toBeNull();
+    expect(await doc.sync.keyOf(ref)).toEqual(key);
+    await doc.apply({ undoOf: meta.opId });
+    expect(await doc.sync.refOf(key)).toEqual(ref);
+    expect(await doc.sync.keyOf(ref)).toEqual(key);
+    await doc.close();
+  });
+
+  test("a flattened annotation's key shows nothing", async () => {
+    const doc = await open(one);
+    const ref = named(P2, 'only');
+    const key: SyncKey = { kind: 'named', page: P2, name: 'only' };
+    expect(await doc.sync.refOf(key)).toEqual(ref);
+    await doc.page(P2).annotations.flatten([ref], { usage: 'display' });
+    expect(await doc.sync.refOf(key)).toBeNull();
+    expect(await doc.sync.keyOf(ref)).toEqual(key);
+    await doc.close();
+  });
+
   test('a page read stays read: a write that is refused leaves its reads, and nothing reads them again', async () => {
     const quiet = await open(two);
     const asOpened = await fileKeys(quiet);

@@ -48,6 +48,7 @@ import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
+import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { visibleBoxReader } from '../pages/PagesReader';
 
@@ -250,7 +251,23 @@ export class SyncTracker implements SyncKeyTable {
   /** The annotation the document shows under `key`; `null` when it shows none. */
   refOf(key: SyncKey, signal: AbortSignal): AnnotationRef | null {
     throwIfAborted(signal);
-    return this.refOfKey(encodeSyncKey(key));
+    const ref = this.refOfKey(encodeSyncKey(key));
+    return ref && this.holds(ref) ? ref : null;
+  }
+
+  /**
+   * Whether the document holds `ref` now. The table still names an
+   * annotation that left without a delete of its own: with its page, or
+   * drawn into the page by a flatten.
+   */
+  private holds(ref: AnnotationRef): boolean {
+    try {
+      resolveAnnotIndexRaw(this.runtime, this.session, ref);
+      return true;
+    } catch (error) {
+      if (EngineError.is(error) && error.code === EngineErrorCode.NotFound) return false;
+      throw error;
+    }
   }
 
   // --- the table, as the view reads it
