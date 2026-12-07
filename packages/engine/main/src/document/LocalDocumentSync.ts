@@ -1,0 +1,342 @@
+import {
+  AbortablePromise,
+  EngineError,
+  EngineErrorCode,
+  SYNC_CHANGE_FORMAT,
+  SYNC_CHANGE_VERSION,
+  annotationKey,
+  changeEvents,
+  encodeSyncKey,
+  generateUuid,
+  wirePack,
+  type AnnotationRef,
+  type ChangeResult,
+  type DocumentEvent,
+  type DocumentSync,
+  type EventHub,
+  type EventOrigin,
+  type ResourceId,
+  type SyncApplyOptions,
+  type SyncApplyResult,
+  type SyncChange,
+  type SyncChangeHandler,
+  type SyncKey,
+  type SyncKeyAssignment,
+  type SyncSnapshot,
+  type SyncWriteFacts,
+  type SyncWrittenItem,
+} from '@embedpdf/engine-core/runtime';
+
+import { transferableResources } from './bundleResources';
+import type { ScopeGuard } from '../scope';
+import type { JobId, WorkerResultPayload } from '../worker/protocol';
+import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
+
+/**
+ * What every handle of one open document shares of its sync: the key of
+ * each annotation, as the worker gave them, so `keyOf` and `refOf` answer at
+ * once; the `onChange` handlers; and the records of each local write until
+ * its events are published.
+ *
+ * The worker keeps the sync itself (revisions, waiting records), beside the
+ * document: each write's records are worked out in its own job, so the next
+ * write always sees the table this one left.
+ */
+export class LocalSyncTable {
+  /** By ref string, the key an annotation has, or had when it was last in the document. */
+  private readonly refKeys = new Map<string, SyncKey>();
+  /** By key string, the annotation the document shows under it. */
+  private readonly keyRefs = new Map<string, AnnotationRef>();
+  private readonly handlers = new Set<SyncChangeHandler>();
+  /** The records of local writes whose events are not all published yet, by `opId`. */
+  private readonly unpublished = new Map<string, SyncWriteFacts>();
+  private readonly stopListening: () => void;
+
+  constructor(
+    private readonly hub: EventHub,
+    keys: readonly SyncKeyAssignment[] = [],
+  ) {
+    this.assign(keys);
+    this.stopListening = hub.subscribe((event) => this.published(event));
+  }
+
+  keyOf(ref: AnnotationRef): SyncKey | null {
+    return this.refKeys.get(annotationKey(ref)) ?? null;
+  }
+
+  refOf(key: SyncKey): AnnotationRef | null {
+    return this.keyRefs.get(encodeSyncKey(key)) ?? null;
+  }
+
+  onChange(handler: SyncChangeHandler): () => void {
+    this.handlers.add(handler);
+    return () => {
+      this.handlers.delete(handler);
+    };
+  }
+
+  /** What a job's answer says of the sync: the keys an unlock read, or what a local write sent. */
+  notice(payload: WorkerResultPayload): void {
+    if (payload.tag === 'document.checkPasswordPermissions') {
+      if (payload.sync) this.assign(payload.sync.keys);
+      return;
+    }
+    if (!('sync' in payload) || !payload.sync || !('opId' in payload.sync)) return;
+    const facts = payload.sync;
+    // The keys first: the write's own events may ask for them.
+    this.assign(facts.keys);
+    this.unpublished.set(facts.opId, facts);
+  }
+
+  assign(assignments: readonly SyncKeyAssignment[]): void {
+    for (const { ref, key } of assignments) {
+      const refText = annotationKey(ref);
+      const before = this.refKeys.get(refText);
+      if (before && (!key || encodeSyncKey(before) !== encodeSyncKey(key))) {
+        const beforeText = encodeSyncKey(before);
+        const shown = this.keyRefs.get(beforeText);
+        if (shown && annotationKey(shown) === refText) this.keyRefs.delete(beforeText);
+      }
+      if (!key) continue;
+      this.refKeys.set(refText, key);
+      this.keyRefs.set(encodeSyncKey(key), ref);
+    }
+  }
+
+  /**
+   * Publish writes made for records from elsewhere: the events their items
+   * fire, as the sessions' that wrote the records (`origin.kind: 'remote'`),
+   * all in one transaction.
+   */
+  publishRemote(
+    transactionId: string,
+    written: readonly SyncWrittenItem[],
+    origin: SyncApplyOptions['origin'] = {},
+  ): void {
+    const events = written.flatMap(({ session, item }) =>
+      changeEvents({ items: [item] } as unknown as ChangeResult).map((event) => ({
+        event,
+        session,
+      })),
+    );
+    const at = origin.at ?? new Date().toISOString();
+    events.forEach(({ event, session }, index) => {
+      const eventOrigin: EventOrigin = {
+        kind: 'remote',
+        sessionId: origin.sessionId ?? session,
+        subject: null,
+        at,
+        serverSequence: origin.serverSequence ?? null,
+        transaction: { id: transactionId, index, count: events.length },
+      };
+      this.hub.publish({ ...event, origin: eventOrigin } as DocumentEvent);
+    });
+  }
+
+  /** The document closed: nothing more is sent. */
+  close(): void {
+    this.stopListening();
+    this.handlers.clear();
+    this.unpublished.clear();
+  }
+
+  /**
+   * A local write's records go out once its last event is published: after
+   * every listener saw that event, so the change reaches a handler after
+   * the state its events built.
+   */
+  private published(event: DocumentEvent): void {
+    if (!('origin' in event)) return;
+    const { origin } = event;
+    if (origin.kind !== 'local' || !origin.transaction) return;
+    const { id, index, count } = origin.transaction;
+    if (index !== count - 1) return;
+    const facts = this.unpublished.get(id);
+    if (!facts) return;
+    this.unpublished.delete(id);
+    queueMicrotask(() => this.send(facts));
+  }
+
+  private send(facts: SyncWriteFacts): void {
+    // What waited for an annotation the write brought back is shown now,
+    // as the sessions' that wrote it.
+    if (facts.settled.length > 0) this.publishRemote(generateUuid(), facts.settled);
+    if (facts.records.length === 0) return;
+    const change: SyncChange = {
+      format: SYNC_CHANGE_FORMAT,
+      version: SYNC_CHANGE_VERSION,
+      base: facts.base,
+      opId: facts.opId,
+      records: facts.records,
+      resources: bytesOf(facts.resources),
+    };
+    for (const handler of [...this.handlers]) {
+      // The write stands: a handler that fails is reported, as a throwing
+      // event listener is, and the others still get the change.
+      try {
+        const answer = handler(change);
+        if (answer && typeof answer.then === 'function') answer.then(undefined, report);
+      } catch (error) {
+        report(error);
+      }
+    }
+  }
+}
+
+/**
+ * `doc.sync` for one handle: its calls go through that handle's queue, with
+ * its facts, over the table every handle of the document shares.
+ */
+export class LocalDocumentSync implements DocumentSync {
+  constructor(
+    private readonly docId: string,
+    private readonly queue: JobQueue,
+    private readonly view: { isClosed(): boolean },
+    private readonly guard: ScopeGuard,
+    private readonly table: LocalSyncTable,
+  ) {}
+
+  onChange(handler: SyncChangeHandler): () => void {
+    return this.table.onChange(handler);
+  }
+
+  keyOf(ref: AnnotationRef): SyncKey | null {
+    return this.table.keyOf(ref);
+  }
+
+  refOf(key: SyncKey): AnnotationRef | null {
+    return this.table.refOf(key);
+  }
+
+  apply(
+    change: SyncChange | SyncSnapshot,
+    options: SyncApplyOptions = {},
+  ): AbortablePromise<SyncApplyResult> {
+    if (this.view.isClosed()) {
+      return AbortablePromise.rejectReason(
+        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
+      );
+    }
+    try {
+      // Trusted records keep attribution that isn't the session's, as a restoring import does.
+      this.guard.assertCapability('doc.annotate.modify');
+      this.guard.assertCapability('doc.annotate.import');
+      assertEveryResource(change);
+    } catch (err) {
+      return AbortablePromise.rejectReason(err);
+    }
+    const opId = 'opId' in change ? change.opId : generateUuid();
+    const docId = this.docId;
+    const table = this.table;
+    return AbortablePromise.run<SyncApplyResult>(async (signal) => {
+      const resources = transferableResources(change.resources);
+      const payload = await this.run(signal, {
+        buildPack: (jobId: JobId) =>
+          wirePack(
+            {
+              kind: 'sync.apply',
+              effect: 'write',
+              jobId,
+              opId,
+              docId,
+              base: change.base,
+              records: [...change.records],
+              resources,
+            },
+            Object.values(resources),
+          ),
+      });
+      if (payload.tag !== 'sync.apply') {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      table.assign(payload.keys);
+      table.publishRemote(opId, payload.written, options.origin);
+      return payload.result;
+    });
+  }
+
+  snapshot(): AbortablePromise<SyncSnapshot> {
+    if (this.view.isClosed()) {
+      return AbortablePromise.rejectReason(
+        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
+      );
+    }
+    try {
+      this.guard.assertCapability('doc.annotate.read');
+    } catch (err) {
+      return AbortablePromise.rejectReason(err);
+    }
+    const docId = this.docId;
+    return AbortablePromise.run<SyncSnapshot>(async (signal) => {
+      const payload = await this.run(signal, {
+        buildPack: (jobId: JobId) =>
+          wirePack({ kind: 'sync.snapshot', effect: 'snapshot', jobId, docId }),
+      });
+      if (payload.tag !== 'sync.snapshot') {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      return {
+        base: payload.base,
+        records: payload.records,
+        resources: bytesOf(payload.resources),
+      };
+    });
+  }
+
+  private async run(signal: AbortSignal, spec: JobSpec): Promise<WorkerResultPayload> {
+    const submission = this.queue.enqueue<WorkerResultPayload>(spec);
+    const onAbort = () => submission.abort(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    return submission;
+  }
+}
+
+/**
+ * `queue`, telling `table` what each answer says of the sync: the keys an
+ * unlock read, the records of a local write. Every job of the document goes
+ * through it, whichever service sent it.
+ */
+export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): JobQueue {
+  return {
+    enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> =>
+      AbortablePromise.run<R>(async (signal) => {
+        const submission = queue.enqueue<R>(spec);
+        const onAbort = () => submission.abort(signal.reason);
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+        const payload = await submission;
+        table.notice(payload);
+        return payload;
+      }),
+  };
+}
+
+/** Every resource a record names is in the change: refused before anything runs. */
+function assertEveryResource(change: SyncChange | SyncSnapshot): void {
+  for (const record of change.records) {
+    for (const id of Object.values(record.resources)) {
+      if (id && !(id in change.resources)) {
+        throw new EngineError(
+          EngineErrorCode.InvalidArg,
+          `sync: the record of ${encodeSyncKey(record.key)} names resource ${id}, which the change doesn't carry`,
+          { details: { field: 'resources', id } },
+        );
+      }
+    }
+  }
+}
+
+function bytesOf(
+  resources: Readonly<Record<ResourceId, ArrayBuffer>>,
+): Record<ResourceId, Uint8Array> {
+  return Object.fromEntries(
+    Object.entries(resources).map(([id, bytes]) => [id, new Uint8Array(bytes)]),
+  ) as Record<ResourceId, Uint8Array>;
+}
+
+function report(error: unknown): void {
+  queueMicrotask(() => {
+    throw error;
+  });
+}

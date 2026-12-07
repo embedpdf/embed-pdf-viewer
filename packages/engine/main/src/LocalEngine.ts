@@ -166,6 +166,8 @@ export class LocalEngine implements LocalEngineContract {
     const queue = this.queue;
     const password = options?.password ?? null;
     const docId = input.id ?? generateUuid();
+    // Every open is its own session, as on the cloud engine.
+    const sessionId = `local:${generateUuid()}`;
     const baseKey = input.baseKey ?? input.basePath;
     const artifactBytes =
       input.layer?.kind === 'artifact' ? toArrayBuffer(input.layer.bytes) : undefined;
@@ -194,12 +196,14 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            // The worker keeps the document's sync, its records carrying this session.
+            sync: { session: sessionId },
           },
           transfer,
         ),
     });
 
-    return this.openResult(submission, options);
+    return this.openResult(submission, sessionId, options);
   }
 
   private openBytes(
@@ -210,6 +214,8 @@ export class LocalEngine implements LocalEngineContract {
     const password = options?.password ?? null;
     const buffer = toArrayBuffer(input.bytes);
     const docId = input.id ?? generateUuid();
+    // Every open is its own session, as on the cloud engine.
+    const sessionId = `local:${generateUuid()}`;
     const signedDocumentPolicy = this.signedDocumentPolicy;
 
     const submission = queue.enqueue<WorkerResultPayload>({
@@ -229,12 +235,14 @@ export class LocalEngine implements LocalEngineContract {
             password,
             signedDocumentPolicy,
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            // The worker keeps the document's sync, its records carrying this session.
+            sync: { session: sessionId },
           },
           [buffer],
         ),
     });
 
-    return this.openResult(submission, options);
+    return this.openResult(submission, sessionId, options);
   }
 
   private openLayerBytes(
@@ -244,6 +252,8 @@ export class LocalEngine implements LocalEngineContract {
     const queue = this.queue;
     const password = options?.password ?? null;
     const docId = input.id ?? generateUuid();
+    // Every open is its own session, as on the cloud engine.
+    const sessionId = `local:${generateUuid()}`;
     const baseKey = input.baseKey ?? docId;
     const baseBytes = toArrayBuffer(input.baseBytes);
     const artifactBytes =
@@ -271,16 +281,19 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            // The worker keeps the document's sync, its records carrying this session.
+            sync: { session: sessionId },
           },
           transfer,
         ),
     });
 
-    return this.openResult(submission, options);
+    return this.openResult(submission, sessionId, options);
   }
 
   private openResult(
     submission: AbortablePromise<WorkerResultPayload>,
+    sessionId: string,
     options?: OpenOptions,
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
@@ -313,11 +326,11 @@ export class LocalEngine implements LocalEngineContract {
         imageEncoder,
         payload.security,
         guard,
-        // Every open is its own session, as on the cloud engine.
-        `local:${generateUuid()}`,
+        sessionId,
         this.renderPolicy,
         payload.objectNumbers,
         this.engineFontListeners,
+        payload.sync?.keys,
       );
       if (payload.passwordRejected) handle.security.markPasswordRejected();
       return handle;
