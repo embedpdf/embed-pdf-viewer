@@ -169,19 +169,23 @@ beforeEach(() => {
   vi.mocked(readPageKeys).mockClear();
 });
 
-/** Records that delete the first twin, written on another copy of the file. */
-async function deleteTwin(): Promise<SyncChange> {
+/** The records `write` sends, written on another copy of the file. */
+async function recordsOf(write: Write): Promise<SyncChange> {
   const source = await open(two);
   const changes: SyncChange[] = [];
   source.sync.onChange((change) => {
     changes.push(change);
   });
-  await source.page(P1).annotations.delete(named(P1, 'twin', 'twin a'));
+  await write(source);
   await new Promise((done) => setTimeout(done, 0));
   await source.close();
   expect(changes).toHaveLength(1);
   return changes[0]!;
 }
+
+/** Records that delete the first twin, written on another copy of the file. */
+const deleteTwin = () =>
+  recordsOf((doc) => doc.page(P1).annotations.delete(named(P1, 'twin', 'twin a')));
 
 /** The key of each annotation the file came with, as `doc` names it now. */
 async function fileKeys(doc: LocalDocumentHandle): Promise<Array<[string, string | null]>> {
@@ -547,6 +551,97 @@ describe('doc.sync lookups', () => {
     );
     await expect(doc.sync.keyOf(named(P1, 'only'))).rejects.toThrow();
     await expect(doc.sync.refOf({ kind: 'named', page: P1, name: 'only' })).rejects.toThrow();
+    await doc.close();
+  });
+});
+
+/**
+ * A file annotation leaves without a delete of its own, with its page or
+ * drawn into it by a flatten, then a later record for its key comes from
+ * another device. What a device should do then is not decided: these pin
+ * what it does today.
+ */
+describe('doc.sync: a later record for an annotation that left with its page or was flattened (today; not decided)', () => {
+  const key: SyncKey = { kind: 'named', page: P2, name: 'only' };
+  const update = () =>
+    recordsOf((doc) => doc.page(P2).annotations.update(named(P2, 'only'), { contents: 'later' }));
+  const remove = () => recordsOf((doc) => doc.page(P2).annotations.delete(named(P2, 'only')));
+  /** Each annotation the document shows, page by page. */
+  async function shown(doc: LocalDocumentHandle): Promise<string[]> {
+    const out: string[] = [];
+    for (const page of (await doc.pages.list()).pages) {
+      for (const annotation of (await doc.page(page.ref).annotations.list()).annotations) {
+        out.push(
+          `${page.ref.objectNumber} ${annotation.subtype} ${annotation.nm} ${annotation.contents ?? ''}`,
+        );
+      }
+    }
+    return out;
+  }
+  const applied = (change: SyncChange) => ({
+    applied: change.records,
+    waiting: [],
+    keptAside: [],
+    superseded: [],
+    dropped: [],
+  });
+
+  test('its page deleted, then an update: the apply fails with NotFound, and writes and keeps nothing', async () => {
+    const change = await update();
+    const doc = await open(one);
+    await doc.pages.delete([P2]);
+    const before = await shown(doc);
+    await expect(doc.sync.apply(change)).rejects.toMatchObject({
+      code: EngineErrorCode.NotFound,
+    });
+    expect(await shown(doc)).toEqual(before);
+    expect((await doc.sync.snapshot()).records).toEqual([]);
+    expect(await doc.sync.refOf(key)).toBeNull();
+    await doc.close();
+  });
+
+  test('its page deleted, then a delete: applied; nothing shows, and the snapshot keeps the delete', async () => {
+    const change = await remove();
+    const doc = await open(one);
+    await doc.pages.delete([P2]);
+    const before = await shown(doc);
+    expect(await doc.sync.apply(change)).toEqual(applied(change));
+    expect(await shown(doc)).toEqual(before);
+    expect((await doc.sync.snapshot()).records).toEqual(change.records);
+    expect(await doc.sync.refOf(key)).toBeNull();
+    await doc.close();
+  });
+
+  test('flattened, then an update: applied; the annotation is made again on its page, over its drawing', async () => {
+    const change = await update();
+    const doc = await open(one);
+    const ref = named(P2, 'only');
+    await doc.page(P2).annotations.flatten([ref], { usage: 'display' });
+    const before = await shown(doc);
+    expect(await doc.sync.apply(change)).toEqual(applied(change));
+    expect(await shown(doc)).toEqual([
+      ...before.filter((line) => !line.startsWith(`${P3.objectNumber} `)),
+      `${P2.objectNumber} text only later`,
+      ...before.filter((line) => line.startsWith(`${P3.objectNumber} `)),
+    ]);
+    const made = await doc.sync.refOf(key);
+    expect(made).not.toBeNull();
+    expect(made).not.toEqual(ref);
+    // Read back from the document: the note made again has a drawing.
+    const { records } = await doc.sync.snapshot();
+    expect(records.map((record) => [record.key, record.data?.contents])).toEqual([[key, 'later']]);
+    await doc.close();
+  });
+
+  test('flattened, then a delete: applied; nothing shows, and the snapshot keeps the delete', async () => {
+    const change = await remove();
+    const doc = await open(one);
+    await doc.page(P2).annotations.flatten([named(P2, 'only')], { usage: 'display' });
+    const before = await shown(doc);
+    expect(await doc.sync.apply(change)).toEqual(applied(change));
+    expect(await shown(doc)).toEqual(before);
+    expect((await doc.sync.snapshot()).records).toEqual(change.records);
+    expect(await doc.sync.refOf(key)).toBeNull();
     await doc.close();
   });
 });
