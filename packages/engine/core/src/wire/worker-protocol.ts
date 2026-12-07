@@ -157,6 +157,20 @@ export interface WriteJobFields {
    * write's own objects never land on one.
    */
   objectNumberFloor?: number;
+  /**
+   * Set when the document's sync had not started when the write was asked
+   * for: no `doc.sync.onChange` handler and no `doc.sync.apply` yet. The
+   * worker may then keep only the keys and revisions the write gives, with
+   * no record; a later `doc.sync.snapshot()` reads the write from the
+   * document.
+   */
+  syncNotStarted?: boolean;
+  /**
+   * Set when no `doc.sync.onChange` handler listened when the write was
+   * asked for: what the write sends reaches no one, so the worker reads no
+   * bytes for it.
+   */
+  syncSendsNothing?: boolean;
 }
 
 export interface OpenFatMemoryWorkerRequest {

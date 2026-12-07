@@ -4,10 +4,16 @@
  * `onChange` sends waits for each other device, and is delivered when a
  * test says, in any order, some of them twice.
  */
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect } from 'vitest';
 import {
+  EngineError,
+  EngineErrorCode,
   encodeSyncKey,
   semanticEqual,
+  toPageRef,
   type Annotation,
   type AnnotationRef,
   type PageRef,
@@ -15,7 +21,15 @@ import {
   type SyncChange,
   type SyncSnapshot,
 } from '@embedpdf/engine-core/runtime';
+import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
 import type { LocalDocumentHandle, LocalEngine } from '../../src/index';
+
+const helloWorld = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  'fixtures',
+  'hello_world.pdf',
+);
 
 /** One change on its way from one device to another. */
 export interface SyncMessage {
@@ -219,4 +233,220 @@ function isAnnotationRef(value: object): value is AnnotationRef {
 /** The annotations a device shows on `page`, as its list gives them. */
 export async function listed(doc: LocalDocumentHandle, page: PageRef): Promise<Annotation[]> {
   return (await doc.page(page).annotations.list()).annotations;
+}
+
+/** The file the sync tests open, and the key of each annotation it holds. */
+export interface SyncFile {
+  readonly bytes: Uint8Array;
+  readonly page: PageRef;
+  /** A note named `file-note`. */
+  readonly NOTE: string;
+  /** The note's popup, with no name. */
+  readonly NOTE_POPUP: string;
+  /** A reply to the note, named `file-reply`. */
+  readonly REPLY: string;
+  /** A square with no name. */
+  readonly SQUARE: string;
+}
+
+/** Make the file the sync tests open: a note with a popup and a reply, and a square, on its first page. */
+export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
+  const doc = await engine.open(
+    {
+      kind: 'bytes',
+      id: `sync-file-${++opened}`,
+      bytes: new Uint8Array(await readFile(helloWorld)),
+    },
+    { scope: ['*'], identity: { userId: 'author', displayName: 'Author' } },
+  );
+  const { pages } = await doc.pages.list();
+  const pageRef = toPageRef(pages[0]!.ref.objectNumber);
+  const page = doc.page(pageRef);
+  const { annotation: note } = await page.annotations.create({
+    subtype: 'text',
+    rect: iconRect(300, 300),
+    contents: 'note',
+    nm: 'file-note',
+  });
+  await page.annotations.create({
+    subtype: 'popup',
+    rect: { x: 330, y: 300, width: 150, height: 80 },
+    parent: note.ref,
+    nm: null,
+  });
+  await page.annotations.create({
+    subtype: 'text',
+    rect: iconRect(300, 300),
+    contents: 'reply',
+    reply: { to: note.ref },
+    nm: 'file-reply',
+  });
+  await page.annotations.create({
+    subtype: 'square',
+    rect: { x: 60, y: 60, width: 80, height: 40 },
+    nm: null,
+  });
+  const bytes = await doc.download();
+  await doc.close();
+
+  const copy = await engine.open(
+    { kind: 'bytes', id: `sync-file-${++opened}`, bytes: bytes.slice() },
+    { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+  );
+  const annotations = await listed(copy, pageRef);
+  const of = (find: (annotation: Annotation) => boolean) =>
+    keyText(copy, annotations.find(find)!.ref);
+  const file: SyncFile = {
+    bytes,
+    page: pageRef,
+    NOTE: of((a) => a.subtype === 'text' && a.nm === 'file-note'),
+    NOTE_POPUP: of((a) => a.subtype === 'popup'),
+    REPLY: of((a) => a.subtype === 'text' && a.nm === 'file-reply'),
+    SQUARE: of((a) => a.subtype === 'square'),
+  };
+  await copy.close();
+  return file;
+}
+
+/**
+ * The random write that makes a popup for a note, which the run doesn't
+ * undo. A redo of it after the note changed, on any device, brings the
+ * popup back without linking the note to it on the device that redid it:
+ * the restore links a note again only when the note is as the delete left
+ * it. Every other device links them. Not decided yet.
+ */
+const POPUP_CREATE = 3;
+
+/**
+ * One random local write on `doc`, on `page`; a write the engine refuses as
+ * the document stands is left out. `undoable` is the ids of its writes an
+ * undo may take back, last first.
+ */
+export async function randomEdit(
+  doc: LocalDocumentHandle,
+  page: PageRef,
+  random: Random,
+  undoable: string[],
+): Promise<void> {
+  const pageRef = page;
+  const annotations = await listed(doc, pageRef);
+  const markup = annotations.filter((a) => a.subtype !== 'popup');
+  const notes = annotations.filter(
+    (a) =>
+      a.subtype === 'text' &&
+      !annotations.some((p) => p.subtype === 'popup' && same(p.parent, a.ref)),
+  );
+  const popups = annotations.filter((a) => a.subtype === 'popup');
+  const at = () => ({ x: 40 + random.int(400), y: 40 + random.int(600) });
+  const names = ['shared-a', 'shared-b', null, undefined];
+  const kinds: (() => Promise<{ meta: { opId: string; undoable: boolean } } | null>)[] = [
+    () => {
+      const { x, y } = at();
+      const nm = random.pick(names);
+      return doc.page(pageRef).annotations.create({
+        subtype: random.pick(['square', 'circle'] as const),
+        rect: { x, y, width: 30, height: 30 },
+        ...(nm !== undefined ? { nm } : {}),
+      });
+    },
+    () => {
+      const { x, y } = at();
+      return doc
+        .page(pageRef)
+        .annotations.create({ subtype: 'text', rect: iconRect(x, y), contents: 'comment' });
+    },
+    async () => {
+      if (markup.length === 0) return null;
+      const to = random.pick(markup);
+      return doc.page(pageRef).annotations.create({
+        subtype: 'text',
+        rect: iconRect(to.rect.x, to.rect.y),
+        contents: 'reply',
+        reply: { to: to.ref },
+      });
+    },
+    async () => {
+      if (notes.length === 0) return null;
+      const note = random.pick(notes);
+      return doc.page(pageRef).annotations.create({
+        subtype: 'popup',
+        rect: { x: note.rect.x + 30, y: note.rect.y, width: 120, height: 60 },
+        parent: note.ref,
+      });
+    },
+    async () => {
+      if (markup.length === 0) return null;
+      return doc.page(pageRef).annotations.update(random.pick(markup).ref, {
+        contents: `edit ${random.int(1000)}`,
+      });
+    },
+    async () => {
+      const moved = random.pick([...markup, ...popups]);
+      if (!moved) return null;
+      const { x, y } = at();
+      return doc.page(pageRef).annotations.update(moved.ref, {
+        rect: { x, y, width: moved.rect.width, height: moved.rect.height },
+      });
+    },
+    async () => {
+      const notesShown = annotations.filter((a) => a.subtype === 'text');
+      if (notesShown.length === 0) return null;
+      return doc.page(pageRef).annotations.update(random.pick(notesShown).ref, {
+        open: random.chance(0.5),
+      });
+    },
+    async () => {
+      if (markup.length === 0) return null;
+      return doc.page(pageRef).annotations.update(random.pick(markup).ref, {
+        nm: random.pick(['shared-a', 'shared-b', `own-${random.int(1000)}`, null]),
+      });
+    },
+    async () => {
+      if (markup.length === 0) return null;
+      return doc.page(pageRef).annotations.delete(random.pick(markup).ref);
+    },
+    async () => {
+      const last = undoable.pop();
+      if (!last) return null;
+      return doc.apply({ undoOf: last });
+    },
+    // Any kind a create makes, with the file or the drawing it carries.
+    () => {
+      const { data, resources } = random.pick(creatables());
+      return doc.page(pageRef).annotations.create(data, resources ? { resources } : {});
+    },
+  ];
+  try {
+    const which = random.int(kinds.length);
+    const result = await kinds[which]!();
+    if (result?.meta.undoable && which !== POPUP_CREATE) undoable.push(result.meta.opId);
+  } catch (error) {
+    // What the engine refuses as the document stands: a taken name, an
+    // undo of something changed since.
+    if (
+      !EngineError.is(error) ||
+      ![
+        EngineErrorCode.InvalidArg,
+        EngineErrorCode.ChangeConflict,
+        EngineErrorCode.UndoUnavailable,
+        EngineErrorCode.NotFound,
+      ].includes(error.code as never)
+    ) {
+      throw error;
+    }
+  }
+}
+
+function same(x: AnnotationRef | null | undefined, y: AnnotationRef): boolean {
+  return !!x && JSON.stringify(x) === JSON.stringify(y);
+}
+
+/** A 1×1 red PNG. */
+export function tinyPng(): Uint8Array {
+  return new Uint8Array(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  );
 }

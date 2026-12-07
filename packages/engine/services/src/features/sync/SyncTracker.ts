@@ -9,6 +9,7 @@ import {
   emptySyncState,
   encodeSyncKey,
   generateUuidV7,
+  keysOnlyChangeOf,
   pageAnnotationOf,
   planLocalChange,
   planSyncApply,
@@ -18,6 +19,7 @@ import {
   type BundleLimits,
   type ChangeResult,
   type DocumentEvent,
+  type DocumentEventInit,
   type PdfCoordinates,
   type ResourceId,
   type SyncApplyResult,
@@ -66,6 +68,23 @@ export interface SyncLocalWrite {
   readonly settled: SyncWritten[];
 }
 
+/**
+ * Where the document's sync stood when the running write was asked for
+ * (`WriteJobFields.syncNotStarted`, `syncSendsNothing`).
+ */
+export interface SyncJobAsk {
+  /** No `onChange` handler and no `apply` yet: a write that needs no record keeps its keys only. */
+  readonly notStarted: boolean;
+  /** No `onChange` handler listened: what the write sends reaches no one, and carries no bytes. */
+  readonly sendsNothing: boolean;
+}
+
+/** A write whose job says nothing of the sync: everything runs. */
+const SYNC_STARTED_AND_HEARD: SyncJobAsk = Object.freeze({
+  notStarted: false,
+  sendsNothing: false,
+});
+
 /** What one apply did. */
 export interface SyncApplied {
   readonly result: SyncApplyResult;
@@ -106,6 +125,8 @@ export class SyncTracker implements SyncKeyTable {
   private pending: SyncLocalWrite | null = null;
   /** The state as the running job found it, put back if the job's transaction is dropped. */
   private stateBeforeJob: SyncState | null = null;
+  /** Where the sync stood when the running write was asked for. */
+  private ask: SyncJobAsk = SYNC_STARTED_AND_HEARD;
 
   private constructor(
     private readonly runtime: PdfRuntimeModule,
@@ -179,9 +200,11 @@ export class SyncTracker implements SyncKeyTable {
   /**
    * A write job opens its transaction: what the job changes in the table
    * from now on is noted, entry by entry, for a dropped one to take back.
+   * `ask` is where the sync stood when the write was asked for.
    */
-  beginJob(): void {
+  beginJob(ask: SyncJobAsk): void {
     this.stateBeforeJob = this.state;
+    this.ask = ask;
     this.journal.begin();
     this.beginWrite();
   }
@@ -190,6 +213,7 @@ export class SyncTracker implements SyncKeyTable {
   endJob(kept: boolean): void {
     const before = this.stateBeforeJob;
     this.stateBeforeJob = null;
+    this.ask = SYNC_STARTED_AND_HEARD;
     this.pending = null;
     if (kept || !before) {
       this.journal.keep();
@@ -213,10 +237,16 @@ export class SyncTracker implements SyncKeyTable {
    * stands, made now. `items` are the write's change items, in any space:
    * only their refs are read; each annotation is read again from the
    * document.
+   *
+   * Before the sync starts, a write that needs no record keeps its keys and
+   * revisions only ({@link noteKeysOnly}).
    */
   noteChange(opId: string, items: readonly unknown[], signal: AbortSignal): void {
     const events = changeEvents({ items } as unknown as ChangeResult);
     if (events.length === 0) return;
+    // While bytes of removed annotations are kept, the records' path runs:
+    // it lets go of those no waiting record names.
+    if (this.ask.notStarted && this.bytes.size === 0 && this.noteKeysOnly(opId, events)) return;
     const view = this.view(signal);
     const current = (ref: AnnotationRef): Annotation | null => view.readOrLastKnown(ref);
     // Each annotation as the document holds it after the whole write, in page space.
@@ -263,9 +293,46 @@ export class SyncTracker implements SyncKeyTable {
       opId,
       records: [...change.records],
       keys,
-      resources: this.bytesOf(change.records, view),
+      // No one gets them: no bytes to read.
+      resources: this.ask.sendsNothing ? {} : this.bytesOf(change.records, view),
       settled,
     };
+  }
+
+  /**
+   * Keep what `events` leave from their keys alone, when they need no
+   * record (`keysOnlyChangeOf`): the key of each annotation made, a revision
+   * for each one written. Nothing is read from the document: each
+   * annotation is as its last event in the write has it. Whether they did.
+   */
+  private noteKeysOnly(opId: string, events: readonly DocumentEventInit[]): boolean {
+    const last = new Map<string, Annotation>();
+    for (const event of events) {
+      if (event.type === 'annotations.created' || event.type === 'annotations.updated') {
+        last.set(annotationKey(event.annotation.ref), event.annotation);
+      }
+    }
+    const asLeft = events.map((event) =>
+      event.type === 'annotations.created' || event.type === 'annotations.updated'
+        ? { ...event, annotation: last.get(annotationKey(event.annotation.ref))! }
+        : event,
+    ) as unknown as DocumentEvent[];
+    const change = keysOnlyChangeOf(asLeft, this.state, {
+      session: this.syncSession,
+      keyOf: (ref) => this.keyOfRef(ref),
+      engineMintedName: (ref) => {
+        const nm = last.get(annotationKey(ref))?.nm;
+        return !!nm && this.minted.has(nameOnPage(ref.page.objectNumber, nm));
+      },
+      mintName: () => generateUuidV7(),
+    });
+    if (!change) return false;
+    this.assign(change.keys);
+    this.state = change.state;
+    if (change.keys.length > 0) {
+      this.pending = { opId, records: [], keys: [...change.keys], resources: {}, settled: [] };
+    }
+    return true;
   }
 
   /** What the last local write sent, once: `null` when it sent nothing. */

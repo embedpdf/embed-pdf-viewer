@@ -59,13 +59,17 @@ const firstFrom =
 
 describe('the sync gate with no server', () => {
   it('ends every device the same after random edits delivered in any order, some twice', () => {
+    let keysOnly = 0;
     for (const seed of seedsToRun()) {
       withSeed(seed, (random) => {
         const network = new SyncNetwork({ devices: 2 + random.int(3) });
         randomRun(network, random, { edits: 40 + random.int(60), repeat: 0.25 });
         network.expectConverged();
+        for (const device of network.devices) keysOnly += device.keysOnlyChanges;
       });
     }
+    // Each device checked every change that needed no record against its records.
+    expect(keysOnly).toBeGreaterThan(0);
   });
 
   it('two devices change one annotation: the later revision stands on both', () => {

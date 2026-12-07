@@ -35,7 +35,11 @@ export interface SyncApplyOptions {
  * refuses records of another.
  */
 export interface DocumentSync {
-  /** Calls `handler` with the records of each local write; returns a stop function. */
+  /**
+   * Calls `handler` with the records of each local write asked for after
+   * this returns; returns a stop function. A write asked for before, still
+   * running, is not sent to it: `snapshot()` covers it.
+   */
   onChange(handler: SyncChangeHandler): () => void;
   /**
    * Applies records written elsewhere, trusted: each as its writer wrote

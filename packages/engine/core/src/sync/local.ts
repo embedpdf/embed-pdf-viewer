@@ -1,7 +1,15 @@
 import { encodeSyncKey } from './key';
 import { deletedEntryOf, SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
-import type { SyncLocalChange } from './records';
-import type { SyncDocumentView, SyncState } from './state';
+import {
+  localWritesOf,
+  type SyncKeyAssignment,
+  type SyncLocalChange,
+  type SyncLocalContext,
+} from './records';
+import { nextSyncRevision } from './revision';
+import { highestSeenOf, type SyncDocumentView, type SyncKeyEntry, type SyncState } from './state';
+import type { Annotation } from '../annotation/kinds';
+import type { DocumentEvent } from '../events/DocumentEvent';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
 
 export interface SyncLocalChangeInput {
@@ -71,4 +79,73 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     planner.enqueue(key);
   }
   return planner.finish();
+}
+
+/** What a local change leaves when it needs no record: the state, and the keys it gave. */
+export interface SyncKeysOnlyChange {
+  readonly state: SyncState;
+  readonly keys: readonly SyncKeyAssignment[];
+}
+
+/**
+ * The state after a local change no server answers, from its keys alone,
+ * with no record made: what {@link planLocalChange} leaves for the records
+ * of {@link recordsOf} when all that changes is a revision per key the
+ * change wrote. That holds when:
+ *
+ * - nothing waits, is unconfirmed, kept aside or unanswered: no record of
+ *   another key can come to show;
+ * - the change only makes and changes annotations: a delete can leave what
+ *   went with it waiting, and an undo can bring an annotation back under a
+ *   parent that has gone;
+ * - none of them links to another (a reply, a popup): none can wait for
+ *   its parent, or take another popup's place.
+ *
+ * `null` when any of these doesn't hold: the change needs its records.
+ */
+export function keysOnlyChangeOf(
+  events: readonly DocumentEvent[],
+  state: SyncState,
+  context: Pick<SyncLocalContext, 'session' | 'keyOf' | 'engineMintedName' | 'mintName'>,
+): SyncKeysOnlyChange | null {
+  if (
+    state.waiting.size > 0 ||
+    state.unconfirmed.size > 0 ||
+    state.keptAside.size > 0 ||
+    state.unanswered.size > 0
+  ) {
+    return null;
+  }
+  for (const event of events) {
+    switch (event.type) {
+      case 'annotations.deleted':
+      case 'annotations.restored':
+        return null;
+      case 'annotations.created':
+      case 'annotations.updated':
+        if (linksAnother(event.annotation)) return null;
+        break;
+      default:
+        break;
+    }
+  }
+  // Such a change reads no annotation but those it wrote, and no bytes.
+  const written = localWritesOf(events, {
+    ...context,
+    annotationOf: () => null,
+    resourcesOf: () => ({}),
+  });
+  const keys = new Map<string, SyncKeyEntry>(state.keys);
+  for (const text of written.latest.keys()) {
+    keys.set(text, {
+      rev: nextSyncRevision(highestSeenOf(state, text), context.session),
+      deleted: false,
+    });
+  }
+  return { state: { ...state, keys }, keys: written.keys };
+}
+
+/** Whether `annotation` links to another: a reply, or a popup. */
+function linksAnother(annotation: Annotation): boolean {
+  return !!annotation.reply || annotation.subtype === 'popup';
 }

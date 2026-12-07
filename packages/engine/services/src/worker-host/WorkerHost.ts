@@ -546,7 +546,10 @@ export class WorkerHost {
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
         sync = syncTrackerOf(transacted);
-        sync?.beginJob();
+        sync?.beginJob({
+          notStarted: 'syncNotStarted' in msg && msg.syncNotStarted === true,
+          sendsNothing: 'syncSendsNothing' in msg && msg.syncSendsNothing === true,
+        });
       }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.

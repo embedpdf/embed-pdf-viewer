@@ -9,6 +9,8 @@ import {
   encodeSyncKey,
   generateUuid,
   wirePack,
+  type WirePack,
+  type WorkerJobRequest,
   type AnnotationRef,
   type ChangeResult,
   type DocumentEvent,
@@ -32,6 +34,16 @@ import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
 import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
 
+/** Where a document's sync stood when a job was asked for. */
+export interface SyncAsk {
+  /** The job's number: jobs are numbered in the order they are asked for. */
+  readonly number: number;
+  /** No `onChange` handler and no `apply` yet. */
+  readonly notStarted: boolean;
+  /** No `onChange` handler listened. */
+  readonly sendsNothing: boolean;
+}
+
 /**
  * What every handle of one open document shares of its sync: the key of
  * each annotation, as the worker gave them, so `keyOf` and `refOf` answer at
@@ -40,16 +52,23 @@ import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
  *
  * The worker keeps the sync itself (revisions, waiting records), beside the
  * document: each write's records are worked out in its own job, so the next
- * write always sees the table this one left.
+ * write always sees the table this one left. Each write tells the worker
+ * where the sync stood when it was asked for ({@link ask}): before the sync
+ * starts, the worker keeps the write's keys and revisions only.
  */
 export class LocalSyncTable {
   /** By ref string, the key an annotation has, or had when it was last in the document. */
   private readonly refKeys = new Map<string, SyncKey>();
   /** By key string, the annotation the document shows under it. */
   private readonly keyRefs = new Map<string, AnnotationRef>();
-  private readonly handlers = new Set<SyncChangeHandler>();
-  /** The records of local writes whose events are not all published yet, by `opId`. */
-  private readonly unpublished = new Map<string, SyncWriteFacts>();
+  /** Each handler, with the number of the first job asked for after it was added. */
+  private readonly handlers = new Map<SyncChangeHandler, number>();
+  /** The records of local writes whose events are not all published yet, by `opId`, with the write's number. */
+  private readonly unpublished = new Map<string, { facts: SyncWriteFacts; number: number }>();
+  /** Whether the sync started: an `onChange` handler was added, or an `apply` asked for. */
+  private started = false;
+  /** How many jobs were asked for: the number of the next one. */
+  private asked = 0;
   private readonly stopListening: () => void;
 
   constructor(
@@ -68,15 +87,34 @@ export class LocalSyncTable {
     return this.keyRefs.get(encodeSyncKey(key)) ?? null;
   }
 
+  /** `handler` gets the records of each write asked for from now on. */
   onChange(handler: SyncChangeHandler): () => void {
-    this.handlers.add(handler);
+    this.started = true;
+    if (!this.handlers.has(handler)) this.handlers.set(handler, this.asked);
     return () => {
       this.handlers.delete(handler);
     };
   }
 
-  /** What a job's answer says of the sync: the keys an unlock read, or what a local write sent. */
-  notice(payload: WorkerResultPayload): void {
+  /** An `apply` is asked for: the sync starts. */
+  start(): void {
+    this.started = true;
+  }
+
+  /** A job is asked for: its number, and where the sync stands. */
+  ask(): SyncAsk {
+    return {
+      number: this.asked++,
+      notStarted: !this.started,
+      sendsNothing: this.handlers.size === 0,
+    };
+  }
+
+  /**
+   * What the answer of job `number` says of the sync: the keys an unlock
+   * read, or what a local write sent.
+   */
+  notice(payload: WorkerResultPayload, number: number): void {
     if (payload.tag === 'document.checkPasswordPermissions') {
       if (payload.sync) this.assign(payload.sync.keys);
       return;
@@ -85,7 +123,7 @@ export class LocalSyncTable {
     const facts = payload.sync;
     // The keys first: the write's own events may ask for them.
     this.assign(facts.keys);
-    this.unpublished.set(facts.opId, facts);
+    this.unpublished.set(facts.opId, { facts, number });
   }
 
   assign(assignments: readonly SyncKeyAssignment[]): void {
@@ -151,13 +189,14 @@ export class LocalSyncTable {
     if (origin.kind !== 'local' || !origin.transaction) return;
     const { id, index, count } = origin.transaction;
     if (index !== count - 1) return;
-    const facts = this.unpublished.get(id);
-    if (!facts) return;
+    const write = this.unpublished.get(id);
+    if (!write) return;
     this.unpublished.delete(id);
-    queueMicrotask(() => this.send(facts));
+    queueMicrotask(() => this.send(write.facts, write.number));
   }
 
-  private send(facts: SyncWriteFacts): void {
+  /** Send what write `number` sent to each handler added before it was asked for. */
+  private send(facts: SyncWriteFacts, number: number): void {
     // What waited for an annotation the write brought back is shown now,
     // as the sessions' that wrote it.
     if (facts.settled.length > 0) this.publishRemote(generateUuid(), facts.settled);
@@ -170,7 +209,9 @@ export class LocalSyncTable {
       records: facts.records,
       resources: bytesOf(facts.resources),
     };
-    for (const handler of [...this.handlers]) {
+    for (const [handler, since] of [...this.handlers]) {
+      // A write asked for before the handler was added is not its to get.
+      if (number < since) continue;
       // The write stands: a handler that fails is reported, as a throwing
       // event listener is, and the others still get the change.
       try {
@@ -228,6 +269,7 @@ export class LocalDocumentSync implements DocumentSync {
     const opId = 'opId' in change ? change.opId : generateUuid();
     const docId = this.docId;
     const table = this.table;
+    table.start();
     return AbortablePromise.run<SyncApplyResult>(async (signal) => {
       const resources = transferableResources(change.resources);
       const payload = await this.run(signal, {
@@ -293,22 +335,47 @@ export class LocalDocumentSync implements DocumentSync {
 }
 
 /**
- * `queue`, telling `table` what each answer says of the sync: the keys an
- * unlock read, the records of a local write. Every job of the document goes
- * through it, whichever service sent it.
+ * `queue`, telling each write where the sync stood when it was asked for,
+ * and `table` what each answer says of the sync: the keys an unlock read,
+ * the records of a local write. Every job of the document goes through it,
+ * whichever service sent it.
  */
 export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): JobQueue {
   return {
     enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> =>
       AbortablePromise.run<R>(async (signal) => {
-        const submission = queue.enqueue<R>(spec);
+        // The write is asked for at this call: a handler added after it doesn't get it.
+        const ask = table.ask();
+        const submission = queue.enqueue<R>({
+          ...spec,
+          buildPack: (jobId: JobId) => {
+            const built = spec.buildPack(jobId);
+            return built instanceof Promise
+              ? built.then((pack) => withSyncAsk(pack, ask))
+              : withSyncAsk(built, ask);
+          },
+        });
         const onAbort = () => submission.abort(signal.reason);
         if (signal.aborted) onAbort();
         else signal.addEventListener('abort', onAbort, { once: true });
         const payload = await submission;
-        table.notice(payload);
+        table.notice(payload, ask.number);
         return payload;
       }),
+  };
+}
+
+/** A write's request, saying where the sync stood when it was asked for; any other request as it is. */
+function withSyncAsk(pack: WirePack<WorkerJobRequest>, ask: SyncAsk): WirePack<WorkerJobRequest> {
+  const request = pack.payload;
+  if (!('opId' in request) || !(ask.notStarted || ask.sendsNothing)) return pack;
+  return {
+    ...pack,
+    payload: {
+      ...request,
+      ...(ask.notStarted ? { syncNotStarted: true } : {}),
+      ...(ask.sendsNothing ? { syncSendsNothing: true } : {}),
+    },
   };
 }
 

@@ -103,6 +103,69 @@ export function recordsOf(
   state: SyncState,
   context: SyncLocalContext,
 ): SyncLocalChange {
+  const written = localWritesOf(events, context);
+  const shownOf = (annotation: Annotation): SyncShown => ({
+    data: syncAnnotationOf(annotation, written.keyOf, (ref) => context.annotationOf(ref)),
+    resources: context.resourcesOf(annotation),
+  });
+  const records: SyncRecord[] = [...written.latest].map(([text, { key, annotation, owner }]) => {
+    const rev = nextSyncRevision(highestSeenOf(state, text), context.session);
+    if (!annotation) {
+      return {
+        type: 'annotation',
+        key,
+        rev,
+        data: null,
+        ...(owner ? { owner } : {}),
+        resources: {},
+      };
+    }
+    return { type: 'annotation', key, rev, ...shownOf(annotation) };
+  });
+  return {
+    records,
+    keys: written.keys,
+    removed: [...written.removed.values()].map(({ key, annotation }) => ({
+      key,
+      ...shownOf(annotation),
+    })),
+    restored: [...written.restored.values()],
+    unlinked: [...written.unlinked.values()],
+  };
+}
+
+/** What a local change wrote, by key, before any record is made of it (see {@link recordsOf}). */
+export interface SyncLocalWrites {
+  /**
+   * Each key the change wrote, in the order of its last write: the
+   * annotation as the change left it, or `null` for a delete, with whose
+   * annotation it was.
+   */
+  readonly latest: ReadonlyMap<
+    string,
+    {
+      readonly key: SyncKey;
+      readonly annotation: Annotation | null;
+      readonly owner: SyncOwner | null;
+    }
+  >;
+  /** The keys the change gave or took. */
+  readonly keys: readonly SyncKeyAssignment[];
+  /** By key string, the annotations a delete removed with the one it named. */
+  readonly removed: ReadonlyMap<string, { readonly key: SyncKey; readonly annotation: Annotation }>;
+  /** By key string, the annotations an undo brought back with the one it named. */
+  readonly restored: ReadonlyMap<string, SyncKey>;
+  /** By key string, what the annotations a delete named linked to. */
+  readonly unlinked: ReadonlyMap<string, SyncKey>;
+  /** The key an annotation has after the change, or had when it was last in the document. */
+  keyOf(ref: AnnotationRef): SyncKey | null;
+}
+
+/** The keys a local change wrote, and what it took or brought back with each: {@link recordsOf} without the records. */
+export function localWritesOf(
+  events: readonly DocumentEvent[],
+  context: SyncLocalContext,
+): SyncLocalWrites {
   // A removed annotation keeps its key for the links of what waits for it.
   const assigned = new Map<string, { ref: AnnotationRef; key: SyncKey }>();
   const gone = new Map<string, AnnotationRef>();
@@ -192,33 +255,16 @@ export function recordsOf(
     }
   }
 
-  const shownOf = (annotation: Annotation): SyncShown => ({
-    data: syncAnnotationOf(annotation, keyOf, (ref) => context.annotationOf(ref)),
-    resources: context.resourcesOf(annotation),
-  });
-  const records: SyncRecord[] = [...latest].map(([text, { key, annotation, owner }]) => {
-    const rev = nextSyncRevision(highestSeenOf(state, text), context.session);
-    if (!annotation) {
-      return {
-        type: 'annotation',
-        key,
-        rev,
-        data: null,
-        ...(owner ? { owner } : {}),
-        resources: {},
-      };
-    }
-    return { type: 'annotation', key, rev, ...shownOf(annotation) };
-  });
   return {
-    records,
+    latest,
     keys: [
       ...[...assigned].flatMap(([text, assignment]) => (gone.has(text) ? [] : [assignment])),
       ...[...gone.values()].map((ref) => ({ ref, key: null })),
     ],
-    removed: [...removed.values()].map(({ key, annotation }) => ({ key, ...shownOf(annotation) })),
-    restored: [...restored.values()],
-    unlinked: [...unlinked.values()],
+    removed,
+    restored,
+    unlinked,
+    keyOf,
   };
 }
 
