@@ -597,42 +597,109 @@ describe('doc.sync with no server, on real engines', () => {
     await net.close();
   });
 
-  // Not decided: an undo that brings back an annotation sync made again
-  // since. Ben deletes the file's square; Ann's later move of it reaches
-  // Ben, and sync makes the square again, a new object; Ben undoes his
-  // delete, and the engine puts back the old object as it was. Ben's
-  // document then holds two squares under one key, and Ann's one.
-  test.fails(
-    'an undo of a delete that sync made again since leaves one annotation per key',
-    async () => {
-      const net = await network(2);
-      const [ann, ben] = net.devices;
-      const removed = await net.edit(1, async (_, page) =>
-        page.annotations.delete(await refAt(ben!, SQUARE)),
+  // A step that would put an annotation back is left alone when sync made
+  // that annotation again since, as another object: it is back already, in
+  // the later state another device gave it. Removing the copy sync made
+  // would take that later work from every device, and removing the restored
+  // object would be a write after a revert.
+  test('an undo of a delete that sync made again since is left alone: one annotation per key', async () => {
+    const net = await network(2);
+    const [ann, ben] = net.devices;
+    // 1. Ben deletes the file's square: his record, n = 1, says deleted.
+    const removed = await net.edit(1, async (_, page) =>
+      page.annotations.delete(await refAt(ben!, SQUARE)),
+    );
+    const countAfterDelete = (await listed(ben!, pageRef)).length;
+    // 2. Ann, who has not seen the delete, moves it twice: n = 1, then n = 2.
+    for (const x of [300, 320]) {
+      await net.edit(0, async (_, page) =>
+        page.annotations.update(await refAt(ann!, SQUARE), {
+          rect: { x, y: 300, width: 80, height: 40 },
+        }),
       );
-      // Two moves: the second, at n = 2, stands over Ben's delete at n = 1.
-      for (const x of [300, 320]) {
-        await net.edit(0, async (_, page) =>
-          page.annotations.update(await refAt(ann!, SQUARE), {
-            rect: { x, y: 300, width: 80, height: 40 },
-          }),
-        );
-      }
-      for (const move of net.sent[0]!) {
-        await net.deliver(
-          net.pending.find((message) => message.change === move && message.to === 1)!,
-        );
-      }
-      expect(await shownAt(ben!, pageRef, SQUARE)).toMatchObject({ rect: { x: 320 } });
-      await net.edit(1, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
-      await net.deliverAll(new Random(1));
-      for (const device of [ann!, ben!]) {
-        const squares = (await listed(device, pageRef)).filter((a) => a.subtype === 'square');
-        expect(squares).toHaveLength(1);
-      }
-      await net.expectConverged();
-    },
-  );
+    }
+    // 3. Ben gets Ann's moves: n = 2 stands over his delete, and sync makes
+    //    the square again, as a new object.
+    for (const move of net.sent[0]!) {
+      await net.deliver(
+        net.pending.find((message) => message.change === move && message.to === 1)!,
+      );
+    }
+    expect(await shownAt(ben!, pageRef, SQUARE)).toMatchObject({ rect: { x: 320 } });
+    const madeAgain = await refAt(ben!, SQUARE);
+    // 4. Ben undoes his delete: the step is left alone, and sends nothing.
+    const sentBefore = net.sent[1]!.length;
+    const undo = await net.edit(1, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
+    expect(undo.result.items).toEqual([
+      expect.objectContaining({ type: 'skipped', op: 'annotations.restore' }),
+    ]);
+    expect(undo.changes).toEqual([]);
+    expect(net.sent[1]!.length).toBe(sentBefore);
+    expect(await listed(ben!, pageRef)).toHaveLength(countAfterDelete + 1);
+    expect(await refAt(ben!, SQUARE)).toEqual(madeAgain);
+    // 5. Everything else arrives: one square, as Ann left it, on both.
+    await net.deliverAll(new Random(1));
+    for (const device of [ann!, ben!]) {
+      const squares = (await listed(device, pageRef)).filter((a) => a.subtype === 'square');
+      expect(squares).toHaveLength(1);
+      expect(await shownAt(device, pageRef, SQUARE)).toMatchObject({ rect: { x: 320 } });
+    }
+    await net.expectConverged();
+    await net.close();
+  });
+
+  test('a redo of a create that sync made again since is left alone: one annotation per key', async () => {
+    const net = await network(2);
+    const [ann, ben] = net.devices;
+    // 1. Ben creates a square, and Ann gets it.
+    const created = await net.edit(1, (_, page) =>
+      page.annotations.create({
+        subtype: 'square',
+        rect: { x: 300, y: 100, width: 40, height: 40 },
+      }),
+    );
+    const key = keysOf(created.changes[0])[0]!;
+    await net.deliverAll(new Random(1));
+    // 2. Ben undoes the create: his record, n = 2, says deleted.
+    const undo = await net.edit(1, (doc) => doc.apply({ undoOf: created.result.meta.opId }));
+    expect(await shownAt(ben!, pageRef, key)).toBeNull();
+    // 3. Ann, who has not seen the undo, moves the square twice: n = 2, then n = 3.
+    for (const x of [100, 120]) {
+      await net.edit(0, async (_, page) =>
+        page.annotations.update(await refAt(ann!, key), {
+          rect: { x, y: 100, width: 40, height: 40 },
+        }),
+      );
+    }
+    // 4. Ben gets Ann's moves: n = 3 stands over his undo, and sync makes the
+    //    square again, as a new object.
+    for (const move of net.sent[0]!) {
+      await net.deliver(
+        net.pending.find((message) => message.change === move && message.to === 1)!,
+      );
+    }
+    expect(await shownAt(ben!, pageRef, key)).toMatchObject({ rect: { x: 120 } });
+    const madeAgain = await refAt(ben!, key);
+    expect(madeAgain).not.toEqual(created.result.annotation.ref);
+    // 5. Ben redoes the create: the step is left alone, and sends nothing.
+    const redo = await net.edit(1, (doc) => doc.apply({ undoOf: undo.result.meta.opId }));
+    expect(redo.result.items).toEqual([
+      expect.objectContaining({ type: 'skipped', op: 'annotations.restore' }),
+    ]);
+    expect(redo.changes).toEqual([]);
+    expect(await refAt(ben!, key)).toEqual(madeAgain);
+    // 6. Everything else arrives: one square, as Ann left it, on both.
+    await net.deliverAll(new Random(2));
+    for (const device of [ann!, ben!]) {
+      const squares = (await listed(device, pageRef)).filter(
+        (a) => a.subtype === 'square' && a.nm === created.result.annotation.nm,
+      );
+      expect(squares).toHaveLength(1);
+      expect(await shownAt(device, pageRef, key)).toMatchObject({ rect: { x: 120 } });
+    }
+    await net.expectConverged();
+    await net.close();
+  });
 
   test('an undo puts back exactly what was there, and every device follows it', async () => {
     const net = await network(2);
@@ -659,8 +726,14 @@ describe('doc.sync with no server, on real engines', () => {
   });
 });
 
-/** The kinds of random write an undo may take back: updates, and the undo of one. */
-const UNDONE_KINDS = new Set([4, 5, 6, 7, 9]);
+/**
+ * The random write that makes a popup for a note, which the run doesn't
+ * undo. A redo of it after the note changed, on any device, brings the
+ * popup back without linking the note to it on the device that redid it:
+ * the restore links a note again only when the note is as the delete left
+ * it. Every other device links them. Not decided yet.
+ */
+const POPUP_CREATE = 3;
 
 /** One random local write on device `index`; a write the engine refuses as it is is left out. */
 async function randomEdit(
@@ -761,9 +834,7 @@ async function randomEdit(
     try {
       const which = random.int(kinds.length);
       const result = await kinds[which]!();
-      // Only updates are undone here: what an undo brings back once sync
-      // made it again is not decided (see the pinned case below).
-      if (result?.meta.undoable && UNDONE_KINDS.has(which)) undoable[index]!.push(result.meta.opId);
+      if (result?.meta.undoable && which !== POPUP_CREATE) undoable[index]!.push(result.meta.opId);
     } catch (error) {
       // What the engine refuses as the document stands: a taken name, an
       // undo of something changed since.

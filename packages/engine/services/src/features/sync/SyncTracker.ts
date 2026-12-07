@@ -143,6 +143,7 @@ export class SyncTracker implements SyncKeyTable {
     watchAnnotationWrites(session, {
       minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
       removing: (members) => tracker.noteRemoving(members),
+      shownAsAnother: (ref) => tracker.shownAsAnother(ref),
     });
     return keys;
   }
@@ -163,6 +164,17 @@ export class SyncTracker implements SyncKeyTable {
 
   lastKnownOf(ref: AnnotationRef): SyncGone | null {
     return this.gone.get(annotationKey(ref)) ?? null;
+  }
+
+  /**
+   * Whether another object shows under the key `ref` had: sync made the
+   * annotation again, from a later record, while `ref` was gone.
+   */
+  shownAsAnother(ref: AnnotationRef): boolean {
+    const key = this.keyOfRef(ref);
+    if (!key) return false;
+    const shown = this.refOfKey(encodeSyncKey(key));
+    return !!shown && annotationKey(shown) !== annotationKey(ref);
   }
 
   // --- the job a write runs in

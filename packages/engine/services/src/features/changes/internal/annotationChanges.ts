@@ -41,6 +41,7 @@ import { valuesEqual } from '../../../shared/valuesEqual';
 import { AnnotationCopier } from '../../annotations/AnnotationCopier';
 import { AnnotationImporter } from '../../annotations/AnnotationImporter';
 import { AnnotationMutator } from '../../annotations/AnnotationMutator';
+import { annotationWriteWatcherOf } from '../../annotations/internal/identity/annotationWriteWatch';
 import {
   openAnnotAtRaw,
   resolveAnnotIndexRaw,
@@ -420,14 +421,25 @@ export function removeAnnotation(ctx: ChangeContext, step: AnnotationRemoveStep)
 
 /**
  * Brings back what a delete removed, at the same numbers and positions. Skipped
- * when its page is gone or it is back already. It takes the authority its
- * delete took over each owner of what comes back.
+ * when its page is gone or it is back already, at its own number or as
+ * another object. It takes the authority its delete took over each owner of
+ * what comes back.
  */
 export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreStep): Done {
   const before = tryListPage(ctx, step.page);
   const root = step.members[0];
   if (!before || !root) return leftAlone(ctx, 'annotations.restore');
   if (before.some((annotation) => annotationKey(annotation.ref) === annotationKey(root))) {
+    return leftAlone(ctx, 'annotations.restore');
+  }
+  // Back already as another object: sync made it again, in the later state
+  // another device gave it. Putting this one back as well would show it
+  // twice; removing the copy sync made would take that later work from every
+  // device, and removing this one once it is back would be a write after a
+  // revert. So the whole step is left alone, with what went with the
+  // annotation: each of those comes back from its own record.
+  const watcher = annotationWriteWatcherOf(ctx.session);
+  if (watcher && step.members.some((member) => watcher.shownAsAnother(member))) {
     return leftAlone(ctx, 'annotations.restore');
   }
   const { pageIndex, pageObjectNumber } = ctx.session.resolvePageRef(step.page);
