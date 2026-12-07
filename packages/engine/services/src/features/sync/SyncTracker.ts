@@ -9,8 +9,10 @@ import {
   emptySyncState,
   encodeSyncKey,
   generateUuidV7,
+  isValidPageObjectNumber,
   keysOnlyChangeOf,
   pageAnnotationOf,
+  pageOfSyncKey,
   planLocalChange,
   planSyncApply,
   recordsOf,
@@ -20,6 +22,7 @@ import {
   type ChangeResult,
   type DocumentEvent,
   type DocumentEventInit,
+  type PageRef,
   type PdfCoordinates,
   type ResourceId,
   type SyncApplyResult,
@@ -32,7 +35,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
-import { readFileKeys } from './internal/readFileKeys';
+import { readPageKeys } from './internal/readPageKeys';
 import {
   SyncSessionView,
   UNLIMITED,
@@ -41,6 +44,7 @@ import {
 } from './internal/SyncSessionView';
 import { writeSyncPlan, type SyncWritten } from './internal/writeSyncPlan';
 import type { DocumentSession } from '../../document-session/DocumentSession';
+import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
@@ -58,7 +62,6 @@ export function syncTrackerOf(session: DocumentSession): SyncTracker | undefined
 export interface SyncLocalWrite {
   readonly opId: string;
   readonly records: SyncRecord[];
-  readonly keys: SyncKeyAssignment[];
   readonly resources: Record<ResourceId, ArrayBuffer>;
   /**
    * The writes that brought the document in line with what stands after
@@ -90,15 +93,15 @@ export interface SyncApplied {
   readonly result: SyncApplyResult;
   /** Each write it made, in order, in the file's space. */
   readonly written: SyncWritten[];
-  readonly keys: SyncKeyAssignment[];
 }
 
 /**
  * The sync of one open document, kept in its worker beside the document,
  * so every write sees the table as the write before it left it:
  *
- * - the key of every annotation, from the file as opened, and of each one
- *   made since;
+ * - the key of every annotation: of the file as opened, read a page at a
+ *   time at its first need, before anything can change the page
+ *   ({@link readKeysOf}); and of each one made since;
  * - the sync state (`SyncState`): revisions, waiting records;
  * - what each local write sends: its records, worked out right after it
  *   ran, in its job;
@@ -107,8 +110,12 @@ export interface SyncApplied {
  */
 export class SyncTracker implements SyncKeyTable {
   private state: SyncState = emptySyncState();
-  /** Key strings of the file as opened. */
+  /** Key strings of the file as opened, of the pages read. */
   private readonly fileKeys = new Set<string>();
+  /** The pages whose keys are read, by object number. */
+  private readonly readPages = new Set<number>();
+  /** Every page's keys are read: none is read again. */
+  private everyPageRead = false;
   /** What the running job changed in the tables below, to take back if its transaction is dropped. */
   private readonly journal = new MapJournal();
   /** By ref string, the key an annotation has, or had when it was last in the document. */
@@ -137,46 +144,129 @@ export class SyncTracker implements SyncKeyTable {
   ) {}
 
   /**
-   * Keep the sync of `session`, which just opened and has not been written:
-   * the key of each annotation the file holds, returned for the caller's
-   * own table.
+   * Keep the sync of `session`, which just opened and has not been written.
+   * No key is read yet: each page's are read at their first need.
    */
   static keep(
     runtime: PdfRuntimeModule,
     session: DocumentSession,
     fonts: FontRegistrar | undefined,
     syncSession: string,
-    signal: AbortSignal,
-  ): SyncKeyAssignment[] {
+  ): void {
     const tracker = new SyncTracker(runtime, session, fonts, syncSession);
-    const keys = readFileKeys(runtime, session, signal);
-    for (const { ref, key } of keys) {
-      if (!key) continue;
-      const text = encodeSyncKey(key);
-      tracker.fileKeys.add(text);
-      tracker.refKeys.set(annotationKey(ref), key);
-      tracker.keyRefs.set(text, ref);
-    }
     trackers.set(session, tracker);
     watchAnnotationWrites(session, {
       minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
       removing: (members) => tracker.noteRemoving(members),
       shownAsAnother: (ref) => tracker.shownAsAnother(ref),
     });
-    return keys;
+  }
+
+  // --- the keys of the file as opened
+
+  /**
+   * Read the keys of `pages` not read yet, or of every page (`'every'`),
+   * each page whole, from the document as it is now. Called before anything
+   * can change those pages, so each is still as the file was opened. A page
+   * read stays read, also when the job that read it is dropped. `signal` is
+   * checked between pages.
+   */
+  readKeysOf(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
+    if (this.everyPageRead) return;
+    if (pages === 'every') {
+      const { fn } = this.runtime;
+      const docPtr = this.session.requireDocPtr();
+      const count = fn.FPDF_GetPageCount(docPtr);
+      for (let pageIndex = 0; pageIndex < count; pageIndex++) {
+        throwIfAborted(signal);
+        const page = fn.EPDFDoc_GetPageObjectNumberByIndex(docPtr, pageIndex);
+        // A page that is no object of its own has no ref the engine writes
+        // through, so its annotations have no key.
+        if (isValidPageObjectNumber(page)) this.readPageAt(page, pageIndex);
+      }
+      this.everyPageRead = true;
+      return;
+    }
+    for (const page of pages) {
+      throwIfAborted(signal);
+      this.readPage(page.objectNumber);
+    }
+  }
+
+  /** Read one page's keys, if they aren't yet. */
+  private readPage(page: number): void {
+    if (this.everyPageRead || this.readPages.has(page)) return;
+    const pageIndex = this.indexOfPage(page);
+    // No such page: it has no keys to read.
+    if (pageIndex !== undefined) this.readPageAt(page, pageIndex);
+  }
+
+  /**
+   * Where `page` is, in the session's page list. While a page is not read,
+   * the document has the pages it opened with, at their places: a write
+   * that adds, removes or moves a page reads every page first.
+   */
+  private indexOfPage(page: number): number | undefined {
+    try {
+      return this.session.recordByObjectNumber(page).pageIndex;
+    } catch (error) {
+      if (EngineError.is(error) && error.code === EngineErrorCode.NotFound) return undefined;
+      throw error;
+    }
+  }
+
+  /** Read the keys of `page`, at `pageIndex`, if they aren't yet: all of them, or none. */
+  private readPageAt(page: number, pageIndex: number): void {
+    if (this.readPages.has(page)) return;
+    const keys = readPageKeys(this.runtime, this.session, pageIndex, page);
+    // Not the running job's change: a dropped job leaves the page read.
+    this.journal.unnoted(() => {
+      for (const { ref, key } of keys) {
+        if (!key) continue;
+        const text = encodeSyncKey(key);
+        this.fileKeys.add(text);
+        this.refKeys.set(annotationKey(ref), key);
+        this.keyRefs.set(text, ref);
+      }
+    });
+    this.readPages.add(page);
+  }
+
+  /** Read the keys of the page `key` names, if they aren't yet. */
+  private readPageOfKey(key: string): void {
+    if (this.everyPageRead) return;
+    const decoded = decodeSyncKey(key);
+    if (decoded) this.readPage(pageOfSyncKey(decoded).objectNumber);
+  }
+
+  // --- lookups
+
+  /** The key of the annotation `ref` names, or named while it was in the document. */
+  keyOf(ref: AnnotationRef, signal: AbortSignal): SyncKey | null {
+    throwIfAborted(signal);
+    return this.keyOfRef(ref);
+  }
+
+  /** The annotation the document shows under `key`; `null` when it shows none. */
+  refOf(key: SyncKey, signal: AbortSignal): AnnotationRef | null {
+    throwIfAborted(signal);
+    return this.refOfKey(encodeSyncKey(key));
   }
 
   // --- the table, as the view reads it
 
   keyOfRef(ref: AnnotationRef): SyncKey | null {
+    this.readPage(ref.page.objectNumber);
     return this.refKeys.get(annotationKey(ref)) ?? null;
   }
 
   refOfKey(key: string): AnnotationRef | null {
+    this.readPageOfKey(key);
     return this.keyRefs.get(key) ?? null;
   }
 
   cameWithFile(key: string): boolean {
+    this.readPageOfKey(key);
     return this.fileKeys.has(key);
   }
 
@@ -246,7 +336,7 @@ export class SyncTracker implements SyncKeyTable {
     if (events.length === 0) return;
     // While bytes of removed annotations are kept, the records' path runs:
     // it lets go of those no waiting record names.
-    if (this.ask.notStarted && this.bytes.size === 0 && this.noteKeysOnly(opId, events)) return;
+    if (this.ask.notStarted && this.bytes.size === 0 && this.noteKeysOnly(events)) return;
     const view = this.view(signal);
     const current = (ref: AnnotationRef): Annotation | null => view.readOrLastKnown(ref);
     // Each annotation as the document holds it after the whole write, in page space.
@@ -278,7 +368,6 @@ export class SyncTracker implements SyncKeyTable {
       resourcesOf: (annotation) => view.resourcesOf(annotation),
     };
     const change = recordsOf(read, this.state, context);
-    const keys = [...change.keys];
     this.assign(change.keys);
     const plan = planLocalChange({
       state: this.state,
@@ -287,12 +376,11 @@ export class SyncTracker implements SyncKeyTable {
       answered: false,
       document: view,
     });
-    const settled = this.carryOut(plan, view, keys, signal);
+    const settled = this.carryOut(plan, view, signal);
     if (change.records.length === 0 && settled.length === 0) return;
     this.pending = {
       opId,
       records: [...change.records],
-      keys,
       // No one gets them: no bytes to read.
       resources: this.ask.sendsNothing ? {} : this.bytesOf(change.records, view),
       settled,
@@ -303,9 +391,10 @@ export class SyncTracker implements SyncKeyTable {
    * Keep what `events` leave from their keys alone, when they need no
    * record (`keysOnlyChangeOf`): the key of each annotation made, a revision
    * for each one written. Nothing is read from the document: each
-   * annotation is as its last event in the write has it. Whether they did.
+   * annotation is as its last event in the write has it. Nothing is sent.
+   * Whether they did.
    */
-  private noteKeysOnly(opId: string, events: readonly DocumentEventInit[]): boolean {
+  private noteKeysOnly(events: readonly DocumentEventInit[]): boolean {
     const last = new Map<string, Annotation>();
     for (const event of events) {
       if (event.type === 'annotations.created' || event.type === 'annotations.updated') {
@@ -329,9 +418,6 @@ export class SyncTracker implements SyncKeyTable {
     if (!change) return false;
     this.assign(change.keys);
     this.state = change.state;
-    if (change.keys.length > 0) {
-      this.pending = { opId, records: [], keys: [...change.keys], resources: {}, settled: [] };
-    }
     return true;
   }
 
@@ -360,9 +446,8 @@ export class SyncTracker implements SyncKeyTable {
       document: view,
       ...(limits ? { limits } : {}),
     });
-    const keys: SyncKeyAssignment[] = [];
-    const written = this.carryOut(plan, view, keys, signal);
-    return { result: plan.result, written, keys };
+    const written = this.carryOut(plan, view, signal);
+    return { result: plan.result, written };
   }
 
   /**
@@ -409,12 +494,7 @@ export class SyncTracker implements SyncKeyTable {
   }
 
   /** Make a plan's writes, then keep its state and the bytes its waiting records name. */
-  private carryOut(
-    plan: SyncPlan,
-    view: SyncSessionView,
-    keys: SyncKeyAssignment[],
-    signal: AbortSignal,
-  ): SyncWritten[] {
+  private carryOut(plan: SyncPlan, view: SyncSessionView, signal: AbortSignal): SyncWritten[] {
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0) {
       written = writeSyncPlan({
@@ -426,10 +506,7 @@ export class SyncTracker implements SyncKeyTable {
         writes: plan.writes,
         state: plan.state,
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
-        assign: (assignments) => {
-          this.assign(assignments);
-          keys.push(...assignments);
-        },
+        assign: (assignments) => this.assign(assignments),
         fallbackSession: this.syncSession,
         signal,
       });

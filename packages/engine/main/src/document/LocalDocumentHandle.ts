@@ -35,7 +35,6 @@ import {
   type CallFacts,
   type Change,
   type ChangeResult,
-  type SyncKeyAssignment,
   type WorkingSetPage,
   type WriteOptions,
 } from '@embedpdf/engine-core/runtime';
@@ -130,8 +129,6 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     objectNumbers?: ObjectNumberRange,
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
-    /** The key of each annotation the file holds; absent for a locked open, which gets them on unlock. */
-    syncKeys?: readonly SyncKeyAssignment[],
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -143,7 +140,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = new LocalSyncTable(hub, syncKeys);
+    const sync = new LocalSyncTable(hub);
     const doc: OpenDocument = {
       id,
       queue,
@@ -155,8 +152,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
       security: new LocalDocumentSecurityService(
         initialSecurity,
         id,
-        // An unlock reads the key of each annotation the file holds.
-        noticingSyncChanges(queue, sync),
+        queue,
         { isClosed },
         guard,
         () => pool.topUp(),

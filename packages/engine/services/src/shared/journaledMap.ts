@@ -35,6 +35,17 @@ export class MapJournal {
     this.forget();
   }
 
+  /** Run `body` without notes: what it changes stays, also when the run is taken back. */
+  unnoted<T>(body: () => T): T {
+    const open = this.open;
+    this.open = false;
+    try {
+      return body();
+    } finally {
+      this.open = open;
+    }
+  }
+
   /** `map` is about to change `key`: keep what it holds now, the first time in the run. */
   note(map: Map<unknown, unknown>, key: unknown): void {
     if (!this.open) return;

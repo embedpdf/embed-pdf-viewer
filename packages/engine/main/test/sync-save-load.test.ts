@@ -14,6 +14,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { iconRect } from '@embedpdf/engine-core/conformance';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import { annotationsByKey } from './helpers/syncNetwork';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const helloWorld = resolve(here, 'fixtures', 'hello_world.pdf');
@@ -99,14 +100,11 @@ describe('doc.sync: save and load (engine-local, wasm runtime)', () => {
     const saved = await a.sync.snapshot();
     expect(saved.base).toEqual(await a.version());
     // One row per key the session changed: the stamp, the square, the renamed comment, the delete.
-    expect(saved.records.map((record) => encodeSyncKey(record.key)).sort()).toEqual(
-      [stamp.ref, unnamed.ref, answered.ref, other.ref]
-        .map((ref) => encodeSyncKey(a.sync.keyOf(ref)!))
-        .sort(),
-    );
-    const removed = saved.records.find(
-      (record) => encodeSyncKey(record.key) === encodeSyncKey(a.sync.keyOf(other.ref)!),
-    );
+    const keyOf = async (ref: AnnotationRef) => encodeSyncKey((await a.sync.keyOf(ref))!);
+    const changed = await Promise.all([stamp.ref, unnamed.ref, answered.ref, other.ref].map(keyOf));
+    expect(saved.records.map((record) => encodeSyncKey(record.key)).sort()).toEqual(changed.sort());
+    const removedKey = await keyOf(other.ref);
+    const removed = saved.records.find((record) => encodeSyncKey(record.key) === removedKey);
     expect(removed?.data).toBeNull();
     // The stamp's drawing travels beside the rows, once.
     const stampRecord = saved.records.find((record) => record.data?.subtype === 'stamp');
@@ -183,38 +181,6 @@ function sorted(snapshot: SyncSnapshot) {
         .map(([id, bytes]) => [id, Array.from(bytes)]),
     ),
   };
-}
-
-/** A page's annotations by key, each ref (its own, its links) named by its key. */
-async function annotationsByKey(
-  doc: LocalDocumentHandle,
-  page: PageRef,
-): Promise<Record<string, unknown>> {
-  const { annotations } = await doc.page(page).annotations.list();
-  const byKey: Record<string, unknown> = {};
-  for (const annotation of annotations) {
-    const key = doc.sync.keyOf(annotation.ref);
-    if (!key) throw new Error('an annotation without a key');
-    byKey[encodeSyncKey(key)] = keyedRefs(doc, annotation);
-  }
-  return byKey;
-}
-
-function keyedRefs(doc: LocalDocumentHandle, value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => keyedRefs(doc, item));
-  if (!value || typeof value !== 'object') return value;
-  if (isAnnotationRef(value)) {
-    const key = doc.sync.keyOf(value);
-    return key ? { key: encodeSyncKey(key) } : { ref: 'without a key' };
-  }
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [name, keyedRefs(doc, item)]),
-  );
-}
-
-function isAnnotationRef(value: object): value is AnnotationRef {
-  const ref = value as { kind?: unknown; page?: unknown };
-  return (ref.kind === 'objectNumber' || ref.kind === 'baseIndex') && !!ref.page;
 }
 
 /** The drawing of each stamp, as an export carries it. */

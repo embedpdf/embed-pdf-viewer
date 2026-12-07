@@ -76,8 +76,10 @@ const network = (devices: number) => SyncNetwork.open(engine, original, pageRef,
 /** The annotation a device shows under `key`. */
 async function refAt(doc: LocalDocumentHandle, key: string): Promise<AnnotationRef> {
   for (const annotation of await listed(doc, pageRef)) {
-    const shown = doc.sync.keyOf(annotation.ref);
-    if (shown && encodeSyncKey(shown) === key && doc.sync.refOf(shown)) return annotation.ref;
+    const shown = await doc.sync.keyOf(annotation.ref);
+    if (shown && encodeSyncKey(shown) === key && (await doc.sync.refOf(shown))) {
+      return annotation.ref;
+    }
   }
   throw new Error(`nothing shows under ${key}`);
 }
@@ -93,8 +95,8 @@ describe('doc.sync: the table from open', () => {
     expect(SQUARE.startsWith('base:')).toBe(true);
     expect(NOTE_POPUP.startsWith('base:')).toBe(true);
     for (const key of [NOTE, NOTE_POPUP, REPLY, SQUARE]) {
-      const ref = doc.sync.refOf(decodeSyncKey(key)!)!;
-      expect(keyText(doc, ref)).toBe(key);
+      const ref = (await doc.sync.refOf(decodeSyncKey(key)!))!;
+      expect(await keyText(doc, ref)).toBe(key);
     }
     await doc.close();
   });
@@ -107,7 +109,7 @@ describe('doc.sync: the table from open', () => {
     );
     expect(keysOf(changes[0])).toEqual([NOTE]);
     expect(changes[0]!.records[0]!.data?.nm).toBe('renamed');
-    expect(keyText(a!, await refAt(a!, NOTE))).toBe(NOTE);
+    expect(await keyText(a!, await refAt(a!, NOTE))).toBe(NOTE);
     await net.deliverAll(new Random(1));
     await net.expectConverged();
     await net.close();
@@ -135,7 +137,7 @@ describe('doc.sync: onChange', () => {
     expect(seen).toEqual(['event:annotations.created', 'change']);
     expect(changes[0]!.opId).toBeTypeOf('string');
     expect(changes[0]!.base).toEqual(await doc.version());
-    expect(keysOf(changes[0])).toEqual([keyText(doc, annotation.ref)]);
+    expect(keysOf(changes[0])).toEqual([await keyText(doc, annotation.ref)]);
     expect(changes[0]!.records[0]!.rev.n).toBe(1);
 
     stop();

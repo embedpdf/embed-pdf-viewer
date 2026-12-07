@@ -89,8 +89,7 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
-import type { SyncKeyAssignment } from '../sync/records';
-import type { SyncApplyResult, SyncRecord } from '../sync/types';
+import type { SyncApplyResult, SyncKey, SyncRecord } from '../sync/types';
 import type { WireAnnotationBundle } from '../transfer/AnnotationBundle';
 import type { AnnotationImportResult } from '../transfer/annotationImport';
 import type { BundleImportPages, ResourceId } from '../transfer/bundle';
@@ -275,22 +274,15 @@ export interface SyncOpenRequest {
   session: string;
 }
 
-/** A session's sync as it opened: the key of every annotation the file holds. */
-export interface SyncOpenFacts {
-  keys: SyncKeyAssignment[];
-}
-
 /**
  * What one write of a session that keeps its sync sends: the records of the
- * annotations it wrote, the keys it gave and took, and the bytes the records
- * name, each once.
+ * annotations it wrote, and the bytes the records name, each once.
  */
 export interface SyncWriteFacts {
   opId: string;
   /** The file the records belong to, as the document is on it now. */
   base: BaseVersionInfo;
   records: SyncRecord[];
-  keys: SyncKeyAssignment[];
   resources: Record<ResourceId, ArrayBuffer>;
   /**
    * The writes that brought the document in line with what stands after the
@@ -780,6 +772,37 @@ export interface SyncSnapshotWorkerRequest {
   jobId: WorkerJobId;
   docId: string;
   layerName?: string;
+}
+
+/**
+ * The key of the annotation `ref` names (`doc.sync.keyOf`): a read of its
+ * page, which reads that page's keys the first time one is asked for.
+ */
+export interface SyncKeyOfWorkerRequest {
+  kind: 'sync.keyOf';
+  effect: 'read';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
+  /** `ref`'s page: the read is ranked as other reads of that page are. */
+  page: PageRef;
+  ref: AnnotationRef;
+}
+
+/**
+ * The annotation the document shows under `key` (`doc.sync.refOf`): a read
+ * of the key's page, which reads that page's keys the first time one is
+ * asked for.
+ */
+export interface SyncRefOfWorkerRequest {
+  kind: 'sync.refOf';
+  effect: 'read';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
+  /** The key's page: the read is ranked as other reads of that page are. */
+  page: PageRef;
+  key: SyncKey;
 }
 
 /** An annotation's `appearance` resource: its drawing, as a one-page PDF (bytes). A read. */
@@ -1737,6 +1760,8 @@ export type WorkerRequest<C extends Coordinates = PageCoordinates> =
   | AnnotationsImportWorkerRequest
   | SyncApplyWorkerRequest
   | SyncSnapshotWorkerRequest
+  | SyncKeyOfWorkerRequest
+  | SyncRefOfWorkerRequest
   | MeasureViewportsWorkerRequest
   | MeasureSetScaleWorkerRequest
   | PieceInfoReadWorkerRequest
@@ -1818,8 +1843,6 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       objectNumbers?: ObjectNumberRange;
       /** The layer's last object number as it opened; absent for a locked open. */
       lastObjectNumber?: number;
-      /** The document's sync as it opened, when it was asked to keep it; absent for a locked open. */
-      sync?: SyncOpenFacts;
     }
   | { tag: 'objectNumbers.reserve'; range: ObjectNumberRange }
   | { tag: 'signatures.list'; snapshot: SignatureSnapshot }
@@ -1918,8 +1941,6 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       result: SyncApplyResult;
       /** What each write did, in order, as the change items of the same writes say. */
       written: SyncWrittenItem<C>[];
-      /** The keys the writes gave and took. */
-      keys: SyncKeyAssignment[];
     } & WritePayloadFacts)
   | {
       tag: 'sync.snapshot';
@@ -1928,6 +1949,8 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       records: SyncRecord[];
       resources: Record<ResourceId, ArrayBuffer>;
     }
+  | { tag: 'sync.keyOf'; key: SyncKey | null }
+  | { tag: 'sync.refOf'; ref: AnnotationRef | null }
   | ({
       tag: 'document.applyChanges';
       /** One per change, in order. */
@@ -2078,8 +2101,6 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       tag: 'document.checkPasswordPermissions';
       security: DocumentSecurityProbeInfo;
       protection?: DocumentProtection | null;
-      /** The document's sync as it unlocked, when its open asked to keep it. */
-      sync?: SyncOpenFacts;
     }
   | { tag: 'fonts.register'; fontKey: string; identity: FontIdentityInfo }
   | { tag: 'fonts.addFallback' }

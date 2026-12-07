@@ -174,18 +174,18 @@ export async function annotationsByKey(
   const { annotations } = await doc.page(page).annotations.list();
   const byKey: Record<string, Record<string, unknown>> = {};
   for (const annotation of annotations) {
-    const key = doc.sync.keyOf(annotation.ref);
+    const key = await doc.sync.keyOf(annotation.ref);
     if (!key) throw new Error(`an annotation without a key: ${JSON.stringify(annotation.ref)}`);
     const text = encodeSyncKey(key);
     if (text in byKey) throw new Error(`two annotations under ${text}`);
-    byKey[text] = keyedRefs(doc, annotation) as Record<string, unknown>;
+    byKey[text] = (await keyedRefs(doc, annotation)) as Record<string, unknown>;
   }
   return byKey;
 }
 
 /** The key the document shows `annotation` under. */
-export function keyText(doc: LocalDocumentHandle, ref: AnnotationRef): string {
-  const key = doc.sync.keyOf(ref);
+export async function keyText(doc: LocalDocumentHandle, ref: AnnotationRef): Promise<string> {
+  const key = await doc.sync.keyOf(ref);
   if (!key) throw new Error(`no key for ${JSON.stringify(ref)}`);
   return encodeSyncKey(key);
 }
@@ -213,15 +213,17 @@ export function sortedSnapshot(snapshot: SyncSnapshot) {
   };
 }
 
-function keyedRefs(doc: LocalDocumentHandle, value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => keyedRefs(doc, item));
+async function keyedRefs(doc: LocalDocumentHandle, value: unknown): Promise<unknown> {
+  if (Array.isArray(value)) return Promise.all(value.map((item) => keyedRefs(doc, item)));
   if (!value || typeof value !== 'object') return value;
   if (isAnnotationRef(value)) {
-    const key = doc.sync.keyOf(value);
+    const key = await doc.sync.keyOf(value);
     return key ? { key: encodeSyncKey(key) } : { ref: 'without a key' };
   }
   return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [name, keyedRefs(doc, item)]),
+    await Promise.all(
+      Object.entries(value).map(async ([name, item]) => [name, await keyedRefs(doc, item)]),
+    ),
   );
 }
 
@@ -299,10 +301,10 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
   const file: SyncFile = {
     bytes,
     page: pageRef,
-    NOTE: of((a) => a.subtype === 'text' && a.nm === 'file-note'),
-    NOTE_POPUP: of((a) => a.subtype === 'popup'),
-    REPLY: of((a) => a.subtype === 'text' && a.nm === 'file-reply'),
-    SQUARE: of((a) => a.subtype === 'square'),
+    NOTE: await of((a) => a.subtype === 'text' && a.nm === 'file-note'),
+    NOTE_POPUP: await of((a) => a.subtype === 'popup'),
+    REPLY: await of((a) => a.subtype === 'text' && a.nm === 'file-reply'),
+    SQUARE: await of((a) => a.subtype === 'square'),
   };
   await copy.close();
   return file;

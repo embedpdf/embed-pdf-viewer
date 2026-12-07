@@ -57,8 +57,14 @@ export interface DocumentSync {
   ): AbortablePromise<SyncApplyResult>;
   /** Everything that differs from the file as opened: one record per key, and the bytes they name. */
   snapshot(): AbortablePromise<SyncSnapshot>;
-  /** The key of the annotation `ref` names, or named while it was in the document; `null` for none, or a widget. */
-  keyOf(ref: AnnotationRef): SyncKey | null;
-  /** The annotation the document shows under `key`; `null` when it shows none. */
-  refOf(key: SyncKey): AnnotationRef | null;
+  /**
+   * The key of the annotation `ref` names, or named while it was in the
+   * document; `null` for none, or a widget. Needs `doc.annotate.read`.
+   */
+  keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null>;
+  /**
+   * The annotation the document shows under `key`; `null` when it shows
+   * none. Needs `doc.annotate.read`.
+   */
+  refOf(key: SyncKey): AbortablePromise<AnnotationRef | null>;
 }

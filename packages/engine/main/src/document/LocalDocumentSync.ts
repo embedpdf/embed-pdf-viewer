@@ -4,10 +4,10 @@ import {
   EngineErrorCode,
   SYNC_CHANGE_FORMAT,
   SYNC_CHANGE_VERSION,
-  annotationKey,
   changeEvents,
   encodeSyncKey,
   generateUuid,
+  pageOfSyncKey,
   wirePack,
   type WirePack,
   type WorkerJobRequest,
@@ -23,7 +23,6 @@ import {
   type SyncChange,
   type SyncChangeHandler,
   type SyncKey,
-  type SyncKeyAssignment,
   type SyncSnapshot,
   type SyncWriteFacts,
   type SyncWrittenItem,
@@ -45,22 +44,18 @@ export interface SyncAsk {
 }
 
 /**
- * What every handle of one open document shares of its sync: the key of
- * each annotation, as the worker gave them, so `keyOf` and `refOf` answer at
- * once; the `onChange` handlers; and the records of each local write until
- * its events are published.
+ * What every handle of one open document shares of its sync: the
+ * `onChange` handlers, and the records of each local write until its events
+ * are published.
  *
- * The worker keeps the sync itself (revisions, waiting records), beside the
- * document: each write's records are worked out in its own job, so the next
- * write always sees the table this one left. Each write tells the worker
- * where the sync stood when it was asked for ({@link ask}): before the sync
- * starts, the worker keeps the write's keys and revisions only.
+ * The worker keeps the sync itself (keys, revisions, waiting records),
+ * beside the document: each write's records are worked out in its own job,
+ * so the next write always sees the table this one left, and `keyOf` and
+ * `refOf` are reads there. Each write tells the worker where the sync stood
+ * when it was asked for ({@link ask}): before the sync starts, the worker
+ * keeps the write's keys and revisions only.
  */
 export class LocalSyncTable {
-  /** By ref string, the key an annotation has, or had when it was last in the document. */
-  private readonly refKeys = new Map<string, SyncKey>();
-  /** By key string, the annotation the document shows under it. */
-  private readonly keyRefs = new Map<string, AnnotationRef>();
   /** Each handler, with the number of the first job asked for after it was added. */
   private readonly handlers = new Map<SyncChangeHandler, number>();
   /** The records of local writes whose events are not all published yet, by `opId`, with the write's number. */
@@ -71,20 +66,8 @@ export class LocalSyncTable {
   private asked = 0;
   private readonly stopListening: () => void;
 
-  constructor(
-    private readonly hub: EventHub,
-    keys: readonly SyncKeyAssignment[] = [],
-  ) {
-    this.assign(keys);
+  constructor(private readonly hub: EventHub) {
     this.stopListening = hub.subscribe((event) => this.published(event));
-  }
-
-  keyOf(ref: AnnotationRef): SyncKey | null {
-    return this.refKeys.get(annotationKey(ref)) ?? null;
-  }
-
-  refOf(key: SyncKey): AnnotationRef | null {
-    return this.keyRefs.get(encodeSyncKey(key)) ?? null;
   }
 
   /** `handler` gets the records of each write asked for from now on. */
@@ -110,35 +93,11 @@ export class LocalSyncTable {
     };
   }
 
-  /**
-   * What the answer of job `number` says of the sync: the keys an unlock
-   * read, or what a local write sent.
-   */
+  /** What the answer of job `number` says of the sync: what a local write sent. */
   notice(payload: WorkerResultPayload, number: number): void {
-    if (payload.tag === 'document.checkPasswordPermissions') {
-      if (payload.sync) this.assign(payload.sync.keys);
-      return;
-    }
-    if (!('sync' in payload) || !payload.sync || !('opId' in payload.sync)) return;
+    if (!('sync' in payload) || !payload.sync) return;
     const facts = payload.sync;
-    // The keys first: the write's own events may ask for them.
-    this.assign(facts.keys);
     this.unpublished.set(facts.opId, { facts, number });
-  }
-
-  assign(assignments: readonly SyncKeyAssignment[]): void {
-    for (const { ref, key } of assignments) {
-      const refText = annotationKey(ref);
-      const before = this.refKeys.get(refText);
-      if (before && (!key || encodeSyncKey(before) !== encodeSyncKey(key))) {
-        const beforeText = encodeSyncKey(before);
-        const shown = this.keyRefs.get(beforeText);
-        if (shown && annotationKey(shown) === refText) this.keyRefs.delete(beforeText);
-      }
-      if (!key) continue;
-      this.refKeys.set(refText, key);
-      this.keyRefs.set(encodeSyncKey(key), ref);
-    }
   }
 
   /**
@@ -241,12 +200,29 @@ export class LocalDocumentSync implements DocumentSync {
     return this.table.onChange(handler);
   }
 
-  keyOf(ref: AnnotationRef): SyncKey | null {
-    return this.table.keyOf(ref);
+  keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null> {
+    const docId = this.docId;
+    return this.lookup(
+      (jobId) =>
+        wirePack({ kind: 'sync.keyOf', effect: 'read', jobId, docId, page: ref.page, ref }),
+      (payload) => (payload.tag === 'sync.keyOf' ? { found: payload.key } : null),
+    );
   }
 
-  refOf(key: SyncKey): AnnotationRef | null {
-    return this.table.refOf(key);
+  refOf(key: SyncKey): AbortablePromise<AnnotationRef | null> {
+    const docId = this.docId;
+    return this.lookup(
+      (jobId) =>
+        wirePack({
+          kind: 'sync.refOf',
+          effect: 'read',
+          jobId,
+          docId,
+          page: pageOfSyncKey(key),
+          key,
+        }),
+      (payload) => (payload.tag === 'sync.refOf' ? { found: payload.ref } : null),
+    );
   }
 
   apply(
@@ -291,7 +267,6 @@ export class LocalDocumentSync implements DocumentSync {
       if (payload.tag !== 'sync.apply') {
         throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
       }
-      table.assign(payload.keys);
       table.publishRemote(opId, payload.written, options.origin);
       return payload.result;
     });
@@ -322,6 +297,35 @@ export class LocalDocumentSync implements DocumentSync {
         records: payload.records,
         resources: bytesOf(payload.resources),
       };
+    });
+  }
+
+  /**
+   * A lookup: a read of one page in the document's line, ranked as other
+   * reads of that page are. The worker reads the page's keys the first
+   * time one is asked for.
+   */
+  private lookup<T>(
+    buildPack: JobSpec['buildPack'],
+    answer: (payload: WorkerResultPayload) => { found: T } | null,
+  ): AbortablePromise<T> {
+    if (this.view.isClosed()) {
+      return AbortablePromise.rejectReason(
+        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
+      );
+    }
+    try {
+      this.guard.assertCapability('doc.annotate.read');
+    } catch (err) {
+      return AbortablePromise.rejectReason(err);
+    }
+    return AbortablePromise.run<T>(async (signal) => {
+      const payload = await this.run(signal, { buildPack });
+      const answered = answer(payload);
+      if (!answered) {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      return answered.found;
     });
   }
 

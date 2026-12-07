@@ -330,7 +330,6 @@ export class LocalEngine implements LocalEngineContract {
         this.renderPolicy,
         payload.objectNumbers,
         this.engineFontListeners,
-        payload.sync?.keys,
       );
       if (payload.passwordRejected) handle.security.markPasswordRejected();
       return handle;

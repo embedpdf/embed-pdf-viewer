@@ -89,7 +89,7 @@ const settled = () => new Promise((done) => setTimeout(done, 0));
 
 async function refAt(doc: LocalDocumentHandle, key: string) {
   for (const annotation of (await doc.page(pageRef).annotations.list()).annotations) {
-    if (keyText(doc, annotation.ref) === key) return annotation.ref;
+    if ((await keyText(doc, annotation.ref)) === key) return annotation.ref;
   }
   throw new Error(`nothing shows under ${key}`);
 }
@@ -200,7 +200,7 @@ describe('doc.sync: what a handler gets', () => {
     expect(contentsOf(got)).toEqual([['asked after']]);
     const { records } = await doc.sync.snapshot();
     expect(records.map((record) => [encodeSyncKey(record.key), record.data?.contents])).toEqual([
-      [keyText(doc, circle.ref), 'asked before'],
+      [await keyText(doc, circle.ref), 'asked before'],
       [SQUARE, 'asked after'],
     ]);
     await doc.close();
@@ -273,16 +273,14 @@ describe('doc.sync: a document that never syncs', () => {
           doc.page(pageRef).annotations.update(made[index]!.annotation.ref, { nm: 'renamed' }),
         );
         const stamps = await both((doc) =>
-          doc
-            .page(pageRef)
-            .annotations.create(
-              {
-                subtype: 'stamp',
-                rect: { x: 100, y: 500, width: 160, height: 80 },
-                name: 'Approved',
-              },
-              { resources: { appearance: tinyPng() } },
-            ),
+          doc.page(pageRef).annotations.create(
+            {
+              subtype: 'stamp',
+              rect: { x: 100, y: 500, width: 160, height: 80 },
+              name: 'Approved',
+            },
+            { resources: { appearance: tinyPng() } },
+          ),
         );
         await both((doc, index) =>
           doc

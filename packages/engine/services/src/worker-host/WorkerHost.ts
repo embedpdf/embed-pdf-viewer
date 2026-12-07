@@ -124,8 +124,9 @@ import {
   type ChangeResult,
   type DocumentApplyWorkerRequest,
   type SyncApplyWorkerRequest,
-  type SyncOpenFacts,
+  type SyncKeyOfWorkerRequest,
   type SyncOpenRequest,
+  type SyncRefOfWorkerRequest,
   type SyncSnapshotWorkerRequest,
   type SyncWriteFacts,
   type SyncWrittenItem,
@@ -212,7 +213,7 @@ import {
   ValidationInfoReader,
   disposeSignatureModel,
 } from '../features/signature';
-import { SyncTracker, syncTrackerOf, type SyncWritten } from '../features/sync';
+import { SyncTracker, pagesWrittenBy, syncTrackerOf, type SyncWritten } from '../features/sync';
 import { PageTextReader } from '../features/text';
 import { ensureInitialized, destroyLibrary } from '../runtime/lifecycle/bootstrap';
 import type { Slices } from '../shared/slices';
@@ -538,10 +539,14 @@ export class WorkerHost {
       // completes or is cancelled. Reads keep seeing the live document, which the
       // candidate never changed.
       this.assertNoPendingSigning(msg);
+      const written = this.sessionWrittenBy(msg);
       // The fonts before the first write are what the next one compares to.
-      if (this.options.reportEveryFontChange) {
-        const written = this.sessionWrittenBy(msg);
-        if (written) trackFontChanges(this.runtime, written);
+      if (written && this.options.reportEveryFontChange) trackFontChanges(this.runtime, written);
+      // The sync's keys of each page the write can change are read before
+      // it runs, while the page is as the file was opened: outside the
+      // write's transaction, so they stay read when it is dropped.
+      if (written && msg.kind !== 'shutdown') {
+        syncTrackerOf(written)?.readKeysOf(pagesWrittenBy(msg), ctrl.signal);
       }
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
@@ -605,6 +610,12 @@ export class WorkerHost {
           break;
         case 'sync.snapshot':
           resultPack = this.handleSyncSnapshot(msg, ctrl.signal);
+          break;
+        case 'sync.keyOf':
+          resultPack = this.handleSyncKeyOf(msg, ctrl.signal);
+          break;
+        case 'sync.refOf':
+          resultPack = this.handleSyncRefOf(msg, ctrl.signal);
           break;
         case 'document.applyChanges':
           resultPack = this.handleDocumentApplyChanges(msg, ctrl.signal);
@@ -977,6 +988,7 @@ export class WorkerHost {
       });
     }
     this.sessions.set(key, session);
+    if (req.sync) this.keepSync(session, req.sync);
     return wirePack({
       tag: 'open',
       docId: req.docId,
@@ -989,14 +1001,12 @@ export class WorkerHost {
         ? { objectNumbers: session.reserveObjectNumbers(req.reserveObjectNumbers) }
         : {}),
       lastObjectNumber: session.lastObjectNumber(),
-      ...(req.sync ? { sync: this.keepSync(session, req.sync) } : {}),
     });
   }
 
-  /** Keep the sync of a session that just opened, or unlocked: the key of each annotation it holds. */
-  private keepSync(session: DocumentSession, sync: SyncOpenRequest): SyncOpenFacts {
-    const signal = new AbortController().signal;
-    return { keys: SyncTracker.keep(this.runtime, session, this.fonts, sync.session, signal) };
+  /** Keep the sync of a session that just opened, or unlocked. No key is read yet. */
+  private keepSync(session: DocumentSession, sync: SyncOpenRequest): void {
+    SyncTracker.keep(this.runtime, session, this.fonts, sync.session);
   }
 
   /**
@@ -2360,14 +2370,13 @@ export class WorkerHost {
     // parked for the next attempt.
     const parked = this.sessions.get(sessionKey(req.docId));
     let session: DocumentSession;
-    let sync: SyncOpenFacts | undefined;
     if (parked?.isLocked()) {
       parked.unlockWith(req.password);
       parked.password = req.password;
       session = parked;
       const kept = this.lockedSync.get(sessionKey(req.docId));
       this.lockedSync.delete(sessionKey(req.docId));
-      if (kept) sync = this.keepSync(session, kept);
+      if (kept) this.keepSync(session, kept);
     } else {
       session = this.requireSession(req);
     }
@@ -2380,7 +2389,6 @@ export class WorkerHost {
       tag: 'document.checkPasswordPermissions',
       security,
       protection: this.probeProtection(session),
-      ...(sync ? { sync } : {}),
     });
   }
 
@@ -2910,7 +2918,6 @@ export class WorkerHost {
         opId: local.opId,
         base: new SignatureReader(this.runtime, session).version(),
         records: local.records,
-        keys: local.keys,
         resources: local.resources,
         settled: this.writtenInPageSpace(session, local.settled),
       },
@@ -2950,7 +2957,6 @@ export class WorkerHost {
       tag: 'sync.apply' as const,
       result: applied.result,
       written: applied.written,
-      keys: applied.keys,
     };
     // Records that only wait, or were superseded, write nothing: no save.
     if (applied.written.length === 0) return wirePack(payload);
@@ -2966,6 +2972,26 @@ export class WorkerHost {
     const { records, resources } = this.requireSyncTracker(session, req.docId).snapshot(signal);
     const base = new SignatureReader(this.runtime, session).version();
     return wirePack({ tag: 'sync.snapshot', base, records, resources }, Object.values(resources));
+  }
+
+  /** `doc.sync.keyOf`: the key of the annotation `ref` names, its page's keys read first if they aren't yet. */
+  private handleSyncKeyOf(
+    req: SyncKeyOfWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const session = this.requireSession(req);
+    const key = this.requireSyncTracker(session, req.docId).keyOf(req.ref, signal);
+    return wirePack({ tag: 'sync.keyOf', key });
+  }
+
+  /** `doc.sync.refOf`: the annotation the document shows under `key`, its page's keys read first if they aren't yet. */
+  private handleSyncRefOf(
+    req: SyncRefOfWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const session = this.requireSession(req);
+    const ref = this.requireSyncTracker(session, req.docId).refOf(req.key, signal);
+    return wirePack({ tag: 'sync.refOf', ref });
   }
 
   private requireSyncTracker(session: DocumentSession, docId: string): SyncTracker {
