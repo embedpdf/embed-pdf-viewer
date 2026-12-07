@@ -297,6 +297,39 @@ describe('doc.sync: apply', () => {
     await source.close();
   });
 
+  test('an apply that fails after a delete leaves the key shown: a later change of it is in the snapshot', async () => {
+    const doc = await openCopy('fails-after-delete');
+    const source = await openCopy('fails-after-delete-source');
+    await source.page(pageRef).annotations.delete(await refAt(source, SQUARE));
+    await source.page(pageRef).annotations.create({
+      subtype: 'circle',
+      rect: { x: 300, y: 200, width: 40, height: 40 },
+    });
+    const saved = await source.sync.snapshot();
+    // The delete comes first; the circle after it is not one any write can make.
+    expect(saved.records.map((record) => record.data?.subtype ?? null)).toEqual([null, 'circle']);
+    const records = saved.records.map((record) =>
+      record.data?.subtype === 'circle'
+        ? {
+            ...record,
+            data: { ...record.data, rect: { x: 0, y: 0, width: -5, height: Number.NaN } },
+          }
+        : record,
+    );
+    await expect(
+      doc.sync.apply({ ...saved, records: records as typeof saved.records }),
+    ).rejects.toBeInstanceOf(EngineError);
+    expect(await shownAt(doc, pageRef, SQUARE)).not.toBeNull();
+    // The square is back with the dropped job, and its key with it.
+    await doc.page(pageRef).annotations.update(await refAt(doc, SQUARE), { contents: 'after' });
+    const snapshot = await doc.sync.snapshot();
+    expect(
+      snapshot.records.map((record) => [encodeSyncKey(record.key), record.data?.contents]),
+    ).toEqual([[SQUARE, 'after']]);
+    await doc.close();
+    await source.close();
+  });
+
   test('an apply that fails partway leaves the document and its records as they were', async () => {
     const doc = await openCopy('fails-partway');
     const source = await openCopy('fails-partway-source');

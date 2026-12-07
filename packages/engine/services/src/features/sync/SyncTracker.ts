@@ -39,6 +39,7 @@ import {
 } from './internal/SyncSessionView';
 import { writeSyncPlan, type SyncWritten } from './internal/writeSyncPlan';
 import type { DocumentSession } from '../../document-session/DocumentSession';
+import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
@@ -89,26 +90,22 @@ export class SyncTracker implements SyncKeyTable {
   private state: SyncState = emptySyncState();
   /** Key strings of the file as opened. */
   private readonly fileKeys = new Set<string>();
+  /** What the running job changed in the tables below, to take back if its transaction is dropped. */
+  private readonly journal = new MapJournal();
   /** By ref string, the key an annotation has, or had when it was last in the document. */
-  private refKeys = new Map<string, SyncKey>();
+  private readonly refKeys = new JournaledMap<string, SyncKey>(this.journal);
   /** By key string, the annotation the document shows under it. */
-  private keyRefs = new Map<string, AnnotationRef>();
+  private readonly keyRefs = new JournaledMap<string, AnnotationRef>(this.journal);
   /** By ref string, annotations that are gone, as they were when they went. */
-  private gone = new Map<string, SyncGone>();
+  private readonly gone = new JournaledMap<string, SyncGone>(this.journal);
   /** By id, the bytes of resources a waiting record may need again. */
-  private bytes = new Map<ResourceId, ArrayBuffer>();
+  private readonly bytes = new JournaledMap<ResourceId, ArrayBuffer>(this.journal);
   /** The names the engine minted during the write that runs, by page and name. */
   private readonly minted = new Set<string>();
   /** What the last local write sent, until its job takes it. */
   private pending: SyncLocalWrite | null = null;
-  /** The table as the running job found it, put back if the job's transaction is dropped. */
-  private saved: {
-    readonly state: SyncState;
-    readonly refKeys: Map<string, SyncKey>;
-    readonly keyRefs: Map<string, AnnotationRef>;
-    readonly gone: Map<string, SyncGone>;
-    readonly bytes: Map<ResourceId, ArrayBuffer>;
-  } | null = null;
+  /** The state as the running job found it, put back if the job's transaction is dropped. */
+  private stateBeforeJob: SyncState | null = null;
 
   private constructor(
     private readonly runtime: PdfRuntimeModule,
@@ -179,29 +176,27 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- the job a write runs in
 
-  /** A write job opens its transaction: the table as it is now is what a dropped one puts back. */
+  /**
+   * A write job opens its transaction: what the job changes in the table
+   * from now on is noted, entry by entry, for a dropped one to take back.
+   */
   beginJob(): void {
-    this.saved = {
-      state: this.state,
-      refKeys: new Map(this.refKeys),
-      keyRefs: new Map(this.keyRefs),
-      gone: new Map(this.gone),
-      bytes: new Map(this.bytes),
-    };
+    this.stateBeforeJob = this.state;
+    this.journal.begin();
     this.beginWrite();
   }
 
   /** The job's transaction ended: kept, or dropped, which puts the table back as the job found it. */
   endJob(kept: boolean): void {
-    const saved = this.saved;
-    this.saved = null;
+    const before = this.stateBeforeJob;
+    this.stateBeforeJob = null;
     this.pending = null;
-    if (kept || !saved) return;
-    this.state = saved.state;
-    this.refKeys = saved.refKeys;
-    this.keyRefs = saved.keyRefs;
-    this.gone = saved.gone;
-    this.bytes = saved.bytes;
+    if (kept || !before) {
+      this.journal.keep();
+      return;
+    }
+    this.journal.takeBack();
+    this.state = before;
   }
 
   // --- local writes
