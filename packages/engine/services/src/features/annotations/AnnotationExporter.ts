@@ -67,7 +67,7 @@ export class AnnotationExporter {
     );
     assertWithinLimit('annotation', limits, 'items', annotations.length);
 
-    const resources = new ResourceCollector(this.runtime, this.session, limits);
+    const resources = new AnnotationResourceCollector(this.runtime, this.session, limits);
     const boxOf = visibleBoxReader(this.runtime, this.session);
     const items: AnnotationBundleItem[] = annotations.map((data) => {
       throwIfAborted(signal);
@@ -90,8 +90,11 @@ export class AnnotationExporter {
   }
 }
 
-/** The resources an export's annotations name: drawings and attached files. */
-class ResourceCollector extends BundleResources {
+/**
+ * The resources annotations name, each kept once under its hash: drawings
+ * and attached files, read from each annotation's raw handle.
+ */
+export class AnnotationResourceCollector extends BundleResources {
   /** The id each shared drawing (by object number) was exported under. */
   private readonly drawings = new Map<number, ResourceId>();
 

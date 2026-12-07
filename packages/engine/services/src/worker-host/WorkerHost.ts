@@ -123,6 +123,12 @@ import {
   type ChangeItem,
   type ChangeResult,
   type DocumentApplyWorkerRequest,
+  type SyncApplyWorkerRequest,
+  type SyncOpenFacts,
+  type SyncOpenRequest,
+  type SyncSnapshotWorkerRequest,
+  type SyncWriteFacts,
+  type SyncWrittenItem,
   type DocumentApplyChangesWorkerRequest,
   type ServerChange,
   type ServerChangeOutcome,
@@ -206,6 +212,7 @@ import {
   ValidationInfoReader,
   disposeSignatureModel,
 } from '../features/signature';
+import { SyncTracker, syncTrackerOf, type SyncWritten } from '../features/sync';
 import { PageTextReader } from '../features/text';
 import { ensureInitialized, destroyLibrary } from '../runtime/lifecycle/bootstrap';
 import type { Slices } from '../shared/slices';
@@ -318,6 +325,8 @@ function isPageRender(job: PageSpaceJob): job is HeldPageRender {
  */
 export class WorkerHost {
   private readonly sessions = new Map<string, DocumentSession>();
+  /** The sync a locked session keeps once it is unlocked, by session key. */
+  private readonly lockedSync = new Map<string, SyncOpenRequest>();
   private readonly baseDocuments: BaseDocumentRegistry;
   private readonly aborts = new Map<WorkerJobId, AbortController>();
   /**
@@ -520,6 +529,9 @@ export class WorkerHost {
     // before the layer is saved, or below when the write had nothing to do,
     // and any throw before then aborts it, leaving the document as it was.
     const transacted = this.transactedSession(msg);
+    // The sync a write's document keeps follows its transaction: a dropped
+    // one puts the table back as the job found it.
+    let sync: SyncTracker | undefined;
     try {
       // A parked signing candidate freezes the session: every mutating kind
       // is refused at dispatch, before any native write, until the signing
@@ -531,7 +543,11 @@ export class WorkerHost {
         const written = this.sessionWrittenBy(msg);
         if (written) trackFontChanges(this.runtime, written);
       }
-      if (transacted && writesDocument(msg)) transacted.beginTransaction(msg.opId);
+      if (transacted && writesDocument(msg)) {
+        transacted.beginTransaction(msg.opId);
+        sync = syncTrackerOf(transacted);
+        sync?.beginJob();
+      }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.
       this.writingSession(msg)?.clearMissingCharacters();
@@ -580,6 +596,12 @@ export class WorkerHost {
           break;
         case 'document.apply':
           resultPack = this.handleDocumentApply(msg, ctrl.signal);
+          break;
+        case 'sync.apply':
+          resultPack = this.handleSyncApply(msg, ctrl.signal);
+          break;
+        case 'sync.snapshot':
+          resultPack = this.handleSyncSnapshot(msg, ctrl.signal);
           break;
         case 'document.applyChanges':
           resultPack = this.handleDocumentApplyChanges(msg, ctrl.signal);
@@ -799,9 +821,16 @@ export class WorkerHost {
           );
       }
       if (transacted?.inTransaction()) transacted.commitTransaction();
+      sync?.endJob(true);
       this.resolve(msg, resultPack);
     } catch (err) {
-      if (transacted?.inTransaction()) transacted.abortTransaction();
+      // A write committed before the throw stays written; its table stays with it.
+      let dropped = false;
+      if (transacted?.inTransaction()) {
+        transacted.abortTransaction();
+        dropped = true;
+      }
+      sync?.endJob(!dropped);
       const error: SerializedEngineError = serializeError(err);
       // Reject envelopes never carry binary; explicit EMPTY_TRANSFER
       // documents that intent.
@@ -936,6 +965,7 @@ export class WorkerHost {
       if (!isPasswordOpenError(error)) throw error;
       session.parkLocked(load);
       this.sessions.set(key, session);
+      if (req.sync) this.lockedSync.set(key, req.sync);
       return wirePack({
         tag: 'open',
         docId: req.docId,
@@ -956,7 +986,14 @@ export class WorkerHost {
         ? { objectNumbers: session.reserveObjectNumbers(req.reserveObjectNumbers) }
         : {}),
       lastObjectNumber: session.lastObjectNumber(),
+      ...(req.sync ? { sync: this.keepSync(session, req.sync) } : {}),
     });
+  }
+
+  /** Keep the sync of a session that just opened, or unlocked: the key of each annotation it holds. */
+  private keepSync(session: DocumentSession, sync: SyncOpenRequest): SyncOpenFacts {
+    const signal = new AbortController().signal;
+    return { keys: SyncTracker.keep(this.runtime, session, this.fonts, sync.session, signal) };
   }
 
   /**
@@ -1478,8 +1515,12 @@ export class WorkerHost {
       const result = this.replayed<PageCoordinates>(prior, fingerprint, req.opId);
       return wirePack({ tag: 'document.apply', result, replayed: true });
     }
-    const result = this.recorded(session, req.opId, fingerprint, () =>
-      this.runChange(session, req, signal),
+    const result = this.recorded(
+      session,
+      req.opId,
+      fingerprint,
+      () => this.runChange(session, req, signal),
+      signal,
     );
     const payload = { tag: 'document.apply' as const, result, replayed: false };
     // A change that wrote nothing needs no save.
@@ -1508,13 +1549,18 @@ export class WorkerHost {
     if (prior) {
       result = this.replayed(prior, fingerprint, opId);
     } else {
-      result = this.recorded(session, opId, fingerprint, () =>
-        new ChangeApplier(this.runtime, session, this.fonts).apply(
-          change.ops,
-          authority,
-          signal,
-          FILE_SPACE,
-        ),
+      result = this.recorded(
+        session,
+        opId,
+        fingerprint,
+        () =>
+          new ChangeApplier(this.runtime, session, this.fonts).apply(
+            change.ops,
+            authority,
+            signal,
+            FILE_SPACE,
+          ),
+        signal,
       );
     }
     const item = result.items[0];
@@ -1552,10 +1598,16 @@ export class WorkerHost {
     opId: string,
     fingerprint: string,
     run: () => AppliedChange<C>,
+    signal: AbortSignal,
   ): ChangeResult<C> {
     const ledger = changeLedgerOf(session);
+    const sync = syncTrackerOf(session);
     try {
+      sync?.beginWrite();
       const applied = run();
+      // What the write sends, worked out in its transaction: a refusal
+      // there refuses the write.
+      sync?.noteChange(opId, applied.items, signal);
       const result = resultOf(session, applied);
       // Kept in the space it answers in (KeptResult).
       ledger.keepApplied(
@@ -2305,10 +2357,14 @@ export class WorkerHost {
     // parked for the next attempt.
     const parked = this.sessions.get(sessionKey(req.docId));
     let session: DocumentSession;
+    let sync: SyncOpenFacts | undefined;
     if (parked?.isLocked()) {
       parked.unlockWith(req.password);
       parked.password = req.password;
       session = parked;
+      const kept = this.lockedSync.get(sessionKey(req.docId));
+      this.lockedSync.delete(sessionKey(req.docId));
+      if (kept) sync = this.keepSync(session, kept);
     } else {
       session = this.requireSession(req);
     }
@@ -2321,6 +2377,7 @@ export class WorkerHost {
       tag: 'document.checkPasswordPermissions',
       security,
       protection: this.probeProtection(session),
+      ...(sync ? { sync } : {}),
     });
   }
 
@@ -2826,14 +2883,97 @@ export class WorkerHost {
     }
     if (payload.tag !== 'signatures.complete') session.noteEdit();
     const written = withMissingCharacters(payload, session.missingCharacters());
-    const reported = fontsChangedSince(this.runtime, session)
+    const fonts = fontsChangedSince(this.runtime, session)
       ? { ...written, fontsChanged: true as const }
       : written;
+    const sync = this.syncWriteOf(session);
+    const reported = sync ? { ...fonts, sync: sync.facts } : fonts;
+    const transfer = sync?.transfer ?? [];
     if (session.kind !== 'layer' || !session.persistLayerArtifact) {
-      return wirePack(reported);
+      return wirePack(reported, transfer);
     }
     const saved = this.saveLayerArtifact(session, artifactPath);
-    return wirePack({ ...reported, ...saved.payload }, saved.transfer);
+    return wirePack({ ...reported, ...saved.payload }, [...transfer, ...saved.transfer]);
+  }
+
+  /** What the write just made sends, on a session that keeps its sync: its records, in page space. */
+  private syncWriteOf(
+    session: DocumentSession,
+  ): { facts: SyncWriteFacts; transfer: ArrayBuffer[] } | null {
+    const local = syncTrackerOf(session)?.takeLocalWrite();
+    if (!local) return null;
+    return {
+      facts: {
+        opId: local.opId,
+        base: new SignatureReader(this.runtime, session).version(),
+        records: local.records,
+        keys: local.keys,
+        resources: local.resources,
+        settled: this.writtenInPageSpace(session, local.settled),
+      },
+      transfer: Object.values(local.resources),
+    };
+  }
+
+  private writtenInPageSpace(
+    session: DocumentSession,
+    written: readonly SyncWritten[],
+  ): SyncWrittenItem[] {
+    const boxOf = visibleBoxReader(this.runtime, session);
+    return written.map(({ session: by, item }) => ({
+      session: by,
+      item: itemInPageSpace(item, boxOf),
+    }));
+  }
+
+  /** `doc.sync.apply`: records written elsewhere, trusted, in the job's transaction. */
+  private handleSyncApply(
+    req: SyncApplyWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const session = this.requireSession(req);
+    const tracker = this.requireSyncTracker(session, req.docId);
+    // Records of another file name other annotations: none is applied.
+    const version = new SignatureReader(this.runtime, session).version();
+    if (version.sha256 !== req.base.sha256 || version.sizeBytes !== req.base.sizeBytes) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        'sync: the records belong to another version of the file',
+        { details: { reason: 'other-version', expected: req.base, actual: version } },
+      );
+    }
+    const applied = tracker.apply(req.records, req.resources, req.limits, signal);
+    const payload = {
+      tag: 'sync.apply' as const,
+      result: applied.result,
+      written: applied.written,
+      keys: applied.keys,
+    };
+    // Records that only wait, or were superseded, write nothing: no save.
+    if (applied.written.length === 0) return wirePack(payload);
+    return this.finishMutation(session, payload, req.artifactPath);
+  }
+
+  /** `doc.sync.snapshot`: everything that differs from the file as opened, as records. */
+  private handleSyncSnapshot(
+    req: SyncSnapshotWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const session = this.requireSession(req);
+    const { records, resources } = this.requireSyncTracker(session, req.docId).snapshot(signal);
+    const base = new SignatureReader(this.runtime, session).version();
+    return wirePack({ tag: 'sync.snapshot', base, records, resources }, Object.values(resources));
+  }
+
+  private requireSyncTracker(session: DocumentSession, docId: string): SyncTracker {
+    const tracker = syncTrackerOf(session);
+    if (!tracker) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `document ${docId} was not opened to keep its sync`,
+      );
+    }
+    return tracker;
   }
 
   private saveLayerArtifact(session: DocumentSession, artifactPath?: string): LayerArtifactSave {

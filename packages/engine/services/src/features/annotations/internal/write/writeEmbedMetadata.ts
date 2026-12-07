@@ -143,6 +143,34 @@ export function applyEmbedMetadataOnRestore(
   }
 }
 
+/**
+ * Make `/EMBD_Metadata` hold exactly the fields given: each written, or
+ * removed where it is `null`, and the dictionary removed when none is left.
+ */
+export function applyEmbedMetadataExactly(
+  fn: PdfFunctions,
+  mem: PdfRuntimeMemory,
+  annotPtr: Ptr,
+  from: RestoredEmbedMetadata & { readonly importedBy: string | null },
+): void {
+  const fields: Array<[string, string | null]> = [
+    [KEY_USER_ID, from.userId],
+    [KEY_CREATED_BY, from.createdBy],
+    [KEY_UPDATED_BY, from.modifiedBy],
+    [KEY_GROUP_ID, from.groupId],
+    [KEY_IMPORTED_BY, from.importedBy],
+  ];
+  if (fields.every(([, value]) => !value)) {
+    if (fn.EPDFAnnot_HasEmbedMetadata(annotPtr)) fn.EPDFAnnot_ClearEmbedMetadata(annotPtr);
+    return;
+  }
+  fn.EPDFAnnot_SetEmbedMetadataNumber(annotPtr, KEY_SCHEMA_VERSION, EMBD_METADATA_SCHEMA_VERSION);
+  for (const [key, value] of fields) {
+    if (value) writeEmbedMetadataString(fn, mem, annotPtr, key, value);
+    else fn.EPDFAnnot_ClearEmbedMetadataKey(annotPtr, key);
+  }
+}
+
 /** Set a string under `/EMBD_Metadata`. */
 export function writeEmbedMetadataString(
   fn: PdfFunctions,

@@ -1,0 +1,195 @@
+import {
+  ANNOTATION_RESOURCE_ROLES,
+  EngineError,
+  EngineErrorCode,
+  annotationKey,
+  encodeSyncKey,
+  pageAnnotationOf,
+  syncAnnotationOf,
+  type Annotation,
+  type AnnotationRef,
+  type BundleLimits,
+  type PdfCoordinates,
+  type ResourceId,
+  type SyncDocumentView,
+  type SyncKey,
+  type SyncRecord,
+  type SyncShown,
+} from '@embedpdf/engine-core/runtime';
+import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
+
+import type { DocumentSession } from '../../../document-session/DocumentSession';
+import { AnnotationResourceCollector } from '../../annotations/AnnotationExporter';
+import { RawAnnotationReader } from '../../annotations/RawAnnotationReader';
+import type { FontRegistrar } from '../../fonts/FontRegistrar';
+import { visibleBoxReader } from '../../pages/PagesReader';
+
+/** What a document's sync knows of its keys, as the view reads them. */
+export interface SyncKeyTable {
+  /** The key an annotation has, or had when it was last in the document. */
+  keyOfRef(ref: AnnotationRef): SyncKey | null;
+  /** The annotation the document shows under `key`, by its key string. */
+  refOfKey(key: string): AnnotationRef | null;
+  /** Whether the file as opened holds an annotation under `key`. */
+  cameWithFile(key: string): boolean;
+  /** An annotation that is gone, as it was when it was last in the document. */
+  lastKnownOf(ref: AnnotationRef): SyncGone | null;
+}
+
+/** An annotation that is gone: its data in page space, and the ids of the bytes beside it. */
+export interface SyncGone {
+  readonly annotation: Annotation;
+  readonly resources: SyncRecord['resources'];
+}
+
+/**
+ * The document as sync reads it (`SyncDocumentView`), in page space, as
+ * records are: each page read once from its dictionaries, until a write
+ * changes it. A link maps to a key only through the annotation the
+ * document shows under that key: a reply whose parent went, and a stale
+ * `/IRT`, link to nothing.
+ */
+export class SyncSessionView implements SyncDocumentView {
+  private readonly pages = new Map<number, Annotation[]>();
+  private readonly shown = new Map<string, SyncShown | null>();
+  private readonly boxOf;
+  /** The bytes of each resource this view read, by id. */
+  readonly resources: AnnotationResourceCollector;
+
+  constructor(
+    private readonly runtime: PdfRuntimeModule,
+    private readonly session: DocumentSession,
+    private readonly fonts: FontRegistrar | undefined,
+    private readonly table: SyncKeyTable,
+    private readonly signal: AbortSignal,
+  ) {
+    this.boxOf = visibleBoxReader(runtime, session);
+    this.resources = new AnnotationResourceCollector(runtime, session, UNLIMITED);
+  }
+
+  shownOf(key: string): SyncShown | null {
+    if (this.shown.has(key)) return this.shown.get(key)!;
+    const ref = this.table.refOfKey(key);
+    const annotation = ref ? this.read(ref) : null;
+    const shown = annotation ? this.shownOfAnnotation(annotation) : null;
+    this.shown.set(key, shown);
+    return shown;
+  }
+
+  linkedTo(key: string): readonly string[] {
+    const ref = this.table.refOfKey(key);
+    if (!ref) return [];
+    const target = annotationKey(ref);
+    const linked: string[] = [];
+    for (const annotation of this.pageOf(ref.page.objectNumber)) {
+      const links = [
+        annotation.reply?.to,
+        annotation.subtype === 'popup' ? annotation.parent : null,
+      ];
+      if (!links.some((link) => link && annotationKey(link) === target)) continue;
+      const child = this.shownKeyOf(annotation.ref);
+      if (child) linked.push(child);
+    }
+    return linked;
+  }
+
+  cameWithFile(key: string): boolean {
+    return this.table.cameWithFile(key);
+  }
+
+  fileOf(): SyncShown | null {
+    throw new EngineError(
+      EngineErrorCode.NotImplemented,
+      "the file's own state of an annotation is read for a server's answer, which this engine doesn't take",
+    );
+  }
+
+  /** The annotation `ref` names as the document holds it now, in page space; `null` when it is gone. */
+  read(ref: AnnotationRef): Annotation | null {
+    let pageAnnotations: Annotation[];
+    try {
+      pageAnnotations = this.pageOf(ref.page.objectNumber);
+    } catch (error) {
+      // A page that is gone holds nothing.
+      if (EngineError.is(error) && error.code === EngineErrorCode.NotFound) return null;
+      throw error;
+    }
+    const wanted = annotationKey(ref);
+    return pageAnnotations.find((annotation) => annotationKey(annotation.ref) === wanted) ?? null;
+  }
+
+  /** The annotation `ref` names now, or as it was when it was last in the document. */
+  readOrLastKnown(ref: AnnotationRef): Annotation | null {
+    return this.read(ref) ?? this.table.lastKnownOf(ref)?.annotation ?? null;
+  }
+
+  /** The ids of the bytes beside an annotation the document shows, or showed when it was last in it. */
+  resourcesOf(annotation: Annotation): SyncRecord['resources'] {
+    if (!ANNOTATION_RESOURCE_ROLES[annotation.subtype]) return {};
+    if (!this.read(annotation.ref)) return this.table.lastKnownOf(annotation.ref)?.resources ?? {};
+    // The collector reads the subtype and opens the ref: the place of a
+    // read doesn't matter to it.
+    return this.resources.of(annotation as unknown as Annotation<PdfCoordinates>) as Readonly<
+      Partial<Record<string, ResourceId>>
+    >;
+  }
+
+  /** The key the document shows `ref` under; `null` when it shows another annotation under that key, or none. */
+  shownKeyOf(ref: AnnotationRef): string | null {
+    const key = this.table.keyOfRef(ref);
+    if (!key) return null;
+    const text = encodeSyncKey(key);
+    const shown = this.table.refOfKey(text);
+    return shown && annotationKey(shown) === annotationKey(ref) ? text : null;
+  }
+
+  /** `annotation` as a record carries it. */
+  shownOfAnnotation(annotation: Annotation): SyncShown {
+    return {
+      data: syncAnnotationOf(
+        annotation,
+        (ref) => (this.shownKeyOf(ref) ? this.table.keyOfRef(ref) : null),
+        (ref) => this.readOrLastKnown(ref),
+      ),
+      resources: this.resourcesOf(annotation),
+    };
+  }
+
+  /** A write changed `page`: read it again. */
+  forget(page: number): void {
+    this.pages.delete(page);
+    this.shown.clear();
+  }
+
+  private pageOf(page: number): Annotation[] {
+    let annotations = this.pages.get(page);
+    if (!annotations) {
+      const read = new RawAnnotationReader(this.runtime, this.session, this.fonts).listOne(
+        page,
+        this.signal,
+        'annotations',
+      ).annotations;
+      annotations = read.map((annotation) =>
+        pageAnnotationOf(annotation, this.boxOf(annotation.ref.page), this.boxOf),
+      );
+      this.pages.set(page, annotations);
+    }
+    return annotations;
+  }
+}
+
+/**
+ * What the bytes beside the records may reach: no limit. A local write
+ * keeps the limits its own job checks, and a snapshot is not cut off. The
+ * largest whole number a read passes on exactly, for the reads that hand
+ * their limit to the engine.
+ */
+export const UNLIMITED: BundleLimits = Object.freeze({
+  bundleBytes: Number.MAX_SAFE_INTEGER,
+  manifestBytes: Number.MAX_SAFE_INTEGER,
+  items: Number.MAX_SAFE_INTEGER,
+  pages: Number.MAX_SAFE_INTEGER,
+  resources: Number.MAX_SAFE_INTEGER,
+  resourceBytes: Number.MAX_SAFE_INTEGER,
+  imagePixels: Number.MAX_SAFE_INTEGER,
+});
