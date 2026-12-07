@@ -6,6 +6,7 @@
  * between the devices, with or without a server that sets `n` and answers,
  * and checks that every device ends the same.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { Annotation } from '../../src/annotation/kinds';
 import { deletedWith } from '../../src/annotation/relationships';
 import type { DocumentEvent } from '../../src/events/DocumentEvent';
@@ -257,11 +258,16 @@ export class SimFile {
 
 /**
  * A step a device can undo and redo: a delete, with what it took as it
- * was, or an update, with the fields it wrote as they were and as it wrote
- * them.
+ * was and each annotation a popup it took showed, as the delete left it;
+ * or an update, with the fields it wrote as they were and as it wrote them.
  */
 type SimStep =
-  | { readonly kind: 'delete'; readonly key: string; readonly members: SimAnnotation[] }
+  | {
+      readonly kind: 'delete';
+      readonly key: string;
+      readonly members: SimAnnotation[];
+      readonly parents: SimAnnotation[];
+    }
   | {
       readonly kind: 'update';
       readonly key: string;
@@ -781,8 +787,17 @@ export class SimDevice {
       annotation.ref,
     ).map((member) => this.annotations.get(annotationKey(member.ref))!);
     const ordered = [annotation, ...closure.filter((member) => member !== annotation)];
-    steps.push({ kind: 'delete', key, members: ordered.map(clone) });
+    const members = ordered.map(clone);
     for (const member of ordered) this.take(member);
+    const taken = new Set(ordered.map((member) => annotationKey(member.ref)));
+    const parents = ordered.flatMap((member) => {
+      const parent =
+        member.subtype === 'popup' && member.parent && !taken.has(annotationKey(member.parent))
+          ? this.annotations.get(annotationKey(member.parent))
+          : undefined;
+      return parent ? [clone(parent)] : [];
+    });
+    steps.push({ kind: 'delete', key, members, parents });
     const refs = ordered.map((member) => member.ref);
     return this.commit([
       this.event('annotations.deleted', annotation.page, {
@@ -844,13 +859,19 @@ export class SimDevice {
   }
 
   /**
-   * Put back what a delete took, as it was. A link to an annotation that
-   * sync has made again since, under another ref, is made to that ref, by
-   * its key. Not made when an annotation of it is back already, or when a
-   * popup of it would be its parent's second.
+   * Put back what a delete took, as it was. A reply's link to an annotation
+   * that sync has made again since, under another ref, is made to that ref,
+   * by its key. Not made when an annotation of it is back already, or when
+   * an annotation a popup of it showed is not as the delete left it (gone,
+   * changed, or showing another popup): a popup comes back with its link,
+   * or not at all.
    */
   private restore(step: Extract<SimStep, { kind: 'delete' }>): SimChange | null {
-    const { members } = step;
+    const { members, parents } = step;
+    for (const parent of parents) {
+      const now = this.annotations.get(annotationKey(parent.ref));
+      if (!now || !isDeepStrictEqual(now, parent)) return null;
+    }
     const refs = new Set(members.map((member) => annotationKey(member.ref)));
     const relinked = (ref: AnnotationRef): AnnotationRef => {
       if (refs.has(annotationKey(ref)) || this.annotations.has(annotationKey(ref))) return ref;
@@ -860,15 +881,11 @@ export class SimDevice {
     const restored = members.map((member) => {
       const copy = clone(member);
       if (copy.reply) copy.reply = { ...copy.reply, to: relinked(copy.reply.to) };
-      if (copy.parent) copy.parent = relinked(copy.parent);
       return copy;
     });
     for (const member of restored) {
       const key = this.refKeys.get(annotationKey(member.ref))!;
       if (this.annotations.has(annotationKey(member.ref)) || this.keyRefs.has(key)) return null;
-      if (member.subtype === 'popup' && member.parent && !refs.has(annotationKey(member.parent))) {
-        if (this.annotations.get(annotationKey(member.parent))?.popup) return null;
-      }
     }
     for (const member of restored) {
       this.annotations.set(annotationKey(member.ref), member);

@@ -714,3 +714,203 @@ describe('doc.sync with no server, on real engines', () => {
     await net.close();
   });
 });
+
+describe('doc.sync: a popup comes back with its link to its note, or not at all', () => {
+  /**
+   * What a device's file holds, as an incremental save writes it: equal when
+   * nothing was written. The second half of the file's `/ID` is left out: a
+   * save of a changed file gives it a new one each time.
+   */
+  const bytesOf = async (doc: LocalDocumentHandle) =>
+    Buffer.from(await doc.download({ mode: 'incremental' }))
+      .toString('latin1')
+      .replace(/(\/ID\s*\[\s*<[0-9A-Fa-f]*>\s*)<[0-9A-Fa-f]*>/g, '$1<>');
+  const popupFor = (note: AnnotationRef) => ({
+    subtype: 'popup' as const,
+    rect: { x: 300, y: 300, width: 120, height: 60 },
+    parent: note,
+  });
+  const leftAlone = [expect.objectContaining({ type: 'skipped', op: 'annotations.restore' })];
+
+  test("the redo of a popup's create after its note changed is left alone: no record, and no device shows the popup", async () => {
+    // The note changes on the device that redoes, then on another device.
+    for (const changedBy of [0, 1]) {
+      const net = await network(2);
+      const [ann] = net.devices;
+      const note = await net.edit(0, (_, page) =>
+        page.annotations.create({
+          subtype: 'text',
+          rect: iconRect(100, 100),
+          contents: 'question',
+        }),
+      );
+      const noteKey = await keyText(ann!, note.result.annotation.ref);
+      const created = await net.edit(0, (_, page) =>
+        page.annotations.create(popupFor(note.result.annotation.ref)),
+      );
+      const popupKey = await keyText(ann!, created.result.annotation.ref);
+      await net.deliverAll(new Random(1));
+      const undo = await net.edit(0, (doc) => doc.apply({ undoOf: created.result.meta.opId }));
+      await net.deliverAll(new Random(2));
+      const changer = net.devices[changedBy]!;
+      await net.edit(changedBy, async (_, page) =>
+        page.annotations.update(await refAt(changer, noteKey), { contents: 'question, changed' }),
+      );
+      await net.deliverAll(new Random(3));
+
+      const bytes = await bytesOf(ann!);
+      const sent = net.sent[0]!.length;
+      const redo = await net.edit(0, (doc) => doc.apply({ undoOf: undo.result.meta.opId }));
+      expect(redo.result.items).toEqual(leftAlone);
+      expect(redo.changes).toEqual([]);
+      expect(net.sent[0]!.length).toBe(sent);
+      expect(await bytesOf(ann!)).toBe(bytes);
+
+      await net.deliverAll(new Random(4));
+      await net.expectConverged(`changed by ${changedBy}:`);
+      for (const device of net.devices) {
+        expect(await shownAt(device, pageRef, popupKey)).toBeNull();
+        expect(await shownAt(device, pageRef, noteKey)).toMatchObject({
+          contents: 'question, changed',
+          popup: null,
+        });
+      }
+      await net.close();
+    }
+  });
+
+  test("the undo of a popup's delete after its note changed is left alone: no record, and no device shows the popup", async () => {
+    for (const changedBy of [0, 1]) {
+      const net = await network(2);
+      const [ann] = net.devices;
+      const removed = await net.edit(0, async (_, page) =>
+        page.annotations.delete(await refAt(ann!, NOTE_POPUP)),
+      );
+      await net.deliverAll(new Random(1));
+      const changer = net.devices[changedBy]!;
+      await net.edit(changedBy, async (_, page) =>
+        page.annotations.update(await refAt(changer, NOTE), { contents: 'note, changed' }),
+      );
+      await net.deliverAll(new Random(2));
+
+      const bytes = await bytesOf(ann!);
+      const sent = net.sent[0]!.length;
+      const undo = await net.edit(0, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
+      expect(undo.result.items).toEqual(leftAlone);
+      expect(undo.changes).toEqual([]);
+      expect(net.sent[0]!.length).toBe(sent);
+      expect(await bytesOf(ann!)).toBe(bytes);
+
+      await net.deliverAll(new Random(3));
+      await net.expectConverged(`changed by ${changedBy}:`);
+      for (const device of net.devices) {
+        expect(await shownAt(device, pageRef, NOTE_POPUP)).toBeNull();
+        expect(await shownAt(device, pageRef, NOTE)).toMatchObject({
+          contents: 'note, changed',
+          popup: null,
+        });
+      }
+      await net.close();
+    }
+  });
+
+  test("the undo of a popup's delete when its note has another popup by then is left alone: the note keeps its one popup", async () => {
+    // The other popup is made on the device that undoes, then on another device.
+    for (const madeBy of [0, 1]) {
+      const net = await network(2);
+      const [ann] = net.devices;
+      const removed = await net.edit(0, async (_, page) =>
+        page.annotations.delete(await refAt(ann!, NOTE_POPUP)),
+      );
+      await net.deliverAll(new Random(1));
+      const maker = net.devices[madeBy]!;
+      const other = await net.edit(madeBy, async (_, page) =>
+        page.annotations.create(popupFor(await refAt(maker, NOTE))),
+      );
+      const otherKey = await keyText(maker, other.result.annotation.ref);
+      await net.deliverAll(new Random(2));
+
+      const bytes = await bytesOf(ann!);
+      const undo = await net.edit(0, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
+      expect(undo.result.items).toEqual(leftAlone);
+      expect(undo.changes).toEqual([]);
+      expect(await bytesOf(ann!)).toBe(bytes);
+
+      await net.deliverAll(new Random(3));
+      await net.expectConverged(`made by ${madeBy}:`);
+      for (const device of net.devices) {
+        const popups = (await listed(device, pageRef)).filter((a) => a.subtype === 'popup');
+        expect(popups).toHaveLength(1);
+        expect(await shownAt(device, pageRef, NOTE_POPUP)).toBeNull();
+        expect(await shownAt(device, pageRef, otherKey)).toMatchObject({ parent: { key: NOTE } });
+        expect(await shownAt(device, pageRef, NOTE)).toMatchObject({ popup: { key: otherKey } });
+      }
+      await net.close();
+    }
+  });
+
+  test('with the note as the delete left it, the popup comes back linked on every device, the bytes as before', async () => {
+    const net = await network(2);
+    const [ann] = net.devices;
+    // The undo of the file popup's delete.
+    const beforeDelete = await bytesOf(ann!);
+    const removed = await net.edit(0, async (_, page) =>
+      page.annotations.delete(await refAt(ann!, NOTE_POPUP)),
+    );
+    await net.deliverAll(new Random(1));
+    const undo = await net.edit(0, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
+    expect(undo.result.items).toEqual([expect.objectContaining({ type: 'annotations.restore' })]);
+    expect(await bytesOf(ann!)).toBe(beforeDelete);
+    await net.deliverAll(new Random(2));
+    await net.expectConverged('undo of the delete:');
+    for (const device of net.devices) {
+      expect(await shownAt(device, pageRef, NOTE_POPUP)).toMatchObject({ parent: { key: NOTE } });
+      expect(await shownAt(device, pageRef, NOTE)).toMatchObject({ popup: { key: NOTE_POPUP } });
+    }
+
+    // The redo of a popup's create, for a note of its own.
+    const note = await net.edit(0, (_, page) =>
+      page.annotations.create({ subtype: 'text', rect: iconRect(100, 100), contents: 'question' }),
+    );
+    const noteKey = await keyText(ann!, note.result.annotation.ref);
+    const created = await net.edit(0, (_, page) =>
+      page.annotations.create(popupFor(note.result.annotation.ref)),
+    );
+    const popupKey = await keyText(ann!, created.result.annotation.ref);
+    const afterCreate = await bytesOf(ann!);
+    await net.deliverAll(new Random(3));
+    const undoCreate = await net.edit(0, (doc) => doc.apply({ undoOf: created.result.meta.opId }));
+    await net.deliverAll(new Random(4));
+    const redo = await net.edit(0, (doc) => doc.apply({ undoOf: undoCreate.result.meta.opId }));
+    expect(redo.result.items).toEqual([expect.objectContaining({ type: 'annotations.restore' })]);
+    expect(await bytesOf(ann!)).toBe(afterCreate);
+    await net.deliverAll(new Random(5));
+    await net.expectConverged('redo of the create:');
+    for (const device of net.devices) {
+      expect(await shownAt(device, pageRef, popupKey)).toMatchObject({ parent: { key: noteKey } });
+      expect(await shownAt(device, pageRef, noteKey)).toMatchObject({ popup: { key: popupKey } });
+    }
+    await net.close();
+  });
+
+  test('the undo of a delete of the note itself brings it back with its popup and its reply, linked, the bytes as before', async () => {
+    const net = await network(2);
+    const [ann] = net.devices;
+    const before = await bytesOf(ann!);
+    const removed = await net.edit(0, async (_, page) =>
+      page.annotations.delete(await refAt(ann!, NOTE)),
+    );
+    await net.deliverAll(new Random(1));
+    const undo = await net.edit(0, (doc) => doc.apply({ undoOf: removed.result.meta.opId }));
+    expect(undo.result.items).toEqual([expect.objectContaining({ type: 'annotations.restore' })]);
+    expect(await bytesOf(ann!)).toBe(before);
+    await net.deliverAll(new Random(2));
+    await net.expectConverged();
+    for (const device of net.devices) {
+      expect(await shownAt(device, pageRef, NOTE)).toMatchObject({ popup: { key: NOTE_POPUP } });
+      expect(await shownAt(device, pageRef, NOTE_POPUP)).toMatchObject({ parent: { key: NOTE } });
+      expect(await shownAt(device, pageRef, REPLY)).toMatchObject({ reply: { to: { key: NOTE } } });
+    }
+    await net.close();
+  });
+});

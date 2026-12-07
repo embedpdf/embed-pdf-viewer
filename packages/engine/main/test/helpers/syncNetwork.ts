@@ -311,15 +311,6 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
 }
 
 /**
- * The random write that makes a popup for a note, which the run doesn't
- * undo. A redo of it after the note changed, on any device, brings the
- * popup back without linking the note to it on the device that redid it:
- * the restore links a note again only when the note is as the delete left
- * it. Every other device links them. Not decided yet.
- */
-const POPUP_CREATE = 3;
-
-/**
  * One random local write on `doc`, on `page`; a write the engine refuses as
  * the document stands is left out. `undoable` is the ids of its writes an
  * undo may take back, last first.
@@ -419,9 +410,8 @@ export async function randomEdit(
     },
   ];
   try {
-    const which = random.int(kinds.length);
-    const result = await kinds[which]!();
-    if (result?.meta.undoable && which !== POPUP_CREATE) undoable.push(result.meta.opId);
+    const result = await kinds[random.int(kinds.length)]!();
+    if (result?.meta.undoable) undoable.push(result.meta.opId);
   } catch (error) {
     // What the engine refuses as the document stands: a taken name, an
     // undo of something changed since.
