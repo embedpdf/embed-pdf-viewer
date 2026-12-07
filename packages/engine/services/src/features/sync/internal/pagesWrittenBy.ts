@@ -11,10 +11,11 @@ import {
 /**
  * The pages a write can add or remove an annotation on, reorder, or give
  * another `/NM`: the pages it names, for a kind listed here as touching
- * only those; `'every'` for any other kind, one added later included. A
- * page's keys must be read before the first such write on it (see
- * `SyncTracker.beforeWrite`), so a kind is listed only where its writes are
- * known to stay on the pages it names.
+ * only those; none for an undo or a redo, whose pages were read by the
+ * change it undoes; `'every'` for any other kind, one added later
+ * included. A page's keys must be read before the first such write on it
+ * (see `SyncTracker.beforeWrite`), so a kind is listed only where its writes
+ * are known to stay on the pages it names.
  */
 export function pagesWrittenBy(
   request: WorkerJobRequest<PdfCoordinates>,
@@ -29,8 +30,11 @@ export function pagesWrittenBy(
     case 'annotations.delete':
       return [request.ref.page];
     case 'document.apply': {
-      // An undo writes back whatever its change wrote.
-      if (!('ops' in request.change)) return 'every';
+      // An undo, or a redo (the undo of an undo), writes back only what the
+      // change it undoes wrote, on pages that change's job read before it
+      // ran: the session undoes only changes it ran itself, and keeps no
+      // record of any other.
+      if (!('ops' in request.change)) return [];
       const pages: PageRef[] = [];
       for (const op of request.change.ops) {
         switch (op.type) {

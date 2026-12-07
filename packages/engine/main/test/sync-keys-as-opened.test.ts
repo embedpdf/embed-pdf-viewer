@@ -1,9 +1,10 @@
 /**
  * `doc.sync` reads no key at open: a page's keys are read at its first
  * need, and must be read while the page is still as the file was opened.
- * Every write kind the worker protocol has runs on one engine; the keys of
- * every annotation the file came with must then be the same as on an
- * engine that wrote nothing.
+ * Every write kind the worker protocol has runs on one engine, and each
+ * one that can be undone is undone and redone; the keys of every annotation
+ * the file came with must then be the same as on an engine that wrote
+ * nothing.
  *
  * The file is made to show a wrong read: two notes of one page share a
  * name (each is known by its ref), a widget shares a name with a square, a
@@ -18,7 +19,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import {
   annotationKey,
   encodeSyncKey,
+  EngineError,
   EngineErrorCode,
+  isSkippedItem,
   toPageRef,
   type Annotation,
   type AnnotationBundle,
@@ -322,6 +325,55 @@ const WRITES: Record<WriteKind, readonly Write[] | NeverSent> = {
   ],
 };
 
+/**
+ * Why a case's write is not undone: `UndoUnavailable`'s reason (`expired`:
+ * the session keeps no record of the write), or an undo that writes nothing.
+ */
+type NotUndone = 'final-change' | 'expired' | 'writes nothing';
+
+/** The kinds whose cases are not undone, and why. Every other case is undone, then redone. */
+const NOT_UNDONE: Partial<Record<WriteKind, NotUndone>> = {
+  'signatures.complete': 'expired',
+  'signatures.addValidationInfo': 'expired',
+  'annotations.flatten': 'expired',
+  'sync.apply': 'expired',
+  'forms.import': 'writes nothing',
+  'forms.importValues': 'writes nothing',
+  'forms.repair': 'expired',
+  'forms.reorderCalculations': 'writes nothing',
+  'pages.setName': 'expired',
+  'pages.removeName': 'expired',
+  'pages.flatten': 'expired',
+  'redaction.apply': 'expired',
+  'pieceInfo.update': 'expired',
+  'pieceInfo.delete': 'expired',
+};
+
+/**
+ * Undo the last job of `kind` the worker got, then redo it (the undo of the
+ * undo); or why it isn't undone.
+ */
+async function undoAndRedo(
+  doc: LocalDocumentHandle,
+  kind: WriteKind,
+): Promise<'undone' | NotUndone> {
+  const sent = vi.mocked(pagesWrittenBy).mock.calls.map(([request]) => request);
+  const last = sent.filter((request) => request.kind === kind).at(-1);
+  if (!last || !('opId' in last)) throw new Error(`no ${kind} job with an opId was sent`);
+  let undo: Awaited<ReturnType<LocalDocumentHandle['apply']>>;
+  try {
+    undo = await doc.apply({ undoOf: last.opId });
+  } catch (error) {
+    if (EngineError.is(error) && error.code === EngineErrorCode.UndoUnavailable) {
+      return error.details?.reason as NotUndone;
+    }
+    throw error;
+  }
+  if (undo.items.every(isSkippedItem)) return 'writes nothing';
+  await doc.apply({ undoOf: undo.meta.opId });
+  return 'undone';
+}
+
 /** The write kinds the protocol's source declares: each request with `effect: 'write'` or `'contentWrite'`. */
 async function protocolWriteKinds(): Promise<string[]> {
   const source = await readFile(protocolSource, 'utf8');
@@ -374,6 +426,21 @@ describe('doc.sync reads each page as the file opened', () => {
         expect(await fileKeys(written)).toEqual(await fileKeys(quiet));
         await written.close();
         await quiet.close();
+      });
+
+      test(`${kind} (${index + 1}): its undo and its redo read no page and leave the keys as opened`, async () => {
+        const quiet = await open(two);
+        const asOpened = await fileKeys(quiet);
+        await quiet.close();
+        const written = await open(one);
+        vi.mocked(pagesWrittenBy).mockClear();
+        await write(written);
+        const reads = vi.mocked(readPageKeys).mock.calls.length;
+        const outcome = await undoAndRedo(written, kind);
+        expect(outcome).toBe(NOT_UNDONE[kind] ?? 'undone');
+        expect(vi.mocked(readPageKeys).mock.calls.length).toBe(reads);
+        expect(await fileKeys(written)).toEqual(asOpened);
+        await written.close();
       });
     });
   }
