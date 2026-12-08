@@ -187,7 +187,13 @@ const canMeasureNow = (commandContext: Ctx): boolean => {
 // ── annotation-selection predicates (drive the floating strip's contents) ────
 const hasAnnotationSelection = (commandContext: Ctx) =>
   (anno(commandContext)?.selection.getSelected().length ?? 0) > 0;
-/** Whether people may change every selected annotation by hand (no turned-off feature froze it). */
+/**
+ * Whether people may change every selected annotation by hand (no turned-off feature froze it).
+ * The commands that change the selection itself (delete, duplicate, a quarter turn, group,
+ * ungroup) have no feature of their own: they show while this says yes, so each annotation's own
+ * feature decides (`isEditable`, which the viewer sets from the features left on). A
+ * redaction-only viewer deletes its marks, and under `readOnly` nothing selected offers them.
+ */
 const selectionEditable = (commandContext: Ctx): boolean => {
   const annotation = anno(commandContext);
   return (annotation?.selection.getSelected() ?? []).every(({ ref }) =>
@@ -197,7 +203,8 @@ const selectionEditable = (commandContext: Ctx): boolean => {
 /**
  * Whether the selection is form fields that turn by quarter turns: the
  * selection's properties list `orientation` for exactly those (a field with a
- * mark in it, or an annotation beside the fields, has none).
+ * mark in it, or an annotation beside the fields, has none), and list nothing
+ * while a turned-off feature froze the selection ({@link selectionEditable}).
  */
 const selectionTurnsByQuarters = (commandContext: Ctx): boolean =>
   (anno(commandContext)?.selection.getProperties().properties ?? []).some(
@@ -970,22 +977,20 @@ export const defaultCommands: CommandDefinition[] = [
     icon: 'trash',
     // Backspace is the Delete key of a Mac keyboard.
     shortcut: ['Delete', 'Backspace'],
-    categories: ['annotations'],
     // One change for the whole selection: a form widget lent to the annotation
     // plugin is deleted as the form says (its field, when every widget of it goes).
     run: (commandContext) => void anno(commandContext)?.selection.delete(),
-    visible: hasAnnotationSelection,
+    // What's selected says whether it shows ({@link selectionEditable}): a redaction mark
+    // while redaction is on, whatever `annotations` is.
+    visible: (commandContext) =>
+      hasAnnotationSelection(commandContext) && selectionEditable(commandContext),
     // Mirrors the engine's own authorization, which is per annotation (whose
     // it is), not the scope's: locked/unauthorized annotations keep the button
-    // visible but disabled (the engine still enforces), and so do the ones a
-    // turned-off feature froze (`isEditable`).
+    // visible but disabled (the engine still enforces).
     enabled: (commandContext) => {
       const annotation = anno(commandContext);
       const selected = annotation?.selection.getSelected() ?? [];
-      return (
-        selected.length > 0 &&
-        selected.every(({ ref }) => annotation!.canDelete(ref) && annotation!.isEditable(ref))
-      );
+      return selected.length > 0 && selected.every(({ ref }) => annotation!.canDelete(ref));
     },
   },
   {
@@ -1089,7 +1094,6 @@ export const defaultCommands: CommandDefinition[] = [
     labelKey: 'commands.annotate.duplicate',
     icon: 'duplicate',
     shortcut: 'Mod+D',
-    categories: ['annotations'],
     // Creating annotations, for the annotations selected. A form field's box
     // needs the form's own right instead, which `canDuplicate()` checks.
     allowed: (commandContext) => {
@@ -1127,7 +1131,6 @@ export const defaultCommands: CommandDefinition[] = [
     id: 'annotation:rotate-counterclockwise',
     labelKey: 'commands.annotate.rotateCounterclockwise',
     icon: 'rotateCounterClockwise',
-    categories: ['annotations'],
     // A refusal reaches the user as any failed write does (`onWriteFailed`).
     run: (commandContext) =>
       void anno(commandContext)
@@ -1139,7 +1142,6 @@ export const defaultCommands: CommandDefinition[] = [
     id: 'annotation:rotate-clockwise',
     labelKey: 'commands.annotate.rotateClockwise',
     icon: 'rotateClockwise',
-    categories: ['annotations'],
     run: (commandContext) =>
       void anno(commandContext)
         ?.selection.rotateBy(90)
@@ -1150,7 +1152,6 @@ export const defaultCommands: CommandDefinition[] = [
     id: 'annotation:group',
     labelKey: 'commands.annotate.group',
     icon: 'group',
-    categories: ['annotations'],
     run: (commandContext) => void anno(commandContext)?.selection.group(),
     visible: (commandContext) =>
       (anno(commandContext)?.selection.canGroup() ?? false) && selectionEditable(commandContext),
@@ -1159,7 +1160,6 @@ export const defaultCommands: CommandDefinition[] = [
     id: 'annotation:ungroup',
     labelKey: 'commands.annotate.ungroup',
     icon: 'ungroup',
-    categories: ['annotations'],
     run: (commandContext) => void anno(commandContext)?.selection.ungroup(),
     visible: (commandContext) =>
       (anno(commandContext)?.selection.canUngroup() ?? false) && selectionEditable(commandContext),

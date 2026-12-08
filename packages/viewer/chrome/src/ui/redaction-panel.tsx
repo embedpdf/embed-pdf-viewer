@@ -4,6 +4,7 @@ import { annotationKey } from '@embedpdf/react/annotation';
 import { usePendingRedactions, useRedaction, useRedactionState } from '@embedpdf/react/redaction';
 import { useSurface } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
+import { useLayoutEnv } from '../config-context';
 import { Icon } from './icons';
 import { TooltipButton } from './tooltip';
 
@@ -19,6 +20,8 @@ export function RedactionPanel() {
   const pending = usePendingRedactions();
   const anno = useCapability(AnnotationToken);
   const confirm = useSurface('redact-confirm');
+  // A finger has no hover: each mark's remove button shows on every row.
+  const { touch } = useLayoutEnv();
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -59,7 +62,9 @@ export function RedactionPanel() {
                       event.stopPropagation();
                       void anno.delete(item.ref);
                     }}
-                    className="text-fg-muted hover:text-fg grid h-6 w-6 shrink-0 place-items-center rounded opacity-0 group-hover:opacity-100"
+                    className={`text-fg-muted hover:text-fg grid h-6 w-6 shrink-0 place-items-center rounded ${
+                      touch ? '' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100'
+                    }`}
                   >
                     <Icon name="trash" size={14} />
                   </TooltipButton>

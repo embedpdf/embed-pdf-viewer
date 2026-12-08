@@ -1,8 +1,8 @@
 /**
  * What a turned-off feature leaves in the document stays, frozen: under `readOnly` an annotation
- * is selected but not dragged or deleted, the View only label says why, and the comments panel
- * only reads; turning `readOnly` off while the viewer runs makes it movable again. Under
- * `shapes: false` a square is frozen and a highlight isn't. A scope that allows no change
+ * is selected but not dragged, and offers no Delete; the View only label says why, and the
+ * comments panel only reads; turning `readOnly` off while the viewer runs makes it movable again.
+ * Under `shapes: false` a square is frozen, with no Delete, and a highlight isn't. A scope that allows no change
  * shows the label too. The default layout leaves the label out, so these pages add it as the docs
  * do, but one.
  *
@@ -148,6 +148,13 @@ const byHand = (tab: Page) =>
     fillable: window.element.viewer.get('form').getSettings().fillable,
   }));
 
+/** How the annotation bar's Delete shows now. */
+const deleteCommand = (tab: Page) =>
+  tab.evaluate(() => {
+    const command = window.element.viewer.commands.resolveCommand('annotation:delete');
+    return { visible: command?.visible, enabled: command?.enabled };
+  });
+
 const SQUARE = {
   subtype: 'square',
   box: { x: 120, y: 160, width: 160, height: 100 },
@@ -197,6 +204,13 @@ describe('what a turned-off feature made stays, frozen', () => {
     expect(await selectedRefs(tab)).toEqual([square]);
     expect(await rectOf(tab, square)).toEqual(before);
 
+    // Nothing selected offers Delete: the bar has no trash button, and the keys do nothing.
+    expect(await deleteCommand(tab)).toMatchObject({ visible: false });
+    expect(
+      await tab
+        .locator('embedpdf-viewer [part~="toolbar-annotation"] button[aria-label="Delete"]')
+        .count(),
+    ).toBe(0);
     await tab.keyboard.press('Delete');
     await tab.keyboard.press('Backspace');
     const deleted = await tab.evaluate(() =>
@@ -286,13 +300,8 @@ describe('what a turned-off feature made stays, frozen', () => {
     expect(await selectedRefs(tab)).toEqual([square]);
     expect(await rectOf(tab, square)).toEqual(before);
 
-    const deleteCommand = () =>
-      tab.evaluate(() => {
-        const command = window.element.viewer.commands.resolveCommand('annotation:delete');
-        return { visible: command?.visible, enabled: command?.enabled };
-      });
-    // The square: the trash button shows, and does nothing.
-    expect(await deleteCommand()).toEqual({ visible: true, enabled: false });
+    // The square: its feature is off, so it has no trash button, as under `readOnly`.
+    expect(await deleteCommand(tab)).toMatchObject({ visible: false });
     expect(
       await tab.evaluate(
         ([shape, marker]) => {
@@ -309,7 +318,7 @@ describe('what a turned-off feature made stays, frozen', () => {
       highlight,
     );
     await frames(tab);
-    expect(await deleteCommand()).toEqual({ visible: true, enabled: true });
+    expect(await deleteCommand(tab)).toEqual({ visible: true, enabled: true });
     expect(
       await tab.evaluate(
         () => window.element.viewer.get('annotation').selection.getProperties().properties.length,

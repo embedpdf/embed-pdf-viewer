@@ -172,6 +172,10 @@ A mode tab disappears by itself when only its bar's
 `features: { shapes: false }` removes the Shapes tab. Annotations, comments and form values already in the
 document still show; only making and changing them goes.
 
+What people select goes with its own feature. Delete, Duplicate and grouping show for a redaction
+mark while `redaction` is on, `annotations: false` or not, and for a square only while `shapes` is
+on. So `readOnly` leaves nothing to delete.
+
 `features` and `readOnly` follow their props: change them while the viewer runs, and the tools
 disappear or come back without a reload. That's how a feature can follow a user's plan:
 
