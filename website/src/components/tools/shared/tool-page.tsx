@@ -4,6 +4,7 @@ import {
   FileEditIcon,
   Files02Icon,
   HelpCircleIcon,
+  ViewOffSlashIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
 import Link from 'next/link';
@@ -27,6 +28,7 @@ import { SITE_ORIGIN } from '@/lib/site';
 
 const ICONS = {
   'pdf-merge': Files02Icon,
+  'pdf-redact': ViewOffSlashIcon,
   'pdf-metadata-editor': FileEditIcon,
   'pdf-outline-editor': Bookmark02Icon,
   'pdf-attachment-editor': Attachment01Icon,

@@ -8,6 +8,7 @@
 
 export type ToolSlug =
   | 'pdf-merge'
+  | 'pdf-redact'
   | 'pdf-metadata-editor'
   | 'pdf-outline-editor'
   | 'pdf-attachment-editor';
@@ -30,6 +31,14 @@ export const TOOLS: readonly ToolInfo[] = [
     name: 'Merge PDF',
     summary: 'Put several PDFs together into one file, in the order you choose.',
     next: 'Merge it with other PDFs',
+  },
+  {
+    slug: 'pdf-redact',
+    href: '/tools/pdf-redact',
+    name: 'Redact PDF',
+    summary:
+      'Black out names, numbers and other private details, so nobody can copy or recover them.',
+    next: 'Redact it',
   },
   {
     slug: 'pdf-metadata-editor',
@@ -87,9 +96,9 @@ export interface ToolPageCopy {
 export const TOOLS_INDEX = {
   metaTitle: 'Free, Open Source PDF Tools in Your Browser | EmbedPDF',
   metaDescription:
-    'Free, open source PDF tools that run in your browser: merge PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
+    'Free, open source PDF tools that run in your browser: merge and redact PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
   heading: { lead: 'Open source PDF tools,', accent: 'free in your browser' },
-  lede: 'Merge PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
+  lede: 'Merge and redact PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
 } as const;
 
 /** Said once under every tool, and true: the engine runs on the visitor's device. */
@@ -193,6 +202,96 @@ const doc = await engine.open({ kind: 'bytes', bytes: first });
 await doc.pages.insert(second);
 const merged = await doc.download();`,
     docs: { label: 'Read about pages', href: '/docs/engine/documents/pages' },
+  },
+};
+
+export const REDACT_COPY: ToolPageCopy = {
+  slug: 'pdf-redact',
+  metaTitle: 'Redact PDF: Black Out Text for Good, Free and Private | EmbedPDF',
+  metaDescription:
+    'Black out text and areas in a PDF, or find every name, email address or phone number at once, and download a copy with that content removed for good. Free, no upload and no sign-up.',
+  heading: { lead: 'Redact', accent: 'PDF files' },
+  lede: 'Black out names, numbers and anything else private. What you redact is removed from the file for good, not just covered, and your file never leaves your device.',
+  drop: {
+    title: 'Drop your PDF here',
+    button: 'Choose a PDF',
+    hint: 'It opens ready to redact: drag over what to hide, or find it by typing it.',
+  },
+  steps: [
+    {
+      title: 'Add your PDF',
+      body: 'Drop it on the page or choose it. It opens ready to redact.',
+    },
+    {
+      title: 'Mark what to hide',
+      body: 'Drag over text, or around any area. To hide a word everywhere, type it and press Mark all.',
+    },
+    {
+      title: 'Redact and download',
+      body: 'Press Redact and download. What you marked is removed for good, and a black box takes its place.',
+    },
+  ],
+  questions: [
+    {
+      question: 'How do I redact a PDF?',
+      answer:
+        'Drop your PDF on this page. Drag over the text you want to hide, or around any area, such as a photo or a signature. To hide a word everywhere, type it in the box above the pages and press Mark all. Then press Redact and download.',
+    },
+    {
+      question: 'Is the redacted text really gone?',
+      answer:
+        'Yes. The text, images and drawings under each black box are taken out of the file, so nobody can select, copy, search or recover them. A black shape drawn on top is not enough, because the text is still underneath; this tool removes it. The downloaded PDF is written fresh, so no earlier version of the document is left inside it.',
+    },
+    {
+      question: 'Can I redact every email address or phone number at once?',
+      answer:
+        'Yes. Above the pages, press Email address or Phone number to mark every one in the document, or type any name, word or number and press Mark all. Check the marks before you download: each one is listed, and you can remove the ones you want to keep.',
+    },
+    {
+      question: 'Can I redact images and scanned pages?',
+      answer:
+        'Yes. Drag around any part of a page and everything inside the box is removed, including that part of a photo or a scan. A scanned page is a picture of text, so typing a word won’t find it there: drag over it instead.',
+    },
+    {
+      question: 'Can I change my mind?',
+      answer:
+        'Until you download, yes. A mark only shows what will be removed, and you can remove any mark again. Once you press Redact and download, the content is gone from the new file. Your original file stays as it was.',
+    },
+    {
+      question: 'Does it remove hidden information too?',
+      answer:
+        'It removes what is on the pages under your marks. A PDF can also keep text elsewhere: in its title and author, its bookmarks and its attachments. After you download, open the redacted file in the other tools on this page to check those.',
+    },
+    {
+      question: 'Can I redact a signed or password-protected PDF?',
+      answer:
+        'Yes. A file with a password asks for it first, and the redacted file keeps the password. A digital signature covers the content as it was signed, so it can’t stay valid once you remove part of it: the redacted file has no valid signature, and the tool tells you before you start.',
+    },
+    ...SHARED_QUESTIONS,
+  ],
+  developer: {
+    title: 'Redact PDFs in your own app',
+    body: 'This page is the open source EmbedPDF viewer in its Redact mode. Behind it, finding a name, removing it for good and saving a clean file is a few calls to the engine, in the browser or in Node.',
+    filename: 'redact.ts',
+    code: `import { localEngine } from '@embedpdf/engine';
+
+const engine = localEngine();
+const doc = await engine.open({ kind: 'bytes', bytes });
+
+const { matches } = await doc.search.query({ text: 'Jane Doe' });
+const marks = [];
+for (const match of matches) {
+  const { annotation } = await doc.page(match.page).annotations.create({
+    subtype: 'redact',
+    quadPoints: match.segments.map((segment) => segment.quad),
+    interiorColor: '#000000',
+  });
+  marks.push(annotation.ref);
+}
+
+await doc.redaction.apply({ annotations: marks });
+const redacted = await doc.download({ mode: 'rewrite' });`,
+    docs: { label: 'Read about redaction', href: '/docs/engine/documents/redaction' },
   },
 };
 

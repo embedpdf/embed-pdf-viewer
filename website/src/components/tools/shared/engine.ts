@@ -14,6 +14,20 @@ export function toolEngine(): Promise<LocalEngine> {
   return (engine ??= import('@embedpdf/engine').then(({ localEngine }) => localEngine()));
 }
 
+let signedRewrites: Promise<LocalEngine> | null = null;
+
+/**
+ * An engine like the tools' one that writes a signed file whole when asked, voiding its
+ * signatures, where the tools' engine refuses and keeps the signed version inside the file.
+ * Redaction needs it: that signed version still holds everything that was redacted. Loaded only
+ * for a signed file.
+ */
+export function signedRewriteEngine(): Promise<LocalEngine> {
+  return (signedRewrites ??= import('@embedpdf/engine').then(({ localEngine }) =>
+    localEngine({ signedDocumentPolicy: 'permit' }),
+  ));
+}
+
 /**
  * Load and start the engine once the page is idle, so a file dropped a moment later doesn't
  * wait for it. The drop zone works before then: a dropped file just waits for the engine.
