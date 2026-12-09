@@ -12,10 +12,12 @@ import {
  * The pages a write can add or remove an annotation on, reorder, or give
  * another `/NM`: the pages it names, for a kind listed here as touching
  * only those; none for an undo or a redo, whose pages were read by the
- * change it undoes; `'every'` for any other kind, one added later
- * included. A page's keys must be read before the first such write on it
- * (see `SyncTracker.beforeWrite`), so a kind is listed only where its writes
- * are known to stay on the pages it names.
+ * change it undoes, and none for a signature that completes, after which
+ * the sync starts over on the signed bytes (`SyncTracker.startOver`);
+ * `'every'` for any other kind, one added later included. A page's keys
+ * must be read before the first such write on it (see
+ * `SyncTracker.beforeWrite`), so a kind is listed only where its writes are
+ * known to stay on the pages it names.
  */
 export function pagesWrittenBy(
   request: WorkerJobRequest<PdfCoordinates>,
@@ -54,6 +56,10 @@ export function pagesWrittenBy(
     }
     case 'sync.apply':
       return pagesOfRecords(request.records);
+    // It writes no annotation of the document as it is: it installs the
+    // signed bytes, whose keys are read anew.
+    case 'signatures.complete':
+      return [];
     default:
       return 'every';
   }

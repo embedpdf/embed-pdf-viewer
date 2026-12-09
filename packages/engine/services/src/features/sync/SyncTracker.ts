@@ -26,6 +26,7 @@ import {
   type PdfCoordinates,
   type ResourceId,
   type SyncApplyResult,
+  type SyncBase,
   type SyncKey,
   type SyncKeyAssignment,
   type SyncLocalContext,
@@ -44,6 +45,7 @@ import {
 } from './internal/SyncSessionView';
 import { writeSyncPlan, type SyncWritten } from './internal/writeSyncPlan';
 import type { DocumentSession } from '../../document-session/DocumentSession';
+import { sha256HexOf, sha256HexOfFile } from '../../runtime/digest';
 import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
@@ -51,6 +53,7 @@ import { watchAnnotationWrites } from '../annotations/internal/identity/annotati
 import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { visibleBoxReader } from '../pages/PagesReader';
+import { SignatureReader } from '../signature';
 
 const trackers = new WeakMap<DocumentSession, SyncTracker>();
 
@@ -62,6 +65,12 @@ export function syncTrackerOf(session: DocumentSession): SyncTracker | undefined
 /** What one local write sent, for its caller to hand on. */
 export interface SyncLocalWrite {
   readonly opId: string;
+  /**
+   * The file the records belong to; `null` when no handler listened as the
+   * write was asked for: its records reach no one, so nothing is hashed
+   * for them.
+   */
+  readonly base: SyncBase | null;
   readonly records: SyncRecord[];
   readonly resources: Record<ResourceId, ArrayBuffer>;
   /**
@@ -108,9 +117,21 @@ export interface SyncApplied {
  *   ran, in its job;
  * - the bytes waiting records name, read before the annotation they belong
  *   to was removed: a record that shows again needs them.
+ *
+ * Every write of the document passes through here, also on a document
+ * that never syncs. So until something uses the sync ({@link use}), a step
+ * here that fails never fails the write: the sync is given up instead
+ * ({@link contained}), and the document goes on as one that keeps none.
  */
 export class SyncTracker implements SyncKeyTable {
   private state: SyncState = emptySyncState();
+  /**
+   * Whether the sync was used: a `doc.sync` call reached the document, or a
+   * write that was asked for once its sync had started.
+   */
+  private used = false;
+  /** Why the sync was given up, once it was: every `doc.sync` call is refused with it. */
+  private givenUp: EngineError | null = null;
   /** Key strings of the file as opened, of the pages read. */
   private readonly fileKeys = new Set<string>();
   /** The pages whose keys are read, by object number. */
@@ -137,6 +158,11 @@ export class SyncTracker implements SyncKeyTable {
   private stateBeforeJob: SyncState | null = null;
   /** Where the sync stood when the running write was asked for. */
   private ask: SyncJobAsk = SYNC_STARTED_AND_HEARD;
+  /**
+   * SHA-256 of the saved layer the document was opened with, `null` when it
+   * was opened with none; `undefined` until it is first needed.
+   */
+  private layerSha256: string | null | undefined;
 
   private constructor(
     private readonly runtime: PdfRuntimeModule,
@@ -159,23 +185,152 @@ export class SyncTracker implements SyncKeyTable {
     const tracker = new SyncTracker(runtime, session, fonts, syncSession);
     trackers.set(session, tracker);
     watchAnnotationWrites(session, {
-      minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
-      removing: (members) => tracker.noteRemoving(members),
-      shownAsAnother: (ref) => tracker.shownAsAnother(ref),
+      minted: (page, nm) => tracker.contained(() => tracker.minted.add(nameOnPage(page, nm))),
+      removing: (members) => tracker.contained(() => tracker.noteRemoving(members)),
+      // With no sync to ask, no annotation was made again by one.
+      shownAsAnother: (ref) => tracker.contained(() => tracker.shownAsAnother(ref)) ?? false,
     });
+  }
+
+  // --- a document that never syncs
+
+  /**
+   * A `doc.sync` call reached the document: from now on a step that fails
+   * fails its job. Refused when the sync was given up before.
+   */
+  use(): void {
+    if (this.givenUp) throw this.givenUp;
+    this.used = true;
+  }
+
+  /**
+   * Run a step every write of the document takes, and answer what it
+   * answers. While nothing has used the sync, a step that fails gives the
+   * sync up and answers `undefined`: the write goes on as on a document that
+   * keeps no sync. Once the sync is used the failure is the write's own: a
+   * write whose records can't be kept must not stand. A cancelled job stays
+   * cancelled either way. After the sync was given up, no step runs.
+   */
+  private contained<T>(step: () => T, signal?: AbortSignal): T | undefined {
+    if (this.givenUp) return undefined;
+    try {
+      return step();
+    } catch (error) {
+      if (this.used || signal?.aborted) throw error;
+      this.giveUp(error);
+      return undefined;
+    }
+  }
+
+  /**
+   * Give the sync up, for as long as the document is open: the table is
+   * let go, since a write may now run without it and leave it wrong.
+   */
+  private giveUp(cause: unknown): void {
+    const why = cause instanceof Error ? cause.message : String(cause);
+    this.givenUp = new EngineError(
+      EngineErrorCode.Unknown,
+      `sync: this document's sync can't be used, a step failed before its first use: ${why}`,
+      { cause, details: { reason: 'sync-unavailable' } },
+    );
+    this.writing = false;
+    this.forget();
+  }
+
+  // --- a document that takes new bytes
+
+  /**
+   * The document took new bytes (a signature completed): its sync starts
+   * over, as that of a document just opened on them. The keys, the
+   * revisions and the waiting records here were of the file before, which
+   * a copy opened on the new bytes never sees: with them, the two would
+   * name one annotation by two keys, and order its records differently.
+   * Each page's keys are read again at their first need, and the saved
+   * layer is part of the new bytes. Whether the sync was used stays.
+   */
+  startOver(): void {
+    if (this.givenUp) return;
+    this.forget();
+  }
+
+  /** Let go of everything kept of the file: the keys, the revisions, what waits. */
+  private forget(): void {
+    this.journal.keep();
+    this.state = emptySyncState();
+    this.stateBeforeJob = null;
+    this.pending = null;
+    this.fileKeys.clear();
+    this.readPages.clear();
+    this.everyPageRead = false;
+    this.refKeys.clear();
+    this.keyRefs.clear();
+    this.gone.clear();
+    this.bytes.clear();
+    this.minted.clear();
+    this.layerSha256 = undefined;
+  }
+
+  // --- the file the records belong to
+
+  /**
+   * The file as opened: the document's version, and the saved layer it was
+   * opened with. The keys and revisions here are relative to both, so a
+   * copy opened without that layer, or with another, is another file.
+   * After a signature completed, it is the signed file, which holds that
+   * layer's changes itself.
+   */
+  base(): SyncBase {
+    const version = new SignatureReader(this.runtime, this.session).version();
+    const layerSha256 = this.layerOpenedWith();
+    return layerSha256 ? { ...version, layerSha256 } : version;
+  }
+
+  /**
+   * The hash of the saved layer the document was opened with, worked out
+   * once, at its first need: a sync job, or a write a handler gets. A
+   * document that never syncs never hashes its layer. A layer file is read
+   * from disk, where it stays as opened for as long as the document is open:
+   * the document reads it in place.
+   */
+  private layerOpenedWith(): string | null {
+    if (this.layerSha256 !== undefined) return this.layerSha256;
+    const layer = this.session.source.layer;
+    if (!layer || layer.kind === 'fresh') return (this.layerSha256 = null);
+    if (layer.kind === 'artifact-file') {
+      return (this.layerSha256 = sha256HexOfFile(this.runtime, layer.path));
+    }
+    const { fn, mem } = this.runtime;
+    const bytes = layer.bytes instanceof Uint8Array ? layer.bytes : new Uint8Array(layer.bytes);
+    return (this.layerSha256 = sha256HexOf(fn, mem, bytes));
   }
 
   // --- the keys of the file as opened
 
   /**
-   * A write job is about to run: read the keys of `pages` not read yet, or
-   * of every page (`'every'`), while each is still as the file was opened.
-   * Until {@link writeEnded}, no other page is read: the write may change
-   * it first, so a lookup on a page not read yet fails the job instead.
+   * A write job is about to run: read the keys of the pages it can change
+   * (`pagesOf`) not read yet, or of every page (`'every'`), while each is
+   * still as the file was opened. Until {@link writeEnded}, no other page
+   * is read: the write may change it first, so a lookup on a page not read
+   * yet fails instead. `ask` is where the sync stood when the write was
+   * asked for.
+   *
+   * After the sync was given up, a write whose records a handler waits for
+   * is refused: its records can't be made. Any other write runs.
    */
-  beforeWrite(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
-    this.readKeysOf(pages, signal);
-    this.writing = true;
+  beforeWrite(
+    pagesOf: () => readonly PageRef[] | 'every',
+    ask: SyncJobAsk,
+    signal: AbortSignal,
+  ): void {
+    if (!ask.notStarted) this.used = true;
+    if (this.givenUp) {
+      if (!ask.notStarted && !ask.sendsNothing) throw this.givenUp;
+      return;
+    }
+    this.contained(() => {
+      this.readKeysOf(pagesOf(), signal);
+      this.writing = true;
+    }, signal);
   }
 
   /** The write job ended, done or failed. */
@@ -338,6 +493,7 @@ export class SyncTracker implements SyncKeyTable {
    * `ask` is where the sync stood when the write was asked for.
    */
   beginJob(ask: SyncJobAsk): void {
+    if (this.givenUp) return;
     this.stateBeforeJob = this.state;
     this.ask = ask;
     this.journal.begin();
@@ -346,6 +502,7 @@ export class SyncTracker implements SyncKeyTable {
 
   /** The job's transaction ended: kept, or dropped, which puts the table back as the job found it. */
   endJob(kept: boolean): void {
+    if (this.givenUp) return;
     const before = this.stateBeforeJob;
     this.stateBeforeJob = null;
     this.ask = SYNC_STARTED_AND_HEARD;
@@ -377,6 +534,10 @@ export class SyncTracker implements SyncKeyTable {
    * revisions only ({@link noteKeysOnly}).
    */
   noteChange(opId: string, items: readonly unknown[], signal: AbortSignal): void {
+    this.contained(() => this.noteLocalChange(opId, items, signal), signal);
+  }
+
+  private noteLocalChange(opId: string, items: readonly unknown[], signal: AbortSignal): void {
     const events = changeEvents({ items } as unknown as ChangeResult);
     if (events.length === 0) return;
     // While bytes of removed annotations are kept, the records' path runs:
@@ -425,6 +586,7 @@ export class SyncTracker implements SyncKeyTable {
     if (change.records.length === 0 && settled.length === 0) return;
     this.pending = {
       opId,
+      base: this.ask.sendsNothing ? null : this.base(),
       records: [...change.records],
       // No one gets them: no bytes to read.
       resources: this.ask.sendsNothing ? {} : this.bytesOf(change.records, view),

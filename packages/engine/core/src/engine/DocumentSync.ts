@@ -31,8 +31,21 @@ export interface SyncApplyOptions {
  * everything that differs from the file as opened is one snapshot.
  *
  * Records name each annotation by a key that is the same on every copy of
- * one file (`keyOf`, `refOf`), and belong to that file's version: `apply`
+ * one file (`keyOf`, `refOf`), and belong to that file as it was opened:
+ * its version, and the saved layer it was opened with (`SyncBase`). `apply`
  * refuses records of another.
+ *
+ * A signature that completes in the session moves the document to the
+ * signed file, and its sync starts over there, as on a copy opened on that
+ * file: the keys are the signed file's, `snapshot()` holds nothing, and
+ * records of the file before are refused.
+ *
+ * A document that never uses its sync is never refused a write for it. If
+ * a step of the sync fails before its first use, the sync is given up for
+ * as long as the document is open: from then on `apply`, `snapshot`,
+ * `keyOf` and `refOf` are refused with `details.reason:
+ * 'sync-unavailable'`, and so is a write asked for while an `onChange`
+ * handler listens, whose records can't be made. Every other write runs.
  */
 export interface DocumentSync {
   /**
@@ -49,7 +62,8 @@ export interface DocumentSync {
    *
    * Needs `doc.annotate.modify` and `doc.annotate.import`. Refused with
    * `Conflict` (`details.reason: 'other-version'`) when the change's `base`
-   * is not this document's version, and nothing is applied.
+   * is not this document's, its saved layer included, and nothing is
+   * applied.
    */
   apply(
     change: SyncChange | SyncSnapshot,

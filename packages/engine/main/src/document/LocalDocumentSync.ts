@@ -159,11 +159,13 @@ export class LocalSyncTable {
     // What waited for an annotation the write brought back is shown now,
     // as the sessions' that wrote it.
     if (facts.settled.length > 0) this.publishRemote(generateUuid(), facts.settled);
-    if (facts.records.length === 0) return;
+    // No base: no handler listened as the write was asked for.
+    const { base } = facts;
+    if (facts.records.length === 0 || !base) return;
     const change: SyncChange = {
       format: SYNC_CHANGE_FORMAT,
       version: SYNC_CHANGE_VERSION,
-      base: facts.base,
+      base,
       opId: facts.opId,
       records: facts.records,
       resources: bytesOf(facts.resources),
@@ -340,32 +342,38 @@ export class LocalDocumentSync implements DocumentSync {
 
 /**
  * `queue`, telling each write where the sync stood when it was asked for,
- * and `table` what each answer says of the sync: the keys an unlock read,
- * the records of a local write. Every job of the document goes through it,
- * whichever service sent it.
+ * and `table` what each answer says of the sync: the records of a local
+ * write. Every job of the document goes through it, whichever service sent
+ * it.
+ *
+ * A job gets the queue's own promise back, so its answer reaches its caller
+ * exactly when it would without the sync: a document that never syncs runs
+ * every call in the turns it ran in before. The table is the first to hear
+ * the answer, in the turn it arrives, so a write's records are known before
+ * its caller publishes the write's events.
  */
 export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): JobQueue {
   return {
-    enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> =>
-      AbortablePromise.run<R>(async (signal) => {
-        // The write is asked for at this call: a handler added after it doesn't get it.
-        const ask = table.ask();
-        const submission = queue.enqueue<R>({
-          ...spec,
-          buildPack: (jobId: JobId) => {
-            const built = spec.buildPack(jobId);
-            return built instanceof Promise
-              ? built.then((pack) => withSyncAsk(pack, ask))
-              : withSyncAsk(built, ask);
-          },
-        });
-        const onAbort = () => submission.abort(signal.reason);
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-        const payload = await submission;
-        table.notice(payload, ask.number);
-        return payload;
-      }),
+    enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> => {
+      // The write is asked for at this call: a handler added after it doesn't get it.
+      const ask = table.ask();
+      const submission = queue.enqueue<R>({
+        ...spec,
+        buildPack: (jobId: JobId) => {
+          const built = spec.buildPack(jobId);
+          return built instanceof Promise
+            ? built.then((pack) => withSyncAsk(pack, ask))
+            : withSyncAsk(built, ask);
+        },
+      });
+      // Heard here, before the caller that is handed the promise below. A
+      // job that was refused says nothing of the sync.
+      submission.then(
+        (payload) => table.notice(payload, ask.number),
+        () => undefined,
+      );
+      return submission;
+    },
   };
 }
 

@@ -1,7 +1,13 @@
 import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
-import type { PdfFunctions, PdfRuntimeMemory, Ptr } from '@embedpdf/engine-runtime';
+import type {
+  PdfFunctions,
+  PdfRuntimeMemory,
+  PdfRuntimeModule,
+  Ptr,
+} from '@embedpdf/engine-runtime';
 
 import { withScratchN } from './memory/scratch';
+import { U64_BYTES, pokeU64 } from './memory/u64';
 
 /** `EPDF_DIGEST_SHA256` from `public/epdf_digest.h`. */
 const EPDF_DIGEST_SHA256 = 1;
@@ -25,6 +31,31 @@ export function sha256Hex(
     for (const byte of mem.readBytes(outPtr, 32)) hex += byte.toString(16).padStart(2, '0');
     return hex;
   });
+}
+
+/**
+ * SHA-256 (hex) of a local file, read in ranges: the file is never held
+ * whole. Native Node runtimes only.
+ */
+export function sha256HexOfFile(runtime: PdfRuntimeModule, path: string): string {
+  const { fn, mem, fileAccess } = runtime;
+  const size = fileAccess.sizeOf(path);
+  const access = fileAccess.fromNodeFile(path);
+  try {
+    return withScratchN(mem, [4 * U64_BYTES, 32, U64_BYTES], ([rangePtr, outPtr, lenPtr]) => {
+      // The whole file as a byte range of two parts: all of it, then nothing.
+      [0, size, size, 0].forEach((value, part) => pokeU64(mem, rangePtr, value, part * U64_BYTES));
+      pokeU64(mem, lenPtr, 32);
+      if (!fn.EPDFSig_DigestFileRange(access.ptr, rangePtr, EPDF_DIGEST_SHA256, outPtr, lenPtr)) {
+        throw new EngineError(EngineErrorCode.Unknown, 'EPDFSig_DigestFileRange returned false');
+      }
+      let hex = '';
+      for (const byte of mem.readBytes(outPtr, 32)) hex += byte.toString(16).padStart(2, '0');
+      return hex;
+    });
+  } finally {
+    access.close();
+  }
 }
 
 /** SHA-256 (hex) of bytes held outside the runtime's memory. */

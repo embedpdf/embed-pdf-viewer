@@ -516,7 +516,7 @@ describe('doc.sync lookups', () => {
     await doc.close();
   });
 
-  test('a write whose kind leaves out a page it changes fails, naming the page, and reads none', async () => {
+  test('on a document that syncs, a write whose kind leaves out a page it changes fails, naming the page, and reads none', async () => {
     const quiet = await open(two);
     const asOpened = await fileKeys(quiet);
     await quiet.close();
@@ -530,6 +530,9 @@ describe('doc.sync lookups', () => {
       },
       { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
     );
+    // The sync is in use: without it the write goes on, and the document
+    // keeps no sync (sync-never-used.test.ts).
+    doc.sync.onChange(() => undefined);
     vi.mocked(readPageKeys).mockClear();
     // As if the update named no page.
     vi.mocked(pagesWrittenBy).mockImplementationOnce(() => []);

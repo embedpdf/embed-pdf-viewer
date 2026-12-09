@@ -544,21 +544,23 @@ export class WorkerHost {
       const written = this.sessionWrittenBy(msg);
       // The fonts before the first write are what the next one compares to.
       if (written && this.options.reportEveryFontChange) trackFontChanges(this.runtime, written);
+      // Where the document's sync stood when the write was asked for.
+      const syncAsk = {
+        notStarted: 'syncNotStarted' in msg && msg.syncNotStarted === true,
+        sendsNothing: 'syncSendsNothing' in msg && msg.syncSendsNothing === true,
+      };
       // The sync's keys of each page the write can change are read before
       // it runs, while the page is as the file was opened: outside the
       // write's transaction, so they stay read when it is dropped. No other
       // page is read until the job ends.
       if (written && msg.kind !== 'shutdown') {
         writtenSync = syncTrackerOf(written);
-        writtenSync?.beforeWrite(pagesWrittenBy(msg), ctrl.signal);
+        writtenSync?.beforeWrite(() => pagesWrittenBy(msg), syncAsk, ctrl.signal);
       }
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
         sync = syncTrackerOf(transacted);
-        sync?.beginJob({
-          notStarted: 'syncNotStarted' in msg && msg.syncNotStarted === true,
-          sendsNothing: 'syncSendsNothing' in msg && msg.syncSendsNothing === true,
-        });
+        sync?.beginJob(syncAsk);
       }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.
@@ -1126,6 +1128,8 @@ export class WorkerHost {
     if (result.status === 'already-completed') {
       return wirePack({ tag: 'signatures.complete', result });
     }
+    // The session is on new bytes: its sync starts over on them.
+    syncTrackerOf(session)?.startOver();
     // The install already advanced the mutation sequence; finishMutation
     // only adds the (now empty) layer artifact for layer sessions.
     return this.finishMutation(session, { tag: 'signatures.complete', result }, req.artifactPath);
@@ -2916,12 +2920,13 @@ export class WorkerHost {
   private syncWriteOf(
     session: DocumentSession,
   ): { facts: SyncWriteFacts; transfer: ArrayBuffer[] } | null {
-    const local = syncTrackerOf(session)?.takeLocalWrite();
-    if (!local) return null;
+    const tracker = syncTrackerOf(session);
+    const local = tracker?.takeLocalWrite();
+    if (!tracker || !local) return null;
     return {
       facts: {
         opId: local.opId,
-        base: new SignatureReader(this.runtime, session).version(),
+        ...(local.base ? { base: local.base } : {}),
         records: local.records,
         resources: local.resources,
         settled: this.writtenInPageSpace(session, local.settled),
@@ -2948,13 +2953,18 @@ export class WorkerHost {
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
     const tracker = this.requireSyncTracker(session, req.docId);
-    // Records of another file name other annotations: none is applied.
-    const version = new SignatureReader(this.runtime, session).version();
-    if (version.sha256 !== req.base.sha256 || version.sizeBytes !== req.base.sizeBytes) {
+    // Records of another file name other annotations: none is applied. A
+    // copy opened with another saved layer, or with none, is another file.
+    const base = tracker.base();
+    if (
+      base.sha256 !== req.base.sha256 ||
+      base.sizeBytes !== req.base.sizeBytes ||
+      base.layerSha256 !== req.base.layerSha256
+    ) {
       throw new EngineError(
         EngineErrorCode.Conflict,
         'sync: the records belong to another version of the file',
-        { details: { reason: 'other-version', expected: req.base, actual: version } },
+        { details: { reason: 'other-version', expected: req.base, actual: base } },
       );
     }
     const applied = tracker.apply(req.records, req.resources, req.limits, signal);
@@ -2974,9 +2984,12 @@ export class WorkerHost {
     signal: AbortSignal,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
-    const { records, resources } = this.requireSyncTracker(session, req.docId).snapshot(signal);
-    const base = new SignatureReader(this.runtime, session).version();
-    return wirePack({ tag: 'sync.snapshot', base, records, resources }, Object.values(resources));
+    const tracker = this.requireSyncTracker(session, req.docId);
+    const { records, resources } = tracker.snapshot(signal);
+    return wirePack(
+      { tag: 'sync.snapshot', base: tracker.base(), records, resources },
+      Object.values(resources),
+    );
   }
 
   /** `doc.sync.keyOf`: the key of the annotation `ref` names, its page's keys read first if they aren't yet. */
@@ -3007,6 +3020,8 @@ export class WorkerHost {
         `document ${docId} was not opened to keep its sync`,
       );
     }
+    // A `doc.sync` call: the sync is used from here on, or refused if it was given up.
+    tracker.use();
     return tracker;
   }
 

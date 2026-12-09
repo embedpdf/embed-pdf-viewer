@@ -89,7 +89,7 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
-import type { SyncApplyResult, SyncKey, SyncRecord } from '../sync/types';
+import type { SyncApplyResult, SyncBase, SyncKey, SyncRecord } from '../sync/types';
 import type { WireAnnotationBundle } from '../transfer/AnnotationBundle';
 import type { AnnotationImportResult } from '../transfer/annotationImport';
 import type { BundleImportPages, ResourceId } from '../transfer/bundle';
@@ -280,8 +280,12 @@ export interface SyncOpenRequest {
  */
 export interface SyncWriteFacts {
   opId: string;
-  /** The file the records belong to, as the document is on it now. */
-  base: BaseVersionInfo;
+  /**
+   * The file the records belong to, as the document is on it now. Left out
+   * when no handler listened as the write was asked for
+   * (`syncSendsNothing`): the records reach no one.
+   */
+  base?: SyncBase;
   records: SyncRecord[];
   resources: Record<ResourceId, ArrayBuffer>;
   /**
@@ -757,7 +761,7 @@ export interface SyncApplyWorkerRequest extends WriteJobFields {
   docId: string;
   layerName?: string;
   /** The file the records belong to: refused, with nothing applied, when the document is on another. */
-  base: BaseVersionInfo;
+  base: SyncBase;
   records: SyncRecord[];
   resources: Record<ResourceId, ArrayBuffer>;
   /** The limits the records must stay within; the defaults otherwise. */
@@ -1945,7 +1949,7 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | {
       tag: 'sync.snapshot';
       /** The file the records belong to. */
-      base: BaseVersionInfo;
+      base: SyncBase;
       records: SyncRecord[];
       resources: Record<ResourceId, ArrayBuffer>;
     }
