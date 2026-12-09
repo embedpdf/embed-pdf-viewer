@@ -552,7 +552,12 @@ export function createFieldWrites(
         allow('form.repair');
         const { signal, ...repair } = options ?? {};
         const run = () => (options ? ctx.doc.forms.repair(repair) : ctx.doc.forms.repair());
-        return enqueue(() => ctx.cancellable(signal, run()), options);
+        const repaired = await enqueue(() => ctx.cancellable(signal, run()), options);
+        // The engine answers with counts: the fields as they are now come with the read its
+        // `forms.repaired` started, and the call resolves to a form that shows them. The repair
+        // is done by now, so the caller's cancel and the document's close only end the wait.
+        await ctx.cancellable(signal, ctx.whileOpen(fields.settled())).catch(() => undefined);
+        return repaired;
       },
     } satisfies Partial<FormCapability>,
   };

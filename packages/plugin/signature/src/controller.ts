@@ -35,7 +35,7 @@ export function createSignatureController(ctx: SignatureContext) {
   // Writes: the sign-here target, validation data, sealing, visual fills, the destination rule,
   // and sealing as the last step.
   const target = createTarget(ctx, services, reads);
-  const validationInfo = createValidationInfo(ctx, services, reads, validation);
+  const validationInfo = createValidationInfo(ctx, services, reads, validation, signatures);
   const signing = createSigning(ctx, services, reads, target, signatures, validationInfo);
   const fills = createFills(ctx, services, reads, target);
   const placement = createPlacement(ctx, services, reads, signing, fills);

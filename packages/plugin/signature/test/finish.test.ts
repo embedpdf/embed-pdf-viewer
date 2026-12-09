@@ -113,6 +113,8 @@ async function open(config: SignatureConfig = {}, answers: FormAnswers = {}) {
           : null,
     getSnapshot: () => ({ fields: answers.shownFields ?? shown.fields }),
     refresh: vi.fn(async () => undefined),
+    // Nothing of the form is being read: a signing has no read of it to wait for.
+    whenSynced: async () => undefined,
     getWidgets: () =>
       answers.shownMarked ? shown.widgets.map((row) => ({ ...row, hasMark: true })) : shown.widgets,
     commitDraftTexts: vi.fn(async () => {

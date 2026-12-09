@@ -43,7 +43,9 @@ verbs that do work, and events. A plugin talks to the engine only through
    nothing.
 5. A verb calls the engine and returns. The engine publishes the confirmed
    event before the call resolves, so the verb's `await` already sees its own
-   write: no refetch, no waiting, no hand-made events.
+   write: no refetch, no waiting, no hand-made events. The one wait is for a
+   read the write's own event started in a mirror, such as the one after a
+   signing ([`state-and-sync.md`](./state-and-sync.md#a-write-a-mirror-reads-for)).
 6. Every event fires from exactly one place. Fact events carry
    `event.origin` as it is; no plugin builds an origin by hand. Loads announce
    `onResynced`.
