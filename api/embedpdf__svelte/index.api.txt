@@ -675,7 +675,8 @@ SearchHit [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): 
 SearchHitFilter [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchHitFilter{ readonly page?: PageRef | number; }
 SearchLayer [SvelteComponent] (from packages/framework/svelte/src/search/SearchLayer.svelte): props SearchLayerProps
 SearchLayerProps [InterfaceDeclaration] (from packages/framework/svelte/src/search/props.ts): export interface SearchLayerProps{ onHitClick?: (hit: SearchHit) => void; }
-SearchOptions [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; }
+SearchLimit [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchLimit{ matches?: number; pages?: number; }
+SearchOptions [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; readonly slice?: SearchLimit; }
 SearchProgress [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchProgress{ readonly pagesSearched: number; readonly pageCount: number; }
 SearchProgressChangedEvent [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchProgressChangedEvent extends SearchProgress{ readonly hitCount: number; }
 SearchQuery [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchQuery{ text: string; regex?: boolean; matchCase?: boolean; wholeWord?: boolean; matchDiacritics?: boolean; ignoreWhitespace?: boolean; }
