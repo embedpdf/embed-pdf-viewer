@@ -1,5 +1,6 @@
 import type { LocalDocumentFontsService } from './DocumentFontsService';
 import type { DocumentHandle } from './DocumentHandle';
+import type { DocumentSync } from './DocumentSync';
 import { hasLocalEngineBrand } from './localEngineBrand';
 import type { LocalPageHandle } from './LocalPageHandle';
 import type { PieceInfoService } from './PieceInfoService';
@@ -43,6 +44,11 @@ export interface LocalDocumentHandle extends DocumentHandle {
    * `{ kind: 'artifact', bytes }`.
    */
   downloadLayer(): AbortablePromise<Uint8Array>;
+  /**
+   * The document's annotations as records, to keep its copies on other
+   * devices the same: each local write out, records from elsewhere in.
+   */
+  readonly sync: DocumentSync;
 }
 
 /**

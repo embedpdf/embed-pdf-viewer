@@ -227,6 +227,22 @@ export function unwritableValuesOf(
 }
 
 /**
+ * The create `data` becomes as an import writes it, on the page it is on:
+ * values no write can make are left out, as an import leaves them out. Its
+ * links (`reply`, a popup's `parent`) are left out too, for the caller to
+ * link. Refused with `InvalidArg` when one of those values is a field
+ * every create needs. `label` names it in a refusal.
+ */
+export function writableDraftOf(data: Annotation, label: string): AnnotationDraft {
+  const where = { label, details: {} };
+  const unwritable = unwritableValuesOf(data);
+  if (unwritable === 'item') {
+    throw new EngineError(EngineErrorCode.InvalidArg, `${label}: a value no write can make`);
+  }
+  return draftOf(data, [...fieldMarkersOf(data), ...unwritable], (page) => page, where);
+}
+
+/**
  * The create `data` becomes, checked against its kind's create schema.
  * `where` names it in the refusal: its label, and what the error's details
  * say of it.

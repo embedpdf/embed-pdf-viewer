@@ -6,6 +6,7 @@
  * between the devices, with or without a server that sets `n` and answers,
  * and checks that every device ends the same.
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { Annotation } from '../../src/annotation/kinds';
 import { deletedWith } from '../../src/annotation/relationships';
 import type { DocumentEvent } from '../../src/events/DocumentEvent';
@@ -14,9 +15,14 @@ import type { AnnotationRef } from '../../src/identity/AnnotationRef';
 import { pageRefsEqual, toPageRef, type PageRef } from '../../src/identity/PageRef';
 import { planSyncAnswer } from '../../src/sync/answer';
 import { decodeSyncKey, encodeSyncKey, pageOfSyncKey } from '../../src/sync/key';
-import { planLocalChange } from '../../src/sync/local';
+import { keysOnlyChangeOf, planLocalChange, type SyncKeysOnlyChange } from '../../src/sync/local';
 import { planSyncApply, syncLinksOf, type SyncPlan, type SyncWrite } from '../../src/sync/plan';
-import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
+import {
+  recordsOf,
+  syncAnnotationOf,
+  type SyncLocalChange,
+  type SyncLocalContext,
+} from '../../src/sync/records';
 import { compareSyncRevisions, FILE_REVISION } from '../../src/sync/revision';
 import type { SyncAuthorContext } from '../../src/sync/rights';
 import {
@@ -252,11 +258,16 @@ export class SimFile {
 
 /**
  * A step a device can undo and redo: a delete, with what it took as it
- * was, or an update, with the fields it wrote as they were and as it wrote
- * them.
+ * was and each annotation a popup it took showed, as the delete left it;
+ * or an update, with the fields it wrote as they were and as it wrote them.
  */
 type SimStep =
-  | { readonly kind: 'delete'; readonly key: string; readonly members: SimAnnotation[] }
+  | {
+      readonly kind: 'delete';
+      readonly key: string;
+      readonly members: SimAnnotation[];
+      readonly parents: SimAnnotation[];
+    }
   | {
       readonly kind: 'update';
       readonly key: string;
@@ -294,6 +305,8 @@ export class SimDevice {
   private minted = 0;
   private edits = 0;
   private ticks = 0;
+  /** How many changes needed no record (see {@link keysOnlyChangeOf}), each checked against its records. */
+  keysOnlyChanges = 0;
 
   constructor(
     readonly session: string,
@@ -547,7 +560,23 @@ export class SimDevice {
   private commit(events: DocumentEvent[]): SimChange {
     this.edits += 1;
     const opId = `${this.session}-op${this.edits}`;
-    const change = recordsOf(events, this.state, this.context);
+    // A change that needs no record must leave what its records leave: the
+    // records are made from the same names, and both are compared.
+    const minted: string[] = [];
+    const keysOnly = this.answered
+      ? null
+      : keysOnlyChangeOf(events, this.state, {
+          ...this.context,
+          mintName: () => {
+            const name = this.mintName();
+            minted.push(name);
+            return name;
+          },
+        });
+    const change = recordsOf(events, this.state, {
+      ...this.context,
+      mintName: () => minted.shift() ?? this.mintName(),
+    });
     for (const { ref, key } of change.keys) {
       const refString = annotationKey(ref);
       const previous = this.refKeys.get(refString);
@@ -563,6 +592,7 @@ export class SimDevice {
       answered: this.answered,
       document: this.view,
     });
+    if (keysOnly) this.checkKeysOnly(keysOnly, change, plan);
     if (this.answered && change.records.length > 0) {
       this.unansweredOps.set(
         opId,
@@ -571,6 +601,35 @@ export class SimDevice {
     }
     this.carryOut(plan);
     return { opId, records: change.records };
+  }
+
+  /** What a change left from its keys alone is what its records left. */
+  private checkKeysOnly(
+    keysOnly: SyncKeysOnlyChange,
+    change: SyncLocalChange,
+    plan: SyncPlan,
+  ): void {
+    const stateOf = (state: SyncState) =>
+      JSON.stringify({
+        keys: [...state.keys],
+        waiting: [...state.waiting],
+        unconfirmed: [...state.unconfirmed],
+        unanswered: [...state.unanswered],
+        keptAside: [...state.keptAside],
+        waitingBytes: state.waitingBytes,
+      });
+    if (plan.writes.length > 0) {
+      throw new Error(`${this.session}: a change that needs no record wrote ${plan.writes.length}`);
+    }
+    if (stateOf(keysOnly.state) !== stateOf(plan.state)) {
+      throw new Error(
+        `${this.session}: the state from keys alone differs:\n${stateOf(keysOnly.state)}\n${stateOf(plan.state)}`,
+      );
+    }
+    if (JSON.stringify(keysOnly.keys) !== JSON.stringify(change.keys)) {
+      throw new Error(`${this.session}: the keys from keys alone differ`);
+    }
+    this.keysOnlyChanges += 1;
   }
 
   private attribution(): Record<string, unknown> {
@@ -728,8 +787,17 @@ export class SimDevice {
       annotation.ref,
     ).map((member) => this.annotations.get(annotationKey(member.ref))!);
     const ordered = [annotation, ...closure.filter((member) => member !== annotation)];
-    steps.push({ kind: 'delete', key, members: ordered.map(clone) });
+    const members = ordered.map(clone);
     for (const member of ordered) this.take(member);
+    const taken = new Set(ordered.map((member) => annotationKey(member.ref)));
+    const parents = ordered.flatMap((member) => {
+      const parent =
+        member.subtype === 'popup' && member.parent && !taken.has(annotationKey(member.parent))
+          ? this.annotations.get(annotationKey(member.parent))
+          : undefined;
+      return parent ? [clone(parent)] : [];
+    });
+    steps.push({ kind: 'delete', key, members, parents });
     const refs = ordered.map((member) => member.ref);
     return this.commit([
       this.event('annotations.deleted', annotation.page, {
@@ -791,13 +859,19 @@ export class SimDevice {
   }
 
   /**
-   * Put back what a delete took, as it was. A link to an annotation that
-   * sync has made again since, under another ref, is made to that ref, by
-   * its key. Not made when an annotation of it is back already, or when a
-   * popup of it would be its parent's second.
+   * Put back what a delete took, as it was. A reply's link to an annotation
+   * that sync has made again since, under another ref, is made to that ref,
+   * by its key. Not made when an annotation of it is back already, or when
+   * an annotation a popup of it showed is not as the delete left it (gone,
+   * changed, or showing another popup): a popup comes back with its link,
+   * or not at all.
    */
   private restore(step: Extract<SimStep, { kind: 'delete' }>): SimChange | null {
-    const { members } = step;
+    const { members, parents } = step;
+    for (const parent of parents) {
+      const now = this.annotations.get(annotationKey(parent.ref));
+      if (!now || !isDeepStrictEqual(now, parent)) return null;
+    }
     const refs = new Set(members.map((member) => annotationKey(member.ref)));
     const relinked = (ref: AnnotationRef): AnnotationRef => {
       if (refs.has(annotationKey(ref)) || this.annotations.has(annotationKey(ref))) return ref;
@@ -807,15 +881,11 @@ export class SimDevice {
     const restored = members.map((member) => {
       const copy = clone(member);
       if (copy.reply) copy.reply = { ...copy.reply, to: relinked(copy.reply.to) };
-      if (copy.parent) copy.parent = relinked(copy.parent);
       return copy;
     });
     for (const member of restored) {
       const key = this.refKeys.get(annotationKey(member.ref))!;
       if (this.annotations.has(annotationKey(member.ref)) || this.keyRefs.has(key)) return null;
-      if (member.subtype === 'popup' && member.parent && !refs.has(annotationKey(member.parent))) {
-        if (this.annotations.get(annotationKey(member.parent))?.popup) return null;
-      }
     }
     for (const member of restored) {
       this.annotations.set(annotationKey(member.ref), member);

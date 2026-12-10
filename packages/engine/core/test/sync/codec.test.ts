@@ -67,6 +67,15 @@ describe('stringifySyncChange and parseSyncChange', () => {
     expect(await parseSyncChange(stringifySyncChange(original))).toEqual(original);
   });
 
+  it('give back the saved layer of a file version, when it has one', async () => {
+    const layered = { ...(await change()) };
+    layered.base = { ...layered.base, layerSha256: 'b'.repeat(64) };
+    expect(await parseSyncChange(stringifySyncChange(layered))).toEqual(layered);
+    expect((await parseSyncChange(stringifySyncChange(await change()))).base).not.toHaveProperty(
+      'layerSha256',
+    );
+  });
+
   it('refuse text that is no change of this format', async () => {
     const cases: Array<(value: Record<string, any>) => void> = [
       (value) => (value.format = 'other'),
@@ -74,6 +83,9 @@ describe('stringifySyncChange and parseSyncChange', () => {
       (value) => (value.extra = true),
       (value) => (value.base = { sha256: 'nope', sizeBytes: 1 }),
       (value) => (value.base = { sha256: 'a'.repeat(64), sizeBytes: -1 }),
+      (value) => (value.base = { ...value.base, layerSha256: 'nope' }),
+      (value) => (value.base = { ...value.base, layerSha256: null }),
+      (value) => (value.base = { ...value.base, layer: 'b'.repeat(64) }),
       (value) => (value.opId = ''),
       (value) => (value.records = {}),
       (value) => (value.records[0].extra = 1),

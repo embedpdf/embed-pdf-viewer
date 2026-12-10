@@ -20,6 +20,7 @@ import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
 import { pdfPageCountOf } from './internal/write/stampDrawing';
 import { annotationRefOf } from './internal/identity/annotationName';
+import { annotationWriteWatcherOf } from './internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from './internal/identity/resolveAnnotIndexRaw';
 import { prepareCreate } from './internal/mutations/prepareCreate';
 import { annotationIndexByName, nameTakenError } from './internal/read/annotationIndexByName';
@@ -82,6 +83,12 @@ export interface BatchCreate {
       };
   /** A copied file attachment's file dates, kept in either attribution. */
   readonly fileDates?: Pick<AttachmentFileInfo, 'createdAt' | 'modifiedAt'>;
+  /**
+   * Write its `nm` even when another annotation of the page has it: an
+   * annotation written on another device, which names it as that device
+   * did. Every other create needs a free name.
+   */
+  readonly keepsTakenName?: boolean;
   /** Names the create in an error, such as `import: item 3`. */
   readonly label?: string;
 }
@@ -148,13 +155,17 @@ export class AnnotationBatchApplier {
       const given = labelled(create.label, () =>
         prepareCreate(create.draft, create.resources, ctx),
       );
-      labelled(create.label, () => this.claimName(given.nm, record, claimed));
+      if (!create.keepsTakenName) {
+        labelled(create.label, () => this.claimName(given.nm, record, claimed));
+      }
       // A create of your own left without a name gets a fresh one, never
       // taken: no claim needed. `nm: null` asks for none.
-      const draft =
-        given.nm !== undefined || create.attribution.kind !== 'stamp'
-          ? given
-          : { ...given, nm: generateUuidV7() };
+      let draft = given;
+      if (given.nm === undefined && create.attribution.kind === 'stamp') {
+        const nm = generateUuidV7();
+        draft = { ...given, nm };
+        annotationWriteWatcherOf(this.session)?.minted(record.pageObjectNumber, nm);
+      }
       if (create.objectNumber !== undefined) {
         labelled(create.label, () => this.session.claimObjectNumber(create.objectNumber!));
       }

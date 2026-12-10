@@ -207,16 +207,21 @@ function assertManifest(
   }
 }
 
+const BASE_FIELDS = ['sha256', 'sizeBytes', 'layerSha256'];
+
 function assertBase(base: unknown): void {
   if (
     !isRecord(base) ||
-    Object.keys(base).some((field) => field !== 'sha256' && field !== 'sizeBytes') ||
+    Object.keys(base).some((field) => !BASE_FIELDS.includes(field)) ||
     typeof base.sha256 !== 'string' ||
     !SHA256_PATTERN.test(base.sha256) ||
     !Number.isSafeInteger(base.sizeBytes) ||
-    (base.sizeBytes as number) < 0
+    (base.sizeBytes as number) < 0 ||
+    // The saved layer the file was opened with: left out, or a hash.
+    ('layerSha256' in base &&
+      (typeof base.layerSha256 !== 'string' || !SHA256_PATTERN.test(base.layerSha256)))
   ) {
-    invalid('change', 'its base is not a file version: { sha256, sizeBytes }');
+    invalid('change', 'its base is not a file version: { sha256, sizeBytes, layerSha256? }');
   }
 }
 

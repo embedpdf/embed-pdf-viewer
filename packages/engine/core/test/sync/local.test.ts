@@ -108,3 +108,44 @@ describe('planLocalChange', () => {
     expect(on.state.waiting.has('named:3:n-other')).toBe(true);
   });
 });
+
+describe('keysOnlyChangeOf', () => {
+  const SQUARE = 'named:7:file-square';
+
+  it('leaves for a create and an update what their records leave: a revision for each key', () => {
+    const on = device();
+    on.create({});
+    on.update(SQUARE, { contents: 'changed' });
+    on.update(SQUARE, { contents: 'again' });
+    // The device checks each one against the state its records leave.
+    expect(on.keysOnlyChanges).toBe(3);
+    expect(on.state.keys.get(SQUARE)).toEqual({ rev: { n: 2, session: 'me' }, deleted: false });
+  });
+
+  it('needs the records of a delete, an undo, a reply and a popup', () => {
+    const changes = [
+      (on: SimDevice) => on.create({ replyTo: NOTE }),
+      (on: SimDevice) => on.create({ popupOf: SQUARE }),
+      (on: SimDevice) => on.update(REPLY, { contents: 'changed' }),
+      (on: SimDevice) => on.delete(SQUARE),
+      (on: SimDevice) => {
+        on.delete(SQUARE);
+        return on.undo();
+      },
+    ];
+    for (const change of changes) {
+      const on = device();
+      expect(change(on)).not.toBeNull();
+      expect(on.keysOnlyChanges).toBe(0);
+    }
+  });
+
+  it('needs the records of any change while something waits', () => {
+    const on = device();
+    on.delete(NOTE);
+    expect(on.state.waiting.size).toBeGreaterThan(0);
+    on.update(SQUARE, { contents: 'changed' });
+    on.create({});
+    expect(on.keysOnlyChanges).toBe(0);
+  });
+});

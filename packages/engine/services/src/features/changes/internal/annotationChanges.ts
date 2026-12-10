@@ -41,6 +41,7 @@ import { valuesEqual } from '../../../shared/valuesEqual';
 import { AnnotationCopier } from '../../annotations/AnnotationCopier';
 import { AnnotationImporter } from '../../annotations/AnnotationImporter';
 import { AnnotationMutator } from '../../annotations/AnnotationMutator';
+import { annotationWriteWatcherOf } from '../../annotations/internal/identity/annotationWriteWatch';
 import {
   openAnnotAtRaw,
   resolveAnnotIndexRaw,
@@ -419,9 +420,12 @@ export function removeAnnotation(ctx: ChangeContext, step: AnnotationRemoveStep)
 }
 
 /**
- * Brings back what a delete removed, at the same numbers and positions. Skipped
- * when its page is gone or it is back already. It takes the authority its
- * delete took over each owner of what comes back.
+ * Brings back what a delete removed, at the same numbers and positions, and a
+ * popup with its link to the annotation it shows. Skipped when its page is
+ * gone, when it is back already, at its own number or as another object, or
+ * when an annotation a popup of it links to again is not as the delete left
+ * it. It takes the authority its delete took over each owner of what comes
+ * back.
  */
 export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreStep): Done {
   const before = tryListPage(ctx, step.page);
@@ -430,14 +434,28 @@ export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreSt
   if (before.some((annotation) => annotationKey(annotation.ref) === annotationKey(root))) {
     return leftAlone(ctx, 'annotations.restore');
   }
+  // Back already as another object: sync made it again, in the later state
+  // another device gave it. Putting this one back as well would show it
+  // twice; removing the copy sync made would take that later work from every
+  // device, and removing this one once it is back would be a write after a
+  // revert. So the whole step is left alone, with what went with the
+  // annotation: each of those comes back from its own record.
+  const watcher = annotationWriteWatcherOf(ctx.session);
+  if (watcher && step.members.some((member) => watcher.shownAsAnother(member))) {
+    return leftAlone(ctx, 'annotations.restore');
+  }
+  // A popup comes back with its link to the annotation it shows, or not at
+  // all. When that annotation changed since the delete, linking it would put
+  // its dictionary back over that change, and the popup alone would be half
+  // the step; so the whole step is left alone.
+  if (step.unlinked.length > 0 && !unchangedSince(ctx.runtime, ctx.session, step.unlinked)) {
+    return leftAlone(ctx, 'annotations.restore');
+  }
   const { pageIndex, pageObjectNumber } = ctx.session.resolvePageRef(step.page);
   importAnnots(ctx.runtime, ctx.session.requireDocPtr(), pageIndex, step.capture);
   ctx.session.invalidateDerived();
-  // A popup the delete took from an annotation that stayed links to it again,
-  // when that annotation is as the delete left it.
-  if (step.unlinked.length > 0 && unchangedSince(ctx.runtime, ctx.session, step.unlinked)) {
-    revertObjects(ctx.runtime, ctx.session, step.unlinked);
-  }
+  // A popup the delete took from an annotation that stayed links to it again.
+  if (step.unlinked.length > 0) revertObjects(ctx.runtime, ctx.session, step.unlinked);
   const after = listPage(ctx, pageObjectNumber);
   const restored = step.members.map((ref) => {
     const found = after.find((annotation) => annotationKey(annotation.ref) === annotationKey(ref));

@@ -470,6 +470,7 @@ export type {
   SyncAnnotation,
   SyncAnswer,
   SyncApplyResult,
+  SyncBase,
   SyncChange,
   SyncDrop,
   SyncDropReason,
@@ -505,8 +506,8 @@ export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './syn
 export { recordsOf, syncAnnotationOf } from './sync/records';
 export type { SyncApplyInput, SyncPlan, SyncWrite } from './sync/plan';
 export { planSyncApply, syncLinksOf } from './sync/plan';
-export type { SyncLocalChangeInput } from './sync/local';
-export { planLocalChange } from './sync/local';
+export type { SyncKeysOnlyChange, SyncLocalChangeInput } from './sync/local';
+export { keysOnlyChangeOf, planLocalChange } from './sync/local';
 export type { SyncAnswerInput } from './sync/answer';
 export { answeredRecordOf, planSyncAnswer } from './sync/answer';
 export type { SyncAuthor, SyncAuthorContext, SyncRightsVerdict } from './sync/rights';

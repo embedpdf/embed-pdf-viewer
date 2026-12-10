@@ -59,13 +59,17 @@ const firstFrom =
 
 describe('the sync gate with no server', () => {
   it('ends every device the same after random edits delivered in any order, some twice', () => {
+    let keysOnly = 0;
     for (const seed of seedsToRun()) {
       withSeed(seed, (random) => {
         const network = new SyncNetwork({ devices: 2 + random.int(3) });
         randomRun(network, random, { edits: 40 + random.int(60), repeat: 0.25 });
         network.expectConverged();
+        for (const device of network.devices) keysOnly += device.keysOnlyChanges;
       });
     }
+    // Each device checked every change that needed no record against its records.
+    expect(keysOnly).toBeGreaterThan(0);
   });
 
   it('two devices change one annotation: the later revision stands on both', () => {
@@ -213,6 +217,42 @@ describe('the sync gate with no server', () => {
     for (const device of network.devices) {
       expect(device.annotationAt(filePopup)?.contents).toBe('kept');
       expect(device.annotationAt(madeKey)).toBeNull();
+    }
+  });
+
+  it("an undo of a popup's delete comes back with its link to the note, or not at all: left alone when the note changed since", () => {
+    const since: [string, (device: SimDevice) => SimChange | null][] = [
+      ['changed', (device) => device.update(NOTE, { contents: 'changed' })],
+      ['another popup', (device) => device.create({ popupOf: NOTE })],
+    ];
+    // On another device: a change on the device that undoes is its last
+    // step, which its undo takes back first.
+    for (const [what, write] of since) {
+      const network = new SyncNetwork({ devices: 2 });
+      network.edit(0, (device) => device.delete(NOTE_POPUP));
+      network.deliverAll(new Random(1));
+      network.edit(1, write);
+      network.deliverAll(new Random(2));
+      expect(
+        network.edit(0, (device) => device.undo()),
+        what,
+      ).toBeNull();
+      network.deliverAll(new Random(3));
+      network.expectConverged();
+      for (const device of network.devices) {
+        expect(device.annotationAt(NOTE_POPUP), what).toBeNull();
+        expect(device.annotationAt(NOTE)!.popup === null, what).toBe(what === 'changed');
+      }
+    }
+    // The note as the delete left it: the popup comes back linked, on every device.
+    const network = new SyncNetwork({ devices: 2 });
+    network.edit(0, (device) => device.delete(NOTE_POPUP));
+    network.deliverAll(new Random(1));
+    expect(network.edit(0, (device) => device.undo())).not.toBeNull();
+    network.deliverAll(new Random(2));
+    network.expectConverged();
+    for (const device of network.devices) {
+      expect(device.annotationAt(NOTE)!.popup).toEqual(device.annotationAt(NOTE_POPUP)!.ref);
     }
   });
 
