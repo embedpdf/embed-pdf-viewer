@@ -32,6 +32,14 @@ export function baseName(name: string): string {
   return trimmed || 'Untitled';
 }
 
+/** `text` as part of a file name: no character a file system refuses, one space between words. */
+export function fileNameSafe(text: string): string {
+  return text
+    .replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** A size the way a file manager shows it: `840 KB`, `2.3 MB`. */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

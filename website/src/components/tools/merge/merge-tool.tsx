@@ -40,6 +40,7 @@ import { clearHandedFile, peekHandedFile, type HandedFile } from '../shared/hand
 import { NextSteps } from '../shared/next-steps';
 import { savedFile, saveFile, type SavedFile } from '../shared/save-file';
 import { TOOL_ANCHOR } from '../shared/tool-anchor';
+import { downloadViewerWhole } from '../shared/viewer-download';
 
 const ToolViewer = dynamic(
   () => import('../shared/tool-viewer').then((module) => module.ToolViewer),
@@ -398,7 +399,7 @@ export function MergeTool() {
       if (!viewer) return;
       setSavingEdits(true);
       try {
-        const file = savedFile(await viewer.documents.download(), phase.file.name);
+        const file = savedFile(await downloadViewerWhole(viewer), phase.file.name);
         if (edited.current) URL.revokeObjectURL(edited.current.url);
         edited.current = file;
         saveFile(file);
