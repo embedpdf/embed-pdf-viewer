@@ -51,6 +51,15 @@ const TEXT_READ_CONCURRENCY = 8;
 /** An open-ended focus: settles to the page's real last character once its geometry loads. */
 const OPEN_END = Number.MAX_SAFE_INTEGER;
 
+/**
+ * How many pages' text geometry stays loaded while nothing holds them: no
+ * layer shows them and the selection is not on them. A page's geometry is
+ * every glyph's box, about a megabyte for a full page of text, so keeping
+ * each visited page would grow by that for every page read. A page come back
+ * to is read again (a few milliseconds in the engine).
+ */
+export const KEPT_TEXT_LAYOUTS = 16;
+
 /** Everything the read model derives from one state object, built once per state. */
 interface ReadModel {
   readonly snapshot: SelectionSnapshot;
@@ -110,6 +119,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
       const current = state().selection;
       if (current) recompute(current);
     },
+    keep: KEPT_TEXT_LAYOUTS,
   });
 
   /** A page's snapshot while it is loaded and current: a page whose re-read
@@ -130,6 +140,41 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
     return geometry.ensureLoaded(page).catch(() => {
       /* refused or failed: nothing to paint, and a later call retries */
     });
+  }
+
+  /** Warm a page's geometry and keep it loaded until the returned function runs. */
+  function hold(page: PageRef): () => void {
+    const release = geometry.hold(page);
+    void ensureLoaded(page);
+    return release;
+  }
+
+  // ── the selection's own pages stay loaded ──
+  // `recompute` builds the segments of every page of the span from its
+  // geometry, at each move of an end: those pages are held while the
+  // selection stands on them, so one is never let go under it.
+  const spanHolds = new Map<PageObjectNumber, () => void>();
+  function holdSpan(selection: SelectionRange | null): void {
+    const wanted = new Map<PageObjectNumber, PageRef>();
+    if (selection) {
+      const anchorIndex = pageIndexOf(selection.anchor.page);
+      const focusIndex = pageIndexOf(selection.focus.page);
+      if (anchorIndex >= 0 && focusIndex >= 0) {
+        const last = Math.max(anchorIndex, focusIndex);
+        for (let i = Math.min(anchorIndex, focusIndex); i <= last; i++) {
+          const page = pageAtIndex(i);
+          if (page) wanted.set(page.objectNumber, page);
+        }
+      }
+    }
+    for (const [pageObjectNumber, release] of spanHolds) {
+      if (wanted.has(pageObjectNumber)) continue;
+      spanHolds.delete(pageObjectNumber);
+      release();
+    }
+    for (const [pageObjectNumber, page] of wanted) {
+      if (!spanHolds.has(pageObjectNumber)) spanHolds.set(pageObjectNumber, geometry.hold(page));
+    }
   }
 
   // ── the range model ──
@@ -283,6 +328,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
 
   // ── events, derived from each state change ──
   ctx.state.onChange(({ previous, next }) => {
+    if (previous.selection !== next.selection) holdSpan(next.selection);
     if (previous.selection === next.selection && previous.segments === next.segments) return;
     const model = readModel();
     changed.emit({ range: model.snapshot.range, pages: model.pages });
@@ -520,6 +566,7 @@ export function createSelectionController(ctx: PluginContext<SelectionModel, Sel
 
     // ── host lens ──
     ensureLoaded,
+    hold,
     isLoaded: (page) => geometry.getStatus(page) === 'ready',
     isOverText: (page, point) => {
       const textLayout = geometryFor(page);

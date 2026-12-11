@@ -40,11 +40,12 @@
 
   // Warm this page's text geometry as soon as it's on screen, so the first press can hit-test
   // without waiting for the engine. Nothing warms without the `doc.text.select` permission.
+  // It is held while the page is shown: the plugin lets go of pages nothing holds.
   $effect(() => {
     const lens = selection.current;
     const ref = page.ref;
     if (!lens) return;
-    void lens.ensureLoaded(ref);
+    return lens.hold(ref);
   });
 
   // Unset, the color is the accent at 35%, the accent variables included.
