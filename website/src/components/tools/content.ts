@@ -10,6 +10,7 @@ export type ToolSlug =
   | 'pdf-merge'
   | 'pdf-split'
   | 'pdf-organize'
+  | 'pdf-annotate'
   | 'pdf-redact'
   | 'pdf-metadata-editor'
   | 'pdf-outline-editor'
@@ -47,6 +48,13 @@ export const TOOLS: readonly ToolInfo[] = [
     name: 'Organize PDF',
     summary: 'Put the pages in a new order, rotate or delete them, or add pages from another PDF.',
     next: 'Rearrange its pages',
+  },
+  {
+    slug: 'pdf-annotate',
+    href: '/tools/pdf-annotate',
+    name: 'Annotate PDF',
+    summary: 'Highlight text, draw, write on the page, and add notes, shapes and stamps.',
+    next: 'Annotate it',
   },
   {
     slug: 'pdf-redact',
@@ -112,9 +120,9 @@ export interface ToolPageCopy {
 export const TOOLS_INDEX = {
   metaTitle: 'Free, Open Source PDF Tools in Your Browser | EmbedPDF',
   metaDescription:
-    'Free, open source PDF tools that run in your browser: merge, split, organize and redact PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
+    'Free, open source PDF tools that run in your browser: merge, split, organize, annotate and redact PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
   heading: { lead: 'Open source PDF tools,', accent: 'free in your browser' },
-  lede: 'Merge, split, organize and redact PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
+  lede: 'Merge, split, organize, annotate and redact PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
 } as const;
 
 /** Said once under every tool, and true: the engine runs on the visitor's device. */
@@ -388,6 +396,96 @@ await doc.pages.delete([pages[2].ref]);
 // Written whole, so the deleted page is really gone.
 const organized = await doc.download({ mode: 'rewrite' });`,
     docs: { label: 'Read about pages', href: '/docs/engine/documents/pages' },
+  },
+};
+
+export const ANNOTATE_COPY: ToolPageCopy = {
+  slug: 'pdf-annotate',
+  metaTitle: 'Annotate PDF: Highlight, Draw and Add Notes, Free and Private | EmbedPDF',
+  metaDescription:
+    'Highlight and underline text, draw, add text, notes, comments, shapes and stamps to a PDF in your browser, then download it. Free, no upload and no sign-up: your file never leaves your device.',
+  heading: { lead: 'Annotate', accent: 'PDF files' },
+  lede: 'Highlight, underline, draw and write on the pages, and leave notes and comments. Your annotations open in any PDF app, and your file never leaves your device.',
+  drop: {
+    title: 'Drop your PDF here',
+    button: 'Choose a PDF',
+    hint: 'It opens ready to annotate, with the tools above the pages.',
+  },
+  steps: [
+    {
+      title: 'Add your PDF',
+      body: 'Drop it on the page or choose it. It opens with the annotation tools above the pages.',
+    },
+    {
+      title: 'Annotate the pages',
+      body: 'Pick a tool, then highlight text, draw, type on the page or add a note. Shapes and Insert have more.',
+    },
+    {
+      title: 'Save and download',
+      body: 'Press Save and download. Your annotations are saved in the PDF, where any PDF app shows them.',
+    },
+  ],
+  questions: [
+    {
+      question: 'How do I annotate a PDF?',
+      answer:
+        'Drop your PDF on this page. Pick a tool above the pages: Highlight and select text to highlight it, Draw to write by hand, Text to type on the page, or Note to leave a comment. When you are done, press Save and download.',
+    },
+    {
+      question: 'Which annotations can I add?',
+      answer:
+        'Highlights, underlines, strikeouts and squiggly lines on text; freehand drawing and a highlighter pen; text boxes, callouts and text to insert or replace; notes and links. Shapes has rectangles, circles, lines, arrows and polygons, and Insert has stamps, images and your signature.',
+    },
+    {
+      question: 'Will my annotations show in other PDF apps?',
+      answer:
+        'Yes. Every annotation is a standard PDF annotation, so Adobe Acrobat, Preview, Edge, Chrome and other PDF apps show it, and people can reply to it, change it or delete it there.',
+    },
+    {
+      question: 'Can I change or delete an annotation?',
+      answer:
+        'Yes. Select it to move or resize it, change its color, thickness or font, or delete it. Undo takes back your last change. This works for annotations that were already in the file too.',
+    },
+    {
+      question: 'Can I add comments and replies?',
+      answer:
+        'Yes. Every annotation can have a comment, and anyone can reply to it. The comments panel lists every thread in page order, and selecting one goes to its place in the document.',
+    },
+    {
+      question: 'Can I annotate a signed or password-protected PDF?',
+      answer:
+        'Yes. A file with a password asks for it first, and the saved file keeps the password. In a signed PDF your annotations are saved after the signature, and the signed version stays in the file as it was. Whether a PDF app still calls the signature valid depends on whether the signer allowed annotations.',
+    },
+    ...SHARED_QUESTIONS,
+  ],
+  developer: {
+    title: 'Add PDF annotation to your own app',
+    body: 'This page is the open source EmbedPDF viewer in its Annotate mode. Behind it, every highlight, note and drawing is a standard PDF annotation that the engine reads and writes, in the browser or in Node.',
+    filename: 'annotate.ts',
+    code: `import { localEngine } from '@embedpdf/engine';
+
+const engine = localEngine();
+const doc = await engine.open({ kind: 'bytes', bytes });
+
+// Highlight every match of a phrase
+const { matches } = await doc.search.query({ text: 'total amount' });
+for (const match of matches) {
+  await doc.page(match.page).annotations.create({
+    subtype: 'highlight',
+    quadPoints: match.segments.map((segment) => segment.quad),
+  });
+}
+
+// A note on the first page
+const { pages } = await doc.pages.list();
+await doc.page(pages[0].ref).annotations.create({
+  subtype: 'text',
+  rect: { x: 500, y: 72, width: 20, height: 20 },
+  contents: 'Is this total right?',
+});
+
+const annotated = await doc.download();`,
+    docs: { label: 'Read about annotations', href: '/docs/engine/annotations' },
   },
 };
 
