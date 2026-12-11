@@ -177,6 +177,8 @@ export const sv: Locale = {
         previous: 'Föregående sida',
         first: 'Första sidan',
         last: 'Sista sidan',
+        screenDown: 'Nästa skärm',
+        screenUp: 'Föregående skärm',
         goTo: 'Gå till sida',
       },
       find: 'Hitta',

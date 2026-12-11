@@ -176,6 +176,8 @@ export const nl: Locale = {
         previous: 'Vorige pagina',
         first: 'Eerste pagina',
         last: 'Laatste pagina',
+        screenDown: 'Volgend scherm',
+        screenUp: 'Vorig scherm',
         goTo: 'Ga naar pagina',
       },
       find: 'Zoeken',
