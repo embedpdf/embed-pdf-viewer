@@ -47,6 +47,7 @@ import {
   type WasmSourceOptions,
   type WorkerSource,
 } from './wasm-source';
+import type { EngineHostSettings, EngineMemoryOptions } from './engine-options';
 import type { EngineWorkerInit } from './worker/bootstrap';
 import { nextJobId } from './worker/jobIds';
 import type { JobId } from './worker/protocol';
@@ -63,6 +64,7 @@ export type { Transport } from './transport/Transport';
 export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';
 export { LazyTransport } from './transport/LazyTransport';
 export type { WorkerRequest, WorkerResponse } from './worker/protocol';
+export type { EngineHostSettings, EngineMemoryOptions } from './engine-options';
 export type { EngineWorkerInit } from './worker/bootstrap';
 export { LocalDocumentAnnotationsService } from './document/LocalDocumentAnnotationsService';
 export { LocalDocumentPagesService } from './document/LocalDocumentPagesService';
@@ -80,6 +82,8 @@ export type { ResolvedWasmSource, WasmSourceOptions, WorkerSource } from './wasm
 export interface CreateLocalEngineOptions extends Omit<LocalEngineOptions, 'transport'> {
   /** Forwarded to @embedpdf/engine-runtime when the runtime is created. */
   runtime?: CreatePdfRuntimeOptions;
+  /** What the engine keeps in its memory between jobs. See {@link EngineMemoryOptions}. */
+  memory?: EngineMemoryOptions;
 }
 
 /**
@@ -90,7 +94,7 @@ export interface CreateLocalEngineOptions extends Omit<LocalEngineOptions, 'tran
  * first operation, inside the engine's {@link LazyTransport}.
  */
 export function createLocalEngine(options: CreateLocalEngineOptions = {}): LocalEngine {
-  const transport = new LazyTransport(() => startInlineTransport(options.runtime));
+  const transport = new LazyTransport(() => startInlineTransport(options.runtime, {}, options));
   return LocalEngine.fromTransport({
     transport,
     concurrency: options.concurrency,
@@ -154,6 +158,7 @@ export function createLocalEngineWithWorker(
 function workerBoot(
   delivery: WorkerSource | undefined,
   wasmOptions: WasmSourceOptions,
+  host?: EngineHostSettings,
 ): {
   spawn: () => Promise<Transport>;
   lazyOptions: LazyTransportOptions;
@@ -170,7 +175,7 @@ function workerBoot(
       !wasmOptions.wasmBinary
     ) {
       const ready = resolveWasmSourceAsync(wasmOptions).then((wasm) => {
-        postWorkerInit(delivery, wasm);
+        postWorkerInit(delivery, wasm, host);
         return watchWorkerReady(delivery);
       });
       void ready.catch(() => {});
@@ -179,7 +184,7 @@ function workerBoot(
         lazyOptions: { onAbandon: () => delivery.terminate() },
       };
     }
-    postWorkerInit(delivery, resolveWasmSource(wasmOptions));
+    postWorkerInit(delivery, resolveWasmSource(wasmOptions), host);
     const ready = watchWorkerReady(delivery);
     // A dormant engine must not surface an unhandled rejection if the worker
     // init-errors before anything boots; spawn() re-awaits the original.
@@ -208,7 +213,7 @@ function workerBoot(
             ? await resolveWasmSourceAsync(wasmOptions)
             : resolveWasmSource(wasmOptions);
       const spawned = await createEngineWorker(delivery, configuredUrl);
-      postWorkerInit(spawned.worker, wasm);
+      postWorkerInit(spawned.worker, wasm, host);
       try {
         const transport = await BrowserWorkerTransport.spawn(spawned.worker);
         spawned.destroy();
@@ -242,9 +247,10 @@ function workerBoot(
   };
 }
 
-function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource): void {
+function postWorkerInit(worker: Worker, wasm: ResolvedWasmSource, host?: EngineHostSettings): void {
   const init: EngineWorkerInit = { kind: 'init', wasmUrl: wasm.wasmUrl };
   if (wasm.wasmBinary) init.wasmBinary = wasm.wasmBinary;
+  if (host?.memory) init.memory = host.memory;
   worker.postMessage(init, wasm.wasmBinary ? [wasm.wasmBinary] : []);
 }
 
@@ -380,6 +386,14 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
   defaultFallbackFonts?: boolean;
   /** WorkerQueue concurrency (default 1). */
   concurrency?: number;
+  /**
+   * What the engine keeps in its memory between jobs: parsed pages (384 MB by
+   * default) and decoded images (128 MB). The worker's WebAssembly memory grows
+   * to hold them and is not given back while the worker lives, so an app that
+   * reads documents of thousands of pages can set them lower, for a smaller
+   * worker and a little more parsing when a page is come back to.
+   */
+  memory?: EngineMemoryOptions;
   /** Custom raster encoder (thumbnails / image export). */
   imageEncoder?: LocalImageEncoder;
   /**
@@ -430,8 +444,8 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
  */
 export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine {
   const boot = runsInThisThread(options)
-    ? { spawn: () => startInlineTransport(options.runtime, options), lazyOptions: {} }
-    : workerBoot(options.worker, options);
+    ? { spawn: () => startInlineTransport(options.runtime, options, options), lazyOptions: {} }
+    : workerBoot(options.worker, options, options);
   const transport = new LazyTransport(async () => {
     // Spawn and font fetches run in parallel; nothing queued by the caller can
     // reach the worker until this factory resolves.
@@ -480,9 +494,12 @@ export function localEngine(options: LocalEngineRecipeOptions = {}): LocalEngine
 async function startInlineTransport(
   runtime: CreatePdfRuntimeOptions = {},
   wasm: WasmSourceOptions = {},
+  host: EngineHostSettings = {},
 ): Promise<Transport> {
   const { createInlineTransport } = await import('#inline-transport');
-  return createInlineTransport(runtime, () => resolveDefaultWasmSource(wasm));
+  return createInlineTransport(runtime, () => resolveDefaultWasmSource(wasm), {
+    memory: host.memory,
+  });
 }
 
 /**
