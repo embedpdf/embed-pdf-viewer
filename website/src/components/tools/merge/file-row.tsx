@@ -12,10 +12,10 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react';
 import type { CSSProperties, KeyboardEvent, PointerEvent } from 'react';
 
-import { formatPageRanges } from './files';
-import type { Thumbnail } from './merge';
 import { PagePicker } from './page-picker';
 import { formatSize, pageCountLabel } from '../shared/files';
+import { formatPageRanges } from '../shared/page-ranges';
+import type { Thumbnail } from '../shared/page-source';
 import { UnlockForm } from '../shared/unlock-form';
 
 export type EntryState =

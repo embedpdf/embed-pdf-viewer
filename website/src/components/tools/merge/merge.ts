@@ -8,21 +8,17 @@ import {
 } from '@embedpdf/engine';
 
 import { blankPdf } from './blank-pdf';
-import { outlineCopy } from './outline-copy';
 import { baseName } from '../shared/files';
 import { downloadWhole, openPdf } from '../shared/open-pdf';
-
-/** A first-page picture for a file's row; `revoke` frees it when the row goes. */
-export interface Thumbnail {
-  readonly url: string;
-  readonly revoke: () => void;
-}
+import { outlineCopy } from '../shared/outline-copy';
+import type { Thumbnail } from '../shared/page-source';
 
 /** What a dropped PDF turned out to be. */
 export type Inspection =
   | {
       readonly kind: 'ready';
       readonly pageCount: number;
+      /** The first page, for the file's row; freed when the row goes. */
       readonly thumbnail: Thumbnail | null;
       /** It holds a signature, which the merged file can't keep valid. */
       readonly signed: boolean;
@@ -50,9 +46,6 @@ export interface MergeResult {
 }
 
 const THUMBNAIL_WIDTH = 120;
-
-/** The page picker's pages: wide enough to stay sharp at twice the size they're shown. */
-const PICKER_THUMBNAIL_WIDTH = 180;
 
 /**
  * Open with a copy: the browser engine takes over the buffer it's given, and the row keeps its
@@ -84,39 +77,6 @@ export async function inspectPdf(
   } finally {
     await doc.close().catch(() => {});
   }
-}
-
-/** A file held open while its pages are chosen: how many there are, and a picture of each. */
-export interface PageSource {
-  readonly pageCount: number;
-  thumbnail(index: number): Promise<Thumbnail | null>;
-  close(): Promise<void>;
-}
-
-/** Open a file for the page picker; close it when the picker closes. */
-export async function openPageSource(
-  engine: Engine,
-  bytes: Uint8Array,
-  password?: string,
-): Promise<PageSource> {
-  const doc = await openCopy(engine, bytes, password);
-  const { pages, pageCount } = await doc.pages.list();
-  return {
-    pageCount,
-    thumbnail: (index) => {
-      const page = pages[index];
-      if (!page) return Promise.resolve(null);
-      return doc
-        .page(page.ref)
-        .render.image({
-          viewport: { kind: 'width', width: PICKER_THUMBNAIL_WIDTH },
-          format: 'webp',
-        })
-        .then((image) => image.objectUrl())
-        .catch(() => null);
-    },
-    close: () => doc.close().catch(() => {}),
-  };
 }
 
 /**

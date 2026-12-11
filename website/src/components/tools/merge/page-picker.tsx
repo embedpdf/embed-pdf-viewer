@@ -6,84 +6,22 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type Dispatch,
   type FormEvent,
   type MouseEvent,
-  type SetStateAction,
 } from 'react';
 
-import { formatPageRanges, parsePageRanges } from './files';
-import { loadMerge } from './load-merge';
-import type { PageSource, Thumbnail } from './merge';
 import { toolEngine } from '../shared/engine';
+import { usePageGrid, type GridSpacing } from '../shared/page-grid';
+import { formatPageRanges, parsePageRanges } from '../shared/page-ranges';
+import { openPageSource } from '../shared/page-source';
 
 const range = (count: number) => Array.from({ length: count }, (_, index) => index);
 
-/** The grid, in px: the narrowest a page may be, the space around and between pages. */
-const MIN_PAGE_WIDTH = 92;
-const GAP = 12;
-const PADDING = 12;
-/** Under each page: its number, and the space above it. */
-const LABEL_HEIGHT = 24;
-/** Rows made beyond the ones in view, so a short scroll finds pages already there. */
-const EXTRA_ROWS = 2;
-/** The most pictures kept at once; the ones furthest from view are freed first. */
-const KEEP_PICTURES = 120;
-
-interface GridLayout {
-  readonly columns: number;
-  readonly pageWidth: number;
-  /** From the top of one row to the top of the next. */
-  readonly rowStep: number;
-  readonly height: number;
-}
-
-/** Columns of at least {@link MIN_PAGE_WIDTH} that fill `width`, and the rows they make. */
-function gridLayout(width: number, pageCount: number): GridLayout {
-  const inner = Math.max(0, width - 2 * PADDING);
-  const columns = Math.max(2, Math.floor((inner + GAP) / (MIN_PAGE_WIDTH + GAP)));
-  const pageWidth = (inner - GAP * (columns - 1)) / columns;
-  const rowStep = (pageWidth * 4) / 3 + LABEL_HEIGHT + GAP;
-  const rows = Math.ceil(pageCount / columns);
-  return { columns, pageWidth, rowStep, height: 2 * PADDING + rows * rowStep - GAP };
-}
-
-/** The pages in view, `first` up to `end`. */
-interface InView {
-  readonly first: number;
-  readonly end: number;
-}
-
-/** Over {@link KEEP_PICTURES}, free the pictures furthest from the pages in view. */
-function freeFarPictures(
-  drawn: Map<number, Thumbnail>,
-  { first, end }: InView,
-  setPictures: Dispatch<SetStateAction<ReadonlyMap<number, string>>>,
-) {
-  const extra = drawn.size - KEEP_PICTURES;
-  if (extra <= 0) return;
-  const middle = (first + end) / 2;
-  const furthest = [...drawn.keys()]
-    .filter((index) => index < first || index >= end)
-    .sort((left, right) => Math.abs(right - middle) - Math.abs(left - middle))
-    .slice(0, extra);
-  for (const index of furthest) {
-    drawn.get(index)?.revoke();
-    drawn.delete(index);
-  }
-  setPictures((current) => {
-    const next = new Map(current);
-    for (const index of furthest) next.delete(index);
-    return next;
-  });
-}
-
-/** What a page that couldn't be drawn keeps: its placeholder, and no second try. */
-const NOT_DRAWN: Thumbnail = { url: '', revoke: () => {} };
+/** The grid, in px: at least 92 px a page, with its number under it. */
+const SPACING: GridSpacing = { minPageWidth: 92, gap: 12, padding: 12, labelHeight: 24 };
 
 /**
  * The pages of one file, to choose which go into the merge. Every page is in until it's left
@@ -91,9 +29,8 @@ const NOT_DRAWN: Thumbnail = { url: '', revoke: () => {} };
  * put back with a tap (Shift takes the pages between too), or the pages are typed, `1-3, 8`:
  * the quick way through a long file.
  *
- * A file can have hundreds of pages, so the grid only makes the rows in view (and a few around
- * them), and draws pictures only for pages on screen, one at a time, while the file stays open.
- * Pictures far from view are freed again.
+ * A file can have hundreds of pages: the grid only makes and draws the pages in view
+ * ({@link usePageGrid}).
  */
 export function PagePicker({
   name,
@@ -117,93 +54,12 @@ export function PagePicker({
   const fieldId = useId();
   const lastTapped = useRef<number | null>(null);
 
-  // ── The grid's size and scroll, and the pages they put in view ──────────────────────────────
-  const scroller = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ width: 0, height: 0, top: 0 });
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    const measure = () =>
-      setView((current) => ({
-        ...current,
-        width: element.clientWidth,
-        height: element.clientHeight,
-      }));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  const layout = gridLayout(view.width, pageCount);
-  const measured = view.width > 0;
-  const firstRow = Math.max(0, Math.floor((view.top - PADDING) / layout.rowStep) - EXTRA_ROWS);
-  const lastRow = Math.floor((view.top + view.height - PADDING) / layout.rowStep) + EXTRA_ROWS;
-  const first = measured ? firstRow * layout.columns : 0;
-  const end = measured ? Math.min(pageCount, (lastRow + 1) * layout.columns) : 0;
-
-  // ── Pictures: drawn for the pages in view, one at a time, the furthest freed ────────────────
-  const [pictures, setPictures] = useState<ReadonlyMap<number, string>>(new Map());
-  const [unavailable, setUnavailable] = useState(false);
-  const source = useRef<PageSource | null>(null);
-  const drawn = useRef(new Map<number, Thumbnail>());
-  const inView = useRef<InView>({ first: 0, end: 0 });
-  const drawing = useRef(false);
-  inView.current = { first, end };
-
-  const draw = useCallback(async () => {
-    if (drawing.current || !source.current) return;
-    drawing.current = true;
-    const opened = source.current;
-    for (;;) {
-      // The next page in view without a picture; what's in view may have moved since the last.
-      const { first: from, end: to } = inView.current;
-      let next = -1;
-      for (let index = from; index < to; index++) {
-        if (!drawn.current.has(index)) {
-          next = index;
-          break;
-        }
-      }
-      if (next < 0 || source.current !== opened) break;
-      const picture = await opened.thumbnail(next);
-      if (source.current !== opened) {
-        picture?.revoke();
-        break;
-      }
-      drawn.current.set(next, picture ?? NOT_DRAWN);
-      if (picture) setPictures((current) => new Map(current).set(next, picture.url));
-      freeFarPictures(drawn.current, inView.current, setPictures);
-    }
-    drawing.current = false;
-  }, []);
-
-  useEffect(() => {
-    let closed = false;
-    const pictureCache = drawn.current;
-    void Promise.all([loadMerge(), toolEngine()])
-      .then(([{ openPageSource }, engine]) => openPageSource(engine, bytes, password))
-      .then((opened) => {
-        if (closed) return void opened.close();
-        source.current = opened;
-        void draw();
-      })
-      .catch(() => setUnavailable(true));
-    return () => {
-      closed = true;
-      const opened = source.current;
-      source.current = null;
-      pictureCache.forEach((picture) => picture.revoke());
-      pictureCache.clear();
-      setPictures(new Map());
-      void opened?.close();
-    };
-  }, [bytes, password, draw]);
-
-  // Other pages in view: draw what they're missing.
-  useEffect(() => {
-    void draw();
-  }, [first, end, draw]);
+  const loadSource = useCallback(
+    () => toolEngine().then((engine) => openPageSource(engine, bytes, password)),
+    [bytes, password],
+  );
+  const grid = usePageGrid({ pageCount, loadSource, spacing: SPACING });
+  const { layout, measured, first, end, unavailable } = grid;
 
   // ── Choosing ────────────────────────────────────────────────────────────────────────────────
   // The typed pages follow the taps, except while they're being typed, and while what was typed
@@ -319,18 +175,15 @@ export function PagePicker({
       )}
 
       <div
-        ref={scroller}
-        onScroll={(event) => {
-          const top = event.currentTarget.scrollTop;
-          setView((current) => (current.top === top ? current : { ...current, top }));
-        }}
+        ref={grid.scroller}
+        onScroll={grid.onScroll}
         className="h-[min(440px,60svh)] overflow-y-auto border-y border-[#E6EAF2] bg-white"
       >
         <div className="relative" style={{ height: measured ? layout.height : 0 }}>
           {range(end - first).map((offset) => {
             const index = first + offset;
             const on = chosen.has(index);
-            const picture = pictures.get(index);
+            const picture = grid.pictureOf(index);
             return (
               <button
                 key={index}
@@ -338,11 +191,7 @@ export function PagePicker({
                 aria-pressed={on}
                 aria-label={`Page ${index + 1}${on ? '' : ', left out'}`}
                 onClick={(event) => tap(index, event)}
-                style={{
-                  top: PADDING + Math.floor(index / layout.columns) * layout.rowStep,
-                  left: PADDING + (index % layout.columns) * (layout.pageWidth + GAP),
-                  width: layout.pageWidth,
-                }}
+                style={grid.cellBox(index)}
                 className="focus-visible:outline-ep-blue group absolute flex flex-col items-center gap-1.5 rounded-lg focus-visible:outline-2"
               >
                 <span

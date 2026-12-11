@@ -8,6 +8,8 @@
 
 export type ToolSlug =
   | 'pdf-merge'
+  | 'pdf-split'
+  | 'pdf-organize'
   | 'pdf-redact'
   | 'pdf-metadata-editor'
   | 'pdf-outline-editor'
@@ -31,6 +33,20 @@ export const TOOLS: readonly ToolInfo[] = [
     name: 'Merge PDF',
     summary: 'Put several PDFs together into one file, in the order you choose.',
     next: 'Merge it with other PDFs',
+  },
+  {
+    slug: 'pdf-split',
+    href: '/tools/pdf-split',
+    name: 'Split PDF',
+    summary: 'Separate a PDF into several files: every page, every few pages, or where you choose.',
+    next: 'Split it',
+  },
+  {
+    slug: 'pdf-organize',
+    href: '/tools/pdf-organize',
+    name: 'Organize PDF',
+    summary: 'Put the pages in a new order, rotate or delete them, or add pages from another PDF.',
+    next: 'Rearrange its pages',
   },
   {
     slug: 'pdf-redact',
@@ -96,9 +112,9 @@ export interface ToolPageCopy {
 export const TOOLS_INDEX = {
   metaTitle: 'Free, Open Source PDF Tools in Your Browser | EmbedPDF',
   metaDescription:
-    'Free, open source PDF tools that run in your browser: merge and redact PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
+    'Free, open source PDF tools that run in your browser: merge, split, organize and redact PDFs, edit metadata and bookmarks, and manage attachments. No upload and no sign-up: your files never leave your device.',
   heading: { lead: 'Open source PDF tools,', accent: 'free in your browser' },
-  lede: 'Merge and redact PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
+  lede: 'Merge, split, organize and redact PDFs, edit their details and bookmarks, and manage attachments. No upload, no account and no watermark.',
 } as const;
 
 /** Said once under every tool, and true: the engine runs on the visitor's device. */
@@ -201,6 +217,176 @@ const doc = await engine.open({ kind: 'bytes', bytes: first });
 
 await doc.pages.insert(second);
 const merged = await doc.download();`,
+    docs: { label: 'Read about pages', href: '/docs/engine/documents/pages' },
+  },
+};
+
+export const SPLIT_COPY: ToolPageCopy = {
+  slug: 'pdf-split',
+  metaTitle: 'Split PDF: Separate or Extract PDF Pages Free | EmbedPDF',
+  metaDescription:
+    'Split a PDF into several files in your browser: every page, every few pages, at each bookmark, or right where you click. Free, no upload and no sign-up: your file never leaves your device.',
+  heading: { lead: 'Split', accent: 'PDF files' },
+  lede: 'Split a PDF into separate files: every page, every few pages, at each chapter, or right where you click. Free, and your file never leaves your device.',
+  drop: {
+    title: 'Drop your PDF here',
+    button: 'Choose a PDF',
+    hint: 'Its pages show straight away. Press the scissors between two pages to split there.',
+  },
+  steps: [
+    {
+      title: 'Add your PDF',
+      body: 'Drop it on the page or choose it. Its pages show straight away.',
+    },
+    {
+      title: 'Choose where to split',
+      body: 'Press the scissors between two pages to split there, or split at every page, every few pages or each bookmark.',
+    },
+    {
+      title: 'Split and download',
+      body: 'Press Split. One new PDF downloads straight away; several come together in one zip file.',
+    },
+  ],
+  questions: [
+    {
+      question: 'How do I split a PDF?',
+      answer:
+        'Drop your PDF on this page. Press the scissors between two pages wherever a new PDF should start, then press Split. The new PDFs download together in one zip file.',
+    },
+    {
+      question: 'How do I split a PDF into single pages?',
+      answer:
+        'Choose Every 1 page above the pages, then press Split. Each page becomes a PDF of its own. To keep pages together in twos or threes, change the 1.',
+    },
+    {
+      question: 'How do I extract pages from a PDF?',
+      answer:
+        'Type the pages you want in the Pages in each PDF box, like 3-7, and press Save pages 3–7 as a PDF. Pages you don’t type are left out. Each range you type becomes a PDF of its own, so 1-3, 8-10 makes two.',
+    },
+    {
+      question: 'Can I split a PDF into chapters?',
+      answer:
+        'Yes, when it has bookmarks. Choose At each bookmark, and each top-level bookmark starts a new PDF, named after it. Pages before the first bookmark, such as a cover, become a PDF of their own.',
+    },
+    {
+      question: 'What happens to bookmarks and form fields?',
+      answer:
+        'Each new PDF keeps the bookmarks that go to its pages. Comments and form fields stay on their pages, with what was filled in.',
+    },
+    {
+      question: 'Can I split a password-protected PDF?',
+      answer:
+        'Yes. Enter the password when the tool asks for it. It’s only used on your device to open the file, and the new PDFs have no password.',
+    },
+    {
+      question: 'Can I split a signed PDF?',
+      answer:
+        'Yes, and the pages look the same, but a digital signature only covers the file it was made in. The new PDFs don’t carry it.',
+    },
+    {
+      question: 'Will the quality of my pages change?',
+      answer:
+        'No. Pages are copied as they are, with their fonts and images. Nothing is compressed or converted.',
+    },
+    ...SHARED_QUESTIONS,
+  ],
+  developer: {
+    title: 'Split PDFs in your own app',
+    body: 'This tool is a few lines of EmbedPDF. The same engine opens, edits and saves PDFs in the browser or in Node, and the viewer around it is open source too.',
+    filename: 'split.ts',
+    code: `import { localEngine } from '@embedpdf/engine';
+
+const engine = localEngine();
+const doc = await engine.open({ kind: 'bytes', bytes });
+const { pages } = await doc.pages.list();
+const refs = pages.map((page) => page.ref);
+
+// Pages 1 to 3 as one PDF, the rest as another
+const first = await doc.pages.extract(refs.slice(0, 3));
+const rest = await doc.pages.extract(refs.slice(3));`,
+    docs: { label: 'Read about pages', href: '/docs/engine/documents/pages' },
+  },
+};
+
+export const ORGANIZE_COPY: ToolPageCopy = {
+  slug: 'pdf-organize',
+  metaTitle: 'Organize PDF Pages: Reorder, Rotate and Delete Free | EmbedPDF',
+  metaDescription:
+    'Rearrange the pages of a PDF in your browser: drag them into order, rotate or delete them, and add blank pages or pages from another PDF. Free, no upload and no sign-up: your file never leaves your device.',
+  heading: { lead: 'Organize', accent: 'PDF pages' },
+  lede: 'Drag pages into a new order, rotate them, delete the ones you don’t need, or add pages from another PDF. Free, and your file never leaves your device.',
+  drop: {
+    title: 'Drop your PDF here',
+    button: 'Choose a PDF',
+    hint: 'It opens with its pages side by side, ready to drag into order.',
+  },
+  steps: [
+    {
+      title: 'Add your PDF',
+      body: 'Drop it on the page or choose it. Its pages open side by side.',
+    },
+    {
+      title: 'Arrange the pages',
+      body: 'Drag pages into order; on a phone, hold a page first. Turn or delete a page with its own buttons, or select several and use the buttons above. Add blank pages and pages from other PDFs.',
+    },
+    {
+      title: 'Save and download',
+      body: 'Press Save and download. You get a new copy, and it keeps your file’s name.',
+    },
+  ],
+  questions: [
+    {
+      question: 'How do I change the order of pages in a PDF?',
+      answer:
+        'Drop your PDF on this page and drag a page to where it should go: a blue line shows where it will land. On a phone or tablet, hold the page for a moment, then drag it. To move several pages at once, tap or click each one to select it (Shift-click selects every page in between), then drag any of them and they move together. Then press Save and download.',
+    },
+    {
+      question: 'How do I delete pages from a PDF?',
+      answer:
+        'Press the bin on a page, or select several pages and press Delete above them. Then press Save and download. The new PDF is written fresh, so the deleted pages aren’t left inside it, and bookmarks to them go too.',
+    },
+    {
+      question: 'How do I rotate pages?',
+      answer:
+        'Press the turn button on a page to turn it a quarter to the right. To turn several pages, select them and press Left or Right above the pages; with none selected, those turn every page. The turn is saved in the PDF, so the pages show the right way up in every PDF reader.',
+    },
+    {
+      question: 'Can I add pages from another PDF?',
+      answer:
+        'Yes. Press Add PDF, or drop the other PDF on the page. Its pages go after the pages you selected, or at the end, and stay selected so you can drag them where they belong. Blank page adds an empty page the same way, the size of the page next to it.',
+    },
+    {
+      question: 'Can I undo a change?',
+      answer:
+        'Yes. Undo and Redo are above the pages, and Ctrl+Z (Cmd+Z on a Mac) works too. Your file only changes when you press Save and download, and then you get a new copy.',
+    },
+    {
+      question: 'Can I organize pages with the keyboard?',
+      answer:
+        'Yes. Move to a page with Tab and press Space to select it. Alt with an arrow key moves the selected pages, Delete deletes them, and Ctrl+A selects every page.',
+    },
+    {
+      question: 'Do links, comments and form fields stay with their pages?',
+      answer:
+        'Yes. They move and turn with their pages, and pages from another PDF bring theirs along. Bookmarks keep going to the same pages, wherever those pages end up.',
+    },
+    ...SHARED_QUESTIONS,
+  ],
+  developer: {
+    title: 'Organize pages in your app',
+    body: 'This page runs the open source EmbedPDF engine in your browser: it draws the pages, then makes the new PDF. Moving, turning and deleting pages is one call each, in the browser or in Node.',
+    filename: 'organize.ts',
+    code: `import { localEngine } from '@embedpdf/engine';
+
+const engine = localEngine();
+const doc = await engine.open({ kind: 'bytes', bytes });
+const { pages } = await doc.pages.list();
+
+await doc.pages.reorder([pages[4].ref], 'start'); // page 5 first
+await doc.pages.rotate([pages[0].ref], 90);
+await doc.pages.delete([pages[2].ref]);
+// Written whole, so the deleted page is really gone.
+const organized = await doc.download({ mode: 'rewrite' });`,
     docs: { label: 'Read about pages', href: '/docs/engine/documents/pages' },
   },
 };

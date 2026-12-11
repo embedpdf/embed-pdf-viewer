@@ -39,6 +39,26 @@ function copiedTarget(
 }
 
 /**
+ * The bookmarks that stay, by object number, when the ones `lost` says lose their page: a
+ * bookmark goes with its page, unless bookmarks under it stay; then it stays as their heading.
+ * The outline is listed parent first.
+ */
+export function outlineKept(
+  items: readonly OutlineItem[],
+  lost: (item: OutlineItem, index: number) => boolean,
+): Set<number> {
+  // Children come after their parent, so walking back up decides every child first.
+  const kept = new Set<number>();
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!;
+    if (lost(item, index) && !kept.has(item.ref.objectNumber)) continue;
+    kept.add(item.ref.objectNumber);
+    if (item.parent) kept.add(item.parent.objectNumber);
+  }
+  return kept;
+}
+
+/**
  * A file's bookmarks, as the steps that make them again in the merged file. Inserting pages
  * brings their annotations but not the bookmarks pointing at them, so the merge copies them.
  * `sourcePages` are the file's pages that were merged, in the order `insertedPages` holds their
@@ -52,14 +72,7 @@ export function outlineCopy(
   insertedPages: readonly PageRef[],
 ): OutlineCopyStep[] {
   const targets = items.map((item) => copiedTarget(item.target, sourcePages, insertedPages));
-  // Children come after their parent, so walking back up decides every child first.
-  const kept = new Set<number>();
-  for (let index = items.length - 1; index >= 0; index--) {
-    const item = items[index]!;
-    if (targets[index] === undefined && !kept.has(item.ref.objectNumber)) continue;
-    kept.add(item.ref.objectNumber);
-    if (item.parent) kept.add(item.parent.objectNumber);
-  }
+  const kept = outlineKept(items, (_, index) => targets[index] === undefined);
   return items.flatMap((item, index) => {
     if (!kept.has(item.ref.objectNumber)) return [];
     const target = targets[index];

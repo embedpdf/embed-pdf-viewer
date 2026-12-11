@@ -4,6 +4,8 @@ import {
   FileEditIcon,
   Files02Icon,
   HelpCircleIcon,
+  LayoutGridIcon,
+  Scissor01Icon,
   ViewOffSlashIcon,
 } from '@hugeicons/core-free-icons';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -28,6 +30,8 @@ import { SITE_ORIGIN } from '@/lib/site';
 
 const ICONS = {
   'pdf-merge': Files02Icon,
+  'pdf-split': Scissor01Icon,
+  'pdf-organize': LayoutGridIcon,
   'pdf-redact': ViewOffSlashIcon,
   'pdf-metadata-editor': FileEditIcon,
   'pdf-outline-editor': Bookmark02Icon,
