@@ -86,6 +86,7 @@ export function createFormController(ctx: FormContext) {
       canDesign: () => ctx.allows('doc.forms.modify'),
       isDesigning: services.design.lending,
       getLayerMode: services.design.mode,
+      whenSynced: () => services.fields.settled(),
       listPurposes: services.purposes.list,
       canRestoreAttribution: () => ctx.allows('doc.forms.import'),
       canWriteScripts: () => ctx.allows('doc.forms.script'),

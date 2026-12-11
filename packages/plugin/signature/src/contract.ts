@@ -456,6 +456,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * With the `revocation` setting, the signature's validation data is added right after the
    * seal, and a document timestamp with `documentTimestamp`. A failure there can't undo the
    * signature: it still resolves, with the failure in `validationInfoError`.
+   *
+   * The signed document is a new version, which is read again. The call resolves once it has
+   * been: the form plugin's fields show what the signature locked (`lockedBy`), and a document
+   * timestamp is listed. Once the document is sealed, a signal that fires or the document
+   * closing only ends that wait, and the call resolves.
    */
   sign(input: SignFieldInput, options?: OperationOptions): Promise<SignFieldResult>;
   /**
@@ -475,7 +480,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * signing stays prepared: call it again with the same CMS when the authority
    * didn't answer, or `cancelPending()`. Rejects `not-found` for a signing this
    * session didn't prepare, `operation-failed` for a CMS or a timestamp that is
-   * refused. Validation data follows the seal as it does for `sign()`.
+   * refused. Validation data follows the seal as it does for `sign()`, and the
+   * call resolves once the signed document is read again, as `sign()` does.
    */
   completeSignature(
     signingId: string,
@@ -495,8 +501,10 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * where it takes no change from anyone; check the form the engine prepared, as it holds it,
    * since the form may have changed while the key was asked for; sign the field with the key,
    * keeping the mark that is in it; add the validation data and the document timestamp as
-   * `sign()` does. So what is sealed is what the last check saw: a change made while
-   * `finish()` runs is part of that check, or refused by the engine (`conflict`).
+   * `sign()` does; wait for the signed document to be read again, as `sign()` does, so the
+   * fields show what the signature locked. So what is sealed is what the last check saw: a
+   * change made while `finish()` runs is part of that check, or refused by the engine
+   * (`conflict`).
    *
    * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
    * invalid }` when something is missing or invalid at either check: nothing is signed then,
@@ -586,7 +594,9 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * whether its certificates were good at its timestamp, and store the answers in the file.
    * Without `field`, for every signature. With `documentTimestamp`, a document timestamp
    * follows when the answers aren't covered by one yet. All or nothing for the answers: when
-   * one is missing, nothing is stored. Rejects `permission-denied` without `doc.sign`,
+   * one is missing, nothing is stored. A document timestamp is a new version of the document:
+   * the call resolves once it is read again, with the timestamp listed, as `sign()` does.
+   * Rejects `permission-denied` without `doc.sign`,
    * `invalid-input` without the `revocation` and `trust` settings, `not-found` for an unsigned
    * or unknown field, and `operation-failed` when a signature can't be covered
    * (`details.reason`, `details.certificate`, `details.field`), an address didn't answer

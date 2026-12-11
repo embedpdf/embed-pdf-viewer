@@ -17,7 +17,11 @@
 import { createKernel, timerClock } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
 import {
+  buildDetachedCms,
+  createTestCertificateAuthority,
   createTestSigner,
+  createTestTimestampAuthority,
+  profileFor,
   type CmsSigner,
   type SignerPort,
   type TestSigner,
@@ -253,6 +257,70 @@ interface BootOptions {
   readonly scripts?: boolean;
   /** Called each time a script realm is started: a check of the form's values starts its own. */
   readonly onScriptRealm?: () => void;
+  /**
+   * Whether each answer of the engine arrives in a task of its own, as a worker's does
+   * ({@link answeringInTasks}).
+   */
+  readonly answersInTasks?: boolean;
+}
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> =>
+  value !== null &&
+  (typeof value === 'object' || typeof value === 'function') &&
+  typeof (value as { then?: unknown }).then === 'function';
+
+/**
+ * The document as an engine in a worker answers it: each answer arrives in a task of its own,
+ * in the order the engine gave them. The engine of this suite runs in the test's own thread and
+ * answers within a task, so a read that an event starts lands before the call that awaited the
+ * event's write has gone on. With a worker that read takes another round trip, and the call
+ * goes on first. Events are published as the engine publishes them; `abort()` is kept.
+ */
+function answeringInTasks<Handle extends object>(handle: Handle): Handle {
+  const wrapped = new WeakMap<object, object>();
+  const later = <Value>(pending: PromiseLike<Value>): Promise<Value> => {
+    const answered = new Promise<Value>((resolve, reject) => {
+      pending.then(
+        (value) => setTimeout(() => resolve(value), 0),
+        (error: unknown) => setTimeout(() => reject(error), 0),
+      );
+    });
+    const { abort } = pending as { abort?: (reason?: unknown) => void };
+    if (typeof abort === 'function') {
+      Object.defineProperty(answered, 'abort', {
+        value: (reason?: unknown) => abort.call(pending, reason),
+      });
+    }
+    return answered;
+  };
+  const wrap = (value: unknown, owner: object): unknown => {
+    if (typeof value === 'function') {
+      const call = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]) => {
+        const result = call.apply(owner, args);
+        return isThenable(result) ? later(result) : wrap(result, owner);
+      };
+    }
+    const service =
+      value !== null &&
+      typeof value === 'object' &&
+      !isThenable(value) &&
+      !ArrayBuffer.isView(value) &&
+      !(value instanceof ArrayBuffer) &&
+      !Array.isArray(value);
+    return service ? proxyOf(value) : value;
+  };
+  const proxyOf = (target: object): object => {
+    let proxy = wrapped.get(target);
+    if (!proxy) {
+      proxy = new Proxy(target, {
+        get: (inner, prop) => wrap(Reflect.get(inner, prop, inner), inner),
+      });
+      wrapped.set(target, proxy);
+    }
+    return proxy;
+  };
+  return proxyOf(handle) as Handle;
 }
 
 async function boot(bytes: Uint8Array, options: BootOptions = {}) {
@@ -261,11 +329,35 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   const calendar = { today: STARTED };
   /** Set to make the document's next change fail once, as when the connection drops. */
   const connection = { dropsNext: false };
+  /** What the kernel was told went wrong. */
+  const reports: unknown[] = [];
+  /**
+   * Set to hold the answer to every read of the whole form from then on, until it is released:
+   * `asked` resolves when the first such read is asked for.
+   */
+  const formReads: { held: { release: Promise<void>; asked(): void } | null } = { held: null };
+  /** The document's form service, whose `list()` answers once a hold on it is released. */
+  const holding = <Service extends object>(service: Service): Service =>
+    new Proxy(service, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target) as unknown;
+        if (typeof value !== 'function') return value;
+        const call = value as (...args: unknown[]) => unknown;
+        if (prop !== 'list') return call.bind(target);
+        return (...args: unknown[]) => {
+          const { held } = formReads;
+          if (!held) return call.apply(target, args);
+          held.asked();
+          return held.release.then(() => call.apply(target, args));
+        };
+      },
+    });
   /** The document as the plugins get it: its `apply()` fails when the test says so. */
   const flaky = <Handle extends object>(handle: Handle): Handle =>
     new Proxy(handle, {
       get(target, prop) {
         const value = Reflect.get(target, prop, target) as unknown;
+        if (prop === 'forms') return holding(value as object);
         if (typeof value !== 'function') return value;
         const call = value as (...args: unknown[]) => unknown;
         if (prop === 'apply') {
@@ -284,8 +376,10 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   const capturing = new Proxy(engine, {
     get(target, prop) {
       if (prop === 'open') {
-        return async (...args: Parameters<LocalEngine['open']>) =>
-          flaky((opened = await target.open(...args)));
+        return async (...args: Parameters<LocalEngine['open']>) => {
+          opened = await target.open(...args);
+          return flaky(options.answersInTasks ? answeringInTasks(opened) : opened);
+        };
       }
       const value = Reflect.get(target, prop, target) as unknown;
       return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
@@ -293,6 +387,10 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
   });
   const kernel = createKernel({
     clock: { ...timerClock, today: () => calendar.today },
+    report: (error) => {
+      reports.push(error);
+      console.error('[kernel]', error);
+    },
     engine: capturing,
     plugins: [
       interactionPlugin(),
@@ -387,6 +485,25 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     history,
     calendar,
     connection,
+    reports,
+    /**
+     * Hold the answer to every read of the whole form from now on. Resolves how to wait for the
+     * first such read to be asked for, and how to let them all answer.
+     */
+    holdFormReads: (): { asked: Promise<void>; release(): void } => {
+      let release!: () => void;
+      let asked!: () => void;
+      const reached = new Promise<void>((resolve) => (asked = resolve));
+      formReads.held = { release: new Promise<void>((resolve) => (release = resolve)), asked };
+      return {
+        asked: reached,
+        release: () => {
+          formReads.held = null;
+          release();
+        },
+      };
+    },
+    close: () => kernel.documents.close(id),
     undo: () => step('undo'),
     redo: () => step('redo'),
     valueOf,
@@ -401,6 +518,19 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     },
   };
 }
+
+/** Each field's lock, by name: whether a signature locked it. */
+const lockedOf = (session: Awaited<ReturnType<typeof boot>>): Record<string, boolean> =>
+  Object.fromEntries(
+    session.form.list().map((field) => [field.name, field.lockedBy !== null] as const),
+  );
+
+/** Let `count` tasks pass: an answer that arrives in a task of its own has arrived by then. */
+const tasks = async (count: number): Promise<void> => {
+  for (let passed = 0; passed < count; passed += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+};
 
 const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((byte, at) => byte === right[at]);
@@ -618,12 +748,6 @@ describe('a form with no groups', () => {
     signingKey: key,
     trust: { anchors: async () => [dana.certificate, ada.certificate] },
   });
-  /** Each field's lock, by name: whether a signature locked it. */
-  const lockedOf = (session: Awaited<ReturnType<typeof boot>>): Record<string, boolean> =>
-    Object.fromEntries(
-      session.form.list().map((field) => [field.name, field.lockedBy !== null] as const),
-    );
-
   it('one person fills in, marks and finishes: the fields that hold a value are locked, the empty ones stay open', async () => {
     const session = await boot(plain, { identity: DANA, config: trusting(dana) });
     try {
@@ -1867,6 +1991,190 @@ describe('sign() and prepareSignature(), with text still being typed', () => {
       expect(await form.commitDraftText(ref('name'))).toBe(null);
       await signature.cancelPending();
     } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('an engine that answers as a worker does, each answer in a task of its own', () => {
+  const ALL = { action: 'all' as const, fields: [] };
+  const prepared = async (lock?: typeof ALL) => {
+    const session = await boot(plain, {
+      identity: DANA,
+      config: { signingKey: dana },
+      answersInTasks: true,
+    });
+    await session.form.prefill();
+    await session.signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+    return { session, lock };
+  };
+
+  it('finish() resolves once the form shows what the signature locked', async () => {
+    const { session } = await prepared();
+    try {
+      const { form, signature } = session;
+      const finished = await signature.finish();
+      // Read in the turn the call resolved in: nothing has waited for anything since.
+      const locked = lockedOf(session);
+      const mayFill = form.canFill(ref('name'));
+      expect(finished.status).toBe('signed');
+      expect(locked).toEqual({ name: true, date: true, notes: false, agree: false, sig: false });
+      expect(mayFill).toBe(false);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('sign() resolves once the form shows what the signature locked', async () => {
+    const { session } = await prepared();
+    try {
+      const { signature } = session;
+      const result = await signature.sign({ field: ref('sig'), lock: ALL });
+      const locked = lockedOf(session);
+      expect(result.signature.signed).toBe(true);
+      expect(locked).toMatchObject({ name: true, date: true, notes: true, agree: true });
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('completeSignature() resolves once the form shows what the signature locked', async () => {
+    const { session } = await prepared();
+    try {
+      const { signature } = session;
+      const parked = await signature.prepareSignature({ field: ref('sig'), lock: ALL });
+      const cms = await buildDetachedCms({
+        digest: parked.digest,
+        hash: parked.algorithm,
+        profile: profileFor('ETSI.CAdES.detached'),
+        signer: dana,
+      });
+      const result = await signature.completeSignature(parked.signingId, cms);
+      const locked = lockedOf(session);
+      expect(result.signature.signed).toBe(true);
+      expect(locked).toMatchObject({ name: true, date: true, notes: true, agree: true });
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a document timestamp is listed, as a signature and as a field, once the call that added it resolves', async () => {
+    const authority = await createTestCertificateAuthority();
+    const signer = await authority.issueSigner({ commonName: 'Dana Smith' });
+    const timestampAuthority = await createTestTimestampAuthority();
+    const session = await boot(plain, {
+      identity: DANA,
+      answersInTasks: true,
+      config: {
+        mode: 'sign',
+        signingKey: signer,
+        timestampAuthority,
+        revocation: authority.revocation,
+        documentTimestamp: true,
+        trust: {
+          anchors: async () => [authority.certificate],
+          timestampAnchors: async () => [timestampAuthority.certificate],
+        },
+      },
+    });
+    try {
+      const { form, signature } = session;
+      const result = await signature.sign({ field: ref('sig') });
+      const signatures = signature.listSignatures().map((each) => [each.fieldName, each.kind]);
+      const fields = form.list().filter((field) => field.kind === 'signature');
+      expect(result.validationInfoError).toBeNull();
+      expect(result.validationInfo!.documentTimestamp).not.toBeNull();
+      expect(signatures).toEqual([
+        ['sig', 'signature'],
+        ['Timestamp1', 'timestamp'],
+      ]);
+      expect(fields.map((field) => field.name)).toEqual(['sig', 'Timestamp1']);
+    } finally {
+      await session.destroy();
+    }
+  });
+});
+
+describe('the read of the form that follows a signing', () => {
+  /** A session about to finish, whose form reads are held from the moment the signing is sealed. */
+  const sealing = async () => {
+    const session = await boot(plain, { identity: DANA, config: { signingKey: dana } });
+    await session.form.prefill();
+    await session.signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
+    let held: ReturnType<typeof session.holdFormReads> | null = null;
+    const asked = new Promise<void>((resolve) => {
+      session.signature.onSigned(() => {
+        held = session.holdFormReads();
+        void held.asked.then(resolve);
+      });
+    });
+    return {
+      session,
+      /** The form is being read again, and the signing's answer has reached the plugin. */
+      reading: async () => {
+        await asked;
+        await tasks(3);
+      },
+      release: () => held?.release(),
+    };
+  };
+  const LOCKED = { name: true, date: true, notes: false, agree: false, sig: false };
+  const OPEN = { name: false, date: false, notes: false, agree: false, sig: false };
+
+  it('finish() waits for it, however long it takes', async () => {
+    const { session, reading, release } = await sealing();
+    try {
+      let resolved = false;
+      const finishing = session.signature.finish().then((finished) => {
+        resolved = true;
+        return finished;
+      });
+      await reading();
+      // Sealed, and the form not read yet: the call hasn't resolved to a form that shows no lock.
+      expect(session.signature.listSignatures()[0]!.signed).toBe(true);
+      expect(lockedOf(session)).toEqual(OPEN);
+      expect(resolved).toBe(false);
+      expect(session.signature.isBusy()).toBe(true);
+      release();
+      expect((await finishing).status).toBe('signed');
+      expect(lockedOf(session)).toEqual(LOCKED);
+      expect(session.signature.isBusy()).toBe(false);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('a document that closes meanwhile ends the wait: finish() resolves signed, and nothing is reported', async () => {
+    const { session, reading, release } = await sealing();
+    try {
+      const finishing = session.signature.finish();
+      await reading();
+      await session.close();
+      // The read is still held: only the close ended the wait.
+      expect((await finishing).status).toBe('signed');
+      expect(session.reports).toEqual([]);
+    } finally {
+      release();
+      await session.kernel.destroy();
+    }
+  });
+
+  it('a caller that cancels meanwhile ends the wait: the signing is done, and finish() resolves signed', async () => {
+    const { session, reading, release } = await sealing();
+    try {
+      const cancel = new AbortController();
+      const finishing = session.signature.finish({ signal: cancel.signal });
+      await reading();
+      cancel.abort();
+      expect((await finishing).status).toBe('signed');
+      // Nothing waited for the read: the form shows the locks once it lands.
+      expect(lockedOf(session)).toEqual(OPEN);
+      release();
+      await session.form.whenSynced();
+      expect(lockedOf(session)).toEqual(LOCKED);
+      expect(session.reports).toEqual([]);
+    } finally {
+      release();
       await session.destroy();
     }
   });

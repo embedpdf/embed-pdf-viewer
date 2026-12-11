@@ -13,8 +13,9 @@ export function createStore(ctx: SignatureContext) {
       return await work();
     } finally {
       // One that ends while another still runs, such as a mark replaced while `finish()` waits
-      // for its key, leaves `busy` as it is.
-      if (--running === 0) ctx.state.update(setBusy, false);
+      // for its key, leaves `busy` as it is. A document that closed meanwhile has no state left
+      // to write.
+      if (--running === 0 && ctx.isOpen()) ctx.state.update(setBusy, false);
     }
   };
   const requireSignatures = () => {

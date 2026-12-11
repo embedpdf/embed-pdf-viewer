@@ -77,6 +77,7 @@ it("validateField() resolves its own check's verdict when another check publishe
           getFieldForWidget: () => null,
           get: () => ({ groupId: null }),
           commitDraftTexts: async () => [],
+          whenSynced: async () => undefined,
         },
       ],
     ],

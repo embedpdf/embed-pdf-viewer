@@ -121,7 +121,8 @@ Resolves once `predicate()` holds, checked immediately and after every store
 change. Rejects with `operation-cancelled` when `options.signal` aborts, with
 `instance-closed` when the instance closes, and with the predicate's own error
 if it throws. A verb never uses it to see its own engine write (see
-[the rules](#rules)).
+[the rules](#rules)); a write a mirror reads again for waits for that read
+([A write a mirror reads for](#a-write-a-mirror-reads-for)).
 
 ## Mirrors: `ctx.mirror(spec)`
 
@@ -292,6 +293,51 @@ interface MirrorChange<V> {
 
 A capability usually passes these through: `getStatus: metadata.getStatus`,
 `refresh: () => metadata.refresh()`.
+
+### A write a mirror reads for
+
+A fold has run by the time a verb's `await` on its engine call resumes. A read
+has only started. A mirror answers two kinds of event with a read: a resync
+(`document.versioned`, which only a signing publishes, and `stream.desynced`)
+and an event its `fold` answers with `reload()`. The value holds that write
+once the read lands, which with an engine in a worker or on a server is a
+round trip after the verb resumed.
+
+A verb whose own engine call has a mirror read again waits for that read
+before it resolves, so what it resolves to is what the reads show:
+
+- its own mirror with `settled()`, a sibling's through the sibling's
+  `whenSynced()` on its host lens (the annotation and the form plugin have one);
+- it starts no read: the engine published the event before it answered, so the
+  read is running, and `settled()` resolves at once when none is;
+- the write is done by then, so the verb no longer rejects. The caller's cancel
+  and the document's close only end the wait:
+  `ctx.cancellable(signal, ctx.whileOpen(mirror.settled()))`, with its
+  rejection dropped.
+
+```ts
+// packages/plugin/signature/src/sync/signatures.ts: after a seal.
+whenVersionRead(signal: AbortSignal | undefined): Promise<void> {
+  const read = Promise.all([mirror.settled(), form.whenSynced()]);
+  return ctx.cancellable(signal, ctx.whileOpen(read)).then(
+    () => undefined,
+    () => undefined,
+  );
+},
+```
+
+The verbs that do: `signature.sign()`, `finish()`, `completeSignature()` and
+`addValidationInfo()` (the signatures, and the form's fields, whose `lockedBy`
+only a read shows), `form.repair()` (the engine answers with counts),
+`annotation.import()` (its records) and `form.import()` (the annotation
+plugin's records of the new widgets).
+
+A change staged as ops needs none of this for a mirror that predicts it:
+`view()` draws it until the read lands (see
+[Partial reloads](#partial-reloads)). And a verb can only wait for the mirrors
+it can reach: its own and those of the plugins it requires. A plugin that
+depends on it and reads again for its events, as the signature plugin does
+when the form plugin creates a field, shows the write once its own read lands.
 
 ## Page mirrors: `ctx.pageMirror(spec)`
 
@@ -613,7 +659,10 @@ the actions plugin clears its per-page trigger cache.
    refetch, do not wait for revisions, and do not emit fact events.
 5. A verb's `await` sees its own write. Both engines publish the event for a
    session's own mutation before the mutation's promise settles, so the fold
-   and the fact events have run by the time the verb resumes.
+   and the fact events have run by the time the verb resumes. Where a mirror
+   answers the event with a read instead, the verb waits for that read
+   ([A write a mirror reads for](#a-write-a-mirror-reads-for)): it starts
+   none, and it no longer rejects.
 6. Fact events come from `changed` (or from the plugin's one listener for that
    event) with `event.origin`. Loads announce `onResynced`.
 7. Reactions subscribe with `ctx.listen` in `connect`.
