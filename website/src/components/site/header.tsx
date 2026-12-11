@@ -3,16 +3,26 @@
 import { SearchDialog } from '@embedpdf/docs-kit';
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { EpButton } from './button';
 import { ChevronRightIcon, ExtLinkIcon, GitHubIcon, SearchIcon, SparkIcon } from './icons';
 import { PRO_LAUNCHED } from './launch';
+import { MobileToolsMenu, ToolsMenu } from './tools-menu';
 
-/** `external` opens in a new tab, marked with an arrow. */
-const NAV_ITEMS: { label: string; href: string; external?: boolean }[] = [
+interface NavItemLink {
+  readonly label: string;
+  readonly href: string;
+  /** Opens in a new tab, marked with an arrow. */
+  readonly external?: boolean;
+}
+
+/** The links, and where the Tools menu sits among them. */
+const NAV_ITEMS: readonly (NavItemLink | 'tools')[] = [
   { label: 'Docs', href: '/docs' },
   { label: 'Demo', href: '/demo' },
+  'tools',
   { label: 'Sponsors', href: '/sponsors' },
   // CloudPDF makes EmbedPDF; its home page explains what it adds.
   { label: 'Enterprise', href: 'https://www.cloudpdf.com', external: true },
@@ -22,7 +32,7 @@ const NAV_ITEMS: { label: string; href: string; external?: boolean }[] = [
  * A nav item. An external one opens in a new tab and keeps the referrer, so
  * CloudPDF can see which visits came from here.
  */
-function NavLink({ item, className }: { item: (typeof NAV_ITEMS)[number]; className: string }) {
+function NavLink({ item, className }: { item: NavItemLink; className: string }) {
   if (!item.external) {
     return (
       <Link href={item.href} className={className}>
@@ -44,7 +54,13 @@ function NavLink({ item, className }: { item: (typeof NAV_ITEMS)[number]; classN
   );
 }
 
+const NAV_LINK =
+  'font-display hover:bg-ep-mist hover:text-ep-blue rounded-lg px-3 py-2.5 text-base font-bold text-black transition-colors duration-150 min-[1281px]:px-4';
+const MOBILE_NAV_LINK =
+  'font-display hover:bg-ep-mist rounded-lg px-3 py-3.5 text-lg font-bold text-black';
+
 export function Header() {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [isMac, setIsMac] = useState(true);
@@ -61,9 +77,12 @@ export function Header() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // The header stays as the page changes under it; the menu doesn't.
+  useEffect(() => setOpen(false), [pathname]);
+
   return (
     <header className="sticky top-0 z-50 w-full border-b border-[#EEF2FA] bg-white/[0.86] backdrop-blur-[10px]">
-      <div className="mx-auto flex h-[84px] w-full max-w-[1440px] items-center gap-6 px-[clamp(20px,4vw,78px)]">
+      <div className="mx-auto flex h-[84px] w-full max-w-[1440px] items-center gap-4 px-[clamp(20px,4vw,78px)] min-[1281px]:gap-6">
         <Link href="/" className="flex-shrink-0">
           <Image
             src="/embedpdf-logo.svg"
@@ -121,16 +140,16 @@ export function Header() {
         </button>
 
         <nav className="hidden gap-1 min-[1025px]:flex">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.label}
-              item={item}
-              className="font-display hover:bg-ep-mist hover:text-ep-blue rounded-lg px-3 py-2.5 text-base font-bold text-black transition-colors duration-150 min-[1281px]:px-4"
-            />
-          ))}
+          {NAV_ITEMS.map((item) =>
+            item === 'tools' ? (
+              <ToolsMenu key="tools" className={NAV_LINK} />
+            ) : (
+              <NavLink key={item.label} item={item} className={NAV_LINK} />
+            ),
+          )}
         </nav>
 
-        <div className="hidden flex-shrink-0 items-center gap-4 min-[1025px]:flex">
+        <div className="hidden flex-shrink-0 items-center gap-3 min-[1025px]:flex min-[1281px]:gap-4">
           <a
             href="https://github.com/embedpdf/embed-pdf-viewer"
             target="_blank"
@@ -173,14 +192,14 @@ export function Header() {
       </div>
 
       {open && (
-        <div className="flex flex-col gap-1 border-t border-[#E9EEFF] bg-white px-[clamp(20px,4vw,78px)] py-4 min-[1025px]:hidden">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.label}
-              item={item}
-              className="font-display hover:bg-ep-mist rounded-lg px-3 py-3.5 text-lg font-bold text-black"
-            />
-          ))}
+        <div className="flex max-h-[calc(100svh-85px)] flex-col gap-1 overflow-y-auto overscroll-contain border-t border-[#E9EEFF] bg-white px-[clamp(20px,4vw,78px)] py-4 min-[1025px]:hidden">
+          {NAV_ITEMS.map((item) =>
+            item === 'tools' ? (
+              <MobileToolsMenu key="tools" className={MOBILE_NAV_LINK} />
+            ) : (
+              <NavLink key={item.label} item={item} className={MOBILE_NAV_LINK} />
+            ),
+          )}
           <div className="mt-2 self-start">
             <EpButton href="/docs" variant="primary" icon="arrow">
               Get Started

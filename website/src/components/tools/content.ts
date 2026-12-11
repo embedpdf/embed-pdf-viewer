@@ -23,6 +23,8 @@ export interface ToolInfo {
   readonly name: string;
   /** One line on the card: what you'd use it for. */
   readonly summary: string;
+  /** A few words under its name in the header's Tools menu. */
+  readonly tagline: string;
   /** The link another tool offers to carry on with the same file. */
   readonly next: string;
 }
@@ -33,6 +35,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-merge',
     name: 'Merge PDF',
     summary: 'Put several PDFs together into one file, in the order you choose.',
+    tagline: 'Combine PDFs into one file',
     next: 'Merge it with other PDFs',
   },
   {
@@ -40,6 +43,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-split',
     name: 'Split PDF',
     summary: 'Separate a PDF into several files: every page, every few pages, or where you choose.',
+    tagline: 'Separate pages into new files',
     next: 'Split it',
   },
   {
@@ -47,6 +51,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-organize',
     name: 'Organize PDF',
     summary: 'Put the pages in a new order, rotate or delete them, or add pages from another PDF.',
+    tagline: 'Reorder, rotate and delete pages',
     next: 'Rearrange its pages',
   },
   {
@@ -54,6 +59,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-annotate',
     name: 'Annotate PDF',
     summary: 'Highlight text, draw, write on the page, and add notes, shapes and stamps.',
+    tagline: 'Highlight, draw and add notes',
     next: 'Annotate it',
   },
   {
@@ -62,6 +68,7 @@ export const TOOLS: readonly ToolInfo[] = [
     name: 'Redact PDF',
     summary:
       'Black out names, numbers and other private details, so nobody can copy or recover them.',
+    tagline: 'Remove private details for good',
     next: 'Redact it',
   },
   {
@@ -69,6 +76,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-metadata-editor',
     name: 'Edit PDF metadata',
     summary: 'Change the title and author stored in a PDF, or remove them before you share it.',
+    tagline: 'Change the title and author',
     next: 'Edit its metadata',
   },
   {
@@ -76,6 +84,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-outline-editor',
     name: 'Edit PDF bookmarks',
     summary: 'Add, rename and organize the bookmarks readers use to jump through a PDF.',
+    tagline: 'Add and rename bookmarks',
     next: 'Edit its bookmarks',
   },
   {
@@ -83,6 +92,7 @@ export const TOOLS: readonly ToolInfo[] = [
     href: '/tools/pdf-attachment-editor',
     name: 'PDF attachments',
     summary: 'See the files inside a PDF, save them, or attach new ones.',
+    tagline: 'Save or attach files',
     next: 'Add or save attachments',
   },
 ];
