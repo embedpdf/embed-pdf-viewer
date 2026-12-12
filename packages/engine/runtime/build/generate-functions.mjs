@@ -120,7 +120,12 @@ function classifyType(ctype, isReturn = false) {
     const k = clean.includes('float') ? 'f32' : 'f64';
     return { ts: 'number', wasm: abi(k, 'number'), native: abi(k, 'number') };
   }
-  if (/\b(int64_t|uint64_t|long long)\b/.test(clean)) {
+  // Check the source spelling as well as the canonical type: on LP64 Linux,
+  // uint64_t resolves to `unsigned long`, which otherwise looks like i32.
+  if (
+    /\b(int64_t|uint64_t|long long)\b/.test(raw) ||
+    /\b(int64_t|uint64_t|long long)\b/.test(clean)
+  ) {
     return { ts: 'bigint', wasm: abi('i64', 'bigint'), native: abi('i64', 'bigint') };
   }
   if (/\b(size_t|ptrdiff_t)\b/.test(clean)) {
