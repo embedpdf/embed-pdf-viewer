@@ -21,12 +21,7 @@
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import type { CmsSigner } from '@embedpdf/core-signature';
-import type {
-  DocumentHandle,
-  FormField,
-  FormFieldRef,
-  SignaturePrepared,
-} from '@embedpdf/engine-core/runtime';
+import type { FormField, FormFieldRef, SignaturePrepared } from '@embedpdf/engine-core/runtime';
 
 import type {
   PrepareSignatureInput,
@@ -36,9 +31,9 @@ import type {
 } from '../contract';
 import type { SignatureReads } from '../read/signatures';
 import type { SignatureContext, SignatureServices } from '../services';
+import type { SignatureValidationInfo } from './validation-info';
 import { verb } from '../services/errors';
 import type { SignaturesMirror } from '../sync/signatures';
-import type { SignatureValidationInfo } from './validation-info';
 
 export function createSigning(
   ctx: SignatureContext,
@@ -50,7 +45,7 @@ export function createSigning(
   }: Pick<SignatureServices, 'store' | 'authority' | 'marks' | 'siblings'>,
   { api: reads }: Pick<SignatureReads, 'api'>,
   target: { clearIfTarget(field: FormFieldRef): void },
-  signatures: Pick<SignaturesMirror, 'disown'>,
+  signatures: Pick<SignaturesMirror, 'disown' | 'forSigning'>,
   { afterSeal }: Pick<SignatureValidationInfo, 'afterSeal'>,
 ) {
   const { withBusy, requireSignatures } = store;
@@ -74,27 +69,6 @@ export function createSigning(
     new PluginError('operation-cancelled', 'signature', 'signing cancelled', {
       cause: signal.reason,
     });
-
-  /**
-   * The document as one-shot signing sees it, with the caller's signal checked
-   * right before the seal: a signal that fired by then leaves nothing signed
-   * (the signing gives the prepared candidate up), and after it the seal is
-   * done.
-   */
-  const sealUnlessCancelled = (signal: AbortSignal | undefined): DocumentHandle => {
-    const signatures = requireSignatures();
-    if (!signal) return ctx.doc;
-    return {
-      signatures: {
-        prepare: (input: Parameters<typeof signatures.prepare>[0]) => signatures.prepare(input),
-        cancel: (signingId: string) => signatures.cancel(signingId),
-        complete: (input: Parameters<typeof signatures.complete>[0]) => {
-          if (signal.aborted) return Promise.reject(cancelled(signal));
-          return signatures.complete(input);
-        },
-      },
-    } as unknown as DocumentHandle;
-  };
 
   /**
    * Refused before anything starts: signing the field (`doc.sign`, or
@@ -162,7 +136,7 @@ export function createSigning(
     steps: { beforePrepare?: () => Promise<void>; afterPrepare?: () => Promise<void> } = {},
   ): Promise<SignFieldResult> => {
     const signal = options?.signal;
-    const doc = sealUnlessCancelled(signal);
+    const doc = signatures.forSigning(signal);
     // The cryptography loads the first time someone signs.
     const { certificateCommonName, sign: signDocument } = await ctx.cancellable(
       signal,
@@ -203,7 +177,7 @@ export function createSigning(
       ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
       ...(afterPrepare ? { afterPrepare } : {}),
     });
-    target.clearIfTarget(input.field);
+    if (ctx.isOpen()) target.clearIfTarget(input.field);
     return afterSeal(result, signal);
   };
 
@@ -256,7 +230,6 @@ export function createSigning(
     // Its field was checked when it was prepared; the engine checks it again.
     if (options?.signal?.aborted) throw cancelled(options.signal);
     return withBusy(async () => {
-      const signatures = requireSignatures();
       const parked = prepared.get(signingId);
       if (!parked) {
         throw new PluginError(
@@ -269,13 +242,13 @@ export function createSigning(
       // prepared, timestamped, checked again, then completed. A failure leaves it parked.
       const { completeSignature: complete } = await import('@embedpdf/core-signature');
       const { timestampAuthority } = parked;
-      const result = await complete({ signatures } as unknown as DocumentHandle, {
+      const result = await complete(signatures.forSigning(options?.signal), {
         prepared: parked.prepared,
         cms,
         ...(timestampAuthority ? { timestampAuthority, timestampTrust: timestampTrust() } : {}),
       });
       prepared.delete(signingId);
-      target.clearIfTarget(result.signature.field);
+      if (ctx.isOpen()) target.clearIfTarget(result.signature.field);
       return afterSeal(result, options?.signal);
     });
   };

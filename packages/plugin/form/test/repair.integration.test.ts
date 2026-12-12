@@ -53,6 +53,7 @@ const tasks = async (count: number): Promise<void> => {
 async function boot() {
   const reports: unknown[] = [];
   /** Set to hold the answer to every read of the whole form from then on, until it is released. */
+  let failNextRead = false;
   const reads: { held: { release: Promise<void>; asked(): void } | null } = { held: null };
   /** The document as the plugin gets it: its form answers `list()` once a hold is released. */
   const holding = <Handle extends object>(handle: Handle): Handle =>
@@ -67,6 +68,10 @@ async function boot() {
         }
         if (prop !== 'list') return call.bind(target);
         return (...args: unknown[]) => {
+          if (failNextRead) {
+            failNextRead = false;
+            return Promise.reject(new Error('form unavailable'));
+          }
           const { held } = reads;
           if (!held) return call.apply(target, args);
           held.asked();
@@ -100,6 +105,9 @@ async function boot() {
     kernel,
     form,
     reports,
+    failNextFormRead: () => {
+      failNextRead = true;
+    },
     /** How each field got into the form, by name. */
     origins: (): Record<string, string> =>
       Object.fromEntries(form.list().map((field) => [field.name, field.origin] as const)),
@@ -124,6 +132,26 @@ const recoveredIn = (origins: Record<string, string>): number =>
   Object.values(origins).filter((origin) => origin === 'recovered').length;
 
 describe('repair()', () => {
+  it('keeps the repair counts when the reload fails and recovers on refresh', async () => {
+    const session = await boot();
+    try {
+      const { form } = session;
+      let resynced = 0;
+      form.onResynced(() => resynced++);
+      session.failNextFormRead();
+      expect((await form.repair()).fieldsLinked).toBe(2);
+      expect(form.getStatus()).toBe('error');
+      expect(recoveredIn(session.origins())).toBe(2);
+      expect(resynced).toBe(0);
+      await form.refresh();
+      expect(form.getStatus()).toBe('ready');
+      expect(recoveredIn(session.origins())).toBe(0);
+      expect(resynced).toBe(1);
+    } finally {
+      await session.kernel.destroy();
+    }
+  });
+
   it('resolves once the form is read again: the fields it linked are the form’s own', async () => {
     const session = await boot();
     try {

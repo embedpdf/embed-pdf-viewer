@@ -304,7 +304,9 @@ once the read lands, which with an engine in a worker or on a server is a
 round trip after the verb resumed.
 
 A verb whose own engine call has a mirror read again waits for that read
-before it resolves, so what it resolves to is what the reads show:
+before it resolves. A settled read can have failed. In that case the confirmed
+write still succeeds and the mirror retains its previous value. Check the
+plugin's `getStatus()` for `'error'` and call `refresh()` to retry the read.
 
 - its own mirror with `settled()`, a sibling's through the sibling's
   `whenSynced()` on its host lens (the annotation and the form plugin have one);

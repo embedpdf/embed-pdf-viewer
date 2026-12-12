@@ -87,10 +87,9 @@ export interface FormHostCapability extends FormCapability {
   /** Load a page's widgets (one annotation read per page), so `listWidgets(page)` has them. */
   ensureLoaded(page: PageRef): Promise<void>;
   /**
-   * Resolves once the fields mirror has applied every confirmed change it knows of, including
-   * the reads that events started: the one after a signing, which is where a field's `lockedBy`
-   * comes from. It starts no read and never rejects. For a sibling whose write makes the form
-   * read again, to wait for before it resolves.
+   * Wait for reads of the fields, including those started by events such as signing.
+   * Starts no read and never rejects. Check `getStatus()` for a failed read and retry
+   * with `refresh()` before relying on fresh fields.
    */
   whenSynced(): Promise<void>;
   /** What the form layer does now, by the active tool ({@link FormLayerMode}). */

@@ -335,6 +335,7 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
    * Set to hold the answer to every read of the whole form from then on, until it is released:
    * `asked` resolves when the first such read is asked for.
    */
+  let failNextRead = false;
   const formReads: { held: { release: Promise<void>; asked(): void } | null } = { held: null };
   /** The document's form service, whose `list()` answers once a hold on it is released. */
   const holding = <Service extends object>(service: Service): Service =>
@@ -345,6 +346,10 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
         const call = value as (...args: unknown[]) => unknown;
         if (prop !== 'list') return call.bind(target);
         return (...args: unknown[]) => {
+          if (failNextRead) {
+            failNextRead = false;
+            return Promise.reject(new Error('form unavailable'));
+          }
           const { held } = formReads;
           if (!held) return call.apply(target, args);
           held.asked();
@@ -486,6 +491,9 @@ async function boot(bytes: Uint8Array, options: BootOptions = {}) {
     calendar,
     connection,
     reports,
+    failNextFormRead: () => {
+      failNextRead = true;
+    },
     /**
      * Hold the answer to every read of the whole form from now on. Resolves how to wait for the
      * first such read to be asked for, and how to let them all answer.
@@ -2008,6 +2016,115 @@ describe('an engine that answers as a worker does, each answer in a task of its 
     await session.signature.placeMark({ source: BANDS_PNG }, { field: ref('sig') });
     return { session, lock };
   };
+
+  it('returns the confirmed signature when onSigned closes the document immediately', async () => {
+    const { session } = await prepared();
+    try {
+      let closing: Promise<unknown> | undefined;
+      const fields: string[] = [];
+      session.signature.onSigned(({ result }) => {
+        fields.push(result.signature.fieldName);
+        closing = session.close();
+      });
+      const result = await session.signature.sign({ field: ref('sig') });
+      await closing;
+      expect(result.signature.signed).toBe(true);
+      expect(fields).toEqual(['sig']);
+      expect(session.reports).toEqual([]);
+    } finally {
+      await session.kernel.destroy();
+    }
+  });
+
+  it('a close during the second seal can only return that signing’s confirmation', async () => {
+    const session = await boot(pair, {
+      identity: DANA,
+      config: { signingKey: dana },
+      answersInTasks: true,
+    });
+    try {
+      const { signature } = session;
+      const first = await signature.sign({ field: ref('first.sig') });
+      const parked = await signature.prepareSignature({ field: ref('second.sig') });
+      const cms = await buildDetachedCms({
+        digest: parked.digest,
+        hash: parked.algorithm,
+        profile: profileFor('ETSI.CAdES.detached'),
+        signer: dana,
+      });
+      let closing: Promise<unknown> | undefined;
+      signature.onSigned(() => {
+        closing = session.close();
+      });
+      const second = await signature.completeSignature(parked.signingId, cms);
+      expect(closing).toBeDefined();
+      await closing;
+      expect(second.signature.fieldName).toBe('second.sig');
+      expect(second.version).not.toEqual(first.version);
+      expect(session.reports).toEqual([]);
+    } finally {
+      await session.kernel.destroy();
+    }
+  });
+
+  it('keeps the seal when the form read fails and recovers on refresh', async () => {
+    const { session } = await prepared();
+    try {
+      const { form, signature } = session;
+      let loads = 0;
+      form.onResynced(() => loads++);
+      signature.onSigned(session.failNextFormRead);
+      const result = await signature.sign({ field: ref('sig'), lock: ALL });
+      expect(result.signature.signed).toBe(true);
+      expect(signature.isBusy()).toBe(false);
+      expect(form.getStatus()).toBe('error');
+      expect(lockedOf(session).name).toBe(false);
+      expect(loads).toBe(0);
+      await form.refresh();
+      expect(form.getStatus()).toBe('ready');
+      expect(lockedOf(session).name).toBe(true);
+      expect(loads).toBe(1);
+    } finally {
+      await session.destroy();
+    }
+  });
+
+  it('returns the timestamp field when its onSigned listener aborts the call', async () => {
+    const authority = await createTestCertificateAuthority();
+    const timestampAuthority = await createTestTimestampAuthority();
+    const session = await boot(plain, {
+      identity: DANA,
+      answersInTasks: true,
+      config: {
+        signingKey: await authority.issueSigner({ commonName: 'Dana' }),
+        timestampAuthority,
+        trust: {
+          anchors: async () => [authority.certificate],
+          timestampAnchors: async () => [timestampAuthority.certificate],
+        },
+      },
+    });
+    try {
+      const { signature } = session;
+      const cancel = new AbortController();
+      const kinds: string[] = [];
+      signature.onSigned(({ result }) => {
+        kinds.push(result.signature.kind);
+        if (result.signature.kind === 'timestamp') cancel.abort();
+      });
+      await signature.sign({ field: ref('sig') });
+      signature.updateSettings({ revocation: authority.revocation, documentTimestamp: true });
+      const added = await signature.addValidationInfo(undefined, { signal: cancel.signal });
+      expect(kinds).toEqual(['signature', 'timestamp']);
+      expect(cancel.signal.aborted).toBe(true);
+      await signature.refresh();
+      expect(added.documentTimestamp).toEqual(
+        signature.listSignatures().find((s) => s.kind === 'timestamp')!.field,
+      );
+    } finally {
+      await session.destroy();
+    }
+  });
 
   it('finish() resolves once the form shows what the signature locked', async () => {
     const { session } = await prepared();

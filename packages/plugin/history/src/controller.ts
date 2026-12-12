@@ -215,7 +215,7 @@ export function createHistoryController(ctx: PluginContext<History, HistorySetti
         }
       });
       ctx.listen(ctx.doc.events, (event) => {
-        if (ENDS_UNDO.has(event.type)) clear();
+        if (ctx.isOpen() && ENDS_UNDO.has(event.type)) clear();
       });
     },
   };

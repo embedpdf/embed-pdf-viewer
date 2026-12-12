@@ -1141,9 +1141,11 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   ): Promise<{ readonly calculationOrder: readonly FormFieldRef[] }>;
   /**
    * Fix a form other PDF apps read differently, such as fields missing from
-   * the form's list, and resolve what was fixed. The form is read again, and
-   * the call resolves once it has been: `onResynced` has fired by then, and
-   * `list()` shows the repaired fields. Rejects `permission-denied` without
+   * the form's list, and resolve what was fixed. Waits for the form read. On success
+   * `onResynced` fires and `list()` shows the repaired fields. A failed read
+   * leaves `getStatus()` at `'error'`. Retry with `refresh()`. A failed read,
+   * close or cancellation after repair preserves the counts.
+   * Rejects `permission-denied` without
    * `doc.forms.modify`.
    */
   repair(options?: FormRepairOptions & OperationOptions): Promise<FormRepairResult>;

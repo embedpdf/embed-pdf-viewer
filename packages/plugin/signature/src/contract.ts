@@ -457,10 +457,10 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * seal, and a document timestamp with `documentTimestamp`. A failure there can't undo the
    * signature: it still resolves, with the failure in `validationInfoError`.
    *
-   * The signed document is a new version, which is read again. The call resolves once it has
-   * been: the form plugin's fields show what the signature locked (`lockedBy`), and a document
-   * timestamp is listed. Once the document is sealed, a signal that fires or the document
-   * closing only ends that wait, and the call resolves.
+   * Waits for the signature and form reads of the signed version. Successful reads show
+   * the locks (`lockedBy`) and any document timestamp. A failed read leaves that plugin's
+   * `getStatus()` at `'error'`. Call its `refresh()` to retry the read. The seal still stands.
+   * After confirmation, cancellation or close ends the wait and preserves the result.
    */
   sign(input: SignFieldInput, options?: OperationOptions): Promise<SignFieldResult>;
   /**
@@ -501,10 +501,9 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * where it takes no change from anyone; check the form the engine prepared, as it holds it,
    * since the form may have changed while the key was asked for; sign the field with the key,
    * keeping the mark that is in it; add the validation data and the document timestamp as
-   * `sign()` does; wait for the signed document to be read again, as `sign()` does, so the
-   * fields show what the signature locked. So what is sealed is what the last check saw: a
-   * change made while `finish()` runs is part of that check, or refused by the engine
-   * (`conflict`).
+   * `sign()` does. Wait for the reads as `sign()` does. A successful form read shows the
+   * locks. The seal covers what the last check saw. A change made while `finish()` runs
+   * is part of that check or the engine refuses it (`conflict`).
    *
    * Resolves `{ status: 'signed', field, result }`, or `{ status: 'incomplete', missing,
    * invalid }` when something is missing or invalid at either check: nothing is signed then,
@@ -595,7 +594,7 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Without `field`, for every signature. With `documentTimestamp`, a document timestamp
    * follows when the answers aren't covered by one yet. All or nothing for the answers: when
    * one is missing, nothing is stored. A document timestamp is a new version of the document:
-   * the call resolves once it is read again, with the timestamp listed, as `sign()` does.
+   * the call waits for the reads as `sign()` does. Successful reads list the timestamp.
    * Rejects `permission-denied` without `doc.sign`,
    * `invalid-input` without the `revocation` and `trust` settings, `not-found` for an unsigned
    * or unknown field, and `operation-failed` when a signature can't be covered

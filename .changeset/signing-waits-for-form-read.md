@@ -2,4 +2,4 @@
 '@embedpdf/plugin-signature': patch
 ---
 
-`sign()`, `finish()`, `completeSignature()` and `addValidationInfo()` resolve once the signed document is read again. Before, they resolved as soon as the engine had sealed it, while the form plugin and the signature plugin were still reading the new version: with the engine in a worker, the form's fields read right after `await signature.finish()` showed `lockedBy: null` for the fields the signature had just locked, and a document timestamp was not listed yet. The wait never rejects, since the document is sealed by then: a signal that fires, or the document closing, only ends it, and the call resolves. `isBusy()` stays `true` until the call resolves, and a document closed while a signing runs no longer has `busy` written after it.
+`sign()`, `finish()`, `completeSignature()` and `addValidationInfo()` stay busy through the signature and form reads of a signed version. Successful reads show the new locks and timestamps. Closing or cancelling from `onSigned` preserves the confirmed result. A failed read preserves it too. Check the affected plugin’s `getStatus()` for `'error'` and retry with `refresh()`.
