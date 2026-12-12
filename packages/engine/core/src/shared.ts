@@ -464,6 +464,61 @@ export {
 } from './transfer/formRepeat';
 export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 
+// Sync: local annotation changes out as records, and records from elsewhere
+// in, for an app's own storage or real-time channel.
+export type {
+  SyncAnnotation,
+  SyncAnswer,
+  SyncApplyResult,
+  SyncChange,
+  SyncDrop,
+  SyncDropReason,
+  SyncExisting,
+  SyncKey,
+  SyncOwner,
+  SyncRecord,
+  SyncReply,
+  SyncRevision,
+  SyncSnapshot,
+} from './sync/types';
+export { SYNC_CHANGE_FORMAT, SYNC_CHANGE_VERSION } from './sync/types';
+export { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './sync/key';
+export { isSyncOwner, syncOwnerOf } from './sync/owner';
+export {
+  compareSyncRevisions,
+  FILE_REVISION,
+  isLaterRevision,
+  isValidSyncRevision,
+  laterRevision,
+  nextSyncRevision,
+} from './sync/revision';
+export type {
+  SyncDocumentView,
+  SyncKeyEntry,
+  SyncShown,
+  SyncState,
+  SyncUnansweredWrite,
+  SyncUnconfirmedRecord,
+} from './sync/state';
+export { emptySyncState, highestSeenOf, waitingCountOf } from './sync/state';
+export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
+export { recordsOf, syncAnnotationOf } from './sync/records';
+export type { SyncApplyInput, SyncPlan, SyncWrite } from './sync/plan';
+export { planSyncApply, syncLinksOf } from './sync/plan';
+export type { SyncLocalChangeInput } from './sync/local';
+export { planLocalChange } from './sync/local';
+export type { SyncAnswerInput } from './sync/answer';
+export { answeredRecordOf, planSyncAnswer } from './sync/answer';
+export type { SyncAuthor, SyncAuthorContext, SyncRightsVerdict } from './sync/rights';
+export { checkSyncRecord } from './sync/rights';
+export type { SyncTransferOptions } from './sync/codec';
+export {
+  parseSyncAnswer,
+  parseSyncChange,
+  stringifySyncAnswer,
+  stringifySyncChange,
+} from './sync/codec';
+
 // Attachment vocabulary — one set of file metadata fields shared by the
 // file-attachment kind and the document-level attachments service.
 export type {
