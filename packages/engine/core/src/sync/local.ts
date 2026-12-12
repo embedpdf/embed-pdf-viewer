@@ -40,10 +40,15 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     input.document,
     input.limits ?? DEFAULT_BUNDLE_LIMITS,
   );
+  // The batch can write a child before deleting its parent. Only untouched
+  // children inherit their previous revision. The others have their own final record.
+  const removedKeys = new Set(input.change.removed.map(({ key }) => encodeSyncKey(key)));
+  const written = new Set(input.change.records.map(({ key }) => encodeSyncKey(key)));
   for (const removed of input.change.removed) {
     const key = encodeSyncKey(removed.key);
+    if (written.has(key)) continue;
     const record = planner.asItStands(key, removed.data, removed.resources);
-    if (!record || !planner.hasRoomToWait(key, record)) continue;
+    if (!record) continue;
     planner.keys.set(key, { rev: record.rev, deleted: false });
     planner.wait(key, record);
   }
@@ -55,15 +60,16 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     );
     planner.unwait(key);
     if (input.answered) {
-      const writes = planner.unanswered.get(key) ?? [];
-      planner.unanswered.set(key, [...writes, { opId: input.opId, rev: record.rev }]);
+      planner.server.submit(key, { opId: input.opId, rev: record.rev });
     }
-    // An undo can bring an annotation back under a parent that has gone since.
-    if (record.data && planner.overlay.isShown(key)) {
+    if (record.data && removedKeys.has(key) && !planner.overlay.isShown(key)) {
+      planner.wait(key, record);
+    } else if (record.data && planner.overlay.isShown(key)) {
+      // An undo can bring an annotation back under a parent that has gone since.
       const placement = planner.placementOf(key, record.data);
       if (placement === WAITS) {
         planner.remove(key);
-        if (planner.hasRoomToWait(key, record)) planner.wait(key, record);
+        planner.wait(key, record);
       } else if (placement.holder) {
         planner.displace(placement.holder);
       }

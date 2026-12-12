@@ -11,6 +11,7 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
+import { ServerOrder, winsAtPeer } from './ordering';
 import { isSyncOwner, syncOwnerOf } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
@@ -19,7 +20,6 @@ import type {
   SyncKeyEntry,
   SyncShown,
   SyncState,
-  SyncUnansweredWrite,
   SyncUnconfirmedRecord,
 } from './state';
 import type {
@@ -86,10 +86,11 @@ export interface SyncApplyInput {
  * key string sorts first, and the others wait. Records for an annotation
  * with an unanswered local write are kept aside.
  *
- * `PayloadTooLarge` when there are more records than `limits.items`, and
- * `InvalidArg` when an author has no user id. A record that is not valid,
- * or that its author may not write, is dropped with a reason; nothing else
- * refuses.
+ * `PayloadTooLarge` when there are more records than `limits.items` or
+ * removing an annotation would lose a child already accepted. A new
+ * record with no room to wait is dropped as `waiting-full`. An invalid or
+ * unauthorized record is dropped with a reason. An author without a user
+ * id is refused with `InvalidArg`.
  */
 export function planSyncApply(input: SyncApplyInput): SyncPlan {
   const limits = input.limits ?? DEFAULT_BUNDLE_LIMITS;
@@ -221,8 +222,7 @@ export class SyncPlanner {
   readonly keys: Map<string, SyncKeyEntry>;
   readonly waiting: Map<string, SyncRecord>;
   readonly unconfirmed: Map<string, SyncUnconfirmedRecord[]>;
-  readonly unanswered: Map<string, readonly SyncUnansweredWrite[]>;
-  readonly keptAside: Map<string, SyncRecord>;
+  readonly server: ServerOrder;
   readonly overlay: DocumentOverlay;
   private waitingBytes: number;
   private waitingCount: number;
@@ -251,8 +251,7 @@ export class SyncPlanner {
     this.keys = new Map(state.keys);
     this.waiting = new Map(state.waiting);
     this.unconfirmed = new Map([...state.unconfirmed].map(([key, held]) => [key, [...held]]));
-    this.unanswered = new Map(state.unanswered);
-    this.keptAside = new Map(state.keptAside);
+    this.server = new ServerOrder(state);
     this.overlay = new DocumentOverlay(document);
     this.waitingBytes = state.waitingBytes;
     this.waitingCount = state.waiting.size;
@@ -303,15 +302,12 @@ export class SyncPlanner {
       return;
     }
     const key = encodeSyncKey(record.key);
-    if (this.unanswered.has(key)) {
+    if (this.server.unanswered.has(key)) {
       const effective = author ? this.check(key, record, author) : record;
-      const aside = this.keptAside.get(key) ?? null;
-      if (effective && isLaterRevision(effective.rev, aside?.rev ?? null)) {
-        this.keptAside.set(key, effective);
-      }
+      if (effective) this.server.hold(key, effective);
       return;
     }
-    if (!isLaterRevision(record.rev, this.standingOf(key))) return;
+    if (!winsAtPeer(record, this.standingOf(key))) return;
     const effective = author ? this.check(key, record, author) : record;
     if (effective) this.accept(key, effective);
   }
@@ -476,10 +472,6 @@ export class SyncPlanner {
       const standing = this.asItStands(member, shown.data, shown.resources);
       if (!standing) continue;
       const record = this.waiting.get(member) ?? standing;
-      if (!this.hasRoomToWait(member, record)) {
-        this.dropped.push({ record, reason: 'waiting-full' });
-        continue;
-      }
       this.keys.set(member, { rev: record.rev, deleted: false });
       this.wait(member, record);
     }
@@ -514,6 +506,17 @@ export class SyncPlanner {
   }
 
   wait(key: string, record: SyncRecord): void {
+    // An incoming record can be refused before acceptance. Once it stands,
+    // a delete that cannot retain it must fail as a whole.
+    if (!this.hasRoomToWait(key, record)) {
+      throw new EngineError(
+        EngineErrorCode.PayloadTooLarge,
+        'sync: no room to retain a removed annotation',
+        {
+          details: { reason: 'waiting-full' },
+        },
+      );
+    }
     this.unwait(key);
     this.waiting.set(key, record);
     this.waitingCount += 1;
@@ -602,7 +605,7 @@ export class SyncPlanner {
     );
     for (const { record, author } of ordered) {
       this.received.add(record);
-      if (!isLaterRevision(record.rev, this.standingOf(key))) continue;
+      if (!winsAtPeer(record, this.standingOf(key))) continue;
       const effective = this.check(key, record, author);
       if (effective) this.accept(key, effective);
     }
@@ -621,8 +624,8 @@ export class SyncPlanner {
       keys: this.keys,
       waiting: this.waiting,
       unconfirmed: this.unconfirmed,
-      unanswered: this.unanswered,
-      keptAside: this.keptAside,
+      unanswered: this.server.unanswered,
+      keptAside: this.server.keptAside,
       waitingBytes: this.waitingBytes,
     };
     return { writes: this.writes, state, result: this.resultOf() };
@@ -642,13 +645,16 @@ export class SyncPlanner {
       const key = encodeSyncKey(record.key);
       if ((this.unconfirmed.get(key) ?? []).some((held) => held.record === record)) {
         waiting.push(record);
-      } else if (this.keptAside.get(key) === effective) {
+      } else if (this.server.keptAside.get(key) === effective) {
         keptAside.push(record);
       } else if (!this.accepted.has(effective)) {
         superseded.push(record);
       } else if (sameRev(this.waiting.get(key)?.rev, effective.rev)) {
         waiting.push(record);
-      } else if (sameRev(this.keys.get(key)?.rev, effective.rev) && !this.unanswered.has(key)) {
+      } else if (
+        sameRev(this.keys.get(key)?.rev, effective.rev) &&
+        !this.server.unanswered.has(key)
+      ) {
         applied.push(record);
       } else {
         superseded.push(record);

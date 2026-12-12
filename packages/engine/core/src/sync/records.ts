@@ -62,8 +62,8 @@ export interface SyncLocalChange {
   /** The keys the change gave or took: an annotation made, brought back or removed. */
   readonly keys: readonly SyncKeyAssignment[];
   /**
-   * The annotations a delete removed with the one it named: no record of
-   * their own, they wait for it, with their data.
+   * The annotations removed with their parent. A child written in this
+   * change also has its own record, which takes precedence.
    */
   readonly removed: ReadonlyArray<SyncShown & { readonly key: SyncKey }>;
   /** The annotations an undo brought back with the one it named: no record of their own. */
@@ -258,7 +258,9 @@ export function localWritesOf(
   return {
     latest,
     keys: [
-      ...[...assigned].flatMap(([text, assignment]) => (gone.has(text) ? [] : [assignment])),
+      // Remember even a new child's key before releasing its ref, so undo
+      // can bring the child back under the same key.
+      ...assigned.values(),
       ...[...gone.values()].map((ref) => ({ ref, key: null })),
     ],
     removed,

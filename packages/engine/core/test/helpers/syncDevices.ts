@@ -271,6 +271,7 @@ type SimStep =
   | {
       readonly kind: 'update';
       readonly key: string;
+      readonly linkedNote?: { ref: AnnotationRef; before: unknown; after: unknown };
       readonly before: Record<string, unknown>;
       readonly after: Record<string, unknown>;
     };
@@ -727,7 +728,22 @@ export class SimDevice {
     const before = Object.fromEntries(
       Object.keys(fields).map((field) => [field, clone(annotation[field])]),
     );
-    this.undoStack.push({ kind: 'update', key, before, after: clone(fields) });
+    const note =
+      annotation.subtype === 'popup' && annotation.parent && userId && 'open' in fields
+        ? this.annotations.get(annotationKey(annotation.parent))
+        : null;
+    const linkedNote =
+      note?.subtype === 'text'
+        ? { ref: note.ref, before: note.modifiedBy, after: userId }
+        : undefined;
+    if (linkedNote && note) note.modifiedBy = userId;
+    this.undoStack.push({
+      kind: 'update',
+      key,
+      before,
+      after: clone(fields),
+      ...(linkedNote ? { linkedNote } : {}),
+    });
     this.redoStack.length = 0;
     return this.write(annotation, fields);
   }
@@ -833,6 +849,11 @@ export class SimDevice {
   /** An update's fields back to `fields`, as they were. */
   private revert(step: Extract<SimStep, { kind: 'update' }>, fields: Record<string, unknown>) {
     const annotation = this.annotationAt(step.key);
+    if (annotation && step.linkedNote && sameRef(annotation.parent, step.linkedNote.ref)) {
+      const note = this.annotations.get(annotationKey(step.linkedNote.ref));
+      if (note)
+        note.modifiedBy = fields === step.before ? step.linkedNote.before : step.linkedNote.after;
+    }
     return annotation ? this.write(annotation, fields) : null;
   }
 

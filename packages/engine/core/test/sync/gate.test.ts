@@ -644,6 +644,12 @@ describe('the sync gate with authors', () => {
       : shown.filter((key) => device.annotationAt(key)!.userId === identity.userId);
     if (theirs.length === 0) return null;
     const key = random.pick(theirs);
+    if (choice < 48) {
+      const note = device.annotationAt(key)!;
+      if (note.subtype === 'text' && !note.popup) return device.create({ popupOf: key });
+      // Only open a shared flag when allowed to write both records.
+      if (scope.includes('*') && note.subtype === 'popup') return device.setOpen(key, !note.open);
+    }
     if (choice < 62) {
       return device.update(key, { contents: `${device.session} wrote ${random.int(1000)}` });
     }
@@ -791,33 +797,25 @@ describe('the sync gate with authors', () => {
     }
   });
 
-  // Known to end differently: opening a popup names the popup, and writes
-  // its note's open flag, which travels in the note's record. The device
-  // that opened keeps who last changed the note; every other device checks
-  // the note's record as the opener's write and says the opener changed it.
-  it.fails(
-    "an admin who opens the popup of Ben's note: the note ends the same on every device, the admin's own included",
-    () => {
-      const net = network();
-      net.edit(0, (device) => device.create({ subtype: 'text' }));
-      const popup = net.edit(0, (device) => device.create({ popupOf: BEN_KEY }))!;
-      const popupKey = encodeSyncKey(popup.records[0]!.key);
-      net.deliverAll(new Random(24));
-      const opened = net.edit(2, (device) => device.setOpen(popupKey, true))!;
-      expect(opened.records.map((record) => encodeSyncKey(record.key)).sort()).toEqual(
-        [BEN_KEY, popupKey].sort(),
-      );
-      net.deliverAll(new Random(24));
-      // Ben's, Rita's and Ron's devices say the admin; the admin's says Ben.
-      expect(honest(net).map((device) => device.annotationAt(BEN_KEY)!.modifiedBy)).toEqual([
-        'admin',
-        'admin',
-        'admin',
-        'admin',
-      ]);
-      expectHonestAgree(net);
-    },
-  );
+  it("an admin who opens the popup of Ben's note: the note ends the same on every device, the admin's own included", () => {
+    const net = network();
+    net.edit(0, (device) => device.create({ subtype: 'text' }));
+    const popup = net.edit(0, (device) => device.create({ popupOf: BEN_KEY }))!;
+    const popupKey = encodeSyncKey(popup.records[0]!.key);
+    net.deliverAll(new Random(24));
+    const opened = net.edit(2, (device) => device.setOpen(popupKey, true))!;
+    expect(opened.records.map((record) => encodeSyncKey(record.key)).sort()).toEqual(
+      [BEN_KEY, popupKey].sort(),
+    );
+    net.deliverAll(new Random(24));
+    expect(honest(net).map((device) => device.annotationAt(BEN_KEY)!.modifiedBy)).toEqual([
+      'admin',
+      'admin',
+      'admin',
+      'admin',
+    ]);
+    expectHonestAgree(net);
+  });
 
   it("a redo after an admin's undo of an update to Ben's annotation ends the same on every device", () => {
     const net = network();
