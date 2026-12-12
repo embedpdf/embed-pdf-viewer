@@ -1,5 +1,30 @@
 import type { BlendMode } from '@embedpdf/engine-core/runtime';
 
+export const TEXT_MARKUP_BLEND_MODE_KEY = 'BlendMode';
+
+const BLEND_MODES: ReadonlySet<string> = new Set<BlendMode>([
+  'normal',
+  'multiply',
+  'screen',
+  'overlay',
+  'darken',
+  'lighten',
+  'color-dodge',
+  'color-burn',
+  'hard-light',
+  'soft-light',
+  'difference',
+  'exclusion',
+  'hue',
+  'saturation',
+  'color',
+  'luminosity',
+]);
+
+export function isBlendMode(value: string): value is BlendMode {
+  return BLEND_MODES.has(value);
+}
+
 /** Explicit wire-domain ↔ PDFium `FPDF_BLENDMODE` mapping. */
 export function blendModeToCode(mode: BlendMode): number {
   switch (mode) {

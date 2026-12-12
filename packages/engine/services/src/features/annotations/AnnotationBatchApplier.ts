@@ -204,7 +204,7 @@ export class AnnotationBatchApplier {
       let objectNumber: number;
       try {
         labelled(create.label, () => applyDraft(fn, mem, annotPtr, draft, ctx));
-        generateAppearance(fn, annotPtr, draft.blendMode);
+        generateAppearance(fn, mem, annotPtr, draft.blendMode);
         objectNumber = fn.EPDFAnnot_GetObjectNumber(annotPtr);
         if (objectNumber <= 0) {
           throw new EngineError(

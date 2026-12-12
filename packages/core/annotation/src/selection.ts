@@ -4,6 +4,8 @@ import { geomRotation, isRotatableGeometry, selectionQuad, turnPivotOf } from '.
 import { measurementOf, type MeasurementAppearance } from './measurement';
 import { measurementSelectionQuad } from './measurement-shape';
 import { shapeOf, styleOf } from './record';
+import { rectCornerPoints } from './rect';
+import { markupDrawnBounds } from './scene';
 import type { ModelAnnotation, Shape, QuadRing, Point, Style, ViewEnv } from './types';
 
 export interface SelectionFrame {
@@ -26,9 +28,15 @@ export function annotationSelectionFrame(
   const mode = anchorModeOf(record);
   const geometry = anchoredGeometry(live?.geometry ?? shapeOf(record.annotation), mode, view);
   const strokeWidth = anchoredStrokeWidth(style.strokeWidth, mode, view);
-  const corners = measure
-    ? measurementSelectionQuad(geometry, measure, { ...style, strokeWidth })
-    : selectionQuad(geometry, { ...style, strokeWidth: strokeWidth });
+  const markupBounds =
+    !measure && geometry.kind === 'quads'
+      ? markupDrawnBounds(record.annotation.subtype, geometry.quadPoints)
+      : null;
+  const corners = markupBounds
+    ? (rectCornerPoints(markupBounds) as QuadRing)
+    : measure
+      ? measurementSelectionQuad(geometry, measure, { ...style, strokeWidth })
+      : selectionQuad(geometry, { ...style, strokeWidth: strokeWidth });
 
   // PDF /Rect is a page-aligned rendering envelope. Its conservative padding
   // must not change the editor's frame or rotation center after an engine echo.
