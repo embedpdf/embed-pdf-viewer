@@ -10,6 +10,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { NULL_PTR, type PdfRuntimeModule, type Ptr } from '@embedpdf/engine-runtime';
 
+import { applyEmbedMetadataOnUpdate } from './writeEmbedMetadata';
 import type { DocumentSession } from '../../../../document-session/DocumentSession';
 import { openAnnotRaw, openNamedAnnotRaw } from '../identity/resolveAnnotIndexRaw';
 import { readAnnotBoolean } from '../read/annotationReadPrimitives';
@@ -211,6 +212,7 @@ export function writeLinkedOpen(
   target: AnnotationRef,
   open: boolean,
   onlyNote: boolean,
+  opener?: string,
 ): AnnotationRef | null {
   const { fn } = runtime;
   const { annotPtr: targetPtr, name } = openNamedAnnotRaw(runtime, session, target);
@@ -219,6 +221,11 @@ export function writeLinkedOpen(
       return null;
     }
     setOpen(runtime, targetPtr, open);
+    // The shared flag travels in the note's record. Attribute that edit
+    // to the opener without changing the note's owner or group.
+    if (onlyNote && opener) {
+      applyEmbedMetadataOnUpdate(fn, runtime.mem, targetPtr, { userId: opener });
+    }
     return name;
   } finally {
     fn.FPDFPage_CloseAnnot(targetPtr);

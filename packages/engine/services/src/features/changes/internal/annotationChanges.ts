@@ -367,11 +367,24 @@ export function revertAnnotation(
     authorizeAnnotationUpdate(ctx.authority, current, undefined);
     const redo = revertObjects(ctx.runtime, ctx.session, step.objects);
     const annotation = readAnnotation(ctx, ref);
+    // Restoring the shared open flag restores both dictionaries. The
+    // note's record carries that flag, including on undo and redo.
+    const changed = [ref];
+    const linked =
+      annotation.subtype === 'popup'
+        ? annotation.parent
+        : annotation.subtype === 'text'
+          ? annotation.popup
+          : null;
+    if (linked && step.objects.length > 1) {
+      const number = objectNumberOf(ctx, linked);
+      if (step.objects.some((object) => object.objectNumber === number)) changed.push(linked);
+    }
     return {
       item: updatedItem(ctx, reports, ref, {
         annotation,
         appearance: { action: 'restored', changed: step.appearanceChanged ?? true },
-        meta: annotationMutationMeta(ctx.session.writeStamp(), ref.page.objectNumber, [ref]),
+        meta: annotationMutationMeta(ctx.session.writeStamp(), ref.page.objectNumber, changed),
       }),
       reverse: [{ ...step, objects: redo, ...swapFallback(step.fallback) }],
     };

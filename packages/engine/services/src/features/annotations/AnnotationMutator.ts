@@ -302,6 +302,7 @@ export class AnnotationMutator {
             other,
             open,
             currentDto.subtype === 'popup',
+            attribution ? undefined : actor?.userId,
           );
         }
       }

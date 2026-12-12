@@ -14,6 +14,7 @@ import {
   EngineErrorCode,
   decodeSyncKey,
   encodeSyncKey,
+  semanticEqual,
   type AnnotationRef,
   type DocumentEvent,
   type PageRef,
@@ -329,19 +330,46 @@ describe('doc.sync with no server, on real engines', () => {
       const net = await network(2 + random.int(3));
       const undoable = net.devices.map(() => [] as string[]);
       const edits = 20 + random.int(20);
+      const boundary = random.int(edits);
+      const reopened = await openCopy('snapshot');
+      const observed = random.int(net.devices.length);
+      const delivered: SyncChange[] = [];
       try {
         for (let step = 0; step < edits; step++) {
           const index = random.int(net.devices.length);
           await net.edit(index, (doc) => randomEdit(doc, pageRef, random, undoable[index]!));
+          if (step === boundary) {
+            await reopened.sync.apply(await net.devices[observed]!.sync.snapshot());
+            // Messages still queued for this device and all later local
+            // changes also reach its reopened copy, in a different order.
+            delivered.push(...net.pending.filter((m) => m.to === observed).map((m) => m.change));
+            for (const device of net.devices)
+              device.sync.onChange((change) => {
+                delivered.push(change);
+              });
+          }
           while (net.pending.length > 0 && random.chance(0.5)) {
             await net.deliver(net.pending[random.int(net.pending.length)]!, random.chance(0.25));
           }
         }
         await net.deliverAll(random, { repeat: 0.25 });
         await net.expectConverged(`seed ${seed}:`);
+        for (const change of delivered.reverse()) await reopened.sync.apply(change);
+        const live = net.devices[observed]!;
+        const saved = await live.sync.snapshot();
+        const restored = await reopened.sync.snapshot();
+        expect(semanticEqual(sortedSnapshot(restored), sortedSnapshot(saved))).toBe(true);
+        expect(restored.resources).toEqual(saved.resources);
+        expect(
+          semanticEqual(
+            await annotationsByKey(live, pageRef),
+            await annotationsByKey(reopened, pageRef),
+          ),
+        ).toBe(true);
       } catch (error) {
         throw new Error(`seed ${seed}: ${(error as Error).stack ?? error}`);
       } finally {
+        await reopened.close();
         await net.close();
       }
     }
@@ -454,6 +482,29 @@ describe('doc.sync with no server, on real engines', () => {
           reply: { to: { key: NOTE } },
         });
       }
+      await net.close();
+    }
+  });
+
+  test('opening a popup attributes its note to the opener and undo restores the exact attribution', async () => {
+    const net = await network(2);
+    try {
+      const first = net.devices[0]!;
+      const before = await shownAt(first, pageRef, NOTE);
+      const { result } = await net.edit(0, async (_, page) =>
+        page.annotations.update(await refAt(first, NOTE_POPUP), { open: true }),
+      );
+      await net.deliverAll(new Random(5));
+      await net.expectConverged();
+      expect(await shownAt(first, pageRef, NOTE)).toMatchObject({
+        modifiedBy: 'user-0',
+        open: true,
+      });
+      await net.edit(0, (doc) => doc.apply({ undoOf: result.meta.opId }));
+      await net.deliverAll(new Random(8));
+      await net.expectConverged();
+      expect(await shownAt(first, pageRef, NOTE)).toEqual(before);
+    } finally {
       await net.close();
     }
   });

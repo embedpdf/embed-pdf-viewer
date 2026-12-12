@@ -31,6 +31,10 @@ export function pagesWrittenBy(
     case 'annotations.update':
     case 'annotations.delete':
       return [request.ref.page];
+    // A fill writes the value and widget appearances. It cannot change
+    // the page's annotation list, object refs or names, including on undo.
+    case 'forms.setValue':
+      return [];
     case 'document.apply': {
       // An undo, or a redo (the undo of an undo), writes back only what the
       // change it undoes wrote, on pages that change's job read before it
@@ -40,6 +44,8 @@ export function pagesWrittenBy(
       const pages: PageRef[] = [];
       for (const op of request.change.ops) {
         switch (op.type) {
+          case 'forms.setValue':
+            break;
           case 'annotations.create':
           case 'annotations.reorder':
             pages.push(op.page);

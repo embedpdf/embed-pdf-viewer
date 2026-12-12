@@ -2906,6 +2906,14 @@ export class WorkerHost {
     const fonts = fontsChangedSince(this.runtime, session)
       ? { ...written, fontsChanged: true as const }
       : written;
+    // Empty operations bypass finishMutation. The transaction decides
+    // whether the new base is required, including a failed artifact save.
+    if (
+      payload.tag === 'annotations.flatten' ||
+      payload.tag === 'pages.flatten' ||
+      payload.tag === 'redaction.apply'
+    )
+      syncTrackerOf(session)?.requireNewBase();
     const sync = this.syncWriteOf(session);
     const reported = sync ? { ...fonts, sync: sync.facts } : fonts;
     const transfer = sync?.transfer ?? [];
@@ -2985,11 +2993,9 @@ export class WorkerHost {
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
     const tracker = this.requireSyncTracker(session, req.docId);
+    const base = tracker.base();
     const { records, resources } = tracker.snapshot(signal);
-    return wirePack(
-      { tag: 'sync.snapshot', base: tracker.base(), records, resources },
-      Object.values(resources),
-    );
+    return wirePack({ tag: 'sync.snapshot', base, records, resources }, Object.values(resources));
   }
 
   /** `doc.sync.keyOf`: the key of the annotation `ref` names, its page's keys read first if they aren't yet. */

@@ -502,13 +502,33 @@ describe('doc.sync lookups', () => {
     await doc.close();
   });
 
+  test('filling and undoing a field leave every page unread and all annotation keys intact', async () => {
+    const quiet = await open(two);
+    const doc = await open(one);
+    try {
+      const expected = await fileKeys(quiet);
+      vi.mocked(readPageKeys).mockClear();
+      await doc.forms.setValue(fqn('name'), { value: 'first' });
+      const { meta } = await doc.apply({
+        ops: [{ type: 'forms.setValue', field: fqn('name'), value: { value: 'second' } }],
+      });
+      await doc.apply({ undoOf: meta.opId });
+      expect((await doc.sync.snapshot()).records).toEqual([]);
+      expect(vi.mocked(readPageKeys)).not.toHaveBeenCalled();
+      expect(await fileKeys(doc)).toEqual(expected);
+    } finally {
+      await doc.close();
+      await quiet.close();
+    }
+  });
+
   test('a page read stays read: a write that is refused leaves its reads, and nothing reads them again', async () => {
     const quiet = await open(two);
     const asOpened = await fileKeys(quiet);
     await quiet.close();
     const doc = await open(one);
     vi.mocked(readPageKeys).mockClear();
-    await expect(doc.forms.setValue(fqn('no such field'), { value: 'x' })).rejects.toThrow();
+    await expect(doc.forms.update(fqn('no such field'), { required: true })).rejects.toThrow();
     expect(vi.mocked(readPageKeys)).toHaveBeenCalledTimes(3);
     await doc.page(P1).annotations.delete(named(P1, 'twin', 'twin a'));
     expect(await fileKeys(doc)).toEqual(asOpened);
@@ -558,93 +578,102 @@ describe('doc.sync lookups', () => {
   });
 });
 
-/**
- * A file annotation leaves without a delete of its own, with its page or
- * drawn into it by a flatten, then a later record for its key comes from
- * another device. What a device should do then is not decided: these pin
- * what it does today.
- */
-describe('doc.sync: a later record for an annotation that left with its page or was flattened (today; not decided)', () => {
-  const key: SyncKey = { kind: 'named', page: P2, name: 'only' };
-  const update = () =>
-    recordsOf((doc) => doc.page(P2).annotations.update(named(P2, 'only'), { contents: 'later' }));
-  const remove = () => recordsOf((doc) => doc.page(P2).annotations.delete(named(P2, 'only')));
-  /** Each annotation the document shows, page by page. */
-  async function shown(doc: LocalDocumentHandle): Promise<string[]> {
-    const out: string[] = [];
-    for (const page of (await doc.pages.list()).pages) {
-      for (const annotation of (await doc.page(page.ref).annotations.list()).annotations) {
-        out.push(
-          `${page.ref.objectNumber} ${annotation.subtype} ${annotation.nm} ${annotation.contents ?? ''}`,
+describe('a changed working copy requires a new sync base', () => {
+  const conflict = { code: EngineErrorCode.Conflict, details: { reason: 'needs-new-base' } };
+  const changes: [string, Write][] = [
+    ['delete', (doc) => doc.pages.delete([P2])],
+    ['insert', (doc) => doc.pages.insertBlank({ size: { width: 200, height: 200 } })],
+    ['rotate', (doc) => doc.pages.rotate([P2], 90)],
+    ['reorder', (doc) => doc.pages.reorder([P2], 'start')],
+    [
+      'flatten annotation',
+      (doc) => doc.page(P2).annotations.flatten([named(P2, 'only')], { usage: 'display' }),
+    ],
+    ['flatten page', (doc) => doc.pages.flatten([P2], { usage: 'display' })],
+    [
+      'redact',
+      (doc) =>
+        doc.redaction.apply({ annotations: [annotationOf(P3, (a) => a.subtype === 'redact')] }),
+    ],
+  ];
+  test.each(changes)(
+    '%s pauses exchange while editing and key lookup continue',
+    async (_, write) => {
+      const change = await recordsOf((doc) =>
+        doc.apply({
+          ops: [
+            { type: 'annotations.update', ref: named(P1, 'only'), patch: { contents: 'late' } },
+            { type: 'annotations.delete', ref: named(P2, 'only') },
+            { type: 'annotations.update', ref: named(P2, 'twin'), patch: { contents: 'later' } },
+          ],
+        }),
+      );
+      const doc = await open(one);
+      try {
+        const sent: SyncChange[] = [];
+        doc.sync.onChange((c) => {
+          sent.push(c);
+        });
+        const events: string[] = [];
+        doc.events.subscribe((e) => events.push(e.type));
+        await write(doc);
+        expect(events.length).toBeGreaterThan(0);
+        const page = doc.page(P1).annotations;
+        const before = await page.list();
+        await expect(doc.sync.apply(change)).rejects.toMatchObject(conflict);
+        expect(await page.list()).toEqual(before);
+        await expect(doc.sync.snapshot()).rejects.toMatchObject(conflict);
+        const ref = named(P1, 'only');
+        await page.update(ref, { contents: 'local' });
+        expect(await doc.sync.keyOf(ref)).toBeTruthy();
+        await new Promise((done) => setTimeout(done, 0));
+        expect(sent).toEqual([]);
+        const reopened = await two.open(
+          { kind: 'bytes', id: `new-base-${++opened}`, bytes: await doc.download() },
+          { scope: ['*'] },
         );
+        try {
+          expect((await reopened.sync.snapshot()).records).toEqual([]);
+          await expect(reopened.sync.apply(change)).rejects.toMatchObject({
+            code: EngineErrorCode.Conflict,
+            details: { reason: 'other-version' },
+          });
+        } finally {
+          await reopened.close();
+        }
+      } finally {
+        await doc.close();
       }
+    },
+  );
+
+  test('applying no redactions keeps the current base', async () => {
+    const doc = await open(one);
+    try {
+      const saved = await doc.sync.snapshot();
+      await doc.redaction.apply({ pages: [P2] });
+      expect(await doc.sync.snapshot()).toEqual(saved);
+    } finally {
+      await doc.close();
     }
-    return out;
-  }
-  const applied = (change: SyncChange) => ({
-    applied: change.records,
-    waiting: [],
-    keptAside: [],
-    superseded: [],
-    dropped: [],
   });
 
-  test('its page deleted, then an update: the apply fails with NotFound, and writes and keeps nothing', async () => {
-    const change = await update();
+  test('undo cannot resume the old exchange', async () => {
     const doc = await open(one);
-    await doc.pages.delete([P2]);
-    const before = await shown(doc);
-    await expect(doc.sync.apply(change)).rejects.toMatchObject({
-      code: EngineErrorCode.NotFound,
-    });
-    expect(await shown(doc)).toEqual(before);
-    expect((await doc.sync.snapshot()).records).toEqual([]);
-    expect(await doc.sync.refOf(key)).toBeNull();
+    const { meta } = await doc.pages.delete([P2]);
+    await doc.apply({ undoOf: meta.opId });
+    await expect(doc.sync.snapshot()).rejects.toMatchObject(conflict);
     await doc.close();
   });
 
-  test('its page deleted, then a delete: applied; nothing shows, and the snapshot keeps the delete', async () => {
-    const change = await remove();
-    const doc = await open(one);
-    await doc.pages.delete([P2]);
-    const before = await shown(doc);
-    expect(await doc.sync.apply(change)).toEqual(applied(change));
-    expect(await shown(doc)).toEqual(before);
-    expect((await doc.sync.snapshot()).records).toEqual(change.records);
-    expect(await doc.sync.refOf(key)).toBeNull();
-    await doc.close();
-  });
-
-  test('flattened, then an update: applied; the annotation is made again on its page, over its drawing', async () => {
-    const change = await update();
-    const doc = await open(one);
-    const ref = named(P2, 'only');
-    await doc.page(P2).annotations.flatten([ref], { usage: 'display' });
-    const before = await shown(doc);
-    expect(await doc.sync.apply(change)).toEqual(applied(change));
-    expect(await shown(doc)).toEqual([
-      ...before.filter((line) => !line.startsWith(`${P3.objectNumber} `)),
-      `${P2.objectNumber} text only later`,
-      ...before.filter((line) => line.startsWith(`${P3.objectNumber} `)),
-    ]);
-    const made = await doc.sync.refOf(key);
-    expect(made).not.toBeNull();
-    expect(made).not.toEqual(ref);
-    // Read back from the document: the note made again has a drawing.
-    const { records } = await doc.sync.snapshot();
-    expect(records.map((record) => [record.key, record.data?.contents])).toEqual([[key, 'later']]);
-    await doc.close();
-  });
-
-  test('flattened, then a delete: applied; nothing shows, and the snapshot keeps the delete', async () => {
-    const change = await remove();
-    const doc = await open(one);
-    await doc.page(P2).annotations.flatten([named(P2, 'only')], { usage: 'display' });
-    const before = await shown(doc);
-    expect(await doc.sync.apply(change)).toEqual(applied(change));
-    expect(await shown(doc)).toEqual(before);
-    expect((await doc.sync.snapshot()).records).toEqual(change.records);
-    expect(await doc.sync.refOf(key)).toBeNull();
+  test('reading keys needs no download permission but exporting records does', async () => {
+    const doc = await one.open(
+      { kind: 'bytes', id: `read-only-${++opened}`, bytes: file.slice() },
+      { scope: ['doc.open', 'doc.annotate.read'] },
+    );
+    expect(await doc.sync.keyOf(named(P1, 'only'))).toBeTruthy();
+    await expect(doc.sync.snapshot()).rejects.toThrow();
+    expect(() => doc.sync.onChange(() => undefined)).toThrow();
     await doc.close();
   });
 });

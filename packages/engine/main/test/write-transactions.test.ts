@@ -98,6 +98,38 @@ describe.each(['wasm', 'native'] as const)(
       return { fault, engine, doc, firstPage };
     }
 
+    test('a failed structural commit preserves the sync base and waiting resources', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const { annotation: note } = await page.create({ subtype: 'text', rect: rect(10) });
+        await page.create(
+          {
+            subtype: 'file-attachment',
+            rect: rect(50),
+            file: { name: 'note.bin' },
+            reply: { to: note.ref },
+          },
+          { resources: { file: new Uint8Array([0, 1, 2, 3]) } },
+        );
+        await page.delete(note.ref);
+        const saved = await doc.sync.snapshot();
+        expect(Object.values(saved.resources)).toHaveLength(1);
+        fault.arm('EPDFLayer_IsInTransaction');
+        await expect(
+          doc.pages.insertBlank({ size: { width: 200, height: 200 } }),
+        ).rejects.toThrow();
+        expect(fault.fired()).toBe(true);
+        expect(await doc.sync.snapshot()).toEqual(saved);
+        const cancelled = doc.pages.insertBlank({ size: { width: 200, height: 200 } });
+        cancelled.abort();
+        await expect(cancelled).rejects.toThrow();
+        expect(await doc.sync.snapshot()).toEqual(saved);
+      } finally {
+        await engine.destroy();
+      }
+    });
+
     test('a write that fails before its commit leaves nothing behind, and applies afterwards', async () => {
       const { fault, engine, doc, firstPage } = await open();
       const artwork = new Uint8Array(await fixture('signature_artwork.pdf'));

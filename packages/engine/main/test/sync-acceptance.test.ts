@@ -6,8 +6,11 @@
  * today and says so, so a change to it shows.
  */
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
+  DEFAULT_BUNDLE_LIMITS,
+  EngineErrorCode,
   decodeSyncKey,
   encodeSyncKey,
   semanticEqual,
@@ -16,9 +19,13 @@ import {
   type SyncChange,
   type SyncRecord,
   type SyncSnapshot,
+  type WorkerResponse,
 } from '@embedpdf/engine-core/runtime';
-import { iconRect } from '@embedpdf/engine-core/conformance';
-import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import { createPdfRuntime } from '@embedpdf/engine-runtime';
+import { WorkerHost } from '@embedpdf/engine-services';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { LocalEngine, type LocalDocumentHandle } from '../src/index';
 import {
   annotationsByKey,
   keyText,
@@ -30,6 +37,7 @@ import {
 } from './helpers/syncNetwork';
 
 let engine: LocalEngine;
+let nextResourceLimit: number | undefined;
 let original: Uint8Array;
 let pageRef: PageRef;
 let NOTE: string;
@@ -37,7 +45,32 @@ let REPLY: string;
 let SQUARE: string;
 
 beforeAll(async () => {
-  engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
+  // Exercise the same ownership transfer as a module worker in both directions.
+  const runtime = await createPdfRuntime({ prefer: 'wasm' });
+  const listeners = new Set<(message: WorkerResponse) => void>();
+  const host = new WorkerHost(runtime, (pack) => {
+    const message = structuredClone(pack.payload, { transfer: [...pack.transfer] });
+    for (const listener of listeners) listener(message);
+  });
+  engine = LocalEngine.fromTransport({
+    transport: {
+      send(pack) {
+        const message = structuredClone(pack.payload, { transfer: [...pack.transfer] });
+        if (message.kind === 'sync.apply' && nextResourceLimit !== undefined) {
+          const limits = { ...DEFAULT_BUNDLE_LIMITS, resourceBytes: nextResourceLimit };
+          nextResourceLimit = undefined;
+          queueMicrotask(() => host.receive({ ...message, limits }));
+        } else queueMicrotask(() => host.receive(message));
+      },
+      onMessage(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      async terminate() {
+        listeners.clear();
+      },
+    },
+  });
   ({ bytes: original, page: pageRef, NOTE, REPLY, SQUARE } = await syncFile(engine));
 });
 
@@ -98,6 +131,185 @@ async function expectSame(docs: readonly LocalDocumentHandle[], context: string)
 async function closeAll(...docs: LocalDocumentHandle[]): Promise<void> {
   for (const doc of docs) await doc.close();
 }
+
+describe('a reply removed in the batch that edited it', () => {
+  test('the editor, a live peer and a reopened snapshot restore the same reply', async () => {
+    const editor = await openCopy('editor', 'editor');
+    const peer = await openCopy('peer', 'peer');
+    const restored = await openCopy('restored', 'restored');
+    const other = await openCopy('other', 'other');
+    try {
+      const sent = listen(editor);
+      const note = await refAt(editor, NOTE);
+      const child = await refAt(editor, REPLY);
+      await editor.page(pageRef).annotations.update(child, { contents: 'old' });
+      await editor.apply({
+        ops: [
+          { type: 'annotations.update', ref: child, patch: { contents: 'edited' } },
+          { type: 'annotations.delete', ref: note },
+        ],
+      });
+      await settled();
+      const saved = await editor.sync.snapshot();
+      expect(recordAt(saved, REPLY)).toEqual(recordAt(sent[1]!, REPLY));
+      await peer.sync.apply(sent[1]!);
+      await restored.sync.apply(saved);
+      for (const contents of ['first', 'newer']) {
+        await other.page(pageRef).annotations.update(await refAt(other, NOTE), { contents });
+      }
+      const newer = await other.sync.snapshot();
+      for (const doc of [editor, peer, restored]) {
+        await doc.sync.apply(newer);
+        expect((await doc.sync.apply(sent[0]!)).superseded).toHaveLength(1);
+        expect(await contentsAt(doc, REPLY)).toBe('edited');
+      }
+      await expectSame([editor, peer, restored], 'parent returned');
+    } finally {
+      await closeAll(editor, peer, restored, other);
+    }
+  });
+
+  test('a new attached reply sent with a parent delete survives transfer, undo and redo', async () => {
+    const doc = await openCopy('new-reply', 'editor');
+    try {
+      const sent = listen(doc);
+      const note = await refAt(doc, NOTE);
+      const file = new Uint8Array([1, 2, 3, 4]);
+      const { meta } = await doc.apply({
+        ops: [
+          {
+            type: 'annotations.create',
+            page: pageRef,
+            data: {
+              subtype: 'file-attachment',
+              rect: iconRect(10, 10),
+              file: { name: 'example.bin' },
+              reply: { to: note },
+            },
+            resources: { file: file.slice() },
+          },
+          { type: 'annotations.delete', ref: note },
+        ],
+      });
+      await settled();
+      const saved = await doc.sync.snapshot();
+      expect(Object.values(saved.resources)).toEqual([file]);
+      expect(saved.resources).toEqual(sent[0]!.resources);
+      const child = saved.records.find((r) => r.data?.subtype === 'file-attachment')!;
+      expect(child.data?.reply?.to).toEqual(decodeSyncKey(NOTE));
+      const undo = await doc.apply({ undoOf: meta.opId });
+      expect(recordAt(await doc.sync.snapshot(), encodeSyncKey(child.key))?.data).toBeNull();
+      await doc.apply({ undoOf: undo.meta.opId });
+      const redone = await doc.sync.snapshot();
+      expect(recordAt(redone, encodeSyncKey(child.key))?.data).toEqual(child.data);
+      expect(redone.resources).toEqual(saved.resources);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('undo and redo of the batch keep the reply at the revision of the last write', async () => {
+    const doc = await openCopy('undo-batch', 'editor');
+    try {
+      const original = await contentsAt(doc, REPLY);
+      const changed = await doc.apply({
+        ops: [
+          {
+            type: 'annotations.update',
+            ref: await refAt(doc, REPLY),
+            patch: { contents: 'edited' },
+          },
+          { type: 'annotations.delete', ref: await refAt(doc, NOTE) },
+        ],
+      });
+      const undo = await doc.apply({ undoOf: changed.meta.opId });
+      expect(await contentsAt(doc, REPLY)).toBe(original);
+      await doc.apply({ undoOf: undo.meta.opId });
+      expect(await shownAt(doc, pageRef, REPLY)).toBeNull();
+      expect(recordAt(await doc.sync.snapshot(), REPLY)).toMatchObject({
+        rev: { n: 3 },
+        data: { contents: 'edited' },
+      });
+    } finally {
+      await doc.close();
+    }
+  });
+});
+
+describe('transferring resources that wait for a parent', () => {
+  test.each(['stamp', 'file-attachment'] as const)(
+    'two %s replies keep their shared bytes through two snapshots',
+    async (subtype) => {
+      const from = await openCopy('from', 'from');
+      const to = await openCopy('to', 'to');
+      try {
+        const page = from.page(pageRef).annotations;
+        const { annotation: parent } = await page.create({
+          subtype: 'text',
+          contents: 'parent',
+          rect: iconRect(10, 10),
+        });
+        const reply = { to: parent.ref };
+        const drawing = makePng(8, 4, [255, 0, 0, 255]);
+        for (const x of [50, 100]) {
+          if (subtype === 'stamp') {
+            await page.create(
+              { subtype, reply, rect: { x, y: 50, width: 160, height: 80 }, name: 'Approved' },
+              { resources: { appearance: drawing.slice() } },
+            );
+          } else {
+            await page.create(
+              { subtype, reply, rect: iconRect(x, 50), file: { name: 'shared.bin' } },
+              { resources: { file: new Uint8Array([5, 4, 3]) } },
+            );
+          }
+        }
+        const snap = await from.sync.snapshot();
+        const children = snap.records.filter((r) => r.data?.subtype === subtype);
+        const note = snap.records.find((r) => r.data?.subtype === 'text')!;
+        expect(children).toHaveLength(2);
+        const { resources } = snap;
+        // Keep the write queued. Once dispatched a worker can commit
+        // before it receives the caller's abort.
+        const reading = to.sync.snapshot();
+        const cancelled = to.sync.apply({ ...snap, records: children });
+        cancelled.abort();
+        await expect(cancelled).rejects.toThrow();
+        await reading;
+        nextResourceLimit = 1;
+        await expect(to.sync.apply({ ...snap, records: children })).rejects.toMatchObject({
+          code: EngineErrorCode.PayloadTooLarge,
+          details: { limit: 'resourceBytes' },
+        });
+        expect((await to.sync.snapshot()).records).toHaveLength(0);
+        expect(Object.keys(resources)).toHaveLength(1);
+        expect((await to.sync.apply({ ...snap, records: children })).waiting).toHaveLength(2);
+        for (let i = 0; i < 2; i++) {
+          const saved = await to.sync.snapshot();
+          expect(saved.resources).toEqual(resources);
+          for (const [id, bytes] of Object.entries(saved.resources)) {
+            expect('sha256-' + createHash('sha256').update(bytes).digest('hex')).toBe(id);
+          }
+        }
+        const remove = (record: SyncRecord) => ({
+          ...record,
+          rev: { ...record.rev, n: 2 },
+          data: null,
+          resources: {},
+        });
+        await to.sync.apply({ ...snap, records: [remove(children[0]!)], resources: {} });
+        expect((await to.sync.snapshot()).resources).toEqual(resources);
+        await to.sync.apply({ ...snap, records: [note], resources: {} });
+        expect((await listed(to, pageRef)).filter((a) => a.subtype === subtype)).toHaveLength(1);
+        expect((await to.annotations.export()).resources).toMatchObject(resources);
+        await to.sync.apply({ ...snap, records: [remove(children[1]!)], resources: {} });
+        expect((await to.sync.snapshot()).resources).toEqual({});
+      } finally {
+        await closeAll(from, to);
+      }
+    },
+  );
+});
 
 describe('a sync that starts after edits', () => {
   // Not decided: whether a sync that starts late counts each write made

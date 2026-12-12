@@ -40,6 +40,14 @@ export interface SyncApplyOptions {
  * file: the keys are the signed file's, `snapshot()` holds nothing, and
  * records of the file before are refused.
  *
+ * Page insert, delete, restore, reorder and rotation, flattening and applied
+ * redactions pause exchange on commit. Listen for their document events.
+ * From then on handlers receive no changes and apply and snapshot reject
+ * with Conflict (reason `needs-new-base`), even after undo. Local editing
+ * and key lookups continue. Save and reopen to share the edited PDF.
+ * Persist any outgoing changes before a structural edit. Waiting records
+ * belong only to the old file and are discarded on commit.
+ *
  * A document that never uses its sync is never refused a write for it. If
  * a step of the sync fails before its first use, the sync is given up for
  * as long as the document is open: from then on `apply`, `snapshot`,
@@ -51,7 +59,8 @@ export interface DocumentSync {
   /**
    * Calls `handler` with the records of each local write asked for after
    * this returns; returns a stop function. A write asked for before, still
-   * running, is not sent to it: `snapshot()` covers it.
+   * running, is not sent to it: `snapshot()` covers it. Like `snapshot()`,
+   * needs `doc.annotate.read` and `doc.download` for the bytes in the records.
    */
   onChange(handler: SyncChangeHandler): () => void;
   /**
@@ -69,7 +78,7 @@ export interface DocumentSync {
     change: SyncChange | SyncSnapshot,
     options?: SyncApplyOptions,
   ): AbortablePromise<SyncApplyResult>;
-  /** Everything that differs from the file as opened: one record per key, and the bytes they name. */
+  /** Everything that differs from the file as opened: one record per key and the bytes they name. Needs `doc.annotate.read` and `doc.download`. */
   snapshot(): AbortablePromise<SyncSnapshot>;
   /**
    * The key of the annotation `ref` names, or named while it was in the

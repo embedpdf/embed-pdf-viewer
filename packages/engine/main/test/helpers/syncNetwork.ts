@@ -334,6 +334,17 @@ export async function randomEdit(
   const at = () => ({ x: 40 + random.int(400), y: 40 + random.int(600) });
   const names = ['shared-a', 'shared-b', null, undefined];
   const kinds: (() => Promise<{ meta: { opId: string; undoable: boolean } } | null>)[] = [
+    async () => {
+      const replies = markup.filter((a) => a.reply);
+      if (!replies.length) return null;
+      const child = random.pick(replies);
+      return doc.apply({
+        ops: [
+          { type: 'annotations.update', ref: child.ref, patch: { contents: 'edited reply' } },
+          { type: 'annotations.delete', ref: child.reply!.to },
+        ],
+      });
+    },
     () => {
       const { x, y } = at();
       const nm = random.pick(names);

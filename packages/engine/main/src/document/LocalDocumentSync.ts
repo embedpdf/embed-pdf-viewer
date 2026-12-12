@@ -199,6 +199,9 @@ export class LocalDocumentSync implements DocumentSync {
   ) {}
 
   onChange(handler: SyncChangeHandler): () => void {
+    // Like an annotation export, a change can carry files and drawings.
+    this.guard.assertCapability('doc.annotate.read');
+    this.guard.assertCapability('doc.download');
     return this.table.onChange(handler);
   }
 
@@ -282,6 +285,7 @@ export class LocalDocumentSync implements DocumentSync {
     }
     try {
       this.guard.assertCapability('doc.annotate.read');
+      this.guard.assertCapability('doc.download');
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }
