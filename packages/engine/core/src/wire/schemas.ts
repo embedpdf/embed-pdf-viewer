@@ -1099,6 +1099,7 @@ export const AnnotationAppearanceBatchSchema: z.ZodType<AnnotationAppearanceBatc
       mode: AppearanceModeSchema,
       state: z.string().nullable(),
       rect: PageBoxSchema,
+      drawingSize: PdfSizeSchema.optional(),
       width: z.number().int().positive(),
       height: z.number().int().positive(),
       format: PageNetworkRenderFormatSchema,

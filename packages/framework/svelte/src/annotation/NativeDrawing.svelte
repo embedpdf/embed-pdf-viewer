@@ -15,8 +15,8 @@
     cssText,
     frameInPixels,
     ghostOpacity,
+    pictureInFrame,
     pictureOrPainting,
-    rasterInFrame,
     recordAccentStyleOf,
     recordOutlineStyleOf,
     recordPlaceholderStyleOf,
@@ -45,7 +45,7 @@
       paint: () => (hasLiveDrawing(item) ? item : null),
     }),
   );
-  const raster = $derived(item.raster ? rasterInFrame(item.raster, item.frame) : null);
+  const raster = $derived(shows?.kind === 'picture' ? pictureInFrame(item, shows.picture) : null);
 
   // A placeholder is written in the record's own text size and alignment, in its frame on the
   // page. Worked out only for a record that has one: nothing else reads it.
