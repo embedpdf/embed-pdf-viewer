@@ -470,6 +470,7 @@ export type {
   SyncAnnotation,
   SyncAnswer,
   SyncApplyResult,
+  SyncBase,
   SyncChange,
   SyncDrop,
   SyncDropReason,

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
+import { planLocalChange } from '../../src/sync/local';
+import { emptySyncState } from '../../src/sync/state';
 import type { SyncRecord } from '../../src/sync/types';
+import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
 import { PAGE_A, SimDevice, SimFile } from '../helpers/syncDevices';
 
 const NOTE = 'named:3:file-note';
@@ -24,6 +28,64 @@ const popupOf = (key: string, name: string, n = 1): SyncRecord => ({
 });
 
 describe('planLocalChange', () => {
+  const reply = (name: string, parent: string): SyncRecord => ({
+    ...popupOf(parent, name),
+    data: {
+      subtype: 'stamp',
+      page: PAGE_A,
+      nm: name,
+      contents: 'edited',
+      reply: { to: decodeSyncKey(parent)!, type: 'reply' },
+    } as never,
+    resources: { appearance: `sha256-${'a'.repeat(64)}` },
+  });
+  const batch = (records: SyncRecord[], removed: SyncRecord[], items = 10) =>
+    planLocalChange({
+      state: emptySyncState(),
+      opId: 'batch',
+      answered: false,
+      change: {
+        records,
+        keys: [],
+        restored: [],
+        unlinked: [],
+        removed: removed.map(({ key, data, resources }) => ({ key, data: data!, resources })),
+      },
+      document: {
+        cameWithFile: (key) => key === NOTE || key === REPLY,
+        shownOf: () => null,
+        linkedTo: () => [],
+        fileOf: () => null,
+      },
+      limits: { ...DEFAULT_BUNDLE_LIMITS, items },
+    });
+  const deleted = { ...reply('file-note', NOTE), data: null, resources: {} };
+
+  it('retains the final revision, link and bytes of each child removed with its parent', () => {
+    const edited = reply('file-reply', NOTE);
+    const created = reply('new-reply', REPLY);
+    const popup = popupOf(REPLY, 'new-popup');
+    const children = [edited, created, popup];
+    const { state } = batch([...children, deleted], children);
+    for (const record of children) {
+      const key = encodeSyncKey(record.key);
+      expect(state.waiting.get(key)).toEqual(record);
+      expect(state.keys.get(key)).toEqual({ rev: record.rev, deleted: false });
+    }
+    expect(state.keys.get(NOTE)?.deleted).toBe(true);
+  });
+
+  it('preserves an explicit child delete and refuses to lose an accepted child at capacity', () => {
+    const edited = reply('file-reply', NOTE);
+    const tombstone = { ...edited, data: null, resources: {} };
+    const { state } = batch([tombstone, deleted], [edited], 0);
+    expect(state.waiting.size).toBe(0);
+    expect(state.keys.get(REPLY)).toMatchObject({ deleted: true, rev: tombstone.rev });
+    expect(() => batch([edited, deleted], [edited], 0)).toThrow(
+      expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }),
+    );
+  });
+
   it('lets what a delete took with it wait for it, as it stands', () => {
     const on = device();
     on.delete(NOTE);

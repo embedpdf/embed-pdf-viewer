@@ -110,12 +110,27 @@ export interface SyncRecord {
 export const SYNC_CHANGE_FORMAT = 'embedpdf/sync';
 export const SYNC_CHANGE_VERSION = 1;
 
+/**
+ * The file a document's records belong to, as the document was opened: its
+ * saved bytes, as `doc.version()` names them, and the saved layer it was
+ * opened with, if any. Page refs, `base` keys and revisions are relative to
+ * both: a copy opened without that layer, or with another one, is another
+ * file, and `apply` refuses its records.
+ */
+export interface SyncBase extends BaseVersionInfo {
+  /**
+   * SHA-256 of the saved layer the document was opened with, in lowercase
+   * hex. Left out when it was opened with none.
+   */
+  readonly layerSha256?: string;
+}
+
 /** The records one local change wrote, and the bytes they name. */
 export interface SyncChange {
   readonly format: typeof SYNC_CHANGE_FORMAT;
   readonly version: typeof SYNC_CHANGE_VERSION;
   /** The file the records belong to: page refs, `base` keys and revisions are relative to it. */
-  readonly base: BaseVersionInfo;
+  readonly base: SyncBase;
   readonly opId: string;
   readonly records: readonly SyncRecord[];
   /** Bytes by SHA-256, each once, however many records name it. */
@@ -124,7 +139,8 @@ export interface SyncChange {
 
 /** Records an app loads from its rows, or everything that differs from the file. */
 export interface SyncSnapshot {
-  readonly base: BaseVersionInfo;
+  /** The file the records belong to. */
+  readonly base: SyncBase;
   readonly records: readonly SyncRecord[];
   readonly resources: Readonly<Record<ResourceId, Uint8Array>>;
 }

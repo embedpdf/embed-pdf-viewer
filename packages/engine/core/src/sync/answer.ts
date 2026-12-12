@@ -7,8 +7,9 @@
  * other: the server's own row, or no row.
  */
 import { decodeSyncKey, encodeSyncKey } from './key';
+import { newestConfirmed } from './ordering';
 import { problemOf, SyncPlanner, type SyncPlan } from './plan';
-import { FILE_REVISION, isLaterRevision } from './revision';
+import { FILE_REVISION } from './revision';
 import type { SyncDocumentView, SyncState } from './state';
 import type { SyncAnswer, SyncKey, SyncRecord } from './types';
 import { EngineError } from '../errors/EngineError';
@@ -35,9 +36,7 @@ export function answeredRecordOf(
   row: SyncRecord | null,
   keptAside: SyncRecord | null,
 ): SyncRecord | null {
-  if (!row) return keptAside;
-  if (!keptAside) return row;
-  return isLaterRevision(keptAside.rev, row.rev) ? keptAside : row;
+  return newestConfirmed(row, keptAside);
 }
 
 /**
@@ -77,21 +76,12 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
 
   const planner = new SyncPlanner(input.state, document, input.limits ?? DEFAULT_BUNDLE_LIMITS);
   for (const key of keys) {
-    const unanswered = planner.unanswered.get(key) ?? [];
-    // Answered already: an answer that arrives twice changes nothing.
-    if (!unanswered.some((write) => write.opId === input.opId)) continue;
-    const writes = unanswered.filter((write) => write.opId !== input.opId);
-    if (writes.length > 0) planner.unanswered.set(key, writes);
-    else planner.unanswered.delete(key);
-
-    const row = rows.get(key) ?? fileRecordOf(key, document);
-    const shown = answeredRecordOf(row, planner.keptAside.get(key) ?? null);
-    if (writes.length > 0) {
-      if (shown) planner.keptAside.set(key, shown);
-      else planner.keptAside.delete(key);
-      continue;
-    }
-    planner.keptAside.delete(key);
+    const shown = planner.server.answer(
+      key,
+      input.opId,
+      () => rows.get(key) ?? fileRecordOf(key, document),
+    );
+    if (shown === undefined) continue;
     if (shown) {
       planner.accept(key, shown, shown.rev.n === FILE_REVISION.n);
     } else {
