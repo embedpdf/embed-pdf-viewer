@@ -269,3 +269,5 @@ export {
   type FontProgramFacts,
   type ResolvedRunFacts,
 } from './fonts/fontList';
+
+export { localKeyAssignmentsOf } from './sync/records';

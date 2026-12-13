@@ -5,7 +5,7 @@
  * A failing random run names its seed: `SYNC_REAL_SEED=<seed>` runs that
  * one again, `SYNC_REAL_RUNS=<count>` runs a batch of new ones.
  */
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
   encodeSyncKey,
   type PageRef,
@@ -13,7 +13,7 @@ import {
   type SyncRecord,
   type SyncSnapshot,
 } from '@embedpdf/engine-core/runtime';
-import { iconRect } from '@embedpdf/engine-core/conformance';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
@@ -63,7 +63,7 @@ afterAll(async () => {
 let copies = 0;
 async function openCopy(label: string, on: LocalEngine = engine): Promise<LocalDocumentHandle> {
   return on.open(
-    { kind: 'bytes', id: `sync-before-start-${label}-${++copies}`, bytes: original.slice() },
+    { kind: 'bytes', id: `sync-listener-timing-${label}-${++copies}`, bytes: original.slice() },
     { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }

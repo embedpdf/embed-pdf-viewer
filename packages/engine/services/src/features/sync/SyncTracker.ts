@@ -10,6 +10,7 @@ import {
   encodeSyncKey,
   generateUuidV7,
   isValidPageObjectNumber,
+  localKeyAssignmentsOf,
   pageAnnotationOf,
   pageOfSyncKey,
   planLocalChange,
@@ -217,8 +218,8 @@ export class SyncTracker implements SyncKeyTable {
 
   /**
    * The hash of the saved layer the document was opened with, worked out
-   * once, at its first need: a sync job, or a write a handler gets. A
-   * document that never syncs never hashes its layer. A layer file is read
+   * once, at its first need: a sync job, or a write a handler gets.
+   * Edits before the first listener need no hash. A layer file is read
    * from disk, where it stays as opened for as long as the document is open:
    * the document reads it in place.
    */
@@ -472,15 +473,26 @@ export class SyncTracker implements SyncKeyTable {
       )
     )
       this.requireNewBase();
-    const localOnly = this.paused || this.pauseOnCommit;
     if (!events.some((event) => event.type.startsWith('annotations.'))) return;
+    const keys = {
+      keyOf: (ref: AnnotationRef) => this.keyOfRef(ref),
+      engineMintedName: (ref: AnnotationRef, name: string) =>
+        this.minted.has(nameOnPage(ref.page.objectNumber, name)),
+      mintName: () => generateUuidV7(),
+    };
+    if (this.paused || this.pauseOnCommit) {
+      // A paused write needs no annotation data from the PDF. Listing the
+      // page can fail on unrelated actions even for a single create.
+      this.assign(localKeyAssignmentsOf(events, keys));
+      return;
+    }
     const view = this.view(signal);
     // A simple write already has the final values. A popup, import or
     // mixed batch can also change an earlier item's linked objects.
     const simpleCreates = items.every((item) => item.type === 'annotations.create');
     const only = events.length === 1 ? events[0] : undefined;
     const simpleUpdate = only?.type === 'annotations.updated' && only.meta.changedRefs.length === 1;
-    if (!localOnly && (simpleCreates || simpleUpdate)) {
+    if (simpleCreates || simpleUpdate) {
       view.useWriteResults(events, space, this.store);
     }
     const current = (ref: AnnotationRef): Annotation | null => view.readOrLastKnown(ref);
@@ -503,18 +515,12 @@ export class SyncTracker implements SyncKeyTable {
     }) as unknown as DocumentEvent[];
     const context: SyncLocalContext = {
       session: this.syncSession,
-      keyOf: (ref) => this.keyOfRef(ref),
-      engineMintedName: (ref) => {
-        const nm = current(ref)?.nm;
-        return !!nm && this.minted.has(nameOnPage(ref.page.objectNumber, nm));
-      },
-      mintName: () => generateUuidV7(),
+      ...keys,
       annotationOf: current,
-      resourcesOf: (annotation) => (localOnly ? {} : view.resourcesOf(annotation)),
+      resourcesOf: (annotation) => view.resourcesOf(annotation),
     };
     const change = recordsOf(read, this.store.state, context);
     this.assign(change.keys);
-    if (localOnly) return;
     const plan = planLocalChange({
       state: this.store.state,
       change,
@@ -646,7 +652,7 @@ export class SyncTracker implements SyncKeyTable {
 
   /** A delete is about to remove `members`: keep each as it is, with the bytes beside it. */
   private noteRemoving(members: readonly Annotation<PdfCoordinates>[]): void {
-    if (this.paused) return;
+    if (this.paused || this.pauseOnCommit) return;
     const boxOf = visibleBoxReader(this.runtime, this.session);
     let collector: AnnotationResourceCollector | null = null;
     for (const member of members) {

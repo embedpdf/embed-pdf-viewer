@@ -8,7 +8,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
-import { expect } from 'vitest';
+
+import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
 import {
   EngineError,
   EngineErrorCode,
@@ -26,7 +27,9 @@ import {
   type SyncSnapshot,
   type SyncKey,
 } from '@embedpdf/engine-core/runtime';
-import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
+import { expect } from 'vitest';
+
+import { pdf } from './miniPdf';
 import type { LocalDocumentHandle, LocalEngine } from '../../src/index';
 
 const helloWorld = resolve(
@@ -301,7 +304,14 @@ export async function syncFile(engine: LocalEngine, rotation: PdfRotation = 0): 
     {
       kind: 'bytes',
       id: `sync-file-${++opened}`,
-      bytes: new Uint8Array(await readFile(helloWorld)),
+      // A nonzero crop origin exposes page/file space errors even after rotation.
+      bytes: rotation
+        ? pdf({
+            1: '<< /Type /Catalog /Pages 2 0 R >>',
+            2: '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+            3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 720 920] /CropBox [30 45 650 850] /Resources << >> >>',
+          })
+        : new Uint8Array(await readFile(helloWorld)),
     },
     { sync: true, scope: ['*'], identity: { userId: 'author', displayName: 'Author' } },
   );
@@ -341,7 +351,9 @@ export async function syncFile(engine: LocalEngine, rotation: PdfRotation = 0): 
     { kind: 'bytes', id: `sync-file-${++opened}`, bytes: bytes.slice() },
     { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
-  expect((await copy.pages.list()).pages[0]!.rotation).toBe(rotation);
+  const layout = (await copy.pages.list()).pages[0]!;
+  expect(layout.rotation).toBe(rotation);
+  if (rotation) expect(layout.pdfCropBox).toEqual({ left: 30, bottom: 45, right: 650, top: 850 });
   const annotations = await listed(copy, pageRef);
   const of = (find: (annotation: Annotation) => boolean) =>
     keyText(copy, annotations.find(find)!.ref);

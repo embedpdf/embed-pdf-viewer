@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import {
   annotationKey,
   encodeSyncKey,
@@ -33,7 +33,11 @@ import {
   type SyncKey,
   type WorkerJobRequest,
 } from '@embedpdf/engine-core/runtime';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import { pdf } from './helpers/miniPdf';
+import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
 import { pagesWrittenBy } from '../../services/src/features/sync/internal/pagesWrittenBy';
 import { readPageKeys } from '../../services/src/features/sync/internal/readPageKeys';
 
@@ -67,7 +71,7 @@ const box = (x: number, y: number) => ({ x, y, width: 30, height: 20 });
  * Three pages, as an app may get them: a file no engine wrote. Each
  * annotation is an object of its own but one, written in its page's list.
  */
-function trickyFile(): Uint8Array {
+function trickyFile(links = 0): Uint8Array {
   const rect = (x: number, y: number) => `/Rect [${x} ${y} ${x + 20} ${y + 20}]`;
   const objects: Record<number, string> = {
     1: '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [12 0 R 20 0 R] /CO [12 0 R] /DR << /Font << /Helv 6 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>',
@@ -96,18 +100,13 @@ function trickyFile(): Uint8Array {
     20: '<< /Type /Annot /Subtype /Widget /FT /Sig /T (sig) /Rect [10 300 150 340] /F 4 /P 5 0 R >>',
     21: '<< /Type /Annot /Subtype /Widget /Parent 12 0 R /Rect [10 100 150 120] /NM (paired) /F 4 /P 3 0 R >>',
   };
-  const count = Object.keys(objects).length;
-  let out = '%PDF-1.7\n';
-  const offsets: number[] = [];
-  for (let n = 1; n <= count; n++) {
-    offsets[n] = Buffer.byteLength(out, 'latin1');
-    out += `${n} 0 obj\n${objects[n]}\nendobj\n`;
+  for (let i = 0; i < links; i++) {
+    const n = 22 + i;
+    objects[3] = objects[3]!.replace('/Annots [', `/Annots [${n} 0 R `);
+    objects[n] =
+      `<< /Type /Annot /Subtype /Link ${rect(10, 10)} /NM (link-${i}) /A << /S /URI /URI (https://example.com) >> >>`;
   }
-  const xref = Buffer.byteLength(out, 'latin1');
-  out += `xref\n0 ${count + 1}\n0000000000 65535 f \n`;
-  for (let n = 1; n <= count; n++) out += `${String(offsets[n]).padStart(10, '0')} 00000 n \n`;
-  out += `trailer\n<< /Size ${count + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new Uint8Array(Buffer.from(out, 'latin1'));
+  return pdf(objects);
 }
 
 let one: LocalEngine;
@@ -643,6 +642,73 @@ describe('a changed working copy requires a new sync base', () => {
       }
     },
   );
+
+  test('creating an annotation after rotation never decodes unrelated link actions', async () => {
+    // Listing the whole page would exceed the action model limit.
+    const doc = await one.open(
+      { kind: 'bytes', id: `many-links-${++opened}`, bytes: trickyFile(520) },
+      { sync: true, scope: ['*'], identity: { userId: 'user' } },
+    );
+    const read = vi.spyOn(RawAnnotationReader.prototype, 'listOne');
+    try {
+      await doc.pages.rotate([P2], 90);
+      read.mockClear();
+      const { annotation } = await doc
+        .page(P1)
+        .annotations.create({ subtype: 'square', rect: box(20, 200) });
+      expect(read).not.toHaveBeenCalled();
+      const key = await doc.sync.keyOf(annotation.ref);
+      expect(key).toMatchObject({ kind: 'named', name: annotation.nm });
+      expect(await doc.sync.refOf(key!)).toEqual(annotation.ref);
+      await expect(doc.sync.snapshot()).rejects.toMatchObject(conflict);
+    } finally {
+      read.mockRestore();
+      await doc.close();
+    }
+  });
+
+  test('paused exchange keeps the keys of a renamed thread through delete, undo and redo', async () => {
+    const doc = await open(one);
+    try {
+      const sent: SyncChange[] = [];
+      doc.sync.onChange((change) => {
+        sent.push(change);
+      });
+      await doc.pages.rotate([P2], 90);
+      const page = doc.page(P1).annotations;
+      const { annotation: note } = await page.create({
+        subtype: 'text',
+        rect: box(10, 10),
+        nm: 'given',
+      });
+      const { annotation: reply } = await page.create({
+        subtype: 'text',
+        rect: box(10, 10),
+        reply: { to: note.ref },
+      });
+      const key = await doc.sync.keyOf(note.ref);
+      const child = await doc.sync.keyOf(reply.ref);
+      expect(key).toBeTruthy();
+      expect(key).not.toMatchObject({ name: 'given' });
+      expect(child).toBeTruthy();
+      await page.update(note.ref, { nm: 'new' });
+      expect(await doc.sync.keyOf(note.ref)).toEqual(key);
+      const removed = await page.delete(note.ref);
+      expect(await doc.sync.refOf(key!)).toBeNull();
+      expect(await doc.sync.refOf(child!)).toBeNull();
+      expect(await doc.sync.keyOf(reply.ref)).toEqual(child);
+      const undone = await doc.apply({ undoOf: removed.meta.opId });
+      expect(await doc.sync.refOf(key!)).toEqual(note.ref);
+      expect(await doc.sync.refOf(child!)).toEqual(reply.ref);
+      await doc.apply({ undoOf: undone.meta.opId });
+      expect(await doc.sync.refOf(key!)).toBeNull();
+      expect(await doc.sync.refOf(child!)).toBeNull();
+      await expect(doc.sync.snapshot()).rejects.toMatchObject(conflict);
+      expect(sent).toEqual([]);
+    } finally {
+      await doc.close();
+    }
+  });
 
   test('applying no redactions keeps the current base', async () => {
     const doc = await open(one);

@@ -2,7 +2,6 @@
  * Local sync is chosen at open. Every tracked write commits with its
  * records, even before a listener subscribes. Queue timing stays intact.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   AbortablePromise,
   EventHub,
@@ -13,13 +12,15 @@ import {
   type SyncChange,
   type WorkerJobRequest,
 } from '@embedpdf/engine-core/runtime';
-import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import { LocalSyncTable, noticingSyncChanges } from '../src/document/LocalDocumentSync';
-import type { WorkerResultPayload } from '../src/worker/protocol';
-import type { JobQueue } from '../src/worker/WorkerQueue';
+import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import { listed, syncFile } from './helpers/syncNetwork';
 import { pagesWrittenBy } from '../../services/src/features/sync/internal/pagesWrittenBy';
 import { readPageKeys } from '../../services/src/features/sync/internal/readPageKeys';
-import { listed, syncFile } from './helpers/syncNetwork';
+import type { WorkerResultPayload } from '../src/worker/protocol';
+import type { JobQueue } from '../src/worker/WorkerQueue';
 
 // The two steps a write takes before it runs: the same functions, watched,
 // so a test can make one fail.
@@ -59,7 +60,7 @@ let copies = 0;
 /** A copy of the file, as an app opens it from its bytes. */
 function openCopy(label: string): Promise<LocalDocumentHandle> {
   return engine.open(
-    { kind: 'bytes', id: `sync-never-used-${label}-${++copies}`, bytes: original.slice() },
+    { kind: 'bytes', id: `sync-opt-in-${label}-${++copies}`, bytes: original.slice() },
     { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }

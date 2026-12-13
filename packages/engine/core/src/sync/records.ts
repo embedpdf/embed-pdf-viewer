@@ -10,7 +10,7 @@ import { highestSeenOf, type SyncShown, type SyncState } from './state';
 import type { SyncAnnotation, SyncKey, SyncOwner, SyncRecord } from './types';
 import type { Annotation } from '../annotation/kinds';
 import type { AnnotationResourceRole } from '../annotation/resources';
-import type { DocumentEvent } from '../events/DocumentEvent';
+import type { DocumentEvent, DocumentEventInit } from '../events/DocumentEvent';
 import { annotationKey } from '../identity/annotationKey';
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { ResourceId } from '../transfer/bundle';
@@ -29,7 +29,7 @@ export interface SyncLocalContext {
    * `false` when the caller passed one, or `nm: null`. A minted `/NM` is
    * its key's name too.
    */
-  engineMintedName(ref: AnnotationRef): boolean;
+  engineMintedName(ref: AnnotationRef, name: string): boolean;
   /**
    * A new key name, as the engine mints a `/NM`: no other key has it, and
    * with a name prefix it is under the prefix. For an annotation made with
@@ -103,7 +103,7 @@ export function recordsOf(
   state: SyncState,
   context: SyncLocalContext,
 ): SyncLocalChange {
-  const written = localWritesOf(events, context);
+  const written = localWritesOf(events, context, (ref) => context.annotationOf(ref));
   const shownOf = (annotation: Annotation): SyncShown => ({
     data: syncAnnotationOf(annotation, written.keyOf, (ref) => context.annotationOf(ref)),
     resources: context.resourcesOf(annotation),
@@ -161,10 +161,21 @@ interface SyncLocalWrites {
   keyOf(ref: AnnotationRef): SyncKey | null;
 }
 
-/** The keys a local change wrote, and what it took or brought back with each: {@link recordsOf} without the records. */
+type KeyContext = Pick<SyncLocalContext, 'keyOf' | 'engineMintedName' | 'mintName'>;
+
+/** After a base change only ref/key lookups survive. The events supply all the data they need. */
+export function localKeyAssignmentsOf(
+  events: readonly DocumentEventInit[],
+  context: KeyContext,
+): readonly SyncKeyAssignment[] {
+  return localWritesOf(events, context).keys;
+}
+
+/** Use the same key rules for local edits whether or not the document can exchange records. */
 function localWritesOf(
-  events: readonly DocumentEvent[],
-  context: SyncLocalContext,
+  events: readonly (DocumentEvent | DocumentEventInit)[],
+  context: KeyContext,
+  annotationOf?: SyncLocalContext['annotationOf'],
 ): SyncLocalWrites {
   // A removed annotation keeps its key for the links of what waits for it.
   const assigned = new Map<string, { ref: AnnotationRef; key: SyncKey }>();
@@ -197,20 +208,21 @@ function localWritesOf(
         const { annotation } = event;
         if (!isSynced(annotation)) break;
         const name =
-          annotation.nm !== null && context.engineMintedName(annotation.ref)
+          annotation.nm !== null && context.engineMintedName(annotation.ref, annotation.nm)
             ? annotation.nm
             : context.mintName();
         const key: SyncKey = { kind: 'named', page: annotation.ref.page, name };
         assign(annotation.ref, key);
-        write(key, annotation);
+        if (annotationOf) write(key, annotation);
         break;
       }
       case 'annotations.updated': {
+        if (!annotationOf) break;
         const { annotation } = event;
         const current = isSynced(annotation) ? keyOf(annotation.ref) : null;
         if (!current) break;
         write(current, annotation);
-        const note = sharedOpenNoteOf(annotation, event.meta.changedRefs, context);
+        const note = sharedOpenNoteOf(annotation, event.meta.changedRefs, annotationOf);
         const noteKey = note ? keyOf(note.ref) : null;
         if (note && noteKey) write(noteKey, note);
         break;
@@ -219,16 +231,17 @@ function localWritesOf(
         const [named, ...members] = event.deleted;
         const key = named ? keyOf(named) : null;
         if (!named || !key) break;
-        const deleted = context.annotationOf(named);
+        remove(named);
+        for (const ref of members) remove(ref);
+        if (!annotationOf) break;
+        const deleted = annotationOf(named);
         write(key, null, deleted ? syncOwnerOf(deleted) : null);
         for (const link of deleted ? linksOf(deleted, keyOf) : []) {
           unlinked.set(encodeSyncKey(link), link);
         }
-        remove(named);
         for (const ref of members) {
           const member = keyOf(ref);
-          const data = context.annotationOf(ref);
-          remove(ref);
+          const data = annotationOf(ref);
           if (!member || !data) continue;
           removed.set(encodeSyncKey(member), { key: member, annotation: data });
           restored.delete(encodeSyncKey(member));
@@ -239,12 +252,13 @@ function localWritesOf(
         const [named, ...members] = event.annotations;
         const key = named && isSynced(named) ? keyOf(named.ref) : null;
         if (!named || !key) break;
-        write(key, named);
+        if (annotationOf) write(key, named);
         assign(named.ref, key);
         for (const member of members) {
           const memberKey = keyOf(member.ref);
           if (!memberKey) continue;
           assign(member.ref, memberKey);
+          if (!annotationOf) continue;
           restored.set(encodeSyncKey(memberKey), memberKey);
           removed.delete(encodeSyncKey(memberKey));
         }
@@ -315,11 +329,11 @@ function isSynced(annotation: Annotation): boolean {
 function sharedOpenNoteOf(
   annotation: Annotation,
   changedRefs: readonly AnnotationRef[],
-  context: SyncLocalContext,
+  annotationOf: SyncLocalContext['annotationOf'],
 ): Annotation | null {
   if (annotation.subtype !== 'popup' || !annotation.parent) return null;
   const parentKey = annotationKey(annotation.parent);
   if (!changedRefs.some((ref) => annotationKey(ref) === parentKey)) return null;
-  const note = context.annotationOf(annotation.parent);
+  const note = annotationOf(annotation.parent);
   return note?.subtype === 'text' ? note : null;
 }
