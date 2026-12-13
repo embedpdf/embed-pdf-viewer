@@ -31,6 +31,7 @@ import {
   type SyncLocalContext,
   type SyncPlan,
   type SyncRecord,
+  type SyncState,
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
@@ -97,7 +98,6 @@ export interface SyncApplied {
  * together, whether or not a change handler is listening.
  */
 export class SyncTracker implements SyncKeyTable {
-  private store = new SyncRecordStore();
   /** A structural write needs a saved file before records can be exchanged again. */
   private paused = false;
   private pauseOnCommit = false;
@@ -111,6 +111,7 @@ export class SyncTracker implements SyncKeyTable {
   private writing = false;
   /** What the running job changed in the tables below, to take back if its transaction is dropped. */
   private readonly journal = new MapJournal();
+  private store = new SyncRecordStore(this.journal);
   /** By ref string, the key an annotation has, or had when it was last in the document. */
   private readonly refKeys = new JournaledMap<string, SyncKey>(this.journal);
   /** By key string, the annotation the document shows under it. */
@@ -124,7 +125,7 @@ export class SyncTracker implements SyncKeyTable {
   /** What the last local write sent, until its job takes it. */
   private pending: SyncLocalWrite | null = null;
   /** The state as the running job found it, put back if the job's transaction is dropped. */
-  private storeBeforeJob: SyncRecordStore | null = null;
+  private stateBeforeJob: SyncState | null = null;
   /** No listener was present when this job was requested. */
   private sendsNothing = false;
   /**
@@ -180,8 +181,8 @@ export class SyncTracker implements SyncKeyTable {
   /** Let go of everything kept of the file: the keys, the revisions, what waits. */
   private forget(): void {
     this.journal.keep();
-    this.store = new SyncRecordStore();
-    this.storeBeforeJob = null;
+    this.store = new SyncRecordStore(this.journal);
+    this.stateBeforeJob = null;
     this.pending = null;
     this.fileKeys.clear();
     this.readPages.clear();
@@ -405,7 +406,7 @@ export class SyncTracker implements SyncKeyTable {
    * from now on is noted, entry by entry, for a dropped one to take back.
    */
   beginJob(sendsNothing: boolean): void {
-    this.storeBeforeJob = this.store;
+    this.stateBeforeJob = this.store.state;
     this.sendsNothing = sendsNothing;
     this.journal.begin();
     this.beginWrite();
@@ -423,13 +424,13 @@ export class SyncTracker implements SyncKeyTable {
       // Preserve ref/key lookups for local edits and undo. Never replay a
       // waiting annotation or its bytes into a different page or a redaction.
       this.paused = true;
-      this.store = new SyncRecordStore();
+      this.store = new SyncRecordStore(this.journal);
       this.bytes.clear();
     }
     this.gone.clear();
     this.pauseOnCommit = false;
-    const before = this.storeBeforeJob;
-    this.storeBeforeJob = null;
+    const before = this.stateBeforeJob;
+    this.stateBeforeJob = null;
     this.sendsNothing = false;
     this.pending = null;
     if (kept || !before) {
@@ -437,7 +438,7 @@ export class SyncTracker implements SyncKeyTable {
       return;
     }
     this.journal.takeBack();
-    this.store = before;
+    this.store.state = before;
   }
 
   // --- local writes
@@ -525,10 +526,9 @@ export class SyncTracker implements SyncKeyTable {
       state: this.store.state,
       change,
       opId,
-      answered: false,
       document: view,
     });
-    const settled = this.carryOut(plan, view, signal, DEFAULT_BUNDLE_LIMITS, change.records);
+    const settled = this.carryOut(plan, view, signal);
     if ((this.sendsNothing || change.records.length === 0) && settled.length === 0) return;
     this.pending = {
       opId,
@@ -602,7 +602,6 @@ export class SyncTracker implements SyncKeyTable {
     view: SyncSessionView,
     signal: AbortSignal,
     limits = DEFAULT_BUNDLE_LIMITS,
-    local: readonly SyncRecord[] = [],
   ): SyncWritten[] {
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0) {
@@ -613,14 +612,16 @@ export class SyncTracker implements SyncKeyTable {
         table: this,
         view,
         writes: plan.writes,
-        state: plan.state,
+        sessionOf: (key) => {
+          const record = plan.accepted.has(key) ? plan.accepted.get(key) : this.store.get(key);
+          return record?.rev.session ?? this.syncSession;
+        },
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
-        fallbackSession: this.syncSession,
         signal,
       });
     }
-    this.store = this.store.after(plan, local);
+    this.store.commit(plan);
     this.keepWaitingBytes(view, limits);
     return written;
   }
@@ -708,14 +709,12 @@ export class SyncTracker implements SyncKeyTable {
 
   /** The PDF holds visible resources. Retain bytes only for records held outside it. */
   private keepWaitingBytes(view: SyncSessionView, limits: BundleLimits): void {
-    const named = new Set<ResourceId>();
+    const named = new Set(this.store.waitingResources());
     const name = (record: SyncRecord) => {
       for (const id of Object.values(record.resources)) if (id) named.add(id);
     };
     const state = this.store.state;
-    for (const record of state.waiting.values()) name(record);
-    for (const held of state.unconfirmed.values()) for (const { record } of held) name(record);
-    for (const record of state.keptAside.values()) name(record);
+    if (state.server) for (const record of state.server.keptAside.values()) name(record);
     assertWithinLimit('annotation', limits, 'resources', named.size);
     let total = state.waitingBytes;
     for (const id of named) {

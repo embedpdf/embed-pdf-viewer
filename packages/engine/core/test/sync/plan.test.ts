@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { permissionFlagsOf } from '../../src/auth/scope';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
-import { planSyncApply } from '../../src/sync/plan';
+import { commitSyncPlan, planSyncApply } from '../../src/sync/plan';
 import type { SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncState } from '../../src/sync/state';
 import type { SyncAnnotation, SyncRecord } from '../../src/sync/types';
 import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
 import {
+  deviceTables,
   expectedOf,
   latestOf,
   PAGE_A,
@@ -133,6 +134,7 @@ describe('planSyncApply', () => {
 
   it('drops what would wait once the waiting records reach the limits, as waiting-full', () => {
     const on = device();
+    const tables = deviceTables();
     let state: SyncState = on.state;
     const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 3 };
     const reasons: string[] = [];
@@ -143,7 +145,7 @@ describe('planSyncApply', () => {
         document: on.view,
         limits,
       });
-      state = plan.state;
+      state = commitSyncPlan(tables, plan);
       reasons.push(...plan.result.dropped.map((drop) => drop.reason));
     }
     expect(state.waiting.size).toBe(3);
@@ -248,7 +250,10 @@ describe('planSyncApply', () => {
     const on = device();
     const state: SyncState = {
       ...on.state,
-      unanswered: new Map([[NOTE, [{ opId: 'op', rev: { n: 1, session: 'me' } }]]]),
+      server: {
+        keptAside: new Map(),
+        unanswered: new Map([[NOTE, [{ opId: 'op', rev: { n: 1, session: 'me' } }]]]),
+      },
     };
     const plan = planSyncApply({
       state,
@@ -261,7 +266,7 @@ describe('planSyncApply', () => {
     expect(plan.writes).toEqual([]);
     expect(keysOf(plan.result.keptAside)).toEqual([NOTE]);
     expect(plan.result.superseded).toHaveLength(1);
-    expect(plan.state.keptAside.get(NOTE)!.rev.n).toBe(3);
+    expect(plan.pending.server!.keptAside.get(NOTE)!.rev.n).toBe(3);
   });
 
   it('ends the same when a snapshot is applied in parts, in any order of the parts', () => {
@@ -288,11 +293,15 @@ describe('planSyncApply and owners', () => {
   it('keeps the owner a trusted delete names', () => {
     const on = device();
     on.receive([{ ...record(NOTE, [1, 'x'], null), owner }]);
-    expect(on.state.keys.get(NOTE)).toEqual({ rev: { n: 1, session: 'x' }, deleted: true, owner });
-    on.receive([record('named:3:none', [1, 'x'], null)]);
-    expect(on.state.keys.get('named:3:none')).toEqual({
+    expect(on.state.records.get(NOTE)).toMatchObject({
       rev: { n: 1, session: 'x' },
-      deleted: true,
+      data: null,
+      owner,
+    });
+    on.receive([record('named:3:none', [1, 'x'], null)]);
+    expect(on.state.records.get('named:3:none')).toMatchObject({
+      rev: { n: 1, session: 'x' },
+      data: null,
     });
   });
 
@@ -304,7 +313,7 @@ describe('planSyncApply and owners', () => {
       protection: null,
     };
     on.receive([{ ...record(NOTE, [1, 'x'], null), owner }], as);
-    expect(on.state.keys.get(NOTE)!.owner).toEqual(NO_OWNER);
+    expect(on.state.records.get(NOTE)!.owner).toEqual(NO_OWNER);
   });
 });
 

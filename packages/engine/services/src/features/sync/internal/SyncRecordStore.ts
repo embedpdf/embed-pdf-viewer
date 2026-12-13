@@ -1,79 +1,70 @@
 import {
-  compareSyncRevisions,
+  commitSyncPlan,
   emptySyncState,
-  encodeSyncKey,
-  EngineError,
-  EngineErrorCode,
   FILE_REVISION,
-  type SyncKeyEntry,
+  type ResourceId,
   type SyncPlan,
   type SyncRecord,
   type SyncState,
+  type SyncTables,
 } from '@embedpdf/engine-core/runtime';
 
-/** The planner reads the revision and owner directly from the standing record. */
-class Entry implements SyncKeyEntry {
-  constructor(readonly record: SyncRecord) {}
-
-  get rev() {
-    return this.record.rev;
-  }
-
-  get deleted() {
-    return this.record.data === null;
-  }
-
-  get owner() {
-    return this.record.owner;
-  }
-}
+import { JournaledMap, type MapJournal } from '../../../shared/journaledMap';
 
 /**
- * One record per changed key. The planner's waiting index points to the
- * same records, including file children at revision zero. A transaction
- * keeps its previous store until the PDF commits.
+ * Only changed entries join the worker's transaction. On rollback its
+ * journal restores these maps and the tracker restores the prior counters.
  */
 export class SyncRecordStore {
-  readonly state: SyncState;
+  private readonly tables: SyncTables;
+  /** How many waiting records name each buffer. Shared bytes count once. */
+  private readonly references: Map<ResourceId, number>;
+  state: SyncState;
 
-  constructor(
-    private readonly rows: ReadonlyMap<string, Entry> = new Map(),
-    state: SyncState = emptySyncState(),
-  ) {
-    this.state = { ...state, keys: rows };
+  constructor(journal: MapJournal) {
+    this.tables = {
+      records: new JournaledMap(journal),
+      waiting: new JournaledMap(journal),
+      waitingByLink: new JournaledMap(journal),
+      unconfirmed: new JournaledMap(journal),
+    };
+    this.references = new JournaledMap(journal);
+    this.state = { ...emptySyncState(), ...this.tables };
   }
 
   get(key: string): SyncRecord | undefined {
-    return this.rows.get(key)?.record;
+    return this.tables.records.get(key);
   }
 
   *records(): IterableIterator<SyncRecord> {
-    for (const { record } of this.rows.values()) {
+    for (const record of this.tables.records.values()) {
       if (record.rev.n !== FILE_REVISION.n) yield record;
     }
   }
 
-  /** Keep only the winners, including cascaded children absent from the write's own records. */
-  after(plan: SyncPlan, local: readonly SyncRecord[]): SyncRecordStore {
-    const changed = new Map<string, SyncRecord>();
-    for (const record of local) changed.set(encodeSyncKey(record.key), record);
-    for (const record of plan.result.applied) changed.set(encodeSyncKey(record.key), record);
-    const rows = new Map<string, Entry>();
-    const waiting = new Map<string, SyncRecord>();
-    for (const [key, next] of plan.state.keys) {
-      let entry = this.rows.get(key);
-      if (!entry || compareSyncRevisions(next.rev, entry.rev) !== 0) {
-        const record = plan.state.waiting.get(key) ?? changed.get(key);
-        if (!record || compareSyncRevisions(next.rev, record.rev) !== 0) {
-          throw new EngineError(EngineErrorCode.Unknown, 'sync: missing winning record for ' + key);
-        }
-        // Inline transports share references with the app, including
-        // change events and apply results. No caller owns the stored data.
-        entry = new Entry(structuredClone(record));
-      }
-      rows.set(key, entry);
-      if (plan.state.waiting.has(key)) waiting.set(key, entry.record);
+  waitingResources(): IterableIterator<ResourceId> {
+    return this.references.keys();
+  }
+
+  commit(plan: SyncPlan): void {
+    for (const [key, next] of plan.waiting) {
+      const previous = this.tables.waiting.get(key);
+      if (previous) this.count(previous, -1);
+      if (next) this.count(next, 1);
     }
-    return new SyncRecordStore(rows, { ...plan.state, waiting });
+    for (const [key, held] of plan.unconfirmed) {
+      for (const { record } of this.tables.unconfirmed.get(key) ?? []) this.count(record, -1);
+      for (const { record } of held) this.count(record, 1);
+    }
+    this.state = commitSyncPlan(this.tables, plan);
+  }
+
+  private count(record: SyncRecord, delta: 1 | -1): void {
+    for (const id of Object.values(record.resources)) {
+      if (!id) continue;
+      const n = (this.references.get(id) ?? 0) + delta;
+      if (n) this.references.set(id, n);
+      else this.references.delete(id);
+    }
   }
 }
