@@ -9,7 +9,7 @@
  * that only shows a picture among them, since nobody fills that in. A call cancelled while its
  * picture loads stages nothing.
  */
-import { PluginError, toPluginError, type ChangeLabel } from '@embedpdf/core';
+import { PluginError, snapshotInput, toPluginError, type ChangeLabel } from '@embedpdf/core';
 import { resolveBinarySource, type ChangeOp } from '@embedpdf/engine-core/runtime';
 
 import { throwIfCancelled } from './cancelled';
@@ -23,6 +23,7 @@ export function createImageWrites(
   { fields, rights }: Pick<FormServices, 'fields' | 'rights'>,
 ) {
   const setButtonImage: FormCapability['setButtonImage'] = async (ref, image, options) => {
+    ({ ref, image } = snapshotInput({ ref, image }, 'form', 'form.setButtonImage'));
     if (!fields.view().snapshot) await fields.settled();
     const field = fieldByRef(fields.view(), ref);
     if (!field) throw new PluginError('not-found', 'form', 'no form field has this ref');

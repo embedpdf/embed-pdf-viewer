@@ -2,6 +2,7 @@
  * Fields in and out as bundles: whole fields with their widgets, values and
  * scripts, taken out of one document and copied into another, or the same.
  */
+import { snapshotInput } from '@embedpdf/core';
 import type { ChangeItem } from '@embedpdf/engine-core/runtime';
 
 import type { FormCapability } from '../contract';
@@ -16,6 +17,7 @@ export function createInterchange(
   const exportBundle: FormCapability['export'] = async (selection = {}, options) => {
     ctx.assertAllowed('doc.forms.read', 'form.export');
     ctx.assertAllowed('doc.download', 'form.export');
+    selection = snapshotInput(selection, 'form', 'form.export');
     const pages = selection.pages?.map((page) => ctx.pageOf(page).ref);
     // What the user sees is what the bundle carries: pending writes land first.
     return enqueue(
@@ -32,7 +34,12 @@ export function createInterchange(
   };
 
   const importBundle: FormCapability['import'] = async (bundle, options = {}) => {
-    const { signal, history, ...importOptions } = options;
+    const { signal, history, ...data } = options;
+    const { bundle: captured, importOptions } = snapshotInput(
+      { bundle, importOptions: data },
+      'form',
+      'form.import',
+    );
     ctx.assertAllowed('doc.forms.modify', 'form.import');
     if ((importOptions.attribution ?? 'restore') === 'restore') {
       ctx.assertAllowed('doc.forms.import', 'form.import');
@@ -46,7 +53,7 @@ export function createInterchange(
         history,
         send: (doc, { opId }) =>
           ctx
-            .cancellable(signal, doc.forms.import(bundle, { ...importOptions, opId }))
+            .cancellable(signal, doc.forms.import(captured, { ...importOptions, opId }))
             .then((result) => ({
               items: [{ type: 'forms.import' as const, ...result }],
               meta: result.meta,

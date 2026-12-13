@@ -2,6 +2,7 @@ import {
   memo,
   memoByKey,
   PluginError,
+  snapshotInput,
   toPluginError,
   type DocCapability,
   type OperationOptions,
@@ -292,6 +293,7 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
 
   const create: OutlineCapability['create'] = async (input = {}, options) => {
     refuse('outline.create', options);
+    input = snapshotInput(input, 'outline', 'outline.create');
     const { parent = null, position, title, target, color, bold, italic } = input;
     if (parent) assertKnown(parent, 'outline.create');
     const chosenTarget = target === undefined ? getCurrentViewTarget() : target;

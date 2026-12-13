@@ -375,6 +375,12 @@ ctx.changes.stage({
 });
 ```
 
+- **Captured at submission.** `stage` captures the ops, label and undo
+  prediction before joining a group or notifying a reader. Each `hold.set`
+  captures a fresh version. Replaying a pending change after another edit
+  must show the same values the engine receives, even if the caller has
+  cleared its draft. [Capture deferred inputs](./plugins.md#inputs-to-engine-calls)
+  before waiting or closing over them in a callback.
 - **Shown at once.** Before `stage` returns, every mirror's `view()` shows the
   change: the mirror replays the pending changes over its value, op by op,
   through its spec's `predict`.
@@ -390,13 +396,20 @@ A change one of the engine's own verbs makes (an import) has no ops to stage.
 It is staged with `send` in their place:
 
 ```ts
+const input = snapshotInput(
+  { bundle, options },
+  'annotation',
+  'annotation.import',
+);
 ctx.changes.stage({
   label: { key: 'annotation.import' },
   send: (doc, { opId }) =>
-    doc.annotations.import(bundle, { ...options, opId }).then((result) => ({
-      items: [{ type: 'annotations.import', ...result }],
-      meta: result.meta,
-    })),
+    doc.annotations
+      .import(input.bundle, { ...input.options, opId })
+      .then((result) => ({
+        items: [{ type: 'annotations.import', ...result }],
+        meta: result.meta,
+      })),
 });
 ```
 

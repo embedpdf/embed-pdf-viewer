@@ -44,7 +44,7 @@ import {
 import type { LocalImageEncoder } from '../render/BrowserImageEncoder';
 import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
-import type { JobQueue } from '../worker/WorkerQueue';
+import { withResources, type JobQueue } from '../worker/WorkerQueue';
 
 interface DocClosedView {
   isClosed(): boolean;
@@ -213,28 +213,31 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
     // Queued now, so it keeps its place among this document's calls while
     // its bytes are read.
     const submission = this.queue.enqueue<WorkerResultPayload>({
-      line: { effect: 'write', docId, page: ref },
-      buildPack: async (jobId: JobId) => {
-        // Each resource becomes a private copy (async: Blob bytes resolve
-        // async). The copy rides the wirePack transfer list and is detached
-        // by the worker transport, while the caller's bytes stay intact.
-        const wireResources = await resolveAnnotationResources(resources);
-        return wirePack(
-          {
-            kind: 'annotations.create',
-            effect: 'write',
-            jobId,
-            opId,
-            docId,
-            page: ref,
-            draft: data,
-            ...(objectNumber !== undefined ? { objectNumber } : {}),
-            ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
-            ...(actor ? { actor } : {}),
-          },
-          annotationResourceBuffers(wireResources),
-        );
-      },
+      buildPack: withResources(
+        { kind: 'annotations.create', effect: 'write', docId, page: ref },
+        { page: ref, draft: data, resources, actor },
+        async (jobId, { page, draft, resources, actor }) => {
+          // Each resource becomes a private copy (async: Blob bytes resolve
+          // async). The copy rides the wirePack transfer list and is detached
+          // by the worker transport, while the caller's bytes stay intact.
+          const wireResources = await resolveAnnotationResources(resources);
+          return wirePack(
+            {
+              kind: 'annotations.create',
+              effect: 'write',
+              jobId,
+              opId,
+              docId,
+              page,
+              draft,
+              ...(objectNumber !== undefined ? { objectNumber } : {}),
+              ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
+              ...(actor ? { actor } : {}),
+            },
+            annotationResourceBuffers(wireResources),
+          );
+        },
+      ),
     });
     return AbortablePromise.run<AnnotationCreateResult>(async (signal) => {
       const onAbort = () => submission.abort(signal.reason);
@@ -278,25 +281,27 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
     const docId = this.docId;
     // Queued now, as in create().
     const submission = this.queue.enqueue<WorkerResultPayload>({
-      line: { effect: 'write', docId },
-      buildPack: async (jobId: JobId) => {
-        // Owned copies, as in create().
-        const wireResources = await resolveAnnotationResources(resources);
-        return wirePack(
-          {
-            kind: 'annotations.update',
-            effect: 'write',
-            jobId,
-            opId,
-            docId,
-            ref,
-            patch,
-            authority,
-            ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
-          },
-          annotationResourceBuffers(wireResources),
-        );
-      },
+      buildPack: withResources(
+        { kind: 'annotations.update', effect: 'write', docId },
+        { ref, patch, resources, authority },
+        async (jobId, { ref, patch, resources, authority }) => {
+          const wireResources = await resolveAnnotationResources(resources);
+          return wirePack(
+            {
+              kind: 'annotations.update',
+              effect: 'write',
+              jobId,
+              opId,
+              docId,
+              ref,
+              patch,
+              authority,
+              ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
+            },
+            annotationResourceBuffers(wireResources),
+          );
+        },
+      ),
     });
     return AbortablePromise.run<AnnotationUpdateResult>(async (signal) => {
       const onAbort = () => submission.abort(signal.reason);

@@ -3,7 +3,7 @@
  * signed, drawn (in `visual` and in `finish` mode), or handed to the chrome
  * by mode; a free placement is a stamp (one placement law, the stamp plugin's).
  */
-import { PluginError, type OperationOptions } from '@embedpdf/core';
+import { PluginError, snapshotInput, type OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef } from '@embedpdf/engine-core/runtime';
 import type { StampPlacement } from '@embedpdf/plugin-annotation/contract';
 
@@ -75,6 +75,7 @@ export function createPlacement(
     target: { field: FormFieldRef } | StampPlacement,
     options?: OperationOptions,
   ): Promise<PlaceMarkResult> => {
+    target = snapshotInput(target, 'signature', 'signature.placeMark');
     if (!('field' in target)) {
       // Free placement: a stamp, as in Preview; one placement law, the stamp plugin's.
       if ('assetId' in mark) {
@@ -125,8 +126,8 @@ export function createPlacement(
           result: await sign({ field: target.field, mark }, options),
         };
       case 'visual':
-      // Drawn in and not sealed, as in `visual`: `finish()` seals later, with the mark in it.
       case 'finish':
+        // Both draw the mark here. In finish mode, `finish()` seals it later.
         await fillField(target.field, mark, options);
         return { status: 'filled', field: target.field };
       case 'ask':

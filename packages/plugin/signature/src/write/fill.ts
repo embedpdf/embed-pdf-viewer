@@ -8,7 +8,12 @@
  * the form plugin's `setButtonImage()`: filling in, with the right to fill it in, and one step
  * to undo. That write refuses any other push button.
  */
-import { PluginError, type ChangeLabel, type OperationOptions } from '@embedpdf/core';
+import {
+  PluginError,
+  snapshotInput,
+  type ChangeLabel,
+  type OperationOptions,
+} from '@embedpdf/core';
 import type { ChangeOp, FormFieldRef } from '@embedpdf/engine-core/runtime';
 
 import type { Mark, SignatureCapability } from '../contract';
@@ -66,6 +71,7 @@ export function createFills(
     mark: Mark,
     options?: OperationOptions,
   ): Promise<void> => {
+    field = snapshotInput(field, 'signature', 'signature.fillField');
     authority.assertAllowedField('sign', field, 'signature.fillField');
     return withBusy(async () => {
       await setAppearance(field, await markBytes(mark), options);
@@ -90,6 +96,7 @@ export function createFills(
     });
 
   const clearField = async (field: FormFieldRef, options?: OperationOptions): Promise<void> => {
+    field = snapshotInput(field, 'signature', 'signature.clearField');
     authority.assertAllowedField('sign', field, 'signature.clearField');
     return withBusy(async () => {
       await setAppearance(field, null, options);

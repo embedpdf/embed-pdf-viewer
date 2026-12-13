@@ -20,7 +20,7 @@ import {
 import { describe, expect, test } from 'vitest';
 
 import type { Transport } from '../src/transport/Transport';
-import { WorkerQueue } from '../src/worker/WorkerQueue';
+import { withResources, WorkerQueue } from '../src/worker/WorkerQueue';
 
 function fakeTransport() {
   const sent: WorkerRequest[] = [];
@@ -81,7 +81,13 @@ describe('WorkerQueue', () => {
       const bad = open('next');
       const failed = queue.enqueue(
         when === 'async'
-          ? { line: { effect: 'open', docId: 'next' }, buildPack: async (id) => bad.buildPack(id) }
+          ? {
+              buildPack: withResources(
+                { kind: 'open.fatMem', effect: 'open', docId: 'next' },
+                {},
+                async (id) => bad.buildPack(id),
+              ),
+            }
           : bad,
       );
       const next = queue.enqueue(job('next'));
@@ -299,18 +305,45 @@ describe('WorkerQueue', () => {
     await Promise.all([running, after]);
   });
 
+  test('a deferred job keeps its submitted page for scheduling and sending', async () => {
+    const { transport, sent, answer } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    const page = shown(1, 'visible', 100).page;
+    const pending = queue.enqueue({
+      buildPack: withResources(
+        { kind: 'pages.text', effect: 'read', docId: 'doc', page },
+        { page },
+        async (jobId, input) => {
+          await Promise.resolve();
+          return read('first page', input.page.objectNumber).buildPack(jobId);
+        },
+      ),
+    });
+    Object.assign(page, { objectNumber: 2 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent[0]).toMatchObject({ page: { objectNumber: 1 } });
+    answer(sent[0]!.jobId);
+    await pending;
+  });
+
   test('a job built later keeps its place: what is asked after it waits, and an abort before it is built drops it', async () => {
     const { transport, sent, answer } = fakeTransport();
     const queue = new WorkerQueue(transport);
     let build!: () => void;
     const built = new Promise<void>((resolve) => (build = resolve));
+    const draft = new Proxy({ name: 'create' }, {});
     const create = queue.enqueue({
-      line: { effect: 'write', docId: 'doc' },
-      buildPack: async (jobId: number) => {
-        await built;
-        return write('create').buildPack(jobId);
-      },
+      buildPack: withResources(
+        { kind: 'metadata.update', effect: 'write', docId: 'doc' },
+        draft,
+        async (jobId, input) => {
+          await built;
+          return write(input.name).buildPack(jobId);
+        },
+      ),
     });
+    draft.name = 'changed';
     const update = queue.enqueue(write('update'));
     const after = queue.enqueue(read('read'));
     expect(sent).toEqual([]);
@@ -321,8 +354,11 @@ describe('WorkerQueue', () => {
     await Promise.all([create, update, after]);
 
     const dropped = queue.enqueue({
-      line: { effect: 'write', docId: 'doc' },
-      buildPack: async (jobId: number) => write('dropped').buildPack(jobId),
+      buildPack: withResources(
+        { kind: 'metadata.update', effect: 'write', docId: 'doc' },
+        {},
+        async (jobId) => write('dropped').buildPack(jobId),
+      ),
     });
     dropped.abort('gone');
     await expect(dropped).rejects.toBeInstanceOf(AbortError);

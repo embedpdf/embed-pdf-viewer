@@ -27,6 +27,7 @@
  */
 import {
   PluginError,
+  snapshotInput,
   toPluginError,
   toPluginErrorInfo,
   type ChangeLabel,
@@ -567,7 +568,16 @@ export function createStore(
 
   const applyWhenNumbered: AnnotationStore['applyWhenNumbered'] = async (changes, options) => {
     const needed = numbersFor(changes);
-    while (!numbers.hold(needed)) await ctx.changes.reserveObjectNumbers(needed);
+    if (!numbers.hold(needed)) {
+      ({ changes, options } = snapshotInput(
+        { changes, options },
+        'annotation',
+        options?.label?.key ?? 'annotation.create',
+      ));
+      do {
+        await ctx.changes.reserveObjectNumbers(needed);
+      } while (!numbers.hold(needed));
+    }
     return apply(changes, options);
   };
 

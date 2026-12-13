@@ -246,6 +246,20 @@ nothing, that own mutations are `local` with a stable session id, that
 unsubscribing stops delivery, and that own mutations are published before
 their promise settles.
 
+## Capturing inputs
+
+For a [deferred verb](./plugins.md#inputs-to-engine-calls), start the call,
+change the original object immediately, then await the result. Check the
+submitted value in the write and the confirmed result. For a prediction,
+stage another edit first to force the mirror to replay pending ops. Cover
+a busy queue as well as an idle one. Exercise real Vue and Svelte deep
+state in binding tests.
+
+Use structured cloning with the actual transfer list at the worker boundary,
+as in `packages/engine/main/test/browser-worker-transport.test.ts`. Check
+nested proxies, which buffers move, an invalid value with its path and a
+valid job after a failed send. An inline engine alone misses clone errors.
+
 ## Type tests
 
 A test file may assert that a shape does not compile with

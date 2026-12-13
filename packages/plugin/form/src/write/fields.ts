@@ -7,6 +7,7 @@
  */
 import {
   PluginError,
+  snapshotInput,
   toPluginError,
   type ChangeLabel,
   type OperationOptions,
@@ -183,6 +184,7 @@ export function createFieldWrites(
   };
 
   const create: FormCapability['create'] = async (draft, options) => {
+    draft = snapshotInput(draft, 'form', 'form.create');
     allow('form.create', draftWritesScripts(draft));
     // No group (`null`, or none named) takes form design alone, checked above.
     if (typeof draft.groupId === 'string') groups.assertMaySet(draft.groupId, 'form.create');
@@ -204,6 +206,7 @@ export function createFieldWrites(
   };
 
   const addWidget: FormCapability['addWidget'] = async (ref, placement = {}, options) => {
+    placement = snapshotInput(placement, 'form', 'form.addWidget');
     allow('form.addWidget', writesScripts(placement.actions));
     const index = fields.view();
     const field = fieldByRef(index, ref);
@@ -280,6 +283,11 @@ export function createFieldWrites(
     placement: DuplicatePlacement,
     values: boolean,
   ): Promise<{ ops: ChangeOp[]; copies: AnnotationRef[]; dropped: readonly FormImportDrop[] }> => {
+    ({ widgets, placement } = snapshotInput(
+      { widgets, placement },
+      'form',
+      'form.duplicateWidgets',
+    ));
     let plan;
     try {
       plan = widgetDuplicateOf(fields.view(), widgets, placement, {
@@ -298,7 +306,8 @@ export function createFieldWrites(
   const duplicate: FormCapability['duplicate'] = async (refs, options = {}) => {
     allow('form.duplicate');
     if (refs.length === 0) return { fields: [], widgets: [], dropped: [] };
-    const placement = placementOf(options);
+    refs = snapshotInput(refs, 'form', 'form.duplicate');
+    const placement = snapshotInput(placementOf(options), 'form', 'form.duplicate');
     const values = options.values ?? false;
     const { snapshot } = fields.view();
     if (!snapshot) throw new PluginError('not-ready', 'form', 'the form is still loading');
