@@ -46,7 +46,7 @@ export interface SyncPlanWriteInput {
   readonly table: SyncKeyTable;
   readonly view: SyncSessionView;
   readonly writes: readonly SyncWrite[];
-  /** Whose record each remove stands for once the plan commits. */
+  /** The session to credit for removing the annotation with this key. */
   readonly sessionOf: (key: string) => string;
   /** The bytes of a resource a record names. */
   readonly bytesOf: (id: ResourceId) => ArrayBuffer | null;
