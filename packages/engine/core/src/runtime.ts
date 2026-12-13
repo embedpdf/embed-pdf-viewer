@@ -8,6 +8,27 @@
 
 export * from './shared';
 
+// Sync engine implementation only. These planners, writes and state tables
+// can change together with engine-services. Apps and backends use the
+// records, codec and author checks exported by the package root.
+export type {
+  SyncDocumentView,
+  SyncKeyEntry,
+  SyncShown,
+  SyncState,
+  SyncUnansweredWrite,
+  SyncUnconfirmedRecord,
+} from './sync/state';
+export { emptySyncState, highestSeenOf, waitingCountOf } from './sync/state';
+export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
+export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';
+export type { SyncApplyInput, SyncPlan, SyncWrite } from './sync/plan';
+export { planSyncApply, syncLinksOf } from './sync/plan';
+export type { SyncLocalChangeInput } from './sync/local';
+export { planLocalChange } from './sync/local';
+export type { SyncAnswerInput } from './sync/answer';
+export { answeredRecordOf, planSyncAnswer } from './sync/answer';
+
 export { AbortablePromise } from './promise/AbortablePromise';
 export type { AbortableExecutor } from './promise/AbortablePromise';
 export { AbortError, isAbortError } from './promise/AbortError';
@@ -269,5 +290,3 @@ export {
   type FontProgramFacts,
   type ResolvedRunFacts,
 } from './fonts/fontList';
-
-export { localKeyAssignmentsOf } from './sync/records';

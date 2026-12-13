@@ -3,6 +3,9 @@
  *
  * Runtime implementations import engine handles, promises, and worker protocol
  * from `@embedpdf/engine-core/runtime`.
+ * Apps and backends use this root for annotation sync records, keys,
+ * revisions, JSON and checkSyncRecord. The sync planners and state tables
+ * in /runtime are engine implementation details and may change.
  * Import schema-backed HTTP contracts from `@embedpdf/engine-core/wire`, and
  * the engine's own write checks and import planners, built with zod, from
  * `@embedpdf/engine-core/validation`.
