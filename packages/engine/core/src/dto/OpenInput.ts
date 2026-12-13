@@ -170,6 +170,13 @@ export type OpenInput =
 
 export interface OpenOptions {
   /**
+   * Local engine only. Set to true to track annotation records from open,
+   * even before the first listener. Without it no records are kept and
+   * doc.sync reports Conflict with reason sync-disabled. Reopen to opt in.
+   */
+  sync?: boolean;
+
+  /**
    * The PDF's own password (user or owner), for every input kind. Without
    * one a password-protected file opens locked (see
    * `security.passwordPrompt`); with a wrong one it opens locked too, and

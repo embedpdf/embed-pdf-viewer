@@ -169,4 +169,12 @@ describe('planLocalChange', () => {
     expect(on.annotationAt(mine)!.nm).toBe('z-renamed');
     expect(on.state.waiting.has('named:3:n-other')).toBe(true);
   });
+
+  it('counts each local update to the same key once', () => {
+    const on = device();
+    const square = 'named:7:file-square';
+    on.update(square, { contents: 'changed' });
+    on.update(square, { contents: 'again' });
+    expect(on.state.keys.get(square)).toEqual({ rev: { n: 2, session: 'me' }, deleted: false });
+  });
 });
