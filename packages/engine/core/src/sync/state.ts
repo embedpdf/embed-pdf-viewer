@@ -1,15 +1,5 @@
 import type { SyncAuthorContext } from './rights';
-import type { SyncAnnotation, SyncOwner, SyncRecord, SyncRevision } from './types';
-
-/**
- * Where one key stands: the revision of its standing record, whether that
- * is a delete, and for a delete whose annotation it was, when that is known.
- */
-export interface SyncKeyEntry {
-  readonly rev: SyncRevision;
-  readonly deleted: boolean;
-  readonly owner?: SyncOwner;
-}
+import type { SyncAnnotation, SyncRecord, SyncRevision } from './types';
 
 /** A local write whose server hasn't answered yet. */
 export interface SyncUnansweredWrite {
@@ -28,7 +18,7 @@ export interface SyncUnconfirmedRecord {
  * What a document's sync remembers besides the document itself, by key
  * string ({@link encodeSyncKey}). Kept from the moment the document opens:
  *
- * - `keys`: every key whose standing record changed since then, shown,
+ * - `records`: the effective record for each changed key, shown,
  *   waiting or deleted. A key not listed stands as the file has it.
  * - `waiting`: records that stand for their key but are not in the
  *   document: what they link to isn't, or another popup holds the place.
@@ -39,7 +29,7 @@ export interface SyncUnconfirmedRecord {
  *   unanswered write.
  */
 export interface SyncState {
-  readonly keys: ReadonlyMap<string, SyncKeyEntry>;
+  readonly records: ReadonlyMap<string, SyncRecord>;
   readonly waiting: ReadonlyMap<string, SyncRecord>;
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
   readonly unanswered: ReadonlyMap<string, readonly SyncUnansweredWrite[]>;
@@ -51,7 +41,7 @@ export interface SyncState {
 /** The state of a document as it opened: nothing changed yet. */
 export function emptySyncState(): SyncState {
   return {
-    keys: new Map(),
+    records: new Map(),
     waiting: new Map(),
     unconfirmed: new Map(),
     unanswered: new Map(),
@@ -66,8 +56,7 @@ export function emptySyncState(): SyncState {
  * records are left out: nothing has checked them yet.
  */
 export function highestSeenOf(state: SyncState, key: string): number {
-  let highest = state.keys.get(key)?.rev.n ?? 0;
-  highest = Math.max(highest, state.waiting.get(key)?.rev.n ?? 0);
+  let highest = state.records.get(key)?.rev.n ?? 0;
   highest = Math.max(highest, state.keptAside.get(key)?.rev.n ?? 0);
   for (const write of state.unanswered.get(key) ?? []) highest = Math.max(highest, write.rev.n);
   return highest;

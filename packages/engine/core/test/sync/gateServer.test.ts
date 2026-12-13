@@ -131,7 +131,7 @@ describe('the sync gate with a server', () => {
     network.expectConverged();
     for (const each of network.devices) {
       expect(each.annotationAt(replyKey)).toBeNull();
-      expect(each.state.keys.has(replyKey)).toBe(false);
+      expect(each.state.records.has(replyKey)).toBe(false);
       expect(each.state.waiting.has(replyKey)).toBe(false);
       expect(each.state.keptAside.has(replyKey)).toBe(false);
     }

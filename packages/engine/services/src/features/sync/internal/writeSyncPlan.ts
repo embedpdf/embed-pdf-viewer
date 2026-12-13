@@ -111,7 +111,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       view.forget(ref.page.objectNumber);
       written.push({
         session:
-          input.state.keys.get(encodeSyncKey(write.key))?.rev.session ?? input.fallbackSession,
+          input.state.records.get(encodeSyncKey(write.key))?.rev.session ?? input.fallbackSession,
         item: { type: 'annotations.delete', page: ref.page, ...result },
       });
       continue;

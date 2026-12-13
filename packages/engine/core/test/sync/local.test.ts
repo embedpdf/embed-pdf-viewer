@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
 import { planLocalChange } from '../../src/sync/local';
+import { commitSyncPlan } from '../../src/sync/plan';
 import { emptySyncState } from '../../src/sync/state';
 import type { SyncRecord } from '../../src/sync/types';
 import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
@@ -66,21 +67,21 @@ describe('planLocalChange', () => {
     const created = reply('new-reply', REPLY);
     const popup = popupOf(REPLY, 'new-popup');
     const children = [edited, created, popup];
-    const { state } = batch([...children, deleted], children);
+    const state = commitSyncPlan(new Map(), batch([...children, deleted], children));
     for (const record of children) {
       const key = encodeSyncKey(record.key);
       expect(state.waiting.get(key)).toEqual(record);
-      expect(state.keys.get(key)).toEqual({ rev: record.rev, deleted: false });
+      expect(state.records.get(key)).toBe(state.waiting.get(key));
     }
-    expect(state.keys.get(NOTE)?.deleted).toBe(true);
+    expect(state.records.get(NOTE)?.data).toBeNull();
   });
 
   it('preserves an explicit child delete and refuses to lose an accepted child at capacity', () => {
     const edited = reply('file-reply', NOTE);
     const tombstone = { ...edited, data: null, resources: {} };
-    const { state } = batch([tombstone, deleted], [edited], 0);
+    const state = commitSyncPlan(new Map(), batch([tombstone, deleted], [edited], 0));
     expect(state.waiting.size).toBe(0);
-    expect(state.keys.get(REPLY)).toMatchObject({ deleted: true, rev: tombstone.rev });
+    expect(state.records.get(REPLY)).toMatchObject({ data: null, rev: tombstone.rev });
     expect(() => batch([edited, deleted], [edited], 0)).toThrow(
       expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }),
     );
@@ -90,9 +91,9 @@ describe('planLocalChange', () => {
     const on = device();
     on.delete(NOTE);
     expect([...on.state.waiting.keys()].sort()).toEqual([NOTE_POPUP, REPLY]);
-    expect(on.state.keys.get(NOTE)).toEqual({
+    expect(on.state.records.get(NOTE)).toMatchObject({
       rev: { n: 1, session: 'me' },
-      deleted: true,
+      data: null,
       owner: { author: null, userId: null, createdBy: null, groupId: null },
     });
   });
@@ -175,6 +176,7 @@ describe('planLocalChange', () => {
     const square = 'named:7:file-square';
     on.update(square, { contents: 'changed' });
     on.update(square, { contents: 'again' });
-    expect(on.state.keys.get(square)).toEqual({ rev: { n: 2, session: 'me' }, deleted: false });
+    expect(on.state.records.get(square)?.rev).toEqual({ n: 2, session: 'me' });
+    expect(on.state.records.get(square)?.data).toBeTruthy();
   });
 });

@@ -7,6 +7,8 @@
  * and checks that every device ends the same.
  */
 import { isDeepStrictEqual } from 'node:util';
+
+import { semanticEqual } from '../../src/annotation/appearance';
 import type { Annotation } from '../../src/annotation/kinds';
 import { deletedWith } from '../../src/annotation/relationships';
 import type { DocumentEvent } from '../../src/events/DocumentEvent';
@@ -16,7 +18,13 @@ import { pageRefsEqual, toPageRef, type PageRef } from '../../src/identity/PageR
 import { planSyncAnswer } from '../../src/sync/answer';
 import { decodeSyncKey, encodeSyncKey, pageOfSyncKey } from '../../src/sync/key';
 import { planLocalChange } from '../../src/sync/local';
-import { planSyncApply, syncLinksOf, type SyncPlan, type SyncWrite } from '../../src/sync/plan';
+import {
+  commitSyncPlan,
+  planSyncApply,
+  syncLinksOf,
+  type SyncPlan,
+  type SyncWrite,
+} from '../../src/sync/plan';
 import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
 import { compareSyncRevisions, FILE_REVISION } from '../../src/sync/revision';
 import type { SyncAuthorContext } from '../../src/sync/rights';
@@ -432,7 +440,7 @@ export class SimDevice {
       if (write.type === 'remove') this.removeFor(write);
       else this.writeRecord(write.record, write.type);
     }
-    this.state = plan.state;
+    this.state = commitSyncPlan(new Map(this.state.records), plan);
     this.plans.push(plan);
     this.checkDocument();
   }
@@ -523,6 +531,18 @@ export class SimDevice {
 
   /** What an engine keeps true: links reach shown annotations, one popup each, a note's open shared. */
   private checkDocument(): void {
+    for (const [key, record] of this.state.waiting) {
+      if (record !== this.state.records.get(key) || !record.data || this.annotationAt(key)) {
+        throw new Error(`${this.session}: inconsistent waiting record for ${key}`);
+      }
+    }
+    for (const [key, record] of this.state.records) {
+      if (this.state.waiting.has(key)) continue;
+      const shown = this.view.shownOf(key);
+      if (!record.data ? shown !== null : !shown || !semanticEqual(record.data, shown.data)) {
+        throw new Error(`${this.session}: stored record differs from the document for ${key}`);
+      }
+    }
     for (const annotation of this.annotations.values()) {
       const key = this.refKeys.get(annotationKey(annotation.ref));
       if (!key || !sameRef(this.keyRefs.get(key), annotation.ref)) {
@@ -820,7 +840,7 @@ export class SimDevice {
   ownUndoKeys(): Set<string> {
     const keys = new Set<string>();
     for (const [key, rev] of this.ownUndoRevisions) {
-      const entry = this.state.keys.get(key);
+      const entry = this.state.records.get(key);
       if (entry && compareSyncRevisions(entry.rev, rev) === 0) keys.add(key);
     }
     return keys;
@@ -898,8 +918,8 @@ export class SimDevice {
       waiting[key] = { rev: record.rev, data: record.data };
     }
     const deleted: Record<string, SyncOwner | null> = {};
-    for (const [key, entry] of this.state.keys) {
-      if (entry.deleted) deleted[key] = entry.owner ?? null;
+    for (const [key, entry] of this.state.records) {
+      if (entry.data === null) deleted[key] = entry.owner ?? null;
     }
     return normalized({ shown, waiting, deleted });
   }
@@ -1280,7 +1300,7 @@ export const RANDOM_NAMES = ['pool-a', 'pool-b', 'file-note', 'file-reply'];
 
 /** The names of the named keys `device` has. */
 function heldNamesOf(device: SimDevice): string[] {
-  return [...device.state.keys.keys(), ...device.shownKeys()].flatMap((key) => {
+  return [...device.state.records.keys(), ...device.shownKeys()].flatMap((key) => {
     const decoded = decodeSyncKey(key);
     return decoded?.kind === 'named' ? [decoded.name] : [];
   });

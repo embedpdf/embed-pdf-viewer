@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { permissionFlagsOf } from '../../src/auth/scope';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
-import { planSyncApply } from '../../src/sync/plan';
+import { commitSyncPlan, planSyncApply } from '../../src/sync/plan';
 import type { SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncState } from '../../src/sync/state';
 import type { SyncAnnotation, SyncRecord } from '../../src/sync/types';
@@ -143,7 +143,7 @@ describe('planSyncApply', () => {
         document: on.view,
         limits,
       });
-      state = plan.state;
+      state = commitSyncPlan(new Map(state.records), plan);
       reasons.push(...plan.result.dropped.map((drop) => drop.reason));
     }
     expect(state.waiting.size).toBe(3);
@@ -261,7 +261,7 @@ describe('planSyncApply', () => {
     expect(plan.writes).toEqual([]);
     expect(keysOf(plan.result.keptAside)).toEqual([NOTE]);
     expect(plan.result.superseded).toHaveLength(1);
-    expect(plan.state.keptAside.get(NOTE)!.rev.n).toBe(3);
+    expect(plan.pending.keptAside.get(NOTE)!.rev.n).toBe(3);
   });
 
   it('ends the same when a snapshot is applied in parts, in any order of the parts', () => {
@@ -288,11 +288,15 @@ describe('planSyncApply and owners', () => {
   it('keeps the owner a trusted delete names', () => {
     const on = device();
     on.receive([{ ...record(NOTE, [1, 'x'], null), owner }]);
-    expect(on.state.keys.get(NOTE)).toEqual({ rev: { n: 1, session: 'x' }, deleted: true, owner });
-    on.receive([record('named:3:none', [1, 'x'], null)]);
-    expect(on.state.keys.get('named:3:none')).toEqual({
+    expect(on.state.records.get(NOTE)).toMatchObject({
       rev: { n: 1, session: 'x' },
-      deleted: true,
+      data: null,
+      owner,
+    });
+    on.receive([record('named:3:none', [1, 'x'], null)]);
+    expect(on.state.records.get('named:3:none')).toMatchObject({
+      rev: { n: 1, session: 'x' },
+      data: null,
     });
   });
 
@@ -304,7 +308,7 @@ describe('planSyncApply and owners', () => {
       protection: null,
     };
     on.receive([{ ...record(NOTE, [1, 'x'], null), owner }], as);
-    expect(on.state.keys.get(NOTE)!.owner).toEqual(NO_OWNER);
+    expect(on.state.records.get(NOTE)!.owner).toEqual(NO_OWNER);
   });
 });
 

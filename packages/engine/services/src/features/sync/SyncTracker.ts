@@ -528,7 +528,7 @@ export class SyncTracker implements SyncKeyTable {
       answered: false,
       document: view,
     });
-    const settled = this.carryOut(plan, view, signal, DEFAULT_BUNDLE_LIMITS, change.records);
+    const settled = this.carryOut(plan, view, signal);
     if ((this.sendsNothing || change.records.length === 0) && settled.length === 0) return;
     this.pending = {
       opId,
@@ -602,8 +602,8 @@ export class SyncTracker implements SyncKeyTable {
     view: SyncSessionView,
     signal: AbortSignal,
     limits = DEFAULT_BUNDLE_LIMITS,
-    local: readonly SyncRecord[] = [],
   ): SyncWritten[] {
+    const next = this.store.after(plan);
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0) {
       written = writeSyncPlan({
@@ -613,14 +613,14 @@ export class SyncTracker implements SyncKeyTable {
         table: this,
         view,
         writes: plan.writes,
-        state: plan.state,
+        state: next.state,
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
         fallbackSession: this.syncSession,
         signal,
       });
     }
-    this.store = this.store.after(plan, local);
+    this.store = next;
     this.keepWaitingBytes(view, limits);
     return written;
   }

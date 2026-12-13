@@ -50,7 +50,7 @@ describe('planSyncAnswer', () => {
     const key = change.records[0]!.key;
     device.answer(change.opId, { records: [], none: [key] });
     expect(device.annotationAt(encodeSyncKey(key))).toBeNull();
-    expect(device.state.keys.has(encodeSyncKey(key))).toBe(false);
+    expect(device.state.records.has(encodeSyncKey(key))).toBe(false);
   });
 
   it('puts an annotation from the file back as the file has it when the server has no row for it', () => {
@@ -66,7 +66,7 @@ describe('planSyncAnswer', () => {
     const change = device.update(NOTE, { contents: 'mine' })!;
     device.answer(change.opId, { records: [row(7, 'stored')], none: [] });
     expect(device.annotationAt(NOTE)!.contents).toBe('stored');
-    expect(device.state.keys.get(NOTE)!.rev.n).toBe(7);
+    expect(device.state.records.get(NOTE)!.rev.n).toBe(7);
   });
 
   it('changes nothing when an answer arrives a second time', () => {
@@ -83,7 +83,8 @@ describe('planSyncAnswer', () => {
       document: device.view,
     });
     expect(again.writes).toEqual([]);
-    expect(again.state.keys.get(NOTE)!.rev.n).toBe(2);
+    expect(again.accepted.size).toBe(0);
+    expect(device.state.records.get(NOTE)!.rev.n).toBe(2);
   });
 });
 

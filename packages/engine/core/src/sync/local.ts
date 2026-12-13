@@ -1,5 +1,5 @@
 import { encodeSyncKey } from './key';
-import { deletedEntryOf, SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
+import { SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
 import type { SyncLocalChange } from './records';
 import type { SyncDocumentView, SyncState } from './state';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
@@ -41,15 +41,11 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     if (written.has(key)) continue;
     const record = planner.asItStands(key, removed.data, removed.resources);
     if (!record) continue;
-    planner.keys.set(key, { rev: record.rev, deleted: false });
     planner.wait(key, record);
   }
   for (const record of input.change.records) {
     const key = encodeSyncKey(record.key);
-    planner.keys.set(
-      key,
-      record.data === null ? deletedEntryOf(record) : { rev: record.rev, deleted: false },
-    );
+    planner.accepted.set(key, record);
     planner.unwait(key);
     if (input.answered) {
       planner.server.submit(key, { opId: input.opId, rev: record.rev });

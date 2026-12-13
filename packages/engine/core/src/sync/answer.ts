@@ -83,9 +83,9 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
     );
     if (shown === undefined) continue;
     if (shown) {
-      planner.accept(key, shown, shown.rev.n === FILE_REVISION.n);
+      planner.accept(key, shown);
     } else {
-      planner.keys.delete(key);
+      planner.accepted.set(key, null);
       planner.unwait(key);
       if (planner.overlay.isShown(key)) planner.remove(key);
     }
