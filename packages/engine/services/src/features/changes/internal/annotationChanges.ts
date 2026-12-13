@@ -379,7 +379,17 @@ export function revertAnnotation(
           : null;
     if (linked && step.objects.length > 1) {
       const number = objectNumberOf(ctx, linked);
-      if (step.objects.some((object) => object.objectNumber === number)) changed.push(linked);
+      if (step.objects.some((object) => object.objectNumber === number && !object.popupLink)) {
+        changed.push(linked);
+      }
+    }
+    // Moving a popup back can restore /Open on the note it just left.
+    // A link alone travels on the popup and needs no write to the note.
+    for (const [index, object] of step.objects.entries()) {
+      const link = object.popupLink;
+      if (link && Boolean(link.open) !== Boolean(redo[index]?.popupLink?.open)) {
+        changed.push(link.parent);
+      }
     }
     return {
       item: updatedItem(ctx, reports, ref, {
@@ -458,10 +468,8 @@ export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreSt
   if (watcher && step.members.some((member) => watcher.shownAsAnother(member))) {
     return leftAlone(ctx, 'annotations.restore');
   }
-  // A popup comes back with its link to the annotation it shows, or not at
-  // all. When that annotation changed since the delete, linking it would put
-  // its dictionary back over that change, and the popup alone would be half
-  // the step; so the whole step is left alone.
+  // A popup comes back with its link or the whole step is skipped.
+  // Keep the full guard on its parent even though only its link is restored.
   if (step.unlinked.length > 0 && !unchangedSince(ctx.runtime, ctx.session, step.unlinked)) {
     return leftAlone(ctx, 'annotations.restore');
   }
@@ -619,13 +627,9 @@ export function writeUpdate(
     before.subtype === 'widget'
       ? fitWidgetToFamily(before.fieldKind, patch as WidgetPatch<PdfCoordinates>)
       : patch;
-  const linked = linkedTo(before, written).map((other) => ({
-    objectNumber: objectNumberOf(ctx, other),
-    deep: [],
-  }));
   const pending = captureBefore(ctx.runtime, ctx.session, [
     { objectNumber: objectNumberOf(ctx, ref), deep: APPEARANCE_KEYS },
-    ...linked,
+    ...linkedCaptures(ctx, before, written),
   ]);
   const result = mutator(ctx).update(ref, written, ctx.authority, ctx.signal, resources);
   const objects = captureAfter(ctx.runtime, ctx.session, pending);
@@ -686,7 +690,7 @@ function writeDelete(ctx: ChangeContext, ref: AnnotationRef, rights?: StepRights
   // A popup that goes without its annotation unlinks it.
   const parents = members.flatMap((member) =>
     member.subtype === 'popup' && member.parent && !going.has(annotationKey(member.parent))
-      ? [{ objectNumber: objectNumberOf(ctx, member.parent), deep: [] }]
+      ? [popupParentCapture(ctx, member.parent)]
       : [],
   );
   const pending = captureBefore(ctx.runtime, ctx.session, parents);
@@ -745,25 +749,37 @@ function swapFallback(fallback: RevertFallback | undefined): { fallback?: Revert
   return { fallback: { kind: 'annotation', restore: fallback.left, left: fallback.restore } };
 }
 
+function popupParentCapture(ctx: ChangeContext, parent: AnnotationRef) {
+  return { objectNumber: objectNumberOf(ctx, parent), deep: [], popupLink: { parent } };
+}
+
 /**
- * The annotations an update writes besides `annotation`: a note and its popup
- * share `/Open`, and relinking a popup writes its old and new parent.
+ * Moving a popup changes the links on both parents. An explicit open or close
+ * without a move also writes attribution, so it keeps the full dictionary.
  */
-function linkedTo(
+function linkedCaptures(
+  ctx: ChangeContext,
   annotation: Annotation<PdfCoordinates>,
   patch: AnnotationPatch<PdfCoordinates>,
-): AnnotationRef[] {
-  const linked: AnnotationRef[] = [];
-  if ('open' in patch) {
-    if (annotation.subtype === 'text' && annotation.popup) linked.push(annotation.popup);
-    if (annotation.subtype === 'popup' && annotation.parent) linked.push(annotation.parent);
+) {
+  if (
+    annotation.subtype === 'popup' &&
+    'parent' in patch &&
+    patch.parent !== undefined &&
+    !valuesEqual(annotation.parent, patch.parent)
+  ) {
+    return [annotation.parent, patch.parent].flatMap((parent) =>
+      parent ? [popupParentCapture(ctx, parent)] : [],
+    );
   }
-  if (annotation.subtype === 'popup' && 'parent' in patch) {
-    if (annotation.parent) linked.push(annotation.parent);
-    const next = (patch as { parent?: AnnotationRef | null }).parent;
-    if (next) linked.push(next);
-  }
-  return linked;
+  if (!('open' in patch) || patch.open === undefined) return [];
+  const other =
+    annotation.subtype === 'text'
+      ? annotation.popup
+      : annotation.subtype === 'popup'
+        ? annotation.parent
+        : null;
+  return other ? [{ objectNumber: objectNumberOf(ctx, other), deep: [] }] : [];
 }
 
 // ---------------------------------------------------------------------------

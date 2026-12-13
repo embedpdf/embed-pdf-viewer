@@ -33,9 +33,11 @@ async function send<T>(
 ) {
   const { result, changes } = await net.edit(index, write);
   expect(changes).toHaveLength(1);
-  expect(net.pending).toHaveLength(1);
-  const applied = await net.deliver(net.pending[0]!);
-  expect(applied.applied).toEqual(changes[0]!.records);
+  expect(net.pending).toHaveLength(net.devices.length - 1);
+  for (const message of [...net.pending]) {
+    const applied = await net.deliver(message);
+    expect(applied.applied).toEqual(changes[0]!.records);
+  }
   expect(net.pending).toEqual([]);
   return result;
 }
@@ -167,4 +169,100 @@ describe.each(['checked', 'trusted'] as const)('undo with %s delivery', (mode) =
     await undo(alice, created.meta.opId);
     expect(await shown()).toEqual([null, null]);
   });
+});
+
+const carol = 2;
+
+describe.each(['checked', 'trusted'] as const)('popup undo with %s delivery', (mode) => {
+  beforeEach(async () => {
+    net = await SyncNetwork.open(engine, file.bytes, file.page, 3, mode);
+  });
+  afterEach(async () => {
+    await net.close();
+  });
+
+  async function createNote(contents: string, open?: boolean) {
+    const { annotation } = await send(alice, (_, page) =>
+      page.annotations.create({ subtype: 'text', rect: iconRect(100, 100), contents, open }),
+    );
+    const key = (await net.devices[alice]!.sync.keyOf(annotation.ref))!;
+    const ref = async (device: number) => (await net.devices[device]!.sync.refOf(key))!;
+    const shown = (device: number) => shownAt(net.devices[device]!, file.page, encodeSyncKey(key));
+    return { key, ref, shown };
+  }
+
+  async function createPopup(note: Awaited<ReturnType<typeof createNote>>, open = false) {
+    const { annotation } = await send(alice, async (_, page) =>
+      page.annotations.create({
+        subtype: 'popup',
+        rect: { x: 150, y: 120, width: 100, height: 70 },
+        parent: await note.ref(alice),
+        open,
+      }),
+    );
+    return (await net.devices[alice]!.sync.keyOf(annotation.ref))!;
+  }
+
+  async function editAndUndo(note: Awaited<ReturnType<typeof createNote>>) {
+    const edited = await send(carol, async (_, page) =>
+      page.annotations.update(await note.ref(carol), { contents: 'Temporary' }),
+    );
+    await undo(carol, edited.meta.opId);
+    expect(await note.shown(bob)).toMatchObject({
+      modifiedBy: mode === 'checked' ? 'user-2' : 'user-0',
+    });
+  }
+
+  test('restoring a popup restores only the link and sends no edit to the note', async () => {
+    const note = await createNote('First');
+    const popup = await createPopup(note);
+    const deleted = await send(bob, async (doc, page) =>
+      page.annotations.delete((await doc.sync.refOf(popup))!),
+    );
+    await editAndUndo(note);
+    const before = await note.shown(bob);
+    const restored = await undo(bob, deleted.meta.opId);
+    expect(restored.items[0]?.type).toBe('annotations.restore');
+    expect(net.sent[bob]!.at(-1)!.records.map((record) => record.key)).toEqual([popup]);
+    expect(await note.shown(bob)).toEqual({ ...before, popup: { key: encodeSyncKey(popup) } });
+    const redo = await undo(bob, restored.meta.opId);
+    expect(await note.shown(bob)).toEqual(before);
+    await undo(bob, redo.meta.opId);
+    for (const device of [alice, bob, carol]) {
+      expect(await note.shown(device)).toMatchObject({ popup: { key: encodeSyncKey(popup) } });
+    }
+  });
+
+  test.each([
+    { from: false, to: false },
+    { from: true, to: undefined },
+    { from: false, to: true },
+  ])(
+    'undo and redo of a popup move keep both editors (open $from to $to)',
+    async ({ from, to }) => {
+      const first = await createNote('First', from);
+      const second = await createNote('Second', to);
+      const popup = await createPopup(first, from);
+      const moved = await send(bob, async (doc, page) =>
+        page.annotations.update((await doc.sync.refOf(popup))!, { parent: await second.ref(bob) }),
+      );
+      await editAndUndo(first);
+      await editAndUndo(second);
+      const before = [await first.shown(bob), await second.shown(bob)];
+      const restored = await undo(bob, moved.meta.opId);
+      expect(await first.shown(bob)).toEqual({
+        ...before[0],
+        popup: { key: encodeSyncKey(popup) },
+      });
+      const open = to ?? false;
+      const keys = net.sent[bob]!.at(-1)!.records.map((record) => record.key);
+      expect(keys).toEqual(from === open ? [popup] : [popup, second.key]);
+      expect(await second.shown(bob)).toEqual({ ...before[1], popup: null, open });
+      for (const device of [alice, bob, carol]) {
+        expect(await second.shown(device)).toMatchObject({ popup: null, open });
+      }
+      await undo(bob, restored.meta.opId);
+      expect([await first.shown(bob), await second.shown(bob)]).toEqual(before);
+    },
+  );
 });

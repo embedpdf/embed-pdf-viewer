@@ -1,32 +1,42 @@
-import { EngineError } from '@embedpdf/engine-core/runtime';
+import { EngineError, type AnnotationRef } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import { canonicalDict, exportDict, importDict } from './captures';
+import { readPopupLink, restorePopupLink } from './popupLinks';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { bytesEqual } from '../../../shared/bytesEqual';
 import type { CapturedObject } from '../ChangeRecord';
 
-/** A dictionary an op is about to write, captured as it is (null: it doesn't exist yet). */
-export interface PendingCapture {
-  readonly objectNumber: number;
-  readonly deep: readonly string[];
-  readonly before: Uint8Array | null;
-}
+/** What an op is about to replace, before its comparison bytes are known. */
+export type PendingCapture = Omit<CapturedObject, 'after'>;
 
 /**
- * Captures each dictionary before an op writes it: every key, and under
- * `deep` (such as `/AP`) the objects the layer holds.
+ * Capture each dictionary and its deep objects before a write. For a popup's
+ * parent only the link and the shared open flag belong to this operation.
  */
 export function captureBefore(
   runtime: PdfRuntimeModule,
   session: DocumentSession,
-  objects: readonly { readonly objectNumber: number; readonly deep: readonly string[] }[],
+  objects: readonly {
+    readonly objectNumber: number;
+    readonly deep: readonly string[];
+    readonly popupLink?: { readonly parent: AnnotationRef };
+  }[],
 ): PendingCapture[] {
   const captured = new Map<number, PendingCapture>();
-  for (const { objectNumber, deep } of objects) {
+  for (const { objectNumber, deep, popupLink } of objects) {
     if (objectNumber <= 0 || captured.has(objectNumber)) continue;
-    const before = tryExportDict(runtime, session, objectNumber, deep);
-    captured.set(objectNumber, { objectNumber, deep, before });
+    if (popupLink) {
+      captured.set(objectNumber, {
+        objectNumber,
+        deep,
+        before: null,
+        popupLink: readPopupLink(runtime, session, popupLink.parent),
+      });
+    } else {
+      const before = tryExportDict(runtime, session, objectNumber, deep);
+      captured.set(objectNumber, { objectNumber, deep, before });
+    }
   }
   return [...captured.values()];
 }
@@ -59,9 +69,8 @@ export function unchangedSince(
 }
 
 /**
- * Puts every dictionary back as it was before the op (one the op made is left
- * as it is: nothing reaches it any more). Returns the captures that redo the
- * op: each dictionary as it was just before, and as the revert left it.
+ * Restore what the op wrote and return the captures that redo it. A dictionary
+ * the op created stays as it is once nothing reaches it.
  */
 export function revertObjects(
   runtime: PdfRuntimeModule,
@@ -70,8 +79,14 @@ export function revertObjects(
 ): CapturedObject[] {
   const redo = captureBefore(runtime, session, objects);
   const docPtr = session.requireDocPtr();
-  for (const object of objects) {
-    if (object.before) importDict(runtime, docPtr, object.before);
+  for (const [index, object] of objects.entries()) {
+    if (object.popupLink) {
+      const current = redo[index]?.popupLink;
+      if (!current) throw new Error('missing popup link for redo');
+      restorePopupLink(runtime, session, object.popupLink, current);
+    } else if (object.before) {
+      importDict(runtime, docPtr, object.before);
+    }
   }
   session.invalidateDerived();
   return captureAfter(runtime, session, redo);

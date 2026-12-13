@@ -61,15 +61,25 @@ export type ReverseStep =
   | AttachmentRemoveStep
   | AttachmentRestoreStep;
 
+/** The keys a popup can change on a parent that stays on the page. */
+export interface PopupLink {
+  readonly parent: AnnotationRef;
+  readonly popup: AnnotationRef | null;
+  /** A note's own /Open. A missing key differs from an explicit false. */
+  readonly open?: boolean | null;
+}
+
 /**
  * One dictionary a change wrote, as it was before (the capture, with the
  * objects under `deep` the layer held) and as the change left it (a shallow
- * capture, the guard). `before` is null for a dictionary the change made.
+ * capture, the guard). A popup link has its own restore in place of the
+ * raw dictionary. A dictionary the change made has neither.
  */
 export interface CapturedObject {
   readonly objectNumber: number;
   readonly deep: readonly string[];
   readonly before: Uint8Array | null;
+  readonly popupLink?: PopupLink;
   readonly after: Uint8Array;
 }
 
@@ -166,7 +176,7 @@ export interface AnnotationRestoreStep {
   /** What came back: the annotation first, then what went with it. */
   readonly members: readonly AnnotationRef[];
   readonly capture: Uint8Array;
-  /** Annotations the delete unlinked a popup from, put back as they were. */
+  /** Parents whose popup link the delete removed. */
   readonly unlinked: readonly CapturedObject[];
   /** The rights it takes: those of the remove it reverses (see {@link StepRights}). */
   readonly rights?: StepRights;
