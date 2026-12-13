@@ -140,11 +140,13 @@ function makeSignature(
   options: { stamp?: Record<string, unknown>; form?: Record<string, unknown> } = {},
 ) {
   // Every field in no group: the document's own `doc.sign` and `doc.forms.fill` decide.
-  // Nobody is typing: a signing finds no text to write first.
+  // Nobody is typing: a signing finds no text to write first. Nothing of the form is being
+  // read: a signing has no read of it to wait for.
   const form = {
     getFieldForWidget: () => null,
     get: () => ({ groupId: null }),
     commitDraftTexts: async () => [],
+    whenSynced: async () => undefined,
     ...options.form,
   };
   const capabilities: [CapabilityToken<unknown>, unknown][] = [[FormToken, form]];
