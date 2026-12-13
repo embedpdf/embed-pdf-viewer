@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { toPageRef } from '../../src/identity/PageRef';
 import {
+  assertSyncInput,
   parseSyncAnswer,
   parseSyncChange,
   stringifySyncAnswer,
@@ -60,6 +61,23 @@ const tooLarge = (limit: string) =>
     code: EngineErrorCode.PayloadTooLarge,
     details: expect.objectContaining({ limit }),
   });
+
+describe('assertSyncInput', () => {
+  it('checks both in-memory formats and refuses a partial change envelope', async () => {
+    const input = await change();
+    const { base, records, resources } = input;
+    const snapshot = { base, records, resources };
+    expect(() => assertSyncInput(input)).not.toThrow();
+    expect(() => assertSyncInput(snapshot)).not.toThrow();
+    expect(() => assertSyncInput({ ...snapshot, opId: 'missing-version' })).toThrow(invalid);
+    expect(() => assertSyncInput({ ...snapshot, resources: {} })).toThrow(invalid);
+    expect(() => assertSyncInput({ ...snapshot, base: { ...base, sha256: 'bad' } })).toThrow(
+      invalid,
+    );
+    const many = Array.from({ length: DEFAULT_BUNDLE_LIMITS.items + 1 }, () => records[0]!);
+    expect(() => assertSyncInput({ ...snapshot, records: many })).toThrow(tooLarge('items'));
+  });
+});
 
 describe('stringifySyncChange and parseSyncChange', () => {
   it('give back the change, its bytes included', async () => {

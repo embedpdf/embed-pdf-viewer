@@ -8,7 +8,6 @@ import {
   changeEvents,
   decodeSyncKey,
   encodeSyncKey,
-  generateUuidV7,
   isValidPageObjectNumber,
   localKeyAssignmentsOf,
   pageAnnotationOf,
@@ -25,6 +24,7 @@ import {
   type PdfCoordinates,
   type ResourceId,
   type SyncApplyResult,
+  type SyncAuthorContext,
   type SyncBase,
   type SyncKey,
   type SyncKeyAssignment,
@@ -479,7 +479,7 @@ export class SyncTracker implements SyncKeyTable {
       keyOf: (ref: AnnotationRef) => this.keyOfRef(ref),
       engineMintedName: (ref: AnnotationRef, name: string) =>
         this.minted.has(nameOnPage(ref.page.objectNumber, name)),
-      mintName: () => generateUuidV7(),
+      mintName: () => this.session.mintAnnotationName(),
     };
     if (this.paused || this.pauseOnCommit) {
       // A paused write needs no annotation data from the PDF. Listing the
@@ -549,17 +549,28 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- records from elsewhere
 
-  /** Apply records written elsewhere, trusted, in the job's transaction. */
+  /** Check authors against the same document the transaction writes. */
   apply(
     records: readonly SyncRecord[],
     resources: Readonly<Record<ResourceId, ArrayBuffer>>,
     limits: BundleLimits | undefined,
     signal: AbortSignal,
+    author?: SyncAuthorContext,
   ): SyncApplied {
     this.pending = null;
     // A duplicate or superseded change cannot replace bytes already held.
     for (const id of Object.keys(resources) as ResourceId[]) {
-      if (!this.bytes.has(id)) this.bytes.set(id, resources[id]!);
+      const bytes = resources[id]!;
+      if (author) {
+        throwIfAborted(signal);
+        const { fn, mem } = this.runtime;
+        if (id !== `sha256-${sha256HexOf(fn, mem, new Uint8Array(bytes))}`) {
+          throw new EngineError(EngineErrorCode.InvalidArg, 'sync resource does not match its id', {
+            details: { field: 'resources', id },
+          });
+        }
+      }
+      if (!this.bytes.has(id)) this.bytes.set(id, bytes);
     }
     const view = this.view(signal);
     const plan = planSyncApply({
@@ -567,8 +578,9 @@ export class SyncTracker implements SyncKeyTable {
       records,
       document: view,
       ...(limits ? { limits } : {}),
+      ...(author ? { author } : {}),
     });
-    const written = this.carryOut(plan, view, signal, limits);
+    const written = this.carryOut(plan, view, signal, limits, author ? plan.result.waiting : []);
     return { result: plan.result, written };
   }
 
@@ -602,9 +614,10 @@ export class SyncTracker implements SyncKeyTable {
     view: SyncSessionView,
     signal: AbortSignal,
     limits = DEFAULT_BUNDLE_LIMITS,
+    toValidate: readonly SyncRecord[] = [],
   ): SyncWritten[] {
     let written: SyncWritten[] = [];
-    if (plan.writes.length > 0) {
+    if (plan.writes.length > 0 || toValidate.length > 0) {
       written = writeSyncPlan({
         runtime: this.runtime,
         session: this.session,
@@ -612,6 +625,7 @@ export class SyncTracker implements SyncKeyTable {
         table: this,
         view,
         writes: plan.writes,
+        toValidate,
         sessionOf: (key) => {
           const record = plan.accepted.has(key) ? plan.accepted.get(key) : this.store.get(key);
           return record?.rev.session ?? this.syncSession;

@@ -2,7 +2,6 @@ import {
   EngineError,
   EngineErrorCode,
   PDF_SUBTYPE_TO_CODE,
-  generateUuidV7,
   toPageRef,
   type AnnotationActor,
   type AnnotationDraft,
@@ -18,7 +17,8 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
-import { pdfPageCountOf } from './internal/write/stampDrawing';
+import { fontWriteContext } from '../fonts/DocumentFontReader';
+import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { annotationRefOf } from './internal/identity/annotationName';
 import { annotationWriteWatcherOf } from './internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from './internal/identity/resolveAnnotIndexRaw';
@@ -36,6 +36,7 @@ import {
   type RestoredAttribution,
 } from './internal/write/restoreAttribution';
 import { stampCreation } from './internal/write/stampCreation';
+import { pdfPageCountOf } from './internal/write/stampDrawing';
 import { linkPopup, linkReply } from './internal/write/writeAnnotationRelationship';
 import {
   objectNumberUnavailable,
@@ -43,8 +44,6 @@ import {
   type WriteStamp,
 } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
-import { fontWriteContext } from '../fonts/DocumentFontReader';
-import type { FontRegistrar } from '../fonts/FontRegistrar';
 
 /**
  * What a link points at: another create of the same change, by its place in
@@ -144,6 +143,11 @@ export class AnnotationBatchApplier {
     private readonly fonts?: FontRegistrar,
   ) {}
 
+  /** Check a draft and its resources before its links are available. No PDF write. */
+  checkDraft(draft: BatchCreate['draft'], resources?: WireAnnotationResources): void {
+    prepareCreate(draft, resources, this.writeContext(resources));
+  }
+
   create(creates: readonly BatchCreate[], signal: AbortSignal): BatchCreateResult {
     throwIfAborted(signal);
     const { fn, mem } = this.runtime;
@@ -162,7 +166,7 @@ export class AnnotationBatchApplier {
       // taken: no claim needed. `nm: null` asks for none.
       let draft = given;
       if (given.nm === undefined && create.attribution.kind === 'stamp') {
-        const nm = generateUuidV7();
+        const nm = this.session.mintAnnotationName();
         draft = { ...given, nm };
         annotationWriteWatcherOf(this.session)?.minted(record.pageObjectNumber, nm);
       }

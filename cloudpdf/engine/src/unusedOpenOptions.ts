@@ -29,6 +29,12 @@ export function warnUnusedOpenOptions(
       '[cloudpdf] open() ignores `sync: true`. Annotation synchronization is available only in the local engine.',
     );
   }
+  if (options?.annotationNamePrefix !== undefined) {
+    devWarn(
+      'open-annotation-name-prefix',
+      '[cloudpdf] open() ignores `annotationNamePrefix`. Only the local engine prefixes annotation names.',
+    );
+  }
   const given = options?.identity;
   if (!given) return;
   const actsFor: Identity = handle.security.identity ?? {};

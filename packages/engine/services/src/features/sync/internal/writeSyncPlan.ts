@@ -9,6 +9,7 @@ import {
   semanticEqual,
   type Annotation,
   type AnnotationAuthority,
+  type AnnotationDraft,
   type AnnotationPatch,
   type AnnotationRef,
   type ChangeItem,
@@ -27,7 +28,7 @@ import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 import type { SyncKeyTable, SyncSessionView } from './SyncSessionView';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { throwIfAborted } from '../../../shared/abort';
-import { AnnotationBatchApplier, type BatchCreate } from '../../annotations/AnnotationBatchApplier';
+import { AnnotationBatchApplier } from '../../annotations/AnnotationBatchApplier';
 import { AnnotationMutator } from '../../annotations/AnnotationMutator';
 import type { ExactAttribution } from '../../annotations/internal/write/restoreAttribution';
 import type { FontRegistrar } from '../../fonts/FontRegistrar';
@@ -46,6 +47,8 @@ export interface SyncPlanWriteInput {
   readonly table: SyncKeyTable;
   readonly view: SyncSessionView;
   readonly writes: readonly SyncWrite[];
+  /** Incoming records that could write later, once their parent or owner is known. */
+  readonly toValidate: readonly SyncRecord[];
   /** The session to credit for removing the annotation with this key. */
   readonly sessionOf: (key: string) => string;
   /** The bytes of a resource a record names. */
@@ -55,7 +58,7 @@ export interface SyncPlanWriteInput {
   readonly signal: AbortSignal;
 }
 
-/** Nothing is checked: the records are trusted, and keep the attribution they carry. */
+/** The planner already checked the author or accepted a trusted restore. */
 const UNCHECKED: AnnotationAuthority = { identity: {}, grants: null };
 
 /**
@@ -67,6 +70,7 @@ const UNCHECKED: AnnotationAuthority = { identity: {}, grants: null };
 export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
   const { runtime, session, fonts, table, view, signal } = input;
   const mutator = new AnnotationMutator(runtime, session, fonts);
+  const batch = new AnnotationBatchApplier(runtime, session, fonts);
   const boxOf = visibleBoxReader(runtime, session);
   const written: SyncWritten[] = [];
 
@@ -99,6 +103,16 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     return resources;
   };
 
+  // A malformed waiting reply would otherwise fail a later transaction
+  // that supplies a perfectly valid parent. Check it before retaining it.
+  for (const record of input.toValidate) {
+    throwIfAborted(signal);
+    if (!record.data) continue;
+    const page = pageOfSyncKey(record.key);
+    const draft = draftOfRecord(record);
+    batch.checkDraft(pdfAnnotationDraftOf(draft, boxOf(page), boxOf), resourcesOf(record));
+  }
+
   for (const write of input.writes) {
     throwIfAborted(signal);
     if (write.type === 'remove') {
@@ -122,27 +136,20 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     const key = encodeSyncKey(record.key);
     const data = record.data!;
     const page = pageOfSyncKey(record.key);
-    const { reply, parent, ...fields } = data as SyncAnnotation & { parent?: SyncKey | null };
-    // A popup's draft is checked with its parent, which the write then links itself.
-    const draft = writableDraftOf(
-      {
-        ...fields,
-        reply: null,
-        ...(data.subtype === 'popup' && parent ? { parent: refOf(parent, 'a popup of') } : {}),
-      } as unknown as Annotation,
-      `sync: ${key}`,
-    ) as unknown as Record<string, unknown>;
+    const { reply } = data;
+    const parent = data.subtype === 'popup' ? data.parent : null;
+    const draft = draftOfRecord(record, parent ? refOf(parent, 'a popup of') : undefined);
     // A note and its popup share one open flag, which travels in the note's record.
     const shows = data.subtype === 'popup' && parent ? view.shownOf(encodeSyncKey(parent)) : null;
-    if (shows?.data.subtype === 'text') draft.open = shows.data.open;
+    if (draft.subtype === 'popup' && shows?.data.subtype === 'text') draft.open = shows.data.open;
     const attribution = attributionOf(data);
 
     if (write.type === 'create') {
-      const { created, meta } = new AnnotationBatchApplier(runtime, session, fonts).create(
+      const { created, meta } = batch.create(
         [
           {
             page,
-            draft: pdfAnnotationDraftOf(draft as BatchCreate['draft'] as never, boxOf(page), boxOf),
+            draft: pdfAnnotationDraftOf(draft, boxOf(page), boxOf),
             ...(reply
               ? { replyTo: { to: { existing: refOf(reply.to, 'a reply to') }, type: reply.type } }
               : {}),
@@ -184,10 +191,11 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       continue;
     }
     const ref = refOf(record.key, 'an update of');
-    for (const field of ATTRIBUTION_FIELDS) delete draft[field];
+    const fields = draft as unknown as Record<string, unknown>;
+    for (const field of ATTRIBUTION_FIELDS) delete fields[field];
     // Where the drawing is follows from its shape: a rect beside it would
     // be a second answer to the same question.
-    if (DRAWN_RECT_KINDS.has(data.subtype)) delete draft.rect;
+    if (DRAWN_RECT_KINDS.has(data.subtype)) delete fields.rect;
     const patch = {
       ...draft,
       reply: reply ? { to: refOf(reply.to, 'a reply to'), type: reply.type } : null,
@@ -209,6 +217,23 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     });
   }
   return written;
+}
+
+/** The draft schema checks a popup's parent ref, then discards it. While
+ * the parent is missing, use a page-local ref for that shape check only.
+ * The write resolves the actual link by key. */
+function draftOfRecord(record: SyncRecord, parent?: AnnotationRef): AnnotationDraft {
+  const data = record.data!;
+  return writableDraftOf(
+    {
+      ...data,
+      reply: null,
+      ...(data.subtype === 'popup'
+        ? { parent: parent ?? { kind: 'baseIndex', page: pageOfSyncKey(record.key), baseIndex: 0 } }
+        : {}),
+    } as unknown as Annotation,
+    `sync: ${encodeSyncKey(record.key)}`,
+  );
 }
 
 /** The fields an update writes as its record's attribution, not as values of the patch. */

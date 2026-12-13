@@ -933,6 +933,7 @@ export class WorkerHost {
     const session = new DocumentSession(this.runtime);
     session.residency = this.residency;
     session.signedDocumentPolicy = req.signedDocumentPolicy ?? 'protect';
+    session.annotationNamePrefix = req.annotationNamePrefix ?? '';
     session.password = req.password;
     session.objectNumberAuthority = req.objectNumbers ?? 'session';
     // Every input kind loads the same way with or without a password, so a
@@ -2952,7 +2953,7 @@ export class WorkerHost {
     }));
   }
 
-  /** `doc.sync.apply`: records written elsewhere, trusted, in the job's transaction. */
+  /** `doc.sync.apply`: records written elsewhere, checked and applied in the job's transaction. */
   private handleSyncApply(
     req: SyncApplyWorkerRequest,
     signal: AbortSignal,
@@ -2973,7 +2974,7 @@ export class WorkerHost {
         { details: { reason: 'other-version', expected: req.base, actual: base } },
       );
     }
-    const applied = tracker.apply(req.records, req.resources, req.limits, signal);
+    const applied = tracker.apply(req.records, req.resources, req.limits, signal, req.author);
     const payload = {
       tag: 'sync.apply' as const,
       result: applied.result,
