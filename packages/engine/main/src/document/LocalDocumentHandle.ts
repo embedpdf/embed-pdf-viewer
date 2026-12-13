@@ -76,7 +76,7 @@ interface OpenDocument {
   readonly security: LocalDocumentSecurityService;
   readonly objectNumbers: LocalObjectNumberPool;
   readonly render: DocumentRenderService;
-  readonly sync: LocalSyncTable;
+  readonly sync: LocalSyncTable | undefined;
   readonly isClosed: () => boolean;
   close(): void;
   /** The handles `with()` made, by their facts, so asking twice gives the same one. */
@@ -129,6 +129,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     objectNumbers?: ObjectNumberRange,
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
+    trackSync = false,
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -140,7 +141,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = new LocalSyncTable(hub);
+    const sync = trackSync ? new LocalSyncTable(hub) : undefined;
     const doc: OpenDocument = {
       id,
       queue,
@@ -164,7 +165,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
       close: () => {
         closed = true;
         engineFontListeners?.delete(engineFontsChanged);
-        sync.close();
+        sync?.close();
       },
       withFacts: new Map(),
     };
@@ -176,11 +177,8 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     private readonly facts: CallFacts,
   ) {
     const { id, guard, publisher } = doc;
-    // Every job's answer is read for what it changed of the fonts, and of the sync.
-    const queue = noticingSyncChanges(
-      noticingFontChanges(doc.queue.withFacts(facts), publisher),
-      doc.sync,
-    );
+    const jobs = noticingFontChanges(doc.queue.withFacts(facts), publisher);
+    const queue = doc.sync ? noticingSyncChanges(jobs, doc.sync) : jobs;
     const view = { isClosed: doc.isClosed };
     this.id = id;
     this.queue = queue;

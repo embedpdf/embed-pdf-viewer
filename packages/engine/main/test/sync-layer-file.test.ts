@@ -37,7 +37,11 @@ let available = false;
 
 let copies = 0;
 const id = (label: string) => `sync-layer-file-${label}-${++copies}`;
-const as = (userId: string) => ({ scope: ['*'], identity: { userId, displayName: userId } });
+const as = (userId: string) => ({
+  sync: true,
+  scope: ['*'],
+  identity: { userId, displayName: userId },
+});
 
 beforeAll(async () => {
   engine = await createLocalEngine({ runtime: { prefer: 'native' } });

@@ -35,6 +35,7 @@ describe('doc.sync: save and load (engine-local, wasm runtime)', () => {
     engine.open(
       { kind: 'bytes', id: `sync-save-load-${++opened}`, bytes: bytes.slice() },
       {
+        sync: true,
         scope: ['*'],
         identity: { userId: 'alice', displayName: 'Alice' },
       },

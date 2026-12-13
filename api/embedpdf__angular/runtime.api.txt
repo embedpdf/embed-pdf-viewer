@@ -114,7 +114,7 @@ NoSettings [InterfaceDeclaration] (from packages/core/main/src/settings.ts): exp
 OpenDocumentOptions [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type OpenDocumentOptions = OpenOptions &{ readonly activate?: boolean; readonly name?: string; readonly signal?: AbortSignal; } ;
 OpenDocumentResult [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface OpenDocumentResult{ readonly document: DocumentInfo; }
 OpenInput [TypeAliasDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export type OpenInput = | OpenInputBytes | OpenInputLayerBytes | OpenInputLayerFile | OpenInputById | OpenInputToken | OpenInputGrant;
-OpenOptions [InterfaceDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export interface OpenOptions{ password?: string; scope?: ReadonlyArray<string>; identity?: Identity; }
+OpenOptions [InterfaceDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export interface OpenOptions{ sync?: boolean; password?: string; scope?: ReadonlyArray<string>; identity?: Identity; }
 OpenSource [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type OpenSource = | OpenInput | UrlSource | ((signal: AbortSignal) => OpenInput | UrlSource | Promise<OpenInput | UrlSource>);
 OperationOptions [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface OperationOptions{ readonly signal?: AbortSignal; }
 PageDeleteResult [InterfaceDeclaration] (from packages/engine/core/src/mutation/PageDeleteResult.ts): export interface PageDeleteResult<C extends Coordinates = PageCoordinates>{ layout: PageListSnapshot<C>; meta: MutationMeta; }

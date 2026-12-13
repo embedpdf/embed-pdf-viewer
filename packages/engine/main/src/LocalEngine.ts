@@ -138,6 +138,8 @@ export class LocalEngine implements LocalEngineContract {
       return AbortablePromise.rejectReason(error); // an invalid scope string
     }
 
+    // Capture the choice before a queued open builds its worker request.
+    options = { ...options, sync: options?.sync === true };
     if (input.kind === 'bytes') {
       return this.openBytes(input, options);
     }
@@ -196,8 +198,7 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
-            // The worker keeps the document's sync, its records carrying this session.
-            sync: { session: sessionId },
+            ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           transfer,
         ),
@@ -235,8 +236,7 @@ export class LocalEngine implements LocalEngineContract {
             password,
             signedDocumentPolicy,
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
-            // The worker keeps the document's sync, its records carrying this session.
-            sync: { session: sessionId },
+            ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           [buffer],
         ),
@@ -281,8 +281,7 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
-            // The worker keeps the document's sync, its records carrying this session.
-            sync: { session: sessionId },
+            ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           transfer,
         ),
@@ -330,6 +329,7 @@ export class LocalEngine implements LocalEngineContract {
         this.renderPolicy,
         payload.objectNumbers,
         this.engineFontListeners,
+        options?.sync,
       );
       if (payload.passwordRejected) handle.security.markPasswordRejected();
       return handle;

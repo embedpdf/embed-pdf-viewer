@@ -92,7 +92,7 @@ describe.each(['wasm', 'native'] as const)(
           id: `tx-${prefer}`,
           bytes: new Uint8Array(await fixture('hello_world.pdf')),
         },
-        { scope: ['*'] },
+        { sync: true, scope: ['*'] },
       );
       const firstPage: PageRef = (await doc.pages.list()).pages[0]!.ref;
       return { fault, engine, doc, firstPage };

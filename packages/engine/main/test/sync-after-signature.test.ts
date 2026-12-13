@@ -73,7 +73,7 @@ beforeEach(() => {
 let copies = 0;
 const id = (label: string) => `sync-after-signature-${label}-${++copies}`;
 function as(userId: string) {
-  return { scope: ['*'], identity: { userId, displayName: userId } };
+  return { sync: true, scope: ['*'], identity: { userId, displayName: userId } };
 }
 
 /** A copy of `bytes`, as an app opens it. */

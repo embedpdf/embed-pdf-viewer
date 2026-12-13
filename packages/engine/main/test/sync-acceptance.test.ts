@@ -81,6 +81,7 @@ afterAll(async () => {
 let copies = 0;
 const id = (label: string) => `sync-acceptance-${label}-${++copies}`;
 const as = (userId: string) => ({
+  sync: true,
   scope: ['*'],
   identity: { userId, displayName: userId },
 });

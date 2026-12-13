@@ -123,7 +123,7 @@ let opened = 0;
 const open = (on: LocalEngine): Promise<LocalDocumentHandle> =>
   on.open(
     { kind: 'bytes', id: `sync-keys-as-opened-${++opened}`, bytes: file.slice() },
-    { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 
 const annotationOf = (page: PageRef, test: (annotation: Annotation) => boolean): AnnotationRef => {
@@ -548,7 +548,7 @@ describe('doc.sync lookups', () => {
         baseBytes: file.slice(),
         layer: { kind: 'fresh' },
       },
-      { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+      { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
     );
     // The sync is in use: without it the write goes on, and the document
     // keeps no sync (sync-never-used.test.ts).
@@ -570,7 +570,7 @@ describe('doc.sync lookups', () => {
   test('a lookup needs doc.annotate.read', async () => {
     const doc = await one.open(
       { kind: 'bytes', id: `sync-keys-as-opened-${++opened}`, bytes: file.slice() },
-      { scope: ['doc.open'] },
+      { sync: true, scope: ['doc.open'] },
     );
     await expect(doc.sync.keyOf(named(P1, 'only'))).rejects.toThrow();
     await expect(doc.sync.refOf({ kind: 'named', page: P1, name: 'only' })).rejects.toThrow();
@@ -630,7 +630,7 @@ describe('a changed working copy requires a new sync base', () => {
         expect(sent).toEqual([]);
         const reopened = await two.open(
           { kind: 'bytes', id: `new-base-${++opened}`, bytes: await doc.download() },
-          { scope: ['*'] },
+          { sync: true, scope: ['*'] },
         );
         try {
           expect((await reopened.sync.snapshot()).records).toEqual([]);
@@ -669,7 +669,7 @@ describe('a changed working copy requires a new sync base', () => {
   test('reading keys needs no download permission but exporting records does', async () => {
     const doc = await one.open(
       { kind: 'bytes', id: `read-only-${++opened}`, bytes: file.slice() },
-      { scope: ['doc.open', 'doc.annotate.read'] },
+      { sync: true, scope: ['doc.open', 'doc.annotate.read'] },
     );
     expect(await doc.sync.keyOf(named(P1, 'only'))).toBeTruthy();
     await expect(doc.sync.snapshot()).rejects.toThrow();

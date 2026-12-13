@@ -52,8 +52,8 @@ export interface SyncAsk {
  * beside the document: each write's records are worked out in its own job,
  * so the next write always sees the table this one left, and `keyOf` and
  * `refOf` are reads there. Each write tells the worker where the sync stood
- * when it was asked for ({@link ask}): before the sync starts, the worker
- * keeps the write's keys and revisions only.
+ * when it was asked for ({@link ask}). A document opened without sync
+ * has no table or job observers.
  */
 export class LocalSyncTable {
   /** Each handler, with the number of the first job asked for after it was added. */
@@ -195,14 +195,28 @@ export class LocalDocumentSync implements DocumentSync {
     private readonly queue: JobQueue,
     private readonly view: { isClosed(): boolean },
     private readonly guard: ScopeGuard,
-    private readonly table: LocalSyncTable,
+    private readonly table: LocalSyncTable | undefined,
   ) {}
 
+  private requireTable(): LocalSyncTable {
+    if (!this.table) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        'open with sync: true to exchange annotations',
+        {
+          details: { reason: 'sync-disabled' },
+        },
+      );
+    }
+    return this.table;
+  }
+
   onChange(handler: SyncChangeHandler): () => void {
+    const table = this.requireTable();
     // Like an annotation export, a change can carry files and drawings.
     this.guard.assertCapability('doc.annotate.read');
     this.guard.assertCapability('doc.download');
-    return this.table.onChange(handler);
+    return table.onChange(handler);
   }
 
   keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null> {
@@ -239,7 +253,9 @@ export class LocalDocumentSync implements DocumentSync {
         new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
       );
     }
+    let table: LocalSyncTable;
     try {
+      table = this.requireTable();
       // Trusted records keep attribution that isn't the session's, as a restoring import does.
       this.guard.assertCapability('doc.annotate.modify');
       this.guard.assertCapability('doc.annotate.import');
@@ -249,7 +265,6 @@ export class LocalDocumentSync implements DocumentSync {
     }
     const opId = 'opId' in change ? change.opId : generateUuid();
     const docId = this.docId;
-    const table = this.table;
     table.start();
     return AbortablePromise.run<SyncApplyResult>(async (signal) => {
       const resources = transferableResources(change.resources);
@@ -284,6 +299,7 @@ export class LocalDocumentSync implements DocumentSync {
       );
     }
     try {
+      this.requireTable();
       this.guard.assertCapability('doc.annotate.read');
       this.guard.assertCapability('doc.download');
     } catch (err) {
@@ -321,6 +337,7 @@ export class LocalDocumentSync implements DocumentSync {
       );
     }
     try {
+      this.requireTable();
       this.guard.assertCapability('doc.annotate.read');
     } catch (err) {
       return AbortablePromise.rejectReason(err);

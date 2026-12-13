@@ -101,6 +101,7 @@ export class SyncNetwork {
         await engine.open(
           { kind: 'bytes', id: `sync-device-${++opened}`, bytes: bytes.slice() },
           {
+            sync: true,
             scope: ['*'],
             identity: { userId: `user-${index}`, displayName: `User ${index}` },
           },
@@ -296,7 +297,7 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
       id: `sync-file-${++opened}`,
       bytes: new Uint8Array(await readFile(helloWorld)),
     },
-    { scope: ['*'], identity: { userId: 'author', displayName: 'Author' } },
+    { sync: true, scope: ['*'], identity: { userId: 'author', displayName: 'Author' } },
   );
   const { pages } = await doc.pages.list();
   const pageRef = toPageRef(pages[0]!.ref.objectNumber);
@@ -330,7 +331,7 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
 
   const copy = await engine.open(
     { kind: 'bytes', id: `sync-file-${++opened}`, bytes: bytes.slice() },
-    { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
   const annotations = await listed(copy, pageRef);
   const of = (find: (annotation: Annotation) => boolean) =>

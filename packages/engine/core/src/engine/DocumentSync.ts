@@ -25,6 +25,10 @@ export interface SyncApplyOptions {
 }
 
 /**
+ * Pass `sync: true` when opening a local document. With tracking off,
+ * `onChange` throws and the other methods reject with Conflict and reason
+ * `sync-disabled`. Tracking cannot be enabled after opening.
+ *
  * A document's annotations as records, one per annotation, to keep its
  * copies on other devices the same: every local write is sent as records
  * (`onChange`), records from elsewhere are applied (`apply`), and

@@ -1,11 +1,7 @@
 /**
- * A document that never uses its sync must not be able to tell it is there.
- *
- * The worker keeps each document's sync from open, so every write of every
- * document passes through it. Until something uses the sync (a `doc.sync`
- * call, or a write asked for once a handler was added), a step of it that
- * fails must not fail the write: the sync is given up, the write goes on as
- * on a document that keeps none, and `doc.sync` says why it can't be used.
+ * An ordinary open has no tracker. When an app opts in but has not yet
+ * used the sync, a tracking failure disables it. The write continues
+ * and `doc.sync` explains why tracking stopped.
  * Once the sync is used, the same failure refuses the write: a write whose
  * records can't be kept must not stand.
  *
@@ -70,7 +66,7 @@ let copies = 0;
 function openCopy(label: string): Promise<LocalDocumentHandle> {
   return engine.open(
     { kind: 'bytes', id: `sync-never-used-${label}-${++copies}`, bytes: original.slice() },
-    { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }
 
@@ -110,7 +106,56 @@ const settled = () => new Promise((done) => setTimeout(done, 0));
 
 const GIVEN_UP = { code: 'Unknown', details: { reason: 'sync-unavailable' } };
 
-describe('a document that never used its sync', () => {
+describe('choosing whether to track when opening a local document', () => {
+  test.each([undefined, false])(
+    'sync %s skips key scans and preserves editing and undo',
+    async (sync) => {
+      const doc = await engine.open(
+        { kind: 'bytes', id: `without-sync-${++copies}`, bytes: original.slice() },
+        { scope: ['*'], ...(sync === undefined ? {} : { sync }) },
+      );
+      try {
+        const { annotation } = await doc.page(pageRef).annotations.create(circle('local'));
+        const deletion = await doc.page(pageRef).annotations.delete(annotation.ref);
+        await doc.apply({ undoOf: deletion.meta.opId });
+        expect(await contentsOf(doc)).toContain('local');
+        expect(pagesWrittenBy).not.toHaveBeenCalled();
+        expect(readPageKeys).not.toHaveBeenCalled();
+        const disabled = { code: 'Conflict', details: { reason: 'sync-disabled' } };
+        const snapshot = { base: await doc.version(), records: [], resources: {} };
+        await expect(doc.sync.snapshot()).rejects.toMatchObject(disabled);
+        await expect(doc.sync.apply(snapshot)).rejects.toMatchObject(disabled);
+        await expect(doc.sync.keyOf(annotation.ref)).rejects.toMatchObject(disabled);
+        await expect(
+          doc.sync.refOf({ kind: 'named', page: pageRef, name: 'local' }),
+        ).rejects.toMatchObject(disabled);
+        expect(() => doc.sync.onChange(() => {})).toThrow(expect.objectContaining(disabled));
+        await expect(doc.with({}).sync.snapshot()).rejects.toMatchObject(disabled);
+        expect(readPageKeys).not.toHaveBeenCalled();
+      } finally {
+        await doc.close();
+      }
+    },
+  );
+
+  test('the original open choice applies to every handle, including after a queued open', async () => {
+    const options = { sync: true, scope: ['*'] };
+    const opening = engine.open(
+      { kind: 'bytes', id: `sync-queued-${++copies}`, bytes: original.slice() },
+      options,
+    );
+    options.sync = false;
+    const doc = await opening;
+    try {
+      await doc.with({}).page(pageRef).annotations.create(circle('early'));
+      expect((await doc.sync.snapshot()).records[0]?.data?.contents).toBe('early');
+    } finally {
+      await doc.close();
+    }
+  });
+});
+
+describe('an opted-in document before its first sync call', () => {
   test('a write goes on when the keys of its page cannot be read, and doc.sync says why it cannot be used', async () => {
     const doc = await openCopy('unreadable');
     failNextKeyRead();

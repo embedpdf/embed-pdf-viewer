@@ -35,6 +35,28 @@ async function rejection(call: Promise<unknown>): Promise<unknown> {
   );
 }
 
+test.each([false, true])(
+  'a locked document keeps its sync choice (%s) through unlock',
+  async (sync) => {
+    await withEngine(async (engine) => {
+      const doc = await engine.open(
+        { kind: 'bytes', bytes: await encrypted() },
+        { scope: ['*'], sync },
+      );
+      try {
+        await doc.security.unlock({ password: '5678', mode: 'owner' });
+        if (sync) expect((await doc.sync.snapshot()).records).toHaveLength(0);
+        else
+          await expect(doc.sync.snapshot()).rejects.toMatchObject({
+            details: { reason: 'sync-disabled' },
+          });
+      } finally {
+        await doc.close();
+      }
+    });
+  },
+);
+
 const inputs: Array<[string, () => Promise<OpenInput>, 'wasm' | 'native']> = [
   ['bytes', async () => ({ kind: 'bytes', bytes: await encrypted() }), 'wasm'],
   ['layerBytes', async () => ({ kind: 'layerBytes', baseBytes: await encrypted() }), 'wasm'],

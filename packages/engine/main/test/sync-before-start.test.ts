@@ -64,7 +64,7 @@ let copies = 0;
 async function openCopy(label: string, on: LocalEngine = engine): Promise<LocalDocumentHandle> {
   return on.open(
     { kind: 'bytes', id: `sync-before-start-${label}-${++copies}`, bytes: original.slice() },
-    { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }
 
