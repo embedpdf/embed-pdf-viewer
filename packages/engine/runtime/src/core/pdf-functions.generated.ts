@@ -225,7 +225,7 @@ export interface PdfFunctions {
   EPDFDoc_CompareRevisions: (arg0: Ptr, arg1: Ptr) => Ptr;
   EPDFDoc_CountMissingCharacters: (arg0: Ptr) => number;
   EPDFDoc_DeletePageByObjectNumber: (arg0: Ptr, arg1: number) => boolean;
-  EPDFDoc_ExportDictCanonicalToOwnedBuffer: (arg0: Ptr, arg1: number, arg2: string, arg3: string, arg4: Ptr) => Ptr;
+  EPDFDoc_ExportDictCanonicalToOwnedBuffer: (arg0: Ptr, arg1: number, arg2: string, arg3: string, arg4: string, arg5: Ptr) => Ptr;
   EPDFDoc_ExportDictRawToOwnedBuffer: (arg0: Ptr, arg1: number, arg2: string, arg3: Ptr) => Ptr;
   EPDFDoc_ExportDrawing: (arg0: Ptr, arg1: number) => Ptr;
   EPDFDoc_ExportPagesFlattened: (arg0: Ptr, arg1: Ptr, arg2: number, arg3: number, arg4: number) => Ptr;
@@ -1330,7 +1330,7 @@ EPDFDoc_ClearPieceInfoKey 0 1 2 2 1
 EPDFDoc_CompareRevisions 1 1 1
 EPDFDoc_CountMissingCharacters 3 1
 EPDFDoc_DeletePageByObjectNumber 0 1 3
-EPDFDoc_ExportDictCanonicalToOwnedBuffer 1 1 3 2 2 1
+EPDFDoc_ExportDictCanonicalToOwnedBuffer 1 1 3 2 2 2 1
 EPDFDoc_ExportDictRawToOwnedBuffer 1 1 3 2 1
 EPDFDoc_ExportDrawing 1 1 3
 EPDFDoc_ExportPagesFlattened 1 1 1 3 3 3

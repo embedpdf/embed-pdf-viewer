@@ -1299,6 +1299,33 @@ export function runChangeConformance(
       });
     });
 
+    test('a popup links back to its note after an edit to the note is undone', async () => {
+      await withDocument(async (doc) => {
+        const deleted = await doc.apply({ ops: [{ type: 'annotations.delete', ref: FILE_POPUP }] });
+        const edited = await doc.apply({ ops: [noteChange] });
+        await doc.apply({ undoOf: edited.meta.opId });
+        const restored = await doc.apply({ undoOf: deleted.meta.opId });
+        appliedOfType(restored, 'annotations.restore');
+        expect(await popupsOf(doc)).toEqual({ popups: [FILE_POPUP], linked: FILE_POPUP });
+      });
+    });
+
+    test('a hidden field becomes visible after undoing its widget color and then its display', async () => {
+      await withDocument(async (doc) => {
+        const before = (await doc.forms.list()).widgets;
+        const hidden = await doc.apply({
+          ops: [{ type: 'forms.setDisplay', field: NAME, display: 'hidden' }],
+        });
+        const colored = await doc.apply({
+          ops: [{ type: 'forms.updateWidget', widget: FILE_WIDGET, patch: { color: '#e11d48' } }],
+        });
+        await doc.apply({ undoOf: colored.meta.opId });
+        const restored = await doc.apply({ undoOf: hidden.meta.opId });
+        appliedOfType(restored, 'forms.setDisplay');
+        expect((await doc.forms.list()).widgets).toEqual(before);
+      });
+    });
+
     test('the undo of a popup delete is skipped when its note changed since: nothing is written', async () => {
       // The note changed, or has another popup by then: either way, linking
       // the popup again would write over what the note holds now.
@@ -1432,6 +1459,20 @@ export function runChangeConformance(
 
         const redo = await doc.apply({ undoOf: undo.meta.opId });
         expect(redo.items.map((item) => item.type)).toEqual(['pages.delete']);
+        expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
+      });
+    });
+
+    test('redo deletes a restored page after a second edit to its note is undone', async () => {
+      await withDocument(async (doc) => {
+        // The page digest must already include the note when the page is deleted.
+        await doc.page(PAGE).annotations.update(FILE_NOTE, { contents: 'First edit' });
+        const deleted = await doc.apply({ ops: [{ type: 'pages.delete', pages: [PAGE] }] });
+        const restored = await doc.apply({ undoOf: deleted.meta.opId });
+        const edited = await doc.apply({ ops: [noteChange] });
+        await doc.apply({ undoOf: edited.meta.opId });
+        const redo = await doc.apply({ undoOf: restored.meta.opId });
+        expect(appliedOfType(redo, 'pages.delete').pages).toEqual([PAGE]);
         expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
       });
     });

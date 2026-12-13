@@ -37,6 +37,7 @@ import {
 import { exportAnnots, importAnnots } from './captures';
 import { assertExpected, leftAlone, type ChangeContext, type Done } from './changeContext';
 import { captureAfter, captureBefore, revertObjects, unchangedSince } from './objectCaptures';
+import { IGNORED_ANNOTATION_KEYS } from './undoComparison';
 import { valuesEqual } from '../../../shared/valuesEqual';
 import { AnnotationCopier } from '../../annotations/AnnotationCopier';
 import { AnnotationImporter } from '../../annotations/AnnotationImporter';
@@ -422,7 +423,7 @@ export function removeAnnotation(ctx: ChangeContext, step: AnnotationRemoveStep)
     members.length === expected.size &&
     members.every((member) => {
       const left = expected.get(annotationKey(member.ref));
-      return left !== undefined && valuesEqual(member, left);
+      return left !== undefined && valuesEqual(member, left, IGNORED_ANNOTATION_KEYS);
     });
   if (!unchanged) return leftAlone(ctx, 'annotations.delete');
   for (const capability of annotationWriteCapabilities(members)) {

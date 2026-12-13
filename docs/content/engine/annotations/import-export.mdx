@@ -130,6 +130,11 @@ and call `doc.sync.apply(change)` without an author. Checking a restore as the i
 them ownership on the receiving device while the original owners remain on the device that
 restored it.
 
+When Bob undoes an edit to Alice's annotation, Bob's copy restores the saved editor. A
+device that checks Bob's change records Bob as the last editor. The copies can show different
+`modifiedBy` values until the next edit. That difference alone doesn't block undo or redo.
+A remaining edit or reply still prevents Alice from undoing the creation.
+
 For out-of-order delivery, set `annotationNamePrefix` when opening each writer's document.
 Pass the same value as `author.namePrefix` when checking that writer's changes. Use disjoint
 prefixes such as `alice:` and `bob:`. If a new key lacks its writer's prefix, it waits for an
