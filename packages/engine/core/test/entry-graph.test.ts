@@ -94,3 +94,30 @@ describe('zod', () => {
     expect(importers).toEqual(['zod.ts']);
   });
 });
+
+describe('annotation sync exports', () => {
+  it('keeps the record format and author checks available to backends', async () => {
+    const core = await import('../src/index');
+    expect(core.checkSyncRecord).toBeTypeOf('function');
+    expect(core.parseSyncChange).toBeTypeOf('function');
+    expect(core.compareSyncRevisions).toBeTypeOf('function');
+    expect(core.encodeSyncKey).toBeTypeOf('function');
+  });
+
+  it('exposes sync planning and state only to engine implementations', async () => {
+    const core = await import('../src/index');
+    const runtime = await import('../src/runtime');
+    const publicEntry = await import('../src/public');
+    for (const name of [
+      'planSyncApply',
+      'planSyncAnswer',
+      'planLocalChange',
+      'recordsOf',
+      'emptySyncState',
+    ]) {
+      expect(runtime).toHaveProperty(name);
+      expect(core).not.toHaveProperty(name);
+      expect(publicEntry).not.toHaveProperty(name);
+    }
+  });
+});

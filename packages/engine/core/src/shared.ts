@@ -493,23 +493,6 @@ export {
   laterRevision,
   nextSyncRevision,
 } from './sync/revision';
-export type {
-  SyncDocumentView,
-  SyncKeyEntry,
-  SyncShown,
-  SyncState,
-  SyncUnansweredWrite,
-  SyncUnconfirmedRecord,
-} from './sync/state';
-export { emptySyncState, highestSeenOf, waitingCountOf } from './sync/state';
-export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
-export { recordsOf, syncAnnotationOf } from './sync/records';
-export type { SyncApplyInput, SyncPlan, SyncWrite } from './sync/plan';
-export { planSyncApply, syncLinksOf } from './sync/plan';
-export type { SyncLocalChangeInput } from './sync/local';
-export { planLocalChange } from './sync/local';
-export type { SyncAnswerInput } from './sync/answer';
-export { answeredRecordOf, planSyncAnswer } from './sync/answer';
 export type { SyncAuthor, SyncAuthorContext, SyncRightsVerdict } from './sync/rights';
 export { checkSyncRecord } from './sync/rights';
 export type { SyncTransferOptions } from './sync/codec';
