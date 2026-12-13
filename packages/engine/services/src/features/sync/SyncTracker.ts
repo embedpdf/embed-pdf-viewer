@@ -580,7 +580,7 @@ export class SyncTracker implements SyncKeyTable {
       ...(limits ? { limits } : {}),
       ...(author ? { author } : {}),
     });
-    const written = this.carryOut(plan, view, signal, limits, author ? plan.result.waiting : []);
+    const written = this.carryOut(plan, view, signal, limits);
     return { result: plan.result, written };
   }
 
@@ -614,8 +614,8 @@ export class SyncTracker implements SyncKeyTable {
     view: SyncSessionView,
     signal: AbortSignal,
     limits = DEFAULT_BUNDLE_LIMITS,
-    toValidate: readonly SyncRecord[] = [],
   ): SyncWritten[] {
+    const toValidate = plan.result.waiting;
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0 || toValidate.length > 0) {
       written = writeSyncPlan({

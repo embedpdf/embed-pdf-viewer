@@ -48,6 +48,12 @@ const reviewer = (userId: string): SyncAuthor => ({
   scope: ['annotations:create:self', 'annotations:update:self', 'annotations:delete:self'],
   namePrefix: userId + ':',
 });
+const receiveScope = [
+  'doc.open',
+  'doc.annotate.read',
+  'doc.annotate.modify',
+  'doc.annotate.import',
+] as const;
 const alice = reviewer('alice');
 const bob = reviewer('bob');
 const admin: SyncAuthor = { ...reviewer('admin'), scope: ['*'] };
@@ -141,6 +147,117 @@ test('only generated names get the prefix and every new sync key keeps it throug
   expect(
     (await peer.sync.apply(await doc.sync.snapshot(), { author: alice })).applied,
   ).toHaveLength(3);
+});
+
+test('a reviewer receives another user’s note and can reply and edit only their own work', async () => {
+  const writer = await open({ identity: alice.identity, annotationNamePrefix: alice.namePrefix });
+  const reader = await open({
+    identity: bob.identity,
+    annotationNamePrefix: bob.namePrefix,
+    scope: [...receiveScope, 'doc.download', ...bob.scope],
+  });
+  await writer.page(file.page).annotations.create(note);
+  const change = await writer.sync.snapshot();
+  expect((await reader.sync.apply(change, { author: alice })).applied).toEqual(change.records);
+  const parent = await reader.sync.refOf(change.records[0]!.key);
+  expect(parent).not.toBeNull();
+  const annotations = reader.page(file.page).annotations;
+  await expect(annotations.update(parent!, { contents: 'overwrite' })).rejects.toMatchObject({
+    code: 'Forbidden',
+  });
+  await expect(annotations.delete(parent!)).rejects.toMatchObject({ code: 'Forbidden' });
+
+  const replies: SyncChange[] = [];
+  reader.sync.onChange((reply) => {
+    replies.push(reply);
+  });
+  const { annotation } = await annotations.create({
+    ...note,
+    contents: 'reply',
+    reply: { to: parent! },
+  });
+  await annotations.update(annotation.ref, { contents: 'edited' });
+  await Promise.resolve();
+  expect(replies).toHaveLength(2);
+  for (const reply of replies) {
+    expect((await writer.sync.apply(reply, { author: bob })).applied).toEqual(reply.records);
+  }
+  expect(await annotationsByKey(reader, file.page)).toEqual(
+    await annotationsByKey(writer, file.page),
+  );
+  expect(sortedSnapshot(await reader.sync.snapshot())).toEqual(
+    sortedSnapshot(await writer.sync.snapshot()),
+  );
+  await annotations.delete(annotation.ref);
+  await Promise.resolve();
+  expect(replies).toHaveLength(3);
+  const deletion = replies[2]!;
+  expect((await writer.sync.apply(deletion, { author: bob })).applied).toEqual(deletion.records);
+  expect(await reader.sync.refOf(change.records[0]!.key)).toEqual(parent);
+  expect(await annotationsByKey(reader, file.page)).toEqual(
+    await annotationsByKey(writer, file.page),
+  );
+});
+
+test('a watch-only handle can receive changes with all three local actions restricted', async () => {
+  const doc = await open({
+    identity: bob.identity,
+    scope: [
+      ...receiveScope,
+      'annotations:create:group=unused',
+      'annotations:update:group=unused',
+      'annotations:delete:group=unused',
+    ],
+  });
+  const change = await submission();
+  expect((await doc.sync.apply(change, { author: alice })).applied).toEqual(change.records);
+  const ref = await doc.sync.refOf(change.records[0].key);
+  expect(ref).not.toBeNull();
+  const annotations = doc.page(file.page).annotations;
+  await expect(annotations.create(note)).rejects.toMatchObject({ code: 'Forbidden' });
+  await expect(annotations.create({ ...note, groupId: 'unused' })).rejects.toMatchObject({
+    code: 'Forbidden',
+  });
+  await expect(annotations.update(ref!, { contents: 'overwrite' })).rejects.toMatchObject({
+    code: 'Forbidden',
+  });
+  await expect(annotations.delete(ref!)).rejects.toMatchObject({ code: 'Forbidden' });
+});
+
+test.each(['restore', 'stamp'] as const)(
+  'peers agree on the owner of a %s import',
+  async (attribution) => {
+    const source = await open({ identity: alice.identity });
+    const { annotation } = await source.page(file.page).annotations.create(note);
+    const bundle = await source.annotations.export({ refs: [annotation.ref] });
+    const importer = await open({ identity: bob.identity, annotationNamePrefix: bob.namePrefix });
+    const peer = await open();
+    await importer.annotations.import(bundle, { attribution });
+    const snapshot = await importer.sync.snapshot();
+    expect(snapshot.records).toHaveLength(1);
+    const result = await peer.sync.apply(snapshot, attribution === 'stamp' ? { author: bob } : {});
+    expect(result.applied).toEqual(snapshot.records);
+    const owner = attribution === 'restore' ? 'alice' : 'bob';
+    for (const doc of [importer, peer]) {
+      expect(await shownAt(doc, file.page, encodeSyncKey(snapshot.records[0]!.key))).toMatchObject({
+        userId: owner,
+        createdBy: owner,
+        modifiedBy: owner,
+        importedBy: attribution === 'restore' ? 'bob' : null,
+      });
+    }
+    expect(await peer.sync.snapshot()).toEqual(snapshot);
+  },
+);
+
+test('a create without the writer’s agreed prefix waits for an owner', async () => {
+  const writer = await open({ identity: alice.identity });
+  await writer.page(file.page).annotations.create(note);
+  const change = await writer.sync.snapshot();
+  const peer = await open();
+  const result = await peer.sync.apply(change, { author: alice });
+  expect(result.waiting).toEqual(change.records);
+  expect(await peer.sync.refOf(change.records[0]!.key)).toBeNull();
 });
 
 test('only an app-authorized receiver can import, even with a privileged author', async () => {
@@ -418,26 +535,30 @@ test('one batch can reject a forged edit and commit an authorized create', async
   ]);
 });
 
-test('a malformed reply cannot wait and break a later apply of its parent', async () => {
-  const change = await submission();
-  const [parent] = change.records;
-  const reply: SyncRecord = {
-    ...parent,
-    key: { kind: 'named', page: file.page, name: 'bob:reply' },
-    data: {
-      ...parent.data!,
-      nm: 'bob:reply',
-      reply: { type: 'reply', to: parent.key },
-      rect: { x: 10, y: 10, width: -5, height: 20 },
-    },
-  };
-  const doc = await open();
-  await expect(
-    doc.sync.apply({ ...change, records: [reply] }, { author: bob }),
-  ).rejects.toMatchObject({ code: 'InvalidArg' });
-  expect((await doc.sync.snapshot()).records).toHaveLength(0);
-  expect((await doc.sync.apply(change, { author: alice })).applied).toEqual([parent]);
-});
+test.each(['trusted', 'checked'])(
+  'a malformed reply cannot block its parent on %s apply',
+  async (mode) => {
+    const change = await submission();
+    const [parent] = change.records;
+    const reply: SyncRecord = {
+      ...parent,
+      key: { kind: 'named', page: file.page, name: 'bob:reply' },
+      data: {
+        ...parent.data!,
+        nm: 'bob:reply',
+        reply: { type: 'reply', to: parent.key },
+        rect: { x: 10, y: 10, width: -5, height: 20 },
+      },
+    };
+    const doc = await open();
+    await expect(
+      doc.sync.apply({ ...change, records: [reply] }, mode === 'checked' ? { author: bob } : {}),
+    ).rejects.toMatchObject({ code: 'InvalidArg' });
+    expect((await doc.sync.snapshot()).records).toHaveLength(0);
+    const result = await doc.sync.apply(change, mode === 'checked' ? { author: alice } : {});
+    expect(result.applied).toEqual([parent]);
+  },
+);
 
 test('a waiting popup links to the real parent when it arrives', async () => {
   const source = await open({ annotationNamePrefix: 'alice:' });

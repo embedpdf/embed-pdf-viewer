@@ -117,8 +117,38 @@ is its author and owner, and the dates are now. It needs what creating each anno
 nothing more, so a user who may create their own annotations may paste them. It's the one to use
 for a user pasting annotations.
 
-In both modes an attached file keeps its own dates: they're facts about the file, not about who
-wrote the annotation.
+In either mode, an attached file keeps its own dates.
+
+<Engine local>
+
+### Sharing imports with other devices
+
+Open each copy with `sync: true`. When peers call `doc.sync.apply(change, { author })`, a new
+annotation belongs to the authenticated writer. Use `attribution: 'stamp'` for that writer's
+own copies. To preserve the bundle's owners, distribute the restore through a trusted source
+and call `doc.sync.apply(change)` without an author. Checking a restore as the importer gives
+them ownership on the receiving device while the original owners remain on the device that
+restored it.
+
+For out-of-order delivery, set `annotationNamePrefix` when opening each writer's document.
+Pass the same value as `author.namePrefix` when checking that writer's changes. Use disjoint
+prefixes such as `alice:` and `bob:`. If a new key lacks its writer's prefix, it waits for an
+owner. Without prefixes, an edit that arrives first can claim ownership.
+
+Give a reviewer `doc.open`, `doc.annotate.read`, `doc.annotate.import` and
+`doc.annotate.modify` to receive changes. Add `annotations:create:self`,
+`annotations:update:self` and `annotations:delete:self` so they can reply and edit their
+own annotations. Each filter narrows one action.
+
+For a watch-only view, replace `:self` on all three actions with `:group=unused`. Reserve
+that group so no user or annotation belongs to it. Leave out group assignment grants.
+An action wildcard also grants group assignment, so spell out the three actions.
+
+Keep the receiving handle under your app's control. These filters restrict ordinary edits.
+The handle can still restore trusted data. Sending changes with `onChange` or reading a
+snapshot also requires `doc.download`.
+
+</Engine>
 
 ### What's left out
 
