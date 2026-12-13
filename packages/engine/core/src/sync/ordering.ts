@@ -42,7 +42,7 @@ export function newestConfirmed(
 /** A server compares confirmed rows separately from provisional local revisions. */
 export class ServerOrder implements SyncOrder {
   private writes?: Map<string, readonly SyncUnansweredWrite[]>;
-  private confirmed?: Map<string, SyncRecord>;
+  private readonly confirmed = new Map<string, SyncRecord | null>();
 
   constructor(private readonly state: SyncServerState) {}
 
@@ -59,18 +59,29 @@ export class ServerOrder implements SyncOrder {
   }
 
   kept(key: string, record: SyncRecord): boolean {
-    return this.keptAside.get(key) === record;
+    return this.confirmed.get(key) === record;
   }
 
   finish(): SyncServerState {
-    return { unanswered: this.unanswered, keptAside: this.keptAside };
+    const unanswered = this.unanswered;
+    if (!this.confirmed.size) return { unanswered, keptAside: this.state.keptAside };
+    const keptAside = new Map(this.state.keptAside);
+    // The result identifies the submitted row. Only the server state owns a copy.
+    for (const [key, row] of this.confirmed) {
+      if (row) keptAside.set(key, structuredClone(row));
+      else keptAside.delete(key);
+    }
+    return { unanswered, keptAside };
   }
 
   private get unanswered() {
     return this.writes ?? this.state.unanswered;
   }
-  private get keptAside() {
-    return this.confirmed ?? this.state.keptAside;
+
+  private keptAsideOf(key: string): SyncRecord | null {
+    return this.confirmed.has(key)
+      ? this.confirmed.get(key)!
+      : (this.state.keptAside.get(key) ?? null);
   }
 
   submit(key: string, write: SyncUnansweredWrite, previous?: SyncRecord): void {
@@ -78,13 +89,12 @@ export class ServerOrder implements SyncOrder {
     // writes to this key replace provisional values.
     if (!this.unanswered.has(key) && previous && previous.rev.n > 0) this.hold(key, previous);
     this.writes ??= new Map(this.state.unanswered);
-    this.writes.set(key, [...(this.writes.get(key) ?? []), write]);
+    this.writes.set(key, [...(this.writes.get(key) ?? []), structuredClone(write)]);
   }
 
   private hold(key: string, row: SyncRecord): void {
-    const current = this.keptAside.get(key) ?? null;
+    const current = this.keptAsideOf(key);
     if (newestConfirmed(row, current) !== row) return;
-    this.confirmed ??= new Map(this.state.keptAside);
     this.confirmed.set(key, row);
   }
 
@@ -101,9 +111,8 @@ export class ServerOrder implements SyncOrder {
       return undefined;
     }
     this.writes.delete(key);
-    const winner = newestConfirmed(row, this.keptAside.get(key) ?? null);
-    this.confirmed ??= new Map(this.state.keptAside);
-    this.confirmed.delete(key);
+    const winner = newestConfirmed(row, this.keptAsideOf(key));
+    this.confirmed.set(key, null);
     return winner;
   }
 }

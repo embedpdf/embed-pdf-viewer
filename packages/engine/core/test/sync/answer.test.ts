@@ -51,6 +51,17 @@ describe('planSyncAnswer', () => {
     expect(device.state.server!.unanswered.size).toBe(0);
   });
 
+  it('keeps its own copy of a confirmed row while the local write awaits an answer', () => {
+    const device = answered();
+    const local = device.update(NOTE, { contents: 'local' })!;
+    const confirmed = row(7, 'confirmed');
+    const result = device.receive([confirmed]);
+    expect(result.keptAside[0]).toBe(confirmed);
+    Object.assign(confirmed.data!, { contents: 'changed by caller' });
+    device.answer(local.opId, { records: [row(4, 'older')], none: [] });
+    expect(device.state.records.get(NOTE)?.data?.contents).toBe('confirmed');
+  });
+
   it('keeps the newest confirmed row across pending edits with older answers', () => {
     const device = answered();
     const confirmed = row(9, 'last confirmed');
