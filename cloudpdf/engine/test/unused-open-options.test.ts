@@ -1,7 +1,7 @@
 /**
  * Nothing the page passes to `open()` is ignored silently: in development the
  * cloud engine says which `identity` fields the document doesn't act for, and
- * that `scope` never applies, once each.
+ * which local options the cloud engine ignores, once each.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
@@ -57,6 +57,14 @@ describe('what the page passed and the document does not use', () => {
     expect(said()).toEqual([
       expect.stringMatching(/\(userId, displayName\): a grant takes only the fields it asks/),
     ]);
+  });
+
+  test.each(['token', 'grant'] as const)('warns once for sync on a %s open', (from) => {
+    warnUnusedOpenOptions({ sync: false }, actingFor(null), from);
+    expect(warn).not.toHaveBeenCalled();
+    warnUnusedOpenOptions({ sync: true }, actingFor(null), from);
+    warnUnusedOpenOptions({ sync: true }, actingFor(null), from);
+    expect(said()).toEqual([expect.stringMatching(/sync.*local engine/)]);
   });
 
   test('scope never applies on the cloud engine', () => {

@@ -20,6 +20,7 @@ import {
   type Annotation,
   type AnnotationRef,
   type PageRef,
+  type PdfRotation,
   type SyncApplyResult,
   type SyncChange,
   type SyncSnapshot,
@@ -123,6 +124,7 @@ export class SyncNetwork {
     const device = this.devices[index]!;
     const result = await write(device, device.page(this.page));
     await settled();
+    await expectVisibleRecords(device, this.page);
     return { result, changes: this.sent[index]!.slice(before) };
   }
 
@@ -130,7 +132,9 @@ export class SyncNetwork {
   async deliver(message: SyncMessage, again = false): Promise<SyncApplyResult> {
     const at = this.pending.indexOf(message);
     if (at >= 0 && !again) this.pending.splice(at, 1);
-    const result = await this.devices[message.to]!.sync.apply(message.change);
+    const device = this.devices[message.to]!;
+    const result = await device.sync.apply(message.change);
+    await expectVisibleRecords(device, this.page);
     await settled();
     return result;
   }
@@ -185,11 +189,13 @@ export async function expectVisibleRecords(doc: LocalDocumentHandle, page: PageR
   const visible = new Map<string, Annotation>();
   for (const annotation of await listed(doc, page)) {
     const key = await doc.sync.keyOf(annotation.ref);
-    if (!key) continue;
+    if (!key) throw new Error('a visible annotation has no sync key');
     const ref = annotationKey(annotation.ref);
     values.set(ref, annotation);
     keys.set(ref, key);
-    visible.set(encodeSyncKey(key), annotation);
+    const text = encodeSyncKey(key);
+    if (visible.has(text)) throw new Error('two annotations share ' + text);
+    visible.set(text, annotation);
   }
   for (const record of (await doc.sync.snapshot()).records) {
     const key = encodeSyncKey(record.key);
@@ -290,7 +296,7 @@ export interface SyncFile {
 }
 
 /** Make the file the sync tests open: a note with a popup and a reply, and a square, on its first page. */
-export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
+export async function syncFile(engine: LocalEngine, rotation: PdfRotation = 0): Promise<SyncFile> {
   const doc = await engine.open(
     {
       kind: 'bytes',
@@ -326,6 +332,8 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
     rect: { x: 60, y: 60, width: 80, height: 40 },
     nm: null,
   });
+  // The devices must start from the rotated PDF. Rotating a live copy pauses exchange.
+  if (rotation) await doc.pages.rotate([pageRef], rotation);
   const bytes = await doc.download();
   await doc.close();
 
@@ -333,6 +341,7 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
     { kind: 'bytes', id: `sync-file-${++opened}`, bytes: bytes.slice() },
     { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
+  expect((await copy.pages.list()).pages[0]!.rotation).toBe(rotation);
   const annotations = await listed(copy, pageRef);
   const of = (find: (annotation: Annotation) => boolean) =>
     keyText(copy, annotations.find(find)!.ref);
@@ -346,6 +355,33 @@ export async function syncFile(engine: LocalEngine): Promise<SyncFile> {
   };
   await copy.close();
   return file;
+}
+
+// A mixed batch writes the same annotation twice, creates a new one and
+// removes another. Only the final value of each key belongs in its change.
+export function mixedBatch(
+  doc: LocalDocumentHandle,
+  page: PageRef,
+  target: AnnotationRef,
+  removed: AnnotationRef,
+  contents: string,
+) {
+  return doc.apply({
+    ops: [
+      { type: 'annotations.update', ref: target, patch: { contents: 'intermediate' } },
+      {
+        type: 'annotations.create',
+        page,
+        data: {
+          subtype: 'circle',
+          rect: { x: 100, y: 120, width: 40, height: 30 },
+          contents: 'created in batch',
+        },
+      },
+      { type: 'annotations.update', ref: target, patch: { contents } },
+      { type: 'annotations.delete', ref: removed },
+    ],
+  });
 }
 
 /**
@@ -451,6 +487,13 @@ export async function randomEdit(
       const last = undoable.pop();
       if (!last) return null;
       return doc.apply({ undoOf: last });
+    },
+    async () => {
+      const roots = markup.filter((annotation) => !annotation.reply);
+      if (roots.length < 2) return null;
+      const target = random.pick(roots);
+      const removed = random.pick(roots.filter((annotation) => annotation !== target));
+      return mixedBatch(doc, pageRef, target.ref, removed.ref, 'batch-' + random.int(1000));
     },
     // Any kind a create makes, with the file or the drawing it carries.
     () => {

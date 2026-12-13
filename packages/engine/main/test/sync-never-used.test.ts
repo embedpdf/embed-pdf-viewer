@@ -1,12 +1,6 @@
 /**
- * An ordinary open has no tracker. When an app opts in but has not yet
- * used the sync, a tracking failure disables it. The write continues
- * and `doc.sync` explains why tracking stopped.
- * Once the sync is used, the same failure refuses the write: a write whose
- * records can't be kept must not stand.
- *
- * And every engine call is answered with the queue's own promise, so the
- * sync adds no turn to any answer.
+ * Local sync is chosen at open. Every tracked write commits with its
+ * records, even before a listener subscribes. Queue timing stays intact.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
@@ -82,7 +76,7 @@ function nameNoPagesOnce(): void {
   vi.mocked(pagesWrittenBy).mockImplementationOnce(() => []);
 }
 
-/** Found without `doc.sync`: a lookup there is a use of the sync. */
+/** Read the PDF before any sync lookup. */
 async function find(
   doc: LocalDocumentHandle,
   test: (annotation: Annotation) => boolean,
@@ -103,8 +97,6 @@ const contentsOf = async (doc: LocalDocumentHandle): Promise<(string | null)[]> 
 
 /** After a write: what was queued to run once its events were published has run. */
 const settled = () => new Promise((done) => setTimeout(done, 0));
-
-const GIVEN_UP = { code: 'Unknown', details: { reason: 'sync-unavailable' } };
 
 describe('choosing whether to track when opening a local document', () => {
   test.each([undefined, false])(
@@ -156,80 +148,58 @@ describe('choosing whether to track when opening a local document', () => {
 });
 
 describe('an opted-in document before its first sync call', () => {
-  test('a write goes on when the keys of its page cannot be read, and doc.sync says why it cannot be used', async () => {
+  test('a failed key read rejects the first write and the same document can retry', async () => {
     const doc = await openCopy('unreadable');
-    failNextKeyRead();
-    const { annotation: made } = await doc.page(pageRef).annotations.create(circle('made'));
-    expect(vi.mocked(readPageKeys)).toHaveBeenCalledTimes(1);
-    expect(await contentsOf(doc)).toContain('made');
+    try {
+      const page = doc.page(pageRef);
+      failNextKeyRead();
+      await expect(page.annotations.create(circle('refused'))).rejects.toThrow(
+        'the keys of this page cannot be read',
+      );
+      expect(await contentsOf(doc)).not.toContain('refused');
+      expect((await doc.sync.snapshot()).records).toEqual([]);
 
-    // The document goes on as one that keeps no sync: write, delete, undo, redo.
-    await doc.page(pageRef).annotations.update(made.ref, { contents: 'changed' });
-    const removed = await doc.page(pageRef).annotations.delete(made.ref);
-    expect(await contentsOf(doc)).not.toContain('changed');
-    const undone = await doc.apply({ undoOf: removed.meta.opId });
-    expect(await contentsOf(doc)).toContain('changed');
-    await doc.apply({ undoOf: undone.meta.opId });
-    expect(await contentsOf(doc)).not.toContain('changed');
-    // No page's keys were read again: the sync is let go.
-    expect(vi.mocked(readPageKeys)).toHaveBeenCalledTimes(1);
-
-    // Every call of `doc.sync` is refused, with what failed.
-    const refusal = {
-      ...GIVEN_UP,
-      message: expect.stringContaining('the keys of this page cannot be read'),
-    };
-    await expect(doc.sync.snapshot()).rejects.toMatchObject(refusal);
-    await expect(doc.sync.keyOf(made.ref)).rejects.toMatchObject(refusal);
-    await expect(
-      doc.sync.apply({ base: await doc.version(), records: [], resources: {} }),
-    ).rejects.toMatchObject(refusal);
-
-    // A handler waits for records that can't be made: the write is refused.
-    const sent: SyncChange[] = [];
-    const stop = doc.sync.onChange((change) => {
-      sent.push(change);
-    });
-    await expect(doc.page(pageRef).annotations.create(circle('heard'))).rejects.toMatchObject(
-      refusal,
-    );
-    expect(await contentsOf(doc)).not.toContain('heard');
-    // With no handler, a write runs again.
-    stop();
-    await doc.page(pageRef).annotations.create(circle('unheard'));
-    expect(await contentsOf(doc)).toContain('unheard');
-    await settled();
-    expect(sent).toEqual([]);
-    await doc.close();
+      const { annotation } = await page.annotations.create(circle('retry'));
+      expect(readPageKeys).toHaveBeenCalledTimes(2);
+      const key = await doc.sync.keyOf(annotation.ref);
+      expect(key).not.toBeNull();
+      expect((await doc.sync.snapshot()).records).toMatchObject([
+        { key, rev: { n: 1 }, data: { contents: 'retry' } },
+      ]);
+    } finally {
+      await doc.close();
+    }
   });
 
-  test('a write whose kind names too few pages goes on', async () => {
-    const doc = await openCopy('too-few-pages');
-    const note = await find(doc, (annotation) => annotation.nm === 'file-note');
-    nameNoPagesOnce();
-    await doc.page(pageRef).annotations.update(note, { contents: 'changed' });
-    expect(await contentsOf(doc)).toContain('changed');
-    // The page's keys can't be read once the write has changed it.
-    expect(vi.mocked(readPageKeys)).not.toHaveBeenCalled();
-    await expect(doc.sync.snapshot()).rejects.toMatchObject({
-      ...GIVEN_UP,
-      message: expect.stringContaining('were not read before this write'),
-    });
-    await doc.close();
-  });
+  test.each(['update', 'delete'] as const)(
+    'a failure collecting records rolls back a first %s and its linked annotations',
+    async (operation) => {
+      const doc = await openCopy('rollback-' + operation);
+      try {
+        const note = await find(doc, (annotation) => annotation.nm === 'file-note');
+        const before = await listed(doc, pageRef);
+        const page = doc.page(pageRef);
+        nameNoPagesOnce();
+        const write =
+          operation === 'update'
+            ? page.annotations.update(note, { contents: 'changed' })
+            : page.annotations.delete(note);
+        await expect(write).rejects.toThrow('were not read before this write');
+        expect(readPageKeys).not.toHaveBeenCalled();
+        expect(await listed(doc, pageRef)).toEqual(before);
+        expect((await doc.sync.snapshot()).records).toEqual([]);
 
-  test('a delete whose kind names too few pages goes on, and so does its undo', async () => {
-    const doc = await openCopy('too-few-pages-delete');
-    const note = await find(doc, (annotation) => annotation.nm === 'file-note');
-    nameNoPagesOnce();
-    // The note goes with its popup and its reply.
-    const removed = await doc.page(pageRef).annotations.delete(note);
-    expect(await contentsOf(doc)).not.toContain('note');
-    await doc.apply({ undoOf: removed.meta.opId });
-    expect(await contentsOf(doc)).toEqual(expect.arrayContaining(['note', 'reply']));
-    await expect(doc.sync.snapshot()).rejects.toMatchObject(GIVEN_UP);
-    await doc.close();
-  });
+        const changed = await page.annotations.update(note, { contents: 'retry' });
+        expect((await doc.sync.snapshot()).records).toMatchObject([
+          { rev: { n: 1 }, data: { contents: 'retry' } },
+        ]);
+        await doc.apply({ undoOf: changed.meta.opId });
+        expect(await listed(doc, pageRef)).toEqual(before);
+      } finally {
+        await doc.close();
+      }
+    },
+  );
 
   test('a cancelled write stays cancelled, and the sync stays', async () => {
     const doc = await openCopy('cancelled');

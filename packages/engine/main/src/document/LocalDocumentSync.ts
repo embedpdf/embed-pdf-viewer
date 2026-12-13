@@ -33,12 +33,10 @@ import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
 import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
 
-/** Where a document's sync stood when a job was asked for. */
+/** The job's place in the queue and whether it has a listener. */
 export interface SyncAsk {
   /** The job's number: jobs are numbered in the order they are asked for. */
   readonly number: number;
-  /** No `onChange` handler and no `apply` yet. */
-  readonly notStarted: boolean;
   /** No `onChange` handler listened. */
   readonly sendsNothing: boolean;
 }
@@ -51,17 +49,15 @@ export interface SyncAsk {
  * The worker keeps the sync itself (keys, revisions, waiting records),
  * beside the document: each write's records are worked out in its own job,
  * so the next write always sees the table this one left, and `keyOf` and
- * `refOf` are reads there. Each write tells the worker where the sync stood
- * when it was asked for ({@link ask}). A document opened without sync
- * has no table or job observers.
+ * `refOf` are reads there. Each write tells the worker whether a listener
+ * was present when it was requested. Only documents opened with sync
+ * install this table and its observers.
  */
 export class LocalSyncTable {
   /** Each handler, with the number of the first job asked for after it was added. */
   private readonly handlers = new Map<SyncChangeHandler, number>();
   /** The records of local writes whose events are not all published yet, by `opId`, with the write's number. */
   private readonly unpublished = new Map<string, { facts: SyncWriteFacts; number: number }>();
-  /** Whether the sync started: an `onChange` handler was added, or an `apply` asked for. */
-  private started = false;
   /** How many jobs were asked for: the number of the next one. */
   private asked = 0;
   private readonly stopListening: () => void;
@@ -72,23 +68,16 @@ export class LocalSyncTable {
 
   /** `handler` gets the records of each write asked for from now on. */
   onChange(handler: SyncChangeHandler): () => void {
-    this.started = true;
     if (!this.handlers.has(handler)) this.handlers.set(handler, this.asked);
     return () => {
       this.handlers.delete(handler);
     };
   }
 
-  /** An `apply` is asked for: the sync starts. */
-  start(): void {
-    this.started = true;
-  }
-
   /** A job is asked for: its number, and where the sync stands. */
   ask(): SyncAsk {
     return {
       number: this.asked++,
-      notStarted: !this.started,
       sendsNothing: this.handlers.size === 0,
     };
   }
@@ -265,7 +254,6 @@ export class LocalDocumentSync implements DocumentSync {
     }
     const opId = 'opId' in change ? change.opId : generateUuid();
     const docId = this.docId;
-    table.start();
     return AbortablePromise.run<SyncApplyResult>(async (signal) => {
       const resources = transferableResources(change.resources);
       const payload = await this.run(signal, {
@@ -362,16 +350,9 @@ export class LocalDocumentSync implements DocumentSync {
 }
 
 /**
- * `queue`, telling each write where the sync stood when it was asked for,
- * and `table` what each answer says of the sync: the records of a local
- * write. Every job of the document goes through it, whichever service sent
- * it.
- *
- * A job gets the queue's own promise back, so its answer reaches its caller
- * exactly when it would without the sync: a document that never syncs runs
- * every call in the turns it ran in before. The table is the first to hear
- * the answer, in the turn it arrives, so a write's records are known before
- * its caller publishes the write's events.
+ * Record listener presence when the write is queued. Observe the response
+ * before the caller publishes the write's events, returning the original
+ * promise so the observer adds no extra turn.
  */
 export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): JobQueue {
   return {
@@ -398,18 +379,11 @@ export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): Job
   };
 }
 
-/** A write's request, saying where the sync stood when it was asked for; any other request as it is. */
+// A listener added while a write is queued receives only later writes.
 function withSyncAsk(pack: WirePack<WorkerJobRequest>, ask: SyncAsk): WirePack<WorkerJobRequest> {
   const request = pack.payload;
-  if (!('opId' in request) || !(ask.notStarted || ask.sendsNothing)) return pack;
-  return {
-    ...pack,
-    payload: {
-      ...request,
-      ...(ask.notStarted ? { syncNotStarted: true } : {}),
-      ...(ask.sendsNothing ? { syncSendsNothing: true } : {}),
-    },
-  };
+  if (!ask.sendsNothing || !('opId' in request)) return pack;
+  return { ...pack, payload: { ...request, syncSendsNothing: true } };
 }
 
 /** Every resource a record names is in the change: refused before anything runs. */

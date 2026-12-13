@@ -52,12 +52,9 @@ export interface SyncApplyOptions {
  * Persist any outgoing changes before a structural edit. Waiting records
  * belong only to the old file and are discarded on commit.
  *
- * A document that never uses its sync is never refused a write for it. If
- * a step of the sync fails before its first use, the sync is given up for
- * as long as the document is open: from then on `apply`, `snapshot`,
- * `keyOf` and `refOf` are refused with `details.reason:
- * 'sync-unavailable'`, and so is a write asked for while an `onChange`
- * handler listens, whose records can't be made. Every other write runs.
+ * While tracking is active, each write commits together with its records.
+ * If tracking fails, the write fails and the document can retry, even
+ * before the first listener or snapshot.
  */
 export interface DocumentSync {
   /**

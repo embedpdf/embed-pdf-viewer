@@ -157,13 +157,6 @@ export interface WriteJobFields {
    */
   objectNumberFloor?: number;
   /**
-   * Set when the document's sync had not started when the write was asked
-   * for: no `doc.sync.onChange` handler and no `doc.sync.apply` yet.
-   * The worker uses this to decide whether a tracking failure can
-   * still leave ordinary editing available.
-   */
-  syncNotStarted?: boolean;
-  /**
    * Set when no `doc.sync.onChange` handler listened when the write was
    * asked for. The worker keeps the records but transfers no outgoing bytes.
    */

@@ -135,7 +135,7 @@ export function recordsOf(
 }
 
 /** What a local change wrote, by key, before any record is made of it (see {@link recordsOf}). */
-export interface SyncLocalWrites {
+interface SyncLocalWrites {
   /**
    * Each key the change wrote, in the order of its last write: the
    * annotation as the change left it, or `null` for a delete, with whose
@@ -162,7 +162,7 @@ export interface SyncLocalWrites {
 }
 
 /** The keys a local change wrote, and what it took or brought back with each: {@link recordsOf} without the records. */
-export function localWritesOf(
+function localWritesOf(
   events: readonly DocumentEvent[],
   context: SyncLocalContext,
 ): SyncLocalWrites {

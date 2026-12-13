@@ -293,7 +293,7 @@ describe('doc.sync after a signature completed in the session', () => {
   });
 
   test("the signing reads no page's keys, and the next need reads them from the signed file", async () => {
-    // A document that never syncs: its signing reads nothing for the sync.
+    // Signing before the first lookup leaves the page keys unread.
     const quiet = await openCopy('quiet', 'quiet');
     await sign(quiet);
     await quiet.page(pageRef).annotations.update(await noteOf(quiet), { contents: 'signed' });

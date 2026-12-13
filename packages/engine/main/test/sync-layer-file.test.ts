@@ -2,8 +2,8 @@
  * The saved layer a document was opened with is part of the file its
  * records belong to, whether the layer came as bytes or as a file on disk
  * (Node, on the native runtime). Its hash is worked out once, when a sync
- * job or a write a handler listens to first needs it: a document that
- * never syncs never hashes its layer.
+ * job or a write a handler listens to first needs it: local edits alone
+ * never hash the layer.
  */
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -173,11 +173,11 @@ describe('doc.sync on a document opened with a saved layer, as a file or as byte
     await onBytes.close();
   });
 
-  test('a document that never syncs never hashes its layer, whatever it writes', async () => {
+  test('tracking local writes without exchanging records skips the layer hash', async () => {
     if (!available) return;
     for (const open of [openOnFiles, openOnBytes]) {
       const doc = await open('quiet');
-      // A delete keeps its records also before the sync starts, so what it
+      // A delete keeps its records also before the first listener, so what it
       // took can come back; its undo and a plain update follow.
       const { meta } = await doc.page(pageRef).annotations.delete(await circleOf(doc));
       await doc.apply({ undoOf: meta.opId });

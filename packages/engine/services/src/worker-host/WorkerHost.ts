@@ -544,23 +544,18 @@ export class WorkerHost {
       const written = this.sessionWrittenBy(msg);
       // The fonts before the first write are what the next one compares to.
       if (written && this.options.reportEveryFontChange) trackFontChanges(this.runtime, written);
-      // Where the document's sync stood when the write was asked for.
-      const syncAsk = {
-        notStarted: 'syncNotStarted' in msg && msg.syncNotStarted === true,
-        sendsNothing: 'syncSendsNothing' in msg && msg.syncSendsNothing === true,
-      };
       // The sync's keys of each page the write can change are read before
       // it runs, while the page is as the file was opened: outside the
       // write's transaction, so they stay read when it is dropped. No other
       // page is read until the job ends.
       if (written && msg.kind !== 'shutdown') {
         writtenSync = syncTrackerOf(written);
-        writtenSync?.beforeWrite(() => pagesWrittenBy(msg), syncAsk, ctrl.signal);
+        writtenSync?.beforeWrite(pagesWrittenBy(msg), ctrl.signal);
       }
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
         sync = syncTrackerOf(transacted);
-        sync?.beginJob(syncAsk);
+        sync?.beginJob('syncSendsNothing' in msg && msg.syncSendsNothing === true);
       }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.
@@ -3029,8 +3024,6 @@ export class WorkerHost {
         `document ${docId} was not opened to keep its sync`,
       );
     }
-    // A `doc.sync` call: the sync is used from here on, or refused if it was given up.
-    tracker.use();
     return tracker;
   }
 

@@ -26,8 +26,10 @@ import {
   Random,
   SyncNetwork,
   annotationsByKey,
+  expectVisibleRecords,
   keyText,
   listed,
+  mixedBatch,
   randomEdit,
   shownAt,
   sortedSnapshot,
@@ -65,9 +67,13 @@ afterAll(async () => {
 });
 
 let copies = 0;
-async function openCopy(label: string, userId = 'user'): Promise<LocalDocumentHandle> {
+async function openCopy(
+  label: string,
+  userId = 'user',
+  bytes = original,
+): Promise<LocalDocumentHandle> {
   return engine.open(
-    { kind: 'bytes', id: `sync-real-${label}-${++copies}`, bytes: original.slice() },
+    { kind: 'bytes', id: `sync-real-${label}-${++copies}`, bytes: bytes.slice() },
     { sync: true, scope: ['*'], identity: { userId, displayName: userId } },
   );
 }
@@ -75,8 +81,12 @@ async function openCopy(label: string, userId = 'user'): Promise<LocalDocumentHa
 const network = (devices: number) => SyncNetwork.open(engine, original, pageRef, devices);
 
 /** The annotation a device shows under `key`. */
-async function refAt(doc: LocalDocumentHandle, key: string): Promise<AnnotationRef> {
-  for (const annotation of await listed(doc, pageRef)) {
+async function refAt(
+  doc: LocalDocumentHandle,
+  key: string,
+  page = pageRef,
+): Promise<AnnotationRef> {
+  for (const annotation of await listed(doc, page)) {
     const shown = await doc.sync.keyOf(annotation.ref);
     if (shown && encodeSyncKey(shown) === key && (await doc.sync.refOf(shown))) {
       return annotation.ref;
@@ -324,22 +334,66 @@ describe('doc.sync: apply', () => {
 });
 
 describe('doc.sync with no server, on real engines', () => {
+  test.each([0, 90, 180, 270] as const)(
+    'a mixed batch on a %i degree page keeps one final value per key through undo and redo',
+    async (rotation) => {
+      const file = await syncFile(engine, rotation);
+      const net = await SyncNetwork.open(engine, file.bytes, file.page, 2);
+      const editor = net.devices[0]!;
+      const random = new Random(rotation);
+      try {
+        const square = await refAt(editor, file.SQUARE, file.page);
+        const reply = await refAt(editor, file.REPLY, file.page);
+        const before = await annotationsByKey(editor, file.page);
+        const batch = await net.edit(0, (doc) =>
+          mixedBatch(doc, file.page, square, reply, 'final'),
+        );
+        expect(batch.changes).toHaveLength(1);
+        const records = batch.changes[0]!.records;
+        expect(records).toHaveLength(3);
+        expect(records.find((r) => encodeSyncKey(r.key) === file.SQUARE)).toMatchObject({
+          rev: { n: 1 },
+          data: { contents: 'final' },
+        });
+        expect(records.find((r) => encodeSyncKey(r.key) === file.REPLY)?.data).toBeNull();
+        expect(records.some((r) => r.data?.contents === 'created in batch')).toBe(true);
+        const after = await annotationsByKey(editor, file.page);
+        await net.deliverAll(random, { repeat: 0.25 });
+        await net.expectConverged();
+        const undo = await net.edit(0, (doc) => doc.apply({ undoOf: batch.result.meta.opId }));
+        await net.deliverAll(random, { repeat: 0.25 });
+        expect(await annotationsByKey(editor, file.page)).toEqual(before);
+        await net.expectConverged();
+        await net.edit(0, (doc) => doc.apply({ undoOf: undo.result.meta.opId }));
+        await net.deliverAll(random, { repeat: 0.25 });
+        expect(await annotationsByKey(editor, file.page)).toEqual(after);
+        await net.expectConverged();
+      } finally {
+        await net.close();
+      }
+    },
+  );
+
   test('ends every device the same after random edits delivered in any order, some twice', async () => {
+    const files = [];
+    for (const rotation of [0, 90, 180, 270] as const) files.push(await syncFile(engine, rotation));
     for (const seed of seedsToRun()) {
       const random = new Random(seed);
-      const net = await network(2 + random.int(3));
+      const file = files[(seed >>> 0) % files.length]!;
+      const net = await SyncNetwork.open(engine, file.bytes, file.page, 2 + random.int(3));
       const undoable = net.devices.map(() => [] as string[]);
       const edits = 20 + random.int(20);
       const boundary = random.int(edits);
-      const reopened = await openCopy('snapshot');
+      const reopened = await openCopy('snapshot', 'user', file.bytes);
       const observed = random.int(net.devices.length);
       const delivered: SyncChange[] = [];
       try {
         for (let step = 0; step < edits; step++) {
           const index = random.int(net.devices.length);
-          await net.edit(index, (doc) => randomEdit(doc, pageRef, random, undoable[index]!));
+          await net.edit(index, (doc) => randomEdit(doc, file.page, random, undoable[index]!));
           if (step === boundary) {
             await reopened.sync.apply(await net.devices[observed]!.sync.snapshot());
+            await expectVisibleRecords(reopened, file.page);
             // Messages still queued for this device and all later local
             // changes also reach its reopened copy, in a different order.
             delivered.push(...net.pending.filter((m) => m.to === observed).map((m) => m.change));
@@ -354,7 +408,10 @@ describe('doc.sync with no server, on real engines', () => {
         }
         await net.deliverAll(random, { repeat: 0.25 });
         await net.expectConverged(`seed ${seed}:`);
-        for (const change of delivered.reverse()) await reopened.sync.apply(change);
+        for (const change of delivered.reverse()) {
+          await reopened.sync.apply(change);
+          await expectVisibleRecords(reopened, file.page);
+        }
         const live = net.devices[observed]!;
         const saved = await live.sync.snapshot();
         const restored = await reopened.sync.snapshot();
@@ -362,8 +419,8 @@ describe('doc.sync with no server, on real engines', () => {
         expect(restored.resources).toEqual(saved.resources);
         expect(
           semanticEqual(
-            await annotationsByKey(live, pageRef),
-            await annotationsByKey(reopened, pageRef),
+            await annotationsByKey(live, file.page),
+            await annotationsByKey(reopened, file.page),
           ),
         ).toBe(true);
       } catch (error) {

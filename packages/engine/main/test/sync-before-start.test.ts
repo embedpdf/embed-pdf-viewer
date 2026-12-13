@@ -81,7 +81,7 @@ async function refAt(doc: LocalDocumentHandle, key: string) {
 const contentsOf = (changes: readonly SyncChange[]) =>
   changes.map((change) => change.records.map((record) => record.data?.contents ?? null));
 
-describe('doc.sync before it starts', () => {
+describe('tracking from open', () => {
   test('snapshots read committed records without scanning the PDF, before or after a listener', async () => {
     const doc = await openCopy('quiet');
     const page = doc.page(pageRef);
@@ -266,7 +266,7 @@ describe('doc.sync: what a handler gets', () => {
 });
 
 describe('doc.sync: tracking without a listener', () => {
-  test('ends as one that syncs from open: the same writes, then the same records, then the same writes', async () => {
+  test('keeps the same records with and without a listener from open', async () => {
     for (const seed of seedsToRun()) {
       // One with a handler from open, one with none, each on its own engine.
       const heard = await openCopy('heard');
@@ -279,7 +279,10 @@ describe('doc.sync: tracking without a listener', () => {
         write: (doc: LocalDocumentHandle, index: number) => Promise<T>,
       ): Promise<T[]> => {
         const out: T[] = [];
-        for (const [index, doc] of docs.entries()) out.push(await write(doc, index));
+        for (const [index, doc] of docs.entries()) {
+          out.push(await write(doc, index));
+          await expectVisibleRecords(doc, pageRef);
+        }
         return out;
       };
       try {
@@ -342,7 +345,6 @@ describe('doc.sync: tracking without a listener', () => {
           }
         };
         await randomWrites(15);
-        await expectVisibleRecords(quiet, pageRef);
         expect(await sameAsHeard(quiet)).toEqual(await sameAsHeard(heard));
 
         // Records from elsewhere, later than anything both wrote for their

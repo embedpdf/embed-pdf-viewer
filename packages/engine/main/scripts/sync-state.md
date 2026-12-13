@@ -1,18 +1,18 @@
 # Annotation sync on the local engine
 
-## Recommendation
+## Decision
 
-Review the record store independently of the open option. It removes reconstruction from snapshots and repeated page scans from common writes. Keep automatic tracking available for apps that first ask for a snapshot after editing. Give apps that never exchange annotations a way to skip the work. Decide the default before publishing the local sync API.
+Pass `{ sync: true }` to the local engine at open for any document that may need annotation exchange, including one whose first snapshot comes after hours of editing. With tracking enabled, a failure to collect records rejects the write and leaves the previous state available for retry. A listener only controls delivery. Ordinary documents skip tracking. The cloud engine warns in development if given `sync: true`.
 
-This experiment starts at #1217 (`79a47beb7`). Commit `4e41435a2` keeps the public API and automatic tracking intact. Commit `bbb780490` tries an opt-in default, so switching to it requires apps that use sync to pass `{ sync: true }` at open. Neither change alters the record format.
+The comparison starts at #1217 (`79a47beb7`). Commit `4e41435a2` introduced the store with automatic tracking and `bbb780490` added the open option. The numbers below measure that prototype before removing the fallback on a failed write. The record format is unchanged.
 
 ## What changes
 
 - The PDF still drives display, editing and undo. Unchanged annotations stay in the original file. Each changed key has one worker-owned record carrying its revision, links, resource IDs, and deletion or annotation data. The revision index reads that record and the waiting index points to it. Revision-zero children can wait internally and stay out of exported snapshots.
 - The worker reuses final annotation values from simple creates and single updates. It still reads the PDF for complex writes such as mixed batches and changes to linked popups. Rollback restores the prior store and the key and resource indexes. Removed annotations last only for the job that needs them.
 - Snapshots copy the committed records. A visible file or drawing is read on demand from its raw PDF reference and matched by hash. Records waiting outside the PDF retain a shared buffer per resource. Transferred buffers and inline caller data are isolated from the store.
-- In the opt-in experiment the choice is fixed when opening, including for locked files and handles created by `with()`. An enabled document tracks edits before the first listener. A disabled document skips the worker tracker and local change observers. Its `doc.sync.onChange` throws and other sync calls reject with `Conflict` and reason `sync-disabled`. Reopening starts tracking from the bytes supplied at that point. It cannot recover earlier edit history.
-- The existing lifecycle rules still apply. A committed structural edit pauses exchange until save and reopen. A completed signature starts a fresh base. The experiment covers trusted peer sync. Server answers, author checks and pending server writes remain separate follow-up work.
+- The choice is fixed when opening, including for locked files and handles created by `with()`. An enabled document tracks edits before the first listener. A disabled document skips the worker tracker and local change observers. Its `doc.sync.onChange` throws and other sync calls reject with `Conflict` and reason `sync-disabled`. Reopening starts tracking from the bytes supplied at that point. It cannot recover earlier edit history.
+- The existing lifecycle rules still apply. A committed structural edit pauses exchange until save and reopen. A completed signature starts a fresh base. This implementation covers trusted peer sync. Server answers, author checks and pending server writes remain separate follow-up work.
 
 ## Local measurements
 
@@ -43,6 +43,8 @@ Times are medians of seven runs in milliseconds. Memory is measured in MiB. In t
 The simple write optimization and the record store changed together. This experiment measures their combined effect. Page reads count calls to `RawAnnotationReader.listOne`, which excludes key scans, hashing and direct resource reads. A first rotation on a fresh document exercises the all-page key scan separately. A first listener also moves the initial file hash from the snapshot to the first change.
 
 ## Correctness
+
+The real-engine tests exercise mixed batches, repeated writes to one key, undo and redo with rotations of 0°, 90°, 180° and 270° already saved in the PDF. During randomized replay, each local write and remote delivery is checked against an independent PDF read. Failures before the first listener cover key collection and a batch that reached its transaction boundary with an attached reply.
 
 The replay compares 13 successive transactions on two devices, with and without a listener. It normalizes generated IDs and dates, checks resource hashes, and compares snapshots, visible annotations and emitted local records after each transaction. All 26 checkpoints matched #1217 for both the standalone store and the enabled opt-in build. Cases include a file reply delivered before its parent, duplicate delivery, update, delete, undo, late replay and redo.
 

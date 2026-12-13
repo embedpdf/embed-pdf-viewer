@@ -1,6 +1,6 @@
 /**
  * Cases every `doc.sync` has to answer, wherever it keeps its tables: a
- * sync that starts after edits, a file opened with a saved layer, a local
+ * listener added after edits, a file opened with a saved layer, a local
  * write that meets an apply, and a stamp replaced right after its write.
  * Where the answer is not decided, a test states what this engine does
  * today and says so, so a change to it shows.
@@ -325,11 +325,11 @@ describe('transferring resources that wait for a parent', () => {
   );
 });
 
-describe('a sync that starts after edits', () => {
+describe('a listener added after edits', () => {
   // Opening with sync tracks each write, even if the first listener
   // arrives after the annotation was changed back to its original value.
   test.each(['the older record first', 'the snapshot first'] as const)(
-    'A to B and back to A before the sync starts, then an older B arrives: %s',
+    'A to B and back to A before the first listener, then an older B arrives: %s',
     async (order) => {
       const late = await openCopy('a-b-a-late', 'late');
       const other = await openCopy('a-b-a-other', 'other');
@@ -344,9 +344,7 @@ describe('a sync that starts after edits', () => {
 
       listen(late);
       const snapshot = await late.sync.snapshot();
-      // Today the late device sends the note as the file has it, at the
-      // revision of its two writes. A history that starts here would send
-      // nothing for it.
+      // Restoring the original value still advances the revision.
       expect(recordAt(snapshot, NOTE)?.data?.contents).toBe('note');
       expect(recordAt(snapshot, NOTE)?.rev.n).toBe(2);
 
@@ -361,14 +359,12 @@ describe('a sync that starts after edits', () => {
       expect(older.superseded).toHaveLength(1);
       await settled();
       await expectSame([late, other], order);
-      // Today the late device's A wins. A history that starts at the first
-      // sync call gives B.
       expect(await contentsAt(late, NOTE)).toBe('note');
       await closeAll(late, other);
     },
   );
 
-  test('a create and its delete before the sync starts: no change ever names the key', async () => {
+  test('a create and its delete before the first listener: no change ever names the key', async () => {
     const late = await openCopy('create-delete', 'late');
     const { annotation: circle } = await late.page(pageRef).annotations.create({
       subtype: 'circle',
@@ -381,9 +377,7 @@ describe('a sync that starts after edits', () => {
 
     const sent = listen(late);
     const snapshot = await late.sync.snapshot();
-    // Today the snapshot carries the delete. Nothing before it named the
-    // key, so no record anywhere can bring the circle back; a history that
-    // starts here would leave the record out.
+    // A snapshot includes the tombstone even when no handler saw the create.
     expect(recordAt(snapshot, key)).toMatchObject({ data: null, rev: { n: 2 } });
 
     const other = await openCopy('create-delete-other', 'other');

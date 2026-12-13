@@ -63,11 +63,7 @@ export function syncTrackerOf(session: DocumentSession): SyncTracker | undefined
 /** What one local write sent, for its caller to hand on. */
 export interface SyncLocalWrite {
   readonly opId: string;
-  /**
-   * The file the records belong to; `null` when no handler listened as the
-   * write was asked for: its records reach no one, so nothing is hashed
-   * for them.
-   */
+  /** The base is hashed only if a listener will receive the records. */
   readonly base: SyncBase | null;
   readonly records: SyncRecord[];
   readonly resources: Record<ResourceId, ArrayBuffer>;
@@ -78,23 +74,6 @@ export interface SyncLocalWrite {
    */
   readonly settled: SyncWritten[];
 }
-
-/**
- * Where the document's sync stood when the running write was asked for
- * (`WriteJobFields.syncNotStarted`, `syncSendsNothing`).
- */
-export interface SyncJobAsk {
-  /** No `onChange` handler and no `apply` yet. */
-  readonly notStarted: boolean;
-  /** No `onChange` handler listened: what the write sends reaches no one, and carries no bytes. */
-  readonly sendsNothing: boolean;
-}
-
-/** A write whose job says nothing of the sync: everything runs. */
-const SYNC_STARTED_AND_HEARD: SyncJobAsk = Object.freeze({
-  notStarted: false,
-  sendsNothing: false,
-});
 
 /** What one apply did. */
 export interface SyncApplied {
@@ -113,22 +92,14 @@ export interface SyncApplied {
  * - a record for each changed key, including deletions and children
  *   waiting for their parents. Only records outside the PDF need buffers.
  *
- * Only a document opened with sync installs this tracker. Before the
- * first use ({@link use}), a tracking failure turns off sync and leaves
- * ordinary editing available ({@link contained}).
+ * A document opened with sync commits every tracked write and its records
+ * together, whether or not a change handler is listening.
  */
 export class SyncTracker implements SyncKeyTable {
   private store = new SyncRecordStore();
-  /**
-   * Whether the sync was used: a `doc.sync` call reached the document, or a
-   * write that was asked for once its sync had started.
-   */
-  private used = false;
   /** A structural write needs a saved file before records can be exchanged again. */
   private paused = false;
   private pauseOnCommit = false;
-  /** Why the sync was given up, once it was: every `doc.sync` call is refused with it. */
-  private givenUp: EngineError | null = null;
   /** Key strings of the file as opened, of the pages read. */
   private readonly fileKeys = new Set<string>();
   /** The pages whose keys are read, by object number. */
@@ -153,8 +124,8 @@ export class SyncTracker implements SyncKeyTable {
   private pending: SyncLocalWrite | null = null;
   /** The state as the running job found it, put back if the job's transaction is dropped. */
   private storeBeforeJob: SyncRecordStore | null = null;
-  /** Where the sync stood when the running write was asked for. */
-  private ask: SyncJobAsk = SYNC_STARTED_AND_HEARD;
+  /** No listener was present when this job was requested. */
+  private sendsNothing = false;
   /**
    * SHA-256 of the saved layer the document was opened with, `null` when it
    * was opened with none; `undefined` until it is first needed.
@@ -182,56 +153,10 @@ export class SyncTracker implements SyncKeyTable {
     const tracker = new SyncTracker(runtime, session, fonts, syncSession);
     trackers.set(session, tracker);
     watchAnnotationWrites(session, {
-      minted: (page, nm) => tracker.contained(() => tracker.minted.add(nameOnPage(page, nm))),
-      removing: (members) => tracker.contained(() => tracker.noteRemoving(members)),
-      // With no sync to ask, no annotation was made again by one.
-      shownAsAnother: (ref) => tracker.contained(() => tracker.shownAsAnother(ref)) ?? false,
+      minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
+      removing: (members) => tracker.noteRemoving(members),
+      shownAsAnother: (ref) => tracker.shownAsAnother(ref),
     });
-  }
-
-  // --- a document that never syncs
-
-  /**
-   * A `doc.sync` call reached the document: from now on a step that fails
-   * fails its job. Refused when the sync was given up before.
-   */
-  use(): void {
-    if (this.givenUp) throw this.givenUp;
-    this.used = true;
-  }
-
-  /**
-   * Run a step every write of the document takes, and answer what it
-   * answers. While nothing has used the sync, a step that fails gives the
-   * sync up and answers `undefined`: the write goes on as on a document that
-   * keeps no sync. Once the sync is used the failure is the write's own: a
-   * write whose records can't be kept must not stand. A cancelled job stays
-   * cancelled either way. After the sync was given up, no step runs.
-   */
-  private contained<T>(step: () => T, signal?: AbortSignal): T | undefined {
-    if (this.givenUp) return undefined;
-    try {
-      return step();
-    } catch (error) {
-      if (this.used || signal?.aborted) throw error;
-      this.giveUp(error);
-      return undefined;
-    }
-  }
-
-  /**
-   * Give the sync up, for as long as the document is open: the table is
-   * let go, since a write may now run without it and leave it wrong.
-   */
-  private giveUp(cause: unknown): void {
-    const why = cause instanceof Error ? cause.message : String(cause);
-    this.givenUp = new EngineError(
-      EngineErrorCode.Unknown,
-      `sync: this document's sync can't be used, a step failed before its first use: ${why}`,
-      { cause, details: { reason: 'sync-unavailable' } },
-    );
-    this.writing = false;
-    this.forget();
   }
 
   // --- a document that takes new bytes
@@ -243,10 +168,9 @@ export class SyncTracker implements SyncKeyTable {
    * a copy opened on the new bytes never sees: with them, the two would
    * name one annotation by two keys, and order its records differently.
    * Each page's keys are read again at their first need, and the saved
-   * layer is part of the new bytes. Whether the sync was used stays.
+   * layer is part of the new bytes.
    */
   startOver(): void {
-    if (this.givenUp) return;
     this.paused = false;
     this.pauseOnCommit = false;
     this.forget();
@@ -313,30 +237,12 @@ export class SyncTracker implements SyncKeyTable {
   // --- the keys of the file as opened
 
   /**
-   * A write job is about to run: read the keys of the pages it can change
-   * (`pagesOf`) not read yet, or of every page (`'every'`), while each is
-   * still as the file was opened. Until {@link writeEnded}, no other page
-   * is read: the write may change it first, so a lookup on a page not read
-   * yet fails instead. `ask` is where the sync stood when the write was
-   * asked for.
-   *
-   * After the sync was given up, a write whose records a handler waits for
-   * is refused: its records can't be made. Any other write runs.
+   * Read keys while each affected page still has its original annotations.
+   * A lookup on an unread page during the write must fail the transaction.
    */
-  beforeWrite(
-    pagesOf: () => readonly PageRef[] | 'every',
-    ask: SyncJobAsk,
-    signal: AbortSignal,
-  ): void {
-    if (!ask.notStarted) this.used = true;
-    if (this.givenUp) {
-      if (!ask.notStarted && !ask.sendsNothing) throw this.givenUp;
-      return;
-    }
-    this.contained(() => {
-      this.readKeysOf(pagesOf(), signal);
-      this.writing = true;
-    }, signal);
+  beforeWrite(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
+    this.readKeysOf(pages, signal);
+    this.writing = true;
   }
 
   /** The write job ended, done or failed. */
@@ -496,12 +402,10 @@ export class SyncTracker implements SyncKeyTable {
   /**
    * A write job opens its transaction: what the job changes in the table
    * from now on is noted, entry by entry, for a dropped one to take back.
-   * `ask` is where the sync stood when the write was asked for.
    */
-  beginJob(ask: SyncJobAsk): void {
-    if (this.givenUp) return;
+  beginJob(sendsNothing: boolean): void {
     this.storeBeforeJob = this.store;
-    this.ask = ask;
+    this.sendsNothing = sendsNothing;
     this.journal.begin();
     this.beginWrite();
   }
@@ -514,7 +418,6 @@ export class SyncTracker implements SyncKeyTable {
 
   /** The job's transaction ended: kept, or dropped, which puts the table back as the job found it. */
   endJob(kept: boolean): void {
-    if (this.givenUp) return;
     if (this.pauseOnCommit && kept) {
       // Preserve ref/key lookups for local edits and undo. Never replay a
       // waiting annotation or its bytes into a different page or a redaction.
@@ -526,7 +429,7 @@ export class SyncTracker implements SyncKeyTable {
     this.pauseOnCommit = false;
     const before = this.storeBeforeJob;
     this.storeBeforeJob = null;
-    this.ask = SYNC_STARTED_AND_HEARD;
+    this.sendsNothing = false;
     this.pending = null;
     if (kept || !before) {
       this.journal.keep();
@@ -549,15 +452,6 @@ export class SyncTracker implements SyncKeyTable {
    * before publishing the result or committing the document.
    */
   noteChange(
-    opId: string,
-    items: readonly { type: string }[],
-    signal: AbortSignal,
-    space: 'file' | 'page',
-  ): void {
-    this.contained(() => this.noteLocalChange(opId, items, signal, space), signal);
-  }
-
-  private noteLocalChange(
     opId: string,
     items: readonly { type: string }[],
     signal: AbortSignal,
@@ -629,13 +523,13 @@ export class SyncTracker implements SyncKeyTable {
       document: view,
     });
     const settled = this.carryOut(plan, view, signal, DEFAULT_BUNDLE_LIMITS, change.records);
-    if ((this.ask.sendsNothing || change.records.length === 0) && settled.length === 0) return;
+    if ((this.sendsNothing || change.records.length === 0) && settled.length === 0) return;
     this.pending = {
       opId,
-      base: this.ask.sendsNothing ? null : this.base(),
+      base: this.sendsNothing ? null : this.base(),
       // Updated records can reference keys already held by the lookup tables.
-      records: this.ask.sendsNothing ? [] : structuredClone([...change.records]),
-      resources: this.ask.sendsNothing ? {} : this.bytesOf(change.records, view),
+      records: this.sendsNothing ? [] : structuredClone([...change.records]),
+      resources: this.sendsNothing ? {} : this.bytesOf(change.records, view),
       settled,
     };
   }

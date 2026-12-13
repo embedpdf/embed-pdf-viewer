@@ -550,9 +550,6 @@ describe('doc.sync lookups', () => {
       },
       { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
     );
-    // The sync is in use: without it the write goes on, and the document
-    // keeps no sync (sync-never-used.test.ts).
-    doc.sync.onChange(() => undefined);
     vi.mocked(readPageKeys).mockClear();
     // As if the update named no page.
     vi.mocked(pagesWrittenBy).mockImplementationOnce(() => []);
