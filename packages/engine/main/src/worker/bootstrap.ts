@@ -23,6 +23,7 @@ import type { WirePack, WorkerResponse } from '@embedpdf/engine-core/runtime';
 import { WorkerHost } from '@embedpdf/engine-services';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 
+import { hostOptionsOf, type EngineMemoryOptions, type EnginePageColors } from '../engine-options';
 import type { WorkerRequest } from './protocol';
 
 /** The first message every engine worker expects. */
@@ -33,6 +34,10 @@ export interface EngineWorkerInit {
   wasmUrl?: string;
   /** Pre-fetched `embedpdf.wasm` bytes (transferred) — wins over `wasmUrl`. */
   wasmBinary?: ArrayBuffer;
+  /** What the engine keeps in memory between jobs. Omitted = the defaults. */
+  memory?: EngineMemoryOptions;
+  /** The colours pages are drawn in for the screen. Omitted = as they are. */
+  pageColors?: EnginePageColors;
 }
 
 /**
@@ -60,9 +65,13 @@ function boot(scope: DedicatedWorkerGlobalScope, init: EngineWorkerInit): void {
     // transfer manifest the producing handler declared. We forward both
     // straight to `postMessage`'s second argument so any declared buffers
     // move zero-copy back to the main thread.
-    const host = new WorkerHost(runtime, (pack: WirePack<WorkerResponse>) => {
-      scope.postMessage(pack.payload, pack.transfer as Transferable[]);
-    });
+    const host = new WorkerHost(
+      runtime,
+      (pack: WirePack<WorkerResponse>) => {
+        scope.postMessage(pack.payload, pack.transfer as Transferable[]);
+      },
+      hostOptionsOf(init),
+    );
 
     scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
       host.receive(event.data);

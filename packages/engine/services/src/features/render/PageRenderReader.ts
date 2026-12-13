@@ -15,7 +15,8 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
-import { FPDF_REVERSE_BYTE_ORDER, rasterizeAsync, readPageBox } from './deviceRaster';
+import { FPDF_REVERSE_BYTE_ORDER, rasterMatrix, rasterizeAsync, readPageBox } from './deviceRaster';
+import { picturesOf, recolorRaster, type PageColors } from './pageColors';
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
 import type { Slices } from '../../shared/slices';
@@ -36,6 +37,8 @@ export class PageRenderReader {
   constructor(
     private readonly runtime: PdfRuntimeModule,
     private readonly session: DocumentSession,
+    /** The colours pages are shown in (see {@link PageColors}); `null` draws them as they are. */
+    private readonly colors: PageColors | null = null,
   ) {}
 
   /**
@@ -113,6 +116,16 @@ export class PageRenderReader {
         throw new EngineError(
           EngineErrorCode.RuntimeUnavailable,
           `failed to render page object ${pageObjectNumber}`,
+        );
+      }
+      // In the reader's colours, the page's pictures left as they are. A print picture is the
+      // page as printed, and a transparent one is laid over something else: neither is touched.
+      if (this.colors && !print && options.background !== 'transparent') {
+        recolorRaster(
+          raster,
+          this.colors,
+          rasterMatrix(target, page, rotation, raster.width, raster.height),
+          picturesOf(this.runtime, this.session, pageObjectNumber, pagePtr),
         );
       }
       return { raster, area: target };

@@ -217,6 +217,25 @@ function allocateRaster(
  * in PDF user space, as annotation rects and render targets are, is placed
  * relative to it.
  */
+/**
+ * The matrix a raster of `rect` was drawn with: the page's display space (points from the page
+ * box's top-left corner, y down) to the raster's pixels. What {@link rasterize} gives PDFium.
+ */
+export function rasterMatrix(
+  rect: PdfRect,
+  page: PdfRect,
+  rotation: PdfRotation,
+  width: number,
+  height: number,
+): PageRenderMatrix {
+  return renderMatrix(
+    pageBoxOfDisplayRect(pdfRectToDisplayRect(rect, page)),
+    rotation,
+    width,
+    height,
+  );
+}
+
 export function readPageBox(runtime: PdfRuntimeModule, pagePtr: Ptr): PdfRect {
   const { fn, mem } = runtime;
   const box = withScratch(mem, 16, (ptr) =>

@@ -193,7 +193,7 @@ import {
 } from '../features/pages';
 import { PieceInfoAccessor } from '../features/pieceinfo';
 import { RedactionApplier } from '../features/redaction';
-import { PageRenderReader } from '../features/render';
+import { PageRenderReader, type PageColors } from '../features/render';
 import { DocumentSaver } from '../features/save';
 import { SearchReader } from '../features/search';
 import { SecurityReader } from '../features/security';
@@ -254,6 +254,13 @@ export interface WorkerHostOptions {
    * {@link DEFAULT_PAGE_RESIDENCY_POLICY}'s; 0 keeps none.
    */
   parsedPageBudgetBytes?: number;
+  /**
+   * The colours pages are drawn in for the screen: each pixel's lightness mapped between a
+   * foreground and a background colour, the page's pictures left as they are (see
+   * {@link PageColors}). Print pictures are never recoloured. Left out, pages are drawn as
+   * they are.
+   */
+  pageColors?: PageColors | null;
   /**
    * Milliseconds a job's PDFium work runs (a page render, a page load, a loop
    * over glyphs or annotations) before it lets this thread receive messages,
@@ -1964,7 +1971,7 @@ export class WorkerHost {
     signal: AbortSignal,
   ): Promise<WirePack<WorkerResultPayload<PdfCoordinates>>> {
     const session = this.requireSession(req);
-    const reader = new PageRenderReader(this.runtime, session);
+    const reader = new PageRenderReader(this.runtime, session, this.options.pageColors ?? null);
     const { raster, area } = await reader.render(
       session.resolvePageRef(req.page).pageObjectNumber,
       req.options ?? {},
@@ -2274,7 +2281,11 @@ export class WorkerHost {
       }
       // No session carried this document to the boundary, so the target
       // converts here, on the page it opened.
-      const { raster } = await new PageRenderReader(this.runtime, session).render(
+      const { raster } = await new PageRenderReader(
+        this.runtime,
+        session,
+        this.options.pageColors ?? null,
+      ).render(
         page.ref.objectNumber,
         renderOptionsInFileSpace(req.options ?? {}, () => page.pdfCropBox),
         signal,
