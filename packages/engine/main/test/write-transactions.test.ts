@@ -92,11 +92,96 @@ describe.each(['wasm', 'native'] as const)(
           id: `tx-${prefer}`,
           bytes: new Uint8Array(await fixture('hello_world.pdf')),
         },
-        { scope: ['*'] },
+        { sync: true, scope: ['*'] },
       );
       const firstPage: PageRef = (await doc.pages.list()).pages[0]!.ref;
       return { fault, engine, doc, firstPage };
     }
+
+    test('a failed batch before the first sync call preserves earlier records and can retry', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const { annotation: note } = await page.create({
+          subtype: 'text',
+          rect: rect(10),
+          contents: 'before',
+        });
+        const before = await page.list();
+        const batch = () =>
+          doc.apply({
+            ops: [
+              { type: 'annotations.update', ref: note.ref, patch: { contents: 'after' } },
+              {
+                type: 'annotations.create',
+                page: firstPage,
+                data: {
+                  subtype: 'file-attachment',
+                  rect: rect(50),
+                  file: { name: 'child.bin' },
+                  reply: { to: note.ref },
+                },
+                resources: { file: new Uint8Array([0, 1, 2, 3]) },
+              },
+              { type: 'annotations.delete', ref: note.ref },
+            ],
+          });
+        fault.arm('EPDFLayer_IsInTransaction');
+        await expect(batch()).rejects.toThrow();
+        expect(fault.fired()).toBe(true);
+        expect(await page.list()).toEqual(before);
+        const snapshot = await doc.sync.snapshot();
+        expect(snapshot.records).toMatchObject([{ rev: { n: 1 }, data: { contents: 'before' } }]);
+        expect(snapshot.resources).toEqual({});
+        expect(await doc.sync.refOf(snapshot.records[0]!.key)).toEqual(note.ref);
+
+        await batch();
+        const retried = await doc.sync.snapshot();
+        expect(retried.records).toHaveLength(2);
+        expect(retried.records).toContainEqual(
+          expect.objectContaining({
+            key: snapshot.records[0]!.key,
+            rev: expect.objectContaining({ n: 2 }),
+            data: null,
+          }),
+        );
+        expect(Object.values(retried.resources)).toEqual([new Uint8Array([0, 1, 2, 3])]);
+      } finally {
+        await engine.destroy();
+      }
+    });
+
+    test('a failed structural commit preserves the sync base and waiting resources', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const { annotation: note } = await page.create({ subtype: 'text', rect: rect(10) });
+        await page.create(
+          {
+            subtype: 'file-attachment',
+            rect: rect(50),
+            file: { name: 'note.bin' },
+            reply: { to: note.ref },
+          },
+          { resources: { file: new Uint8Array([0, 1, 2, 3]) } },
+        );
+        await page.delete(note.ref);
+        const saved = await doc.sync.snapshot();
+        expect(Object.values(saved.resources)).toHaveLength(1);
+        fault.arm('EPDFLayer_IsInTransaction');
+        await expect(
+          doc.pages.insertBlank({ size: { width: 200, height: 200 } }),
+        ).rejects.toThrow();
+        expect(fault.fired()).toBe(true);
+        expect(await doc.sync.snapshot()).toEqual(saved);
+        const cancelled = doc.pages.insertBlank({ size: { width: 200, height: 200 } });
+        cancelled.abort();
+        await expect(cancelled).rejects.toThrow();
+        expect(await doc.sync.snapshot()).toEqual(saved);
+      } finally {
+        await engine.destroy();
+      }
+    });
 
     test('a write that fails before its commit leaves nothing behind, and applies afterwards', async () => {
       const { fault, engine, doc, firstPage } = await open();

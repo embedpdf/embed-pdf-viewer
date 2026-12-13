@@ -6,7 +6,11 @@ import {
   writeAnnotationCreated,
   writeAnnotationModified,
 } from './writeAnnotationBase';
-import { applyEmbedMetadataOnRestore, type RestoredEmbedMetadata } from './writeEmbedMetadata';
+import {
+  applyEmbedMetadataExactly,
+  applyEmbedMetadataOnRestore,
+  type RestoredEmbedMetadata,
+} from './writeEmbedMetadata';
 import { formatPdfDate } from '../../../../shared/pdf-date';
 
 /** The attribution a restoring import writes: the fields a read returned, as they are. */
@@ -37,6 +41,32 @@ export function restoreAttribution(
   if (from.modifiedAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'M');
   else writeAnnotationModified(fn, mem, annotPtr, from.modifiedAt);
   applyEmbedMetadataOnRestore(fn, mem, annotPtr, from, importedBy);
+}
+
+/** An annotation's whole attribution, `importedBy` included: what a write from another device carries. */
+export interface ExactAttribution extends RestoredAttribution {
+  readonly importedBy: string | null;
+}
+
+/**
+ * Write the attribution exactly as given, over what the annotation has:
+ * `/T`, `/CreationDate`, `/M` and every `/EMBD_Metadata` field, each
+ * removed where it is `null`. It runs last, as {@link restoreAttribution}
+ * does.
+ */
+export function writeExactAttribution(
+  fn: PdfFunctions,
+  mem: PdfRuntimeMemory,
+  annotPtr: Ptr,
+  from: ExactAttribution,
+): void {
+  if (from.author === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'T');
+  else writeAnnotationAuthor(fn, mem, annotPtr, from.author);
+  if (from.createdAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'CreationDate');
+  else writeAnnotationCreated(fn, mem, annotPtr, from.createdAt);
+  if (from.modifiedAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'M');
+  else writeAnnotationModified(fn, mem, annotPtr, from.modifiedAt);
+  applyEmbedMetadataExactly(fn, mem, annotPtr, from);
 }
 
 /**

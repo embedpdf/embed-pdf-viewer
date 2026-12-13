@@ -53,6 +53,7 @@ import { LocalDocumentRedactionService } from './LocalDocumentRedactionService';
 import { LocalDocumentSearchService } from './LocalDocumentSearchService';
 import { LocalDocumentSecurityService } from './LocalDocumentSecurityService';
 import { LocalDocumentSignaturesService } from './LocalDocumentSignaturesService';
+import { LocalDocumentSync, LocalSyncTable, noticingSyncChanges } from './LocalDocumentSync';
 import { LocalMetadataService } from './LocalMetadataService';
 import { LocalObjectNumberPool } from './LocalObjectNumberPool';
 import { LocalPageHandle } from './LocalPageHandle';
@@ -75,6 +76,7 @@ interface OpenDocument {
   readonly security: LocalDocumentSecurityService;
   readonly objectNumbers: LocalObjectNumberPool;
   readonly render: DocumentRenderService;
+  readonly sync: LocalSyncTable | undefined;
   readonly isClosed: () => boolean;
   close(): void;
   /** The handles `with()` made, by their facts, so asking twice gives the same one. */
@@ -96,6 +98,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   readonly redaction: DocumentRedactionService;
   readonly security: LocalDocumentSecurityService;
   readonly signatures: LocalDocumentSignaturesService;
+  readonly sync: LocalDocumentSync;
   /**
    * The engine's configured render policy, advertised through the same
    * `policy()` every engine exposes (engine parity: plugin code never
@@ -126,6 +129,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     objectNumbers?: ObjectNumberRange,
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
+    trackSync = false,
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -137,6 +141,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
+    const sync = trackSync ? new LocalSyncTable(hub) : undefined;
     const doc: OpenDocument = {
       id,
       queue,
@@ -155,10 +160,12 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
       ),
       objectNumbers: pool,
       render: { getPolicy: () => AbortablePromise.resolveValue(renderPolicy) },
+      sync,
       isClosed,
       close: () => {
         closed = true;
         engineFontListeners?.delete(engineFontsChanged);
+        sync?.close();
       },
       withFacts: new Map(),
     };
@@ -170,7 +177,8 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     private readonly facts: CallFacts,
   ) {
     const { id, guard, publisher } = doc;
-    const queue = noticingFontChanges(doc.queue.withFacts(facts), publisher);
+    const jobs = noticingFontChanges(doc.queue.withFacts(facts), publisher);
+    const queue = doc.sync ? noticingSyncChanges(jobs, doc.sync) : jobs;
     const view = { isClosed: doc.isClosed };
     this.id = id;
     this.queue = queue;
@@ -207,6 +215,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     this.redaction = new LocalDocumentRedactionService(id, queue, view, guard, publisher);
     this.signatures = new LocalDocumentSignaturesService(id, queue, view, guard, publisher);
     this.changes = new LocalDocumentChanges(id, queue, view, guard, publisher);
+    this.sync = new LocalDocumentSync(id, queue, view, guard, doc.sync);
   }
 
   private get closed(): boolean {

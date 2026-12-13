@@ -21,7 +21,7 @@ export type {
 } from './sync/state';
 export { emptySyncState, highestSeenOf, waitingCountOf } from './sync/state';
 export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
-export { recordsOf, syncAnnotationOf } from './sync/records';
+export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';
 export type { SyncApplyInput, SyncPlan, SyncWrite } from './sync/plan';
 export { planSyncApply, syncLinksOf } from './sync/plan';
 export type { SyncLocalChangeInput } from './sync/local';
@@ -39,6 +39,12 @@ export { isLocalEngine } from './engine/LocalEngine';
 export type { LocalEngine } from './engine/LocalEngine';
 export { isLocalDocument } from './engine/LocalDocumentHandle';
 export type { LocalDocumentHandle } from './engine/LocalDocumentHandle';
+export type {
+  DocumentSync,
+  SyncApplyOptions,
+  SyncApplyOrigin,
+  SyncChangeHandler,
+} from './engine/DocumentSync';
 export { isLocalPage } from './engine/LocalPageHandle';
 export type { LocalPageHandle } from './engine/LocalPageHandle';
 export { LOCAL_ENGINE_BRAND } from './engine/localEngineBrand';
@@ -249,6 +255,13 @@ export type {
   AnnotationsReadAppearanceWorkerRequest,
   AnnotationsExportWorkerRequest,
   AnnotationsImportWorkerRequest,
+  SyncApplyWorkerRequest,
+  SyncSnapshotWorkerRequest,
+  SyncKeyOfWorkerRequest,
+  SyncRefOfWorkerRequest,
+  SyncOpenRequest,
+  SyncWriteFacts,
+  SyncWrittenItem,
   AttachmentFileWorkerPayload,
   LayerArtifactWorkerPayload,
   LayerArtifactFileWorkerPayload,
