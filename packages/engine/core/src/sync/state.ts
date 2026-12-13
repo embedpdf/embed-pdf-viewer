@@ -1,21 +1,18 @@
 import type { SyncAuthorContext } from './rights';
-import type { SyncAnnotation, SyncOwner, SyncRecord, SyncRevision } from './types';
-
-/**
- * Where one key stands: the revision of its standing record, whether that
- * is a delete, and for a delete whose annotation it was, when that is known.
- */
-export interface SyncKeyEntry {
-  readonly rev: SyncRevision;
-  readonly deleted: boolean;
-  readonly owner?: SyncOwner;
-}
+import type { SyncAnnotation, SyncRecord, SyncRevision } from './types';
 
 /** A local write whose server hasn't answered yet. */
 export interface SyncUnansweredWrite {
   readonly opId: string;
   /** What the device sent; never compared with incoming records. */
   readonly rev: SyncRevision;
+}
+
+export interface SyncServerState {
+  /** Pending local changes by key in submission order. */
+  readonly unanswered: ReadonlyMap<string, readonly SyncUnansweredWrite[]>;
+  /** Highest confirmed row received while a key has outstanding changes. */
+  readonly keptAside: ReadonlyMap<string, SyncRecord>;
 }
 
 /** A record its author may not create, waiting for its annotation to be there, and who it is checked as. */
@@ -28,34 +25,36 @@ export interface SyncUnconfirmedRecord {
  * What a document's sync remembers besides the document itself, by key
  * string ({@link encodeSyncKey}). Kept from the moment the document opens:
  *
- * - `keys`: every key whose standing record changed since then, shown,
+ * - `records`: the effective record for each changed key, shown,
  *   waiting or deleted. A key not listed stands as the file has it.
  * - `waiting`: records that stand for their key but are not in the
  *   document: what they link to isn't, or another popup holds the place.
  * - `unconfirmed`: records an author may not create, waiting for the
  *   annotation they change.
- * - `unanswered`: local writes the server hasn't answered, oldest first.
- * - `keptAside`: the latest record that arrived for a key while it had an
- *   unanswered write.
+ * - `server`: only documents awaiting server decisions keep pending writes.
  */
 export interface SyncState {
-  readonly keys: ReadonlyMap<string, SyncKeyEntry>;
+  readonly records: ReadonlyMap<string, SyncRecord>;
   readonly waiting: ReadonlyMap<string, SyncRecord>;
+  /** The waiting keys that can move when their parent or target changes. */
+  readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
-  readonly unanswered: ReadonlyMap<string, readonly SyncUnansweredWrite[]>;
-  readonly keptAside: ReadonlyMap<string, SyncRecord>;
+  readonly server?: SyncServerState;
+  /** Waiting and unconfirmed records together, including multiple candidates for one key. */
+  readonly waitingCount: number;
   /** The size of the waiting and unconfirmed records, as UTF-8 JSON. */
   readonly waitingBytes: number;
 }
 
 /** The state of a document as it opened: nothing changed yet. */
-export function emptySyncState(): SyncState {
+export function emptySyncState(order: 'peer' | 'server' = 'peer'): SyncState {
   return {
-    keys: new Map(),
+    records: new Map(),
     waiting: new Map(),
+    waitingByLink: new Map(),
     unconfirmed: new Map(),
-    unanswered: new Map(),
-    keptAside: new Map(),
+    ...(order === 'server' ? { server: { unanswered: new Map(), keptAside: new Map() } } : {}),
+    waitingCount: 0,
     waitingBytes: 0,
   };
 }
@@ -66,18 +65,12 @@ export function emptySyncState(): SyncState {
  * records are left out: nothing has checked them yet.
  */
 export function highestSeenOf(state: SyncState, key: string): number {
-  let highest = state.keys.get(key)?.rev.n ?? 0;
-  highest = Math.max(highest, state.waiting.get(key)?.rev.n ?? 0);
-  highest = Math.max(highest, state.keptAside.get(key)?.rev.n ?? 0);
-  for (const write of state.unanswered.get(key) ?? []) highest = Math.max(highest, write.rev.n);
+  let highest = state.records.get(key)?.rev.n ?? 0;
+  if (!state.server) return highest;
+  highest = Math.max(highest, state.server.keptAside.get(key)?.rev.n ?? 0);
+  for (const write of state.server.unanswered.get(key) ?? [])
+    highest = Math.max(highest, write.rev.n);
   return highest;
-}
-
-/** How many records wait: the waiting and the unconfirmed ones. */
-export function waitingCountOf(state: SyncState): number {
-  let count = state.waiting.size;
-  for (const records of state.unconfirmed.values()) count += records.length;
-  return count;
 }
 
 /** An annotation the document shows, as a record would carry it. */

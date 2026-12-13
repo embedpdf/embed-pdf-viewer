@@ -7,6 +7,8 @@
  * and checks that every device ends the same.
  */
 import { isDeepStrictEqual } from 'node:util';
+
+import { semanticEqual } from '../../src/annotation/appearance';
 import type { Annotation } from '../../src/annotation/kinds';
 import { deletedWith } from '../../src/annotation/relationships';
 import type { DocumentEvent } from '../../src/events/DocumentEvent';
@@ -16,7 +18,14 @@ import { pageRefsEqual, toPageRef, type PageRef } from '../../src/identity/PageR
 import { planSyncAnswer } from '../../src/sync/answer';
 import { decodeSyncKey, encodeSyncKey, pageOfSyncKey } from '../../src/sync/key';
 import { planLocalChange } from '../../src/sync/local';
-import { planSyncApply, syncLinksOf, type SyncPlan, type SyncWrite } from '../../src/sync/plan';
+import {
+  commitSyncPlan,
+  planSyncApply,
+  syncLinksOf,
+  type SyncPlan,
+  type SyncTables,
+  type SyncWrite,
+} from '../../src/sync/plan';
 import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
 import { compareSyncRevisions, FILE_REVISION } from '../../src/sync/revision';
 import type { SyncAuthorContext } from '../../src/sync/rights';
@@ -277,6 +286,15 @@ export interface SimChange {
   readonly records: readonly SyncRecord[];
 }
 
+export function deviceTables(): SyncTables {
+  return {
+    records: new Map(),
+    waiting: new Map(),
+    waitingByLink: new Map(),
+    unconfirmed: new Map(),
+  };
+}
+
 /** One device: a document, the sync state beside it, and the edits a person makes in it. */
 export class SimDevice {
   readonly annotations = new Map<string, SimAnnotation>();
@@ -292,7 +310,8 @@ export class SimDevice {
   private readonly ownUndoRevisions = new Map<string, SyncRevision>();
   /** By ref string, the annotations made with a `/NM` this device minted, as the engine mints one. */
   private readonly mintedNames = new Set<string>();
-  state: SyncState = emptySyncState();
+  private readonly tables = deviceTables();
+  state: SyncState;
   /** The keys of each change a server hasn't answered. */
   readonly unansweredOps = new Map<string, SyncKey[]>();
   /** What each apply, answer or edit planned, newest last. */
@@ -310,6 +329,7 @@ export class SimDevice {
     /** The start of every name this device mints. */
     readonly prefix = `${session}-`,
   ) {
+    this.state = emptySyncState(answered ? 'server' : 'peer');
     this.context = {
       session,
       keyOf: (ref) => this.keyOfRef(ref),
@@ -432,7 +452,7 @@ export class SimDevice {
       if (write.type === 'remove') this.removeFor(write);
       else this.writeRecord(write.record, write.type);
     }
-    this.state = plan.state;
+    this.state = commitSyncPlan(this.tables, plan);
     this.plans.push(plan);
     this.checkDocument();
   }
@@ -523,6 +543,35 @@ export class SimDevice {
 
   /** What an engine keeps true: links reach shown annotations, one popup each, a note's open shared. */
   private checkDocument(): void {
+    let waiting = this.state.waiting.size;
+    for (const held of this.state.unconfirmed.values()) waiting += held.length;
+    if (waiting !== this.state.waitingCount)
+      throw new Error(`${this.session}: wrong waiting count`);
+    for (const [link, keys] of this.state.waitingByLink) {
+      for (const key of keys) {
+        const waiting = this.state.waiting.get(key);
+        if (!waiting?.data || !syncLinksOf(waiting.data).includes(link)) {
+          throw new Error(`${this.session}: stale waiting link from ${key} to ${link}`);
+        }
+      }
+    }
+    for (const [key, record] of this.state.waiting) {
+      if (record !== this.state.records.get(key) || !record.data || this.annotationAt(key)) {
+        throw new Error(`${this.session}: inconsistent waiting record for ${key}`);
+      }
+      for (const link of syncLinksOf(record.data)) {
+        if (!this.state.waitingByLink.get(link)?.has(key)) {
+          throw new Error(`${this.session}: missing waiting link from ${key} to ${link}`);
+        }
+      }
+    }
+    for (const [key, record] of this.state.records) {
+      if (this.state.waiting.has(key)) continue;
+      const shown = this.view.shownOf(key);
+      if (!record.data ? shown !== null : !shown || !semanticEqual(record.data, shown.data)) {
+        throw new Error(`${this.session}: stored record differs from the document for ${key}`);
+      }
+    }
     for (const annotation of this.annotations.values()) {
       const key = this.refKeys.get(annotationKey(annotation.ref));
       if (!key || !sameRef(this.keyRefs.get(key), annotation.ref)) {
@@ -567,7 +616,6 @@ export class SimDevice {
       state: this.state,
       change,
       opId,
-      answered: this.answered,
       document: this.view,
     });
     if (this.answered && change.records.length > 0) {
@@ -820,7 +868,7 @@ export class SimDevice {
   ownUndoKeys(): Set<string> {
     const keys = new Set<string>();
     for (const [key, rev] of this.ownUndoRevisions) {
-      const entry = this.state.keys.get(key);
+      const entry = this.state.records.get(key);
       if (entry && compareSyncRevisions(entry.rev, rev) === 0) keys.add(key);
     }
     return keys;
@@ -898,8 +946,8 @@ export class SimDevice {
       waiting[key] = { rev: record.rev, data: record.data };
     }
     const deleted: Record<string, SyncOwner | null> = {};
-    for (const [key, entry] of this.state.keys) {
-      if (entry.deleted) deleted[key] = entry.owner ?? null;
+    for (const [key, entry] of this.state.records) {
+      if (entry.data === null) deleted[key] = entry.owner ?? null;
     }
     return normalized({ shown, waiting, deleted });
   }
@@ -1186,10 +1234,12 @@ export class SyncNetwork {
       const problems = differences(expected, actual);
       if (device.unansweredOps.size > 0)
         problems.push(`unanswered changes: ${[...device.unansweredOps.keys()].join(', ')}`);
-      if (device.state.unanswered.size > 0)
-        problems.push(`unanswered writes: ${[...device.state.unanswered.keys()].join(', ')}`);
-      if (device.state.keptAside.size > 0)
-        problems.push(`kept aside: ${[...device.state.keptAside.keys()].join(', ')}`);
+      if (device.state.server?.unanswered.size)
+        problems.push(
+          `unanswered writes: ${[...device.state.server.unanswered.keys()].join(', ')}`,
+        );
+      if (device.state.server?.keptAside.size)
+        problems.push(`kept aside: ${[...device.state.server.keptAside.keys()].join(', ')}`);
       if (problems.length > 0) {
         throw new Error(`${device.session} differs from the records:\n  ${problems.join('\n  ')}`);
       }
@@ -1280,7 +1330,7 @@ export const RANDOM_NAMES = ['pool-a', 'pool-b', 'file-note', 'file-reply'];
 
 /** The names of the named keys `device` has. */
 function heldNamesOf(device: SimDevice): string[] {
-  return [...device.state.keys.keys(), ...device.shownKeys()].flatMap((key) => {
+  return [...device.state.records.keys(), ...device.shownKeys()].flatMap((key) => {
     const decoded = decodeSyncKey(key);
     return decoded?.kind === 'named' ? [decoded.name] : [];
   });

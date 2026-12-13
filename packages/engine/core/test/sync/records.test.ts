@@ -319,8 +319,22 @@ describe('recordsOf', () => {
     const document = thread();
     const state: SyncState = {
       ...emptySyncState(),
-      keys: new Map([['named:3:note', { rev: { n: 4, session: 'x' }, deleted: false }]]),
-      unanswered: new Map([['named:3:note', [{ opId: 'op', rev: { n: 7, session: 's' } }]]]),
+      records: new Map([
+        [
+          'named:3:note',
+          {
+            type: 'annotation',
+            key: named('note'),
+            rev: { n: 4, session: 'x' },
+            data: null,
+            resources: {},
+          },
+        ],
+      ]),
+      server: {
+        keptAside: new Map(),
+        unanswered: new Map([['named:3:note', [{ opId: 'op', rev: { n: 7, session: 's' } }]]]),
+      },
     };
     const note = document.held.get(annotationKey(ref(10)))!;
     expect(recordsOf([updated(note)], state, document.context).records[0]!.rev).toEqual({

@@ -11,17 +11,11 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
-import { ServerOrder, winsAtPeer } from './ordering';
+import { orderFor, type SyncOrder } from './ordering';
 import { isSyncOwner, syncOwnerOf } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
-import type {
-  SyncDocumentView,
-  SyncKeyEntry,
-  SyncShown,
-  SyncState,
-  SyncUnconfirmedRecord,
-} from './state';
+import type { SyncDocumentView, SyncShown, SyncState, SyncUnconfirmedRecord } from './state';
 import type {
   SyncAnnotation,
   SyncApplyResult,
@@ -62,8 +56,49 @@ export type SyncWrite =
 /** The writes of one apply, in order, and the state once they are made. */
 export interface SyncPlan {
   readonly writes: readonly SyncWrite[];
-  readonly state: SyncState;
+  /** Final records to install, including stamped writes and waiting children.
+   * A null entry forgets a refused creation. A delete is a record with null data. */
+  readonly accepted: ReadonlyMap<string, SyncRecord | null>;
+  /** Changed waiting keys only. Null releases a key. An empty set releases a link. */
+  readonly waiting: ReadonlyMap<string, SyncRecord | null>;
+  readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Changed candidates only. An empty list clears the key. */
+  readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
+  readonly pending: Pick<SyncState, 'waitingCount' | 'server' | 'waitingBytes'>;
   readonly result: SyncApplyResult;
+}
+
+export interface SyncTables {
+  readonly records: Map<string, SyncRecord>;
+  readonly waiting: Map<string, SyncRecord>;
+  readonly waitingByLink: Map<string, ReadonlySet<string>>;
+  readonly unconfirmed: Map<string, readonly SyncUnconfirmedRecord[]>;
+}
+
+/**
+ * Install a plan in the caller's transaction. Store a private copy of each
+ * accepted record because inline callers still own the submitted values.
+ * The waiting index points at those same copies.
+ */
+export function commitSyncPlan(tables: SyncTables, plan: SyncPlan): SyncState {
+  const { records, waiting, waitingByLink } = tables;
+  for (const [key, record] of plan.accepted) {
+    if (record) records.set(key, structuredClone(record));
+    else records.delete(key);
+  }
+  for (const [key, record] of plan.waiting) {
+    if (record) waiting.set(key, records.get(key)!);
+    else waiting.delete(key);
+  }
+  for (const [key, links] of plan.waitingByLink) {
+    if (links.size) waitingByLink.set(key, links);
+    else waitingByLink.delete(key);
+  }
+  for (const [key, candidates] of plan.unconfirmed) {
+    if (candidates.length) tables.unconfirmed.set(key, structuredClone(candidates));
+    else tables.unconfirmed.delete(key);
+  }
+  return { ...plan.pending, ...tables };
 }
 
 export interface SyncApplyInput {
@@ -105,11 +140,6 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
   const planner = new SyncPlanner(input.state, input.document, limits);
   for (const record of input.records) planner.receive(record, input.author);
   return planner.finish();
-}
-
-/** Where a delete leaves its key: deleted at its revision, with whose annotation it was when the record says. */
-export function deletedEntryOf(record: SyncRecord): SyncKeyEntry {
-  return { rev: record.rev, deleted: true, ...(record.owner ? { owner: record.owner } : {}) };
 }
 
 /** A record that can't be shown yet. */
@@ -214,15 +244,14 @@ class DocumentOverlay {
 }
 
 /**
- * The working state of one apply: the state's tables copied, the document
+ * The working state of one apply: changes to standing records, the document
  * under the writes so far, and what happened to each record. A local
  * change and an answer are worked out on it too.
  */
 export class SyncPlanner {
-  readonly keys: Map<string, SyncKeyEntry>;
-  readonly waiting: Map<string, SyncRecord>;
-  readonly unconfirmed: Map<string, SyncUnconfirmedRecord[]>;
-  readonly server: ServerOrder;
+  readonly accepted = new Map<string, SyncRecord | null>();
+  private readonly waiting = new Map<string, SyncRecord | null>();
+  private readonly unconfirmed = new Map<string, readonly SyncUnconfirmedRecord[]>();
   readonly overlay: DocumentOverlay;
   private waitingBytes: number;
   private waitingCount: number;
@@ -238,30 +267,35 @@ export class SyncPlanner {
    */
   private readonly received = new Set<SyncRecord>();
   private readonly stamped = new Map<SyncRecord, SyncRecord>();
-  /** The records this plan made what stands for their key. */
-  private readonly accepted = new Set<SyncRecord>();
   private readonly dropped: SyncDrop[] = [];
   private readonly bytes = new WeakMap<SyncRecord, number>();
 
   constructor(
-    state: SyncState,
+    private readonly state: SyncState,
     readonly document: SyncDocumentView,
     private readonly limits: BundleLimits,
+    readonly order: SyncOrder = orderFor(state.server),
   ) {
-    this.keys = new Map(state.keys);
-    this.waiting = new Map(state.waiting);
-    this.unconfirmed = new Map([...state.unconfirmed].map(([key, held]) => [key, [...held]]));
-    this.server = new ServerOrder(state);
     this.overlay = new DocumentOverlay(document);
     this.waitingBytes = state.waitingBytes;
-    this.waitingCount = state.waiting.size;
-    for (const held of state.unconfirmed.values()) this.waitingCount += held.length;
-    for (const [key, record] of state.waiting) this.addWaiter(key, record);
+    this.waitingCount = state.waitingCount;
+  }
+
+  private unconfirmedOf(key: string): readonly SyncUnconfirmedRecord[] | undefined {
+    return this.unconfirmed.get(key) ?? this.state.unconfirmed.get(key);
+  }
+
+  private waitingOf(key: string): SyncRecord | null {
+    return this.waiting.has(key) ? this.waiting.get(key)! : (this.state.waiting.get(key) ?? null);
+  }
+
+  private recordOf(key: string): SyncRecord | null {
+    return this.accepted.has(key) ? this.accepted.get(key)! : (this.state.records.get(key) ?? null);
   }
 
   /** The revision of what stands for `key`: its record, the file's state, or nothing. */
   standingOf(key: string): SyncRevision | null {
-    return this.keys.get(key)?.rev ?? (this.document.cameWithFile(key) ? FILE_REVISION : null);
+    return this.recordOf(key)?.rev ?? (this.document.cameWithFile(key) ? FILE_REVISION : null);
   }
 
   /**
@@ -275,9 +309,10 @@ export class SyncPlanner {
     data: SyncAnnotation,
     resources: SyncRecord['resources'],
   ): SyncRecord | null {
-    const rev = this.standingOf(key);
-    if (rev === null || this.keys.get(key)?.deleted) return null;
-    return { type: 'annotation', key: decodeSyncKey(key)!, rev, data, resources };
+    const stored = this.recordOf(key);
+    if (stored) return stored.data ? stored : null;
+    if (!this.document.cameWithFile(key)) return null;
+    return { type: 'annotation', key: decodeSyncKey(key)!, rev: FILE_REVISION, data, resources };
   }
 
   /**
@@ -287,10 +322,10 @@ export class SyncPlanner {
    * owner.
    */
   existingOf(key: string): SyncExisting | null {
-    const data = this.overlay.shownOf(key)?.data ?? this.waiting.get(key)?.data;
+    const data = this.overlay.shownOf(key)?.data ?? this.waitingOf(key)?.data;
     if (data) return { owner: syncOwnerOf(data) };
-    const entry = this.keys.get(key);
-    return entry?.deleted && entry.owner ? { owner: entry.owner } : null;
+    const owner = this.recordOf(key)?.owner;
+    return owner ? { owner } : null;
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
@@ -302,14 +337,14 @@ export class SyncPlanner {
       return;
     }
     const key = encodeSyncKey(record.key);
-    if (this.server.unanswered.has(key)) {
-      const effective = author ? this.check(key, record, author) : record;
-      if (effective) this.server.hold(key, effective);
-      return;
-    }
-    if (!winsAtPeer(record, this.standingOf(key))) return;
-    const effective = author ? this.check(key, record, author) : record;
-    if (effective) this.accept(key, effective);
+    this.consider(key, record, author);
+  }
+
+  private consider(key: string, record: SyncRecord, author?: SyncAuthorContext): void {
+    const effective = this.order.receive(key, record, this.standingOf(key), () =>
+      author ? this.check(key, record, author) : record,
+    );
+    if (effective) this.accept(key, effective, record);
   }
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
@@ -329,15 +364,14 @@ export class SyncPlanner {
 
   /**
    * Make `record` what stands for `key`, whatever stood before: shown
-   * when it can be, waiting otherwise. `revert` writes the file's own
-   * state back instead of creating or updating.
+   * when it can be, waiting otherwise. Only a new incoming record may
+   * be dropped at capacity. Recovery of a file row uses revision zero.
    */
-  accept(key: string, record: SyncRecord, revert = false): void {
-    this.accepted.add(record);
+  accept(key: string, record: SyncRecord, submitted?: SyncRecord): void {
     const shown = this.overlay.isShown(key);
     const data = record.data;
     if (data === null) {
-      this.keys.set(key, deletedEntryOf(record));
+      this.accepted.set(key, record);
       this.unwait(key);
       if (shown) this.remove(key);
       // Records held for the key are now checked against its owner.
@@ -346,18 +380,23 @@ export class SyncPlanner {
     }
     const placement = this.placementOf(key, data);
     if (placement === WAITS) {
-      if (!this.hasRoomToWait(key, record)) {
-        this.dropped.push({ record, reason: 'waiting-full' });
+      if (submitted && !this.hasRoomToWait(key, record)) {
+        this.dropped.push({ record: submitted, reason: 'waiting-full' });
         return;
       }
-      this.keys.set(key, { rev: record.rev, deleted: false });
+      this.accepted.set(key, record);
       if (shown) this.remove(key);
       this.wait(key, record);
       return;
     }
-    this.keys.set(key, { rev: record.rev, deleted: false });
+    this.accepted.set(key, record);
     this.unwait(key);
-    this.show(key, record, placement.holder, revert ? 'revert' : shown ? 'update' : 'create');
+    this.show(
+      key,
+      record,
+      placement.holder,
+      record.rev.n === FILE_REVISION.n ? 'revert' : shown ? 'update' : 'create',
+    );
   }
 
   /**
@@ -367,7 +406,7 @@ export class SyncPlanner {
    * what waits for it already, there is nothing to write.
    */
   reconcile(key: string): void {
-    const record = this.waiting.get(key);
+    const record = this.waitingOf(key);
     if (record) {
       const placement = this.placementOf(key, record.data!);
       if (placement === WAITS) {
@@ -377,7 +416,7 @@ export class SyncPlanner {
       this.unwait(key);
       if (!this.showsAlready(key, record)) this.show(key, record, placement.holder, 'update');
       else if (placement.holder) this.displace(placement.holder);
-    } else if (this.keys.get(key)?.deleted || this.standingOf(key) === null) {
+    } else if (this.recordOf(key)?.data === null || this.standingOf(key) === null) {
       this.remove(key);
     }
   }
@@ -471,9 +510,7 @@ export class SyncPlanner {
       const shown = this.overlay.shownOf(member)!;
       const standing = this.asItStands(member, shown.data, shown.resources);
       if (!standing) continue;
-      const record = this.waiting.get(member) ?? standing;
-      this.keys.set(member, { rev: record.rev, deleted: false });
-      this.wait(member, record);
+      this.wait(member, standing);
     }
     for (const member of members) {
       const shown = this.overlay.shownOf(member);
@@ -498,7 +535,7 @@ export class SyncPlanner {
 
   /** Whether one more record, or this one in place of the key's, stays within the limits. */
   hasRoomToWait(key: string, record: SyncRecord): boolean {
-    const replacing = this.waiting.get(key);
+    const replacing = this.waitingOf(key);
     const count = this.waitingCount + (replacing ? 0 : 1);
     const bytes =
       this.waitingBytes - (replacing ? this.bytesOf(replacing) : 0) + this.bytesOf(record);
@@ -518,31 +555,32 @@ export class SyncPlanner {
       );
     }
     this.unwait(key);
+    if (!this.recordOf(key)) this.accepted.set(key, record);
     this.waiting.set(key, record);
     this.waitingCount += 1;
     this.waitingBytes += this.bytesOf(record);
-    this.addWaiter(key, record);
+    for (const link of syncLinksOf(record.data!)) this.waitersOf(link).add(key);
     this.enqueue(key);
   }
 
   unwait(key: string): void {
-    const record = this.waiting.get(key);
+    const record = this.waitingOf(key);
     if (!record) return;
-    this.waiting.delete(key);
+    this.waiting.set(key, null);
+    for (const link of syncLinksOf(record.data!)) this.waitersOf(link).delete(key);
     this.waitingCount -= 1;
     this.waitingBytes -= this.bytesOf(record);
   }
 
-  private addWaiter(key: string, record: SyncRecord): void {
-    for (const link of syncLinksOf(record.data!)) {
-      let waiters = this.waiters.get(link);
-      if (!waiters) this.waiters.set(link, (waiters = new Set()));
-      waiters.add(key);
-    }
+  /** Copy only the link set that this transaction changes. */
+  private waitersOf(link: string): Set<string> {
+    let keys = this.waiters.get(link);
+    if (!keys) this.waiters.set(link, (keys = new Set(this.state.waitingByLink.get(link))));
+    return keys;
   }
 
   private holdUnconfirmed(key: string, record: SyncRecord, author: SyncAuthorContext): void {
-    const held = this.unconfirmed.get(key) ?? [];
+    const held = this.unconfirmedOf(key) ?? [];
     if (
       held.some(
         (entry) =>
@@ -577,13 +615,10 @@ export class SyncPlanner {
       const [key] = this.queue as Set<string>;
       this.queue.delete(key!);
       this.checkUnconfirmed(key!);
-      const waiters = this.waiters.get(key!);
+      const waiters = this.waiters.get(key!) ?? this.state.waitingByLink.get(key!);
       for (const waiter of [...(waiters ?? [])].sort()) {
-        const record = this.waiting.get(waiter);
-        if (!record || !syncLinksOf(record.data!).includes(key!)) {
-          waiters!.delete(waiter);
-          continue;
-        }
+        const record = this.waitingOf(waiter);
+        if (!record || !syncLinksOf(record.data!).includes(key!)) continue;
         const placement = this.placementOf(waiter, record.data!);
         if (placement === WAITS) continue;
         this.unwait(waiter);
@@ -593,9 +628,9 @@ export class SyncPlanner {
   }
 
   private checkUnconfirmed(key: string): void {
-    const held = this.unconfirmed.get(key);
-    if (!held || !this.existingOf(key)) return;
-    this.unconfirmed.delete(key);
+    const held = this.unconfirmedOf(key);
+    if (!held?.length || !this.existingOf(key)) return;
+    this.unconfirmed.set(key, []);
     for (const { record } of held) {
       this.waitingCount -= 1;
       this.waitingBytes -= this.bytesOf(record);
@@ -605,9 +640,7 @@ export class SyncPlanner {
     );
     for (const { record, author } of ordered) {
       this.received.add(record);
-      if (!winsAtPeer(record, this.standingOf(key))) continue;
-      const effective = this.check(key, record, author);
-      if (effective) this.accept(key, effective);
+      this.consider(key, record, author);
     }
   }
 
@@ -620,15 +653,21 @@ export class SyncPlanner {
   /** Show what can now be shown, and return the writes, the state and what became of each record. */
   finish(): SyncPlan {
     this.release();
-    const state: SyncState = {
-      keys: this.keys,
-      waiting: this.waiting,
-      unconfirmed: this.unconfirmed,
-      unanswered: this.server.unanswered,
-      keptAside: this.server.keptAside,
+    const server = this.order.finish();
+    const pending = {
+      waitingCount: this.waitingCount,
+      ...(server ? { server } : {}),
       waitingBytes: this.waitingBytes,
     };
-    return { writes: this.writes, state, result: this.resultOf() };
+    return {
+      writes: this.writes,
+      accepted: this.accepted,
+      waiting: this.waiting,
+      unconfirmed: this.unconfirmed,
+      waitingByLink: this.waiters,
+      pending,
+      result: this.resultOf(),
+    };
   }
 
   private resultOf(): SyncApplyResult {
@@ -637,27 +676,20 @@ export class SyncPlanner {
     const waiting: SyncRecord[] = [];
     const keptAside: SyncRecord[] = [];
     const superseded: SyncRecord[] = [];
-    const sameRev = (left: SyncRevision | undefined, right: SyncRevision) =>
-      left !== undefined && left.n === right.n && left.session === right.session;
     for (const record of this.received) {
-      if (droppedRecords.has(record)) continue;
       const effective = this.stamped.get(record) ?? record;
+      if (droppedRecords.has(record)) continue;
       const key = encodeSyncKey(record.key);
-      if ((this.unconfirmed.get(key) ?? []).some((held) => held.record === record)) {
+      if ((this.unconfirmedOf(key) ?? []).some((held) => held.record === record)) {
         waiting.push(record);
-      } else if (this.server.keptAside.get(key) === effective) {
+      } else if (this.order.kept(key, effective)) {
         keptAside.push(record);
-      } else if (!this.accepted.has(effective)) {
+      } else if (this.accepted.get(key) !== effective) {
         superseded.push(record);
-      } else if (sameRev(this.waiting.get(key)?.rev, effective.rev)) {
+      } else if (this.waitingOf(key) === effective) {
         waiting.push(record);
-      } else if (
-        sameRev(this.keys.get(key)?.rev, effective.rev) &&
-        !this.server.unanswered.has(key)
-      ) {
-        applied.push(record);
       } else {
-        superseded.push(record);
+        applied.push(record);
       }
     }
     return { applied, waiting, keptAside, superseded, dropped: this.dropped };
