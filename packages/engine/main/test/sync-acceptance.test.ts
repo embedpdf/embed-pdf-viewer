@@ -80,7 +80,10 @@ afterAll(async () => {
 
 let copies = 0;
 const id = (label: string) => `sync-acceptance-${label}-${++copies}`;
-const as = (userId: string) => ({ scope: ['*'], identity: { userId, displayName: userId } });
+const as = (userId: string) => ({
+  scope: ['*'],
+  identity: { userId, displayName: userId },
+});
 
 /** A copy of the file, as an app opens it from its bytes. */
 function openCopy(label: string, userId: string): Promise<LocalDocumentHandle> {
@@ -302,6 +305,16 @@ describe('transferring resources that wait for a parent', () => {
         await to.sync.apply({ ...snap, records: [note], resources: {} });
         expect((await listed(to, pageRef)).filter((a) => a.subtype === subtype)).toHaveLength(1);
         expect((await to.annotations.export()).resources).toMatchObject(resources);
+        // A later job's limit does not include visible resources already in the PDF.
+        nextResourceLimit = 1;
+        await to.sync.apply({ ...snap, records: [note], resources: {} });
+        // Visible records keep the same resource identity as waiting ones.
+        // Neither the caller's buffer nor an older row can replace its bytes.
+        const copy = await to.sync.snapshot();
+        const resource = Object.values(copy.resources)[0]!;
+        resource.fill(0);
+        await to.sync.apply({ ...snap, records: children, resources: copy.resources });
+        expect((await to.sync.snapshot()).resources).toEqual(resources);
         await to.sync.apply({ ...snap, records: [remove(children[1]!)], resources: {} });
         expect((await to.sync.snapshot()).resources).toEqual({});
       } finally {
@@ -312,12 +325,8 @@ describe('transferring resources that wait for a parent', () => {
 });
 
 describe('a sync that starts after edits', () => {
-  // Not decided: whether a sync that starts late counts each write made
-  // before it (what this engine does: it keeps keys and revisions from
-  // open), or starts its history at the first sync call, where what came
-  // before is one change from the file as opened. Both end with every
-  // device the same; they differ in which of two writes made at the same
-  // moment wins.
+  // Opening with sync tracks each write, even if the first listener
+  // arrives after the annotation was changed back to its original value.
   test.each(['the older record first', 'the snapshot first'] as const)(
     'A to B and back to A before the sync starts, then an older B arrives: %s',
     async (order) => {

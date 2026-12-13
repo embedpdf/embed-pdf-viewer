@@ -12,7 +12,9 @@ import { expect } from 'vitest';
 import {
   EngineError,
   EngineErrorCode,
+  annotationKey,
   encodeSyncKey,
+  syncAnnotationOf,
   semanticEqual,
   toPageRef,
   type Annotation,
@@ -21,6 +23,7 @@ import {
   type SyncApplyResult,
   type SyncChange,
   type SyncSnapshot,
+  type SyncKey,
 } from '@embedpdf/engine-core/runtime';
 import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
 import type { LocalDocumentHandle, LocalEngine } from '../../src/index';
@@ -97,7 +100,10 @@ export class SyncNetwork {
       devices.push(
         await engine.open(
           { kind: 'bytes', id: `sync-device-${++opened}`, bytes: bytes.slice() },
-          { scope: ['*'], identity: { userId: `user-${index}`, displayName: `User ${index}` } },
+          {
+            scope: ['*'],
+            identity: { userId: `user-${index}`, displayName: `User ${index}` },
+          },
         ),
       );
     }
@@ -144,6 +150,7 @@ export class SyncNetwork {
    * wrote them.
    */
   async expectConverged(context = ''): Promise<void> {
+    for (const device of this.devices) await expectVisibleRecords(device, this.page);
     const [first, ...rest] = this.devices;
     const shown = await annotationsByKey(first!, this.page);
     const records = sortedSnapshot(await first!.sync.snapshot());
@@ -165,6 +172,35 @@ export class SyncNetwork {
 /** After a write: what was queued to run once its events were published has run. */
 async function settled(): Promise<void> {
   await new Promise((done) => setTimeout(done, 0));
+}
+
+/**
+ * Devices that exchange the same stale row could still agree. Compare the
+ * visible records with an independent read of the PDF on each device.
+ */
+export async function expectVisibleRecords(doc: LocalDocumentHandle, page: PageRef) {
+  const values = new Map<string, Annotation>();
+  const keys = new Map<string, SyncKey>();
+  const visible = new Map<string, Annotation>();
+  for (const annotation of await listed(doc, page)) {
+    const key = await doc.sync.keyOf(annotation.ref);
+    if (!key) continue;
+    const ref = annotationKey(annotation.ref);
+    values.set(ref, annotation);
+    keys.set(ref, key);
+    visible.set(encodeSyncKey(key), annotation);
+  }
+  for (const record of (await doc.sync.snapshot()).records) {
+    const key = encodeSyncKey(record.key);
+    const annotation = visible.get(key);
+    if (!annotation) continue;
+    const projected = syncAnnotationOf(
+      annotation,
+      (ref) => keys.get(annotationKey(ref)) ?? null,
+      (ref) => values.get(annotationKey(ref)) ?? null,
+    );
+    if (!semanticEqual(projected, record.data)) expect(record.data, key).toEqual(projected);
+  }
 }
 
 /** A page's annotations by key, each ref (its own, its links) named by its key. */

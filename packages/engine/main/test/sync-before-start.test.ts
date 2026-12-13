@@ -1,39 +1,33 @@
 /**
- * `doc.sync` before it starts, on real engines. Until the first `onChange`
- * or `apply`, a write that needs no record keeps its keys and revisions
- * only (`keysOnlyChangeOf`): a document that never syncs ends as one that
- * syncs from open. And a handler gets the writes asked for after it was
- * added, never one asked for before.
+ * A document tracking from open needs the same records before and after the
+ * first listener. A handler gets only the writes asked for after it joined.
  *
  * A failing random run names its seed: `SYNC_REAL_SEED=<seed>` runs that
  * one again, `SYNC_REAL_RUNS=<count>` runs a batch of new ones.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
   encodeSyncKey,
-  keysOnlyChangeOf,
   type PageRef,
   type SyncChange,
   type SyncRecord,
   type SyncSnapshot,
 } from '@embedpdf/engine-core/runtime';
 import { iconRect } from '@embedpdf/engine-core/conformance';
+
+import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import {
   Random,
   annotationsByKey,
+  expectVisibleRecords,
   keyText,
+  listed,
   randomEdit,
   shownAt,
   syncFile,
   tinyPng,
 } from './helpers/syncNetwork';
-
-// Counts the writes that kept their keys only: the same function, watched.
-vi.mock('@embedpdf/engine-core/runtime', async (importOriginal) => {
-  const runtime = await importOriginal<typeof import('@embedpdf/engine-core/runtime')>();
-  return { ...runtime, keysOnlyChangeOf: vi.fn(runtime.keysOnlyChangeOf) };
-});
 
 const FIXED_SEEDS = [1, 2, 3, 4];
 
@@ -46,7 +40,7 @@ function seedsToRun(): number[] {
 }
 
 let engine: LocalEngine;
-/** A second engine: the document that never syncs runs on its own. */
+/** The document with no listener runs on a separate engine. */
 let second: LocalEngine;
 let original: Uint8Array;
 let pageRef: PageRef;
@@ -66,10 +60,6 @@ afterAll(async () => {
   await second.destroy();
 });
 
-beforeEach(() => {
-  vi.mocked(keysOnlyChangeOf).mockClear();
-});
-
 let copies = 0;
 async function openCopy(label: string, on: LocalEngine = engine): Promise<LocalDocumentHandle> {
   return on.open(
@@ -77,12 +67,6 @@ async function openCopy(label: string, on: LocalEngine = engine): Promise<LocalD
     { scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }
-
-/** How many writes kept their keys only since the test began. */
-const keysOnlyWrites = () =>
-  vi
-    .mocked(keysOnlyChangeOf)
-    .mock.results.filter((result) => result.type === 'return' && result.value !== null).length;
 
 /** After a write: what was queued to run once its events were published has run. */
 const settled = () => new Promise((done) => setTimeout(done, 0));
@@ -98,46 +82,99 @@ const contentsOf = (changes: readonly SyncChange[]) =>
   changes.map((change) => change.records.map((record) => record.data?.contents ?? null));
 
 describe('doc.sync before it starts', () => {
-  test('a write keeps its keys only until the first onChange or apply; a snapshot does not start the sync', async () => {
-    const quiet = await openCopy('quiet');
-    const square = await refAt(quiet, SQUARE);
-    await quiet.page(pageRef).annotations.update(square, { contents: 'one' });
-    await quiet.page(pageRef).annotations.create({
-      subtype: 'circle',
-      rect: { x: 200, y: 200, width: 30, height: 30 },
-    });
-    expect(keysOnlyWrites()).toBe(2);
-    await quiet.sync.snapshot();
-    await quiet.page(pageRef).annotations.update(square, { contents: 'two' });
-    expect(keysOnlyWrites()).toBe(3);
-    // An apply starts it: every write after takes the records' path.
-    const source = await openCopy('quiet-source');
-    await quiet.sync.apply(await source.sync.snapshot());
-    await quiet.page(pageRef).annotations.update(square, { contents: 'three' });
-    expect(keysOnlyWrites()).toBe(3);
-
-    // And so does a handler, even one that stopped listening.
-    const heard = await openCopy('heard');
-    heard.sync.onChange(() => {})();
-    await heard.page(pageRef).annotations.update(await refAt(heard, SQUARE), { contents: 'one' });
-    expect(keysOnlyWrites()).toBe(3);
-    for (const doc of [quiet, source, heard]) await doc.close();
+  test('snapshots read committed records without scanning the PDF, before or after a listener', async () => {
+    const doc = await openCopy('quiet');
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    await page.annotations.update(square, { contents: 'one' });
+    const read = vi.spyOn(RawAnnotationReader.prototype, 'listOne');
+    try {
+      const { annotation: parent } = await page.annotations.create({
+        subtype: 'text',
+        rect: iconRect(100, 100),
+      });
+      await page.annotations.create({
+        subtype: 'text',
+        rect: iconRect(100, 120),
+        reply: { to: parent.ref },
+      });
+      const first = await doc.sync.snapshot();
+      expect(first.records).toHaveLength(3);
+      expect(read).not.toHaveBeenCalled();
+      doc.sync.onChange(() => {})();
+      await page.annotations.update(square, { contents: 'two' });
+      read.mockClear();
+      const later = await doc.sync.snapshot();
+      expect(
+        later.records.find((record) => record.data?.subtype === 'square')?.data?.contents,
+      ).toBe('two');
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+      await doc.close();
+    }
   });
 
-  test('a write that needs its records takes their path before the sync starts too: a delete, an undo, a reply, a popup', async () => {
+  test('the application cannot mutate the store through a result, event or snapshot', async () => {
+    const source = await openCopy('source-owned');
+    const peer = await openCopy('peer-owned');
+    try {
+      const events: SyncChange[] = [];
+      source.sync.onChange((change) => {
+        events.push(change);
+      });
+      const created = await source.page(pageRef).annotations.create({
+        subtype: 'text',
+        rect: iconRect(10, 10),
+        contents: 'original',
+      });
+      await settled();
+      const expected = await source.sync.snapshot();
+      const payload = await source.sync.snapshot();
+      const result = await peer.sync.apply(payload);
+      const key = expected.records[0]!.key;
+      const ref = structuredClone(await peer.sync.refOf(key));
+      const returnedKey = await source.sync.keyOf(created.annotation.ref);
+      Object.assign(returnedKey!, { name: 'lookup' });
+      Object.assign((await peer.sync.refOf(key))!, { objectNumber: -1 });
+      Object.assign(events[0]!.records[0]!.key, { name: 'event' });
+      Object.assign(payload.records[0]!.key, { name: 'input' });
+      expect(await source.sync.keyOf(created.annotation.ref)).toEqual(key);
+      expect(await peer.sync.refOf(key)).toEqual(ref);
+      expect(await peer.sync.keyOf(ref!)).toEqual(key);
+      Object.assign(created.annotation, { contents: 'caller' });
+      Object.assign(events[0]!.records[0]!.data!, { contents: 'event' });
+      Object.assign(payload.records[0]!.data!, { contents: 'payload' });
+      Object.assign(result.applied[0]!.rev, { n: 1000 });
+      expect(await source.sync.snapshot()).toEqual(expected);
+      await source.page(pageRef).annotations.update(created.annotation.ref, { contents: 'next' });
+      await settled();
+      Object.assign(events[1]!.records[0]!.key, { name: 'updated' });
+      expect(await source.sync.keyOf(created.annotation.ref)).toEqual(key);
+      expect(await peer.sync.snapshot()).toEqual(expected);
+      expect(
+        (await listed(peer, pageRef)).some((annotation) => annotation.contents === 'original'),
+      ).toBe(true);
+    } finally {
+      await source.close();
+      await peer.close();
+    }
+  });
+
+  test('a delete and undo before the first listener preserve the reply and popup records', async () => {
     const quiet = await openCopy('records');
     const page = quiet.page(pageRef);
     const { annotation: circle } = await page.annotations.create({
       subtype: 'circle',
       rect: { x: 200, y: 200, width: 30, height: 30 },
     });
-    expect(keysOnlyWrites()).toBe(1);
+    expect((await quiet.sync.snapshot()).records).toHaveLength(1);
     const { annotation: comment } = await page.annotations.create({
       subtype: 'text',
       rect: iconRect(100, 100),
       contents: 'comment',
     });
-    expect(keysOnlyWrites()).toBe(2);
+    expect((await quiet.sync.snapshot()).records).toHaveLength(2);
     await page.annotations.create({
       subtype: 'text',
       rect: iconRect(100, 100),
@@ -151,7 +188,7 @@ describe('doc.sync before it starts', () => {
     });
     const removed = await page.annotations.delete(circle.ref);
     await quiet.apply({ undoOf: removed.meta.opId });
-    expect(keysOnlyWrites()).toBe(2);
+    expect((await quiet.sync.snapshot()).records).toHaveLength(4);
     await quiet.close();
   });
 
@@ -228,10 +265,9 @@ describe('doc.sync: what a handler gets', () => {
   });
 });
 
-describe('doc.sync: a document that never syncs', () => {
+describe('doc.sync: tracking without a listener', () => {
   test('ends as one that syncs from open: the same writes, then the same records, then the same writes', async () => {
     for (const seed of seedsToRun()) {
-      vi.mocked(keysOnlyChangeOf).mockClear();
       // One with a handler from open, one with none, each on its own engine.
       const heard = await openCopy('heard');
       heard.sync.onChange(() => {});
@@ -306,8 +342,8 @@ describe('doc.sync: a document that never syncs', () => {
           }
         };
         await randomWrites(15);
-        // The document that never synced kept many of them from their keys alone.
-        expect(keysOnlyWrites()).toBeGreaterThan(5);
+        await expectVisibleRecords(quiet, pageRef);
+        expect(await sameAsHeard(quiet)).toEqual(await sameAsHeard(heard));
 
         // Records from elsewhere, later than anything both wrote for their
         // keys: the note's two changes stand over its delete, and bring

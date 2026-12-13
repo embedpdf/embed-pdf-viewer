@@ -1543,6 +1543,7 @@ export class WorkerHost {
       fingerprint,
       () => this.runChange(session, req, signal),
       signal,
+      'page',
     );
     const payload = { tag: 'document.apply' as const, result, replayed: false };
     // A change that wrote nothing needs no save.
@@ -1583,6 +1584,7 @@ export class WorkerHost {
             FILE_SPACE,
           ),
         signal,
+        'file',
       );
     }
     const item = result.items[0];
@@ -1621,6 +1623,7 @@ export class WorkerHost {
     fingerprint: string,
     run: () => AppliedChange<C>,
     signal: AbortSignal,
+    space: 'file' | 'page',
   ): ChangeResult<C> {
     const ledger = changeLedgerOf(session);
     const sync = syncTrackerOf(session);
@@ -1629,7 +1632,7 @@ export class WorkerHost {
       const applied = run();
       // What the write sends, worked out in its transaction: a refusal
       // there refuses the write.
-      sync?.noteChange(opId, applied.items, signal);
+      sync?.noteChange(opId, applied.items, signal, space);
       const result = resultOf(session, applied);
       // Kept in the space it answers in (KeptResult).
       ledger.keepApplied(

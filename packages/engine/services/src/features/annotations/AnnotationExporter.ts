@@ -107,11 +107,11 @@ export class AnnotationResourceCollector extends BundleResources {
   }
 
   /** The resources `data` names, by role. */
-  of(data: Annotation<PdfCoordinates>): AnnotationBundleItem<PdfCoordinates>['resources'] {
+  of(data: Pick<Annotation, 'ref' | 'subtype'>): AnnotationBundleItem<PdfCoordinates>['resources'] {
     const roles = ANNOTATION_RESOURCE_ROLES[data.subtype];
     if (!roles) return {};
     const { fn } = this.runtime;
-    const annotPtr = this.rawHandleOf(data);
+    const annotPtr = openAnnotRaw(this.runtime, this.session, data.ref);
     try {
       const found: Partial<Record<AnnotationResourceRole, ResourceId>> = {};
       if (roles.appearance) {
@@ -126,12 +126,6 @@ export class AnnotationResourceCollector extends BundleResources {
     } finally {
       fn.FPDFPage_CloseAnnot(annotPtr);
     }
-  }
-
-  // The annotation a read returned, through the page's /Annots: no page is
-  // loaded.
-  private rawHandleOf(data: Annotation<PdfCoordinates>): Ptr {
-    return openAnnotRaw(this.runtime, this.session, data.ref);
   }
 
   // A stamp placing a drawing exports the drawing, once however many stamps

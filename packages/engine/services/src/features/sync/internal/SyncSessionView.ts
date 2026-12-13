@@ -9,8 +9,8 @@ import {
   type Annotation,
   type AnnotationRef,
   type BundleLimits,
+  type DocumentEventInit,
   type PdfCoordinates,
-  type ResourceId,
   type SyncDocumentView,
   type SyncKey,
   type SyncRecord,
@@ -18,6 +18,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import type { SyncRecordStore } from './SyncRecordStore';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { AnnotationResourceCollector } from '../../annotations/AnnotationExporter';
 import { RawAnnotationReader } from '../../annotations/RawAnnotationReader';
@@ -52,6 +53,8 @@ export interface SyncGone {
 export class SyncSessionView implements SyncDocumentView {
   private readonly pages = new Map<number, Annotation[]>();
   private readonly shown = new Map<string, SyncShown | null>();
+  private readonly writtenByRef = new Map<string, Annotation>();
+  private prior?: SyncRecordStore;
   private readonly boxOf;
   /** The bytes of each resource this view read, by id. */
   readonly resources: AnnotationResourceCollector;
@@ -67,9 +70,38 @@ export class SyncSessionView implements SyncDocumentView {
     this.resources = new AnnotationResourceCollector(runtime, session, UNLIMITED);
   }
 
+  /** Use final values from simple writes and known parents from the prior store. */
+  useWriteResults(
+    events: readonly DocumentEventInit[],
+    space: 'file' | 'page',
+    prior: SyncRecordStore,
+  ): void {
+    const written: Annotation[] = [];
+    for (const event of events) {
+      if (event.type !== 'annotations.created' && event.type !== 'annotations.updated') return;
+      if (event.annotation.subtype === 'popup') return;
+      written.push(event.annotation);
+    }
+    for (const annotation of written) {
+      const current =
+        space === 'page'
+          ? annotation
+          : pageAnnotationOf(
+              annotation as unknown as Annotation<PdfCoordinates>,
+              this.boxOf(annotation.page),
+              this.boxOf,
+            );
+      this.writtenByRef.set(annotationKey(current.ref), current);
+    }
+    this.prior = prior;
+  }
+
   shownOf(key: string): SyncShown | null {
     if (this.shown.has(key)) return this.shown.get(key)!;
     const ref = this.table.refOfKey(key);
+    const known =
+      ref && !this.writtenByRef.has(annotationKey(ref)) ? this.prior?.get(key) : undefined;
+    if (known?.data) return { data: known.data, resources: known.resources };
     const annotation = ref ? this.read(ref) : null;
     const shown = annotation ? this.shownOfAnnotation(annotation) : null;
     this.shown.set(key, shown);
@@ -106,6 +138,8 @@ export class SyncSessionView implements SyncDocumentView {
 
   /** The annotation `ref` names as the document holds it now, in page space; `null` when it is gone. */
   read(ref: AnnotationRef): Annotation | null {
+    const written = this.writtenByRef.get(annotationKey(ref));
+    if (written) return written;
     let pageAnnotations: Annotation[];
     try {
       pageAnnotations = this.pageOf(ref.page.objectNumber);
@@ -127,11 +161,7 @@ export class SyncSessionView implements SyncDocumentView {
   resourcesOf(annotation: Annotation): SyncRecord['resources'] {
     if (!ANNOTATION_RESOURCE_ROLES[annotation.subtype]) return {};
     if (!this.read(annotation.ref)) return this.table.lastKnownOf(annotation.ref)?.resources ?? {};
-    // The collector reads the subtype and opens the ref: the place of a
-    // read doesn't matter to it.
-    return this.resources.of(annotation as unknown as Annotation<PdfCoordinates>) as Readonly<
-      Partial<Record<string, ResourceId>>
-    >;
+    return this.resources.of(annotation);
   }
 
   /** The key the document shows `ref` under; `null` when it shows another annotation under that key, or none. */
@@ -157,6 +187,8 @@ export class SyncSessionView implements SyncDocumentView {
 
   /** A write changed `page`: read it again. */
   forget(page: number): void {
+    this.prior = undefined;
+    this.writtenByRef.clear();
     this.pages.delete(page);
     this.shown.clear();
   }
