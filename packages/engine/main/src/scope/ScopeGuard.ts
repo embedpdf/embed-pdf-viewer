@@ -15,6 +15,8 @@ import {
   type DocCapability,
   type DocumentFieldLock,
   type DocumentProtection,
+  type SyncAuthor,
+  type SyncAuthorContext,
   EngineError,
   EngineErrorCode,
   expandRawScope,
@@ -229,6 +231,15 @@ export class ScopeGuard {
    */
   changeAuthority(): ChangeAuthority {
     return { ...this.annotationAuthority(), protection: this.protection };
+  }
+
+  /** The app identifies the writer. Only the open document supplies its restrictions. */
+  syncAuthorContext(author: SyncAuthor): SyncAuthorContext {
+    return {
+      author: structuredClone(author),
+      permissionFlags: this.ctx.permissionFlags,
+      protection: this.protection,
+    };
   }
 
   /** Throws `ProtectedDocument` when a signature forbids annotation writes. */

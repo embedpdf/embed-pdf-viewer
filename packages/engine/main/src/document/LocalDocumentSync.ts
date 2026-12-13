@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  assertSyncInput,
   EngineError,
   EngineErrorCode,
   SYNC_CHANGE_FORMAT,
@@ -20,6 +21,7 @@ import {
   type ResourceId,
   type SyncApplyOptions,
   type SyncApplyResult,
+  type SyncAuthorContext,
   type SyncChange,
   type SyncChangeHandler,
   type SyncKey,
@@ -243,12 +245,23 @@ export class LocalDocumentSync implements DocumentSync {
       );
     }
     let table: LocalSyncTable;
+    let author: SyncAuthorContext | undefined;
     try {
       table = this.requireTable();
-      // Trusted records keep attribution that isn't the session's, as a restoring import does.
+      // Receiving another person's edits is an import even when the app
+      // asks the worker to check the writer's own rights too.
       this.guard.assertCapability('doc.annotate.modify');
       this.guard.assertCapability('doc.annotate.import');
-      assertEveryResource(change);
+      if ('author' in options) {
+        // An unsuccessful lookup must never turn a checked apply into a trusted restore.
+        if (!options.author)
+          throw new EngineError(EngineErrorCode.InvalidArg, 'missing sync author');
+        author = this.guard.syncAuthorContext(options.author);
+        assertSyncInput(change);
+        change = { ...change, base: { ...change.base }, records: structuredClone(change.records) };
+      } else {
+        assertEveryResource(change);
+      }
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }
@@ -266,6 +279,7 @@ export class LocalDocumentSync implements DocumentSync {
               opId,
               docId,
               base: change.base,
+              ...(author ? { author } : {}),
               records: [...change.records],
               resources,
             },

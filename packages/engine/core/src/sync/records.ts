@@ -43,6 +43,8 @@ export interface SyncLocalContext {
    * flag.
    */
   annotationOf(ref: AnnotationRef): Annotation | null;
+  /** The note whose open flag a new popup changed. Linking alone needs no note record. */
+  noteChangedByPopup?(popup: AnnotationRef): AnnotationRef | undefined;
   /** The ids of the bytes beside an annotation: a stamp's drawing, an attached file. */
   resourcesOf(
     annotation: Annotation,
@@ -174,7 +176,7 @@ export function localKeyAssignmentsOf(
 /** Use the same key rules for local edits whether or not the document can exchange records. */
 function localWritesOf(
   events: readonly (DocumentEvent | DocumentEventInit)[],
-  context: KeyContext,
+  context: KeyContext & Pick<SyncLocalContext, 'noteChangedByPopup'>,
   annotationOf?: SyncLocalContext['annotationOf'],
 ): SyncLocalWrites {
   // A removed annotation keeps its key for the links of what waits for it.
@@ -202,6 +204,15 @@ function localWritesOf(
   const restored = new Map<string, SyncKey>();
   const unlinked = new Map<string, SyncKey>();
 
+  // A popup's shared open flag travels on the note. Undoing a move
+  // can change the note the popup just left.
+  const writeNote = (ref: AnnotationRef) => {
+    const note = annotationOf?.(ref);
+    if (note?.subtype !== 'text') return;
+    const key = keyOf(ref);
+    if (key) write(key, note);
+  };
+
   for (const event of events) {
     switch (event.type) {
       case 'annotations.created': {
@@ -213,7 +224,12 @@ function localWritesOf(
             : context.mintName();
         const key: SyncKey = { kind: 'named', page: annotation.ref.page, name };
         assign(annotation.ref, key);
-        if (annotationOf) write(key, annotation);
+        if (!annotationOf) break;
+        write(key, annotation);
+        if (annotation.subtype === 'popup') {
+          const note = context.noteChangedByPopup?.(annotation.ref);
+          if (note) writeNote(note);
+        }
         break;
       }
       case 'annotations.updated': {
@@ -222,9 +238,12 @@ function localWritesOf(
         const current = isSynced(annotation) ? keyOf(annotation.ref) : null;
         if (!current) break;
         write(current, annotation);
-        const note = sharedOpenNoteOf(annotation, event.meta.changedRefs, annotationOf);
-        const noteKey = note ? keyOf(note.ref) : null;
-        if (note && noteKey) write(noteKey, note);
+        if (annotation.subtype === 'popup') {
+          for (const ref of event.meta.changedRefs) {
+            if (annotationKey(ref) === annotationKey(annotation.ref)) continue;
+            writeNote(ref);
+          }
+        }
         break;
       }
       case 'annotations.deleted': {
@@ -320,20 +339,4 @@ export function syncAnnotationOf(
 /** Whether an annotation of this kind travels in sync: widgets travel with their field. */
 function isSynced(annotation: Annotation): boolean {
   return annotation.subtype !== 'widget' && annotation.subtype !== 'unsupported';
-}
-
-/**
- * The note whose open flag a popup's update wrote: a note and its popup
- * share one `/Open`, and the update names the note among what it changed.
- */
-function sharedOpenNoteOf(
-  annotation: Annotation,
-  changedRefs: readonly AnnotationRef[],
-  annotationOf: SyncLocalContext['annotationOf'],
-): Annotation | null {
-  if (annotation.subtype !== 'popup' || !annotation.parent) return null;
-  const parentKey = annotationKey(annotation.parent);
-  if (!changedRefs.some((ref) => annotationKey(ref) === parentKey)) return null;
-  const note = annotationOf(annotation.parent);
-  return note?.subtype === 'text' ? note : null;
 }

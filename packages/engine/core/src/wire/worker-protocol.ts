@@ -44,13 +44,13 @@ import type { FormFieldRef, FormWidget } from '../identity/FormFieldRef';
 import type { ObjectNumberRange } from '../identity/ObjectNumbers';
 import type { PageRef } from '../identity/PageRef';
 import type { AnnotationFlattenResult } from '../mutation/AnnotationFlattenResult';
-import type { Change, ChangeItem, ChangeResult, RecordedChange } from '../mutation/Change';
 import type {
   AnnotationCreateResult,
   AnnotationDeleteResult,
   AnnotationReorderResult,
   AnnotationUpdateResult,
 } from '../mutation/AnnotationMutationResults';
+import type { Change, ChangeItem, ChangeResult, RecordedChange } from '../mutation/Change';
 import type { CustomMetadataUpdateResult } from '../mutation/CustomMetadataUpdateResult';
 import type {
   FormFieldCreateResult,
@@ -65,9 +65,9 @@ import type {
   FormWidgetUpdateResult,
   FormWidgetDeleteResult,
 } from '../mutation/FormMutationResults';
+import type { AnnotationPosition, FieldPosition } from '../mutation/ListPosition';
 import type { MetadataUpdateResult } from '../mutation/MetadataUpdateResult';
 import type { PageFlattenResult, PageFlattenUsage } from '../mutation/PageFlattenResult';
-import type { AnnotationPosition, FieldPosition } from '../mutation/ListPosition';
 import type { PageNameResult } from '../mutation/PageNameResult';
 import type { PageScaleResult } from '../mutation/PageScaleResult';
 import type { RedactionApplyResult, RedactionApplyScope } from '../mutation/RedactionApplyResult';
@@ -89,15 +89,16 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
+import type { SyncAuthorContext } from '../sync/rights';
 import type { SyncApplyResult, SyncBase, SyncKey, SyncRecord } from '../sync/types';
 import type { WireAnnotationBundle } from '../transfer/AnnotationBundle';
 import type { AnnotationImportResult } from '../transfer/annotationImport';
 import type { BundleImportPages, ResourceId } from '../transfer/bundle';
+import type { BundleLimits } from '../transfer/bundleLimits';
+import type { AnnotationExportSelection } from '../transfer/exportSelection';
 import type { WireFormBundle } from '../transfer/FormBundle';
 import type { FormExportSelection } from '../transfer/formExport';
 import type { FormImportResult, FormValuesImportResult } from '../transfer/formImport';
-import type { BundleLimits } from '../transfer/bundleLimits';
-import type { AnnotationExportSelection } from '../transfer/exportSelection';
 
 /**
  * Wire protocol used between an Engine-side queue and any Worker host
@@ -182,6 +183,8 @@ export interface OpenFatMemoryWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Prefix for names and keys generated for new annotations. */
+  annotationNamePrefix?: string;
   /** Keep the document's sync: its keys, and the records of each local write. */
   sync?: SyncOpenRequest;
 }
@@ -224,6 +227,8 @@ export interface OpenLayerMemoryBaseWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Prefix for names and keys generated for new annotations. */
+  annotationNamePrefix?: string;
   /** Keep the document's sync: its keys, and the records of each local write. */
   sync?: SyncOpenRequest;
 }
@@ -255,6 +260,8 @@ export interface OpenLayerFileBaseWorkerRequest {
   objectNumbers?: 'session' | 'caller';
   /** Object numbers to hand this session as it opens (`'session'` only); the result has them. */
   reserveObjectNumbers?: number;
+  /** Prefix for names and keys generated for new annotations. */
+  annotationNamePrefix?: string;
   /** Keep the document's sync: its keys, and the records of each local write. */
   sync?: SyncOpenRequest;
 }
@@ -540,15 +547,8 @@ export interface AnnotationsCreateWorkerRequest<
    */
   resources?: WireAnnotationResources;
   artifactPath?: string;
-  /**
-   * Identity to stamp on the newly created annotation:
-   *   - `displayName` → /T (PDF author field)
-   *   - `userId` / `groupId` → /EMBD_Metadata/{UserID,GroupID,CreatedBy,UpdatedBy}
-   * Optional — when absent (engine-local with no identity, anonymous tests),
-   * the worker still stamps the standard /M (modification date) but skips
-   * EMBD_Metadata.
-   */
-  actor?: AnnotationActor;
+  /** The creator's identity and grants. A popup may also edit its note's open flag. */
+  authority: AnnotationAuthority;
 }
 
 export interface AnnotationsUpdateWorkerRequest<
@@ -742,7 +742,7 @@ export interface AnnotationsImportWorkerRequest extends WriteJobFields {
 
 /**
  * Records written elsewhere, applied to a session that keeps its sync
- * (`doc.sync.apply`), trusted. Each resource's buffer is on the transfer
+ * (`doc.sync.apply`). Each resource's buffer is on the transfer
  * list. Records are page space, as the records of local writes are.
  */
 export interface SyncApplyWorkerRequest extends WriteJobFields {
@@ -753,6 +753,8 @@ export interface SyncApplyWorkerRequest extends WriteJobFields {
   layerName?: string;
   /** The file the records belong to: refused, with nothing applied, when the document is on another. */
   base: SyncBase;
+  /** Check records inside the write. Omitted for a trusted restore. */
+  author?: SyncAuthorContext;
   records: SyncRecord[];
   resources: Record<ResourceId, ArrayBuffer>;
   /** The limits the records must stay within; the defaults otherwise. */

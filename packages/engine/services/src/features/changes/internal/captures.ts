@@ -1,6 +1,7 @@
 import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
+import { IGNORED_METADATA_STRINGS } from './undoComparison';
 import { withScratch } from '../../../runtime/memory/scratch';
 import { withUtf16String } from '../../../runtime/memory/strings';
 import { U64_BYTES, pokeU64 } from '../../../runtime/memory/u64';
@@ -71,7 +72,8 @@ export function exportDict(
 
 /**
  * The dictionary `objectNumber` as bytes a guard compares: without
- * `skipKeys`, and under `deepKeys` the objects the layer holds, each stream
+ * `skipKeys` or the last editor on the object and its /Annots. Under
+ * `deepKeys` the capture includes the objects the layer holds, each stream
  * as it reads. They stay the same while it reads the same, also after a save
  * encoded its streams again or the layer learned its file's hash; never
  * imported.
@@ -89,6 +91,7 @@ export function canonicalDict(
       objectNumber,
       deepKeys.join(' '),
       skipKeys.join(' '),
+      IGNORED_METADATA_STRINGS,
       sizePtr,
     ),
   );

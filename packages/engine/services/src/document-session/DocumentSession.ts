@@ -1,6 +1,7 @@
 import {
   EngineError,
   EngineErrorCode,
+  generateUuidV7,
   OBJECT_NUMBER_CEILING,
   OBJECT_NUMBER_ISSUE_LIMIT,
   isValidPageObjectNumber,
@@ -118,6 +119,14 @@ export class DocumentSession {
    * main-thread guard subtracts the matching capabilities.
    */
   signedDocumentPolicy: SignedDocumentPolicy = 'protect';
+  /** Chosen at open and shared by every handle, including after unlocking. */
+  annotationNamePrefix = '';
+
+  /** A fresh /NM or a separate sync key for a caller-named annotation. */
+  mintAnnotationName(): string {
+    return this.annotationNamePrefix + generateUuidV7();
+  }
+
   /** The password the document was opened with; signing candidates open with the same one. */
   password: string | null = null;
   /**

@@ -1,6 +1,7 @@
 import {
   type SignedDocumentPolicy,
   AbortablePromise,
+  assertAnnotationNamePrefix,
   checkCapability,
   CONTINUOUS_RENDER_POLICY,
   permissionFlagsOf,
@@ -131,11 +132,12 @@ export class LocalEngine implements LocalEngineContract {
     // the file is loaded, as the cloud refuses the token at `/head`.
     // (`pdf.permissions` grants it, and an omitted scope means every one.)
     try {
+      assertAnnotationNamePrefix(options?.annotationNamePrefix);
       if (options?.scope && !checkCapability('doc.open', options.scope, permissionFlagsOf(null))) {
         return AbortablePromise.rejectReason(new PermissionDenied('doc.open', 'engine-local'));
       }
     } catch (error) {
-      return AbortablePromise.rejectReason(error); // an invalid scope string
+      return AbortablePromise.rejectReason(error);
     }
 
     // Capture the choice before a queued open builds its worker request.
@@ -198,6 +200,7 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            annotationNamePrefix: options?.annotationNamePrefix,
             ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           transfer,
@@ -236,6 +239,7 @@ export class LocalEngine implements LocalEngineContract {
             password,
             signedDocumentPolicy,
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            annotationNamePrefix: options?.annotationNamePrefix,
             ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           [buffer],
@@ -281,6 +285,7 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
+            annotationNamePrefix: options?.annotationNamePrefix,
             ...(options?.sync ? { sync: { session: sessionId } } : {}),
           },
           transfer,

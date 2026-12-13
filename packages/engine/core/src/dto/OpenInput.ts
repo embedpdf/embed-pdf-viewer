@@ -177,6 +177,16 @@ export interface OpenOptions {
   sync?: boolean;
 
   /**
+   * Local engine only. Prefix generated names and sync keys for annotations.
+   * Existing names, names supplied by the app and form widget names stay as they are.
+   * For peers that can receive an edit before its create, give each author a
+   * distinct prefix such as `alice:`. No prefix may start with another author's
+   * prefix. Pass the same value as `author.namePrefix` on receipt. Otherwise a
+   * create with a mismatched key waits for an owner that may never arrive.
+   */
+  annotationNamePrefix?: string;
+
+  /**
    * The PDF's own password (user or owner), for every input kind. Without
    * one a password-protected file opens locked (see
    * `security.passwordPrompt`); with a wrong one it opens locked too, and

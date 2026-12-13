@@ -19,6 +19,8 @@ export type {
   SyncUnansweredWrite,
   SyncUnconfirmedRecord,
 } from './sync/state';
+export { assertSyncInput } from './sync/codec';
+export { assertAnnotationNamePrefix } from './sync/rights';
 export { emptySyncState, highestSeenOf } from './sync/state';
 export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
 export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';

@@ -1,5 +1,6 @@
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { AbortablePromise } from '../promise/AbortablePromise';
+import type { SyncAuthor } from '../sync/rights';
 import type { SyncApplyResult, SyncChange, SyncKey, SyncSnapshot } from '../sync/types';
 
 /**
@@ -20,6 +21,19 @@ export interface SyncApplyOrigin {
 }
 
 export interface SyncApplyOptions {
+  /**
+   * Check every record as this author. Supply the identity, grants and optional
+   * name prefix from the app's authenticated session for the writer. Never take
+   * them from the incoming records. A user id is required. Omit for a trusted
+   * restore, including snapshots with more than one author. An explicitly
+   * undefined author is refused, so a failed lookup cannot grant trust.
+   *
+   * For a new key, the checked author becomes the owner. Use
+   * `annotations.import(bundle, { attribution: 'stamp' })` for a user's own
+   * copies. Distribute a restore that preserves the bundle's owners through
+   * a trusted source and omit `author` when applying it.
+   */
+  readonly author?: SyncAuthor;
   /** What the events of the apply say of who made it. */
   readonly origin?: SyncApplyOrigin;
 }
@@ -65,15 +79,21 @@ export interface DocumentSync {
    */
   onChange(handler: SyncChangeHandler): () => void;
   /**
-   * Applies records written elsewhere, trusted: each as its writer wrote
-   * it, its attribution kept. A record replaces what stands for its key
-   * only when its revision is later. The writes are published as another
-   * session's (`origin.kind: 'remote'`) and keep no undo.
+   * Applies records written elsewhere. By default a trusted import keeps its
+   * attribution. With `author`, the worker checks ownership and scope, stamps
+   * accepted writes and reports refused records in `dropped`. The result
+   * identifies the submitted records. A snapshot holds the accepted values.
+   * Only a later revision replaces a record. The writes are published as
+   * another session's (`origin.kind: 'remote'`) and keep no undo.
    *
-   * Needs `doc.annotate.modify` and `doc.annotate.import`. Refused with
-   * `Conflict` (`details.reason: 'other-version'`) when the change's `base`
-   * is not this document's, its saved layer included, and nothing is
-   * applied.
+   * Both paths require `doc.annotate.modify` and `doc.annotate.import` on
+   * the receiving handle. Restrict a reviewer's local writes with
+   * `annotations:create:self`, `annotations:update:self` and
+   * `annotations:delete:self`. Each filter narrows only its own action.
+   *
+   * A different file or saved layer rejects the entire call with `Conflict`
+   * and `details.reason === 'other-version'`. Both paths validate waiting
+   * replies before retaining them, even if the parent has yet to arrive.
    */
   apply(
     change: SyncChange | SyncSnapshot,

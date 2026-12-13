@@ -5,6 +5,7 @@
  */
 import type { SyncAnnotation, SyncExisting, SyncOwner, SyncRecord } from './types';
 import { authorizeAnnotationCreate, authorizeAnnotationUpdate } from '../auth/scope/authority';
+import { validateScopeArray } from '../auth/scope/parser';
 import { checkCollab, collabTargetOf } from '../auth/scope/resolver';
 import type { PdfPermissionFlags, Identity, AnnotationActor } from '../auth/scope/types';
 import { EngineError } from '../errors/EngineError';
@@ -49,14 +50,29 @@ export type SyncRightsVerdict =
   /** It would create an annotation under a name its author may not create: it waits for one to be there. */
   | { readonly status: 'unconfirmed' };
 
-/** `InvalidArg` unless the author has a user id. An apply checks it once, before any record. */
+export function assertAnnotationNamePrefix(prefix: string | undefined): void {
+  if (prefix !== undefined && (typeof prefix !== 'string' || !prefix || prefix.includes('\0'))) {
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      'an annotation name prefix must be nonempty text without a null character',
+    );
+  }
+}
+
+/** Refuse an incomplete author or invalid grants before checking any record. */
 export function assertSyncAuthor(context: SyncAuthorContext): void {
-  if (!context.author.identity.userId) {
+  const author = context.author;
+  if (typeof author?.identity?.userId !== 'string' || !author.identity.userId.trim()) {
     throw new EngineError(
       EngineErrorCode.InvalidArg,
       'a sync author needs a user id: who last changed an annotation is the author of the record',
     );
   }
+  if (!Array.isArray(author.scope) || author.scope.some((entry) => typeof entry !== 'string')) {
+    throw new EngineError(EngineErrorCode.InvalidArg, 'a sync author needs a scope array');
+  }
+  validateScopeArray(author.scope);
+  assertAnnotationNamePrefix(author.namePrefix);
 }
 
 /**
@@ -72,8 +88,9 @@ export function assertSyncAuthor(context: SyncAuthorContext): void {
  * - With none, a record with data creates the annotation: with a name
  *   prefix only under a name that starts with it, and under any other
  *   name it waits. A delete of an annotation that isn't there removes
- *   nothing: under the author's own prefix, or with no prefix, it is
- *   applied, as the author's own; under another name it waits.
+ *   nothing but can suppress a later delivery of the create. Under the
+ *   author's own prefix, or with no prefix, it needs permission to delete
+ *   their own annotation. Under another prefix it waits.
  * - A delete is checked for the annotation it names only: what goes with
  *   it was decided where the delete was made.
  */
@@ -95,11 +112,12 @@ export function checkSyncRecord(
   const data = record.data;
   try {
     if (data === null) {
+      // Even before a create arrives, a delete would prevent it from showing.
+      const target = owner ?? ownerAs(author);
       if (
-        owner &&
         !checkCollab(
           'delete',
-          collabTargetOf(owner),
+          collabTargetOf(target),
           author.scope,
           author.identity,
           context.permissionFlags,
@@ -107,7 +125,7 @@ export function checkSyncRecord(
       ) {
         return { status: 'refused', reason: 'permission-denied' };
       }
-      return { status: 'allowed', record: { ...rest, owner: owner ?? ownerAs(author) } };
+      return { status: 'allowed', record: { ...rest, owner: target } };
     }
     if (!owner) {
       const actor = authorizeAnnotationCreate(authority, data.subtype, data.groupId ?? undefined);

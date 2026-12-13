@@ -13,6 +13,7 @@ import {
   type SyncChange,
   type SyncKey,
   type SyncRecord,
+  type SyncSnapshot,
 } from './types';
 import { ANNOTATION_RESOURCE_ROLE_NAMES } from '../annotation/resources';
 import { EngineError } from '../errors/EngineError';
@@ -30,10 +31,13 @@ export interface SyncTransferOptions {
   readonly limits?: BundleLimits;
 }
 
-type Payload = 'change' | 'answer';
+type Payload = 'change' | 'answer' | 'snapshot';
 
-const CHANGE_FIELDS = ['format', 'version', 'base', 'opId', 'records', 'resources'] as const;
-const ANSWER_FIELDS = ['records', 'none', 'resources'] as const;
+const PAYLOAD_FIELDS: Record<Payload, readonly string[]> = {
+  change: ['format', 'version', 'base', 'opId', 'records', 'resources'],
+  snapshot: ['base', 'records', 'resources'],
+  answer: ['records', 'none', 'resources'],
+};
 const RECORD_FIELDS = ['type', 'key', 'rev', 'data', 'owner', 'resources'] as const;
 const RESOURCE_ID_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -41,6 +45,17 @@ const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const RESOURCE_ENTRY_CHARACTERS = 81;
 /** The text's own keys and punctuation. */
 const ENVELOPE_CHARACTERS = 512;
+
+/**
+ * Check an author's change or snapshot before copying its resources to
+ * the worker. The worker verifies the hashes of the bytes it receives.
+ */
+export function assertSyncInput(input: SyncChange | SyncSnapshot): void {
+  if (!isRecord(input) || !isRecord(input.resources)) invalid('change', 'missing resources');
+  const payload =
+    'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
+  assertManifest(payload, input, sizesOf(input.resources), DEFAULT_BUNDLE_LIMITS);
+}
 
 /**
  * The JSON of `change`. Its shape and limits are checked first, so no text
@@ -162,9 +177,9 @@ function assertManifest(
   limits: BundleLimits,
 ): asserts value is Record<string, unknown> {
   if (!isRecord(value)) invalid(payload, 'it is not an object');
-  const fields = payload === 'change' ? CHANGE_FIELDS : ANSWER_FIELDS;
+  const fields = PAYLOAD_FIELDS[payload];
   for (const field of Object.keys(value)) {
-    if (!(fields as readonly string[]).includes(field)) {
+    if (!fields.includes(field)) {
       invalid(payload, `it has an unknown field '${field}'`);
     }
   }
@@ -175,11 +190,11 @@ function assertManifest(
     if (value.version !== SYNC_CHANGE_VERSION) {
       invalid(payload, `unknown version ${JSON.stringify(value.version)}`);
     }
-    assertBase(value.base);
     if (typeof value.opId !== 'string' || value.opId.length === 0) {
       invalid(payload, 'its opId is not a string');
     }
   }
+  if (payload !== 'answer') assertBase(value.base);
   const { records } = value;
   if (!Array.isArray(records)) invalid(payload, 'records is not a list');
   const none = payload === 'answer' ? value.none : [];

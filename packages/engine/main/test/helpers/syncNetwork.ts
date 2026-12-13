@@ -70,6 +70,7 @@ export class Random {
 }
 
 let opened = 0;
+const identityOf = (index: number) => ({ userId: `user-${index}`, displayName: `User ${index}` });
 
 export class SyncNetwork {
   /** Changes not yet delivered, oldest first. */
@@ -80,6 +81,7 @@ export class SyncNetwork {
   private constructor(
     readonly devices: LocalDocumentHandle[],
     readonly page: PageRef,
+    private readonly mode: 'trusted' | 'checked',
   ) {
     this.sent = devices.map(() => []);
     devices.forEach((device, from) => {
@@ -98,6 +100,7 @@ export class SyncNetwork {
     bytes: Uint8Array,
     page: PageRef,
     count: number,
+    mode: 'trusted' | 'checked' = 'trusted',
   ): Promise<SyncNetwork> {
     const devices: LocalDocumentHandle[] = [];
     for (let index = 0; index < count; index++) {
@@ -107,12 +110,12 @@ export class SyncNetwork {
           {
             sync: true,
             scope: ['*'],
-            identity: { userId: `user-${index}`, displayName: `User ${index}` },
+            identity: identityOf(index),
           },
         ),
       );
     }
-    return new SyncNetwork(devices, page);
+    return new SyncNetwork(devices, page, mode);
   }
 
   /**
@@ -136,7 +139,12 @@ export class SyncNetwork {
     const at = this.pending.indexOf(message);
     if (at >= 0 && !again) this.pending.splice(at, 1);
     const device = this.devices[message.to]!;
-    const result = await device.sync.apply(message.change);
+    const result = await device.sync.apply(
+      message.change,
+      this.mode === 'checked'
+        ? { author: { identity: identityOf(message.from), scope: ['*'] } }
+        : {},
+    );
     await expectVisibleRecords(device, this.page);
     await settled();
     return result;

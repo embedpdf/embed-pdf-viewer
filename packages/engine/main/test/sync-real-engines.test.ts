@@ -543,6 +543,48 @@ describe('doc.sync with no server, on real engines', () => {
     }
   });
 
+  describe.each(['trusted', 'checked'] as const)('popup creation with %s delivery', (mode) => {
+    test.each([
+      { before: false, requested: true },
+      { before: true, requested: false },
+      { before: false, requested: false },
+      { before: true, requested: undefined },
+    ])('note open $before, popup open $requested', async ({ before, requested }) => {
+      const net = await SyncNetwork.open(engine, original, pageRef, 2, mode);
+      try {
+        const { changes: notes } = await net.edit(0, (_, page) =>
+          page.annotations.create({ subtype: 'text', rect: iconRect(100, 100), open: before }),
+        );
+        const note = keysOf(notes[0])[0]!;
+        await net.deliverAll(new Random(1));
+        const { changes } = await net.edit(1, async (doc, page) =>
+          page.annotations.create({
+            subtype: 'popup',
+            rect: { x: 200, y: 200, width: 120, height: 60 },
+            parent: await refAt(doc, note),
+            open: requested,
+          }),
+        );
+        const popup = keysOf(changes[0])[0]!;
+        const open = requested ?? before;
+        expect(keysOf(changes[0])).toEqual(open === before ? [popup] : [popup, note]);
+        expect(changes[0]!.records[0]!.data).not.toHaveProperty('open');
+        await net.deliverAll(new Random(2));
+        await net.expectConverged();
+        for (const device of net.devices) {
+          expect(await shownAt(device, pageRef, note)).toMatchObject({
+            open,
+            userId: 'user-0',
+            modifiedBy: open === before ? 'user-0' : 'user-1',
+          });
+          expect(await shownAt(device, pageRef, popup)).toMatchObject({ open });
+        }
+      } finally {
+        await net.close();
+      }
+    });
+  });
+
   test('opening a popup attributes its note to the opener and undo restores the exact attribution', async () => {
     const net = await network(2);
     try {

@@ -131,6 +131,13 @@ describe('checkSyncRecord', () => {
     ).toBe('unconfirmed');
   });
 
+  it('requires delete rights even for a key whose create has not arrived', () => {
+    const deletion = record(named('ben-1'), null);
+    expect(
+      checkSyncRecord(deletion, null, context('ben', ['annotations:create:self'], 'ben-')),
+    ).toEqual({ status: 'refused', reason: 'permission-denied' });
+  });
+
   it('refuses a create in a group the author may not set', () => {
     expect(
       checkSyncRecord(
