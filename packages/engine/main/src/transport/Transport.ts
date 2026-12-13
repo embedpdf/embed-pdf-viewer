@@ -13,7 +13,7 @@ import type { WirePack, WorkerRequest, WorkerResponse } from '@embedpdf/engine-c
  * is no thread boundary to cross.
  */
 export interface Transport {
-  /** Send a request to the host. May be sync or async transport. */
+  /** Throw if a job cannot be sent. Once accepted, even a buffered job owes one response. */
   send(pack: WirePack<WorkerRequest>): void;
 
   /**

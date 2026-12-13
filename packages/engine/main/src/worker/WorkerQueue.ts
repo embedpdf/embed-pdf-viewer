@@ -307,7 +307,14 @@ export class WorkerQueue implements JobQueue {
       }
       job.sent = true;
       this.inFlight += 1;
-      this.transport.send(job.pack!);
+      try {
+        this.transport.send(job.pack!);
+      } catch (error) {
+        // The worker never received this job, so no reply can release its slot.
+        this.inFlight -= 1;
+        this.remove(job);
+        job.reject(error);
+      }
     }
   }
 

@@ -7,7 +7,6 @@
  * when the next job is picked (the order itself: job-order.test.ts). And a
  * running read giving way to a job that clearly outranks it.
  */
-import { describe, expect, test } from 'vitest';
 import {
   AbortError,
   wirePack,
@@ -18,8 +17,10 @@ import {
   type WorkerResponse,
   type WorkingSetPage,
 } from '@embedpdf/engine-core/runtime';
-import { WorkerQueue } from '../src/worker/WorkerQueue';
+import { describe, expect, test } from 'vitest';
+
 import type { Transport } from '../src/transport/Transport';
+import { WorkerQueue } from '../src/worker/WorkerQueue';
 
 function fakeTransport() {
   const sent: WorkerRequest[] = [];
@@ -65,6 +66,36 @@ const open = (docId: string) => ({
 });
 
 describe('WorkerQueue', () => {
+  test.each(['immediate', 'async', 'waiting'])(
+    'releases the slot after a failed send (%s)',
+    async (when) => {
+      const { transport, sent, answer } = fakeTransport();
+      const send = transport.send;
+      const failure = new Error('send failed');
+      transport.send = (pack) => {
+        if (pack.payload.kind === 'open.fatMem') throw failure;
+        send(pack);
+      };
+      const queue = new WorkerQueue(transport);
+      const first = when === 'waiting' ? queue.enqueue(job('first')) : null;
+      const bad = open('next');
+      const failed = queue.enqueue(
+        when === 'async'
+          ? { line: { effect: 'open', docId: 'next' }, buildPack: async (id) => bad.buildPack(id) }
+          : bad,
+      );
+      const next = queue.enqueue(job('next'));
+      if (first) {
+        answer(sent[0]!.jobId);
+        await first;
+      }
+      await expect(failed).rejects.toBe(failure);
+      expect(sent.at(-1)).toMatchObject({ docId: 'next' });
+      answer(sent.at(-1)!.jobId);
+      await next;
+    },
+  );
+
   test('drops a job aborted before it was sent', async () => {
     const { transport, sent, answer } = fakeTransport();
     const queue = new WorkerQueue(transport);

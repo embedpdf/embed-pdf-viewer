@@ -1,4 +1,10 @@
-import type { WirePack, WorkerRequest, WorkerResponse } from '@embedpdf/engine-core/runtime';
+import {
+  EngineError,
+  EngineErrorCode,
+  type WirePack,
+  type WorkerRequest,
+  type WorkerResponse,
+} from '@embedpdf/engine-core/runtime';
 
 import type { Transport } from './Transport';
 
@@ -101,10 +107,17 @@ export class BrowserWorkerTransport implements Transport {
   }
 
   send(pack: WirePack<WorkerRequest>): void {
-    // Empty transfer array is a valid no-op for postMessage, so we don't
-    // need to branch — the producer's WirePack already encodes the
-    // "nothing to transfer" case as `transfer: []`.
-    this.worker.postMessage(pack.payload, pack.transfer as Transferable[]);
+    try {
+      this.worker.postMessage(pack.payload, pack.transfer as Transferable[]);
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'DataCloneError')) throw cause;
+      const operation = pack.payload.kind;
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `Cannot send ${operation} to the engine worker. An argument could not be cloned. Use plain data, such as a Svelte $state.snapshot() or a Vue toRaw() value.`,
+        { cause, details: { operation, reason: cause.name } },
+      );
+    }
   }
 
   onMessage(handler: (msg: WorkerResponse) => void): () => void {

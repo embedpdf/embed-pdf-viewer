@@ -130,7 +130,13 @@ export class LazyTransport implements Transport {
       this.inner = inner;
       this.innerUnsubscribe = inner.onMessage((msg) => this.deliver(msg));
       for (const pack of this.pendingPacks.splice(0)) {
-        inner.send(pack);
+        try {
+          inner.send(pack);
+        } catch (error) {
+          // A buffered job can fail to send even though the worker started.
+          // An abort shares a job's id and must never settle that job.
+          if ('effect' in pack.payload) this.rejectPack(pack, error);
+        }
       }
     } catch (cause) {
       this.bootError = new EngineError(
@@ -146,7 +152,7 @@ export class LazyTransport implements Transport {
     }
   }
 
-  private rejectPack(pack: WirePack<WorkerRequest>, error: EngineError): void {
+  private rejectPack(pack: WirePack<WorkerRequest>, error: unknown): void {
     this.deliverAsync({
       kind: 'reject',
       jobId: pack.payload.jobId,
