@@ -149,6 +149,30 @@ test('only generated names get the prefix and every new sync key keeps it throug
   ).toHaveLength(3);
 });
 
+test('creating a popup needs update rights on the note only when its open flag changes', async () => {
+  const doc = await open({
+    identity: bob.identity,
+    scope: [...receiveScope, 'doc.download', ...bob.scope],
+  });
+  const change = await submission();
+  await doc.sync.apply(change, { author: alice });
+  const parent = (await doc.sync.refOf(change.records[0].key))!;
+  const annotations = doc.page(file.page).annotations;
+  const popup = {
+    subtype: 'popup' as const,
+    rect: { x: 200, y: 200, width: 120, height: 60 },
+    parent,
+  };
+  const before = await doc.sync.snapshot();
+  await expect(annotations.create({ ...popup, open: true })).rejects.toMatchObject({
+    code: 'Forbidden',
+  });
+  expect(await doc.sync.snapshot()).toEqual(before);
+  const { annotation } = await annotations.create({ ...popup, open: false });
+  expect(annotation).toMatchObject({ parent, open: false });
+  expect((await doc.sync.snapshot()).records).toContainEqual(before.records[0]);
+});
+
 test('a reviewer receives another user’s note and can reply and edit only their own work', async () => {
   const writer = await open({ identity: alice.identity, annotationNamePrefix: alice.namePrefix });
   const reader = await open({

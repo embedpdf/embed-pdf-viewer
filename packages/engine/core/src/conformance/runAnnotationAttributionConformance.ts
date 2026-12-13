@@ -400,6 +400,36 @@ export function runAnnotationAttributionConformance(
       );
     });
 
+    test('a new popup can change the open flag only on an editable note', async () => {
+      await asSession({ scope: READ, identity: ALICE }, async (page, alice) => {
+        const nm = 'attribution-popup-parent';
+        await page.annotations.create({ subtype: 'text', rect: iconRect(40, 40), nm, open: false });
+        const scope = [...READ, 'annotations:update:self'];
+        const bob = await options.openAs(engine, { scope, identity: BOB }, alice);
+        try {
+          const other = await firstPage(bob);
+          const note = await findByNm(other, nm);
+          const create = (open: boolean) =>
+            other.annotations.create({
+              subtype: 'popup',
+              rect: { x: 100, y: 120, width: 120, height: 60 },
+              parent: note.ref,
+              open,
+            });
+          await expectRefused(() => create(true), 'annotations:update');
+          expect(await readBack(other, note.ref)).toEqual(note);
+          const { annotation } = await create(false);
+          expect(await readBack(other, note.ref)).toMatchObject({
+            open: false,
+            popup: annotation.ref,
+            modifiedBy: 'alice',
+          });
+        } finally {
+          await bob.close();
+        }
+      });
+    });
+
     test("a note with someone else's reply is deleted whole or not at all", async () => {
       const rect = { x: 200, y: 40, width: 20, height: 20 };
       const alice = await options.openAs(engine, { scope: SCOPE, identity: ALICE });

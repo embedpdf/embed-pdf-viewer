@@ -121,6 +121,8 @@ export class AnnotationMutator {
     draft: AnnotationDraft<PdfCoordinates>,
     signal: AbortSignal,
     options: {
+      /** Check a popup that also edits an existing note. */
+      readonly authority?: AnnotationAuthority;
       /** Who creates it: stamped as its author. */
       readonly actor?: AnnotationActor;
       /** The bytes beside the draft, by role. */
@@ -154,6 +156,7 @@ export class AnnotationMutator {
         },
       ],
       signal,
+      options.authority,
     );
     return { annotation: created[0]!, meta };
   }

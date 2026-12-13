@@ -111,6 +111,7 @@ export function createAnnotation(ctx: ChangeContext, op: Op<'annotations.create'
   );
   const page = ctx.session.resolvePageRef(op.page).pageObjectNumber;
   const result = mutator(ctx).create(page, op.data, ctx.signal, {
+    authority: ctx.authority,
     ...(actor ? { actor } : {}),
     ...(op.resources ? { resources: op.resources } : {}),
     ...(op.objectNumber !== undefined ? { objectNumber: op.objectNumber } : {}),

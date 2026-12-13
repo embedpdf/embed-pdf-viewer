@@ -1347,7 +1347,7 @@ export class WorkerHost {
         ...(req.resources ? { resources: req.resources } : {}),
         ...(req.objectNumber !== undefined ? { objectNumber: req.objectNumber } : {}),
       },
-      checkedAuthority(req.actor),
+      { ...req.authority, protection: null },
       signal,
     );
     return this.finishMutation(session, { tag: 'annotations.create', result }, req.artifactPath);

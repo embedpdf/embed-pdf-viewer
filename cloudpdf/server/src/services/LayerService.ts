@@ -430,13 +430,8 @@ export class LayerService {
       layerName: string;
       pageObjectNumber: PageObjectNumber;
       draft: AnnotationDraft;
-      /**
-       * Optional actor override. When supplied, replaces the actor
-       * built from `ctx.jwt.identity`. Routes pass this so that the
-       * actor construction (and any future policy on it) lives next to
-       * the capability check. The service trusts what arrives here.
-       */
-      actor?: AnnotationActor;
+      /** A popup can also change the note it shows, checked inside the write. */
+      authority: AnnotationAuthority;
       /** The bytes beside the draft, by role (multipart `resource:{role}` parts). */
       resources?: WireAnnotationResources;
       /** The object number the annotation gets: one the request's editing session holds. */
@@ -444,7 +439,6 @@ export class LayerService {
     },
     signal?: AbortSignal,
   ): Promise<AnnotationCreateResult> {
-    const actor = input.actor ?? actorFromContext(ctx);
     return this.applySingleOp<AnnotationCreateResult>(
       ctx,
       input,
@@ -455,7 +449,7 @@ export class LayerService {
         ...(input.resources ? { resources: input.resources } : {}),
         ...(input.objectNumber !== undefined ? { objectNumber: input.objectNumber } : {}),
       },
-      checkedAuthority(actor),
+      { ...input.authority, protection: null },
       'annot.create',
       signal,
     );

@@ -1,9 +1,11 @@
 import type {
+  AnnotationAuthority,
   AnnotationRef,
   AnnotationReplyType,
   PageObjectNumber,
 } from '@embedpdf/engine-core/runtime';
 import {
+  authorizeAnnotationUpdate,
   EngineError,
   EngineErrorCode,
   PdfAnnotationSubtypeCode,
@@ -14,6 +16,7 @@ import { applyEmbedMetadataOnUpdate } from './writeEmbedMetadata';
 import type { DocumentSession } from '../../../../document-session/DocumentSession';
 import { openAnnotRaw, openNamedAnnotRaw } from '../identity/resolveAnnotIndexRaw';
 import { readAnnotBoolean } from '../read/annotationReadPrimitives';
+import { readEmbedMetadata } from '../read/readEmbedMetadata';
 import { RT_UNKNOWN, replyTypeToCode } from '../replyType';
 
 /**
@@ -152,8 +155,13 @@ export function linkReply(
   fn.EPDFAnnot_SetReplyType(annotPtr, replyTypeToCode(type));
 }
 
-/** Link a popup and the annotation it shows, both ways: `/Parent` and `/Popup`. */
-export function linkPopup(runtime: PdfRuntimeModule, popupPtr: Ptr, parentPtr: Ptr): void {
+/** Link both ways and report whether the popup changed its note's open flag. */
+export function linkPopup(
+  runtime: PdfRuntimeModule,
+  popupPtr: Ptr,
+  parentPtr: Ptr,
+  authority?: AnnotationAuthority,
+): boolean {
   const { fn } = runtime;
   assertNoOtherPopup(runtime, popupPtr, parentPtr);
   if (
@@ -162,7 +170,7 @@ export function linkPopup(runtime: PdfRuntimeModule, popupPtr: Ptr, parentPtr: P
   ) {
     throw new EngineError(EngineErrorCode.Unknown, 'failed to link a popup to its parent');
   }
-  syncNoteOpen(runtime, popupPtr, parentPtr);
+  return syncNoteOpen(runtime, popupPtr, parentPtr, authority);
 }
 
 /**
@@ -188,16 +196,28 @@ function assertNoOtherPopup(runtime: PdfRuntimeModule, popupPtr: Ptr, parentPtr:
  * popup's wins when it has one, else it takes the note's. Other parents
  * keep theirs.
  */
-function syncNoteOpen(runtime: PdfRuntimeModule, popupPtr: Ptr, parentPtr: Ptr): void {
+function syncNoteOpen(
+  runtime: PdfRuntimeModule,
+  popupPtr: Ptr,
+  parentPtr: Ptr,
+  authority?: AnnotationAuthority,
+): boolean {
   const { fn, mem } = runtime;
-  if (fn.FPDFAnnot_GetSubtype(parentPtr) !== PdfAnnotationSubtypeCode.TEXT) return;
+  if (fn.FPDFAnnot_GetSubtype(parentPtr) !== PdfAnnotationSubtypeCode.TEXT) return false;
   const popupOpen = readAnnotBoolean(fn, mem, popupPtr, 'Open');
-  if (popupOpen !== null) {
-    setOpen(runtime, parentPtr, popupOpen);
-    return;
-  }
   const noteOpen = readAnnotBoolean(fn, mem, parentPtr, 'Open');
-  if (noteOpen !== null) setOpen(runtime, popupPtr, noteOpen);
+  if (popupOpen === null) {
+    if (noteOpen !== null) setOpen(runtime, popupPtr, noteOpen);
+    return false;
+  }
+  const changed = popupOpen !== (noteOpen ?? false);
+  if (changed && authority) {
+    const owner = readEmbedMetadata(fn, mem, parentPtr) ?? {};
+    const actor = authorizeAnnotationUpdate(authority, owner, undefined);
+    applyEmbedMetadataOnUpdate(fn, mem, parentPtr, actor);
+  }
+  setOpen(runtime, parentPtr, popupOpen);
+  return changed;
 }
 
 /**

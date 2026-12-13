@@ -547,15 +547,8 @@ export interface AnnotationsCreateWorkerRequest<
    */
   resources?: WireAnnotationResources;
   artifactPath?: string;
-  /**
-   * Identity to stamp on the newly created annotation:
-   *   - `displayName` → /T (PDF author field)
-   *   - `userId` / `groupId` → /EMBD_Metadata/{UserID,GroupID,CreatedBy,UpdatedBy}
-   * Optional — when absent (engine-local with no identity, anonymous tests),
-   * the worker still stamps the standard /M (modification date) but skips
-   * EMBD_Metadata.
-   */
-  actor?: AnnotationActor;
+  /** The creator's identity and grants. A popup may also edit its note's open flag. */
+  authority: AnnotationAuthority;
 }
 
 export interface AnnotationsUpdateWorkerRequest<

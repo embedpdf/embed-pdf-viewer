@@ -355,7 +355,13 @@ describe.each(['wasm', 'native'] as const)('one create (%s runtime)', (prefer) =
     const page = toPageRef(snapshot.pages[0]!.ref.objectNumber);
     const rect = { x: 300, y: 300, width: 20, height: 20 };
     const create = (draft: Record<string, unknown>) =>
-      worker.send({ kind: 'annotations.create', effect: 'write', page, draft });
+      worker.send({
+        kind: 'annotations.create',
+        effect: 'write',
+        authority: { identity: {}, grants: null },
+        page,
+        draft,
+      });
     const created = await create({ subtype: 'text', rect: iconRect(rect.x, rect.y) });
     if (created.kind !== 'resolve' || created.result.tag !== 'annotations.create') {
       throw new Error(`the note: ${JSON.stringify(created)}`);
@@ -438,6 +444,7 @@ describe.each(['wasm', 'native'] as const)('one create (%s runtime)', (prefer) =
       worker.send({
         kind: 'annotations.create',
         effect: 'write',
+        authority: { identity: {}, grants: null },
         page: weak.page,
         draft: {
           subtype: 'text',

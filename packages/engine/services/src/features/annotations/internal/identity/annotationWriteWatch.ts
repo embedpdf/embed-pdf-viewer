@@ -13,6 +13,8 @@ import type { DocumentSession } from '../../../../document-session/DocumentSessi
  * asks of them before it puts an annotation back.
  */
 export interface AnnotationWriteWatcher {
+  /** Creating this popup changed the note's shared open flag. */
+  popupChangedNote(popup: AnnotationRef, note: AnnotationRef): void;
   /** The engine minted `nm` for an annotation it is making on `page`. */
   minted(page: PageObjectNumber, nm: string): void;
   /**

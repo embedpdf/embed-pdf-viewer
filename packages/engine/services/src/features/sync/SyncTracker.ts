@@ -120,6 +120,8 @@ export class SyncTracker implements SyncKeyTable {
   private readonly gone = new Map<string, SyncGone>();
   /** Bytes needed for this job or for records the PDF cannot supply. */
   private readonly bytes = new JournaledMap<ResourceId, ArrayBuffer>(this.journal);
+  /** By new popup, the note whose open flag it changed during this write. */
+  private readonly changedNotes = new Map<string, AnnotationRef>();
   /** The names the engine minted during the write that runs, by page and name. */
   private readonly minted = new Set<string>();
   /** What the last local write sent, until its job takes it. */
@@ -155,6 +157,7 @@ export class SyncTracker implements SyncKeyTable {
     const tracker = new SyncTracker(runtime, session, fonts, syncSession);
     trackers.set(session, tracker);
     watchAnnotationWrites(session, {
+      popupChangedNote: (popup, note) => tracker.changedNotes.set(annotationKey(popup), note),
       minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
       removing: (members) => tracker.noteRemoving(members),
       shownAsAnother: (ref) => tracker.shownAsAnother(ref),
@@ -443,9 +446,10 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- local writes
 
-  /** A write is about to run: what the last one minted is forgotten. */
+  /** A write is about to run. Forget what the last write created. */
   beginWrite(): void {
     this.minted.clear();
+    this.changedNotes.clear();
     this.pending = null;
   }
 
@@ -518,6 +522,7 @@ export class SyncTracker implements SyncKeyTable {
       session: this.syncSession,
       ...keys,
       annotationOf: current,
+      noteChangedByPopup: (popup) => this.changedNotes.get(annotationKey(popup)),
       resourcesOf: (annotation) => view.resourcesOf(annotation),
     };
     const change = recordsOf(read, this.store.state, context);
