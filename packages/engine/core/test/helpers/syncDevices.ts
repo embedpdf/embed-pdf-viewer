@@ -300,7 +300,7 @@ export class SimDevice {
   private readonly ownUndoRevisions = new Map<string, SyncRevision>();
   /** By ref string, the annotations made with a `/NM` this device minted, as the engine mints one. */
   private readonly mintedNames = new Set<string>();
-  state: SyncState = emptySyncState();
+  state: SyncState;
   /** The keys of each change a server hasn't answered. */
   readonly unansweredOps = new Map<string, SyncKey[]>();
   /** What each apply, answer or edit planned, newest last. */
@@ -318,6 +318,7 @@ export class SimDevice {
     /** The start of every name this device mints. */
     readonly prefix = `${session}-`,
   ) {
+    this.state = emptySyncState(answered ? 'server' : 'peer');
     this.context = {
       session,
       keyOf: (ref) => this.keyOfRef(ref),
@@ -587,7 +588,6 @@ export class SimDevice {
       state: this.state,
       change,
       opId,
-      answered: this.answered,
       document: this.view,
     });
     if (this.answered && change.records.length > 0) {
@@ -1206,10 +1206,12 @@ export class SyncNetwork {
       const problems = differences(expected, actual);
       if (device.unansweredOps.size > 0)
         problems.push(`unanswered changes: ${[...device.unansweredOps.keys()].join(', ')}`);
-      if (device.state.unanswered.size > 0)
-        problems.push(`unanswered writes: ${[...device.state.unanswered.keys()].join(', ')}`);
-      if (device.state.keptAside.size > 0)
-        problems.push(`kept aside: ${[...device.state.keptAside.keys()].join(', ')}`);
+      if (device.state.server?.unanswered.size)
+        problems.push(
+          `unanswered writes: ${[...device.state.server.unanswered.keys()].join(', ')}`,
+        );
+      if (device.state.server?.keptAside.size)
+        problems.push(`kept aside: ${[...device.state.server.keptAside.keys()].join(', ')}`);
       if (problems.length > 0) {
         throw new Error(`${device.session} differs from the records:\n  ${problems.join('\n  ')}`);
       }

@@ -7,7 +7,7 @@
  * other: the server's own row, or no row.
  */
 import { decodeSyncKey, encodeSyncKey } from './key';
-import { newestConfirmed } from './ordering';
+import { newestConfirmed, ServerOrder } from './ordering';
 import { problemOf, SyncPlanner, type SyncPlan } from './plan';
 import { FILE_REVISION } from './revision';
 import type { SyncDocumentView, SyncState } from './state';
@@ -74,13 +74,21 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
     );
   }
 
-  const planner = new SyncPlanner(input.state, document, input.limits ?? DEFAULT_BUNDLE_LIMITS);
-  for (const key of keys) {
-    const shown = planner.server.answer(
-      key,
-      input.opId,
-      () => rows.get(key) ?? fileRecordOf(key, document),
+  if (!input.state.server) {
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      'A peer document cannot receive a server answer',
     );
+  }
+  const order = new ServerOrder(input.state.server);
+  const planner = new SyncPlanner(
+    input.state,
+    document,
+    input.limits ?? DEFAULT_BUNDLE_LIMITS,
+    order,
+  );
+  for (const key of keys) {
+    const shown = order.answer(key, input.opId, () => rows.get(key) ?? fileRecordOf(key, document));
     if (shown === undefined) continue;
     if (shown) {
       planner.accept(key, shown);

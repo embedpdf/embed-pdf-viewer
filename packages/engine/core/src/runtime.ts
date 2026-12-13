@@ -13,6 +13,7 @@ export * from './shared';
 // records, codec and author checks exported by the package root.
 export type {
   SyncDocumentView,
+  SyncServerState,
   SyncShown,
   SyncState,
   SyncUnansweredWrite,

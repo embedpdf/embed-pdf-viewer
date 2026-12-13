@@ -69,7 +69,7 @@ describe('the sync gate with a server', () => {
       // The first answer leaves a later write unanswered: kept aside, the write still shown.
       expect(first.keptAside).toHaveLength(0);
       expect(network.devices[0]!.annotationAt(NOTE)!.contents).toBe('changed again');
-      expect(network.devices[0]!.state.keptAside.has(NOTE)).toBe(true);
+      expect(network.devices[0]!.state.server!.keptAside.has(NOTE)).toBe(true);
       network.deliver(ordered[1]!);
       network.deliverAll(new Random(1));
       network.expectConverged();
@@ -133,7 +133,7 @@ describe('the sync gate with a server', () => {
       expect(each.annotationAt(replyKey)).toBeNull();
       expect(each.state.records.has(replyKey)).toBe(false);
       expect(each.state.waiting.has(replyKey)).toBe(false);
-      expect(each.state.keptAside.has(replyKey)).toBe(false);
+      expect(each.state.server!.keptAside.has(replyKey)).toBe(false);
     }
   });
 

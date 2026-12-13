@@ -331,7 +331,10 @@ describe('recordsOf', () => {
           },
         ],
       ]),
-      unanswered: new Map([['named:3:note', [{ opId: 'op', rev: { n: 7, session: 's' } }]]]),
+      server: {
+        keptAside: new Map(),
+        unanswered: new Map([['named:3:note', [{ opId: 'op', rev: { n: 7, session: 's' } }]]]),
+      },
     };
     const note = document.held.get(annotationKey(ref(10)))!;
     expect(recordsOf([updated(note)], state, document.context).records[0]!.rev).toEqual({

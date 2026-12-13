@@ -8,6 +8,13 @@ export interface SyncUnansweredWrite {
   readonly rev: SyncRevision;
 }
 
+export interface SyncServerState {
+  /** Pending local changes by key in submission order. */
+  readonly unanswered: ReadonlyMap<string, readonly SyncUnansweredWrite[]>;
+  /** Highest confirmed row received while a key has outstanding changes. */
+  readonly keptAside: ReadonlyMap<string, SyncRecord>;
+}
+
 /** A record its author may not create, waiting for its annotation to be there, and who it is checked as. */
 export interface SyncUnconfirmedRecord {
   readonly record: SyncRecord;
@@ -24,28 +31,24 @@ export interface SyncUnconfirmedRecord {
  *   document: what they link to isn't, or another popup holds the place.
  * - `unconfirmed`: records an author may not create, waiting for the
  *   annotation they change.
- * - `unanswered`: local writes the server hasn't answered, oldest first.
- * - `keptAside`: the latest record that arrived for a key while it had an
- *   unanswered write.
+ * - `server`: only documents awaiting server decisions keep pending writes.
  */
 export interface SyncState {
   readonly records: ReadonlyMap<string, SyncRecord>;
   readonly waiting: ReadonlyMap<string, SyncRecord>;
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
-  readonly unanswered: ReadonlyMap<string, readonly SyncUnansweredWrite[]>;
-  readonly keptAside: ReadonlyMap<string, SyncRecord>;
+  readonly server?: SyncServerState;
   /** The size of the waiting and unconfirmed records, as UTF-8 JSON. */
   readonly waitingBytes: number;
 }
 
 /** The state of a document as it opened: nothing changed yet. */
-export function emptySyncState(): SyncState {
+export function emptySyncState(order: 'peer' | 'server' = 'peer'): SyncState {
   return {
     records: new Map(),
     waiting: new Map(),
     unconfirmed: new Map(),
-    unanswered: new Map(),
-    keptAside: new Map(),
+    ...(order === 'server' ? { server: { unanswered: new Map(), keptAside: new Map() } } : {}),
     waitingBytes: 0,
   };
 }
@@ -57,8 +60,10 @@ export function emptySyncState(): SyncState {
  */
 export function highestSeenOf(state: SyncState, key: string): number {
   let highest = state.records.get(key)?.rev.n ?? 0;
-  highest = Math.max(highest, state.keptAside.get(key)?.rev.n ?? 0);
-  for (const write of state.unanswered.get(key) ?? []) highest = Math.max(highest, write.rev.n);
+  if (!state.server) return highest;
+  highest = Math.max(highest, state.server.keptAside.get(key)?.rev.n ?? 0);
+  for (const write of state.server.unanswered.get(key) ?? [])
+    highest = Math.max(highest, write.rev.n);
   return highest;
 }
 

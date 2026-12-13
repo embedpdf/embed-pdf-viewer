@@ -525,7 +525,6 @@ export class SyncTracker implements SyncKeyTable {
       state: this.store.state,
       change,
       opId,
-      answered: false,
       document: view,
     });
     const settled = this.carryOut(plan, view, signal);
@@ -715,7 +714,7 @@ export class SyncTracker implements SyncKeyTable {
     const state = this.store.state;
     for (const record of state.waiting.values()) name(record);
     for (const held of state.unconfirmed.values()) for (const { record } of held) name(record);
-    for (const record of state.keptAside.values()) name(record);
+    if (state.server) for (const record of state.server.keptAside.values()) name(record);
     assertWithinLimit('annotation', limits, 'resources', named.size);
     let total = state.waitingBytes;
     for (const id of named) {

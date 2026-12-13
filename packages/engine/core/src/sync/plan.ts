@@ -11,7 +11,7 @@
  * writes are returned for an engine to make, with the state after them.
  */
 import { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './key';
-import { ServerOrder, winsAtPeer } from './ordering';
+import { orderFor, type SyncOrder } from './ordering';
 import { isSyncOwner, syncOwnerOf } from './owner';
 import { FILE_REVISION, isLaterRevision, isValidSyncRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
@@ -229,7 +229,6 @@ export class SyncPlanner {
   readonly accepted = new Map<string, SyncRecord | null>();
   readonly waiting: Map<string, SyncRecord>;
   readonly unconfirmed: Map<string, SyncUnconfirmedRecord[]>;
-  readonly server: ServerOrder;
   readonly overlay: DocumentOverlay;
   private waitingBytes: number;
   private waitingCount: number;
@@ -252,10 +251,10 @@ export class SyncPlanner {
     private readonly state: SyncState,
     readonly document: SyncDocumentView,
     private readonly limits: BundleLimits,
+    readonly order: SyncOrder = orderFor(state.server),
   ) {
     this.waiting = new Map(state.waiting);
     this.unconfirmed = new Map([...state.unconfirmed].map(([key, held]) => [key, [...held]]));
-    this.server = new ServerOrder(state);
     this.overlay = new DocumentOverlay(document);
     this.waitingBytes = state.waitingBytes;
     this.waitingCount = state.waiting.size;
@@ -311,13 +310,13 @@ export class SyncPlanner {
       return;
     }
     const key = encodeSyncKey(record.key);
-    if (this.server.unanswered.has(key)) {
-      const effective = author ? this.check(key, record, author) : record;
-      if (effective) this.server.hold(key, effective);
-      return;
-    }
-    if (!winsAtPeer(record, this.standingOf(key))) return;
-    const effective = author ? this.check(key, record, author) : record;
+    this.consider(key, record, author);
+  }
+
+  private consider(key: string, record: SyncRecord, author?: SyncAuthorContext): void {
+    const effective = this.order.receive(key, record, this.standingOf(key), () =>
+      author ? this.check(key, record, author) : record,
+    );
     if (effective) this.accept(key, effective, record);
   }
 
@@ -617,9 +616,7 @@ export class SyncPlanner {
     );
     for (const { record, author } of ordered) {
       this.received.add(record);
-      if (!winsAtPeer(record, this.standingOf(key))) continue;
-      const effective = this.check(key, record, author);
-      if (effective) this.accept(key, effective, record);
+      this.consider(key, record, author);
     }
   }
 
@@ -632,11 +629,11 @@ export class SyncPlanner {
   /** Show what can now be shown, and return the writes, the state and what became of each record. */
   finish(): SyncPlan {
     this.release();
+    const server = this.order.finish();
     const pending = {
       waiting: this.waiting,
       unconfirmed: this.unconfirmed,
-      unanswered: this.server.unanswered,
-      keptAside: this.server.keptAside,
+      ...(server ? { server } : {}),
       waitingBytes: this.waitingBytes,
     };
     return { writes: this.writes, accepted: this.accepted, pending, result: this.resultOf() };
@@ -654,16 +651,14 @@ export class SyncPlanner {
       const key = encodeSyncKey(record.key);
       if ((this.unconfirmed.get(key) ?? []).some((held) => held.record === record)) {
         waiting.push(record);
-      } else if (this.server.keptAside.get(key) === effective) {
+      } else if (this.order.kept(key, effective)) {
         keptAside.push(record);
       } else if (this.accepted.get(key) !== effective) {
         superseded.push(record);
       } else if (this.waiting.get(key) === effective) {
         waiting.push(record);
-      } else if (!this.server.unanswered.has(key)) {
-        applied.push(record);
       } else {
-        superseded.push(record);
+        applied.push(record);
       }
     }
     return { applied, waiting, keptAside, superseded, dropped: this.dropped };

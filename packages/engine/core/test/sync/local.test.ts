@@ -44,7 +44,6 @@ describe('planLocalChange', () => {
     planLocalChange({
       state: emptySyncState(),
       opId: 'batch',
-      answered: false,
       change: {
         records,
         keys: [],

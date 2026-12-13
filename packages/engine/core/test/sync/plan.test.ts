@@ -248,7 +248,10 @@ describe('planSyncApply', () => {
     const on = device();
     const state: SyncState = {
       ...on.state,
-      unanswered: new Map([[NOTE, [{ opId: 'op', rev: { n: 1, session: 'me' } }]]]),
+      server: {
+        keptAside: new Map(),
+        unanswered: new Map([[NOTE, [{ opId: 'op', rev: { n: 1, session: 'me' } }]]]),
+      },
     };
     const plan = planSyncApply({
       state,
@@ -261,7 +264,7 @@ describe('planSyncApply', () => {
     expect(plan.writes).toEqual([]);
     expect(keysOf(plan.result.keptAside)).toEqual([NOTE]);
     expect(plan.result.superseded).toHaveLength(1);
-    expect(plan.pending.keptAside.get(NOTE)!.rev.n).toBe(3);
+    expect(plan.pending.server!.keptAside.get(NOTE)!.rev.n).toBe(3);
   });
 
   it('ends the same when a snapshot is applied in parts, in any order of the parts', () => {
