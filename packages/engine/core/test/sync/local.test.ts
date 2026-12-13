@@ -7,7 +7,7 @@ import { commitSyncPlan } from '../../src/sync/plan';
 import { emptySyncState } from '../../src/sync/state';
 import type { SyncRecord } from '../../src/sync/types';
 import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
-import { PAGE_A, SimDevice, SimFile } from '../helpers/syncDevices';
+import { deviceTables, PAGE_A, SimDevice, SimFile } from '../helpers/syncDevices';
 
 const NOTE = 'named:3:file-note';
 const NOTE_POPUP = 'base:3:obj:11';
@@ -66,7 +66,7 @@ describe('planLocalChange', () => {
     const created = reply('new-reply', REPLY);
     const popup = popupOf(REPLY, 'new-popup');
     const children = [edited, created, popup];
-    const state = commitSyncPlan(new Map(), batch([...children, deleted], children));
+    const state = commitSyncPlan(deviceTables(), batch([...children, deleted], children));
     for (const record of children) {
       const key = encodeSyncKey(record.key);
       expect(state.waiting.get(key)).toEqual(record);
@@ -78,7 +78,7 @@ describe('planLocalChange', () => {
   it('preserves an explicit child delete and refuses to lose an accepted child at capacity', () => {
     const edited = reply('file-reply', NOTE);
     const tombstone = { ...edited, data: null, resources: {} };
-    const state = commitSyncPlan(new Map(), batch([tombstone, deleted], [edited], 0));
+    const state = commitSyncPlan(deviceTables(), batch([tombstone, deleted], [edited], 0));
     expect(state.waiting.size).toBe(0);
     expect(state.records.get(REPLY)).toMatchObject({ data: null, rev: tombstone.rev });
     expect(() => batch([edited, deleted], [edited], 0)).toThrow(

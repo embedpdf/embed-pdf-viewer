@@ -18,7 +18,6 @@ import {
   type SyncKey,
   type SyncKeyAssignment,
   type SyncRecord,
-  type SyncState,
   type SyncWrite,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
@@ -47,14 +46,12 @@ export interface SyncPlanWriteInput {
   readonly table: SyncKeyTable;
   readonly view: SyncSessionView;
   readonly writes: readonly SyncWrite[];
-  /** The state after the writes: whose record each remove stands for. */
-  readonly state: SyncState;
+  /** Whose record each remove stands for once the plan commits. */
+  readonly sessionOf: (key: string) => string;
   /** The bytes of a resource a record names. */
   readonly bytesOf: (id: ResourceId) => ArrayBuffer | null;
   /** Each write's keys, given and taken, as it is made. */
   readonly assign: (assignments: readonly SyncKeyAssignment[]) => void;
-  /** The session a remove names when no record stands for its key. */
-  readonly fallbackSession: string;
   readonly signal: AbortSignal;
 }
 
@@ -110,8 +107,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       input.assign(result.meta.changedRefs.map((changed) => ({ ref: changed, key: null })));
       view.forget(ref.page.objectNumber);
       written.push({
-        session:
-          input.state.records.get(encodeSyncKey(write.key))?.rev.session ?? input.fallbackSession,
+        session: input.sessionOf(encodeSyncKey(write.key)),
         item: { type: 'annotations.delete', page: ref.page, ...result },
       });
       continue;

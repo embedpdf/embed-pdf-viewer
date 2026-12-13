@@ -9,6 +9,7 @@ import type { SyncState } from '../../src/sync/state';
 import type { SyncAnnotation, SyncRecord } from '../../src/sync/types';
 import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
 import {
+  deviceTables,
   expectedOf,
   latestOf,
   PAGE_A,
@@ -133,6 +134,7 @@ describe('planSyncApply', () => {
 
   it('drops what would wait once the waiting records reach the limits, as waiting-full', () => {
     const on = device();
+    const tables = deviceTables();
     let state: SyncState = on.state;
     const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 3 };
     const reasons: string[] = [];
@@ -143,7 +145,7 @@ describe('planSyncApply', () => {
         document: on.view,
         limits,
       });
-      state = commitSyncPlan(new Map(state.records), plan);
+      state = commitSyncPlan(tables, plan);
       reasons.push(...plan.result.dropped.map((drop) => drop.reason));
     }
     expect(state.waiting.size).toBe(3);

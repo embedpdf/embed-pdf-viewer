@@ -23,6 +23,7 @@ import {
   planSyncApply,
   syncLinksOf,
   type SyncPlan,
+  type SyncTables,
   type SyncWrite,
 } from '../../src/sync/plan';
 import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
@@ -285,6 +286,15 @@ export interface SimChange {
   readonly records: readonly SyncRecord[];
 }
 
+export function deviceTables(): SyncTables {
+  return {
+    records: new Map(),
+    waiting: new Map(),
+    waitingByLink: new Map(),
+    unconfirmed: new Map(),
+  };
+}
+
 /** One device: a document, the sync state beside it, and the edits a person makes in it. */
 export class SimDevice {
   readonly annotations = new Map<string, SimAnnotation>();
@@ -300,6 +310,7 @@ export class SimDevice {
   private readonly ownUndoRevisions = new Map<string, SyncRevision>();
   /** By ref string, the annotations made with a `/NM` this device minted, as the engine mints one. */
   private readonly mintedNames = new Set<string>();
+  private readonly tables = deviceTables();
   state: SyncState;
   /** The keys of each change a server hasn't answered. */
   readonly unansweredOps = new Map<string, SyncKey[]>();
@@ -441,7 +452,7 @@ export class SimDevice {
       if (write.type === 'remove') this.removeFor(write);
       else this.writeRecord(write.record, write.type);
     }
-    this.state = commitSyncPlan(new Map(this.state.records), plan);
+    this.state = commitSyncPlan(this.tables, plan);
     this.plans.push(plan);
     this.checkDocument();
   }
@@ -532,9 +543,26 @@ export class SimDevice {
 
   /** What an engine keeps true: links reach shown annotations, one popup each, a note's open shared. */
   private checkDocument(): void {
+    let waiting = this.state.waiting.size;
+    for (const held of this.state.unconfirmed.values()) waiting += held.length;
+    if (waiting !== this.state.waitingCount)
+      throw new Error(`${this.session}: wrong waiting count`);
+    for (const [link, keys] of this.state.waitingByLink) {
+      for (const key of keys) {
+        const waiting = this.state.waiting.get(key);
+        if (!waiting?.data || !syncLinksOf(waiting.data).includes(link)) {
+          throw new Error(`${this.session}: stale waiting link from ${key} to ${link}`);
+        }
+      }
+    }
     for (const [key, record] of this.state.waiting) {
       if (record !== this.state.records.get(key) || !record.data || this.annotationAt(key)) {
         throw new Error(`${this.session}: inconsistent waiting record for ${key}`);
+      }
+      for (const link of syncLinksOf(record.data)) {
+        if (!this.state.waitingByLink.get(link)?.has(key)) {
+          throw new Error(`${this.session}: missing waiting link from ${key} to ${link}`);
+        }
       }
     }
     for (const [key, record] of this.state.records) {

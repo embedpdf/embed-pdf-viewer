@@ -36,8 +36,12 @@ export interface SyncUnconfirmedRecord {
 export interface SyncState {
   readonly records: ReadonlyMap<string, SyncRecord>;
   readonly waiting: ReadonlyMap<string, SyncRecord>;
+  /** The waiting keys that can move when their parent or target changes. */
+  readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
   readonly server?: SyncServerState;
+  /** Waiting and unconfirmed records together, including multiple candidates for one key. */
+  readonly waitingCount: number;
   /** The size of the waiting and unconfirmed records, as UTF-8 JSON. */
   readonly waitingBytes: number;
 }
@@ -47,8 +51,10 @@ export function emptySyncState(order: 'peer' | 'server' = 'peer'): SyncState {
   return {
     records: new Map(),
     waiting: new Map(),
+    waitingByLink: new Map(),
     unconfirmed: new Map(),
     ...(order === 'server' ? { server: { unanswered: new Map(), keptAside: new Map() } } : {}),
+    waitingCount: 0,
     waitingBytes: 0,
   };
 }
@@ -65,13 +71,6 @@ export function highestSeenOf(state: SyncState, key: string): number {
   for (const write of state.server.unanswered.get(key) ?? [])
     highest = Math.max(highest, write.rev.n);
   return highest;
-}
-
-/** How many records wait: the waiting and the unconfirmed ones. */
-export function waitingCountOf(state: SyncState): number {
-  let count = state.waiting.size;
-  for (const records of state.unconfirmed.values()) count += records.length;
-  return count;
 }
 
 /** An annotation the document shows, as a record would carry it. */
