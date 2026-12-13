@@ -1,0 +1,74 @@
+---
+title: Sync
+description: Keep a document's annotations the same on every device that has it open. Each device sends its own changes and applies everyone else's.
+engines: [local]
+---
+
+{/* Generated from docs/content — edit there, then `pnpm docs:sync`. */}
+
+# Sync
+
+Keep a document's annotations the same on every device that has it open. Each device sends its
+own changes and applies everyone else's.
+
+```ts
+import { parseSyncChange, stringifySyncChange } from '@embedpdf/engine';
+
+const doc = await engine.open(
+  { kind: 'bytes', bytes },
+  { sync: true, identity: { userId: me.id, displayName: me.name }, scope: me.scope },
+);
+
+// Send what changes on this device.
+doc.sync.onChange((change) => socket.send(stringifySyncChange(change)));
+
+// Apply what changes on the others.
+socket.on('change', async ({ text, sender }) => {
+  await doc.sync.apply(await parseSyncChange(text), {
+    author: { identity: { userId: sender.id }, scope: sender.scope },
+  });
+});
+```
+
+Alice adds a highlight and it appears on Bob's screen. Bob replies and the reply appears on
+Alice's. Turn sync on when you open the document: it can't be turned on later.
+
+## Send your changes
+
+`onChange` calls your function after every write on this device: a create, an edit, a delete,
+an undo. Changes that came in through `apply` aren't sent again, so devices never echo each other.
+
+## Apply theirs
+
+`author` is the person who made the change. Take it from your server's login of the sender,
+never from the message. Each device checks the change as if that person had made it there: a
+user who may only edit their own annotations can't delete Bob's through sync either. What isn't
+allowed comes back in `result.dropped`.
+
+## Join late
+
+A device that opens the document later catches up in one call. Keep the latest record of each
+annotation on your server, one row per `key`, and apply them all when a device opens:
+
+```ts
+await doc.sync.apply(await loadSnapshot(documentId)); // your own stored data: no author
+```
+
+`doc.sync.snapshot()` gives everything that changed on a device since the file was opened.
+
+## Good to know
+
+- Changes can arrive late, twice or out of order: a record never replaces a newer one. If your
+  transport can deliver an edit before the annotation it edits, give each person a prefix:
+  `annotationNamePrefix: 'alice:'` when opening, and the same as `author.namePrefix`.
+- Every device opens the same file. A change from another version is refused with
+  `Conflict` (`other-version`).
+- Inserting, deleting, moving or rotating pages, flattening and applied redactions pause sync.
+  Save and reopen.
+- A signature starts sync over on the signed file: changes from before it are refused.
+- Form fields don't travel through sync. They travel with [forms](/docs/engine/forms).
+
+## Permissions
+
+Sending needs `doc.annotate.read` and `doc.download`. Applying needs `doc.annotate.modify`
+and `doc.annotate.import` on the receiving device.
