@@ -1,3 +1,4 @@
+import type { SyncStorage } from '../sync/storage';
 import type { Identity } from '../auth/scope';
 
 /**
@@ -170,6 +171,31 @@ export type OpenInput =
 
 export interface OpenOptions {
   /**
+   * Local engine only. Choose 'client' for peer or save-and-load ordering,
+   * or 'server' for authoritative answers. The engine tracks changes
+   * even before the first listener. Omit this option or pass null to disable
+   * tracking. Reopen the document to change the order.
+   */
+  sync?: 'client' | 'server' | null;
+
+  /**
+   * Local server order only. Restore synchronized annotations and pending submissions before
+   * the first read. An edit succeeds only after storage commits. Requires identity.userId,
+   * annotation read, modification, import and download rights, and the original PDF and layer.
+   */
+  syncStorage?: SyncStorage;
+
+  /**
+   * Local engine only. Prefix generated names and sync keys for annotations.
+   * Existing names, names supplied by the app and form widget names stay as they are.
+   * For peers that can receive an edit before its create, give each author a
+   * distinct prefix such as `alice:`. No prefix may start with another author's
+   * prefix. Pass the same value as `author.namePrefix` on receipt. Otherwise a
+   * create with a mismatched key waits for an owner that may never arrive.
+   */
+  annotationNamePrefix?: string;
+
+  /**
    * The PDF's own password (user or owner), for every input kind. Without
    * one a password-protected file opens locked (see
    * `security.passwordPrompt`); with a wrong one it opens locked too, and
@@ -185,9 +211,9 @@ export interface OpenOptions {
    * `annotations:set-group:all`, etc.) — same enforcement, the same
    * `Forbidden` errors.
    *
-   * Defaults to `['*']` (admin wildcard) when omitted, with a one-time
-   * console warning. Set explicitly to test realistic permissions
-   * locally before pointing the same SDK code at the cloud.
+   * Omit to follow the file's permission flags and allow actions they do
+   * not govern. Explicit grants can extend those rights. Use `['*']` only
+   * when the user may override the file's flags.
    *
    * The cloud engine takes what the session may do from the document's
    * token, so it doesn't use this option, and says so in development.

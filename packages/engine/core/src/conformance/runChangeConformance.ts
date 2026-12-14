@@ -621,7 +621,9 @@ const ROUND_TRIPS: { readonly [T in ChangeOp['type']]: RoundTrip } = {
  *   it leaves alone is reported as `skipped`. Every op type round-trips:
  *   undo gives exactly the state before, the undo's undo the state after.
  * - A deleted annotation comes back as the same objects, with the layer's
- *   edits, its popup and its replies.
+ *   edits, its popup and its replies. A popup comes back with its link to
+ *   the note it shows, or not at all: when that note changed since, the
+ *   step is left alone.
  * - `expect` refuses a change whose assumption doesn't hold.
  * - Every answer is kept under its `opId`, refusals included: asking again
  *   answers the same, and a different change under it is refused.
@@ -1257,6 +1259,127 @@ export function runChangeConformance(
       });
     });
 
+    /** The popups on the first page, and the one Ann's note links to. */
+    const popupsOf = async (doc: DocumentHandle) => {
+      const { annotations } = await doc.page(PAGE).annotations.list();
+      const note = annotations.find(
+        (annotation) => annotationKey(annotation.ref) === annotationKey(FILE_NOTE),
+      );
+      return {
+        popups: annotations
+          .filter((annotation) => annotation.subtype === 'popup')
+          .map((annotation) => annotation.ref),
+        linked: note && 'popup' in note ? note.popup : undefined,
+      };
+    };
+    const popupOp = (objectNumber: number): ChangeOp => ({
+      type: 'annotations.create',
+      page: PAGE,
+      data: { subtype: 'popup', rect: box(150, 180), parent: FILE_NOTE },
+      objectNumber,
+    });
+    const noteChange: ChangeOp = {
+      type: 'annotations.update',
+      ref: FILE_NOTE,
+      patch: { contents: 'Changed' },
+    };
+
+    test('a popup comes back linked to its note when the note is as the delete left it', async () => {
+      await withDocument(async (doc) => {
+        const before = await stateOf(doc);
+        const deleted = await doc.apply({ ops: [{ type: 'annotations.delete', ref: FILE_POPUP }] });
+        expect(await popupsOf(doc)).toEqual({ popups: [], linked: null });
+
+        const undo = await doc.apply({ undoOf: deleted.meta.opId });
+        expect(appliedOfType(undo, 'annotations.restore').annotations.map((a) => a.ref)).toEqual([
+          FILE_POPUP,
+        ]);
+        expect(await popupsOf(doc)).toEqual({ popups: [FILE_POPUP], linked: FILE_POPUP });
+        expect(await stateOf(doc)).toEqual(before);
+      });
+    });
+
+    test('a popup links back to its note after an edit to the note is undone', async () => {
+      await withDocument(async (doc) => {
+        const deleted = await doc.apply({ ops: [{ type: 'annotations.delete', ref: FILE_POPUP }] });
+        const edited = await doc.apply({ ops: [noteChange] });
+        await doc.apply({ undoOf: edited.meta.opId });
+        const restored = await doc.apply({ undoOf: deleted.meta.opId });
+        appliedOfType(restored, 'annotations.restore');
+        expect(await popupsOf(doc)).toEqual({ popups: [FILE_POPUP], linked: FILE_POPUP });
+      });
+    });
+
+    test('a hidden field becomes visible after undoing its widget color and then its display', async () => {
+      await withDocument(async (doc) => {
+        const before = (await doc.forms.list()).widgets;
+        const hidden = await doc.apply({
+          ops: [{ type: 'forms.setDisplay', field: NAME, display: 'hidden' }],
+        });
+        const colored = await doc.apply({
+          ops: [{ type: 'forms.updateWidget', widget: FILE_WIDGET, patch: { color: '#e11d48' } }],
+        });
+        await doc.apply({ undoOf: colored.meta.opId });
+        const restored = await doc.apply({ undoOf: hidden.meta.opId });
+        appliedOfType(restored, 'forms.setDisplay');
+        expect((await doc.forms.list()).widgets).toEqual(before);
+      });
+    });
+
+    test('the undo of a popup delete is skipped when its note changed since: nothing is written', async () => {
+      // The note changed, or has another popup by then: either way, linking
+      // the popup again would write over what the note holds now.
+      for (const since of ['changed', 'another popup'] as const) {
+        await withDocument(async (doc) => {
+          const [other] = await take(doc, 1);
+          const deleted = await doc.apply({
+            ops: [{ type: 'annotations.delete', ref: FILE_POPUP }],
+          });
+          await doc.apply({ ops: [since === 'changed' ? noteChange : popupOp(other!)] });
+          const before = await stateOf(doc);
+          const recorded = recordEvents(doc);
+
+          const undo = await doc.apply({ undoOf: deleted.meta.opId });
+          recorded.stop();
+          expect(isSkippedItem(itemOfType(undo, 'annotations.restore'))).toBe(true);
+          expect(recorded.events.filter((event) => event.type.startsWith('annotations.'))).toEqual(
+            [],
+          );
+          expect(await stateOf(doc)).toEqual(before);
+          expect(await popupsOf(doc)).toEqual(
+            since === 'changed'
+              ? { popups: [], linked: null }
+              : { popups: [at(other!)], linked: at(other!) },
+          );
+        });
+      }
+    });
+
+    test("the redo of a popup's create is skipped when its note changed since; as the undo left it, the popup comes back linked", async () => {
+      for (const changed of [true, false]) {
+        await withDocument(async (doc) => {
+          const [popup] = await take(doc, 1);
+          await doc.apply({ ops: [{ type: 'annotations.delete', ref: FILE_POPUP }] });
+          const created = await doc.apply({ ops: [popupOp(popup!)] });
+          const afterCreate = await stateOf(doc);
+          const undo = await doc.apply({ undoOf: created.meta.opId });
+          if (changed) await doc.apply({ ops: [noteChange] });
+          const before = await stateOf(doc);
+
+          const redo = await doc.apply({ undoOf: undo.meta.opId });
+          const restore = itemOfType(redo, 'annotations.restore');
+          expect(isSkippedItem(restore)).toBe(changed);
+          if (changed) {
+            expect(await stateOf(doc)).toEqual(before);
+            expect(await popupsOf(doc)).toEqual({ popups: [], linked: null });
+          } else {
+            expect(await stateOf(doc)).toEqual(afterCreate);
+            expect(await popupsOf(doc)).toEqual({ popups: [at(popup!)], linked: at(popup!) });
+          }
+        });
+      }
+    });
+
     const pageOrderOf = async (doc: DocumentHandle) =>
       (await doc.pages.list()).pages.map((page) => page.ref);
     const blankPage = (objectNumber: number): ChangeOp => ({
@@ -1336,6 +1459,20 @@ export function runChangeConformance(
 
         const redo = await doc.apply({ undoOf: undo.meta.opId });
         expect(redo.items.map((item) => item.type)).toEqual(['pages.delete']);
+        expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
+      });
+    });
+
+    test('redo deletes a restored page after a second edit to its note is undone', async () => {
+      await withDocument(async (doc) => {
+        // The page digest must already include the note when the page is deleted.
+        await doc.page(PAGE).annotations.update(FILE_NOTE, { contents: 'First edit' });
+        const deleted = await doc.apply({ ops: [{ type: 'pages.delete', pages: [PAGE] }] });
+        const restored = await doc.apply({ undoOf: deleted.meta.opId });
+        const edited = await doc.apply({ ops: [noteChange] });
+        await doc.apply({ undoOf: edited.meta.opId });
+        const redo = await doc.apply({ undoOf: restored.meta.opId });
+        expect(appliedOfType(redo, 'pages.delete').pages).toEqual([PAGE]);
         expect(await pageOrderOf(doc)).toEqual([EMPTY_PAGE]);
       });
     });

@@ -51,6 +51,7 @@
   },
   "files": [
     "dist",
+    "fixtures/sync",
     "LICENSE",
     "README.md"
   ],

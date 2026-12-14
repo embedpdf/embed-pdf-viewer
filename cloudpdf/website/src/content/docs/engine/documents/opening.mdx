@@ -174,8 +174,9 @@ changes:
 The other fields (`email`, `title`, `organization`, `organizationalUnit`) never go into the PDF.
 The viewer uses them in stamps and signature appearances.
 
-`scope` is what the user may do, as a list of permissions. Leave it out and the user may do
-everything; the engine logs a reminder once, so you notice before you ship. Permissions that
+`scope` lists what the user may do. Omit it to follow the PDF's permission flags and
+allow actions those flags do not govern. Offline recovery uses the same default.
+Permissions that
 name the user's own annotations (`:self`) need an `identity` with a `userId` to check them
 against: without one, `open()` fails with `InvalidArg`. A `:group=<id>` permission names its
 group itself, so it needs no identity.

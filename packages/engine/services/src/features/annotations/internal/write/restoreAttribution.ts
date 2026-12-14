@@ -6,7 +6,11 @@ import {
   writeAnnotationCreated,
   writeAnnotationModified,
 } from './writeAnnotationBase';
-import { applyEmbedMetadataOnRestore, type RestoredEmbedMetadata } from './writeEmbedMetadata';
+import {
+  applyEmbedMetadataExactly,
+  applyEmbedMetadataOnRestore,
+  type RestoredEmbedMetadata,
+} from './writeEmbedMetadata';
 import { formatPdfDate } from '../../../../shared/pdf-date';
 
 /** The attribution a restoring import writes: the fields a read returned, as they are. */
@@ -39,11 +43,39 @@ export function restoreAttribution(
   applyEmbedMetadataOnRestore(fn, mem, annotPtr, from, importedBy);
 }
 
+/** An annotation's whole attribution, `importedBy` included: what a write from another device carries. */
+export interface ExactAttribution extends RestoredAttribution {
+  readonly importedBy: string | null;
+  readonly fileDates?: Pick<AttachmentFileInfo, 'createdAt' | 'modifiedAt'>;
+}
+
+/**
+ * Write the attribution exactly as given, over what the annotation has:
+ * `/T`, `/CreationDate`, `/M` and every `/EMBD_Metadata` field, each
+ * removed where it is `null`. It runs last, as {@link restoreAttribution}
+ * does.
+ */
+export function writeExactAttribution(
+  fn: PdfFunctions,
+  mem: PdfRuntimeMemory,
+  annotPtr: Ptr,
+  from: ExactAttribution,
+): void {
+  if (from.author === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'T');
+  else writeAnnotationAuthor(fn, mem, annotPtr, from.author);
+  if (from.createdAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'CreationDate');
+  else writeAnnotationCreated(fn, mem, annotPtr, from.createdAt);
+  if (from.modifiedAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'M');
+  else writeAnnotationModified(fn, mem, annotPtr, from.modifiedAt);
+  applyEmbedMetadataExactly(fn, mem, annotPtr, from);
+  if (from.fileDates) restoreFileDates(fn, mem, annotPtr, from.fileDates);
+}
+
 /**
  * An attached file's `/Params` dates, as the copy had them: facts about the
- * file, carried whoever the import stamps. The file was written on create,
- * which dated it now; a date the copy doesn't have stays that one (there is
- * no call to remove a `/Params` entry).
+ * file, carried whoever the import stamps. Writing new bytes stamps the
+ * current time on creation and replacement. A missing date keeps that
+ * default because the runtime cannot remove a `/Params` entry.
  */
 export function restoreFileDates(
   fn: PdfFunctions,

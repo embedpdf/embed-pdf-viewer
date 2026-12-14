@@ -86,6 +86,12 @@ export type FormLayerMode = 'fill' | 'design' | 'show';
 export interface FormHostCapability extends FormCapability {
   /** Load a page's widgets (one annotation read per page), so `listWidgets(page)` has them. */
   ensureLoaded(page: PageRef): Promise<void>;
+  /**
+   * Wait for reads of the fields, including those started by events such as signing.
+   * Starts no read and never rejects. Check `getStatus()` for a failed read and retry
+   * with `refresh()` before relying on fresh fields.
+   */
+  whenSynced(): Promise<void>;
   /** What the form layer does now, by the active tool ({@link FormLayerMode}). */
   getLayerMode(): FormLayerMode;
   /**

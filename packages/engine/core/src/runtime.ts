@@ -8,6 +8,50 @@
 
 export * from './shared';
 
+// Sync engine implementation only. These planners, writes and state tables
+// can change together with engine-services. Apps and backends use the
+// records, codec and author checks exported by the package root.
+export type {
+  SyncDocumentView,
+  SyncServerState,
+  SyncShown,
+  SyncState,
+  SyncUnansweredWrite,
+  SyncUnconfirmedRecord,
+} from './sync/state';
+export type {
+  PositionedSyncSubmission,
+  StoredSyncSubmission,
+  SyncCheckpoint,
+  SyncCheckpointChanges,
+  SyncCheckpointHeader,
+  SyncCheckpointScope,
+} from './sync/checkpoint';
+export {
+  MAX_SYNC_SUBMISSIONS,
+  SYNC_CHECKPOINT_VERSION,
+  SYNC_CHECKPOINT_FORMAT,
+  storedSyncSubmissionOf,
+  syncCheckpointOf,
+  syncSubmissionBytesOf,
+} from './sync/checkpoint';
+export { assertSyncInput, assertSyncAnswer, assertSyncVersion } from './sync/codec';
+export {
+  assertAnnotationNamePrefix,
+  SYNC_INCOMING_CAPABILITIES,
+  SYNC_OUTGOING_CAPABILITIES,
+} from './sync/rights';
+export { emptySyncState, highestSeenOf } from './sync/state';
+export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
+export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';
+export type { SyncApplyInput, SyncPlan, SyncTables, SyncWrite } from './sync/plan';
+export { commitSyncPlan, planSyncApply } from './sync/plan';
+export { syncLinksOf } from './sync/recordChecks';
+export type { SyncLocalChangeInput } from './sync/local';
+export { planLocalChange } from './sync/local';
+export type { SyncAnswerInput } from './sync/answer';
+export { answeredRecordOf, planSyncAnswer } from './sync/answer';
+
 export { AbortablePromise } from './promise/AbortablePromise';
 export type { AbortableExecutor } from './promise/AbortablePromise';
 export { AbortError, isAbortError } from './promise/AbortError';
@@ -18,6 +62,16 @@ export { isLocalEngine } from './engine/LocalEngine';
 export type { LocalEngine } from './engine/LocalEngine';
 export { isLocalDocument } from './engine/LocalDocumentHandle';
 export type { LocalDocumentHandle } from './engine/LocalDocumentHandle';
+export type {
+  ClientDocumentSync,
+  DisabledDocumentSync,
+  DocumentSync,
+  ServerDocumentSync,
+  SyncPendingHandler,
+  SyncApplyOptions,
+  SyncApplyOrigin,
+  SyncChangeHandler,
+} from './engine/DocumentSync';
 export { isLocalPage } from './engine/LocalPageHandle';
 export type { LocalPageHandle } from './engine/LocalPageHandle';
 export { LOCAL_ENGINE_BRAND } from './engine/localEngineBrand';
@@ -228,6 +282,15 @@ export type {
   AnnotationsReadAppearanceWorkerRequest,
   AnnotationsExportWorkerRequest,
   AnnotationsImportWorkerRequest,
+  SyncApplyWorkerRequest,
+  SyncPendingWorkerRequest,
+  SyncAnswerWorkerRequest,
+  SyncSnapshotWorkerRequest,
+  SyncKeyOfWorkerRequest,
+  SyncRefOfWorkerRequest,
+  SyncOpenRequest,
+  SyncWriteFacts,
+  SyncWrittenItem,
   AttachmentFileWorkerPayload,
   LayerArtifactWorkerPayload,
   LayerArtifactFileWorkerPayload,

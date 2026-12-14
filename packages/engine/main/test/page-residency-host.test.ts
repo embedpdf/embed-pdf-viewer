@@ -151,6 +151,7 @@ describe('parsed pages kept across jobs (wasm engine)', () => {
     await host.ok({
       kind: 'annotations.create',
       effect: 'write',
+      authority: { identity: {}, grants: null },
       page: FIRST,
       draft: { subtype: 'square', box: { x: 100, y: 100, width: 200, height: 200 } },
     });

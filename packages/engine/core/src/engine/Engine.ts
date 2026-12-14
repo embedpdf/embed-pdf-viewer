@@ -15,8 +15,8 @@ import { AbortablePromise } from '../promise/AbortablePromise';
  *     transport setup time. `OpenOptions.scope` / `OpenOptions.identity`
  *     are silently ignored by cloud (the JWT is the authority).
  *   - Local reads scope + identity from `OpenOptions.scope` /
- *     `OpenOptions.identity` (no JWT involved). Defaults to `['*']`
- *     wildcard with a one-time console warning.
+ *     `OpenOptions.identity`. The default follows the file's permission
+ *     flags and allows actions those flags do not govern.
  *
  * Both engines run the same resolver against the same `pdf.permissions`
  * expansion → identical allow/deny decisions for the same

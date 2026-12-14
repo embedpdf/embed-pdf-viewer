@@ -67,7 +67,7 @@ export class AnnotationExporter {
     );
     assertWithinLimit('annotation', limits, 'items', annotations.length);
 
-    const resources = new ResourceCollector(this.runtime, this.session, limits);
+    const resources = new AnnotationResourceCollector(this.runtime, this.session, limits);
     const boxOf = visibleBoxReader(this.runtime, this.session);
     const items: AnnotationBundleItem[] = annotations.map((data) => {
       throwIfAborted(signal);
@@ -90,8 +90,11 @@ export class AnnotationExporter {
   }
 }
 
-/** The resources an export's annotations name: drawings and attached files. */
-class ResourceCollector extends BundleResources {
+/**
+ * The resources annotations name, each kept once under its hash: drawings
+ * and attached files, read from each annotation's raw handle.
+ */
+export class AnnotationResourceCollector extends BundleResources {
   /** The id each shared drawing (by object number) was exported under. */
   private readonly drawings = new Map<number, ResourceId>();
 
@@ -104,11 +107,11 @@ class ResourceCollector extends BundleResources {
   }
 
   /** The resources `data` names, by role. */
-  of(data: Annotation<PdfCoordinates>): AnnotationBundleItem<PdfCoordinates>['resources'] {
+  of(data: Pick<Annotation, 'ref' | 'subtype'>): AnnotationBundleItem<PdfCoordinates>['resources'] {
     const roles = ANNOTATION_RESOURCE_ROLES[data.subtype];
     if (!roles) return {};
     const { fn } = this.runtime;
-    const annotPtr = this.rawHandleOf(data);
+    const annotPtr = openAnnotRaw(this.runtime, this.session, data.ref);
     try {
       const found: Partial<Record<AnnotationResourceRole, ResourceId>> = {};
       if (roles.appearance) {
@@ -123,12 +126,6 @@ class ResourceCollector extends BundleResources {
     } finally {
       fn.FPDFPage_CloseAnnot(annotPtr);
     }
-  }
-
-  // The annotation a read returned, through the page's /Annots: no page is
-  // loaded.
-  private rawHandleOf(data: Annotation<PdfCoordinates>): Ptr {
-    return openAnnotRaw(this.runtime, this.session, data.ref);
   }
 
   // A stamp placing a drawing exports the drawing, once however many stamps

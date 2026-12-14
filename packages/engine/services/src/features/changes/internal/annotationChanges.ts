@@ -37,10 +37,12 @@ import {
 import { exportAnnots, importAnnots } from './captures';
 import { assertExpected, leftAlone, type ChangeContext, type Done } from './changeContext';
 import { captureAfter, captureBefore, revertObjects, unchangedSince } from './objectCaptures';
+import { IGNORED_ANNOTATION_KEYS } from './undoComparison';
 import { valuesEqual } from '../../../shared/valuesEqual';
 import { AnnotationCopier } from '../../annotations/AnnotationCopier';
 import { AnnotationImporter } from '../../annotations/AnnotationImporter';
 import { AnnotationMutator } from '../../annotations/AnnotationMutator';
+import { annotationWriteWatcherOf } from '../../annotations/internal/identity/annotationWriteWatch';
 import {
   openAnnotAtRaw,
   resolveAnnotIndexRaw,
@@ -109,6 +111,7 @@ export function createAnnotation(ctx: ChangeContext, op: Op<'annotations.create'
   );
   const page = ctx.session.resolvePageRef(op.page).pageObjectNumber;
   const result = mutator(ctx).create(page, op.data, ctx.signal, {
+    authority: ctx.authority,
     ...(actor ? { actor } : {}),
     ...(op.resources ? { resources: op.resources } : {}),
     ...(op.objectNumber !== undefined ? { objectNumber: op.objectNumber } : {}),
@@ -364,13 +367,44 @@ export function revertAnnotation(
   authorizeUnprotected(ctx.authority, annotationWriteCapability(current.subtype));
   if (unchangedSince(ctx.runtime, ctx.session, step.objects)) {
     authorizeAnnotationUpdate(ctx.authority, current, undefined);
+    const changing = annotationWriteWatcherOf(ctx.session)?.changing;
+    if (changing) {
+      changing(ref, ctx.signal);
+      for (const object of step.objects) {
+        if (object.popupLink) changing(object.popupLink.parent, ctx.signal);
+      }
+      if (current.subtype === 'popup' && current.parent) changing(current.parent, ctx.signal);
+    }
     const redo = revertObjects(ctx.runtime, ctx.session, step.objects);
     const annotation = readAnnotation(ctx, ref);
+    // Restoring the shared open flag restores both dictionaries. The
+    // note's record carries that flag, including on undo and redo.
+    const changed = [ref];
+    const linked =
+      annotation.subtype === 'popup'
+        ? annotation.parent
+        : annotation.subtype === 'text'
+          ? annotation.popup
+          : null;
+    if (linked && step.objects.length > 1) {
+      const number = objectNumberOf(ctx, linked);
+      if (step.objects.some((object) => object.objectNumber === number && !object.popupLink)) {
+        changed.push(linked);
+      }
+    }
+    // Moving a popup back can restore /Open on the note it just left.
+    // A link alone travels on the popup and needs no write to the note.
+    for (const [index, object] of step.objects.entries()) {
+      const link = object.popupLink;
+      if (link && Boolean(link.open) !== Boolean(redo[index]?.popupLink?.open)) {
+        changed.push(link.parent);
+      }
+    }
     return {
       item: updatedItem(ctx, reports, ref, {
         annotation,
         appearance: { action: 'restored', changed: step.appearanceChanged ?? true },
-        meta: annotationMutationMeta(ctx.session.writeStamp(), ref.page.objectNumber, [ref]),
+        meta: annotationMutationMeta(ctx.session.writeStamp(), ref.page.objectNumber, changed),
       }),
       reverse: [{ ...step, objects: redo, ...swapFallback(step.fallback) }],
     };
@@ -408,7 +442,7 @@ export function removeAnnotation(ctx: ChangeContext, step: AnnotationRemoveStep)
     members.length === expected.size &&
     members.every((member) => {
       const left = expected.get(annotationKey(member.ref));
-      return left !== undefined && valuesEqual(member, left);
+      return left !== undefined && valuesEqual(member, left, IGNORED_ANNOTATION_KEYS);
     });
   if (!unchanged) return leftAlone(ctx, 'annotations.delete');
   for (const capability of annotationWriteCapabilities(members)) {
@@ -419,9 +453,12 @@ export function removeAnnotation(ctx: ChangeContext, step: AnnotationRemoveStep)
 }
 
 /**
- * Brings back what a delete removed, at the same numbers and positions. Skipped
- * when its page is gone or it is back already. It takes the authority its
- * delete took over each owner of what comes back.
+ * Brings back what a delete removed, at the same numbers and positions, and a
+ * popup with its link to the annotation it shows. Skipped when its page is
+ * gone, when it is back already, at its own number or as another object, or
+ * when an annotation a popup of it links to again is not as the delete left
+ * it. It takes the authority its delete took over each owner of what comes
+ * back.
  */
 export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreStep): Done {
   const before = tryListPage(ctx, step.page);
@@ -430,14 +467,26 @@ export function restoreAnnotations(ctx: ChangeContext, step: AnnotationRestoreSt
   if (before.some((annotation) => annotationKey(annotation.ref) === annotationKey(root))) {
     return leftAlone(ctx, 'annotations.restore');
   }
+  // Back already as another object: sync made it again, in the later state
+  // another device gave it. Putting this one back as well would show it
+  // twice; removing the copy sync made would take that later work from every
+  // device, and removing this one once it is back would be a write after a
+  // revert. So the whole step is left alone, with what went with the
+  // annotation: each of those comes back from its own record.
+  const watcher = annotationWriteWatcherOf(ctx.session);
+  if (watcher && step.members.some((member) => watcher.shownAsAnother(member))) {
+    return leftAlone(ctx, 'annotations.restore');
+  }
+  // A popup comes back with its link or the whole step is skipped.
+  // Keep the full guard on its parent even though only its link is restored.
+  if (step.unlinked.length > 0 && !unchangedSince(ctx.runtime, ctx.session, step.unlinked)) {
+    return leftAlone(ctx, 'annotations.restore');
+  }
   const { pageIndex, pageObjectNumber } = ctx.session.resolvePageRef(step.page);
   importAnnots(ctx.runtime, ctx.session.requireDocPtr(), pageIndex, step.capture);
   ctx.session.invalidateDerived();
-  // A popup the delete took from an annotation that stayed links to it again,
-  // when that annotation is as the delete left it.
-  if (step.unlinked.length > 0 && unchangedSince(ctx.runtime, ctx.session, step.unlinked)) {
-    revertObjects(ctx.runtime, ctx.session, step.unlinked);
-  }
+  // A popup the delete took from an annotation that stayed links to it again.
+  if (step.unlinked.length > 0) revertObjects(ctx.runtime, ctx.session, step.unlinked);
   const after = listPage(ctx, pageObjectNumber);
   const restored = step.members.map((ref) => {
     const found = after.find((annotation) => annotationKey(annotation.ref) === annotationKey(ref));
@@ -587,13 +636,9 @@ export function writeUpdate(
     before.subtype === 'widget'
       ? fitWidgetToFamily(before.fieldKind, patch as WidgetPatch<PdfCoordinates>)
       : patch;
-  const linked = linkedTo(before, written).map((other) => ({
-    objectNumber: objectNumberOf(ctx, other),
-    deep: [],
-  }));
   const pending = captureBefore(ctx.runtime, ctx.session, [
     { objectNumber: objectNumberOf(ctx, ref), deep: APPEARANCE_KEYS },
-    ...linked,
+    ...linkedCaptures(ctx, before, written),
   ]);
   const result = mutator(ctx).update(ref, written, ctx.authority, ctx.signal, resources);
   const objects = captureAfter(ctx.runtime, ctx.session, pending);
@@ -654,7 +699,7 @@ function writeDelete(ctx: ChangeContext, ref: AnnotationRef, rights?: StepRights
   // A popup that goes without its annotation unlinks it.
   const parents = members.flatMap((member) =>
     member.subtype === 'popup' && member.parent && !going.has(annotationKey(member.parent))
-      ? [{ objectNumber: objectNumberOf(ctx, member.parent), deep: [] }]
+      ? [popupParentCapture(ctx, member.parent)]
       : [],
   );
   const pending = captureBefore(ctx.runtime, ctx.session, parents);
@@ -713,25 +758,37 @@ function swapFallback(fallback: RevertFallback | undefined): { fallback?: Revert
   return { fallback: { kind: 'annotation', restore: fallback.left, left: fallback.restore } };
 }
 
+function popupParentCapture(ctx: ChangeContext, parent: AnnotationRef) {
+  return { objectNumber: objectNumberOf(ctx, parent), deep: [], popupLink: { parent } };
+}
+
 /**
- * The annotations an update writes besides `annotation`: a note and its popup
- * share `/Open`, and relinking a popup writes its old and new parent.
+ * Moving a popup changes the links on both parents. An explicit open or close
+ * without a move also writes attribution, so it keeps the full dictionary.
  */
-function linkedTo(
+function linkedCaptures(
+  ctx: ChangeContext,
   annotation: Annotation<PdfCoordinates>,
   patch: AnnotationPatch<PdfCoordinates>,
-): AnnotationRef[] {
-  const linked: AnnotationRef[] = [];
-  if ('open' in patch) {
-    if (annotation.subtype === 'text' && annotation.popup) linked.push(annotation.popup);
-    if (annotation.subtype === 'popup' && annotation.parent) linked.push(annotation.parent);
+) {
+  if (
+    annotation.subtype === 'popup' &&
+    'parent' in patch &&
+    patch.parent !== undefined &&
+    !valuesEqual(annotation.parent, patch.parent)
+  ) {
+    return [annotation.parent, patch.parent].flatMap((parent) =>
+      parent ? [popupParentCapture(ctx, parent)] : [],
+    );
   }
-  if (annotation.subtype === 'popup' && 'parent' in patch) {
-    if (annotation.parent) linked.push(annotation.parent);
-    const next = (patch as { parent?: AnnotationRef | null }).parent;
-    if (next) linked.push(next);
-  }
-  return linked;
+  if (!('open' in patch) || patch.open === undefined) return [];
+  const other =
+    annotation.subtype === 'text'
+      ? annotation.popup
+      : annotation.subtype === 'popup'
+        ? annotation.parent
+        : null;
+  return other ? [{ objectNumber: objectNumberOf(ctx, other), deep: [] }] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -744,12 +801,13 @@ function mutator(ctx: ChangeContext): AnnotationMutator {
 
 /** The annotation `ref` names, as it reads now; `NotFound` when there is none. */
 export function readAnnotation(ctx: ChangeContext, ref: AnnotationRef): Annotation<PdfCoordinates> {
-  resolveAnnotIndexRaw(ctx.runtime, ctx.session, ref);
-  const key = annotationKey(ref);
-  const found = listPage(ctx, ref.page.objectNumber).find(
-    (annotation) => annotationKey(annotation.ref) === key,
+  const found = new RawAnnotationReader(ctx.runtime, ctx.session, ctx.fonts).readOne(
+    ref,
+    ctx.signal,
   );
-  if (!found) throw new Error(`annotation ${key} is on its page but reads as none`);
+  const key = annotationKey(ref);
+  if (annotationKey(found.ref) !== key)
+    throw new Error(`annotation ${key} is on its page but reads as none`);
   return found;
 }
 

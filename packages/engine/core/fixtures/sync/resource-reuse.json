@@ -1,0 +1,298 @@
+{
+  "input": {
+    "submission": {
+      "submissionId": "submit-resource-reuse",
+      "change": {
+        "format": "embedpdf/sync",
+        "version": 1,
+        "base": {
+          "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+          "sizeBytes": 840
+        },
+        "opId": "edit",
+        "records": [
+          {
+            "type": "annotation",
+            "key": {
+              "kind": "named",
+              "page": {
+                "kind": "objectNumber",
+                "objectNumber": 3
+              },
+              "name": "attachment"
+            },
+            "rev": {
+              "n": 1,
+              "session": "ann-1"
+            },
+            "data": {
+              "page": {
+                "kind": "objectNumber",
+                "objectNumber": 3
+              },
+              "hasAppearance": true,
+              "appearanceState": null,
+              "structurePosition": null,
+              "nm": "attachment",
+              "invisible": false,
+              "hidden": false,
+              "print": true,
+              "noZoom": false,
+              "noRotate": false,
+              "noView": false,
+              "readOnly": false,
+              "locked": false,
+              "toggleNoView": false,
+              "lockedContents": false,
+              "rect": {
+                "x": 150,
+                "y": 150,
+                "width": 20,
+                "height": 20
+              },
+              "contents": null,
+              "subject": null,
+              "author": "Ann",
+              "createdAt": "2026-12-14T10:47:44Z",
+              "modifiedAt": "2026-12-14T10:47:44Z",
+              "blendMode": "normal",
+              "groupId": null,
+              "userId": "ann",
+              "createdBy": "ann",
+              "modifiedBy": "ann",
+              "importedBy": null,
+              "actions": null,
+              "richText": null,
+              "subtype": "file-attachment",
+              "icon": "paperclip",
+              "file": {
+                "name": "example.bin",
+                "mimeType": null,
+                "description": null,
+                "sizeBytes": 3,
+                "md5": "23573a1045065acde29968028b666607",
+                "createdAt": "2026-12-14T10:47:44Z",
+                "modifiedAt": null
+              },
+              "color": "#ffff00",
+              "opacity": 1,
+              "reply": null
+            },
+            "resources": {
+              "file": "sha256-4c82a4a608a106146ab1805ad266970023f8ebb5182dd1b0422bd9b8a409cf91"
+            }
+          }
+        ],
+        "resources": {
+          "sha256-4c82a4a608a106146ab1805ad266970023f8ebb5182dd1b0422bd9b8a409cf91": "BQQD"
+        }
+      }
+    },
+    "current": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "records": [],
+      "resources": {}
+    },
+    "pages": [
+      {
+        "kind": "objectNumber",
+        "objectNumber": 3
+      }
+    ],
+    "originals": [],
+    "author": {
+      "identity": {
+        "userId": "ann",
+        "displayName": "Ann"
+      },
+      "scope": ["*"]
+    },
+    "permissionFlags": {
+      "print": true,
+      "modifyContents": true,
+      "copy": true,
+      "modifyAnnotations": true,
+      "fillForms": true,
+      "copyForAccessibility": true,
+      "assemble": true,
+      "printHighQuality": true
+    },
+    "protection": null
+  },
+  "expected": {
+    "stored": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "records": [
+        {
+          "type": "annotation",
+          "key": {
+            "kind": "named",
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "name": "attachment"
+          },
+          "rev": {
+            "n": 1,
+            "session": "ann-1"
+          },
+          "data": {
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "hasAppearance": true,
+            "appearanceState": null,
+            "structurePosition": null,
+            "nm": "attachment",
+            "invisible": false,
+            "hidden": false,
+            "print": true,
+            "noZoom": false,
+            "noRotate": false,
+            "noView": false,
+            "readOnly": false,
+            "locked": false,
+            "toggleNoView": false,
+            "lockedContents": false,
+            "rect": {
+              "x": 150,
+              "y": 150,
+              "width": 20,
+              "height": 20
+            },
+            "contents": null,
+            "subject": null,
+            "author": "Ann",
+            "createdAt": "2026-12-14T10:47:44Z",
+            "modifiedAt": "2026-12-14T10:47:44Z",
+            "blendMode": "normal",
+            "groupId": null,
+            "userId": "ann",
+            "createdBy": "ann",
+            "modifiedBy": "ann",
+            "importedBy": null,
+            "actions": null,
+            "richText": null,
+            "subtype": "file-attachment",
+            "icon": "paperclip",
+            "file": {
+              "name": "example.bin",
+              "mimeType": null,
+              "description": null,
+              "sizeBytes": 3,
+              "md5": "23573a1045065acde29968028b666607",
+              "createdAt": "2026-12-14T10:47:44Z",
+              "modifiedAt": null
+            },
+            "color": "#ffff00",
+            "opacity": 1,
+            "reply": null
+          },
+          "resources": {
+            "file": "sha256-4c82a4a608a106146ab1805ad266970023f8ebb5182dd1b0422bd9b8a409cf91"
+          }
+        }
+      ],
+      "resources": {
+        "sha256-4c82a4a608a106146ab1805ad266970023f8ebb5182dd1b0422bd9b8a409cf91": "BQQD"
+      }
+    },
+    "answer": {
+      "format": "embedpdf/sync-answer",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "submissionId": "submit-resource-reuse",
+      "records": [
+        {
+          "type": "annotation",
+          "key": {
+            "kind": "named",
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "name": "attachment"
+          },
+          "rev": {
+            "n": 1,
+            "session": "ann-1"
+          },
+          "data": {
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "hasAppearance": true,
+            "appearanceState": null,
+            "structurePosition": null,
+            "nm": "attachment",
+            "invisible": false,
+            "hidden": false,
+            "print": true,
+            "noZoom": false,
+            "noRotate": false,
+            "noView": false,
+            "readOnly": false,
+            "locked": false,
+            "toggleNoView": false,
+            "lockedContents": false,
+            "rect": {
+              "x": 150,
+              "y": 150,
+              "width": 20,
+              "height": 20
+            },
+            "contents": null,
+            "subject": null,
+            "author": "Ann",
+            "createdAt": "2026-12-14T10:47:44Z",
+            "modifiedAt": "2026-12-14T10:47:44Z",
+            "blendMode": "normal",
+            "groupId": null,
+            "userId": "ann",
+            "createdBy": "ann",
+            "modifiedBy": "ann",
+            "importedBy": null,
+            "actions": null,
+            "richText": null,
+            "subtype": "file-attachment",
+            "icon": "paperclip",
+            "file": {
+              "name": "example.bin",
+              "mimeType": null,
+              "description": null,
+              "sizeBytes": 3,
+              "md5": "23573a1045065acde29968028b666607",
+              "createdAt": "2026-12-14T10:47:44Z",
+              "modifiedAt": null
+            },
+            "color": "#ffff00",
+            "opacity": 1,
+            "reply": null
+          },
+          "resources": {
+            "file": "sha256-4c82a4a608a106146ab1805ad266970023f8ebb5182dd1b0422bd9b8a409cf91"
+          }
+        }
+      ],
+      "none": [],
+      "resources": {}
+    },
+    "refused": []
+  }
+}

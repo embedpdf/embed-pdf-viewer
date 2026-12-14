@@ -3,6 +3,10 @@
  * asks for, and the document timestamp after it. One routine serves two doors.
  * `addValidationInfo()` rejects when a signature can't be covered. The follow-up to a seal
  * never does: the signature is already in the document, so its result carries the failure.
+ *
+ * A seal and a document timestamp each make a new version of the document. Both doors end by
+ * waiting for the reads of it (`whenVersionRead()` of `sync/signatures.ts`). A failed
+ * read leaves the seal in place and the mirror in its error state.
  */
 import { PluginError, toPluginError, type OperationOptions } from '@embedpdf/core';
 import type { FormFieldRef, SignatureCompleteResult } from '@embedpdf/engine-core/runtime';
@@ -17,6 +21,7 @@ import { sameFieldRef } from '../model';
 import type { SignatureReads } from '../read/signatures';
 import type { SignatureContext, SignatureServices } from '../services';
 import { verb } from '../services/errors';
+import type { SignaturesMirror } from '../sync/signatures';
 import type { SignatureValidation } from '../sync/validation';
 
 export function createValidationInfo(
@@ -24,6 +29,7 @@ export function createValidationInfo(
   { store, authority }: Pick<SignatureServices, 'store' | 'authority'>,
   { findSignature }: Pick<SignatureReads, 'findSignature'>,
   { validateNow }: Pick<SignatureValidation, 'validateNow'>,
+  { whenVersionRead, forSigning }: Pick<SignaturesMirror, 'whenVersionRead' | 'forSigning'>,
 ) {
   const settings = ctx.settings();
   const { withBusy } = store;
@@ -88,10 +94,24 @@ export function createValidationInfo(
       added.certificates + added.ocspResponses + added.crls > 0 ||
       covered.some((verdict) => verdict.longTerm.documentTimestampedAt === null);
     if (!uncovered) return { added, documentTimestamp: null };
-    const result = await ctx.cancellable(
-      signal,
-      core.sign(ctx.doc, { kind: 'timestamp', key: stampWith, timestampTrust: timestampTrust() }),
-    );
+    // Stop waiting for the authority on cancellation. Once complete starts, only
+    // the engine can say whether the timestamp was installed.
+    const result = await core.sign(forSigning(signal), {
+      kind: 'timestamp',
+      key: {
+        kind: 'cms',
+        hash: stampWith.hash,
+        maxCmsBytes: stampWith.maxCmsBytes,
+        sign: (input) => ctx.cancellable(signal, stampWith.sign(input)),
+      },
+      timestampTrust: timestampTrust(),
+      afterPrepare: () => {
+        if (signal?.aborted)
+          throw new PluginError('operation-cancelled', 'signature', 'timestamp cancelled', {
+            cause: signal.reason,
+          });
+      },
+    });
     return { added, documentTimestamp: result.signature.field };
   };
 
@@ -109,23 +129,26 @@ export function createValidationInfo(
     }
     return withBusy(async () => {
       try {
-        return await add(fields, options?.signal);
+        const added = await add(fields, options?.signal);
+        // A document timestamp is a signing too: its field is listed once the version is read.
+        await whenVersionRead(options?.signal);
+        return added;
       } finally {
         // Whatever was stored changes what the verdicts say: read them again at once.
-        validateNow();
+        if (ctx.isOpen()) validateNow();
       }
     });
   };
 
   /**
-   * What follows a seal: the validation data for the signature just made, when the settings
-   * ask for it and the session may add it. It never rejects.
+   * The validation data for the signature just made, when the settings ask for it and the
+   * session may add it. It never rejects.
    */
-  const afterSeal = async (
+  const withValidationInfo = async (
     result: SignatureCompleteResult,
     signal: AbortSignal | undefined,
   ): Promise<SignFieldResult> => {
-    if (!settings.get().revocation || !ctx.allows('doc.sign')) {
+    if (!ctx.isOpen() || !settings.get().revocation || !ctx.allows('doc.sign')) {
       return { ...result, validationInfo: null, validationInfoError: null };
     }
     let validationInfo: ValidationInfoAdded | null = null;
@@ -137,8 +160,21 @@ export function createValidationInfo(
     } catch (error) {
       return { ...result, validationInfo, validationInfoError: toPluginError('signature', error) };
     } finally {
-      validateNow();
+      if (ctx.isOpen()) validateNow();
     }
+  };
+
+  /**
+   * What follows a seal: its validation data, then the read of the version the seal made, and
+   * of the one a document timestamp made after it. It never rejects.
+   */
+  const afterSeal = async (
+    result: SignatureCompleteResult,
+    signal: AbortSignal | undefined,
+  ): Promise<SignFieldResult> => {
+    const sealed = await withValidationInfo(result, signal);
+    await whenVersionRead(signal);
+    return sealed;
   };
 
   return {

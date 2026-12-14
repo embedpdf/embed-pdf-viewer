@@ -605,7 +605,6 @@ export async function registerAnnotationRoutes(
         permissionFlags,
         protection,
       );
-      const actor = actorFromJwt(ctx.jwt, groupId);
       const objectNumber = objectNumberQuery(req.query, 'objectNumber');
 
       setNoStore(reply);
@@ -616,7 +615,10 @@ export async function registerAnnotationRoutes(
           layerName,
           pageObjectNumber,
           draft,
-          actor,
+          authority: {
+            identity: ctx.jwt.identity,
+            grants: { scope: ctx.jwt.scope, permissionFlags },
+          },
           ...(resources ? { resources } : {}),
           ...(objectNumber !== undefined ? { objectNumber } : {}),
         },

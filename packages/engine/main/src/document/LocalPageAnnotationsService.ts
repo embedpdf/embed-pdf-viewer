@@ -203,7 +203,7 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }
-    const actor = this.guard.actorForCreate(groupId);
+    const authority = this.guard.annotationAuthority();
     const { resources, objectNumber } = options;
     // A `File` brings its name and type; the bytes travel without them.
     const data = withFileFromResource(draft, resources);
@@ -230,7 +230,7 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
             draft: data,
             ...(objectNumber !== undefined ? { objectNumber } : {}),
             ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
-            ...(actor ? { actor } : {}),
+            authority,
           },
           annotationResourceBuffers(wireResources),
         );

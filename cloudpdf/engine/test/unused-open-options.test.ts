@@ -1,14 +1,15 @@
 /**
  * Nothing the page passes to `open()` is ignored silently: in development the
  * cloud engine says which `identity` fields the document doesn't act for, and
- * that `scope` never applies, once each.
+ * which local options the cloud engine ignores, once each.
  */
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
   resetDevWarnings,
   type DocumentHandle,
   type Identity,
 } from '@embedpdf/engine-core/runtime';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import { warnUnusedOpenOptions } from '../src/unusedOpenOptions';
 
 const actingFor = (identity: Identity | null) =>
@@ -58,6 +59,34 @@ describe('what the page passed and the document does not use', () => {
       expect.stringMatching(/\(userId, displayName\): a grant takes only the fields it asks/),
     ]);
   });
+
+  test.each(['token', 'grant'] as const)('warns once for sync on a %s open', (from) => {
+    warnUnusedOpenOptions({}, actingFor(null), from);
+    warnUnusedOpenOptions({ sync: null }, actingFor(null), from);
+    expect(warn).not.toHaveBeenCalled();
+    warnUnusedOpenOptions({ sync: 'client' }, actingFor(null), from);
+    warnUnusedOpenOptions({ sync: 'server' }, actingFor(null), from);
+    expect(said()).toEqual([expect.stringMatching(/sync.*local engine/)]);
+  });
+
+  test.each(['token', 'grant'] as const)('warns once for a name prefix on a %s open', (from) => {
+    const options = { annotationNamePrefix: 'alice:' };
+    warnUnusedOpenOptions(options, actingFor(null), from);
+    warnUnusedOpenOptions(options, actingFor(null), from);
+    expect(said()).toEqual([expect.stringMatching(/annotationNamePrefix.*local engine/)]);
+  });
+
+  test.each(['token', 'grant'] as const)(
+    'warns without touching local storage on a %s open',
+    (from) => {
+      const acquire = vi.fn();
+      const options = { syncStorage: { acquire } };
+      warnUnusedOpenOptions(options, actingFor(null), from);
+      warnUnusedOpenOptions(options, actingFor(null), from);
+      expect(acquire).not.toHaveBeenCalled();
+      expect(said()).toEqual([expect.stringMatching(/syncStorage.*local engine/)]);
+    },
+  );
 
   test('scope never applies on the cloud engine', () => {
     warnUnusedOpenOptions({ scope: ['doc.open'] }, actingFor(null), 'token');
