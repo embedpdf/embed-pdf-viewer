@@ -30,6 +30,8 @@
 
   Keep peer revision ordering separate from server answers. Pending edits preserve the newest confirmed server row even when replies arrive out of order or a server revision matches a provisional one.
 
+- [#1245](https://github.com/embedpdf/embed-pdf-viewer/pull/1245) by [@bobsingor](https://github.com/bobsingor) – `unflatten` and `flatten` now refuse a key with a `__proto__`, `constructor` or `prototype` segment, and `unflatten` follows only the fields its result holds itself.
+
 ## 3.6.0
 
 ### Minor Changes

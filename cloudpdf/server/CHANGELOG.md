@@ -6,6 +6,8 @@
 
 - [#1239](https://github.com/embedpdf/embed-pdf-viewer/pull/1239) by [@bobsingor](https://github.com/bobsingor) – Creating a popup that opens or closes an existing note now requires permission to edit the note. If the check fails, the note stays unchanged and the popup is not created.
 
+- [#1245](https://github.com/embedpdf/embed-pdf-viewer/pull/1245) by [@bobsingor](https://github.com/bobsingor) – A render or appearance request whose query holds a `__proto__`, `constructor` or `prototype` key now answers `400 InvalidArg`, as does a query with conflicting paths, which used to answer `500`. The server reads `apiAuth` and the request's other facts only from the request itself, and the engine host child's environment takes no key from `Object.prototype`.
+
 ## 3.6.0
 
 ## 3.5.0
