@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 
 const main = new URL('../', import.meta.url);
-const require = createRequire(new URL('../../../tooling/bundler-matrix/package.json', main));
+const require = createRequire(new URL('../../viewer/main/package.json', main));
 const { chromium } = require('playwright-core');
 const bundle = await build({
   entryPoints: [new URL('dist/index.js', main).pathname],
@@ -20,7 +20,20 @@ const bundle = await build({
   logLevel: 'error',
   target: 'es2022',
 });
+const conformance = await build({
+  stdin: {
+    contents: "export { runSyncStorageConformance } from '@embedpdf/engine-core/conformance'",
+    resolveDir: main.pathname,
+  },
+  platform: 'browser',
+  format: 'esm',
+  bundle: true,
+  write: false,
+  logLevel: 'error',
+  target: 'es2022',
+});
 const routes = new Map([
+  ['/conformance.js', ['text/javascript', conformance.outputFiles[0].contents]],
   ['/', ['text/html', '<!doctype html>']],
   ['/engine.js', ['text/javascript', bundle.outputFiles[0].contents]],
   ['/worker.js', ['text/javascript', await readFile(new URL('workers/embedpdf-worker.js', main))]],
@@ -237,6 +250,42 @@ try {
     'Verified two tabs, abrupt close, denied access, ordered annotations, attachment, settlement and conditional discard in Chromium',
     browser.version(),
   );
+
+  // Use the public adapter contract in the browser, then compare the results
+  // with Node's assertions. Run after the single-document header checks above.
+  const checks = await b.evaluate(async () => {
+    const { runSyncStorageConformance } = await import('/conformance.js');
+    const tests = [],
+      checks = [];
+    let current;
+    runSyncStorageConformance(
+      {
+        describe: (_, run) => run(),
+        test: (name, run) => tests.push({ name, run }),
+        expect: (actual) => ({
+          toBe: (expected) => checks.push([current, 'equal', actual, expected]),
+          toBeNull: () => checks.push([current, 'equal', actual, null]),
+          toEqual: (expected) => checks.push([current, 'deepEqual', actual, expected]),
+          toMatchObject: (expected) =>
+            checks.push([current, 'partialDeepStrictEqual', actual, expected]),
+        }),
+      },
+      {
+        label: 'IndexedDB',
+        makeStorage: (id, userId) => store(userId, 'conformance-' + id),
+      },
+    );
+    for (const { name, run } of tests) {
+      current = name;
+      await run();
+    }
+    return checks;
+  });
+  assert.ok(checks.length > 0, 'expected IndexedDB conformance assertions');
+  for (const [name, method, actual, expected] of checks) {
+    assert[method](actual, expected, name);
+  }
+  console.log('Verified', checks.length, 'IndexedDB storage assertions');
 
   if (scenario) {
     const result = await b.evaluate(async (scenario) => {
