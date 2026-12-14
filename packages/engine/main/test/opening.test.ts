@@ -37,7 +37,7 @@ async function rejection(call: Promise<unknown>): Promise<unknown> {
   );
 }
 
-test.each([undefined, 'client', 'server'] as const)(
+test.each([undefined, null, 'client', 'server'] as const)(
   'a locked document keeps its sync choice (%s) through unlock',
   async (sync) => {
     await withEngine(async (engine) => {
@@ -47,7 +47,7 @@ test.each([undefined, 'client', 'server'] as const)(
       );
       try {
         await doc.security.unlock({ password: '5678', mode: 'owner' });
-        expect(doc.sync.order).toBe(sync);
+        expect(doc.sync.order).toBe(sync ?? null);
         if (doc.sync.order === 'server') expect(await doc.sync.pending()).toEqual([]);
         if (sync) expect((await doc.sync.snapshot()).records).toHaveLength(0);
         else

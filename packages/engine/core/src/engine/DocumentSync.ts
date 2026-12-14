@@ -66,7 +66,7 @@ interface SyncView {
 
 /** No records are tracked. Calls reject with Conflict and reason `sync-disabled`. */
 export interface DisabledDocumentSync extends SyncView {
-  readonly order: undefined;
+  readonly order: null;
   apply(
     change: SyncChange | SyncSnapshot,
     options?: SyncApplyOptions,
@@ -136,6 +136,9 @@ export interface ServerDocumentSync extends SyncView {
 
 /**
  * Choose `sync: 'client'` or `sync: 'server'` at open and narrow by `order`.
+ * With tracking disabled, `order` is null and calls fail with `sync-disabled`.
+ * Calling a method for the other order from JavaScript fails with Conflict and
+ * reason `wrong-sync-order`. Subscriptions throw and asynchronous methods reject.
  * All handles of the document share the choice. While tracking is active each
  * write commits together with its records, even before a listener subscribes.
  *

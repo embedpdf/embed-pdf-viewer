@@ -2,7 +2,7 @@
 '@embedpdf/engine': minor
 ---
 
-Add local annotation synchronization with `sync: 'client'` for peers and save-and-load apps or `sync: 'server'` for edits confirmed by a server. An edit and its sync records commit together even before the first listener subscribes. Omit `sync` to skip tracking and reopen to change the order.
+Add local annotation synchronization with `sync: 'client'` for peers and save-and-load apps or `sync: 'server'` for edits confirmed by a server. An edit and its sync records commit together even before the first listener subscribes. Omit `sync` or pass `null` to skip tracking and reopen to change the order. JavaScript calls made with tracking disabled or with the wrong order report `sync-disabled` or `wrong-sync-order` respectively.
 
 In client order, `onChange` delivers local writes requested after subscription. In server order, use `onPending`, `pending()` and `answer()` to deliver and settle submissions. The confirmed snapshot excludes pending edits. Persist outstanding submissions before closing to retry them after a restart. Both orders support `apply`, `snapshot`, `keyOf` and `refOf`. Remote changes create no local undo entry.
 

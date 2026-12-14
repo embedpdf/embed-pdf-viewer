@@ -142,11 +142,11 @@ export class LocalEngine implements LocalEngineContract {
 
     // Capture the choice before a queued open builds its worker request.
     options = { ...options };
-    if (options.sync !== undefined && options.sync !== 'client' && options.sync !== 'server') {
+    if (options.sync != null && options.sync !== 'client' && options.sync !== 'server') {
       return AbortablePromise.rejectReason(
         new EngineError(
           EngineErrorCode.InvalidArg,
-          "sync must be 'client' or 'server' when specified",
+          "sync must be 'client', 'server' or null when specified",
         ),
       );
     }

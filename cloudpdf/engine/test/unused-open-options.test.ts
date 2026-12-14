@@ -62,6 +62,7 @@ describe('what the page passed and the document does not use', () => {
 
   test.each(['token', 'grant'] as const)('warns once for sync on a %s open', (from) => {
     warnUnusedOpenOptions({}, actingFor(null), from);
+    warnUnusedOpenOptions({ sync: null }, actingFor(null), from);
     expect(warn).not.toHaveBeenCalled();
     warnUnusedOpenOptions({ sync: 'client' }, actingFor(null), from);
     warnUnusedOpenOptions({ sync: 'server' }, actingFor(null), from);

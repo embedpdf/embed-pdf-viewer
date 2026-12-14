@@ -3,8 +3,6 @@ import {
   assertSyncInput,
   assertSyncAnswer,
   serializeError,
-  type ClientDocumentSync,
-  type ServerDocumentSync,
   type SyncAnswer,
   type SyncSubmission,
   type SyncPendingHandler,
@@ -238,15 +236,19 @@ export class LocalSyncTable {
  * its facts, over the table every handle of the document shares.
  */
 class LocalDocumentSync {
+  readonly order: DocumentSync['order'];
+
   constructor(
-    protected readonly docId: string,
+    private readonly docId: string,
     private readonly queue: JobQueue,
     private readonly view: { isClosed(): boolean },
-    protected readonly guard: ScopeGuard,
+    private readonly guard: ScopeGuard,
     private readonly table: LocalSyncTable | undefined,
-  ) {}
+  ) {
+    this.order = table?.order ?? null;
+  }
 
-  protected requireTable(): LocalSyncTable {
+  private requireTable(expected?: LocalSyncTable['order']): LocalSyncTable {
     if (this.view.isClosed())
       throw new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`);
     if (!this.table) {
@@ -255,6 +257,15 @@ class LocalDocumentSync {
         "open with sync: 'client' or 'server' to exchange annotations",
         {
           details: { reason: 'sync-disabled' },
+        },
+      );
+    }
+    if (expected && this.table.order !== expected) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        `sync: this operation requires ${expected} ordering`,
+        {
+          details: { reason: 'wrong-sync-order', expected, actual: this.table.order },
         },
       );
     }
@@ -396,45 +407,29 @@ class LocalDocumentSync {
     });
   }
 
-  protected async run(signal: AbortSignal, spec: JobSpec): Promise<WorkerResultPayload> {
+  private async run(signal: AbortSignal, spec: JobSpec): Promise<WorkerResultPayload> {
     const submission = this.queue.enqueue<WorkerResultPayload>(spec);
     const onAbort = () => submission.abort(signal.reason);
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     return submission;
   }
-}
 
-class LocalClientSync extends LocalDocumentSync implements ClientDocumentSync {
-  readonly order = 'client';
   onChange(handler: SyncChangeHandler): () => void {
-    const table = this.requireTable();
+    const table = this.requireTable('client');
     assertOutgoing(this.guard);
     return table.onChange(handler);
   }
-}
-
-class LocalDisabledSync extends LocalDocumentSync {
-  readonly order = undefined;
-
-  // JavaScript callers receive the same disabled error as for snapshot().
-  onChange(handler: SyncChangeHandler): () => void {
-    return this.requireTable().onChange(handler);
-  }
-}
-
-class LocalServerSync extends LocalDocumentSync implements ServerDocumentSync {
-  readonly order = 'server';
 
   onPending(handler: SyncPendingHandler): () => void {
-    const table = this.requireTable();
+    const table = this.requireTable('server');
     assertOutgoing(this.guard);
     return table.onPending(handler);
   }
 
   pending(): AbortablePromise<readonly SyncSubmission[]> {
     return AbortablePromise.run(async (signal) => {
-      this.requireTable();
+      this.requireTable('server');
       assertOutgoing(this.guard);
       const payload = await this.run(signal, {
         buildPack: (jobId) =>
@@ -449,7 +444,7 @@ class LocalServerSync extends LocalDocumentSync implements ServerDocumentSync {
 
   answer(answer: SyncAnswer): AbortablePromise<'settled' | 'ignored'> {
     return AbortablePromise.run(async (signal) => {
-      this.requireTable();
+      this.requireTable('server');
       assertIncoming(this.guard);
       assertSyncAnswer(answer);
       // Own both the rows and the bytes before another job or the caller can change them.
@@ -490,12 +485,7 @@ export function localDocumentSync(
   guard: ScopeGuard,
   table: LocalSyncTable | undefined,
 ): DocumentSync {
-  const Sync = !table
-    ? LocalDisabledSync
-    : table.order === 'server'
-      ? LocalServerSync
-      : LocalClientSync;
-  return new Sync(docId, queue, view, guard, table);
+  return new LocalDocumentSync(docId, queue, view, guard, table);
 }
 
 function assertOutgoing(guard: ScopeGuard): void {

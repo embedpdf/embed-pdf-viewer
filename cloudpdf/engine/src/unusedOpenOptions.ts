@@ -23,7 +23,7 @@ export function warnUnusedOpenOptions(
         'the session may do (`doc.security` reads it).',
     );
   }
-  if (options?.sync !== undefined) {
+  if (options?.sync != null) {
     devWarn(
       'open-sync',
       '[cloudpdf] open() ignores `sync`. Annotation synchronization is available only in the local engine.',

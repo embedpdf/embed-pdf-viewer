@@ -101,7 +101,7 @@ const contentsOf = async (doc: LocalDocumentHandle): Promise<(string | null)[]> 
 const settled = () => new Promise((done) => setTimeout(done, 0));
 
 describe('choosing whether to track when opening a local document', () => {
-  test.each([true, false, 'peer', '', null, 1])(
+  test.each([true, false, 'peer', '', 1])(
     'invalid sync option %s fails before opening',
     async (sync) => {
       await expect(
@@ -130,7 +130,7 @@ describe('choosing whether to track when opening a local document', () => {
       await expect(
         doc.sync.refOf({ kind: 'named', page: pageRef, name: 'local' }),
       ).rejects.toMatchObject(disabled);
-      expect(doc.sync.order).toBeUndefined();
+      expect(doc.sync.order).toBeNull();
       expect(() => Reflect.get(doc.sync, 'onChange').call(doc.sync, () => {})).toThrow(
         expect.objectContaining(disabled),
       );
@@ -140,6 +140,45 @@ describe('choosing whether to track when opening a local document', () => {
       await doc.close();
     }
   });
+
+  test.each([null, 'client', 'server'] as const)(
+    'JavaScript calls outside the chosen order (%s) report a sync conflict',
+    async (order) => {
+      const doc = await engine.open(
+        { kind: 'bytes', bytes: original.slice() },
+        { sync: order, scope: ['*'] },
+      );
+      try {
+        const sync = doc.with({}).sync;
+        expect(sync.order).toBe(order);
+        const conflict = (expected: 'client' | 'server') =>
+          expect.objectContaining({
+            code: 'Conflict',
+            details:
+              order === null
+                ? { reason: 'sync-disabled' }
+                : { reason: 'wrong-sync-order', expected, actual: order },
+          });
+        if (order !== 'client') {
+          expect(() => Reflect.get(sync, 'onChange').call(sync, () => {})).toThrow(
+            conflict('client'),
+          );
+        }
+        if (order !== 'server') {
+          expect(() => Reflect.get(sync, 'onPending').call(sync, () => {})).toThrow(
+            conflict('server'),
+          );
+          await expect(Reflect.get(sync, 'pending').call(sync)).rejects.toEqual(conflict('server'));
+          await expect(Reflect.get(sync, 'answer').call(sync, {})).rejects.toEqual(
+            conflict('server'),
+          );
+        }
+        if (order === null) expect(readPageKeys).not.toHaveBeenCalled();
+      } finally {
+        await doc.close();
+      }
+    },
+  );
 
   test('the original open choice applies to every handle, including after a queued open', async () => {
     const options = { sync: 'client' as 'client' | 'server', scope: ['*'] };
