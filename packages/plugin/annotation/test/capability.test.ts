@@ -423,6 +423,15 @@ describe('after a tool creates', () => {
 });
 
 describe('tools', () => {
+  it('keeps the dash pattern when the caller clears its draft', async () => {
+    const harness = annotationHarness();
+    await harness.load([]);
+    const dashArray = [3, 2];
+    harness.capability.tools.updateDefaults('square', { borderStyle: 'dashed', dashArray });
+    dashArray.length = 0;
+    expect(harness.capability.tools.getDefaults('square').dashArray).toEqual([3, 2]);
+  });
+
   it('updateDefaults fires onDefaultsChanged with the tool’s defaults, once per change', async () => {
     const harness = annotationHarness();
     await harness.load([]);

@@ -503,6 +503,11 @@ export const searchState = defineState(SearchToken, {
   `resetSettings()` goes back to what the app registered. `onSettingsChanged`
   carries `{ settings, changed }`, `changed` naming the top-level settings
   whose value changed.
+- The settings store owns changed arrays and the data in them. Callbacks
+  and live services keep their identity. A plugin that retains app data
+  outside the store uses `snapshotInput` before storing it. Test that
+  changing the original selection or draft leaves readers and event
+  payloads unchanged until the next explicit update.
 - A controller reads `settings.get()` where it uses a setting, never a copy
   made in `create`, so a change applies at once. The Stage keeps its own
   per-view settings.

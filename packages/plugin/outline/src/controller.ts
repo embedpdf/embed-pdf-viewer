@@ -373,7 +373,8 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
     collapseAll: () => ctx.state.update(collapsed, Object.keys(ctx.state.get().expanded)),
     reveal,
     getSelected,
-    select: (refs) => ctx.state.update(selected, refs.filter(known)),
+    select: (refs) =>
+      ctx.state.update(selected, snapshotInput(refs.filter(known), 'outline', 'outline.select')),
 
     activate,
 

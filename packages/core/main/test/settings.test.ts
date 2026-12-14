@@ -47,6 +47,32 @@ describe('merging', () => {
     expect(settings.getSettings().highlight).toEqual({ color: 'red', activeColor: 'orange' });
   });
 
+  it('owns registered and updated arrays and reuses an equal selection', () => {
+    const tags = ['one'];
+    const settings = storeWith({ tags });
+    tags.length = 0;
+    expect(settings.getSettings().tags).toEqual(['one']);
+    const next = ['two'];
+    settings.updateSettings({ tags: new Proxy(next, {}) });
+    next.push('three');
+    const before = settings.getSettings();
+    expect(before.tags).toEqual(['two']);
+    settings.updateSettings({ tags: ['two'] });
+    expect(settings.getSettings()).toBe(before);
+    settings.resetSettings();
+    expect(settings.getSettings().tags).toEqual(['one']);
+  });
+
+  it('captures nested entries in a whole array and keeps callbacks live', () => {
+    const run = vi.fn();
+    const item = { names: ['one'], run };
+    const defaults = { items: [] as (typeof item)[] };
+    const merged = mergeSettings(defaults, { items: [item] }, { defaults, whole: ['items'] });
+    item.names.length = 0;
+    expect(merged.items[0]!.names).toEqual(['one']);
+    expect(merged.items[0]!.run).toBe(run);
+  });
+
   it('replaces arrays and other values whole', () => {
     const settings = storeWith();
     settings.updateSettings({ tags: ['annotations'], limit: 20, reveal: false });

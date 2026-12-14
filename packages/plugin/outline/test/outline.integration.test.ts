@@ -53,6 +53,18 @@ const titlesOf = (outline: OutlineCapability) => outline.list().map((item) => it
 const rowsOf = (outline: OutlineCapability) => outline.listRows().map((row) => row.item.title);
 
 describe('reading', () => {
+  it('keeps the selected bookmark when the app reuses its reference', async () => {
+    const { kernel, outline } = await boot();
+    try {
+      const item = { ...A };
+      outline.select([item]);
+      item.objectNumber = B.objectNumber;
+      expect(outline.getSelected()).toEqual([A]);
+    } finally {
+      await kernel.destroy();
+    }
+  });
+
   it('reads when asked, and starts expanded where the file opens items', async () => {
     const gated = gate(engine);
     const kernel = createKernel({ engine: gated.engine, plugins: [outlinePlugin()] });
