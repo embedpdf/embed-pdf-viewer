@@ -141,6 +141,16 @@ function asConfig(input: JwtPluginOptions['verifier']): JwtVerifierConfig {
  * request. Routes use `requireTenant(req)` to read it.
  */
 export async function registerJwtAuth(app: FastifyInstance, opts: JwtPluginOptions): Promise<void> {
+  // Every request starts with each of these as a field of its own. A guard
+  // that reads one the hooks never set must get this default, not whatever
+  // the prototype chain answers: a value on `Object.prototype` named
+  // `apiAuth` would otherwise read as the root credential.
+  app.decorateRequest('apiAuth', false);
+  app.decorateRequest('tenant', undefined);
+  app.decorateRequest('downloadLink', undefined);
+  app.decorateRequest('docPassword', undefined);
+  app.decorateRequest('editRequest', undefined);
+
   const verifier: JwtVerifier = createJwtVerifier(asConfig(opts.verifier));
   const publics = new Set(opts.publicPaths ?? []);
   const apiTokens = (opts.apiAuthTokens ?? []).filter((t) => t.length > 0);

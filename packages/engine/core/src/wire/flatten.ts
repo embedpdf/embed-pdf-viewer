@@ -12,6 +12,9 @@
  *   - `undefined` and `null` are dropped.
  *   - Arrays are not supported (the wire format has no list grammar yet).
  *   - Scalar leaves must be `string | number | boolean`.
+ *   - No path segment is `__proto__`, `constructor` or `prototype`: a path
+ *     names fields of the object it builds, never that object's prototype
+ *     chain. Both directions refuse such a key.
  *   - Round-trip: `unflatten(flatten(x))` equals `x` modulo dropped
  *     `undefined`/`null` and array leaves.
  *
@@ -24,6 +27,17 @@ export type WireScalar = string | number | boolean;
 export type WireFlat = Record<string, WireScalar>;
 
 const PATH_SEPARATOR = '.';
+
+/**
+ * Segments no path may hold. Read as a property name, each one reaches an
+ * object's prototype chain instead of a field of its own, so a path through
+ * it would write to every object in the process.
+ */
+const RESERVED_SEGMENTS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Whether `key` is a field `value` holds itself, not one its prototype chain answers. */
+const hasOwn = (value: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(value, key);
 
 export function flatten(value: unknown, prefix = ''): WireFlat {
   const out: WireFlat = {};
@@ -51,6 +65,9 @@ function flattenInto(value: unknown, prefix: string, out: WireFlat): void {
     if (k.includes(PATH_SEPARATOR)) {
       throw new Error(`flatten: object key "${k}" must not contain "${PATH_SEPARATOR}"`);
     }
+    if (RESERVED_SEGMENTS.has(k)) {
+      throw new Error(`flatten: object key "${k}" is reserved`);
+    }
     flattenInto(v, prefix ? `${prefix}${PATH_SEPARATOR}${k}` : k, out);
   }
 }
@@ -63,7 +80,9 @@ function flattenInto(value: unknown, prefix: string, out: WireFlat): void {
  * input came from a token or query string.
  *
  * Throws on conflicting paths (e.g. having both `viewport` and
- * `viewport.kind` in the same input).
+ * `viewport.kind` in the same input) and on a reserved segment
+ * (`__proto__.x`). The input may come straight from a request, so the walk
+ * follows only fields the result holds itself.
  */
 export function unflatten(flat: Record<string, unknown>): Record<string, unknown> {
   const root: Record<string, unknown> = {};
@@ -77,10 +96,14 @@ export function unflatten(flat: Record<string, unknown>): Record<string, unknown
       throw new Error(`unflatten: key "${key}" must not contain empty segments`);
     }
     const path = key.split(PATH_SEPARATOR);
+    const reserved = path.find((seg) => RESERVED_SEGMENTS.has(seg));
+    if (reserved !== undefined) {
+      throw new Error(`unflatten: key "${key}" must not contain the segment "${reserved}"`);
+    }
     let cur: Record<string, unknown> = root;
     for (let i = 0; i < path.length - 1; i++) {
       const seg = path[i];
-      const existing = cur[seg];
+      const existing = hasOwn(cur, seg) ? cur[seg] : undefined;
       if (existing === undefined) {
         const next: Record<string, unknown> = {};
         cur[seg] = next;
@@ -95,7 +118,7 @@ export function unflatten(flat: Record<string, unknown>): Record<string, unknown
       cur = existing as Record<string, unknown>;
     }
     const leaf = path[path.length - 1];
-    if (cur[leaf] !== undefined) {
+    if (hasOwn(cur, leaf)) {
       throw new Error(`unflatten: duplicate key "${key}"`);
     }
     cur[leaf] = value;

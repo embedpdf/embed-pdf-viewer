@@ -27,7 +27,6 @@ import {
   PageRemoveNameInputSchema,
   PAGE_PICTURES,
   pagePictureQuerySchema,
-  unflatten,
   type ManifestPage,
   type TokenPin,
   type PageRenderFamilySpec,
@@ -54,6 +53,7 @@ import {
   resolvePageRefToNumber,
   setImmutableCache,
   setNoStore,
+  unflattenOrInvalidArg,
   type SchemaLike,
 } from './_helpers';
 
@@ -570,11 +570,11 @@ async function renderPageImage(input: {
   // validates, and shapes the result into `PageRenderQuery` (stamping what
   // the family draws).
   const flatInput = (input.tokenQuery ?? input.query) as Record<string, unknown>;
-  const nested = unflatten(flatInput);
+  const where = input.tokenQuery === undefined ? 'render query' : 'render token';
   const parsedQuery = parseOrInvalidArg(
     pagePictureQuerySchema(input.picture),
-    nested,
-    input.tokenQuery === undefined ? 'render query' : 'render token',
+    unflattenOrInvalidArg(flatInput, where),
+    where,
   );
   const imageOptions: PageImageOptions = parsedQuery.options;
   // Format lives in the token (versioned) or query (unversioned). The Zod

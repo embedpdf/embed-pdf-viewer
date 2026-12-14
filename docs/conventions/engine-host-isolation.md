@@ -24,7 +24,9 @@ process and design for containment, honestly labelled.
   `CLOUDPDF_DB_URL`, JWT secret, license key, or object-store credentials.
   `hostEnvWhitelist` applies the allowlist, integration tests assert the child
   environment, and `NODE_OPTIONS` is stripped so an inherited `--inspect`
-  cannot open a debug port in the engine process.
+  cannot open a debug port in the engine process. The environment object has
+  no prototype: `fork` passes on every key it can enumerate, so a key found
+  on `Object.prototype` would otherwise reach the child as well.
 - This is exposure reduction, not a hard security boundary. The engine is a
   same-container, same-UID child. Whether it can read the API process's memory
   or `/proc/<pid>/environ` depends on the kernel's ptrace policy

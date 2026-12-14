@@ -1,3 +1,4 @@
+import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, test } from 'vitest';
 import { wirePack, type WorkerRequest } from '@embedpdf/engine-core/runtime';
@@ -18,6 +19,7 @@ const STUB_WORKER = fileURLToPath(new URL('./_helpers/stub-worker-entry.cjs', im
 const CRASHING_WORKER = fileURLToPath(
   new URL('./_helpers/crashing-worker-entry.cjs', import.meta.url),
 );
+const CHILD_ENV_PROBE = fileURLToPath(new URL('./_helpers/child-env-probe.cjs', import.meta.url));
 
 const openBuild = (docId: string) => (jobId: number) => {
   const empty = new ArrayBuffer(0);
@@ -142,6 +144,35 @@ describe('engine host integration (real fork)', () => {
       });
     } finally {
       process.env = before;
+    }
+  });
+
+  test('the child environment takes no key from Object.prototype', async () => {
+    const prototype = Object.prototype as Record<string, unknown>;
+    prototype['NODE_OPTIONS'] = '--title=planted';
+    prototype['CLOUDPDF_JWT_SECRET'] = 'planted';
+    try {
+      const env = hostEnvWhitelist({ workerEntry: 'w.js', fonts: [] });
+      expect(env['NODE_OPTIONS']).toBeUndefined();
+      expect(env['CLOUDPDF_JWT_SECRET']).toBeUndefined();
+      // `fork` enumerates its `env` with inherited keys included.
+      const enumerated: string[] = [];
+      for (const key in env) enumerated.push(key);
+      expect(enumerated).not.toContain('NODE_OPTIONS');
+      expect(enumerated).not.toContain('CLOUDPDF_JWT_SECRET');
+      expect(enumerated).toContain('CLOUDPDF_ENGINE_HOST_CONFIG');
+
+      // What a real child receives.
+      const child = fork(CHILD_ENV_PROBE, [], { env, execArgv: [] });
+      const seen = await new Promise<Record<string, string | null>>((resolve, reject) => {
+        child.once('message', (message) => resolve(message as Record<string, string | null>));
+        child.once('error', reject);
+      });
+      child.kill();
+      expect(seen).toEqual({ NODE_OPTIONS: null, CLOUDPDF_JWT_SECRET: null });
+    } finally {
+      delete prototype['NODE_OPTIONS'];
+      delete prototype['CLOUDPDF_JWT_SECRET'];
     }
   });
 });
