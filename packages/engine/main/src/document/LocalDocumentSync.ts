@@ -4,6 +4,7 @@ import {
   assertSyncAnswer,
   serializeError,
   type SyncAnswer,
+  type SyncRecovery,
   type SyncSubmission,
   type SyncPendingHandler,
   EngineError,
@@ -77,6 +78,7 @@ export class LocalSyncTable {
   constructor(
     private readonly hub: EventHub,
     readonly order: 'client' | 'server' = 'client',
+    readonly recovery: SyncRecovery | null = null,
   ) {
     this.stopListening = hub.subscribe((event) => this.published(event));
   }
@@ -254,6 +256,10 @@ class LocalDocumentSync {
     private readonly table: LocalSyncTable | undefined,
   ) {
     this.order = table?.order ?? null;
+  }
+
+  get recovery() {
+    return this.table?.recovery ?? null;
   }
 
   private requireTable(expected?: LocalSyncTable['order']): LocalSyncTable {

@@ -58,6 +58,11 @@ import { findEngineWorkerFile, prebundledDevWasm } from './worker-files';
 // `@cloudpdf/engine`.
 export * from '@embedpdf/engine-core/public';
 export { LocalEngine } from './LocalEngine';
+export { indexedDBSyncStorage } from './storage/indexedDBSyncStorage';
+export type {
+  IndexedDBSyncStorage,
+  IndexedDBSyncStorageOptions,
+} from './storage/indexedDBSyncStorage';
 export type { LocalEngineOptions } from './LocalEngine';
 export type { Transport } from './transport/Transport';
 export { BrowserWorkerTransport } from './transport/BrowserWorkerTransport';

@@ -1,0 +1,209 @@
+// Run after building the engine with Node 22. Uses the workspace's browser test dependency.
+// CHROMIUM_PATH=/path/to/chromium node test/sync-storage-browser.mjs
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+
+const main = new URL('../', import.meta.url);
+const require = createRequire(new URL('../../../tooling/bundler-matrix/package.json', main));
+const { chromium } = require('playwright-core');
+const bundle = await build({
+  entryPoints: [new URL('dist/index.js', main).pathname],
+  platform: 'browser',
+  format: 'esm',
+  bundle: true,
+  write: false,
+  logLevel: 'error',
+  target: 'es2022',
+});
+const routes = new Map([
+  ['/', ['text/html', '<!doctype html>']],
+  ['/engine.js', ['text/javascript', bundle.outputFiles[0].contents]],
+  ['/worker.js', ['text/javascript', await readFile(new URL('workers/embedpdf-worker.js', main))]],
+  [
+    '/embedpdf.wasm',
+    ['application/wasm', await readFile(new URL('../runtime/npm/wasm32/lib/embedpdf.wasm', main))],
+  ],
+  [
+    '/base.pdf',
+    ['application/pdf', await readFile(new URL('test/fixtures/hello_world.pdf', main))],
+  ],
+]);
+const server = createServer((req, res) => {
+  const file = routes.get(req.url);
+  if (!file) return res.writeHead(404).end();
+  res.writeHead(200, { 'Content-Type': file[0] });
+  res.end(file[1]);
+});
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
+  const context = await browser.newContext();
+  async function tab() {
+    const page = await context.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    await page.evaluate(async () => {
+      const { createLocalEngineWithWorker, indexedDBSyncStorage } = await import('/engine.js');
+      const engine = createLocalEngineWithWorker({
+        worker: new Worker('/worker.js', { type: 'module' }),
+        wasmUrl: location.origin + '/embedpdf.wasm',
+      });
+      const bytes = await (await fetch('/base.pdf')).arrayBuffer();
+      window.store = (userId = 'ann', documentId = 'doc', requireExisting = false) =>
+        indexedDBSyncStorage({ workspaceId: 'room', userId, documentId, requireExisting });
+      window.storage = store();
+      window.openDoc = async (syncStorage = storage, scope = ['*']) => {
+        try {
+          const handle = await engine.open(
+            { kind: 'bytes', bytes: bytes.slice(0), id: 'copy' },
+            {
+              sync: 'server',
+              identity: { userId: 'ann' },
+              scope,
+              syncStorage,
+            },
+          );
+          window.doc = handle;
+          window.base = (await doc.sync.snapshot()).base;
+          window.notes = doc.page((await doc.pages.list()).pages[0].ref).annotations;
+          return doc.sync.recovery.state;
+        } catch (error) {
+          return error.details?.reason ?? error.code;
+        }
+      };
+    });
+    return page;
+  }
+  const a = await tab(),
+    b = await tab();
+  assert.equal(await a.evaluate(() => openDoc()), 'active');
+  assert.equal(await b.evaluate(() => openDoc()), 'storage-busy');
+  const first = await a.evaluate(async () => {
+    const rect = { x: 22, y: 33, width: 84, height: 55 };
+    const one = await notes.create({ subtype: 'square', rect, contents: 'first' });
+    await notes.create({ subtype: 'square', rect, contents: 'second' });
+    await notes.update(one.annotation.ref, { contents: 'updated' });
+    await notes.create(
+      {
+        subtype: 'file-attachment',
+        rect: { x: 120, y: 130, width: 20, height: 20 },
+        file: { name: 'one.bin' },
+      },
+      { resources: { file: new Uint8Array([5, 4, 3]) } },
+    );
+    return {
+      base,
+      ids: (await doc.sync.pending()).map((item) => item.submissionId),
+      generation: await storage.inspect(base),
+    };
+  });
+  assert.equal(first.ids.length, 4);
+  assert.equal(
+    await b.evaluate(
+      ({ base, generation }) => storage.discard(base, generation).catch((e) => e.details.reason),
+      first,
+    ),
+    'storage-busy',
+  );
+  assert.deepEqual(
+    await b.evaluate(
+      async (base) => [await store('bob').inspect(base), await store('ann', 'other').inspect(base)],
+      first.base,
+    ),
+    [null, null],
+  );
+  // Losing a tab must release its lock without an explicit document close.
+  await a.close();
+  assert.equal(await b.evaluate(() => openDoc(storage, ['doc.open'])), 'Forbidden');
+  assert.equal(await b.evaluate((base) => storage.inspect(base), first.base), first.generation);
+  assert.equal(await b.evaluate(() => openDoc()), 'active');
+  const restored = await b.evaluate(async () => {
+    const pending = await doc.sync.pending();
+    return {
+      ids: pending.map((item) => item.submissionId),
+      bytes: Array.from(Object.values(pending[3].change.resources)[0]),
+      texts: (await notes.list()).annotations
+        .filter((a) => a.subtype === 'square')
+        .map((a) => a.contents),
+    };
+  });
+  assert.deepEqual(restored, { ids: first.ids, bytes: [5, 4, 3], texts: ['updated', 'second'] });
+  const next = await b.evaluate(async () => {
+    const pending = await doc.sync.pending();
+    for (const entry of pending) {
+      await doc.sync.answer({
+        format: 'embedpdf/sync-answer',
+        version: 1,
+        base,
+        submissionId: entry.submissionId,
+        records: entry.change.records,
+        resources: {},
+        none: [],
+      });
+    }
+    await doc.close();
+    return storage.inspect(base);
+  });
+  assert.notEqual(first.generation, next);
+  // A later deployment upgrades this slot. An older client must leave even its owner untouched.
+  const replaceVersion = (version) =>
+    b.evaluate(async (version) => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('embedpdf-sync');
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => resolve(req.result);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('headers', 'readwrite');
+          const req = tx.objectStore('headers').openCursor();
+          let prior;
+          req.onsuccess = () => {
+            const cursor = req.result;
+            prior = cursor.value;
+            cursor.update({ ...prior, version });
+          };
+          tx.oncomplete = () => resolve(prior);
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    }, version);
+  const old = await replaceVersion(2);
+  assert.equal(await b.evaluate(() => openDoc()), 'unsupported-version');
+  assert.deepEqual(await replaceVersion(1), { ...old, version: 2 });
+  assert.equal(
+    await b.evaluate((generation) => storage.discard(base, generation), first.generation),
+    false,
+  );
+  assert.equal(await b.evaluate(() => openDoc()), 'active');
+  assert.deepEqual(
+    await b.evaluate(async () => [
+      (await doc.sync.pending()).length,
+      (await notes.list()).annotations.length,
+    ]),
+    [0, 3],
+  );
+  const current = await b.evaluate(async () => {
+    await doc.close();
+    return storage.inspect(base);
+  });
+  assert.equal(await b.evaluate((generation) => storage.discard(base, generation), current), true);
+  assert.equal(await b.evaluate(() => storage.inspect(base)), null);
+  assert.equal(await b.evaluate(() => openDoc(store('ann', 'doc', true))), 'missing-checkpoint');
+  console.log(
+    'Verified two tabs, abrupt close, denied access, ordered annotations, attachment, settlement and conditional discard in Chromium',
+    browser.version(),
+  );
+} finally {
+  await browser?.close();
+  server.closeAllConnections();
+  server.close();
+}

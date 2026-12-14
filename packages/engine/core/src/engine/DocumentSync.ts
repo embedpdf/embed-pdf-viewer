@@ -1,5 +1,6 @@
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { AbortablePromise } from '../promise/AbortablePromise';
+import type { SyncRecovery } from '../sync/storage';
 import type { SyncAuthor } from '../sync/rights';
 import type {
   SyncAnswer,
@@ -109,6 +110,8 @@ export interface ClientDocumentSync extends SyncView {
 /** A server decides which edits are confirmed and assigns their revisions. */
 export interface ServerDocumentSync extends SyncView {
   readonly order: 'server';
+  /** Storage status and retry for this open, or null for in-memory exchange. */
+  readonly recovery: SyncRecovery | null;
   /** Apply self-contained, authoritative rows. A broadcast cannot settle a submission. */
   apply(
     change: SyncChange | SyncSnapshot,
@@ -122,7 +125,7 @@ export interface ServerDocumentSync extends SyncView {
   onPending(handler: SyncPendingHandler): () => void;
   /**
    * Detached copies in commit order, including edits made before subscribing.
-   * Persist these before closing if delivery must survive a restart. Requires
+   * Without syncStorage, save these before closing to resume delivery. Requires
    * `doc.annotate.read` and `doc.download`.
    */
   pending(): AbortablePromise<readonly SyncSubmission[]>;
@@ -144,7 +147,7 @@ export interface ServerDocumentSync extends SyncView {
  *
  * Page changes, flattening and applied redactions pause exchange on commit
  * until save and reopen. A completed signature starts tracking on the signed
- * file. Pending server submissions block both operations with Conflict and
+ * file unless storage is active, in which case reopen it with the new base. Pending server submissions block both operations with Conflict and
  * reason `pending-submissions`. Server order rejects mixed page and annotation
  * changes even when the queue is empty.
  */

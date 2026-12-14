@@ -76,6 +76,18 @@ describe('what the page passed and the document does not use', () => {
     expect(said()).toEqual([expect.stringMatching(/annotationNamePrefix.*local engine/)]);
   });
 
+  test.each(['token', 'grant'] as const)(
+    'warns without touching local storage on a %s open',
+    (from) => {
+      const acquire = vi.fn();
+      const options = { syncStorage: { acquire } };
+      warnUnusedOpenOptions(options, actingFor(null), from);
+      warnUnusedOpenOptions(options, actingFor(null), from);
+      expect(acquire).not.toHaveBeenCalled();
+      expect(said()).toEqual([expect.stringMatching(/syncStorage.*local engine/)]);
+    },
+  );
+
   test('scope never applies on the cloud engine', () => {
     warnUnusedOpenOptions({ scope: ['doc.open'] }, actingFor(null), 'token');
     expect(said()).toEqual([expect.stringMatching(/doesn't use `scope`/)]);

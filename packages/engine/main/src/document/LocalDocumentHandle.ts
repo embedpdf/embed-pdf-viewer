@@ -145,7 +145,9 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = trackSync ? new LocalSyncTable(hub, trackSync) : undefined;
+    const sync = trackSync
+      ? new LocalSyncTable(hub, trackSync, queue.checkpointWriter(id)?.recovery ?? null)
+      : undefined;
     if (hasPending) sync?.resumePending();
     const doc: OpenDocument = {
       id,

@@ -18,9 +18,8 @@ import { SyncRecordStore } from '../../services/src/features/sync/internal/SyncR
 import { MapJournal } from '../../services/src/shared/journaledMap';
 import { LocalEngine } from '../src/LocalEngine';
 import { InlineTransport } from '../src/transport/InlineTransport';
-import { CheckpointWriter } from '../src/worker/CheckpointWriter';
 import { CheckpointRows } from './helpers/CheckpointRows';
-import { withRecovery } from './helpers/withRecovery';
+import { checkpointStorage } from './helpers/checkpointStorage';
 import { refuse, serverSync } from './helpers/syncHandles';
 
 async function open(prefer: 'wasm' | 'native') {
@@ -29,29 +28,14 @@ async function open(prefer: 'wasm' | 'native') {
   const keep = vi.spyOn(SyncTracker, 'keep');
   const bytes = await readFile(new URL('./fixtures/hello_world.pdf', import.meta.url));
   const store = new CheckpointRows();
-  const writer = new CheckpointWriter(
+  const doc = await engine.open(
+    { kind: 'bytes', bytes: new Uint8Array(bytes) },
     {
-      commit: async ({ changes }) => {
-        store.commit(changes);
-        return 'stored';
-      },
+      sync: 'server',
+      scope: ['*'],
+      identity: { userId: 'ann' },
+      syncStorage: checkpointStorage(null, (changes) => store.commit(changes)),
     },
-    'owner',
-    'start',
-    5000,
-  );
-  const doc = await withRecovery(
-    () =>
-      engine.open(
-        { kind: 'bytes', bytes: new Uint8Array(bytes) },
-        {
-          sync: 'server',
-          scope: ['*'],
-          identity: { userId: 'ann' },
-        },
-      ),
-    undefined,
-    writer,
   );
   const session = keep.mock.calls[0]![1];
   keep.mockRestore();

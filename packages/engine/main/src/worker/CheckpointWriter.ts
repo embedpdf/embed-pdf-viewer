@@ -4,27 +4,16 @@ import {
   generateUuid,
   SYNC_CHECKPOINT_VERSION,
   type SyncCheckpointChanges,
+  type SyncStorageBatch,
+  type SyncStorageSession,
 } from '@embedpdf/engine-core/runtime';
 
 /** One atomic update of an already claimed document, base and writer. */
-export interface CheckpointBatch {
-  readonly version: typeof SYNC_CHECKPOINT_VERSION;
-  readonly owner: string;
-  readonly expected: string;
-  readonly generation: string;
-  readonly changes: SyncCheckpointChanges;
-}
-
-export type StorageDecision = 'stored' | 'stale' | 'aborted';
-
-/**
- * Compare version and owner first. Under that same lock, return stored for the
- * target generation, install it for the expected generation, or report stale.
- * Aborted means this attempt definitely did not install anything.
- */
-export interface CheckpointStore {
-  commit(batch: CheckpointBatch, signal: AbortSignal): Promise<StorageDecision>;
-}
+export type CheckpointBatch = Extract<
+  SyncStorageBatch,
+  { readonly changes: SyncCheckpointChanges }
+>;
+export type StorageDecision = Awaited<ReturnType<SyncStorageSession['commit']>>;
 
 type Failure = 'stale' | 'aborted' | 'unknown' | 'worker';
 
@@ -48,7 +37,7 @@ export class CheckpointWriter {
   private inside = false;
 
   constructor(
-    private readonly store: CheckpointStore,
+    private readonly store: SyncStorageSession,
     private readonly owner: string,
     private generation: string,
     /** Bound each wait separately, first the worker reply and then the store decision. */
@@ -65,6 +54,10 @@ export class CheckpointWriter {
         EngineErrorCode.InvalidArg,
         'sync: invalid checkpoint claim or timeout',
       );
+  }
+
+  get canRetry(): boolean {
+    return !!this.outstanding && !!this.stopped && !this.saving;
   }
 
   get failure(): EngineError | undefined {

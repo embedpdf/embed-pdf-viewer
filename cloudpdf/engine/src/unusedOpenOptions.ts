@@ -23,6 +23,12 @@ export function warnUnusedOpenOptions(
         'the session may do (`doc.security` reads it).',
     );
   }
+  if (options?.syncStorage !== undefined) {
+    devWarn(
+      'open-sync-storage',
+      '[cloudpdf] open() ignores `syncStorage`. Offline annotation storage is available only in the local engine.',
+    );
+  }
   if (options?.sync != null) {
     devWarn(
       'open-sync',

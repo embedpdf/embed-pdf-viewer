@@ -25,7 +25,8 @@ import { PortableImageEncoder } from './render/PortableImageEncoder';
 import { buildHandleScopeContext, ScopeGuard } from './scope';
 import type { Transport } from './transport/Transport';
 import type { JobId, WorkerResultPayload } from './worker/protocol';
-import { WorkerQueue } from './worker/WorkerQueue';
+import { StorageBinding } from './worker/StorageBinding';
+import { WorkerQueue, type JobSpec } from './worker/WorkerQueue';
 
 export interface LocalEngineOptions {
   transport: Transport;
@@ -150,16 +151,52 @@ export class LocalEngine implements LocalEngineContract {
         ),
       );
     }
+    if (options.syncStorage !== undefined) {
+      try {
+        const userId = options.identity?.userId;
+        if (
+          options.sync !== 'server' ||
+          typeof userId !== 'string' ||
+          !userId.trim() ||
+          !options.syncStorage
+        )
+          throw new EngineError(
+            EngineErrorCode.InvalidArg,
+            'syncStorage requires server order and identity.userId',
+          );
+        options.identity = { ...options.identity };
+        options.scope = [...(options.scope ?? ['*'])];
+        buildHandleScopeContext({
+          scope: options.scope,
+          identity: options.identity,
+          pdfPermissionsBits: null,
+        });
+        return this.openFile(input, options, {
+          request: { userId, scope: options.scope },
+          writer: new StorageBinding(options.syncStorage, userId),
+        });
+      } catch (error) {
+        return AbortablePromise.rejectReason(error);
+      }
+    }
+    return this.openFile(input, options);
+  }
+
+  private openFile(
+    input: OpenInput,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
+  ): AbortablePromise<LocalDocumentHandle> {
     if (input.kind === 'bytes') {
-      return this.openBytes(input, options);
+      return this.openBytes(input, options, recovery);
     }
 
     if (input.kind === 'layerBytes') {
-      return this.openLayerBytes(input, options);
+      return this.openLayerBytes(input, options, recovery);
     }
 
     if (input.kind === 'layerFile') {
-      return this.openLayerFile(input, options);
+      return this.openLayerFile(input, options, recovery);
     }
 
     return AbortablePromise.rejectReason(
@@ -173,7 +210,8 @@ export class LocalEngine implements LocalEngineContract {
   /** A layer over a base file: PDFium range-reads the base from disk (Node runtimes only). */
   private openLayerFile(
     input: Extract<OpenInput, { kind: 'layerFile' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -194,6 +232,7 @@ export class LocalEngine implements LocalEngineContract {
     const baseSha256 = input.baseSha256;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
           {
@@ -220,7 +259,8 @@ export class LocalEngine implements LocalEngineContract {
 
   private openBytes(
     input: Extract<OpenInput, { kind: 'bytes' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -231,6 +271,7 @@ export class LocalEngine implements LocalEngineContract {
     const signedDocumentPolicy = this.signedDocumentPolicy;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       // open() is the one current producer that actually carries a buffer.
       // The buffer reference appears once in the payload and once in the
       // transfer manifest — same object, marked for zero-copy move so the
@@ -259,7 +300,8 @@ export class LocalEngine implements LocalEngineContract {
 
   private openLayerBytes(
     input: Extract<OpenInput, { kind: 'layerBytes' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -279,6 +321,7 @@ export class LocalEngine implements LocalEngineContract {
     const baseSha256 = input.baseSha256;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
           {

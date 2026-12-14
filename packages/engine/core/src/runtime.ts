@@ -30,11 +30,12 @@ export type {
 export {
   MAX_SYNC_SUBMISSIONS,
   SYNC_CHECKPOINT_VERSION,
+  SYNC_CHECKPOINT_FORMAT,
   storedSyncSubmissionOf,
   syncCheckpointOf,
   syncSubmissionBytesOf,
 } from './sync/checkpoint';
-export { assertSyncInput, assertSyncAnswer } from './sync/codec';
+export { assertSyncInput, assertSyncAnswer, assertSyncVersion } from './sync/codec';
 export {
   assertAnnotationNamePrefix,
   SYNC_INCOMING_CAPABILITIES,

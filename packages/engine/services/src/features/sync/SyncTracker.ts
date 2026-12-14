@@ -129,6 +129,11 @@ export class SyncTracker implements SyncKeyTable {
   private readonly journal = new MapJournal();
   private store: SyncRecordStore;
   private checkpoints?: SyncCheckpointWriter;
+  private storageBound = false;
+
+  get trackingCheckpoints(): boolean {
+    return !!this.checkpoints;
+  }
   private prepared: SyncCheckpointChanges | null = null;
   /** By ref string, the key an annotation has, or had when it was last in the document. */
   private readonly refKeys = new JournaledMap<string, SyncKey>(this.journal);
@@ -200,7 +205,8 @@ export class SyncTracker implements SyncKeyTable {
    * layer is part of the new bytes.
    */
   startOver(): void {
-    this.paused = false;
+    // A storage claim only covers the original base, including across repeated signatures.
+    this.paused = this.storageBound;
     this.pauseOnCommit = false;
     this.forget();
   }
@@ -478,6 +484,7 @@ export class SyncTracker implements SyncKeyTable {
     this.requireSubmissions();
     if (this.stateBeforeJob || this.paused)
       throw new Error('sync: expected an idle, active session');
+    this.storageBound = true;
     this.checkpoints ??= this.store.trackCheckpoints((records) => {
       const resources: Record<ResourceId, Uint8Array> = {};
       for (const [id, bytes] of Object.entries(this.bytesOf(records, undefined, 'retain'))) {

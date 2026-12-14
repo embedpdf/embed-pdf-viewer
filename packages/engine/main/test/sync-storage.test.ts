@@ -1,22 +1,17 @@
 import { readFile } from 'node:fs/promises';
 
 import { iconRect } from '@embedpdf/engine-core/conformance';
-import { type SyncCheckpointHeader, type SyncSubmission } from '@embedpdf/engine-core/runtime';
+import { type SyncStorage, type SyncSubmission } from '@embedpdf/engine-core/runtime';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
 import { LocalEngine } from '../src/LocalEngine';
 import { InlineTransport } from '../src/transport/InlineTransport';
-import {
-  CheckpointWriter,
-  type CheckpointBatch,
-  type StorageDecision,
-} from '../src/worker/CheckpointWriter';
+import { type CheckpointBatch, type StorageDecision } from '../src/worker/CheckpointWriter';
 import { CheckpointRows } from './helpers/CheckpointRows';
 import { refuse, serverSync } from './helpers/syncHandles';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
-import { withRecovery } from './helpers/withRecovery';
 
 const bytes = new Uint8Array(
   await readFile(new URL('./fixtures/hello_world.pdf', import.meta.url)),
@@ -86,32 +81,47 @@ async function device(prefer: 'wasm' | 'native', worker = false, timeout = 5000,
       { kind: 'bytes', bytes: bytes.slice(), id },
       { sync: 'server', identity: { userId: 'ann' }, scope: ['*'] },
     );
-  const stored = (header?: SyncCheckpointHeader) => {
-    const writer = new CheckpointWriter(store, store.owner, store.generation, timeout);
-    const checkpoint = header ? store.rows.read({ ...header, generation: store.generation }) : null;
-    const doc = withRecovery(() => open('a'), { userId: 'ann', scope: ['*'], checkpoint }, writer);
-    return { doc, writer };
+  const syncStorage: SyncStorage = {
+    timeoutMs: timeout,
+    async acquire(scope) {
+      return {
+        async load() {
+          return store.generation === 'start'
+            ? null
+            : store.rows.read({
+                ...scope,
+                format: 'embedpdf/sync-checkpoint',
+                version: 1,
+                generation: store.generation,
+              });
+        },
+        async commit(batch, signal) {
+          if (batch.changes === null) {
+            store.owner = batch.owner;
+            store.generation = batch.generation;
+            return 'stored';
+          }
+          return store.commit(batch, signal);
+        },
+        release() {},
+      };
+    },
   };
-  const initial = stored();
-  const doc = await initial.doc;
+  const reopen = () =>
+    engine.open(
+      { kind: 'bytes', bytes: bytes.slice(), id: 'a' },
+      { sync: 'server', identity: { userId: 'ann' }, scope: ['*'], syncStorage },
+    );
+  const doc = await reopen();
   const page = (await doc.pages.list()).pages[0]!.ref;
   const sync = serverSync(doc);
-  const { base } = await sync.snapshot();
-  const header: SyncCheckpointHeader = {
-    format: 'embedpdf/sync-checkpoint',
-    version: 1,
-    base,
-    userId: 'ann',
-    generation: store.generation,
-  };
-  const reopen = () => stored(header).doc;
   return {
     engine,
     doc,
     page,
     store,
     sync,
-    writer: initial.writer,
+    writer: sync.recovery!,
     open,
     reopen,
     annotations: doc.page(page).annotations,
@@ -316,7 +326,8 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       store.decide = undefined;
       await writer.retry();
       expect(store.attempts[1]).toEqual(store.attempts[0]);
-      await expect(doc.close()).rejects.toMatchObject(recovery);
+      expect(writer.state).toBe('reopen');
+      await doc.close();
       const again = await reopen();
       const [one] = await serverSync(again).pending();
       expect(one!.submissionId).toBe([...store.rows.pending.keys()][0]);
@@ -344,7 +355,8 @@ test('a lost storage reply can be retried idempotently without overwriting a new
     await writer.retry();
     expect(store.rows.changes).toHaveLength(1);
     expect(store.attempts[2]).toEqual(store.attempts[0]);
-    await expect(doc.close()).rejects.toMatchObject(recovery);
+    expect(writer.state).toBe('reopen');
+    await doc.close();
     const again = await reopen();
     expect(await serverSync(again).pending()).toHaveLength(1);
   } finally {

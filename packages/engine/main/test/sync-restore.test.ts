@@ -16,7 +16,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync/SyncTracker';
 import { LocalEngine, type LocalDocumentHandle } from '../src/index';
 import { InlineTransport } from '../src/transport/InlineTransport';
-import { withRecovery } from './helpers/withRecovery';
+import { checkpointStorage } from './helpers/checkpointStorage';
 import { pdf } from './helpers/miniPdf';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
 import { refuse, serverSync } from './helpers/syncHandles';
@@ -47,7 +47,7 @@ async function state(doc: LocalDocumentHandle, page: PageRef) {
   };
 }
 
-/** Supply the saved generation at the worker boundary. No restore job can run on a live handle. */
+/** Supply the saved generation through the same option an application uses. */
 async function device(prefer: 'native' | 'wasm', worker = false) {
   const runtime = await createPdfRuntime({ prefer });
   const transport = worker ? await syncWorkerTransport(runtime) : new InlineTransport(runtime);
@@ -65,10 +65,13 @@ async function device(prefer: 'native' | 'wasm', worker = false) {
       source instanceof Uint8Array
         ? { kind: 'bytes', bytes: source.slice() }
         : structuredClone(source);
-    return withRecovery(
-      () => engine.open(input, { sync: 'server', scope, identity: { userId }, password }),
-      { checkpoint, userId, scope },
-    );
+    return engine.open(input, {
+      sync: 'server',
+      scope,
+      identity: { userId },
+      password,
+      syncStorage: checkpointStorage(checkpoint),
+    });
   };
   return { engine, open, save };
 }

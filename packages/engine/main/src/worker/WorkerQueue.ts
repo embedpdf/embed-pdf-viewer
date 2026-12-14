@@ -21,7 +21,7 @@ import {
   type WorkingSetPage,
 } from '@embedpdf/engine-core/runtime';
 
-import type { CheckpointWriter } from './CheckpointWriter';
+import type { StorageBinding } from './StorageBinding';
 import { nextJobId } from './jobIds';
 import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
@@ -31,7 +31,7 @@ export interface JobSpec {
   /** Only on open. The writer stays on this thread and belongs to the accepted session. */
   recovery?: {
     readonly request: NonNullable<SyncOpenRequest['recovery']>;
-    readonly writer: CheckpointWriter;
+    readonly writer: StorageBinding;
   };
   /** A successful worker response that arrived after the caller cancelled. */
   onAbandoned?: (payload: WorkerResultPayload) => void;
@@ -75,7 +75,8 @@ export interface JobQueue {
 }
 
 interface Job {
-  opening?: CheckpointWriter;
+  opening?: StorageBinding;
+  restoring?: AbortController;
   waitsForReads?: boolean;
   replyTimer?: ReturnType<typeof setTimeout>;
   /** The worker has answered. Keep the write in line until the store decides. */
@@ -136,7 +137,7 @@ export class WorkerQueue implements JobQueue {
   private readonly byId = new Map<JobId, Job>();
   /** Per document, per view: what the view shows (see {@link setWorkingSet}). */
   private readonly workingSets = new Map<string, Map<string, Map<number, WorkingSetPage>>>();
-  private readonly writers = new Map<string, CheckpointWriter>();
+  private readonly writers = new Map<string, StorageBinding>();
   private readonly unsubscribe: () => void;
   private readonly maxConcurrency: number;
   private inFlight = 0;
@@ -152,7 +153,7 @@ export class WorkerQueue implements JobQueue {
   }
 
   /** A shared close must wait for this document's storage, even if a caller aborts. */
-  checkpointWriter(docId: string): CheckpointWriter | undefined {
+  checkpointWriter(docId: string): StorageBinding | undefined {
     return this.writers.get(docId);
   }
 
@@ -228,7 +229,12 @@ export class WorkerQueue implements JobQueue {
         built: pack !== null,
         effect: line.effect,
         opening: spec.recovery?.writer,
-        waitsForReads: !!writer && (line.effect === 'write' || line.effect === 'contentWrite'),
+        waitsForReads:
+          !!writer &&
+          (line.effect === 'write' ||
+            line.effect === 'contentWrite' ||
+            pack?.payload.kind === 'sync.restore' ||
+            pack?.payload.kind === 'document.checkPasswordPermissions'),
         docId: line.docId,
         target: {
           ...(line.page ? { page: line.page } : {}),
@@ -260,6 +266,7 @@ export class WorkerQueue implements JobQueue {
         job.aborted = true;
         job.abortReason = signal.reason;
         // A committed write must still be stored even if its caller stopped waiting.
+        job.restoring?.abort();
         if (job.saving) return;
         // Abort messages never carry buffers — pack with EMPTY_TRANSFER.
         this.transport.send(wirePack({ kind: 'abort', jobId }));
@@ -465,6 +472,27 @@ export class WorkerQueue implements JobQueue {
       return;
     }
     const writer = job.docId === undefined ? undefined : this.writers.get(job.docId);
+    if (
+      msg.kind === 'resolve' &&
+      (msg.result.tag === 'open' || msg.result.tag === 'document.checkPasswordPermissions')
+    ) {
+      const binding = msg.result.tag === 'open' ? job.opening : writer;
+      if (binding && job.docId !== undefined) {
+        this.writers.set(job.docId, binding);
+        const locked =
+          msg.result.security.encryptionRequiresPassword &&
+          msg.result.security.pdfOpenedAs === null;
+        if (!locked && binding.recovery.state === 'opening') {
+          const result = msg.result;
+          job.restoring = new AbortController();
+          if (job.aborted || this.destroyed) job.restoring.abort();
+          job.saving = Promise.resolve().then(() => this.recover(job, binding, result, msg));
+          this.tick();
+          return;
+        }
+      }
+    }
+    if (msg.kind === 'resolve' && msg.checkpoint === null && writer) writer.release('reopen');
     if (msg.kind === 'resolve' && msg.checkpoint) {
       if (!writer) {
         this.remove(job);
@@ -499,18 +527,61 @@ export class WorkerQueue implements JobQueue {
       return;
     }
     if (msg.kind === 'reject' && msg.error.details?.reason === 'recovery-required') writer?.stop();
-    if (msg.kind === 'resolve' && msg.result.tag === 'open' && job.opening)
-      this.writers.set(msg.result.docId, job.opening);
-    if (msg.kind === 'resolve' && msg.result.tag === 'close' && job.docId !== undefined) {
+    if (writer && job.effect === 'close' && job.docId !== undefined) {
       this.writers.delete(job.docId);
-      if (writer?.failure) {
-        this.remove(job);
-        job.reject(writer.failure);
-        this.tick();
-        return;
-      }
+      job.saving = writer.close().then(
+        () => this.finish(job, msg),
+        (error) => {
+          this.remove(job);
+          job.reject(error);
+          this.tick();
+        },
+      );
+      this.tick();
+      return;
     }
     this.finish(job, msg);
+  }
+
+  /** Keep the open in line while the worker is free to serve other documents.
+   * Insert only its restore immediately before it, ahead of any waiting reads. */
+  private async recover(
+    job: Job,
+    binding: StorageBinding,
+    result: Extract<WorkerResultPayload, { tag: 'open' | 'document.checkPasswordPermissions' }>,
+    msg: WorkerResponse,
+  ): Promise<void> {
+    const docId = job.docId!;
+    const signal = job.restoring!.signal;
+    try {
+      if (!result.recoveryBase)
+        throw new EngineError(
+          EngineErrorCode.WireFormat,
+          'sync: worker did not identify the opening base',
+        );
+      result.hasPending = await binding.open(result.recoveryBase, signal, async (checkpoint) => {
+        if (signal.aborted) throw new AbortError();
+        const restored = await this.enqueueAt<WorkerResultPayload>(this.jobs.indexOf(job), {
+          buildPack: (jobId) =>
+            wirePack({ kind: 'sync.restore', effect: 'open', jobId, docId, checkpoint }),
+        });
+        if (restored.tag !== 'sync.restore')
+          throw new EngineError(EngineErrorCode.WireFormat, 'sync: unexpected restore result');
+        return restored.hasPending;
+      });
+      if (signal.aborted) throw new AbortError();
+      this.finish(job, msg);
+    } catch (error) {
+      const place = this.jobs.indexOf(job);
+      this.remove(job);
+      binding.abandon();
+      if (result.tag === 'open') {
+        this.writers.delete(docId);
+        this.closeAbandoned(place, docId);
+      }
+      job.reject(error);
+      this.tick();
+    }
   }
 
   private finish(job: Job, msg: WorkerResponse): void {
@@ -557,6 +628,7 @@ export class WorkerQueue implements JobQueue {
     if (this.destroyed) return;
     this.destroyed = true;
 
+    for (const job of this.jobs) job.restoring?.abort();
     // Reject anything not sent yet.
     for (const job of [...this.jobs]) {
       if (job.sent) continue;
@@ -595,10 +667,13 @@ export class WorkerQueue implements JobQueue {
       );
     }
     this.inFlight = 0;
-    const failure = Array.from(this.writers.values()).find((writer) => writer.failure)?.failure;
+    const releases = await Promise.allSettled(
+      [...this.writers.values()].map((writer) => writer.close()),
+    );
+    const failure = releases.find((r) => r.status === 'rejected');
     this.writers.clear();
     await this.transport.terminate();
-    if (failure) throw failure;
+    if (failure) throw failure.reason;
   }
 }
 

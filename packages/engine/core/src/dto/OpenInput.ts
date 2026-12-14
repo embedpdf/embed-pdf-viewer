@@ -1,3 +1,4 @@
+import type { SyncStorage } from '../sync/storage';
 import type { Identity } from '../auth/scope';
 
 /**
@@ -176,6 +177,13 @@ export interface OpenOptions {
    * tracking. Reopen the document to change the order.
    */
   sync?: 'client' | 'server' | null;
+
+  /**
+   * Local server order only. Restore synchronized annotations and pending submissions before
+   * the first read. An edit succeeds only after storage commits. Requires identity.userId,
+   * annotation read, modification, import and download rights, and the original PDF and layer.
+   */
+  syncStorage?: SyncStorage;
 
   /**
    * Local engine only. Prefix generated names and sync keys for annotations.

@@ -1,5 +1,7 @@
 ---
-'@embedpdf/engine': patch
+'@embedpdf/engine': minor
 ---
 
-Notify `onPending` listeners when the local worker restores pending submissions at open or unlock. Shared views can resume sending without creating a new edit or undo entry. When recovery is active, wait for local storage before publishing an edit or sending its submission. Other documents can continue working during that wait.
+Open a local document with `sync: 'server'`, `identity.userId` and `syncStorage` to restore annotations and outstanding submissions offline. Use `indexedDBSyncStorage` in browsers or supply your own storage. Keep the original PDF and layer available. A successful edit waits for storage before the sender wakes, while other documents can continue working.
+
+All views share `doc.sync.recovery`. After a storage failure, retry the same batch when available and reopen the document. Signing or changing the base requires a fresh open. A second editor cannot take over an active IndexedDB slot.

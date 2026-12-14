@@ -464,6 +464,12 @@ export {
 } from './transfer/formRepeat';
 export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 
+export type {
+  SyncStorage,
+  SyncStorageBatch,
+  SyncStorageSession,
+  SyncRecovery,
+} from './sync/storage';
 // Sync: local annotation changes out as records, and records from elsewhere
 // in, for an app's own storage or real-time channel.
 export type {
