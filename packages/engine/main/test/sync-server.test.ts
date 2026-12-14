@@ -6,6 +6,7 @@ import {
   encodeSyncKey,
   parseSyncAnswer,
   parseSyncChange,
+  permissionFlagsOf,
   stringifySyncAnswer,
   stringifySyncChange,
   type OpenOptions,
@@ -14,6 +15,7 @@ import {
   type SyncSubmission,
   type WorkerRequest,
 } from '@embedpdf/engine-core/runtime';
+import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { WorkerHost } from '@embedpdf/engine-services';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -142,6 +144,99 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     const copy = await open(ann, {}, await a.download());
     expect(await pixels(copy)).toBe(await pixels(a));
   }
+
+  test('the reference backend confirms an attachment and returns its bytes on a refused replacement', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    const page = a.page(file.page).annotations;
+    const context = {
+      pages: [file.page],
+      originals: [],
+      permissionFlags: permissionFlagsOf(-1),
+      protection: null,
+      author: { identity: { userId: 'ann' }, scope: ['*'] },
+    };
+    const current = await b.sync.snapshot();
+    const { annotation } = await page.create(
+      { subtype: 'file-attachment', rect: iconRect(150, 150), file: { name: 'one.bin' } },
+      { resources: { file: new Uint8Array([5, 4, 3]) } },
+    );
+    const [submission] = await sync.pending();
+    const initial = await reconcileSyncChange({ ...context, current, submission: submission! });
+    expect(initial.answer.resources).toEqual({});
+    expect(initial.stored.resources).toEqual(submission!.change.resources);
+    await b.sync.apply(initial.stored);
+    expect(await sync.answer(await parseSyncAnswer(stringifySyncAnswer(initial.answer)))).toBe(
+      'settled',
+    );
+    await agree(a, b);
+
+    await page.update(
+      annotation.ref,
+      { file: { name: 'two.bin' } },
+      { resources: { file: new Uint8Array([1, 2, 3]) } },
+    );
+    const [replacement] = await sync.pending();
+    const refused = await reconcileSyncChange({
+      ...context,
+      author: { ...context.author, scope: [] },
+      current: initial.stored,
+      submission: replacement!,
+    });
+    expect(refused.stored.records).toEqual([]);
+    expect(refused.answer.resources).toEqual(submission!.change.resources);
+    expect(await sync.answer(await parseSyncAnswer(stringifySyncAnswer(refused.answer)))).toBe(
+      'settled',
+    );
+    await agree(a, b);
+  });
+
+  test('a server refusal of a note edit also rolls back its new popup', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    const page = a.page(file.page).annotations;
+    const noteKey = decodeSyncKey(file.NOTE)!;
+    const popupKey = decodeSyncKey(file.NOTE_POPUP)!;
+    const note = (await sync.refOf(noteKey))!;
+    const owner = { author: 'Author', userId: 'author', createdBy: 'author', groupId: null };
+    const context = {
+      pages: [file.page],
+      permissionFlags: permissionFlagsOf(-1),
+      protection: null,
+      originals: [
+        { key: noteKey, owner },
+        { key: popupKey, owner, links: [noteKey] },
+      ],
+      author: { identity: { userId: 'ann' }, scope: ['*'] },
+    };
+    await page.delete((await sync.refOf(popupKey))!);
+    const [deletion] = await sync.pending();
+    const first = await reconcileSyncChange({
+      ...context,
+      submission: deletion!,
+      current: await b.sync.snapshot(),
+    });
+    await b.sync.apply(first.stored);
+    await sync.answer(first.answer);
+
+    await page.create({ subtype: 'popup', rect, open: true, parent: note });
+    const [creation] = await sync.pending();
+    const result = await reconcileSyncChange({
+      ...context,
+      author: { ...context.author, scope: ['doc.annotate.modify', 'annotations:update:self'] },
+      current: first.stored,
+      submission: creation!,
+    });
+    expect(result.stored.records).toEqual([]);
+    expect(result.refused.map(({ reason }) => reason).sort()).toEqual([
+      'linked-refusal',
+      'permission-denied',
+    ]);
+    expect(await sync.answer(result.answer)).toBe('settled');
+    await agree(a, b);
+  });
 
   test.skipIf(transport !== 'worker')(
     'an abort after worker commit still wakes the sender',

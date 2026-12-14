@@ -1,5 +1,6 @@
 import { encodeSyncKey } from './key';
-import { SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
+import { SyncPlanner, WAITS, type SyncPlan } from './plan';
+import { syncLinksOf } from './recordChecks';
 import type { SyncLocalChange } from './records';
 import type { SyncDocumentView, SyncState } from './state';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';

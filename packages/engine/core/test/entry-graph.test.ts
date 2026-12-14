@@ -98,6 +98,9 @@ describe('zod', () => {
 describe('annotation sync exports', () => {
   it('keeps the record format and author checks available to backends', async () => {
     const core = await import('../src/index');
+    const validation = await import('../src/validation');
+    expect(validation.reconcileSyncChange).toBeTypeOf('function');
+    expect(core).not.toHaveProperty('reconcileSyncChange');
     expect(core.checkSyncRecord).toBeTypeOf('function');
     expect(core.parseSyncChange).toBeTypeOf('function');
     expect(core.compareSyncRevisions).toBeTypeOf('function');

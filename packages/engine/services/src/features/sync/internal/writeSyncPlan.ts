@@ -7,9 +7,7 @@ import {
   pdfAnnotationDraftOf,
   pdfAnnotationPatchOf,
   semanticEqual,
-  type Annotation,
   type AnnotationAuthority,
-  type AnnotationDraft,
   type AnnotationPatch,
   type AnnotationRef,
   type ChangeItem,
@@ -23,7 +21,7 @@ import {
   type SyncWrite,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
-import { writableDraftOf } from '@embedpdf/engine-core/validation';
+import { syncDraftOf } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import { restoreOriginal } from './syncOriginal';
@@ -112,7 +110,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     throwIfAborted(signal);
     if (!record.data) continue;
     const page = pageOfSyncKey(record.key);
-    const draft = draftOfRecord(record);
+    const draft = syncDraftOf(record);
     batch.checkDraft(pdfAnnotationDraftOf(draft, boxOf(page), boxOf), resourcesOf(record));
   }
 
@@ -143,7 +141,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     const page = pageOfSyncKey(record.key);
     const { reply } = data;
     const parent = data.subtype === 'popup' ? data.parent : null;
-    const draft = draftOfRecord(record, parent ? refOf(parent, 'a popup of') : undefined);
+    const draft = syncDraftOf(record, parent ? refOf(parent, 'a popup of') : undefined);
     // A note and its popup share one open flag, which travels in the note's record.
     const shows = data.subtype === 'popup' && parent ? view.shownOf(encodeSyncKey(parent)) : null;
     if (draft.subtype === 'popup' && shows?.data.subtype === 'text') draft.open = shows.data.open;
@@ -222,23 +220,6 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     });
   }
   return written;
-}
-
-/** The draft schema checks a popup's parent ref, then discards it. While
- * the parent is missing, use a page-local ref for that shape check only.
- * The write resolves the actual link by key. */
-function draftOfRecord(record: SyncRecord, parent?: AnnotationRef): AnnotationDraft {
-  const data = record.data!;
-  return writableDraftOf(
-    {
-      ...data,
-      reply: null,
-      ...(data.subtype === 'popup'
-        ? { parent: parent ?? { kind: 'baseIndex', page: pageOfSyncKey(record.key), baseIndex: 0 } }
-        : {}),
-    } as unknown as Annotation,
-    `sync: ${encodeSyncKey(record.key)}`,
-  );
 }
 
 /** The fields an update writes as its record's attribution, not as values of the patch. */

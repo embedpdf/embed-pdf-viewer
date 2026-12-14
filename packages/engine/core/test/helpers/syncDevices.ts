@@ -21,11 +21,11 @@ import { planLocalChange } from '../../src/sync/local';
 import {
   commitSyncPlan,
   planSyncApply,
-  syncLinksOf,
   type SyncPlan,
   type SyncTables,
   type SyncWrite,
 } from '../../src/sync/plan';
+import { syncLinksOf } from '../../src/sync/recordChecks';
 import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
 import { compareSyncRevisions, FILE_REVISION } from '../../src/sync/revision';
 import type { SyncAuthorContext } from '../../src/sync/rights';

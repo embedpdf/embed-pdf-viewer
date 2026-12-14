@@ -318,8 +318,6 @@ function assertRecord(
     }
   }
   if (!isRecord(record.resources)) invalid(payload, `${where} has no resources`);
-  if (payload === 'answer' && !data && Object.keys(record.resources).length)
-    invalid(payload, `${where} is a deletion with resources`);
   for (const [role, id] of Object.entries(record.resources)) {
     if (!(ANNOTATION_RESOURCE_ROLE_NAMES as readonly string[]).includes(role)) {
       invalid(payload, `${where} names an unknown resource role '${role}'`);
@@ -331,12 +329,24 @@ function assertRecord(
       invalid(payload, `${where} names ${id}, which the ${payload} doesn't hold`);
     named.add(id);
   }
-  if (payload === 'answer' && data) {
-    const subtype = data.subtype as AnnotationSubtype;
-    if (!ANNOTATION_SUBTYPES.includes(subtype) || subtype === 'unsupported' || subtype === 'widget')
-      invalid(payload, `${where} has an unsupported kind`);
-    assertAnnotationResources(subtype, record.resources, 'create');
+  if (payload === 'answer') assertSyncRecordResources(data, record.resources, payload, where);
+}
+
+/** The server must be able to return each submitted record as a confirmed row. */
+export function assertSyncRecordResources(
+  data: unknown,
+  resources: Readonly<Record<string, unknown>>,
+  payload: Payload,
+  where: string,
+): void {
+  if (!data) {
+    if (Object.keys(resources).length) invalid(payload, `${where} is a deletion with resources`);
+    return;
   }
+  const subtype = (data as { subtype: AnnotationSubtype }).subtype;
+  if (!ANNOTATION_SUBTYPES.includes(subtype) || subtype === 'unsupported' || subtype === 'widget')
+    invalid(payload, `${where} has an unsupported kind`);
+  assertAnnotationResources(subtype, resources, 'create');
 }
 
 /** Decode each resource and check it against its id. */

@@ -104,6 +104,91 @@ commit order. Reading them leaves the queue intact.
   all referenced bytes. A broadcast can update the confirmed rows even while a local
   edit is visible. Only `answer()` clears a submission. Server ordering rejects `author`.
 
+### Deciding a submission on the server
+
+Use `reconcileSyncChange` from `@embedpdf/engine-core/validation` to decide one
+new submission. Only the submission comes from the device. Load the following
+facts on the server from the same version of the document.
+
+- `current` is a snapshot of confirmed rows and their resources. Keep deletions
+  with their owners. A first submission starts with the trusted `base`, empty
+  `records` and empty `resources`.
+- `pages` contains page refs. `originals` lists the original annotations, including
+  ones with names. Each entry has its `key`, its `owner` from `syncOwnerOf(annotation)`
+  and, for replies and popups, the keys it points to in `links`. Build this index
+  from the original PDF and saved layer when you admit the document. Use
+  `sync.keyOf(ref)` on that clean copy to resolve the keys. A missing original
+  can make a change to a named annotation look like a creation.
+- `author` contains the authenticated identity and scope. Read `permissionFlags`
+  and signature `protection` from the document. Supply `null` for protection when
+  no signature restrictions apply.
+
+You can limit the rows and original annotations you read to the submitted keys
+and their ancestors along both the old and proposed links. Keep this view
+consistent until the transaction commits. The function checks keys, links,
+drafts, permissions and resource hashes without opening the PDF. Your application
+controls access to the document and any additional content restrictions.
+
+Here is a transaction using example storage methods. Locking the document
+serializes concurrent writers, including two first requests for the same ID.
+The client retries with the exact body it saved. The server checks authorization
+even on a retry.
+
+```ts
+import { createHash } from 'node:crypto';
+import { parseSyncChange, stringifySyncAnswer } from '@embedpdf/engine-core';
+import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
+
+async function submit(user, workspaceId, documentId, submissionId, body) {
+  const change = await parseSyncChange(body);
+  const fingerprint = createHash('sha256').update(body).digest('hex');
+
+  return db.transaction(async (tx) => {
+    const doc = await tx.lockDocument(workspaceId, documentId);
+    const author = await tx.authorizeSync(user, doc);
+    const { sha256, sizeBytes, layerSha256 } = doc.base;
+    const key = [workspaceId, documentId, sha256, sizeBytes, layerSha256 ?? '', submissionId];
+    const previous = await tx.findSubmission(key);
+    if (previous) {
+      if (previous.writer !== author.identity.userId || previous.fingerprint !== fingerprint) {
+        throw new ConflictError('Submission ID already used');
+      }
+      return previous.response;
+    }
+
+    const { current, pages, originals, permissionFlags, protection } = await tx.readSyncState(doc);
+    const { stored, answer, refused } = await reconcileSyncChange({
+      submission: { submissionId, change },
+      current, pages, originals, author, permissionFlags, protection,
+    });
+
+    if (stored.records.length) {
+      await tx.upsertRowsAndResources(doc, stored);
+      await tx.enqueueBroadcast(doc, stored);
+    }
+    const response = stringifySyncAnswer(answer);
+    await tx.saveSubmission(key, { writer: author.identity.userId, fingerprint, response, refused });
+    return response;
+  });
+}
+```
+
+Deliver queued broadcasts after commit. Each accepted key advances its own server
+revision by one. Repeating the request above returns the original answer even
+after a later edit. Reusing the ID with a different body fails. Keep the saved
+answer for as long as a client might retry.
+
+`refused` gives a reason per refused key. For example, a popup and its note's
+open flag are decided together. An unrelated edit in the same submission can
+still succeed. A reply can wait for a deleted parent to return. A parent unknown
+to the server or the submission gives `missing-parent`. Invalid submissions,
+including circular links and corrupt resources, throw before a result is returned.
+
+For a backend in another language, use the JSON examples in
+`@embedpdf/engine-core/fixtures/sync` in the installed package. Each example
+pairs `input` with `expected` and uses base64 for resource bytes. The malformed
+answers file contains inputs that must fail decoding. CI runs these same files.
+
 ## Joining and reconnecting
 
 Keep one confirmed row per key, including deletion rows, so a delayed update cannot

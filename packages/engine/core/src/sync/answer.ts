@@ -9,7 +9,8 @@
 import { answerRowsOf } from './answerKeys';
 import { decodeSyncKey, encodeSyncKey } from './key';
 import { newestConfirmed, ServerOrder } from './ordering';
-import { problemOf, SyncPlanner, type SyncPlan } from './plan';
+import { SyncPlanner, type SyncPlan } from './plan';
+import { problemOf } from './recordChecks';
 import { FILE_REVISION } from './revision';
 import type { SyncDocumentView, SyncState } from './state';
 import type { SyncAnswerRows, SyncKey, SyncRecord } from './types';
