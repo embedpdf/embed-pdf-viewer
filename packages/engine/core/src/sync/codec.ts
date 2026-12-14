@@ -171,6 +171,28 @@ function readText(
   return { value, sizes };
 }
 
+/** Check this before reading any fields specific to a version of a stored or transmitted value. */
+export function assertSyncVersion(
+  payload: Payload | 'checkpoint',
+  expected: number,
+  received: unknown,
+): void {
+  if (!Number.isSafeInteger(received))
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      `sync ${payload}: missing or malformed version`,
+    );
+  if (received !== expected) {
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      `sync ${payload}: unsupported version ${received}`,
+      {
+        details: { reason: 'unsupported-version', expected, received },
+      },
+    );
+  }
+}
+
 /** Check the version before interpreting any fields specific to that version. */
 function assertEnvelope(
   payload: Payload,
@@ -181,17 +203,7 @@ function assertEnvelope(
     const format = payload === 'change' ? SYNC_CHANGE_FORMAT : SYNC_ANSWER_FORMAT;
     if (value.format !== format) invalid(payload, 'unknown format');
     const expected = payload === 'change' ? SYNC_CHANGE_VERSION : SYNC_ANSWER_VERSION;
-    const received = value.version;
-    if (!Number.isSafeInteger(received)) invalid(payload, 'missing or malformed version');
-    if (received !== expected) {
-      throw new EngineError(
-        EngineErrorCode.InvalidArg,
-        `sync ${payload}: unsupported version ${received}`,
-        {
-          details: { reason: 'unsupported-version', expected, received },
-        },
-      );
-    }
+    assertSyncVersion(payload, expected, value.version);
   }
   if (!isRecord(value.resources)) invalid(payload, 'missing resources');
   if (payload === 'change' && (typeof value.opId !== 'string' || value.opId.length === 0))

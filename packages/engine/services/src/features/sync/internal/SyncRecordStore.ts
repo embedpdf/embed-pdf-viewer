@@ -9,6 +9,7 @@ import {
   type SyncTables,
 } from '@embedpdf/engine-core/runtime';
 
+import { SyncCheckpointWriter } from './SyncCheckpointWriter';
 import type { SyncOriginal } from './syncOriginal';
 import { SyncSubmissions } from './SyncSubmissions';
 import { JournaledMap, type MapJournal } from '../../../shared/journaledMap';
@@ -27,7 +28,10 @@ export class SyncRecordStore {
   readonly originals?: Map<string, SyncOriginal>;
   readonly submissions?: SyncSubmissions;
 
-  constructor(journal: MapJournal, order: 'client' | 'server' = 'client') {
+  constructor(
+    private readonly journal: MapJournal,
+    order: 'client' | 'server' = 'client',
+  ) {
     if (order === 'server') {
       this.originals = new JournaledMap(journal);
       this.submissions = new SyncSubmissions(journal);
@@ -40,6 +44,13 @@ export class SyncRecordStore {
     };
     this.references = new JournaledMap(journal);
     this.state = { ...emptySyncState(order), ...this.tables };
+  }
+
+  /** Start once on the clean or restored state, before the next write transaction. */
+  trackCheckpoints(
+    bytesOf: (records: readonly SyncRecord[]) => Readonly<Record<ResourceId, Uint8Array>>,
+  ): SyncCheckpointWriter {
+    return new SyncCheckpointWriter(this.journal, this, bytesOf);
   }
 
   get(key: string): SyncRecord | undefined {

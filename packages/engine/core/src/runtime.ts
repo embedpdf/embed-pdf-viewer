@@ -19,6 +19,19 @@ export type {
   SyncUnansweredWrite,
   SyncUnconfirmedRecord,
 } from './sync/state';
+export type {
+  PositionedSyncSubmission,
+  StoredSyncSubmission,
+  SyncCheckpoint,
+  SyncCheckpointHeader,
+  SyncCheckpointScope,
+} from './sync/checkpoint';
+export {
+  MAX_SYNC_SUBMISSIONS,
+  storedSyncSubmissionOf,
+  syncCheckpointOf,
+  syncSubmissionBytesOf,
+} from './sync/checkpoint';
 export { assertSyncInput, assertSyncAnswer } from './sync/codec';
 export { assertAnnotationNamePrefix } from './sync/rights';
 export { emptySyncState, highestSeenOf } from './sync/state';
