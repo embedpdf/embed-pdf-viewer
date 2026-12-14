@@ -420,7 +420,7 @@ test('shutdown waits for a sent write and reports storage failure', async () => 
   expect(store.rows.pending.size).toBe(0);
 });
 
-test('a native rollback delivers no batch and no success', async () => {
+test('a native rollback publishes nothing and retrying the same operation stores one submission', async () => {
   const { engine, store, annotations, doc, sync } = await device('wasm');
   try {
     const sender = vi.fn(),
@@ -430,14 +430,22 @@ test('a native rollback delivers no batch and no success', async () => {
     vi.spyOn(DocumentSession.prototype, 'commitTransaction').mockImplementationOnce(() => {
       throw new Error('before native commit');
     });
-    await expect(annotations.create(square)).rejects.toThrow('before native commit');
+    const create = () => annotations.create(square, { opId: 'retry-after-rollback' });
+    await expect(create()).rejects.toThrow('before native commit');
     expect(store.attempts).toHaveLength(0);
     expect(await sync.pending()).toHaveLength(0);
     expect((await annotations.list()).annotations).toHaveLength(0);
     expect(sender).not.toHaveBeenCalled();
     expect(events).not.toHaveBeenCalled();
-    await annotations.create(square);
+
+    const created = await create();
+    const pending = await sync.pending();
+    expect(pending).toHaveLength(1);
+    expect(await create()).toEqual(created);
+    expect(await sync.pending()).toEqual(pending);
+    expect(store.attempts).toHaveLength(1);
     expect(store.rows.pending.size).toBe(1);
+    expect((await annotations.list()).annotations).toEqual([created.annotation]);
   } finally {
     await engine.destroy();
   }
