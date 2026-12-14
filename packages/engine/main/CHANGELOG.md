@@ -1,5 +1,39 @@
 # @embedpdf/engine
 
+## 3.7.0
+
+### Minor Changes
+
+- [#1217](https://github.com/embedpdf/embed-pdf-viewer/pull/1217) by [@bobsingor](https://github.com/bobsingor) – Add local annotation synchronization with `sync: 'client'` for peers and save-and-load apps or `sync: 'server'` for edits confirmed by a server. An edit and its sync records commit together even before the first listener subscribes. Omit `sync` or pass `null` to skip tracking and reopen to change the order. JavaScript calls made with tracking disabled or with the wrong order report `sync-disabled` or `wrong-sync-order` respectively.
+
+  In client order, `onChange` delivers local writes requested after subscription. In server order, use `onPending`, `pending()` and `answer()` to deliver and settle submissions. The confirmed snapshot excludes pending edits. Persist outstanding submissions before closing to retry them after a restart. Both orders support `apply`, `snapshot`, `keyOf` and `refOf`. Remote changes create no local undo entry.
+
+  Server writers need annotation read, modify, import and download rights. A full queue refuses new edits with reason `pending-full`. Page layout changes, flattening and applied redactions pause exchange until save and reopen. A completed signature starts over on the signed file. Settle pending submissions before any of these operations.
+
+- [#1239](https://github.com/embedpdf/embed-pdf-viewer/pull/1239) by [@bobsingor](https://github.com/bobsingor) – Use `doc.sync.apply(change, { author })` to check a remote writer’s permissions and stamp accepted annotation edits with the identity your app supplies. Both checked and trusted imports require `doc.annotate.modify` and `doc.annotate.import` on the receiving handle. Omit `author` for a trusted restore. An explicit `undefined` author is rejected. To limit a reviewer to their own edits, add `annotations:create:self`, `annotations:update:self` and `annotations:delete:self` to the receiving handle’s scope.
+
+  For peers that can receive changes out of order, open with `annotationNamePrefix` and pass the same prefix as `author.namePrefix` when applying that writer’s changes. Give each author a distinct prefix that is never the start of another author’s prefix.
+
+  Creating a popup that opens or closes a note now sends both records in the same sync change. This requires permission to edit the note. Linking a popup without changing the open flag sends only the popup.
+
+  After a peer undoes an edit, a difference in `modifiedBy` alone no longer blocks undoing the creation or redoing a deletion. A remaining edit or reply still protects the annotation.
+
+- [#1244](https://github.com/embedpdf/embed-pdf-viewer/pull/1244) by [@bobsingor](https://github.com/bobsingor) – Open a local document with `sync: 'server'`, `identity.userId` and `syncStorage` to restore annotations and outstanding submissions offline. Use `indexedDBSyncStorage` in browsers or supply your own storage. Keep the original PDF and layer available. Recovery respects the same PDF permissions as an ordinary open. A successful edit waits for storage before the sender wakes, while other documents can continue working.
+
+  TypeScript infers the sync methods from the order you pass to `open()`. A document opened with `sync: 'server'` exposes `doc.sync.pending()` directly. Views created with `doc.with()` preserve that choice.
+
+  Send confirmed rows or a full snapshot as versioned JSON with `stringifySyncSnapshot`. Use `parseSyncSnapshot` before `doc.sync.apply()` to check the version and verify attachment bytes.
+
+  All views share `doc.sync.recovery`. The engine retries a storage failure once. Subscribe to `onFailure` before editing to offer a manual retry while the edit is pending. A successful retry resumes the document. Once the operation has rejected, a retry can still save the batch when available, then reopen the document. Signing or changing the base requires a fresh open. A second editor cannot take over an active IndexedDB slot.
+
+  When storage fails after the worker finishes, `doc.sync.recovery.downloadCopy()` can save a separate PDF with unsaved fields and unconfirmed edits. Check `canDownloadCopy` before offering it. Keep the original file and checkpoint for synchronization.
+
+  By default each storage call has 30 seconds, worker writes, restores and recovery copies have 120 seconds, and users have 5 minutes to request a retry. Adjust these independently with `storageTimeoutMs`, `workerTimeoutMs` and `retryDecisionTimeoutMs`. A `restore-timeout` leaves the previous generation intact.
+
+### Patch Changes
+
+- [#1234](https://github.com/embedpdf/embed-pdf-viewer/pull/1234) by [@bobsingor](https://github.com/bobsingor) – A request that fails to reach the worker now rejects without blocking subsequent calls, including during startup. Clone errors identify the operation and explain how to supply plain data.
+
 ## 3.6.0
 
 ## 3.5.0

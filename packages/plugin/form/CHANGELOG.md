@@ -1,5 +1,11 @@
 # @embedpdf/plugin-form
 
+## 3.7.0
+
+### Minor Changes
+
+- [#1227](https://github.com/embedpdf/embed-pdf-viewer/pull/1227) by [@bobsingor](https://github.com/bobsingor) – `repair()` waits for the form read. On success `list()` shows the repaired fields and `onResynced` has fired. The host lens gains `whenSynced()` to wait for reads already in progress. A failed read preserves the repair counts. Check `getStatus()` for `'error'` and retry with `refresh()`.
+
 ## 3.6.0
 
 ## 3.5.0
