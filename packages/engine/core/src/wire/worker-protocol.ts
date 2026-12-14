@@ -88,6 +88,7 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
+import type { SyncCheckpoint } from '../sync/checkpoint';
 import type { SyncAuthorContext } from '../sync/rights';
 import type {
   SyncAnswer,
@@ -279,6 +280,13 @@ export interface SyncOpenRequest {
   order: 'client' | 'server';
   /** The session the records of its local writes carry, as its events name it. */
   session: string;
+  /** Current writer and grants are supplied by the opener, independently of the stored data.
+   * A null checkpoint starts tracking an empty slot. Omission keeps the in-memory path. */
+  recovery?: {
+    readonly userId: string;
+    readonly scope: readonly string[];
+    readonly checkpoint: SyncCheckpoint | null;
+  };
 }
 
 /**
@@ -1863,6 +1871,7 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | {
       tag: 'open';
       docId: string;
+      hasPending?: boolean;
       security: DocumentSecurityProbeInfo;
       /** What the document's signatures forbid; `null` when unsigned or not probed (a locked open). */
       protection?: DocumentProtection | null;
@@ -2135,6 +2144,7 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
     }
   | {
       tag: 'document.checkPasswordPermissions';
+      hasPending?: boolean;
       security: DocumentSecurityProbeInfo;
       protection?: DocumentProtection | null;
     }

@@ -54,6 +54,8 @@ export interface SyncPlanWriteInput {
   readonly bytesOf: (id: ResourceId) => ArrayBuffer | null;
   /** Each write's keys, given and taken, as it is made. */
   readonly assign: (assignments: readonly SyncKeyAssignment[]) => void;
+  /** A recreated object has no native capture to put it back in the page stack. */
+  readonly placeCreated: (key: string, ref: AnnotationRef) => void;
   readonly signal: AbortSignal;
 }
 
@@ -166,9 +168,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
               from: attribution,
               ...(attribution.importedBy ? { importedBy: attribution.importedBy } : {}),
             },
-            ...(data.subtype === 'file-attachment' && data.file
-              ? { fileDates: { createdAt: data.file.createdAt, modifiedAt: data.file.modifiedAt } }
-              : {}),
+            ...(attribution.fileDates ? { fileDates: attribution.fileDates } : {}),
             keepsTakenName: true,
             label: `sync: ${key}`,
           },
@@ -177,6 +177,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       );
       const annotation = created[0]!;
       input.assign([{ ref: annotation.ref, key: record.key }]);
+      input.placeCreated(key, annotation.ref);
       view.forget(page.objectNumber);
       written.push({
         session: record.rev.session,
@@ -252,5 +253,8 @@ function attributionOf(data: SyncAnnotation): ExactAttribution {
     modifiedBy: text(fields.modifiedBy),
     groupId: text(fields.groupId),
     importedBy: text(fields.importedBy),
+    ...(data.subtype === 'file-attachment' && data.file
+      ? { fileDates: { createdAt: data.file.createdAt, modifiedAt: data.file.modifiedAt } }
+      : {}),
   };
 }

@@ -114,7 +114,7 @@ describe('server checkpoint', () => {
 
   it('preserves the original request including resource order and shares one detached copy per hash', () => {
     const file = attachment.change.records[0]!;
-    const next = new Uint8Array([9, 8, 7]);
+    const next = new Uint8Array([55, 9, 8, 7, 66]).subarray(1, 4);
     const id = context.resourceIdOf(next);
     const other = {
       ...file,
@@ -138,6 +138,7 @@ describe('server checkpoint', () => {
     const restored = readSyncCheckpoint(copy, context);
     expect(stringifySyncChange(restored.pending[0]!.change)).toBe(stringifySyncChange(change));
     expect(restored.pending[0]!.change.resources[id]).toBe(restored.resources[id]);
+    expect(restored.resources[id]!.buffer.byteLength).toBe(3);
     expect(restored.resources[id]).not.toBe(next);
     expect(restored.resources[id]).not.toBe(copy.resources[id]);
     expect(restored.effective[0]).not.toBe(file);

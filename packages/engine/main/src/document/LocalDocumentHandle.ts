@@ -132,6 +132,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
     trackSync?: OpenOptions['sync'],
+    hasPending = false,
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -144,6 +145,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
     const sync = trackSync ? new LocalSyncTable(hub, trackSync) : undefined;
+    if (hasPending) sync?.resumePending();
     const doc: OpenDocument = {
       id,
       queue,
@@ -158,7 +160,10 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
         queue,
         { isClosed },
         guard,
-        () => pool.topUp(),
+        (pending) => {
+          pool.topUp();
+          if (pending) sync?.resumePending();
+        },
       ),
       objectNumbers: pool,
       render: { getPolicy: () => AbortablePromise.resolveValue(renderPolicy) },

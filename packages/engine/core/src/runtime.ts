@@ -33,7 +33,11 @@ export {
   syncSubmissionBytesOf,
 } from './sync/checkpoint';
 export { assertSyncInput, assertSyncAnswer } from './sync/codec';
-export { assertAnnotationNamePrefix } from './sync/rights';
+export {
+  assertAnnotationNamePrefix,
+  SYNC_INCOMING_CAPABILITIES,
+  SYNC_OUTGOING_CAPABILITIES,
+} from './sync/rights';
 export { emptySyncState, highestSeenOf } from './sync/state';
 export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
 export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';

@@ -2,4 +2,4 @@
 '@embedpdf/engine-services': patch
 ---
 
-Allow the worker to capture incremental annotation checkpoints for server-ordered documents. A rolled-back edit leaves the previous checkpoint intact. Recovered submissions retain their original IDs and order.
+The worker can capture incremental annotation checkpoints and restore them when a document opens or unlocks. It checks access before restoring the PDF and preserves the original submission IDs and order for retries. Failed edits leave the previous checkpoint intact. When synchronization replaces an attached file, the worker preserves the file dates supplied in its record.

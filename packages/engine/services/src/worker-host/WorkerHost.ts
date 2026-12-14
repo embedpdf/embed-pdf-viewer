@@ -4,6 +4,13 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 import {
   DEFAULT_BUNDLE_LIMITS,
+  SYNC_OUTGOING_CAPABILITIES,
+  SYNC_INCOMING_CAPABILITIES,
+  permissionFlagsOf,
+  checkCapability,
+  validateScopeArray,
+  describeProtection,
+  protectedCapabilities,
   AbortError,
   EMPTY_TRANSFER,
   EngineError,
@@ -573,7 +580,7 @@ export class WorkerHost {
         case 'open.fatMem':
         case 'open.layerMemBase':
         case 'open.layerFileBase':
-          resultPack = this.handleOpen(msg);
+          resultPack = this.handleOpen(msg, ctrl.signal);
           break;
         case 'metadata.read':
           resultPack = this.handleMetadataRead(msg, ctrl.signal);
@@ -786,7 +793,7 @@ export class WorkerHost {
           resultPack = this.handleDocumentProbeSecurityFile(msg);
           break;
         case 'document.checkPasswordPermissions':
-          resultPack = this.handleDocumentCheckPasswordPermissions(msg);
+          resultPack = this.handleDocumentCheckPasswordPermissions(msg, ctrl.signal);
           break;
         case 'fonts.register':
           resultPack = this.handleFontsRegister(msg);
@@ -936,7 +943,10 @@ export class WorkerHost {
     };
   }
 
-  private handleOpen(req: OpenWorkerRequest): WirePack<WorkerResultPayload<PdfCoordinates>> {
+  private handleOpen(
+    req: OpenWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const key = sessionKey(req.docId, req.kind === 'open.fatMem' ? undefined : req.layerName);
     if (this.sessions.has(key)) {
       throw new EngineError(EngineErrorCode.InvalidArg, `document session already open: ${key}`);
@@ -1001,26 +1011,97 @@ export class WorkerHost {
         ...(req.password ? { passwordRejected: true } : {}),
       });
     }
-    this.sessions.set(key, session);
-    if (req.sync) this.keepSync(session, req.sync);
-    return wirePack({
-      tag: 'open',
-      docId: req.docId,
-      security: new SecurityReader(this.runtime).checkPasswordPermissions(
+    try {
+      const security = new SecurityReader(this.runtime).checkPasswordPermissions(
         session,
         req.password ?? '',
-      ),
-      protection: this.probeProtection(session),
-      ...(req.reserveObjectNumbers
-        ? { objectNumbers: session.reserveObjectNumbers(req.reserveObjectNumbers) }
-        : {}),
-      lastObjectNumber: session.lastObjectNumber(),
-    });
+      );
+      const protection = this.probeProtection(session, req.sync);
+      const hasPending = this.keepSync(
+        session,
+        req.sync,
+        security.pdfPermissionsBits,
+        protection,
+        signal,
+      );
+      const objectNumbers = req.reserveObjectNumbers
+        ? session.reserveObjectNumbers(req.reserveObjectNumbers)
+        : undefined;
+      this.sessions.set(key, session);
+      return wirePack({
+        tag: 'open',
+        docId: req.docId,
+        security,
+        protection,
+        ...(hasPending ? { hasPending: true } : {}),
+        ...(objectNumbers ? { objectNumbers } : {}),
+        lastObjectNumber: session.lastObjectNumber(),
+      });
+    } catch (error) {
+      this.disposeSession(key, session);
+      throw error;
+    }
   }
 
-  /** Keep the sync of a session that just opened, or unlocked. No key is read yet. */
-  private keepSync(session: DocumentSession, sync: SyncOpenRequest): void {
+  /** Every input reaches this point with its actual PDF permissions, including a parked open. */
+  private keepSync(
+    session: DocumentSession,
+    sync: SyncOpenRequest | undefined,
+    pdfPermissionsBits: number | null,
+    protection: DocumentProtection | null,
+    signal: AbortSignal,
+  ): boolean {
+    if (!sync) return false;
     SyncTracker.keep(this.runtime, session, this.fonts, sync.session, sync.order);
+    if (!sync.recovery) return false;
+    const { userId, scope, checkpoint } = sync.recovery;
+    if (
+      sync.order !== 'server' ||
+      typeof userId !== 'string' ||
+      !userId.trim() ||
+      !Array.isArray(scope)
+    ) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        'sync: recovery requires an identified server writer',
+      );
+    }
+    validateScopeArray(scope);
+    const enforced = session.signedDocumentPolicy === 'protect' ? protection : null;
+    const flags = permissionFlagsOf(pdfPermissionsBits);
+    for (const capability of [...SYNC_OUTGOING_CAPABILITIES, ...SYNC_INCOMING_CAPABILITIES]) {
+      if (checkCapability(capability, scope, flags, enforced)) continue;
+      if (enforced && protectedCapabilities(enforced).has(capability)) {
+        throw new EngineError(
+          EngineErrorCode.ProtectedDocument,
+          describeProtection(capability, enforced),
+        );
+      }
+      throw new PermissionDenied(capability, 'engine-local');
+    }
+
+    const tracker = syncTrackerOf(session)!;
+    if (checkpoint !== null) {
+      session.beginTransaction(generateUuid());
+      try {
+        tracker.beginJob(true);
+        const changed = tracker.restore(checkpoint, userId, signal);
+        session.commitTransaction();
+        tracker.endJob(true);
+        if (changed) {
+          session.invalidateDerived();
+          session.noteEdit();
+        }
+      } catch (error) {
+        if (session.inTransaction()) session.abortTransaction();
+        tracker.endJob(false);
+        throw error;
+      } finally {
+        tracker.writeEnded();
+      }
+    }
+    tracker.trackCheckpoints();
+    return tracker.hasPending;
   }
 
   /**
@@ -1054,10 +1135,15 @@ export class WorkerHost {
    * still opens: protection is then `null` (nothing is known to be
    * signed), and the reads report the failure on their own.
    */
-  private probeProtection(session: DocumentSession): DocumentProtection | null {
+  private probeProtection(
+    session: DocumentSession,
+    sync?: SyncOpenRequest,
+  ): DocumentProtection | null {
     try {
       return new SignatureReader(this.runtime, session).readProtection();
-    } catch {
+    } catch (error) {
+      // Recovery could modify the opening document before the first read.
+      if (sync?.recovery && session.signedDocumentPolicy === 'protect') throw error;
       return null;
     }
   }
@@ -2386,33 +2472,46 @@ export class WorkerHost {
 
   private handleDocumentCheckPasswordPermissions(
     req: DocumentCheckPasswordPermissionsWorkerRequest,
+    signal: AbortSignal,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     // The one handler that accepts a locked session: on a locked session,
     // "check this password" means "load the parked document with it". A
     // wrong password throws DocPasswordIncorrect and the session stays
     // parked for the next attempt.
-    const parked = this.sessions.get(sessionKey(req.docId));
-    let session: DocumentSession;
-    if (parked?.isLocked()) {
-      parked.unlockWith(req.password);
-      parked.password = req.password;
-      session = parked;
-      const kept = this.lockedSync.get(sessionKey(req.docId));
-      this.lockedSync.delete(sessionKey(req.docId));
-      if (kept) this.keepSync(session, kept);
-    } else {
-      session = this.requireSession(req);
+    const key = sessionKey(req.docId);
+    const parked = this.sessions.get(key);
+    const unlocking = !!parked && parked.isLocked();
+    const session = unlocking ? parked : this.requireSession(req);
+    const check = () =>
+      new SecurityReader(this.runtime).checkPasswordPermissions(
+        session,
+        req.password,
+        req.mode ?? 'any',
+      );
+    const security = unlocking ? session.unlockWith(req.password, check) : check();
+    if (unlocking) session.password = req.password;
+    const sync = unlocking ? this.lockedSync.get(key) : undefined;
+    this.lockedSync.delete(key);
+    try {
+      const protection = this.probeProtection(session, sync);
+      const hasPending = this.keepSync(
+        session,
+        sync,
+        security.pdfPermissionsBits,
+        protection,
+        signal,
+      );
+      return wirePack({
+        tag: 'document.checkPasswordPermissions',
+        security,
+        protection,
+        ...(hasPending ? { hasPending: true } : {}),
+      });
+    } catch (error) {
+      // A wrong password never gets here. A failed restore must leave no readable session.
+      if (unlocking) this.disposeSession(key, session);
+      throw error;
     }
-    const security = new SecurityReader(this.runtime).checkPasswordPermissions(
-      session,
-      req.password,
-      req.mode ?? 'any',
-    );
-    return wirePack({
-      tag: 'document.checkPasswordPermissions',
-      security,
-      protection: this.probeProtection(session),
-    });
   }
 
   private handleFontsRegister(
@@ -2519,21 +2618,23 @@ export class WorkerHost {
     const key = sessionKey(req.docId, req.layerName);
     const session = this.sessions.get(key);
     if (session) {
-      disposeFormModel(this.runtime, session);
-      disposeSignatureModel(this.runtime, session);
-      session.close();
-      this.sessions.delete(key);
+      this.disposeSession(key, session);
     }
     return wirePack({ tag: 'close' });
+  }
+
+  private disposeSession(key: string, session: DocumentSession): void {
+    this.sessions.delete(key);
+    this.lockedSync.delete(key);
+    disposeFormModel(this.runtime, session);
+    disposeSignatureModel(this.runtime, session);
+    session.close();
   }
 
   private handleClose(req: CloseWorkerRequest): WirePack<WorkerResultPayload<PdfCoordinates>> {
     for (const [key, session] of Array.from(this.sessions.entries())) {
       if (!sessionKeyBelongsToDoc(key, req.docId)) continue;
-      disposeFormModel(this.runtime, session);
-      disposeSignatureModel(this.runtime, session);
-      session.close();
-      this.sessions.delete(key);
+      this.disposeSession(key, session);
     }
     return wirePack({ tag: 'close' });
   }
@@ -2543,12 +2644,7 @@ export class WorkerHost {
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     if (!this.destroyed) {
       this.destroyed = true;
-      for (const session of this.sessions.values()) {
-        disposeFormModel(this.runtime, session);
-        disposeSignatureModel(this.runtime, session);
-        session.close();
-      }
-      this.sessions.clear();
+      for (const [key, session] of this.sessions) this.disposeSession(key, session);
       this.residency.closeIdle();
       this.baseDocuments.releaseAll();
       destroyLibrary(this.runtime);

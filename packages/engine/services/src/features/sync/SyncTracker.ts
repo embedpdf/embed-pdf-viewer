@@ -42,6 +42,7 @@ import {
   type SyncRecord,
   type SyncState,
 } from '@embedpdf/engine-core/runtime';
+import { planSyncCheckpoint, readSyncCheckpoint } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import type { SyncCheckpointChanges, SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
@@ -61,6 +62,7 @@ import { sha256HexOf, sha256HexOfFile } from '../../runtime/digest';
 import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
+import { applyReorder, planReorder, readPageStack } from '../annotations/internal/stackingOrder';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
@@ -429,6 +431,45 @@ export class SyncTracker implements SyncKeyTable {
     if (!key) return false;
     const shown = this.refOfKey(encodeSyncKey(key));
     return !!shown && annotationKey(shown) !== annotationKey(ref);
+  }
+
+  /** Materialize a validated server checkpoint on the untouched opening PDF in the host's transaction. */
+  restore(checkpoint: SyncCheckpoint, userId: string, signal: AbortSignal): boolean {
+    const queue = this.requireSubmissions();
+    const { fn, mem } = this.runtime;
+    const saved = readSyncCheckpoint(checkpoint, {
+      base: this.base(),
+      userId,
+      hasPage: ({ objectNumber }) => {
+        if (this.indexOfPage(objectNumber) === undefined) return false;
+        this.readPage(objectNumber);
+        return true;
+      },
+      cameWithFile: (key) => this.cameWithFile(key),
+      resourceIdOf: (bytes) => `sha256-${sha256HexOf(fn, mem, bytes)}`,
+    });
+    this.beforeWrite([], signal);
+    for (const [id, bytes] of Object.entries(saved.resources)) {
+      this.bytes.set(id as ResourceId, bytes.buffer);
+    }
+    queue.load(saved.pending);
+    const view = this.view(signal);
+    const plan = planSyncCheckpoint(saved, view);
+    // An edit followed by its undo can already match the opening PDF. No native write
+    // will run its capture hook, but a later refusal still needs the file dictionary.
+    for (const key of saved.server.unanswered.keys()) {
+      if (saved.server.keptAside.has(key) || !this.fileKeys.has(key)) continue;
+      const ref = this.keyRefs.get(key);
+      if (ref) this.beforeChange(ref, signal, view);
+    }
+    const written = this.carryOut(plan, view, signal, {
+      toValidate: [
+        ...saved.effective,
+        ...saved.server.keptAside.values(),
+        ...saved.pending.flatMap(({ change }) => change.records),
+      ],
+    });
+    return written.length > 0;
   }
 
   /** Only storage-backed sessions track checkpoint resources. Start between jobs. */
@@ -833,6 +874,7 @@ export class SyncTracker implements SyncKeyTable {
         },
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
+        placeCreated: (key, ref) => this.placeRecreated(key, ref),
         signal,
       });
     }
@@ -840,6 +882,30 @@ export class SyncTracker implements SyncKeyTable {
     this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, !!options.admitting);
     if (this.checkpoints) this.prepared = this.checkpoints.changes(this.stateBeforeJob!);
     return written;
+  }
+
+  /** A refused delete can recreate a confirmed annotation absent from the clean PDF.
+   * File annotations and in-session removals already have native position captures. */
+  private placeRecreated(key: string, ref: AnnotationRef): void {
+    if (
+      !this.checkpoints ||
+      this.fileKeys.has(key) ||
+      !this.store.state.server?.unanswered.has(key)
+    )
+      return;
+    // Place each object before the next creation so a refused batch also keeps its order.
+    for (const other of this.checkpoints.following(key)) {
+      const before = this.keyRefs.get(other);
+      if (!before || before.page.objectNumber !== ref.page.objectNumber || this.fileKeys.has(other))
+        continue;
+      const stack = readPageStack(this.runtime, this.session, ref.page);
+      applyReorder(
+        this.runtime,
+        this.session,
+        planReorder(stack, 'annotations', [ref], { before }),
+      );
+      break;
+    }
   }
 
   private assign(assignments: readonly SyncKeyAssignment[]): void {

@@ -13,11 +13,9 @@ import {
   type SyncAnswer,
   type SyncRecord,
   type SyncSubmission,
-  type WorkerRequest,
 } from '@embedpdf/engine-core/runtime';
 import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
-import { WorkerHost } from '@embedpdf/engine-services';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { LocalEngine, type LocalDocumentHandle } from '../src/index';
@@ -29,39 +27,18 @@ import {
   syncFile,
   type SyncFile,
 } from './helpers/syncNetwork';
-import { BrowserWorkerTransport } from '../src/transport/BrowserWorkerTransport';
+import { syncWorkerTransport } from './helpers/syncWorkerTransport';
 import { InlineTransport } from '../src/transport/InlineTransport';
 
 const rect = { x: 20, y: 30, width: 60, height: 40 };
 const circle = { subtype: 'circle' as const, rect, contents: 'early' };
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/** Exercise the browser transport with real message ports, including ownership transfer. */
 async function device(transport: 'inline' | 'worker', onCommit?: () => void) {
   const runtime = await createPdfRuntime({ prefer: 'wasm' });
   if (transport === 'inline')
     return LocalEngine.fromTransport({ transport: new InlineTransport(runtime) });
-  const { port1, port2 } = new MessageChannel();
-  const host = new WorkerHost(runtime, (pack) => {
-    if (
-      pack.payload.kind === 'resolve' &&
-      'sync' in pack.payload.result &&
-      pack.payload.result.sync?.enqueued
-    )
-      onCommit?.();
-    port2.postMessage(pack.payload, [...pack.transfer]);
-  });
-  port2.onmessage = (event: MessageEvent<WorkerRequest>) => host.receive(event.data);
-  const worker = Object.assign(port1, {
-    terminate() {
-      port1.close();
-      port2.close();
-    },
-  });
-  port1.start();
-  return LocalEngine.fromTransport({
-    transport: await BrowserWorkerTransport.spawn(worker as unknown as Worker, Promise.resolve()),
-  });
+  return LocalEngine.fromTransport({ transport: await syncWorkerTransport(runtime, onCommit) });
 }
 
 /** Broadcasts contain only confirmed rows and the bytes needed by another device. */

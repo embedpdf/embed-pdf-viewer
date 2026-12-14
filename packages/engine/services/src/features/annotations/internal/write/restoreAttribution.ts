@@ -46,6 +46,7 @@ export function restoreAttribution(
 /** An annotation's whole attribution, `importedBy` included: what a write from another device carries. */
 export interface ExactAttribution extends RestoredAttribution {
   readonly importedBy: string | null;
+  readonly fileDates?: Pick<AttachmentFileInfo, 'createdAt' | 'modifiedAt'>;
 }
 
 /**
@@ -67,13 +68,14 @@ export function writeExactAttribution(
   if (from.modifiedAt === null) fn.EPDFAnnot_RemoveKey(annotPtr, 'M');
   else writeAnnotationModified(fn, mem, annotPtr, from.modifiedAt);
   applyEmbedMetadataExactly(fn, mem, annotPtr, from);
+  if (from.fileDates) restoreFileDates(fn, mem, annotPtr, from.fileDates);
 }
 
 /**
  * An attached file's `/Params` dates, as the copy had them: facts about the
- * file, carried whoever the import stamps. The file was written on create,
- * which dated it now; a date the copy doesn't have stays that one (there is
- * no call to remove a `/Params` entry).
+ * file, carried whoever the import stamps. Writing new bytes stamps the
+ * current time on creation and replacement. A missing date keeps that
+ * default because the runtime cannot remove a `/Params` entry.
  */
 export function restoreFileDates(
   fn: PdfFunctions,

@@ -32,7 +32,7 @@ export interface CheckedSyncCheckpoint extends SyncCheckpointHeader {
   readonly effective: readonly SyncRecord[];
   readonly server: SyncServerState;
   readonly pending: readonly PositionedSyncSubmission[];
-  readonly resources: SyncChange['resources'];
+  readonly resources: Readonly<Record<ResourceId, Uint8Array<ArrayBuffer>>>;
 }
 
 function invalid(message: string): never {
@@ -96,15 +96,21 @@ export function readSyncCheckpoint(
   checkBase(context.base, base);
   if (input.pending.length > MAX_SYNC_SUBMISSIONS) invalid('too many pending submissions');
 
-  const resources: Record<ResourceId, Uint8Array> = {};
+  const resources: Record<ResourceId, Uint8Array<ArrayBuffer>> = {};
   const named = new Set<ResourceId>();
   const pendingIds = new Set<ResourceId>();
   for (const [id, bytes] of Object.entries(input.resources)) {
     if (!/^sha256-[0-9a-f]{64}$/.test(id) || !(bytes instanceof Uint8Array))
       invalid('invalid resource');
     assertWithinLimit('annotation', limits, 'resourceBytes', bytes.byteLength);
-    if (context.resourceIdOf(bytes) !== id) invalid('resource hash mismatch');
-    resources[id as ResourceId] = bytes;
+    // A store may return a view into a whole generation. A retry transfers the entire
+    // backing buffer, so isolate that view before the queue and the PDF share it.
+    const resource =
+      bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength
+        ? (bytes as Uint8Array<ArrayBuffer>)
+        : new Uint8Array(bytes);
+    if (context.resourceIdOf(resource) !== id) invalid('resource hash mismatch');
+    resources[id as ResourceId] = resource;
   }
 
   function resolve(ids: readonly ResourceId[]): SyncChange['resources'] {

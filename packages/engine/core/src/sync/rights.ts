@@ -13,6 +13,10 @@ import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { protectedCapabilities } from '../signature/protection';
 import type { DocumentProtection } from '../signature/types';
 
+/** Sending pending work reads and exports it. Receiving answers can replace annotations. */
+export const SYNC_OUTGOING_CAPABILITIES = ['doc.annotate.read', 'doc.download'] as const;
+export const SYNC_INCOMING_CAPABILITIES = ['doc.annotate.modify', 'doc.annotate.import'] as const;
+
 /** The person a change is applied as. */
 export interface SyncAuthor {
   /**

@@ -64,6 +64,15 @@ export class SyncCheckpointWriter {
     );
   }
 
+  /** A pending delete keeps its place even when there is no PDF object to capture at open. */
+  *following(key: string): Iterable<string> {
+    let found = false;
+    for (const other of this.order) {
+      if (found) yield other;
+      else if (other === key) found = true;
+    }
+  }
+
   committed(changes: SyncCheckpointChanges): void {
     for (const [key, row] of changes.effective) {
       if (row) this.order.add(key);
