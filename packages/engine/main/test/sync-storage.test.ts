@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
 import { LocalEngine } from '../src/LocalEngine';
+import { ScopeGuard } from '../src/scope';
 import { InlineTransport } from '../src/transport/InlineTransport';
 import { type CheckpointBatch, type StorageDecision } from '../src/worker/CheckpointWriter';
 import { CheckpointRows } from './helpers/CheckpointRows';
@@ -27,6 +28,7 @@ const accept = (entry: SyncSubmission) => ({
   records: entry.change.records,
   none: [],
 });
+const noCopy = { code: 'Conflict', details: { reason: 'no-recovery-copy' } };
 const recovery = { code: 'Conflict', details: { reason: 'recovery-required' } };
 function gate() {
   let release!: () => void;
@@ -358,6 +360,8 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       await observed.wait;
       expect(listener).toHaveBeenCalledWith('aborted');
       expect(writer.state).toBe('failed');
+      expect(writer.canDownloadCopy).toBe(false);
+      await expect(writer.downloadCopy()).rejects.toMatchObject(noCopy);
       expect(writer.canRetry).toBe(true);
       expect(store.attempts).toHaveLength(2);
       const other = await open('another');
@@ -399,6 +403,81 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       await engine.destroy();
     }
   });
+
+  test.each(['aborted', 'unknown'] as const)(
+    'a separate copy saves local fields and the rejected edit without publishing it (%s)',
+    async (outcome) => {
+      const { engine, doc, page, annotations, sync, writer, store, reopen } = await device(
+        prefer,
+        true,
+      );
+      try {
+        expect(writer.canDownloadCopy).toBe(false);
+        await expect(writer.downloadCopy()).rejects.toMatchObject(noCopy);
+        const field = { kind: 'fqn' as const, name: 'shipTo' };
+        await doc.forms.create({
+          kind: 'text',
+          name: field.name,
+          widgets: [{ page, rect: { x: 50, y: 110, width: 150, height: 28 } }],
+        });
+        await doc.forms.setValue(field, { value: 'Haifa' });
+        await doc.metadata.update({ title: 'Offline title' });
+
+        const events = vi.fn(),
+          sender = vi.fn();
+        doc.events.subscribe(events);
+        sync.onPending(sender);
+        store.decide = async (batch) => {
+          if (outcome === 'aborted') return 'aborted';
+          store.install(batch);
+          throw new Error('lost reply');
+        };
+        const view = doc.with({ view: 'second' });
+        const failed = annotations.create(square);
+        const queued = view.download();
+        await Promise.all([
+          expect(failed).rejects.toMatchObject({ details: { outcome } }),
+          expect(queued).rejects.toMatchObject(recovery),
+        ]);
+        expect(writer.canDownloadCopy).toBe(true);
+        const bytes = await serverSync(view).recovery!.downloadCopy();
+        const copy = await engine.open({ kind: 'bytes', bytes, id: 'copy' }, { scope: ['*'] });
+        const ref = (await copy.pages.list()).pages[0]!.ref;
+        expect((await copy.metadata.get()).title).toBe('Offline title');
+        expect(await copy.forms.get(field)).toMatchObject({ value: 'Haifa' });
+        expect((await copy.page(ref).annotations.list()).annotations).toContainEqual(
+          expect.objectContaining({ subtype: 'square', contents: 'local' }),
+        );
+        await copy.close();
+        await expect(doc.downloadLayer()).rejects.toMatchObject(recovery);
+        await expect(sync.pending()).rejects.toMatchObject(recovery);
+        await expect(doc.metadata.update({ title: 'blocked' })).rejects.toMatchObject(recovery);
+        expect(store.attempts).toHaveLength(2);
+        expect(sender).not.toHaveBeenCalled();
+        expect(events).not.toHaveBeenCalled();
+
+        const block = store.block();
+        const retry = writer.retry();
+        await block.started;
+        expect(writer.canDownloadCopy).toBe(false);
+        await expect(writer.downloadCopy()).rejects.toMatchObject(noCopy);
+        block.release();
+        await retry;
+        expect(store.attempts).toEqual(Array(3).fill(store.attempts[0]));
+        expect(writer.canDownloadCopy).toBe(true);
+        expect((await writer.downloadCopy()).length).toBeGreaterThan(0);
+        await expect(doc.download()).rejects.toMatchObject(recovery);
+        await doc.close();
+        expect(writer.canDownloadCopy).toBe(false);
+        await expect(writer.downloadCopy()).rejects.toMatchObject({ code: 'DocNotOpen' });
+        const again = await reopen();
+        expect(await serverSync(again).pending()).toHaveLength(1);
+        expect((await again.metadata.get()).title).not.toBe('Offline title');
+      } finally {
+        await engine.destroy();
+      }
+    },
+  );
 
   test('a definite abort pauses all views, retry stores the exact batch even after transfer', async () => {
     const { engine, doc, annotations, sync, store, writer, reopen, open } = await device(
@@ -553,6 +632,8 @@ test('a timeout is bounded and a late commit loses to the new claim', async () =
     store.generation = 'new';
     store.decide = undefined;
     await expect(writer.retry()).rejects.toMatchObject({ details: { outcome: 'stale' } });
+    expect(writer.canDownloadCopy).toBe(false);
+    await expect(writer.downloadCopy()).rejects.toMatchObject(noCopy);
     expect(writer.canRetry).toBe(false);
     await expect(doc.download()).rejects.toMatchObject({
       details: { reason: 'recovery-required', outcome: 'stale' },
@@ -716,6 +797,108 @@ test('a short storage timeout does not end a metadata write, first sync or user 
   }
 });
 
+/** Let the real worker finish one save but keep the queue's only slot occupied. */
+function holdNextSave() {
+  const started = gate(),
+    finish = gate();
+  const subscribe = InlineTransport.prototype.onMessage;
+  let held = false;
+  vi.spyOn(InlineTransport.prototype, 'onMessage').mockImplementationOnce(function (
+    this: InlineTransport,
+    handler,
+  ) {
+    return subscribe.call(this, (msg) => {
+      if (!held && msg.kind === 'resolve' && msg.result.tag === 'document.saveBuffer') {
+        held = true;
+        started.release();
+        void finish.wait.then(() => handler(msg));
+      } else handler(msg);
+    });
+  });
+  return { started: started.wait, release: finish.release };
+}
+
+test.each(['permission', 'close', 'stale'] as const)(
+  'a queued copy checks eligibility again when the worker is ready (%s)',
+  async (change) => {
+    const held = holdNextSave();
+    const { engine, store, annotations, writer, open, doc } = await device('native');
+    try {
+      store.decide = async () => 'aborted';
+      await expect(annotations.create(square)).rejects.toMatchObject(recovery);
+      const other = await open('other');
+      const saving = other.download();
+      await held.started;
+      const copy = writer.downloadCopy();
+      let closing;
+      if (change === 'permission') {
+        const can = ScopeGuard.prototype.can;
+        vi.spyOn(ScopeGuard.prototype, 'can').mockImplementation(function (this: ScopeGuard, cap) {
+          return cap !== 'doc.download' && can.call(this, cap);
+        });
+        await expect(writer.downloadCopy()).rejects.toMatchObject({ code: 'Forbidden' });
+      } else if (change === 'close') {
+        closing = doc.close();
+      } else {
+        store.decide = async () => 'stale';
+        await expect(writer.retry()).rejects.toMatchObject({ details: { outcome: 'stale' } });
+      }
+      expect(writer.canDownloadCopy).toBe(false);
+      held.release();
+      await Promise.all([
+        saving,
+        expect(copy).rejects.toMatchObject(
+          change === 'permission' ? { code: 'Forbidden' } : noCopy,
+        ),
+      ]);
+      await expect(closing ?? doc.close()).rejects.toMatchObject(recovery);
+    } finally {
+      held.release();
+      await engine.destroy();
+    }
+  },
+);
+
+test.each(['abort', 'timeout'] as const)(
+  'a recovery copy excludes storage retry until the worker replies or times out (%s)',
+  async (end) => {
+    const held = holdNextSave();
+    const { engine, store, annotations, writer, doc } = await device('native', false, {
+      workerTimeoutMs: end === 'timeout' ? 100 : 5000,
+    });
+    try {
+      store.decide = async () => 'aborted';
+      await expect(annotations.create(square)).rejects.toMatchObject(recovery);
+      const copy = writer.downloadCopy();
+      await held.started;
+      expect(writer.canDownloadCopy).toBe(false);
+      expect(writer.canRetry).toBe(false);
+      await expect(writer.retry()).rejects.toMatchObject({
+        details: { reason: 'no-storage-retry' },
+      });
+      if (end === 'abort') {
+        copy.abort();
+        await expect(copy).rejects.toMatchObject({ name: 'AbortError' });
+        expect(writer.canRetry).toBe(false);
+      } else {
+        await expect(copy).rejects.toMatchObject({ details: { reason: 'recovery-copy-timeout' } });
+        expect(writer.canRetry).toBe(true);
+      }
+      held.release();
+      await tick();
+      expect(writer.canRetry).toBe(true);
+      expect(writer.canDownloadCopy).toBe(true);
+      expect(store.attempts).toHaveLength(2);
+      store.decide = undefined;
+      await writer.retry();
+      await doc.close();
+    } finally {
+      held.release();
+      await engine.destroy();
+    }
+  },
+);
+
 test('a late worker response cannot publish a timed-out edit or hold a second document', async () => {
   const subscribe = InlineTransport.prototype.onMessage;
   let late: (() => void) | undefined;
@@ -742,6 +925,8 @@ test('a late worker response cannot publish a timed-out edit or hold a second do
     });
     expect((await read).pages.length).toBeGreaterThan(0);
     expect(late).toBeDefined();
+    expect(sync.recovery!.canDownloadCopy).toBe(false);
+    await expect(sync.recovery!.downloadCopy()).rejects.toMatchObject(noCopy);
     late!();
     await tick();
     await expect(sync.pending()).rejects.toMatchObject(recovery);
@@ -840,6 +1025,8 @@ test('changing the storage version fences the previous owner even when the gener
       details: { outcome: 'stale' },
     });
     await expect(writer.retry()).rejects.toMatchObject({ code: 'Conflict' });
+    expect(writer.canDownloadCopy).toBe(false);
+    await expect(writer.downloadCopy()).rejects.toMatchObject(noCopy);
     expect(store.rows.changes).toHaveLength(0);
     expect(store.attempts).toHaveLength(1);
     expect(writer.state).toBe('reopen');
@@ -865,6 +1052,7 @@ test('a post-commit failure never exposes the changed PDF to a reader or sender'
     });
     await expect(sync.pending()).rejects.toMatchObject(recovery);
     await expect(doc.download()).rejects.toMatchObject(recovery);
+    await expect(sync.recovery!.downloadCopy()).rejects.toMatchObject(noCopy);
     expect(store.attempts).toHaveLength(0);
     await expect(doc.close()).rejects.toMatchObject(recovery);
   } finally {

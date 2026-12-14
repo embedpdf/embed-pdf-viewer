@@ -350,6 +350,30 @@ test('release failures report an error without stranding another open of the sam
   await other.close();
 });
 
+test('a recovery copy preserves the signed revisions and both approval signatures', async () => {
+  const engine = local(),
+    storage = store();
+  const original = await file('signed_two_approvals.pdf');
+  const doc = await engine.open(
+    { kind: 'bytes', bytes: original.slice() },
+    { ...options, syncStorage: storage },
+  );
+  const page = (await doc.pages.list()).pages[0]!.ref;
+  storage.commit.mockResolvedValue('aborted');
+  await expect(
+    doc.page(page).annotations.create({
+      subtype: 'square',
+      contents: 'review',
+      rect: { x: 12, y: 14, width: 24, height: 22 },
+    }),
+  ).rejects.toMatchObject({ details: { outcome: 'aborted' } });
+  const copy = await serverSync(doc).recovery!.downloadCopy();
+  expect(Buffer.from(original).equals(copy.subarray(0, original.length))).toBe(true);
+  const reopened = await engine.open({ kind: 'bytes', bytes: copy }, { scope: ['*'] });
+  expect((await reopened.signatures.list()).signatures).toHaveLength(2);
+  await expect(doc.close()).rejects.toMatchObject({ details: { reason: 'recovery-required' } });
+});
+
 test('a change of base releases the old claim and recovery waits for reopen', async () => {
   const engine = local(),
     storage = store();
@@ -357,6 +381,11 @@ test('a change of base releases the old claim and recovery waits for reopen', as
   const sync = serverSync(doc);
   await doc.pages.insertBlank({ size: { width: 150, height: 150 } });
   expect(sync.recovery?.state).toBe('reopen');
+  expect(sync.recovery?.canDownloadCopy).toBe(false);
+  await expect(sync.recovery!.downloadCopy()).rejects.toMatchObject({
+    details: { reason: 'no-recovery-copy' },
+  });
+  expect((await doc.download()).length).toBeGreaterThan(0);
   expect(storage.release).toHaveBeenCalledTimes(1);
   await expect(sync.snapshot()).rejects.toMatchObject({ details: { reason: 'needs-new-base' } });
   await doc.close();

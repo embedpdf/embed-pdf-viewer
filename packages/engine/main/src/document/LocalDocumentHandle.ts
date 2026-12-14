@@ -86,6 +86,49 @@ interface OpenDocument {
   readonly withFacts: Map<string, LocalDocumentHandle>;
 }
 
+/** Both downloads go through the same grant and the worker's signature checks. */
+function downloadBuffer(
+  queue: JobQueue,
+  docId: string,
+  isClosed: () => boolean,
+  guard: ScopeGuard,
+  mode: PdfSaveMode,
+  recoveryCopy = false,
+): AbortablePromise<Uint8Array> {
+  if (isClosed()) {
+    return AbortablePromise.rejectReason(
+      new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${docId}`),
+    );
+  }
+  const check = () => guard.assertCapability('doc.download');
+  try {
+    check();
+  } catch (err) {
+    return AbortablePromise.rejectReason(err);
+  }
+  const submission = queue.enqueue<WorkerResultPayload>({
+    checkRecoveryCopy: recoveryCopy ? check : undefined,
+    buildPack: (jobId: JobId) =>
+      wirePack({
+        kind: 'document.saveBuffer',
+        effect: 'snapshot',
+        jobId,
+        docId,
+        mode,
+      }),
+  });
+  return AbortablePromise.run<Uint8Array>(async (signal) => {
+    const onAbort = () => submission.abort(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    const payload = await submission;
+    if (payload.tag !== 'document.saveBuffer') {
+      throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+    }
+    return new Uint8Array(payload.bytes);
+  });
+}
+
 export class LocalDocumentHandle implements LocalDocumentHandleContract {
   readonly [LOCAL_ENGINE_BRAND] = true;
   readonly metadata: MetadataService;
@@ -145,9 +188,11 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = trackSync
-      ? new LocalSyncTable(hub, trackSync, queue.checkpointWriter(id)?.recovery ?? null)
-      : undefined;
+    const recovery = queue.checkpointWriter(id)?.recoveryFor({
+      allowed: () => !closed && guard.can('doc.download'),
+      download: () => downloadBuffer(queue, id, isClosed, guard, 'incremental', true),
+    });
+    const sync = trackSync ? new LocalSyncTable(hub, trackSync, recovery ?? null) : undefined;
     if (hasPending) sync?.resumePending();
     const doc: OpenDocument = {
       id,
@@ -316,40 +361,13 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   }
 
   download(options: DownloadOptions = {}): AbortablePromise<Uint8Array> {
-    if (this.closed) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.id}`),
-      );
-    }
-    try {
-      this.guard.assertCapability('doc.download');
-    } catch (err) {
-      return AbortablePromise.rejectReason(err);
-    }
-    const docId = this.id;
-    const mode = options.mode ?? DEFAULT_PDF_SAVE_MODE;
-    // A rewrite of a signed document is refused by the worker (one rule for
-    // both engines).
-    const submission = this.queue.enqueue<WorkerResultPayload>({
-      buildPack: (jobId: JobId) =>
-        wirePack({
-          kind: 'document.saveBuffer',
-          effect: 'snapshot',
-          jobId,
-          docId,
-          mode,
-        }),
-    });
-    return AbortablePromise.run<Uint8Array>(async (signal) => {
-      const onAbort = () => submission.abort(signal.reason);
-      if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
-      const payload = await submission;
-      if (payload.tag !== 'document.saveBuffer') {
-        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
-      }
-      return new Uint8Array(payload.bytes);
-    });
+    return downloadBuffer(
+      this.queue,
+      this.id,
+      this.doc.isClosed,
+      this.guard,
+      options.mode ?? DEFAULT_PDF_SAVE_MODE,
+    );
   }
 
   /** Export just this document's layer as a re-openable artifact. */

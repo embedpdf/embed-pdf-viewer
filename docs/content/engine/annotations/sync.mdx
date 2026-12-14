@@ -258,7 +258,7 @@ Set these options in milliseconds on `indexedDBSyncStorage` or your own adapter.
 | Option | Default | What it limits |
 | --- | --- | --- |
 | `storageTimeoutMs` | 30 seconds | Each storage call, including each attempt to store a batch. |
-| `workerTimeoutMs` | 120 seconds | Each worker write, unlock check or restore. This includes the first `sync.apply` and edits outside annotation sync. |
+| `workerTimeoutMs` | 120 seconds | Each worker write, unlock check, restore or recovery copy. This includes the first `sync.apply` and edits outside annotation sync. |
 | `retryDecisionTimeoutMs` | 5 minutes | Time to start a manual retry after `onFailure`. The storage attempt gets its own deadline. |
 
 If a worker write times out, it may already have changed the PDF. The handle
@@ -318,6 +318,37 @@ or a stale claim requires reopening without a storage retry.
 Closing ends a pending decision and waits for any storage attempt already running.
 With an unresolved failure, `doc.close()` releases the slot and rejects. Report that
 unsaved work may be missing. A closed handle reports `closed`.
+
+### Saving a separate PDF after a storage failure
+
+A checkpoint covers annotations. A title or form value you changed in the same session
+can still be missing when you reopen the original file. Before closing, offer the user
+a separate PDF if `canDownloadCopy` is true. This action is available on local
+server-ordered documents with storage. CloudPDF has no local checkpoint. If your app
+accepts a shared `DocumentHandle`, use `isLocalDocument` before accessing `doc.sync`.
+
+```ts
+import { isLocalDocument } from '@embedpdf/engine'
+
+if (isLocalDocument(doc) && doc.sync.order === 'server') {
+  const recovery = doc.sync.recovery
+  if (recovery?.canDownloadCopy) {
+    const bytes = await recovery.downloadCopy()
+    // Save these bytes to a separate file chosen by the user.
+  }
+}
+```
+
+The copy includes local changes, which may include the edit that just failed to reach
+storage. It uses an incremental save and requires `doc.download`. Keep your original PDF,
+layer and checkpoint for sync. Saving a copy leaves storage, the sender and the stopped
+session unchanged. Ordinary downloads and edits remain blocked.
+
+The worker must have completed the edit and storage must have aborted or lost its reply.
+A copy is still possible after a successful late retry. Wait for any retry or copy to finish
+before starting another. A stale claim or an uncertain worker result rules out a copy.
+If eligibility changes, the request can fail with `no-recovery-copy` or `Forbidden` for
+a missing grant. A copy that exceeds `workerTimeoutMs` reports `recovery-copy-timeout`.
 
 ### Providing your own store
 

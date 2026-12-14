@@ -33,6 +33,8 @@ export interface JobSpec {
     readonly request: NonNullable<SyncOpenRequest['recovery']>;
     readonly writer: StorageBinding;
   };
+  /** Only an explicit recovery copy may save a stopped document. Recheck its grant at dispatch. */
+  checkRecoveryCopy?: () => void;
   /** A successful worker response that arrived after the caller cancelled. */
   onAbandoned?: (payload: WorkerResultPayload) => void;
   /**
@@ -76,6 +78,8 @@ export interface JobQueue {
 
 interface Job {
   opening?: StorageBinding;
+  checkRecoveryCopy?: JobSpec['checkRecoveryCopy'];
+  endCopy?: () => void;
   restoring?: AbortController;
   waitsForReads?: boolean;
   replyTimer?: ReturnType<typeof setTimeout>;
@@ -202,6 +206,9 @@ export class WorkerQueue implements JobQueue {
         new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot call its own document'),
       );
     }
+    if (spec.checkRecoveryCopy && !writer?.canDownloadCopy) {
+      return AbortablePromise.rejectReason<R>(noRecoveryCopy());
+    }
     if (line.effect === 'close') writer?.beginClose();
     if (spec.recovery) {
       const req = pack?.payload;
@@ -230,6 +237,7 @@ export class WorkerQueue implements JobQueue {
         built: pack !== null,
         effect: line.effect,
         opening: spec.recovery?.writer,
+        checkRecoveryCopy: spec.checkRecoveryCopy,
         waitsForReads:
           !!writer &&
           (line.effect === 'write' ||
@@ -364,7 +372,7 @@ export class WorkerQueue implements JobQueue {
       if (!job) return;
       const writer = job.docId === undefined ? undefined : this.writers.get(job.docId);
       const failure = writer?.failure;
-      if (failure && job.effect !== 'close') {
+      if (failure && job.effect !== 'close' && !job.checkRecoveryCopy) {
         this.remove(job);
         job.reject(failure);
         continue;
@@ -373,26 +381,30 @@ export class WorkerQueue implements JobQueue {
         this.preemptFor(job);
         return;
       }
+      if (job.checkRecoveryCopy) {
+        const req = job.pack?.payload;
+        try {
+          if (
+            !writer?.canDownloadCopy ||
+            req?.kind !== 'document.saveBuffer' ||
+            req.mode !== 'incremental'
+          )
+            throw noRecoveryCopy();
+          job.checkRecoveryCopy();
+          job.endCopy = writer.beginCopy();
+        } catch (error) {
+          this.remove(job);
+          job.reject(error);
+          continue;
+        }
+      }
       job.sent = true;
       this.inFlight += 1;
-      if (job.waitsForReads && writer) {
-        // A restore precedes the claim, so abandoning that open leaves storage untouched.
-        // A missing mutation reply may mean the worker committed. Fence the live handle.
-        const restoring = job.pack?.payload.kind === 'sync.restore';
+      if ((job.waitsForReads || job.endCopy) && writer) {
         job.replyTimer = setTimeout(() => {
           this.inFlight--;
           this.remove(job);
-          job.reject(
-            restoring
-              ? new EngineError(
-                  EngineErrorCode.Conflict,
-                  'sync: timed out restoring the checkpoint',
-                  {
-                    details: { reason: 'restore-timeout' },
-                  },
-                )
-              : writer.stop(),
-          );
+          job.reject(workerTimeout(job, writer));
           this.tick();
         }, writer.timeouts.workerTimeoutMs);
       }
@@ -460,6 +472,7 @@ export class WorkerQueue implements JobQueue {
   }
 
   private remove(job: Job): void {
+    job.endCopy?.();
     if (job.replyTimer !== undefined) clearTimeout(job.replyTimer);
     this.byId.delete(job.jobId);
     const index = this.jobs.indexOf(job);
@@ -494,7 +507,7 @@ export class WorkerQueue implements JobQueue {
         const locked =
           msg.result.security.encryptionRequiresPassword &&
           msg.result.security.pdfOpenedAs === null;
-        if (!locked && binding.recovery.state === 'opening') {
+        if (!locked && binding.state === 'opening') {
           const result = msg.result;
           job.restoring = new AbortController();
           if (job.aborted || this.destroyed) job.restoring.abort();
@@ -688,6 +701,26 @@ export class WorkerQueue implements JobQueue {
     await this.transport.terminate();
     if (failure) throw failure.reason;
   }
+}
+
+function workerTimeout(job: Job, writer: StorageBinding): EngineError {
+  if (job.endCopy)
+    return new EngineError(EngineErrorCode.Conflict, 'sync: recovery copy timed out', {
+      details: { reason: 'recovery-copy-timeout' },
+    });
+  // Restore precedes the claim, so abandoning that open leaves storage untouched.
+  if (job.pack?.payload.kind === 'sync.restore')
+    return new EngineError(EngineErrorCode.Conflict, 'sync: timed out restoring the checkpoint', {
+      details: { reason: 'restore-timeout' },
+    });
+  // A missing mutation reply may mean the worker committed. Fence the live handle.
+  return writer.stop();
+}
+
+function noRecoveryCopy() {
+  return new EngineError(EngineErrorCode.Conflict, 'sync: no recovery copy available', {
+    details: { reason: 'no-recovery-copy' },
+  });
 }
 
 const NO_VIEWS: ViewSets = new Map();

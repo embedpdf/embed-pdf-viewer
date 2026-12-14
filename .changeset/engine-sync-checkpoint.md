@@ -6,4 +6,6 @@ Open a local document with `sync: 'server'`, `identity.userId` and `syncStorage`
 
 All views share `doc.sync.recovery`. The engine retries a storage failure once. Subscribe to `onFailure` before editing to offer a manual retry while the edit is pending. A successful retry resumes the document. Once the operation has rejected, a retry can still save the batch when available, then reopen the document. Signing or changing the base requires a fresh open. A second editor cannot take over an active IndexedDB slot.
 
-By default each storage call has 30 seconds, worker writes and restores have 120 seconds, and users have 5 minutes to request a retry. Adjust these independently with `storageTimeoutMs`, `workerTimeoutMs` and `retryDecisionTimeoutMs`. A `restore-timeout` leaves the previous generation intact.
+When storage fails after the worker finishes, `doc.sync.recovery.downloadCopy()` can save a separate PDF with unsaved fields and unconfirmed edits. Check `canDownloadCopy` before offering it. Keep the original file and checkpoint for synchronization.
+
+By default each storage call has 30 seconds, worker writes, restores and recovery copies have 120 seconds, and users have 5 minutes to request a retry. Adjust these independently with `storageTimeoutMs`, `workerTimeoutMs` and `retryDecisionTimeoutMs`. A `restore-timeout` leaves the previous generation intact.

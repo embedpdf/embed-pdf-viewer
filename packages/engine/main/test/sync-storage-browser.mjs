@@ -79,6 +79,7 @@ try {
         wasmUrl: location.origin + '/embedpdf.wasm',
       });
       const bytes = await (await fetch('/base.pdf')).arrayBuffer();
+      window.openPDF = (bytes) => engine.open({ kind: 'bytes', bytes }, { scope: ['*'] });
       window.openCopy = (id, syncStorage, scope = ['*']) =>
         engine.open(
           { kind: 'bytes', bytes: bytes.slice(0), id },
@@ -252,6 +253,61 @@ try {
     'Verified two tabs, abrupt close, denied access, ordered annotations, attachment, settlement and conditional discard in Chromium',
     browser.version(),
   );
+
+  // Fail the checkpoint after a worker edit. The copy must keep the title too.
+  const recovered = await b.evaluate(async () => {
+    const device = store('ann', 'recovery-copy');
+    let refuse = true;
+    const editor = await openCopy('editor', {
+      ...device,
+      async acquire(...args) {
+        const session = await device.acquire(...args);
+        return {
+          ...session,
+          async commit(batch, signal) {
+            if (refuse && batch.changes) return 'aborted';
+            return session.commit(batch, signal);
+          },
+        };
+      },
+    });
+    const firstPage = async (pdf) => pdf.page((await pdf.pages.list()).pages[0].ref);
+    await editor.metadata.update({ title: 'Offline title' });
+    const outcome = await (
+      await firstPage(editor)
+    ).annotations
+      .create({
+        subtype: 'square',
+        contents: 'local',
+        rect: { x: 22, y: 33, width: 84, height: 55 },
+      })
+      .catch((error) => error.details.outcome);
+    const ordinary = await editor.download().catch((error) => error.details.reason);
+    const { recovery } = editor.sync;
+    const pdf = await openPDF(await recovery.downloadCopy());
+    const title = (await pdf.metadata.get()).title;
+    const texts = (await (await firstPage(pdf)).annotations.list()).annotations.map(
+      (a) => a.contents,
+    );
+    await pdf.close();
+    refuse = false;
+    await recovery.retry();
+    await editor.close();
+    const restored = await openCopy('editor', device);
+    const pending = (await restored.sync.pending()).length;
+    const copiedTitle = (await restored.metadata.get()).title === title;
+    await restored.close();
+    return { outcome, ordinary, title, texts, pending, copiedTitle };
+  });
+  assert.deepEqual(recovered, {
+    outcome: 'aborted',
+    ordinary: 'recovery-required',
+    title: 'Offline title',
+    texts: ['local'],
+    pending: 1,
+    copiedTitle: false,
+  });
+  console.log('Verified a separate PDF copy and a late IndexedDB retry in the browser worker');
 
   // Use the public adapter contract in the browser, then compare the results
   // with Node's assertions. Run after the single-document header checks above.

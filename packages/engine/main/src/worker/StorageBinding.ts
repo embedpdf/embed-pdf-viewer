@@ -33,8 +33,8 @@ export class StorageBinding {
   private closing = false;
   private phase: SyncRecovery['state'] = 'opening';
   private inside = false;
+  private copying = false;
   readonly timeouts: ReturnType<typeof storageTimeouts>;
-  readonly recovery: SyncRecovery;
 
   constructor(
     private readonly storage: SyncStorage,
@@ -43,16 +43,52 @@ export class StorageBinding {
     this.timeouts = storageTimeouts(storage);
     if (typeof storage.acquire !== 'function')
       throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage');
+  }
+
+  get state() {
+    return this.phase;
+  }
+
+  private get canRetry() {
+    return (
+      !this.closing && !this.copying && !!(this.resume || this.stopped) && !!this.writer?.canRetry
+    );
+  }
+
+  get canDownloadCopy() {
+    if (this.closing || this.copying || this.phase !== 'reopen' || !this.stopped || !this.writer)
+      return false;
+    // Once stopped, only a successful late retry clears the storage failure.
+    // The local fields may still need saving even after that retry.
+    const outcome = this.writer.outcome;
+    return outcome === 'aborted' || outcome === 'unknown' || outcome === undefined;
+  }
+
+  /** Exclude retries until the worker finishes, even when the caller cancels its wait. */
+  beginCopy(): () => void {
+    this.copying = true;
+    return () => {
+      this.copying = false;
+    };
+  }
+
+  /** One public recovery object per document, shared by every view. */
+  recoveryFor(copy: {
+    allowed(): boolean;
+    download(): AbortablePromise<Uint8Array>;
+  }): SyncRecovery {
     const binding = this;
-    this.recovery = Object.freeze({
+    return Object.freeze({
       get state() {
         return binding.phase;
       },
       get canRetry() {
-        return (
-          !binding.closing && !!(binding.resume || binding.stopped) && !!binding.writer?.canRetry
-        );
+        return binding.canRetry;
       },
+      get canDownloadCopy() {
+        return binding.canDownloadCopy && copy.allowed();
+      },
+      downloadCopy: copy.download,
       onFailure: (handler: FailureListener) => {
         if (!this.closing) this.listeners.add(handler);
         return () => {
@@ -127,8 +163,7 @@ export class StorageBinding {
   }
 
   private async retry(): Promise<void> {
-    if (!this.recovery.canRetry || !this.writer || this.retrying)
-      throw unavailable('no-storage-retry');
+    if (!this.canRetry || !this.writer || this.retrying) throw unavailable('no-storage-retry');
     const resume = this.resume;
     this.phase = 'retrying';
     this.retrying = this.writer.retry();

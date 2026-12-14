@@ -39,7 +39,7 @@ export interface SyncStorage {
   readonly requireExisting?: boolean;
   /** Deadline in milliseconds per storage call, including each retry. Defaults to 30 seconds. */
   readonly storageTimeoutMs?: number;
-  /** Deadline in milliseconds for each worker write, unlock check or restore. Defaults to 120 seconds. */
+  /** Deadline in milliseconds for each worker write, unlock check, restore or recovery copy. Defaults to 120 seconds. */
   readonly workerTimeoutMs?: number;
   /** Time in milliseconds to start a retry after onFailure. Defaults to 5 minutes. */
   readonly retryDecisionTimeoutMs?: number;
@@ -51,6 +51,14 @@ export interface SyncRecovery {
   readonly state: 'opening' | 'active' | 'retrying' | 'failed' | 'reopen' | 'closed';
   /** True when the exact update can be stored again, even after the original call rejected. */
   readonly canRetry: boolean;
+  /** True when this handle can export a separate PDF after a storage failure. */
+  readonly canDownloadCopy: boolean;
+  /**
+   * Download the local PDF, including unsaved fields and possibly unconfirmed edits.
+   * Requires doc.download and a known worker commit. Keep the original sync base.
+   * This neither retries storage nor publishes the rejected operation.
+   */
+  downloadCopy(): AbortablePromise<Uint8Array>;
   /**
    * Subscribe before editing to keep a write pending after one automatic storage retry.
    * In failed, call retry() within retryDecisionTimeoutMs to continue the same operation. Without a
