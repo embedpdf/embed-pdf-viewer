@@ -1,5 +1,11 @@
 # @embedpdf/plugin-history
 
+## 3.7.0
+
+### Patch Changes
+
+- [#1227](https://github.com/embedpdf/embed-pdf-viewer/pull/1227) by [@bobsingor](https://github.com/bobsingor) – Skip clearing undo history when a signing listener has already closed the document. This prevents a state update warning after close.
+
 ## 3.6.0
 
 ## 3.5.0

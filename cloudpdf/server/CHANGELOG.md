@@ -1,5 +1,11 @@
 # @cloudpdf/server
 
+## 3.7.0
+
+### Patch Changes
+
+- [#1239](https://github.com/embedpdf/embed-pdf-viewer/pull/1239) by [@bobsingor](https://github.com/bobsingor) – Creating a popup that opens or closes an existing note now requires permission to edit the note. If the check fails, the note stays unchanged and the popup is not created.
+
 ## 3.6.0
 
 ## 3.5.0

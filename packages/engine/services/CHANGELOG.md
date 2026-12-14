@@ -1,5 +1,31 @@
 # @embedpdf/engine-services
 
+## 3.7.0
+
+### Minor Changes
+
+- [#1217](https://github.com/embedpdf/embed-pdf-viewer/pull/1217) by [@bobsingor](https://github.com/bobsingor) – Track annotation synchronization in the worker only for documents opened with sync enabled. The worker keeps one committed record per changed key and rolls back an edit if collecting its records fails. Untracked documents skip sync key scans. Tracked documents read original keys lazily, reuse simple write results and build snapshots without listing the page again.
+
+  In server order the worker queues local submissions in the same transaction as the PDF edit. It restores refused deletions at their original object numbers and positions so earlier edits remain undoable. Restoring a refused attachment replacement preserves the confirmed file’s creation and modification dates. It retains resources by hash and rejects structural writes and signing while submissions are outstanding. Reading or confirming a single ordinary annotation avoids scanning unrelated annotations on the page.
+
+  The worker reads visible resources from the PDF on demand and retains shared bytes for waiting replies across transfers. It skips outgoing record transfers when no listener is present. Structural edits retire the old records on commit. While exchange is paused, the worker maintains key lookups from edit results without reading the full page for sync. Completing a signature starts over on the signed bytes.
+
+  Undo and redo skip an annotation already recreated by sync and preserve the link between a popup and its note. Editing a note's open flag through its popup attributes the edit to the opener. Undo reports the restored note.
+
+- [#1239](https://github.com/embedpdf/embed-pdf-viewer/pull/1239) by [@bobsingor](https://github.com/bobsingor) – Apply annotation sync records inside the worker transaction with the supplied author’s scope and the document’s restrictions. Checked imports verify resource hashes before writing. Both trusted and checked imports reject malformed replies before they can wait for a parent and block its arrival. Generated annotation names and sync keys honor the session’s optional prefix.
+
+  Undo and redo now ignore the last editor when comparing annotation values and PDF dictionaries. Restoring an annotation keeps its saved metadata, including the original date and editor. Undoing a popup deletion or move restores the relationship without overwriting the parent’s last editor.
+
+  Creating a popup that opens or closes an existing note checks permission to edit that note and credits the change to the popup’s creator. The note keeps its original owner and group.
+
+### Patch Changes
+
+- [#1233](https://github.com/embedpdf/embed-pdf-viewer/pull/1233) by [@bobsingor](https://github.com/bobsingor) – Keep annotation snapshots and waiting replies consistent with the records written to the document, including attribution, links and resource IDs. Single edits now update just the affected records and waiting links. Failed edits restore the prior records and shared resource counts.
+
+- [#1244](https://github.com/embedpdf/embed-pdf-viewer/pull/1244) by [@bobsingor](https://github.com/bobsingor) – Restore server-ordered annotations and pending submissions on an authorized opening PDF or layer. The worker checks access after password unlock, validates saved rows and attachment bytes, and preserves submission IDs for retries. Each committed edit or answer returns its checkpoint changes. A rollback sends nothing.
+
+- [#1243](https://github.com/embedpdf/embed-pdf-viewer/pull/1243) by [@bobsingor](https://github.com/bobsingor) – Retrying an edit with the same operation ID after a rollback now applies it once. Only committed changes count toward undo history.
+
 ## 3.6.0
 
 ## 3.5.0

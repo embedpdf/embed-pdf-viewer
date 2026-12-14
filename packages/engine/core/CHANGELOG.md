@@ -1,5 +1,35 @@
 # @embedpdf/engine-core
 
+## 3.7.0
+
+### Minor Changes
+
+- [#1216](https://github.com/embedpdf/embed-pdf-viewer/pull/1216) by [@bobsingor](https://github.com/bobsingor) – Add annotation sync records, stable keys, revision helpers and JSON codecs to `@embedpdf/engine-core`. Backends can use `checkSyncRecord` to check a write against its author's rights and stamp the accepted record with their user ID. A delete keeps whose annotation it was, so a later change to it is checked as a change to that person's annotation. Records travel as JSON with size and hash checks. Version 1 identifies an optional saved layer by its SHA-256 hash. Replies edited or created in the same batch that removes their parent retain their final contents and resources until the parent returns.
+
+  The sync planners and state tables are engine implementation details available only from `@embedpdf/engine-core/runtime`. They may change independently of the record format.
+
+- [#1217](https://github.com/embedpdf/embed-pdf-viewer/pull/1217) by [@bobsingor](https://github.com/bobsingor) – Add client and server ordering to the local annotation sync API. Choose `sync: 'client'` or `sync: 'server'` at open and narrow `DocumentSync` by its `order` property. Omit the option or pass `null` to disable tracking. Disabled handles report `order: null`.
+
+  The package root exports the sync types, key helpers and JSON codecs. Use `SyncSubmission` to retry an edit with its original ID and `parseSyncAnswer` and `stringifySyncAnswer` to exchange the server's decision. Each answer names the original PDF and saved layer, and covers every submitted key. Unsupported change and answer versions report `InvalidArg` with reason `unsupported-version` and the expected and received versions.
+
+  Backends can use `reconcileSyncChange` from `@embedpdf/engine-core/validation` to check a submission against document permissions and existing owners, assign revisions, and return confirmed rows and refusal reasons. The package includes JSON examples for implementing the same decisions in other languages.
+
+- [#1239](https://github.com/embedpdf/embed-pdf-viewer/pull/1239) by [@bobsingor](https://github.com/bobsingor) – Add `SyncApplyOptions.author` and `OpenOptions.annotationNamePrefix` to the annotation sync API. Author checks require a user ID and valid scope. A delete that arrives before the annotation now requires permission to delete the author's own annotation.
+
+  Synchronization now includes the note when creating a popup or undoing a popup move changes the note’s open flag.
+
+- [#1244](https://github.com/embedpdf/embed-pdf-viewer/pull/1244) by [@bobsingor](https://github.com/bobsingor) – Add the optional `syncStorage` contract for server-ordered local documents. Storage adapters reserve one file version per account, load a complete checkpoint and commit incremental changes atomically. Test custom adapters with `runSyncStorageConformance` from `@embedpdf/engine-core/conformance`. Subscribe to `sync.recovery.onFailure` to retry persistence while the original operation is still pending. The recovery status tells callers when they must reopen. Check `sync.recovery.canDownloadCopy` before offering `downloadCopy()` to save local changes separately. Malformed checkpoint records report `invalid-checkpoint`. A newer format reports `unsupported-version`. Configure storage calls, worker replies and user retry decisions separately with `storageTimeoutMs`, `workerTimeoutMs` and `retryDecisionTimeoutMs`.
+
+  Use `stringifySyncSnapshot` and `parseSyncSnapshot` for JSON broadcasts of accepted rows and for complete snapshots. They carry referenced resources as base64 and enforce the transfer limits. The `SyncSnapshot` object contains only `base`, `records` and `resources`. The JSON helpers add and validate `format: 'embedpdf/sync-snapshot'` and `version: 1`. Parsing reports `unsupported-version` before reading records from a different version and verifies resource hashes for supported messages.
+
+  The local engine types now preserve the sync choice through `open()` and `doc.with()`. When the order is dynamic, check `doc.sync.order` to select the available methods.
+
+### Patch Changes
+
+- [#1233](https://github.com/embedpdf/embed-pdf-viewer/pull/1233) by [@bobsingor](https://github.com/bobsingor) – Keep the final accepted version of each annotation when applying sync records, including the checked author and the owner of a deletion. Apply results still identify the records the caller submitted.
+
+  Keep peer revision ordering separate from server answers. Pending edits preserve the newest confirmed server row even when replies arrive out of order or a server revision matches a provisional one.
+
 ## 3.6.0
 
 ### Minor Changes
