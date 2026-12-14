@@ -801,12 +801,13 @@ function mutator(ctx: ChangeContext): AnnotationMutator {
 
 /** The annotation `ref` names, as it reads now; `NotFound` when there is none. */
 export function readAnnotation(ctx: ChangeContext, ref: AnnotationRef): Annotation<PdfCoordinates> {
-  resolveAnnotIndexRaw(ctx.runtime, ctx.session, ref);
-  const key = annotationKey(ref);
-  const found = listPage(ctx, ref.page.objectNumber).find(
-    (annotation) => annotationKey(annotation.ref) === key,
+  const found = new RawAnnotationReader(ctx.runtime, ctx.session, ctx.fonts).readOne(
+    ref,
+    ctx.signal,
   );
-  if (!found) throw new Error(`annotation ${key} is on its page but reads as none`);
+  const key = annotationKey(ref);
+  if (annotationKey(found.ref) !== key)
+    throw new Error(`annotation ${key} is on its page but reads as none`);
   return found;
 }
 

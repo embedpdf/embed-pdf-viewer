@@ -10,11 +10,10 @@ import {
   toPageRef,
 } from '@embedpdf/engine-core/runtime';
 import { createPdfRuntime, type PdfRuntimeModule } from '@embedpdf/engine-runtime';
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { transferableResources } from '../src/document/bundleResources';
-import { makePng } from './helpers/syncNetwork';
 import { pdf, latin1 } from './helpers/miniPdf';
+import { makePng } from './helpers/syncNetwork';
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
 import { BaseDocumentRegistry } from '../../services/src/document-session/lifecycle/BaseDocumentRegistry';
 import {
@@ -27,6 +26,7 @@ import { ChangeApplier, FILE_SPACE, type ChangeRecord } from '../../services/src
 import { exportDict } from '../../services/src/features/changes/internal/captures';
 import { DocumentSaver } from '../../services/src/features/save/DocumentSaver';
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync';
+import { transferableResources } from '../src/document/bundleResources';
 
 const page = toPageRef(3);
 const authority = {
@@ -195,6 +195,19 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
     create.refuse();
     expect(doc.list()).toEqual(before);
     expect(doc.tracker.snapshot(signal).records).toEqual([]);
+  });
+
+  test('editing and confirming a single note need no full annotation list', () => {
+    const doc = open(fixture());
+    const ref = doc.list()[0]!.ref;
+    const scans = vi.spyOn(RawAnnotationReader.prototype, 'listOne');
+    try {
+      const edit = doc.write([update(ref, 'edit')]);
+      doc.settle(edit.answer(edit.sent.records));
+      expect(scans).not.toHaveBeenCalled();
+    } finally {
+      scans.mockRestore();
+    }
   });
 
   test('an over-budget transaction rolls back without losing an earlier capture', () => {

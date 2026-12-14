@@ -3,6 +3,7 @@ import {
   EngineErrorCode,
   annotationKey,
   encodeSyncKey,
+  manifestBytesOf,
   type Annotation,
   type AnnotationRef,
   type ChangeItem,
@@ -44,6 +45,7 @@ import { readPopupLink, restorePopupLink } from '../../changes/internal/popupLin
 export interface SyncOriginal {
   readonly ref: AnnotationRef;
   readonly shown: SyncShown;
+  readonly manifestBytes: number;
   readonly objectNumber: number;
   readonly dictionary: Uint8Array;
   readonly removed?: {
@@ -70,6 +72,7 @@ export function captureOriginal(
   return {
     ref,
     shown,
+    manifestBytes: manifestBytesOf(shown),
     objectNumber: number,
     dictionary: exportDict(runtime, docPtr, number, ['AP', 'FS']),
   };

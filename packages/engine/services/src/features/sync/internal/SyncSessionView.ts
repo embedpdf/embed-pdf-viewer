@@ -68,6 +68,7 @@ export class SyncSessionView implements SyncDocumentView {
     private readonly fonts: FontRegistrar | undefined,
     private readonly table: SyncKeyTable,
     private readonly signal: AbortSignal,
+    private singleRead = false,
   ) {
     this.boxOf = visibleBoxReader(runtime, session);
     this.resources = new AnnotationResourceCollector(runtime, session, UNLIMITED);
@@ -146,6 +147,18 @@ export class SyncSessionView implements SyncDocumentView {
     if (written) return written;
     let pageAnnotations: Annotation[];
     try {
+      // A capture or answer usually needs one annotation. If it also needs
+      // linked rows, fall back to one shared page read for the rest.
+      if (this.singleRead && !this.pages.has(ref.page.objectNumber)) {
+        this.singleRead = false;
+        const row = new RawAnnotationReader(this.runtime, this.session, this.fonts).readOne(
+          ref,
+          this.signal,
+        );
+        const annotation = pageAnnotationOf(row, this.boxOf(ref.page), this.boxOf);
+        this.writtenByRef.set(annotationKey(ref), annotation);
+        return annotation;
+      }
       pageAnnotations = this.pageOf(ref.page.objectNumber);
     } catch (error) {
       // A page that is gone holds nothing.

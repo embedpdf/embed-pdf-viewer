@@ -640,7 +640,7 @@ export class SyncTracker implements SyncKeyTable {
     assertSyncAnswer(answer, DEFAULT_BUNDLE_LIMITS, change?.resources);
     this.checkBase(answer.base);
     if (!change) return { status: 'ignored', written: [] };
-    const view = this.view(signal);
+    const view = this.view(signal, change.records.length === 1);
     const plan = planSyncAnswer({
       state: this.store.state,
       document: view,
@@ -732,8 +732,8 @@ export class SyncTracker implements SyncKeyTable {
     }
   }
 
-  private view(signal: AbortSignal): SyncSessionView {
-    return new SyncSessionView(this.runtime, this.session, this.fonts, this, signal);
+  private view(signal: AbortSignal, singleRead = false): SyncSessionView {
+    return new SyncSessionView(this.runtime, this.session, this.fonts, this, signal, singleRead);
   }
 
   /** Make a plan's writes, then keep its state and the bytes its waiting records name. */
@@ -819,7 +819,7 @@ export class SyncTracker implements SyncKeyTable {
       return;
     }
     if (!this.fileKeys.has(text)) return;
-    const view = prior ?? this.view(signal);
+    const view = prior ?? this.view(signal, true);
     const original = captureOriginal(this.runtime, this.session, ref, view, text);
     originals.set(text, original);
     for (const id of Object.values(original.shown.resources)) {
@@ -940,7 +940,7 @@ export class SyncTracker implements SyncKeyTable {
         originals.delete(key);
         continue;
       }
-      retained += original.dictionary.byteLength + manifestBytesOf(original.shown);
+      retained += original.dictionary.byteLength + original.manifestBytes;
       if (original.removed) {
         if (this.keyRefs.has(key)) originals.set(key, { ...original, removed: undefined });
         else {
