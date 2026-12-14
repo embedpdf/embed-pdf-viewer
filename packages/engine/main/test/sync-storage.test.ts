@@ -953,7 +953,7 @@ test('a write that fails to clone leaves checkpoint storage active for the next 
     });
     await expect(annotations.create(square)).rejects.toMatchObject({
       code: 'InvalidArg',
-      details: { reason: 'DataCloneError' },
+      details: { reason: 'not-cloneable' },
     });
     expect(writer.state).toBe('active');
     expect(store.attempts).toHaveLength(0);

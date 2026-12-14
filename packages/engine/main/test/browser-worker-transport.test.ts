@@ -48,7 +48,7 @@ describe('BrowserWorkerTransport', () => {
     await expect(invalid).rejects.toMatchObject({
       code: EngineErrorCode.InvalidArg,
       message: expect.stringContaining('metadata.update'),
-      details: { operation: 'metadata.update', reason: 'DataCloneError' },
+      details: { operation: 'metadata.update', reason: 'not-cloneable' },
       cause: expect.objectContaining({ name: 'DataCloneError' }),
     });
     expect(postMessage).toHaveBeenCalledTimes(1);
