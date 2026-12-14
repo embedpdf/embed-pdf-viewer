@@ -60,42 +60,43 @@ rights. If an edit might arrive before the annotation it edits, give each writer
 
 ## Server ordering
 
-Local edits appear immediately. For example, if Ann edits a note twice, the second edit
-stays visible until the server answers both submissions. The newest confirmed revision
+A local edit can appear before the server decides. If Ann edits a note twice, the second
+edit stays visible until the server answers both submissions. The newest confirmed revision
 then wins, even when the answers arrive out of order. A refused creation disappears.
-A refused edit to an existing annotation returns to the latest confirmed value, or the
-original file value when the server has no row for it. If the server refuses a deletion,
-the annotation returns to its position on the page with the same local reference.
+A refused edit or deletion restores the latest confirmed value, or the original file value
+when the server has no row for it. Use the shared key to find the annotation again after
+reopening.
+
+This browser example keeps unconfirmed edits available offline. Omit `syncStorage` for
+an in-memory queue. The app supplies `server` and `scheduleDrain`.
 
 ```ts
-import { parseSyncAnswer, stringifySyncChange } from '@embedpdf/engine';
+import { indexedDBSyncStorage, parseSyncAnswer, stringifySyncChange } from '@embedpdf/engine';
 
+const storage = indexedDBSyncStorage({ workspaceId, documentId, userId: me.id });
 const doc = await engine.open(
   { kind: 'bytes', bytes },
-  { sync: 'server', identity: { userId: me.id }, scope: me.scope },
+  { sync: 'server', identity: { userId: me.id }, scope: me.scope, syncStorage: storage },
 );
 const sync = doc.sync;
 if (sync.order !== 'server') throw new Error('Expected server ordering');
 
-await sync.apply(await server.loadConfirmedRows(documentId));
-
 const drain = async () => {
-  const batch = await sync.pending();
-  await storage.persistInOrder(documentId, batch);
-  for (const { submissionId, change } of batch) {
+  for (const { submissionId, change } of await sync.pending()) {
     const body = await server.submit(documentId, submissionId, stringifySyncChange(change));
     await sync.answer(await parseSyncAnswer(body));
-    await storage.markDelivered(documentId, submissionId);
   }
 };
 
-const stop = sync.onPending(() => scheduleDrain(drain));
+const wakeSender = () => scheduleDrain(drain);
+const stop = sync.onPending(wakeSender);
 ```
 
-Use one sender per document. The app's `scheduleDrain` runs one drain at a time,
-remembers a notification during a run and schedules a retry on reconnect. `onPending`
-also wakes a new listener when work already exists. `pending()` returns detached copies in
-commit order. Reading them leaves the queue intact.
+Use one sender per document. Have `scheduleDrain` run one drain at a time, remember
+notifications during a run and pause on network errors. Call `wakeSender()` on reconnect
+even if nobody has edited since the failure. `onPending` also wakes a new listener when
+work already exists. `pending()` returns detached copies in commit order. Reading them
+leaves the queue intact. Stop the listener and sender before closing the document.
 
 - Send each change with its original `submissionId`, including retries after a timeout.
   On the server, authenticate the writer, check permissions and store the request and its
@@ -199,14 +200,93 @@ answers file contains inputs that must fail decoding. CI runs these same files.
 ## Joining and reconnecting
 
 Keep one confirmed row per key, including deletion rows, so a delayed update cannot
-bring a deleted annotation back. Load a consistent snapshot and subscribe to changes
-from its position in the stream. `keyOf(ref)` and `refOf(key)` translate between a
-local annotation and its shared key.
+bring a deleted annotation back. On first connection or after a gap, load a consistent
+snapshot and subscribe from its position in the stream. Pass the snapshot and subsequent
+broadcasts to `sync.apply()`. Advance your cursor only after each call succeeds.
+`keyOf(ref)` and `refOf(key)` translate between a local annotation and its shared key.
 
-In server order, `snapshot()` contains only confirmed rows. Closing drops the in-memory
-queue. Persist outstanding submissions before closing if delivery must survive a restart.
-After reopening, send the saved submissions in order and load the confirmed rows. The
-new handle ignores answers to old IDs. A snapshot alone cannot restore offline pending edits.
+In server order, `snapshot()` contains only confirmed rows. If the server saved Ann's edit
+but the answer was lost, Ann can receive a newer broadcast from Bob and still see her
+own pending edit. Resend Ann's original submission. Once `answer()` settles it, Bob's
+newer revision appears. A second copy of the answer returns `'ignored'`.
+
+Without `syncStorage`, `sync.recovery` is `null` and closing drops the queue. For delivery
+alone, your app can persist `pending()` in order before sending, then resend saved
+submissions after a restart. Load the confirmed rows on the new handle. It ignores answers
+for the old IDs. Use a checkpoint if the user needs to see those edits before reconnecting.
+
+## Offline recovery
+
+The local engine accepts `syncStorage` with `sync: 'server'` and a stable `identity.userId`.
+Keep the original PDF and any saved layer available offline. Reopen those same bytes
+with the same account, workspace and document IDs. The engine checks access and restores
+the checkpoint during open, or after a successful password unlock. You can show the
+document and resume editing before contacting the server.
+
+A checkpoint contains the visible and waiting records, confirmed values behind pending
+edits, outstanding submissions and their resources. It preserves the IDs and order needed
+for retries. Save the PDF separately for changes outside annotation sync. Undo history
+starts fresh on each open.
+
+The worker commits the PDF change first. The engine waits for local storage before reporting
+success, publishing events or waking the sender. The same applies to incoming rows and
+answers, including one that only removes a submission. An interrupted write may have
+reached storage. Reopen to check before repeating an edit.
+
+### Browser storage
+
+- `indexedDBSyncStorage` needs IndexedDB and Web Locks. One editor holds the lock for
+  this account, workspace, document and exact PDF and layer. A second tab gets
+  `storage-busy`. Close the first editor before opening another. Views created with
+  `doc.with()` share the same editor and recovery state.
+- A browser can evict site data, including unsent edits. An absent checkpoint looks
+  like first use. If you know a checkpoint should exist, pass `requireExisting: true`
+  to the adapter. A missing one then fails open with `missing-checkpoint`.
+- Checkpoints can contain sensitive text, deleted content and attachment bytes.
+  Restrict access to the signed-in account. If access changes, keep the data until
+  access returns or the user explicitly chooses to discard it. With the original
+  `base`, `await storage.inspect(base)` returns a generation or `null` without reading
+  out the annotations. After authorization and confirmation, close the editor and
+  call `await storage.discard(base, generation)`. A changed generation returns
+  `false`. A live editor gives `storage-busy`.
+- The default deadline is 30 seconds per storage operation and worker mutation.
+  Set `timeoutMs` on the adapter to adjust it. Storage waits allow other documents
+  to proceed. Reopening loads the complete generation into memory, and restoring
+  the PDF occupies the worker. For large documents, budget memory for attachments
+  and use separate workers if other documents must stay responsive.
+
+### Handling failures
+
+Check `error.details.reason` and the shared `sync.recovery` on a server handle.
+
+| Situation | What to do |
+| --- | --- |
+| `storage-unavailable` or `storage-timeout` at open | Check storage access and capacity, then reopen. |
+| `stale-checkpoint` | Reopen to load the winning generation. |
+| `invalid-checkpoint` or `unsupported-version` | Preserve the stored data. Use a compatible engine or investigate the invalid data. |
+| `recovery-required` after opening | Stop the sender and edits. If `recovery.canRetry` is true, call `await recovery.retry()` before closing. It retries only the storage write, with the same IDs. |
+
+Recovery starts in `opening` and becomes `active` once the store is ready. A failed
+write leaves the handle in `failed`. A successful retry moves it to `reopen`. Close
+and reopen the original bytes to resume. If you close with an unresolved failure,
+`doc.close()` releases the slot and rejects. Report that unsaved work may be missing.
+A closed handle reports `closed`.
+
+### Providing your own store
+
+Implement `SyncStorage` for your database. Bind it to the workspace and document.
+`acquire` receives the verified base and user ID. Reserve one exclusive writer or
+return `null` if busy. Its session has three operations.
+
+1. `load` reads one consistent `SyncCheckpoint` or returns `null` for an absent slot.
+   Leave the data untouched while the engine validates it.
+2. `commit` with `changes: null` claims the generation. Compare the version and
+   expected generation atomically. For later writes also check the owner, apply
+   changed rows and resources in order and publish the new generation together.
+   A retry of an already installed generation returns `'stored'`. Return `'stale'`
+   on a mismatch and `'aborted'` only when nothing was installed. Throw if uncertain.
+3. `release` gives up the reservation synchronously. Prevent late writes from that
+   session. Honor cancellation and avoid calling back into the waiting document.
 
 ## Limits and changes to the file
 
@@ -214,13 +294,16 @@ new handle ignores answers to old IDs. A snapshot alone cannot restore offline p
   retained data, including manifests, originals and shared resources counted once.
   A full queue rejects the edit with `Conflict` and reason `pending-full`. Deliver
   pending work and retry. A single oversized bundle can fail with `PayloadTooLarge`.
-- Changes and answers each carry a protocol version. An unsupported version gives
+- Changes, answers and checkpoints each carry a version. An unsupported version gives
   `InvalidArg` with `details.reason` set to `unsupported-version`. Compare
   `details.expected` and `details.received` to identify the mismatch.
 - A different PDF or saved layer gives `Conflict` with reason `other-version`.
   Inserting, deleting, restoring, moving or rotating pages, flattening and applying
   redactions pause exchange with reason `needs-new-base`. Save and reopen to resume.
-  A completed signature starts a fresh exchange on the signed file.
+  With in-memory sync, a completed signature starts a fresh exchange on the signed
+  file. With storage, signing or changing the base releases the old slot and sets
+  recovery to `reopen`. Save and reopen the new file. The old checkpoint remains
+  separate until discarded.
 - Pending server submissions block these operations and signing with reason
   `pending-submissions`. Keep annotation and page changes in separate batches.
   Server ordering rejects a mixed batch with reason `mixed-base-change`.
@@ -232,5 +315,5 @@ new handle ignores answers to old IDs. A snapshot alone cannot restore offline p
 Reading outgoing data needs `doc.annotate.read` and `doc.download`. Key lookups
 need `doc.annotate.read`. Receiving records and settling answers require
 `doc.annotate.modify` and `doc.annotate.import`. A server-ordered writer needs all
-four grants to enqueue edits. Remote changes publish remote events without creating
+four grants to enqueue edits or open with recovery. Remote changes publish remote events without creating
 local undo entries or sending the same change back.

@@ -1,5 +1,6 @@
 // Run after building the engine with Node 22. Uses the workspace's browser test dependency.
 // CHROMIUM_PATH=/path/to/chromium node test/sync-storage-browser.mjs
+// Add EPDF_RECOVERY_BENCH=queue, shared, history or large to time one IndexedDB reopen.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -32,6 +33,16 @@ const routes = new Map([
     ['application/pdf', await readFile(new URL('test/fixtures/hello_world.pdf', main))],
   ],
 ]);
+const scenario = process.env.EPDF_RECOVERY_BENCH;
+if (scenario) {
+  const workload = await build({
+    entryPoints: [new URL('test/helpers/recoveryWorkload.ts', main).pathname],
+    format: 'esm',
+    bundle: true,
+    write: false,
+  });
+  routes.set('/workload.js', ['text/javascript', workload.outputFiles[0].contents]);
+}
 const server = createServer((req, res) => {
   const file = routes.get(req.url);
   if (!file) return res.writeHead(404).end();
@@ -55,21 +66,17 @@ try {
         wasmUrl: location.origin + '/embedpdf.wasm',
       });
       const bytes = await (await fetch('/base.pdf')).arrayBuffer();
+      window.openCopy = (id, syncStorage, scope = ['*']) =>
+        engine.open(
+          { kind: 'bytes', bytes: bytes.slice(0), id },
+          { sync: 'server', identity: { userId: 'ann' }, scope, syncStorage },
+        );
       window.store = (userId = 'ann', documentId = 'doc', requireExisting = false) =>
         indexedDBSyncStorage({ workspaceId: 'room', userId, documentId, requireExisting });
       window.storage = store();
       window.openDoc = async (syncStorage = storage, scope = ['*']) => {
         try {
-          const handle = await engine.open(
-            { kind: 'bytes', bytes: bytes.slice(0), id: 'copy' },
-            {
-              sync: 'server',
-              identity: { userId: 'ann' },
-              scope,
-              syncStorage,
-            },
-          );
-          window.doc = handle;
+          window.doc = await openCopy('copy', syncStorage, scope);
           window.base = (await doc.sync.snapshot()).base;
           window.notes = doc.page((await doc.pages.list()).pages[0].ref).annotations;
           return doc.sync.recovery.state;
@@ -202,6 +209,59 @@ try {
     'Verified two tabs, abrupt close, denied access, ordered annotations, attachment, settlement and conditional discard in Chromium',
     browser.version(),
   );
+
+  if (scenario) {
+    const result = await b.evaluate(async (scenario) => {
+      const { populate } = await import('/workload.js');
+      const seed = await openCopy('seed');
+      const first = await openCopy('editor', storage);
+      const start = performance.now();
+      const expected = await populate(scenario, first, seed);
+      const writeMs = performance.now() - start;
+      const ids = (await first.sync.pending()).map((item) => item.submissionId);
+      await first.close();
+
+      // Sample how long the same worker takes to serve another document during restore.
+      let opening = true,
+        longestReadMs = 0;
+      const sampling = (async () => {
+        while (opening) {
+          const before = performance.now();
+          await seed.pages.list();
+          longestReadMs = Math.max(longestReadMs, performance.now() - before);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      })();
+      const before = performance.now();
+      const restored = await openCopy('editor', store('ann', 'doc', true)).finally(() => {
+        opening = false;
+      });
+      const reopenMs = performance.now() - before;
+      await sampling;
+      const reading = performance.now();
+      const pending = await restored.sync.pending();
+      const pendingMs = performance.now() - reading;
+      const page = (await restored.pages.list()).pages[0].ref;
+      const visible = (await restored.page(page).annotations.list()).annotations.length;
+      await restored.close();
+      await seed.close();
+      return {
+        expected,
+        visible,
+        ids,
+        restoredIds: pending.map((item) => item.submissionId),
+        writeMs,
+        reopenMs,
+        pendingMs,
+        longestReadMs,
+      };
+    }, scenario);
+    const { expected, visible, ids, restoredIds, ...timings } = result;
+    assert.equal(visible, expected.visible);
+    assert.equal(ids.length, expected.pending);
+    assert.deepEqual(restoredIds, ids);
+    console.log('IndexedDB', scenario, JSON.stringify(timings));
+  }
 } finally {
   await browser?.close();
   server.closeAllConnections();
