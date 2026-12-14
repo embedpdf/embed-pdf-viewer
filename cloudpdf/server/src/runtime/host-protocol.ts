@@ -82,6 +82,10 @@ export const HOST_CONFIG_ENV = 'CLOUDPDF_ENGINE_HOST_CONFIG';
  * `NODE_OPTIONS` is deliberately excluded (an inherited `--inspect`
  * would open a port in the engine process);
  * `CLOUDPDF_ENGINE_HOST_NODE_OPTIONS` is the explicit escape hatch.
+ *
+ * The result has no prototype. `fork` passes the child every key it can
+ * enumerate on its `env`, inherited ones included, so on a plain object a
+ * `NODE_OPTIONS` found on `Object.prototype` would cross with the allowlist.
  */
 export function hostEnvWhitelist(boot: HostBootConfig): NodeJS.ProcessEnv {
   const keep = [
@@ -94,7 +98,7 @@ export function hostEnvWhitelist(boot: HostBootConfig): NodeJS.ProcessEnv {
     'FONTCONFIG_PATH',
     'FONTCONFIG_FILE',
   ];
-  const env: NodeJS.ProcessEnv = {};
+  const env = Object.create(null) as NodeJS.ProcessEnv;
   for (const key of keep) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }

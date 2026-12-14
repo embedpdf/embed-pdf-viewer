@@ -16,14 +16,19 @@ import {
   AnnotationAppearancesQuerySchema,
   annotationRenderOptionsFromImageOptions,
   PageNetworkRenderFormatSchema,
-  unflatten,
   WidgetAppearancesQuerySchema,
   type ManifestPage,
   type TokenPin,
 } from '@embedpdf/engine-core/wire';
 import type { FastifyReply } from 'fastify';
 
-import { parseOrInvalidArg, readAtPins, setImmutableCache, setNoStore } from './_helpers';
+import {
+  parseOrInvalidArg,
+  readAtPins,
+  setImmutableCache,
+  setNoStore,
+  unflattenOrInvalidArg,
+} from './_helpers';
 import { buildMultipart, type MultipartPart } from './_multipart';
 import type { SharpImageEncoder } from '../render/SharpImageEncoder';
 import type { DerivedRenderService } from '../services/DerivedRenderService';
@@ -75,12 +80,20 @@ export async function renderAppearanceBatch(input: {
   let requestedPin: number | undefined;
   let requestedTokenPin: TokenPin | undefined;
   if (widgets) {
-    const parsed = parseOrInvalidArg(WidgetAppearancesQuerySchema, unflatten(flatInput), label);
+    const parsed = parseOrInvalidArg(
+      WidgetAppearancesQuerySchema,
+      unflattenOrInvalidArg(flatInput, label),
+      label,
+    );
     imageOptions = parsed.options;
     requestedPin = parsed.widgetVersion;
     requestedTokenPin = parsed.pin;
   } else {
-    const parsed = parseOrInvalidArg(AnnotationAppearancesQuerySchema, unflatten(flatInput), label);
+    const parsed = parseOrInvalidArg(
+      AnnotationAppearancesQuerySchema,
+      unflattenOrInvalidArg(flatInput, label),
+      label,
+    );
     imageOptions = parsed.options;
     requestedPin = parsed.annotationVersion;
     requestedTokenPin = parsed.pin;

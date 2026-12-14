@@ -5,7 +5,7 @@ import {
   type PageRef,
   type SerializedEngineError,
 } from '@embedpdf/engine-core/runtime';
-import { SHAPES, type CachedReadKind, type TokenPin } from '@embedpdf/engine-core/wire';
+import { SHAPES, unflatten, type CachedReadKind, type TokenPin } from '@embedpdf/engine-core/wire';
 import type { FastifyReply } from 'fastify';
 
 /**
@@ -307,9 +307,9 @@ function withinItsKind(issue: SchemaIssue): readonly SchemaIssue[] {
     .flatMap(withinItsKind);
 }
 
-export function parseTokenOrInvalidArg<T>(
-  decode: (raw: string) => T,
-  raw: string,
+export function parseTokenOrInvalidArg<Raw, T>(
+  decode: (raw: Raw) => T,
+  raw: Raw,
   where: string,
 ): T {
   try {
@@ -320,6 +320,18 @@ export function parseTokenOrInvalidArg<T>(
       `${where}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+/**
+ * The nested object a flat query or token map names. A map the wire grammar
+ * refuses (a conflicting path, a reserved segment such as `__proto__`) is the
+ * caller's mistake: it answers `InvalidArg`, like a value a schema refuses.
+ */
+export function unflattenOrInvalidArg(
+  flat: Record<string, unknown>,
+  where: string,
+): Record<string, unknown> {
+  return parseTokenOrInvalidArg(unflatten, flat, where);
 }
 
 /**
