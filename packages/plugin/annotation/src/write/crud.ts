@@ -118,6 +118,7 @@ export function createCrud(
     resources?: AnnotationResources,
     options: OperationOptions = {},
   ): Promise<{ annotation: Annotation }> => {
+    ref = snapshotInput(ref, 'annotation', 'annotation.update');
     const annotation = await ctx.cancellable(
       options.signal,
       appliedAnnotationOf(

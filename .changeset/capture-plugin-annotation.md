@@ -2,4 +2,4 @@
 '@embedpdf/plugin-annotation': patch
 ---
 
-Annotation creation, duplication and interchange keep the submitted data while waiting for pending edits or object numbers.
+Annotation creation, updates, comments, duplication, stamps and interchange keep the submitted data while asynchronous work completes.

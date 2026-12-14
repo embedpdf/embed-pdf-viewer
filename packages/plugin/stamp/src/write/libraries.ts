@@ -8,7 +8,7 @@ import { resolveBinarySource, sniffBinaryMetadata } from '@embedpdf/engine-core/
 import type { BinarySource, PageRef, PieceInfoEntry } from '@embedpdf/engine-core/runtime';
 
 import { blankLibraryPdf } from '../blank-library';
-import type { OperationOptions } from '@embedpdf/core';
+import { snapshotInput, type OperationOptions } from '@embedpdf/core';
 
 import type {
   CreateLibraryOptions,
@@ -91,6 +91,7 @@ export function createLibraryWrites(
   ): Promise<{ library: StampLibrary }> => {
     const signal = options?.signal;
     throwIfCancelled(signal);
+    const categories = snapshotInput(options?.categories, 'stamp', 'stamp.createLibrary');
     const kind = options?.kind ?? DEFAULT_LIBRARY_KIND;
     const taken = new Set(Object.keys(ctx.state.get().libraries));
     const id = allocateId(options?.id, 'stamp-lib', taken);
@@ -100,7 +101,7 @@ export function createLibraryWrites(
       await doc.metadata.update({ title: name });
       await doc.pieceInfo.update(
         STAMP_LIBRARY_PIECEINFO_APP,
-        stampLibraryPieceInfo(id, { kind, categories: options?.categories }),
+        stampLibraryPieceInfo(id, { kind, categories }),
       );
       bytes = await doc.download();
     } finally {
@@ -112,7 +113,7 @@ export function createLibraryWrites(
       name,
       kind,
       assetIds: [],
-      ...(options?.categories ? { categories: options.categories } : {}),
+      ...(categories ? { categories } : {}),
     };
     libraryBinaries.set(id, bytes);
     ctx.state.update(addLibrary, library);
@@ -125,8 +126,9 @@ export function createLibraryWrites(
     source: BinarySource,
     options?: ImportLibraryOptions,
   ): Promise<{ library: StampLibrary }> => {
-    const signal = options?.signal;
+    const { assetName, signal, ...data } = options ?? {};
     throwIfCancelled(signal);
+    options = { ...snapshotInput(data, 'stamp', 'stamp.importLibrary'), assetName, signal };
     const resolved = await ctx.cancellable(signal, resolveBinarySource(source));
     const meta = sniffBinaryMetadata(resolved.bytes);
     if (meta?.mimeType !== 'application/pdf') {
@@ -346,6 +348,7 @@ export function createLibraryWrites(
     patch: StampLibraryPatch,
     options?: OperationOptions,
   ): Promise<{ library: StampLibrary }> => {
+    patch = snapshotInput(patch, 'stamp', 'stamp.updateLibrary');
     const signal = options?.signal;
     throwIfCancelled(signal);
     if (!ctx.state.get().libraries[id]) throw notFound('library', id);

@@ -1,3 +1,4 @@
+import { snapshotInput } from './changes';
 import { PluginError } from './errors';
 import type { OperationOptions } from './types';
 
@@ -18,6 +19,13 @@ export interface SerialQueue {
    * is up to the operation (`ctx.cancellable`).
    */
   <T>(operation: () => Promise<T>, options?: OperationOptions): Promise<T>;
+  /** Capture the submitted data immediately and pass it to the operation on its turn. */
+  withInput<I, T>(
+    operation: string,
+    input: I,
+    run: (captured: I) => Promise<T>,
+    options?: OperationOptions,
+  ): Promise<T>;
   /** Resolves once every operation queued so far has finished, however it ended. */
   idle(): Promise<void>;
 }
@@ -26,11 +34,12 @@ export interface SerialQueue {
 export function createSerialQueue(capability: string): SerialQueue {
   let tail: Promise<void> = Promise.resolve();
   const queue = <T>(operation: () => Promise<T>, options?: OperationOptions): Promise<T> => {
+    const signal = options?.signal;
     const start = (): Promise<T> =>
-      options?.signal?.aborted
+      signal?.aborted
         ? Promise.reject(
             new PluginError('operation-cancelled', capability, 'cancelled before it started', {
-              cause: options.signal.reason,
+              cause: signal.reason,
             }),
           )
         : operation();
@@ -41,5 +50,9 @@ export function createSerialQueue(capability: string): SerialQueue {
     );
     return result;
   };
-  return Object.assign(queue, { idle: () => tail });
+  const withInput: SerialQueue['withInput'] = async (operation, input, run, options) => {
+    const captured = snapshotInput(input, capability, operation);
+    return queue(() => run(captured), options);
+  };
+  return Object.assign(queue, { withInput, idle: () => tail });
 }

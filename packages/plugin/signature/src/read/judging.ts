@@ -3,7 +3,7 @@
  * questions a verdict rests on (what changed after a signature, the exact
  * revision it covers).
  */
-import { PluginError, type Mirror, type OperationOptions } from '@embedpdf/core';
+import { snapshotInput, PluginError, type Mirror, type OperationOptions } from '@embedpdf/core';
 import type { AnalyzeInput } from '@embedpdf/engine-core/runtime';
 
 import type {
@@ -34,6 +34,7 @@ export function createJudging(
       validate: verb(validate),
       validateField: verb(
         async (field: SignatureFieldAddress, options?: SignatureValidateOptions) => {
+          field = snapshotInput(field, 'signature', 'signature.validateField');
           // This call's own verdicts: another check may have published others since it ended.
           const verdict = findVerdict(field, await validate(options));
           if (!verdict) {

@@ -378,13 +378,15 @@ describe('the public door — exact sizes', () => {
     void fixture.render.renderThumbnail(toPageRef(11)).catch(() => {});
     expect(fixture.imageCalls[0]!.options.viewport).toEqual({ kind: 'thumbnail' });
 
-    const batch = fixture.render.renderPages([toPageRef(22), toPageRef(99), toPageRef(33)], {
-      width: 100,
-      concurrency: 1,
-    });
+    const options = { width: 100, concurrency: 1 };
+    const last = { ...toPageRef(33) };
+    const batch = fixture.render.renderPages([toPageRef(22), toPageRef(99), last], options);
+    last.objectNumber = 101;
+    options.width = 200;
     await Promise.resolve();
     fixture.tasks[1]!.resolve(image('22'));
     await vi.waitFor(() => expect(fixture.tasks).toHaveLength(3));
+    expect(fixture.imageCalls[2]!.options.viewport).toEqual({ kind: 'width', width: 100 });
     fixture.tasks[2]!.reject(new Error('engine said no'));
     const result = await batch;
     expect(result.applied.map((entry) => entry.page.objectNumber)).toEqual([22]);

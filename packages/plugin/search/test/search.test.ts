@@ -209,7 +209,11 @@ describe('search session', () => {
     );
     api.onCompleted((event) => log.push(`completed:${event.hitCount}`));
 
-    const result = await api.search({ text: 'test' });
+    const query = { text: 'test' };
+    const pending = api.search(query);
+    query.text = '';
+    const result = await pending;
+    expect(api.getQuery()?.text).toBe('test');
     expect(result).toEqual({ status: 'complete', hitCount: 3 });
     expect(api.getStatus()).toBe('complete');
     // A scan nobody waits on: each slice asks to run after the views' work.

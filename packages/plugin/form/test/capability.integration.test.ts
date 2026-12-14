@@ -109,6 +109,22 @@ async function buildForm({ form, page }: Harness) {
 const names = (fields: readonly FormField[]) => fields.map((field) => field.name);
 
 describe('the form capability on a real engine', () => {
+  it('returns the field that was filled even if the caller reuses the reference', async () => {
+    await using harness = await boot();
+    const { form, page } = harness;
+    await form.create({
+      kind: 'text',
+      name: 'city',
+      widgets: [{ page, rect: { x: 50, y: 80, width: 100, height: 20 } }],
+    });
+    const ref = { kind: 'fqn' as const, name: 'city' };
+    const pending = form.setValue(ref, { value: 'Paris' });
+    ref.name = 'other';
+    expect((await pending).field.name).toBe('city');
+    await form.refresh();
+    expect(form.getValue(toFieldRef('city'))).toEqual({ value: 'Paris' });
+  });
+
   it('builds a form from code: create resolves { field }, the state follows, the events fire', async () => {
     await using harness = await boot();
     const { form } = harness;

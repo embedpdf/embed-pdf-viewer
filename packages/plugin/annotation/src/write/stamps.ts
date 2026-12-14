@@ -1,4 +1,4 @@
-import { PluginError, type OperationOptions } from '@embedpdf/core';
+import { snapshotInput, PluginError, type OperationOptions } from '@embedpdf/core';
 import {
   fitStampBox,
   type Id,
@@ -251,7 +251,14 @@ export function createStamps(
     ctx.notify();
   };
 
+  const captureStamp = (input: StampInput, operation: string): StampInput => {
+    if (typeof input.preview !== 'function') return snapshotInput(input, 'annotation', operation);
+    const { preview, ...data } = input;
+    return { ...snapshotInput(data, 'annotation', operation), preview };
+  };
+
   const armStamp = async (input: StampInput, options: OperationOptions = {}): Promise<void> => {
+    input = captureStamp(input, 'annotation.stamps.arm');
     // Resolve + sniff up front: a bad payload fails here (at the button),
     // not at the click. The click places the bytes read here, which its size
     // and preview come from.
@@ -386,14 +393,14 @@ export function createStamps(
     options: OperationOptions = {},
   ): Promise<{ annotation: Annotation }> => {
     ctx.assertAllowed('annotations:create', 'annotation.stamps.place');
+    input = captureStamp(input, 'annotation.stamps.place');
+    placement = snapshotInput(placement, 'annotation', 'annotation.stamps.place');
+    const { signal } = options;
     const { ref: page } = ctx.pageOf(placement.page);
     const resolved = await ctx.cancellable(options.signal, resolveBinarySource(input.source));
     const meta = sniffBinaryMetadata(resolved.bytes);
     if (!meta) throw notAPicture();
-    const look = await ctx.cancellable(
-      options.signal,
-      previewOf(input, resolved.bytes, meta.mimeType),
-    );
+    const look = await ctx.cancellable(signal, previewOf(input, resolved.bytes, meta.mimeType));
     const placed = createStampAt(
       page.objectNumber,
       placement.center,
@@ -415,7 +422,7 @@ export function createStamps(
       );
     }
     const annotation = await ctx.cancellable(
-      options.signal,
+      signal,
       placed.then((applied) => appliedAnnotationOf(applied)),
     );
     if (!annotation) {

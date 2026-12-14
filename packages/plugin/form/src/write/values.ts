@@ -5,6 +5,7 @@
  */
 import {
   PluginError,
+  snapshotInput,
   toPluginError,
   toPluginErrorInfo,
   type BatchResult,
@@ -46,6 +47,7 @@ export function createValueWrites(
     operation: string,
     options?: OperationOptions,
   ): Promise<FormSetValueResult> => {
+    ({ ref, value } = snapshotInput({ ref, value }, 'form', operation));
     // Who may write a value, and what checks it (the form's scripts, the field's own format),
     // is in the form's fields: a write made before they are read waits for them, as a batch does.
     if (!fields.view().snapshot) await fields.settled();
@@ -122,12 +124,14 @@ export function createValueWrites(
 
   const setValues: FormCapability['setValues'] = async (entries, options) => {
     throwIfCancelled(options);
+    entries = snapshotInput(entries, 'form', 'form.setValues');
     const { applied, failed } = await fillPlain(entries, options);
     return { applied, skipped: [], failed };
   };
 
   const importValues: FormCapability['importValues'] = async (values, options) => {
     throwIfCancelled(options);
+    values = snapshotInput(values, 'form', 'form.importValues');
     if (!fields.view().snapshot) await fields.settled();
     const index = fields.view();
     const skipped: { ref: string; reason: string }[] = [];

@@ -489,8 +489,10 @@ describe('stamp plugin: assets', () => {
     const { stamp } = makeStamp(engine);
     const seen: string[] = [];
     stamp.onLibraryChanged((change) => seen.push(change.type));
-    const libraryId = (await stamp.createLibrary('Mine', { id: 'mine', categories: ['custom'] }))
-      .library.id;
+    const categories = ['custom'];
+    const creating = stamp.createLibrary('Mine', { id: 'mine', categories });
+    categories.length = 0;
+    const libraryId = (await creating).library.id;
     expect(libraryId).toBe('mine');
     expect(stamp.getLibrary(libraryId)).toMatchObject({
       name: 'Mine',

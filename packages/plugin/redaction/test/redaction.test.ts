@@ -274,6 +274,25 @@ describe('the pending view', () => {
 });
 
 describe('applying', () => {
+  it('uses the submitted mark even if the caller changes the selection before dispatch', async () => {
+    const other = { ...MARK, objectNumber: 99 };
+    const { redaction, apply } = harness({ raws: [redactDto(MARK), redactDto(other)] });
+    const selection = [MARK];
+    const pending = redaction.apply(selection);
+    selection[0] = other;
+    await pending;
+    expect(apply).toHaveBeenCalledWith({ annotations: [MARK] });
+  });
+
+  it('finishes removing the submitted marks when the caller clears the list', async () => {
+    const other = { ...MARK, objectNumber: 99 };
+    const { redaction } = harness({ raws: [redactDto(MARK), redactDto(other)] });
+    const selection = [MARK, other];
+    const pending = redaction.unmark(selection);
+    selection.length = 0;
+    expect((await pending).applied).toEqual([MARK, other]);
+  });
+
   it('takes the result and the event of its own apply from the confirmed document event', async () => {
     const { redaction, apply } = harness({ raws: [redactDto(MARK)] });
     const applied: RedactionAppliedEvent[] = [];

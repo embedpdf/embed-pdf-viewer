@@ -382,6 +382,21 @@ const bytes = await markBytes(mark);
 await setAppearance(target, bytes, options);
 ```
 
+For a serial queue, use `queue.withInput(operation, data, run, options)`.
+Read the data from the argument to `run`. A closure over the caller's object
+would still see later edits. If the operation needs only keys, derive them
+before queueing. Resolve the keys against the current document and check
+permissions when the operation runs.
+
+```ts
+return queue.withInput(
+  'actions.execute',
+  { tree, context },
+  async (input) => run(input.tree, input.context, signal),
+  { signal },
+);
+```
+
 A `stage({ send })` callback closes over its own arguments. Capture its
 data before scheduling the callback. Keep signals, signing keys, ports and
 callbacks separate so cancellation and live resources still work. Follow

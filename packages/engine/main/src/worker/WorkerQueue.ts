@@ -28,7 +28,10 @@ import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
 import { NOT_CLONEABLE_REASON, type Transport } from '../transport/Transport';
 
+// Only withResources can construct a deferred request with captured inputs.
+const capturedInput = Symbol('capturedInput');
 interface DeferredPack {
+  readonly [capturedInput]: true;
   readonly line: JobLine;
   readonly ready: Promise<WirePack<WorkerJobRequest>>;
 }
@@ -43,6 +46,7 @@ export function withResources<T>(
   prepare: (jobId: JobId, input: T) => Promise<WirePack<WorkerJobRequest>>,
 ): (jobId: JobId) => DeferredPack {
   return (jobId) => ({
+    [capturedInput]: true,
     line: snapshotData(line, line.kind),
     ready: prepare(jobId, snapshotData(data, line.kind)),
   });

@@ -245,6 +245,7 @@ export function createAttachmentController(ctx: PluginContext<AttachmentModel>) 
   };
 
   const download: AttachmentCapability['download'] = async (file, options) => {
+    file = snapshotInput(file, 'attachment', 'attachment.download');
     const content = (bytes: Uint8Array): AttachmentContent => ({
       bytes,
       name: displayNameOf(file),

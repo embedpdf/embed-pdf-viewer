@@ -292,6 +292,7 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
   };
 
   const create: OutlineCapability['create'] = async (input = {}, options) => {
+    const select = options?.select;
     refuse('outline.create', options);
     input = snapshotInput(input, 'outline', 'outline.create');
     const { parent = null, position, title, target, color, bold, italic } = input;
@@ -308,7 +309,7 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
     const change = stageChange('create', [
       { type: 'outline.create', parent, ...(position ? { position } : {}), data, objectNumber },
     ]);
-    if (options?.select) {
+    if (select) {
       const ref = { kind: 'objectNumber', objectNumber } as const;
       reveal(ref);
       ctx.state.update(selected, [ref]);

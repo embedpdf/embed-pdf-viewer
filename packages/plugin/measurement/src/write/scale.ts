@@ -5,7 +5,7 @@
  * undo step. A multi-page change reports per page; a single-page change
  * rejects.
  */
-import { PluginError, toPluginError } from '@embedpdf/core';
+import { snapshotInput, PluginError, toPluginError } from '@embedpdf/core';
 import {
   assertWritableMeasure,
   measureFromKnownLength,
@@ -231,7 +231,10 @@ export function createScaleWrites(
 
   return {
     api: {
-      setScale: (pages, measure, options) => change(pages, () => measure, options),
+      setScale: async (pages, measure, options) => {
+        const captured = snapshotInput(measure, 'measurement', 'measurement.setScale');
+        return change(pages, () => captured, options);
+      },
       calibrate,
       setUnit: (pages, unit, options) =>
         change(pages, (page) => withUnit(rectilinearOf(page), unit), options),

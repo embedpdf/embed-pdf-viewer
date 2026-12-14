@@ -5,7 +5,11 @@
  * drops the stamp, and the tool picked stays. A tool with fixed stamp bytes shows them as its
  * ghost, as an armed stamp does, without arming anything.
  */
-import { createTestCommandContext, createTestContext } from '@embedpdf/core/testing';
+import {
+  createTestCommandContext,
+  createTestContext,
+  withTemporaryInput,
+} from '@embedpdf/core/testing';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import type { InteractionHostCapability } from '@embedpdf/plugin-interaction/contract/host';
 import { describe, expect, it, vi } from 'vitest';
@@ -454,7 +458,9 @@ describe('a preview asked for again after its buffer was transferred', () => {
     const { harness } = await connected();
     const annotation = harness.capability;
     const render = vi.fn(async () => ({ bytes: pngOf(120, 60), mimeType: 'image/png' }));
-    await annotation.stamps.arm({ source: pngOf(120, 60), preview: render });
+    await withTemporaryInput({ source: pngOf(120, 60), preview: render }, (input) =>
+      annotation.stamps.arm(input),
+    );
     annotation.hoverGhostAt('stamp', PAGE, { x: 300, y: 400 });
     const preview = annotation.getImageGhost(PAGE)!.preview!;
 

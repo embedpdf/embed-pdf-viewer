@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createTestContext } from '@embedpdf/core/testing';
+import { createTestContext, withTemporaryInput } from '@embedpdf/core/testing';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 import { createLocalEngine } from '@embedpdf/engine';
 import type { FormFieldRef } from '@embedpdf/engine-core/runtime';
@@ -87,7 +87,9 @@ it("validateField() resolves its own check's verdict when another check publishe
     await signature.refresh();
     const { index } = signature.getSnapshot()!.signatures[0]!;
 
-    const field = signature.validateField(SIG, { until: 'persisted' });
+    const field = withTemporaryInput(SIG, (ref) =>
+      signature.validateField(ref, { until: 'persisted' }),
+    );
     await flush();
     const other = signature.validate();
     await flush();

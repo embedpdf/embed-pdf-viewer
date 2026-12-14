@@ -1,3 +1,4 @@
+import { snapshotInput } from '@embedpdf/core';
 import type { Id, Model } from '@embedpdf/core-annotation';
 import { refOf } from '@embedpdf/core-annotation';
 import {
@@ -105,7 +106,8 @@ export function createThreadIndex(
     return thread;
   };
   const rootRefOf = (ref: AnnotationRef): AnnotationRef =>
-    index().byMember.get(annotationKey(ref))?.root.ref ?? ref;
+    index().byMember.get(annotationKey(ref))?.root.ref ??
+    snapshotInput(ref, 'annotation', 'annotation.comments');
   const memberRefsOf = (thread: CommentThread): AnnotationRef[] => [
     ...thread.replies.map((dto) => dto.ref),
     ...thread.groupedParts.map((dto) => dto.ref),
