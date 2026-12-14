@@ -88,8 +88,11 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
     order,
   );
   for (const key of keys) {
-    const shown = order.answer(key, input.opId, () => rows.get(key) ?? fileRecordOf(key, document));
-    if (shown === undefined) continue;
+    const confirmed = order.answer(key, input.opId, rows.get(key) ?? null);
+    if (confirmed === undefined) continue;
+    // A missing server row needs the original only once all writes have
+    // answers and no confirmed row has taken its place.
+    const shown = confirmed ?? (document.cameWithFile(key) ? fileRecordOf(key, document) : null);
     if (shown) {
       planner.accept(key, shown);
     } else {

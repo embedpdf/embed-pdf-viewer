@@ -391,12 +391,7 @@ export class SyncPlanner {
     }
     this.accepted.set(key, record);
     this.unwait(key);
-    this.show(
-      key,
-      record,
-      placement.holder,
-      record.rev.n === FILE_REVISION.n ? 'revert' : shown ? 'update' : 'create',
-    );
+    this.show(key, record, placement.holder, shown ? 'update' : 'create');
   }
 
   /**
@@ -474,11 +469,14 @@ export class SyncPlanner {
     key: string,
     record: SyncRecord,
     holder: string | null,
-    type: 'create' | 'update' | 'revert',
+    type: 'create' | 'update',
   ): void {
     if (holder) this.displace(holder);
     const previous = this.overlay.shownOf(key);
-    this.writes.push({ type, record });
+    // A file child can wait while its parent is missing. In server order
+    // the layer still has its original capture when it comes back.
+    const restore = this.state.server && record.rev.n === FILE_REVISION.n;
+    this.writes.push({ type: restore ? 'revert' : type, record });
     this.overlay.show(key, { data: record.data!, resources: record.resources });
     // A popup that showed another annotation leaves its place there to another.
     for (const link of previous ? syncLinksOf(previous.data) : []) this.enqueue(link);

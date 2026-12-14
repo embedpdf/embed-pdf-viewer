@@ -98,13 +98,12 @@ export class ServerOrder implements SyncOrder {
     this.confirmed.set(key, row);
   }
 
-  /** Undefined keeps the local value. Null removes a refused creation. */
-  answer(key: string, opId: string, rowOf: () => SyncRecord | null): SyncRecord | null | undefined {
+  /** Undefined keeps the local value. Null leaves the key as it was at open. */
+  answer(key: string, opId: string, row: SyncRecord | null): SyncRecord | null | undefined {
     const pending = this.unanswered.get(key);
     if (!pending?.some((write) => write.opId === opId)) return undefined;
     const remaining = pending.filter((write) => write.opId !== opId);
     this.writes ??= new Map(this.state.unanswered);
-    const row = rowOf();
     if (remaining.length) {
       this.writes.set(key, remaining);
       if (row) this.hold(key, row);

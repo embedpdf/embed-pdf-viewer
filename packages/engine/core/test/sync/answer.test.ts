@@ -121,6 +121,30 @@ describe('planSyncAnswer', () => {
     expect(device.state.records.get(NOTE)!.rev.n).toBe(7);
   });
 
+  it('reads the file only if no outstanding edit or confirmed row can win', () => {
+    const device = answered();
+    const first = device.update(NOTE, { contents: 'first' })!;
+    const second = device.update(NOTE, { contents: 'second' })!;
+    const keys = [decodeSyncKey(NOTE)!];
+    const refuse = (opId: string) =>
+      planSyncAnswer({
+        state: device.state,
+        opId,
+        keys,
+        answer: { records: [], none: keys },
+        document: {
+          ...device.view,
+          fileOf: () => {
+            throw new Error('unexpected file read');
+          },
+        },
+      });
+    expect(refuse(first.opId).writes).toEqual([]);
+    device.answer(first.opId, { records: [], none: keys });
+    device.receive([row(4, 'confirmed')]);
+    expect(refuse(second.opId).writes).toEqual([{ type: 'update', record: row(4, 'confirmed') }]);
+  });
+
   it('changes nothing when an answer arrives a second time', () => {
     const device = answered();
     const first = device.update(NOTE, { contents: 'one' })!;
