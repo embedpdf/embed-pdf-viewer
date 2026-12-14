@@ -64,6 +64,19 @@ const tooLarge = (limit: string) =>
   });
 
 describe('assertSyncInput', () => {
+  it('identifies an unsupported version before checking version-specific fields', async () => {
+    const future = { format: 'embedpdf/sync', version: 2, extra: true };
+    const error = expect.objectContaining({
+      code: 'InvalidArg',
+      details: { reason: 'unsupported-version', expected: 1, received: 2 },
+    });
+    expect(() => stringifySyncChange(future as never)).toThrow(error);
+    await expect(parseSyncChange(JSON.stringify(future))).rejects.toThrow(error);
+    const answer = { ...future, format: 'embedpdf/sync-answer' };
+    expect(() => stringifySyncAnswer(answer as never)).toThrow(error);
+    await expect(parseSyncAnswer(JSON.stringify(answer))).rejects.toThrow(error);
+  });
+
   it('checks both in-memory formats and refuses a partial change envelope', async () => {
     const input = await change();
     const { base, records, resources } = input;

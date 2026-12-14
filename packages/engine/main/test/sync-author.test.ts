@@ -80,6 +80,24 @@ function edit(record: SyncRecord, n: number, contents: string | null): SyncRecor
   };
 }
 
+test.each(['trusted', 'checked'] as const)(
+  '%s apply refuses an unknown change version and still accepts a snapshot',
+  async (mode) => {
+    const doc = await open();
+    const snapshot = await submission();
+    const options = mode === 'checked' ? { author: alice } : {};
+    const future = { ...snapshot, format: 'embedpdf/sync', version: 2, opId: 'future' };
+    const sync = clientSync(doc);
+    await expect(sync.apply(future, options)).rejects.toMatchObject({
+      code: 'InvalidArg',
+      details: { reason: 'unsupported-version', expected: 1, received: 2 },
+    });
+    expect((await sync.snapshot()).records).toHaveLength(0);
+    expect(await sync.refOf(snapshot.records[0].key)).toBeNull();
+    expect((await sync.apply(snapshot, options)).applied).toEqual(snapshot.records);
+  },
+);
+
 test('the checked identity reaches the PDF, remote event and snapshot, leaving the input unchanged', async () => {
   const doc = await open();
   const change = await submission();

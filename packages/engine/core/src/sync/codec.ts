@@ -50,13 +50,18 @@ const RESOURCE_ENTRY_CHARACTERS = 81;
 const ENVELOPE_CHARACTERS = 512;
 
 /**
- * Check an author's change or snapshot before copying its resources to
- * the worker. The worker verifies the hashes of the bytes it receives.
+ * Trusted client imports check the envelope and let the planner drop individual
+ * records. Checked and server imports validate the whole manifest before copying.
  */
-export function assertSyncInput(input: SyncChange | SyncSnapshot): void {
-  if (!isRecord(input) || !isRecord(input.resources)) invalid('change', 'missing resources');
+export function assertSyncInput(
+  input: SyncChange | SyncSnapshot,
+  check: 'manifest' | 'envelope' = 'manifest',
+): void {
+  if (!isRecord(input)) invalid('change', 'it is not an object');
   const payload =
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
+  assertEnvelope(payload, input);
+  if (check === 'envelope') return;
   assertManifest(payload, input, sizesOf(input.resources), DEFAULT_BUNDLE_LIMITS);
 }
 
@@ -66,6 +71,7 @@ export function assertSyncInput(input: SyncChange | SyncSnapshot): void {
  */
 export function stringifySyncChange(change: SyncChange, options?: SyncTransferOptions): string {
   const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  assertEnvelope('change', change);
   assertManifest('change', change, sizesOf(change.resources), limits);
   const { format, version, base, opId, records } = change;
   return JSON.stringify({
@@ -104,7 +110,7 @@ export function assertSyncAnswer(
   limits: BundleLimits = DEFAULT_BUNDLE_LIMITS,
   submitted?: SyncChange['resources'],
 ): void {
-  if (!isRecord(answer) || !isRecord(answer.resources)) invalid('answer', 'missing resources');
+  assertEnvelope('answer', answer);
   assertManifest('answer', answer, sizesOf(answer.resources), limits, submitted);
 }
 
@@ -154,9 +160,8 @@ function readText(
       cause: error,
     });
   }
-  if (!isRecord(value)) invalid(payload, 'it is not an object');
+  assertEnvelope(payload, value);
   const encoded = value.resources;
-  if (!isRecord(encoded)) invalid(payload, 'it has no resources');
   const sizes = new Map<string, number>();
   for (const [id, base64] of Object.entries(encoded)) {
     const size = typeof base64 === 'string' ? decodedLengthOf(base64) : null;
@@ -166,6 +171,38 @@ function readText(
   return { value, sizes };
 }
 
+/** Check the version before interpreting any fields specific to that version. */
+function assertEnvelope(
+  payload: Payload,
+  value: unknown,
+): asserts value is Record<string, unknown> & { resources: object } {
+  if (!isRecord(value)) invalid(payload, 'it is not an object');
+  if (payload !== 'snapshot') {
+    const format = payload === 'change' ? SYNC_CHANGE_FORMAT : SYNC_ANSWER_FORMAT;
+    if (value.format !== format) invalid(payload, 'unknown format');
+    const expected = payload === 'change' ? SYNC_CHANGE_VERSION : SYNC_ANSWER_VERSION;
+    const received = value.version;
+    if (!Number.isSafeInteger(received)) invalid(payload, 'missing or malformed version');
+    if (received !== expected) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `sync ${payload}: unsupported version ${received}`,
+        {
+          details: { reason: 'unsupported-version', expected, received },
+        },
+      );
+    }
+  }
+  if (!isRecord(value.resources)) invalid(payload, 'missing resources');
+  if (payload === 'change' && (typeof value.opId !== 'string' || value.opId.length === 0))
+    invalid(payload, 'missing operation id');
+  if (
+    payload === 'answer' &&
+    (typeof value.submissionId !== 'string' || value.submissionId.length === 0)
+  )
+    invalid(payload, 'missing submission id');
+}
+
 /**
  * Everything but the resources' bytes, given their sizes by id: the
  * envelope, the limits, each record's shape, and that records and
@@ -173,34 +210,16 @@ function readText(
  */
 function assertManifest(
   payload: Payload,
-  value: unknown,
+  value: Record<string, unknown>,
   sizes: ReadonlyMap<string, number>,
   limits: BundleLimits,
   submitted?: SyncChange['resources'],
-): asserts value is Record<string, unknown> {
-  if (!isRecord(value)) invalid(payload, 'it is not an object');
+): void {
   const fields = PAYLOAD_FIELDS[payload];
   for (const field of Object.keys(value)) {
     if (!fields.includes(field)) {
       invalid(payload, `it has an unknown field '${field}'`);
     }
-  }
-  if (payload === 'change') {
-    if (value.format !== SYNC_CHANGE_FORMAT) {
-      invalid(payload, `unknown format ${JSON.stringify(value.format)}`);
-    }
-    if (value.version !== SYNC_CHANGE_VERSION) {
-      invalid(payload, `unknown version ${JSON.stringify(value.version)}`);
-    }
-    if (typeof value.opId !== 'string' || value.opId.length === 0) {
-      invalid(payload, 'its opId is not a string');
-    }
-  }
-  if (payload === 'answer') {
-    if (value.format !== SYNC_ANSWER_FORMAT || value.version !== SYNC_ANSWER_VERSION)
-      invalid(payload, 'unknown format or version');
-    if (typeof value.submissionId !== 'string' || value.submissionId.length === 0)
-      invalid(payload, 'missing submission id');
   }
   assertBase(payload, value.base);
   const { records } = value;

@@ -312,6 +312,7 @@ class LocalDocumentSync {
         assertSyncInput(change);
         change = { ...change, base: { ...change.base }, records: structuredClone(change.records) };
       } else {
+        assertSyncInput(change, 'envelope');
         assertEveryResource(change);
       }
     } catch (err) {

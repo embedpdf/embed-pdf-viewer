@@ -571,6 +571,26 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     await agree(a, b);
   });
 
+  test('unknown protocol versions cannot apply a broadcast or settle a submission', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    await a.page(file.page).annotations.create(circle);
+    const pending = await sync.pending();
+    const error = {
+      code: 'InvalidArg',
+      details: { reason: 'unsupported-version', expected: 1, received: 2 },
+    };
+    const future = { ...pending[0]!.change, version: 2 };
+    await expect(b.sync.apply(future)).rejects.toMatchObject(error);
+    expect((await b.sync.snapshot()).records).toEqual([]);
+    const answer = refuse(pending[0]!);
+    await expect(sync.answer({ ...answer, version: 2 } as never)).rejects.toMatchObject(error);
+    expect(await sync.pending()).toEqual(pending);
+    await sync.answer(answer);
+    await agree(a, b);
+  });
+
   test('malformed, checked and cancelled responses leave the whole submission available for retry', async () => {
     const doc = await open();
     const sync = serverSync(doc);
