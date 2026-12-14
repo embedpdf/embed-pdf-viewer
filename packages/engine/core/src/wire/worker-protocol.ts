@@ -88,7 +88,7 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
-import type { SyncCheckpoint } from '../sync/checkpoint';
+import type { SyncCheckpoint, SyncCheckpointChanges } from '../sync/checkpoint';
 import type { SyncAuthorContext } from '../sync/rights';
 import type {
   SyncAnswer,
@@ -2175,7 +2175,12 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | { tag: 'shutdown' };
 
 export type WorkerResponse =
-  | { kind: 'resolve'; jobId: WorkerJobId; result: WorkerResultPayload }
+  | {
+      kind: 'resolve';
+      jobId: WorkerJobId;
+      result: WorkerResultPayload;
+      checkpoint?: SyncCheckpointChanges;
+    }
   | { kind: 'reject'; jobId: WorkerJobId; error: SerializedEngineError };
 
 export type WorkerLifecycleMessage = { kind: 'ready' } | { kind: 'init-error'; error: string };

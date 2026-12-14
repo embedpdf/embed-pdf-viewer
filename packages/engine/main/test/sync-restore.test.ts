@@ -8,7 +8,6 @@ import {
   type OpenInput,
   type PageRef,
   type SyncCheckpoint,
-  type SyncOpenRequest,
   type SyncSubmission,
 } from '@embedpdf/engine-core/runtime';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
@@ -17,6 +16,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync/SyncTracker';
 import { LocalEngine, type LocalDocumentHandle } from '../src/index';
 import { InlineTransport } from '../src/transport/InlineTransport';
+import { withRecovery } from './helpers/withRecovery';
 import { pdf } from './helpers/miniPdf';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
 import { refuse, serverSync } from './helpers/syncHandles';
@@ -51,21 +51,6 @@ async function state(doc: LocalDocumentHandle, page: PageRef) {
 async function device(prefer: 'native' | 'wasm', worker = false) {
   const runtime = await createPdfRuntime({ prefer });
   const transport = worker ? await syncWorkerTransport(runtime) : new InlineTransport(runtime);
-  const send = transport.send.bind(transport);
-  let recovery: SyncOpenRequest['recovery'];
-  vi.spyOn(transport, 'send').mockImplementation((pack) => {
-    const req = pack.payload;
-    if (
-      recovery &&
-      (req.kind === 'open.fatMem' ||
-        req.kind === 'open.layerMemBase' ||
-        req.kind === 'open.layerFileBase') &&
-      req.sync
-    ) {
-      req.sync.recovery = recovery;
-    }
-    send(pack);
-  });
   const engine = LocalEngine.fromTransport({ transport });
   const keep = vi.spyOn(SyncTracker, 'keep');
   const save = () => syncTrackerOf(keep.mock.calls.at(-1)![1])!.checkpoint('ann', 'generation');
@@ -80,12 +65,10 @@ async function device(prefer: 'native' | 'wasm', worker = false) {
       source instanceof Uint8Array
         ? { kind: 'bytes', bytes: source.slice() }
         : structuredClone(source);
-    recovery = { checkpoint, userId, scope };
-    try {
-      return await engine.open(input, { sync: 'server', scope, identity: { userId }, password });
-    } finally {
-      recovery = undefined;
-    }
+    return withRecovery(
+      () => engine.open(input, { sync: 'server', scope, identity: { userId }, password }),
+      { checkpoint, userId, scope },
+    );
   };
   return { engine, open, save };
 }

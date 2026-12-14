@@ -14,18 +14,25 @@ import {
   type PageBox,
   type PageRef,
   type RequestEffect,
+  type SyncOpenRequest,
   type ViewSets,
   type WirePack,
   type WorkerJobRequest,
   type WorkingSetPage,
 } from '@embedpdf/engine-core/runtime';
 
+import type { CheckpointWriter } from './CheckpointWriter';
 import { nextJobId } from './jobIds';
 import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
 import type { Transport } from '../transport/Transport';
 
 export interface JobSpec {
+  /** Only on open. The writer stays on this thread and belongs to the accepted session. */
+  recovery?: {
+    readonly request: NonNullable<SyncOpenRequest['recovery']>;
+    readonly writer: CheckpointWriter;
+  };
   /** A successful worker response that arrived after the caller cancelled. */
   onAbandoned?: (payload: WorkerResultPayload) => void;
   /**
@@ -68,6 +75,11 @@ export interface JobQueue {
 }
 
 interface Job {
+  opening?: CheckpointWriter;
+  waitsForReads?: boolean;
+  replyTimer?: ReturnType<typeof setTimeout>;
+  /** The worker has answered. Keep the write in line until the store decides. */
+  saving?: Promise<void>;
   onAbandoned?: JobSpec['onAbandoned'];
   readonly jobId: JobId;
   /** Null while an async `buildPack` builds it. */
@@ -124,6 +136,7 @@ export class WorkerQueue implements JobQueue {
   private readonly byId = new Map<JobId, Job>();
   /** Per document, per view: what the view shows (see {@link setWorkingSet}). */
   private readonly workingSets = new Map<string, Map<string, Map<number, WorkingSetPage>>>();
+  private readonly writers = new Map<string, CheckpointWriter>();
   private readonly unsubscribe: () => void;
   private readonly maxConcurrency: number;
   private inFlight = 0;
@@ -136,6 +149,11 @@ export class WorkerQueue implements JobQueue {
   ) {
     this.maxConcurrency = Math.max(1, options.concurrency ?? 1);
     this.unsubscribe = transport.onMessage((msg) => this.handleResponse(msg));
+  }
+
+  /** A shared close must wait for this document's storage, even if a caller aborts. */
+  checkpointWriter(docId: string): CheckpointWriter | undefined {
+    return this.writers.get(docId);
   }
 
   /** The same queue, every job queued through it carrying `facts` (see `DocumentHandle.with`). */
@@ -176,12 +194,41 @@ export class WorkerQueue implements JobQueue {
       );
     }
 
+    const writer = line.docId === undefined ? undefined : this.writers.get(line.docId);
+    if (writer?.callingStore) {
+      if (built instanceof Promise) void built.catch(() => {});
+      return AbortablePromise.rejectReason<R>(
+        new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot call its own document'),
+      );
+    }
+    if (spec.recovery) {
+      const req = pack?.payload;
+      if (
+        !req ||
+        (req.kind !== 'open.fatMem' &&
+          req.kind !== 'open.layerMemBase' &&
+          req.kind !== 'open.layerFileBase') ||
+        req.sync?.order !== 'server'
+      ) {
+        if (built instanceof Promise) void built.catch(() => {});
+        return AbortablePromise.rejectReason<R>(
+          new EngineError(
+            EngineErrorCode.InvalidArg,
+            'sync: recovery requires a server-ordered open',
+          ),
+        );
+      }
+      req.sync.recovery = spec.recovery.request;
+    }
+
     return new AbortablePromise<R>((resolve, reject, _progress, signal) => {
       const job: Job = {
         jobId,
         pack,
         built: pack !== null,
         effect: line.effect,
+        opening: spec.recovery?.writer,
+        waitsForReads: !!writer && (line.effect === 'write' || line.effect === 'contentWrite'),
         docId: line.docId,
         target: {
           ...(line.page ? { page: line.page } : {}),
@@ -212,6 +259,8 @@ export class WorkerQueue implements JobQueue {
         }
         job.aborted = true;
         job.abortReason = signal.reason;
+        // A committed write must still be stored even if its caller stopped waiting.
+        if (job.saving) return;
         // Abort messages never carry buffers — pack with EMPTY_TRANSFER.
         this.transport.send(wirePack({ kind: 'abort', jobId }));
       };
@@ -305,13 +354,38 @@ export class WorkerQueue implements JobQueue {
     for (;;) {
       const job = this.pick();
       if (!job) return;
+      const writer = job.docId === undefined ? undefined : this.writers.get(job.docId);
+      const failure = writer?.failure;
+      if (failure && job.effect !== 'close') {
+        this.remove(job);
+        job.reject(failure);
+        continue;
+      }
       if (this.inFlight >= this.maxConcurrency) {
         this.preemptFor(job);
         return;
       }
       job.sent = true;
       this.inFlight += 1;
-      this.transport.send(job.pack!);
+      if (job.waitsForReads && writer) {
+        // A missing reply may mean the worker committed. Fence this handle and
+        // ignore a late reply, but do not strand other documents in the queue.
+        job.replyTimer = setTimeout(() => {
+          this.inFlight--;
+          this.remove(job);
+          job.reject(writer.stop());
+          this.tick();
+        }, writer.timeoutMs);
+      }
+      try {
+        this.transport.send(job.pack!);
+      } catch (error) {
+        // A transport may fail synchronously. A sent mutation has no safe replay here.
+        if (!this.byId.has(job.jobId) || job.saving) continue;
+        this.inFlight--;
+        this.remove(job);
+        job.reject(job.waitsForReads && writer ? writer.stop() : error);
+      }
     }
   }
 
@@ -367,6 +441,7 @@ export class WorkerQueue implements JobQueue {
   }
 
   private remove(job: Job): void {
+    if (job.replyTimer !== undefined) clearTimeout(job.replyTimer);
     this.byId.delete(job.jobId);
     const index = this.jobs.indexOf(job);
     if (index >= 0) this.jobs.splice(index, 1);
@@ -374,7 +449,11 @@ export class WorkerQueue implements JobQueue {
 
   private handleResponse(msg: WorkerResponse): void {
     const job = this.byId.get(msg.jobId);
-    if (!job?.sent) return; // stale, or not one of ours
+    if (!job?.sent || job.saving) return; // stale, or not one of ours
+    if (job.replyTimer !== undefined) {
+      clearTimeout(job.replyTimer);
+      job.replyTimer = undefined;
+    }
     this.inFlight -= 1;
     if (job.preempted && !job.aborted && stoppedBy(msg)) {
       // Stopped for a more urgent job, not by its caller: back in line where it
@@ -385,6 +464,56 @@ export class WorkerQueue implements JobQueue {
       this.tick();
       return;
     }
+    const writer = job.docId === undefined ? undefined : this.writers.get(job.docId);
+    if (msg.kind === 'resolve' && msg.checkpoint) {
+      if (!writer) {
+        this.remove(job);
+        job.reject(new EngineError(EngineErrorCode.WireFormat, 'sync: unexpected checkpoint'));
+      } else {
+        const batch = msg.checkpoint;
+        // Keep the sent job as an ordering barrier, but return the slot immediately.
+        job.saving = Promise.resolve()
+          .then(() => writer.write(batch))
+          .then(
+            () => this.finish(job, msg),
+            () => {
+              this.remove(job);
+              job.reject(writer.stop());
+              this.tick();
+            },
+          );
+      }
+      this.tick();
+      return;
+    }
+    // A worker reporting a queue change without its checkpoint must never wake a sender.
+    if (
+      writer &&
+      msg.kind === 'resolve' &&
+      (('sync' in msg.result && msg.result.sync?.enqueued) ||
+        (msg.result.tag === 'sync.answer' && msg.result.status === 'settled'))
+    ) {
+      this.remove(job);
+      job.reject(writer.stop());
+      this.tick();
+      return;
+    }
+    if (msg.kind === 'reject' && msg.error.details?.reason === 'recovery-required') writer?.stop();
+    if (msg.kind === 'resolve' && msg.result.tag === 'open' && job.opening)
+      this.writers.set(msg.result.docId, job.opening);
+    if (msg.kind === 'resolve' && msg.result.tag === 'close' && job.docId !== undefined) {
+      this.writers.delete(job.docId);
+      if (writer?.failure) {
+        this.remove(job);
+        job.reject(writer.failure);
+        this.tick();
+        return;
+      }
+    }
+    this.finish(job, msg);
+  }
+
+  private finish(job: Job, msg: WorkerResponse): void {
     const place = this.jobs.indexOf(job);
     this.remove(job);
 
@@ -453,14 +582,23 @@ export class WorkerQueue implements JobQueue {
       // ignore
     }
 
+    this.unsubscribe();
+    // The shutdown reply follows all earlier worker replies. A missing reply
+    // leaves any sent write uncertain. Store calls have their own deadline.
+    await Promise.all(this.jobs.map((job) => job.saving));
     for (const job of [...this.jobs]) {
       this.remove(job);
-      job.reject(new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'));
+      const writer = job.docId === undefined ? undefined : this.writers.get(job.docId);
+      const failure = job.waitsForReads && writer ? writer.stop() : undefined;
+      job.reject(
+        failure ?? new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),
+      );
     }
     this.inFlight = 0;
-
-    this.unsubscribe();
+    const failure = Array.from(this.writers.values()).find((writer) => writer.failure)?.failure;
+    this.writers.clear();
     await this.transport.terminate();
+    if (failure) throw failure;
   }
 }
 

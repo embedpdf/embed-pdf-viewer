@@ -23,11 +23,13 @@ export type {
   PositionedSyncSubmission,
   StoredSyncSubmission,
   SyncCheckpoint,
+  SyncCheckpointChanges,
   SyncCheckpointHeader,
   SyncCheckpointScope,
 } from './sync/checkpoint';
 export {
   MAX_SYNC_SUBMISSIONS,
+  SYNC_CHECKPOINT_VERSION,
   storedSyncSubmissionOf,
   syncCheckpointOf,
   syncSubmissionBytesOf,

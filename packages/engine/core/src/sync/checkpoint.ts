@@ -18,6 +18,15 @@ export interface SyncCheckpointHeader extends SyncCheckpointScope {
   readonly generation: string;
 }
 
+/** Apply each list in order. A null value removes the entry, a row with null data is a deletion. */
+export interface SyncCheckpointChanges {
+  readonly effective: ReadonlyMap<string, SyncRecord | null>;
+  readonly keptAside: ReadonlyMap<string, SyncRecord | null>;
+  readonly pending: ReadonlyMap<string, StoredSyncSubmission | null>;
+  readonly resources: SyncChange['resources'];
+  readonly released: readonly ResourceId[];
+}
+
 /** A submission's place survives removals and retries, even when two edits reuse an operation id. */
 export interface PositionedSyncSubmission extends SyncSubmission {
   readonly position: number;

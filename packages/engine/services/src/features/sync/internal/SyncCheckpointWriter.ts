@@ -5,6 +5,7 @@ import {
   type StoredSyncSubmission,
   type SyncChange,
   type SyncCheckpoint,
+  type SyncCheckpointChanges,
   type SyncCheckpointScope,
   type SyncRecord,
   type SyncState,
@@ -12,15 +13,6 @@ import {
 
 import type { SyncRecordStore } from './SyncRecordStore';
 import { JournaledMap, type MapJournal } from '../../../shared/journaledMap';
-
-/** Apply each list in order. A null value removes the entry, a row with null data is a deletion. */
-export interface SyncCheckpointChanges {
-  readonly effective: ReadonlyMap<string, SyncRecord | null>;
-  readonly keptAside: ReadonlyMap<string, SyncRecord | null>;
-  readonly pending: ReadonlyMap<string, StoredSyncSubmission | null>;
-  readonly resources: SyncChange['resources'];
-  readonly released: readonly ResourceId[];
-}
 
 type ReadBytes = (records: readonly SyncRecord[]) => SyncChange['resources'];
 

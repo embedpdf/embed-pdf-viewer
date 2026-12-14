@@ -35,6 +35,7 @@ import {
   type SyncAuthorContext,
   type SyncBase,
   type SyncCheckpoint,
+  type SyncCheckpointChanges,
   type SyncKey,
   type SyncKeyAssignment,
   type SyncLocalContext,
@@ -45,7 +46,7 @@ import {
 import { planSyncCheckpoint, readSyncCheckpoint } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
-import type { SyncCheckpointChanges, SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
+import type { SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
 import { readPageKeys } from './internal/readPageKeys';
 import { captureFileOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
 import { SyncRecordStore } from './internal/SyncRecordStore';

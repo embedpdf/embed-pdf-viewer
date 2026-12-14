@@ -24,6 +24,7 @@ import {
   EngineErrorCode,
   serializeError,
   wirePack,
+  type SyncCheckpointChanges,
   type AnnotationsCreateWorkerRequest,
   type AnnotationsDeleteWorkerRequest,
   type DocumentCheckPasswordPermissionsWorkerRequest,
@@ -544,6 +545,7 @@ export class WorkerHost {
     let sync: SyncTracker | undefined;
     // The sync of the document a write changes, if it keeps one.
     let writtenSync: SyncTracker | undefined;
+    let checkpoint: SyncCheckpointChanges | null = null;
     try {
       // A parked signing candidate freezes the session: every mutating kind
       // is refused at dispatch, before any native write, until the signing
@@ -854,8 +856,11 @@ export class WorkerHost {
           );
       }
       if (transacted?.inTransaction()) transacted.commitTransaction();
+      // Even a settlement with no PDF writes can remove a submission.
+      checkpoint = sync?.checkpointChanges() ?? null;
       sync?.endJob(true);
-      this.resolve(msg, resultPack);
+      sync = undefined;
+      this.resolve(msg, resultPack, checkpoint);
     } catch (err) {
       // A write committed before the throw stays written; its table stays with it.
       let dropped = false;
@@ -863,8 +868,12 @@ export class WorkerHost {
         transacted.abortTransaction();
         dropped = true;
       }
+      // A failure after native commit cannot be retried on this PDF. Never
+      // expose its changed state under the previous durable generation.
+      const uncertain = !dropped && (checkpoint || sync?.checkpointChanges());
       sync?.endJob(!dropped);
       const error: SerializedEngineError = serializeError(err);
+      if (uncertain) error.details = { reason: 'recovery-required', outcome: 'worker' };
       // Reject envelopes never carry binary; explicit EMPTY_TRANSFER
       // documents that intent.
       this.post(wirePack({ kind: 'reject', jobId: msg.jobId, error }, EMPTY_TRANSFER));
@@ -926,9 +935,19 @@ export class WorkerHost {
    * Answers a job with its result in page space. The handler decided which
    * buffers to move; the host relays that decision on the `resolve` envelope.
    */
-  private resolve(msg: FileSpaceJob, pack: WirePack<WorkerResultPayload<PdfCoordinates>>): void {
+  private resolve(
+    msg: FileSpaceJob,
+    pack: WirePack<WorkerResultPayload<PdfCoordinates>>,
+    checkpoint?: SyncCheckpointChanges | null,
+  ): void {
     const result = resultInPageSpace(pack.payload, this.visibleBoxesFor(msg));
-    this.post(wirePack({ kind: 'resolve', jobId: msg.jobId, result }, pack.transfer));
+    const reply = { kind: 'resolve' as const, jobId: msg.jobId, result };
+    if (!checkpoint) return this.post(wirePack(reply, pack.transfer));
+    // The writer detached these bytes before commit. No live retry buffer moves.
+    const transfer = Object.values(checkpoint.resources).map(
+      (bytes) => bytes.buffer as ArrayBuffer,
+    );
+    this.post(wirePack({ ...reply, checkpoint }, [...pack.transfer, ...transfer]));
   }
 
   /** The visible boxes of the request's document, read only when a result asks for one. */

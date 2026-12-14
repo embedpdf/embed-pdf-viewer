@@ -74,7 +74,7 @@ export class LocalEngine implements LocalEngineContract {
   private readonly queue: WorkerQueue;
   private readonly imageEncoder: LocalImageEncoder;
   private readonly renderPolicy: EngineRenderPolicy;
-  private destroyed = false;
+  private shutdown?: Promise<void>;
 
   /**
    * Runtime font registration + fallback configuration. Present on the local
@@ -117,12 +117,12 @@ export class LocalEngine implements LocalEngineContract {
    * first `open()`. No-op for transports that are live from construction.
    */
   warmup(): void {
-    if (this.destroyed) return;
+    if (this.shutdown) return;
     void this.transport.start?.();
   }
 
   open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandle> {
-    if (this.destroyed) {
+    if (this.shutdown) {
       return AbortablePromise.rejectReason(
         new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),
       );
@@ -351,14 +351,10 @@ export class LocalEngine implements LocalEngineContract {
   }
 
   destroy(): AbortablePromise<void> {
-    if (this.destroyed) {
-      return AbortablePromise.resolveValue<void>(undefined);
-    }
-    this.destroyed = true;
-    return AbortablePromise.run<void>(async () => {
-      await this.queue.shutdown();
-      this.imageEncoder.destroy?.();
-    });
+    const shutdown = (this.shutdown ??= this.queue
+      .shutdown()
+      .finally(() => this.imageEncoder.destroy?.()));
+    return AbortablePromise.run(() => shutdown);
   }
 }
 

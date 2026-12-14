@@ -80,6 +80,7 @@ interface OpenDocument {
   readonly render: DocumentRenderService;
   readonly sync: LocalSyncTable | undefined;
   readonly isClosed: () => boolean;
+  closing?: Promise<void>;
   close(): void;
   /** The handles `with()` made, by their facts, so asking twice gives the same one. */
   readonly withFacts: Map<string, LocalDocumentHandle>;
@@ -408,15 +409,27 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   }
 
   close(): AbortablePromise<void> {
+    const closing = this.doc.closing;
+    if (closing) return AbortablePromise.run(() => closing);
     if (this.closed) {
       return AbortablePromise.resolveValue<void>(undefined);
     }
+    const writer = this.doc.queue.checkpointWriter(this.id);
+    if (writer?.callingStore)
+      return AbortablePromise.rejectReason(
+        new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot close its own document'),
+      );
     this.doc.close();
     this.doc.queue.forgetWorkingSets(this.id);
     const docId = this.id;
     const submission = this.queue.enqueue<WorkerResultPayload>({
       buildPack: (jobId: JobId) => wirePack({ kind: 'close', effect: 'close', jobId, docId }),
     });
+    if (writer) {
+      // Cancelling one caller must not cancel the shared close or turn a failed flush into success.
+      const done = (this.doc.closing = submission.then(() => undefined));
+      return AbortablePromise.run(() => done);
+    }
     return AbortablePromise.run<void>(async (signal) => {
       const onAbort = () => submission.abort(signal.reason);
       if (signal.aborted) onAbort();

@@ -7,10 +7,6 @@ import {
   planLocalChange,
   planSyncAnswer,
   stringifySyncChange,
-  type ResourceId,
-  type StoredSyncSubmission,
-  type SyncCheckpoint,
-  type SyncRecord,
   type SyncSubmission,
 } from '@embedpdf/engine-core/runtime';
 import { planSyncCheckpoint, readSyncCheckpoint } from '@embedpdf/engine-core/validation';
@@ -18,60 +14,44 @@ import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync/SyncTracker';
-import type { SyncCheckpointChanges } from '../../services/src/features/sync/internal/SyncCheckpointWriter';
 import { SyncRecordStore } from '../../services/src/features/sync/internal/SyncRecordStore';
 import { MapJournal } from '../../services/src/shared/journaledMap';
 import { LocalEngine } from '../src/LocalEngine';
 import { InlineTransport } from '../src/transport/InlineTransport';
+import { CheckpointWriter } from '../src/worker/CheckpointWriter';
+import { CheckpointRows } from './helpers/CheckpointRows';
+import { withRecovery } from './helpers/withRecovery';
 import { refuse, serverSync } from './helpers/syncHandles';
-
-function install<T>(table: Map<string, T>, changes: ReadonlyMap<string, T | null>) {
-  for (const [key, value] of changes) {
-    if (value === null) table.delete(key);
-    else table.set(key, value);
-  }
-}
-
-/** A store that only sees each transaction's detached batch. */
-class Store {
-  readonly effective = new Map<string, SyncRecord>();
-  readonly held = new Map<string, SyncRecord>();
-  readonly pending = new Map<string, StoredSyncSubmission>();
-  readonly resources: Record<ResourceId, Uint8Array> = {};
-  readonly changes: SyncCheckpointChanges[] = [];
-
-  commit(batch: SyncCheckpointChanges) {
-    this.changes.push(batch);
-    install(this.effective, batch.effective);
-    install(this.held, batch.keptAside);
-    install(this.pending, batch.pending);
-    Object.assign(this.resources, batch.resources);
-    for (const id of batch.released) delete this.resources[id];
-  }
-
-  read(header: SyncCheckpoint): SyncCheckpoint {
-    return structuredClone({
-      ...header,
-      effective: [...this.effective.values()],
-      keptAside: [...this.held.values()],
-      pending: [...this.pending.values()].sort((a, b) => a.position - b.position),
-      resources: this.resources,
-    });
-  }
-}
 
 async function open(prefer: 'wasm' | 'native') {
   const runtime = await createPdfRuntime({ prefer });
   const engine = LocalEngine.fromTransport({ transport: new InlineTransport(runtime) });
   const keep = vi.spyOn(SyncTracker, 'keep');
   const bytes = await readFile(new URL('./fixtures/hello_world.pdf', import.meta.url));
-  const doc = await engine.open(
-    { kind: 'bytes', bytes: new Uint8Array(bytes) },
+  const store = new CheckpointRows();
+  const writer = new CheckpointWriter(
     {
-      sync: 'server',
-      scope: ['*'],
-      identity: { userId: 'ann' },
+      commit: async ({ changes }) => {
+        store.commit(changes);
+        return 'stored';
+      },
     },
+    'owner',
+    'start',
+    5000,
+  );
+  const doc = await withRecovery(
+    () =>
+      engine.open(
+        { kind: 'bytes', bytes: new Uint8Array(bytes) },
+        {
+          sync: 'server',
+          scope: ['*'],
+          identity: { userId: 'ann' },
+        },
+      ),
+    undefined,
+    writer,
   );
   const session = keep.mock.calls[0]![1];
   keep.mockRestore();
@@ -79,19 +59,15 @@ async function open(prefer: 'wasm' | 'native') {
   const page = (await doc.pages.list()).pages[0]!.ref;
   const annotations = doc.page(page).annotations;
   const sync = serverSync(doc);
-  const store = new Store();
-  tracker.trackCheckpoints();
   const initial = tracker.checkpoint('ann', 'start');
   const commit = session.commitTransaction.bind(session);
   let rollback = false;
   vi.spyOn(session, 'commitTransaction').mockImplementation(() => {
-    const batch = tracker.checkpointChanges();
     if (rollback) {
       rollback = false;
       throw new Error('forced rollback');
     }
     commit();
-    if (batch) store.commit(batch);
   });
   const check = async () => {
     const saved = store.read(initial);
