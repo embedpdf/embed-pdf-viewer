@@ -36,6 +36,10 @@ export interface SyncTransferOptions {
 
 type Payload = 'change' | 'answer' | 'snapshot';
 
+// Only snapshot JSON carries these fields. A server can build SyncSnapshot directly from its rows.
+const SYNC_SNAPSHOT_FORMAT = 'embedpdf/sync-snapshot';
+const SYNC_SNAPSHOT_VERSION = 1;
+
 const PAYLOAD_FIELDS: Record<Payload, readonly string[]> = {
   change: ['format', 'version', 'base', 'opId', 'records', 'resources'],
   snapshot: ['base', 'records', 'resources'],
@@ -104,7 +108,7 @@ export async function parseSyncChange(
   return { format, version, base, opId, records, resources };
 }
 
-/** Encode a full snapshot or a server broadcast with all the bytes its records name. */
+/** Encode a full snapshot or a server broadcast as versioned JSON with all referenced bytes. */
 export function stringifySyncSnapshot(
   snapshot: SyncSnapshot,
   options?: SyncTransferOptions,
@@ -113,10 +117,16 @@ export function stringifySyncSnapshot(
   assertEnvelope('snapshot', snapshot);
   const { base, records, resources } = snapshot;
   assertManifest('snapshot', snapshot, sizesOf('snapshot', resources), limits);
-  return JSON.stringify({ base, records, resources: encode(resources) });
+  return JSON.stringify({
+    format: SYNC_SNAPSHOT_FORMAT,
+    version: SYNC_SNAPSHOT_VERSION,
+    base,
+    records,
+    resources: encode(resources),
+  });
 }
 
-/** Read a snapshot for apply(), checking the manifest, size limits and resource hashes. */
+/** Check the snapshot version, manifest, limits and resource hashes, then return the rows for apply(). */
 export async function parseSyncSnapshot(
   text: string,
   options?: SyncTransferOptions,
@@ -184,6 +194,13 @@ function readText(
     throw new EngineError(EngineErrorCode.InvalidArg, `the text is not a sync ${payload}`, {
       cause: error,
     });
+  }
+  if (payload === 'snapshot') {
+    if (!isRecord(value)) invalid(payload, 'it is not an object');
+    const { format, version, ...snapshot } = value;
+    if (format !== SYNC_SNAPSHOT_FORMAT) invalid(payload, 'unknown format');
+    assertSyncVersion(payload, SYNC_SNAPSHOT_VERSION, version);
+    value = snapshot;
   }
   assertEnvelope(payload, value);
   const encoded = value.resources;

@@ -209,12 +209,57 @@ describe('stringifySyncSnapshot and parseSyncSnapshot', () => {
     };
     const text = stringifySyncSnapshot(snapshot);
     expect(JSON.parse(text)).toEqual({
+      format: 'embedpdf/sync-snapshot',
+      version: 1,
       ...snapshot,
       resources: { [await resourceIdOf(drawing)]: 'AQIDBAU=' },
     });
     const parsed = await parseSyncSnapshot(text);
-    expect(parsed).toEqual(snapshot);
+    expect(parsed).toStrictEqual(snapshot);
+    expect(Object.keys(parsed).sort()).toEqual(['base', 'records', 'resources']);
+    expect(() => assertSyncInput(parsed)).not.toThrow();
     expect(Object.values(parsed.resources)[0]).not.toBe(drawing);
+  });
+
+  it('reports an unsupported version before reading records or resources', async () => {
+    const { base } = await change();
+    const future = {
+      format: 'embedpdf/sync-snapshot',
+      version: 2,
+      base,
+      records: [{ type: 'form-value' }],
+    };
+    for (const message of [
+      { ...future, resources: {} },
+      { ...future, extra: true },
+    ]) {
+      await expect(parseSyncSnapshot(JSON.stringify(message))).rejects.toMatchObject({
+        code: EngineErrorCode.InvalidArg,
+        details: { reason: 'unsupported-version', expected: 1, received: 2 },
+      });
+    }
+  });
+
+  it('requires a valid snapshot header only in JSON', async () => {
+    const { base } = await change();
+    const snapshot = { base, records: [], resources: {} };
+    const format = 'embedpdf/sync-snapshot';
+    for (const header of [
+      {},
+      { format },
+      { version: 1 },
+      { format: 'embedpdf/sync-answer', version: 1 },
+      { format, version: null },
+      { format, version: '1' },
+      { format, version: 1.5 },
+    ]) {
+      const reading = parseSyncSnapshot(JSON.stringify({ ...header, ...snapshot }));
+      await expect(reading).rejects.toThrow(invalid);
+      await expect(reading).rejects.not.toHaveProperty('details.reason');
+    }
+    const tagged = { format, version: 1, ...snapshot };
+    expect(() => stringifySyncSnapshot(tagged)).toThrow(invalid);
+    expect(() => assertSyncInput(tagged)).toThrow(invalid);
   });
 
   it('requires exactly the named bytes and keeps change and answer fields out', async () => {

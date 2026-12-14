@@ -208,8 +208,10 @@ answers file contains inputs that must fail decoding. CI runs these same files.
 Keep one confirmed row per key, including deletion rows, so a delayed update cannot
 bring a deleted annotation back. On first connection or after a gap, load a consistent
 snapshot and subscribe from its position in the stream. Use `stringifySyncSnapshot`
-for both the full snapshot and subsequent broadcasts. The JSON contains `base`,
-`records` and `resources`, with each attachment or appearance encoded once as base64.
+for both the full snapshot and subsequent broadcasts. It adds
+`format: 'embedpdf/sync-snapshot'` and `version: 1` to the JSON and encodes each
+attachment or appearance once as base64. Keep building `SyncSnapshot` objects from
+`base`, `records` and `resources` alone.
 
 On the receiving device, process messages in order. Advance your cursor only after
 each call succeeds.
@@ -222,7 +224,12 @@ async function receive(text: string) {
 }
 ```
 
-Parsing checks the transfer limits and verifies each resource against its SHA-256 ID.
+The parser checks the snapshot version before reading records or decoding resources.
+It requires both header fields, checks transfer limits and verifies each resource
+against its SHA-256 ID. The returned object contains only `base`, `records` and
+`resources`. If a server sends a newer version, keep the cursor in place and prompt
+the user to update the app before resuming.
+
 Only accept broadcasts from your trusted server. Applying a broadcast leaves outstanding
 submissions in the queue until their answers arrive. `keyOf(ref)` and `refOf(key)`
 translate between a local annotation and its shared key.
@@ -411,8 +418,8 @@ generation checks, retries, row ordering and resource removal.
   retained data, including manifests, originals and shared resources counted once.
   A full queue rejects the edit with `Conflict` and reason `pending-full`. Deliver
   pending work and retry. A single oversized bundle can fail with `PayloadTooLarge`.
-- Changes, answers and checkpoints each carry a version. An unsupported version gives
-  `InvalidArg` with `details.reason` set to `unsupported-version`. Compare
+- Changes, answers, snapshot JSON and checkpoints each carry a version. An unsupported
+  version gives `InvalidArg` with `details.reason` set to `unsupported-version`. Compare
   `details.expected` and `details.received` to identify the mismatch.
 - A different PDF or saved layer gives `Conflict` with reason `other-version`.
   Inserting, deleting, restoring, moving or rotating pages, flattening and applying
