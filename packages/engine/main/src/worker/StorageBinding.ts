@@ -13,6 +13,7 @@ import {
   type SyncCheckpointChanges,
 } from '@embedpdf/engine-core/runtime';
 import { CheckpointWriter } from './CheckpointWriter';
+import { storageTimeouts } from '../storage/storageTimeouts';
 
 function unavailable(reason: string) {
   return new EngineError(EngineErrorCode.Conflict, 'sync: ' + reason, { details: { reason } });
@@ -33,20 +34,18 @@ export class StorageBinding {
   private phase: SyncRecovery['state'] = 'opening';
   private inside = false;
   readonly timeoutMs: number;
+  readonly restoreTimeoutMs: number;
   readonly recovery: SyncRecovery;
 
   constructor(
     private readonly storage: SyncStorage,
     private readonly userId: string,
   ) {
-    this.timeoutMs = storage.timeoutMs ?? 30000;
-    if (
-      typeof storage.acquire !== 'function' ||
-      !Number.isSafeInteger(this.timeoutMs) ||
-      this.timeoutMs < 1 ||
-      this.timeoutMs > 2147483647
-    )
-      throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage or timeout');
+    const timeouts = storageTimeouts(storage);
+    this.timeoutMs = timeouts.timeoutMs;
+    this.restoreTimeoutMs = timeouts.restoreTimeoutMs;
+    if (typeof storage.acquire !== 'function')
+      throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage');
     const binding = this;
     this.recovery = Object.freeze({
       get state() {

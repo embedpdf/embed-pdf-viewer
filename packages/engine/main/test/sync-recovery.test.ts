@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 import {
   createLocalEngine,
+  indexedDBSyncStorage,
   type LocalEngine,
   type SyncStorage,
   type SyncStorageSession,
@@ -127,6 +128,27 @@ test('only an identified server writer with current access can touch the store',
   });
   await doc.close();
   expect(storage.release).toHaveBeenCalledTimes(1);
+});
+
+test('storage and restore deadlines are validated before acquiring a slot', async () => {
+  const engine = local(),
+    storage = store();
+  const ids = { workspaceId: 'w', documentId: 'd', userId: 'ann' };
+  expect(indexedDBSyncStorage(ids)).toMatchObject({ timeoutMs: 30000, restoreTimeoutMs: 120000 });
+  expect(indexedDBSyncStorage({ ...ids, timeoutMs: 150, restoreTimeoutMs: 900 })).toMatchObject({
+    timeoutMs: 150,
+    restoreTimeoutMs: 900,
+  });
+  for (const key of ['timeoutMs', 'restoreTimeoutMs']) {
+    for (const ms of [0, -1, 0.1, Infinity, 2147483648]) {
+      const bad = { [key]: ms };
+      expect(() => indexedDBSyncStorage({ ...ids, ...bad })).toThrowError(/timeout/);
+      await expect(
+        engine.open(input(), { ...options, syncStorage: { ...storage, ...bad } }),
+      ).rejects.toMatchObject({ code: 'InvalidArg' });
+    }
+  }
+  expect(storage.acquire).not.toHaveBeenCalled();
 });
 
 test.each(['wasm', 'native'] as const)(

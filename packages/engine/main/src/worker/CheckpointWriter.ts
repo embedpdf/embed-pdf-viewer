@@ -39,20 +39,10 @@ export class CheckpointWriter {
     private readonly store: SyncStorageSession,
     private readonly owner: string,
     private generation: string,
-    /** Bound each wait separately, first the worker reply and then the store decision. */
-    readonly timeoutMs: number,
+    private readonly timeoutMs: number,
   ) {
-    if (
-      !owner ||
-      !generation ||
-      !Number.isSafeInteger(timeoutMs) ||
-      timeoutMs < 1 ||
-      timeoutMs > 2147483647
-    )
-      throw new EngineError(
-        EngineErrorCode.InvalidArg,
-        'sync: invalid checkpoint claim or timeout',
-      );
+    if (!owner || !generation)
+      throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid checkpoint claim');
   }
 
   get canRetry(): boolean {

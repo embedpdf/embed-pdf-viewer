@@ -107,10 +107,15 @@ async function device(prefer: 'wasm' | 'native', worker = false, timeout = 5000,
       };
     },
   };
-  const reopen = () =>
+  const reopen = (deadlines: Pick<SyncStorage, 'timeoutMs' | 'restoreTimeoutMs'> = {}) =>
     engine.open(
       { kind: 'bytes', bytes: bytes.slice(), id: 'a' },
-      { sync: 'server', identity: { userId: 'ann' }, scope: ['*'], syncStorage },
+      {
+        sync: 'server',
+        identity: { userId: 'ann' },
+        scope: ['*'],
+        syncStorage: { ...syncStorage, ...deadlines },
+      },
     );
   const doc = await reopen();
   const page = (await doc.pages.list()).pages[0]!.ref;
@@ -603,6 +608,39 @@ test('a native rollback publishes nothing and retrying the same operation stores
     expect(store.attempts).toHaveLength(1);
     expect(store.rows.pending.size).toBe(1);
     expect((await annotations.list()).annotations).toEqual([created.annotation]);
+  } finally {
+    await engine.destroy();
+  }
+});
+
+test('a timed-out restore leaves the previous generation available for a slower reopen', async () => {
+  const subscribe = InlineTransport.prototype.onMessage;
+  let delay = false;
+  vi.spyOn(InlineTransport.prototype, 'onMessage').mockImplementationOnce(function (
+    this: InlineTransport,
+    handler,
+  ) {
+    return subscribe.call(this, (msg) => {
+      if (delay && msg.kind === 'resolve' && msg.result.tag === 'sync.restore')
+        setTimeout(() => handler(msg), 80);
+      else handler(msg);
+    });
+  });
+  const { engine, doc, store, sync, annotations, reopen } = await device('native');
+  try {
+    await annotations.create(square);
+    const pending = await sync.pending();
+    await doc.close();
+    const previous = store.generation;
+    delay = true;
+    await expect(reopen({ restoreTimeoutMs: 20 })).rejects.toMatchObject({
+      details: { reason: 'restore-timeout' },
+    });
+    expect(store.generation).toBe(previous);
+    const again = await reopen({ timeoutMs: 20, restoreTimeoutMs: 1000 });
+    expect(await serverSync(again).pending()).toEqual(pending);
+    expect(store.generation).not.toBe(previous);
+    await again.close();
   } finally {
     await engine.destroy();
   }

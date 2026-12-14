@@ -376,14 +376,28 @@ export class WorkerQueue implements JobQueue {
       job.sent = true;
       this.inFlight += 1;
       if (job.waitsForReads && writer) {
-        // A missing reply may mean the worker committed. Fence this handle and
-        // ignore a late reply, but do not strand other documents in the queue.
-        job.replyTimer = setTimeout(() => {
-          this.inFlight--;
-          this.remove(job);
-          job.reject(writer.stop());
-          this.tick();
-        }, writer.timeoutMs);
+        // A restore precedes the claim, so abandoning that open leaves storage untouched.
+        // A missing mutation reply may mean the worker committed. Fence the live handle.
+        const restoring = job.pack?.payload.kind === 'sync.restore';
+        job.replyTimer = setTimeout(
+          () => {
+            this.inFlight--;
+            this.remove(job);
+            job.reject(
+              restoring
+                ? new EngineError(
+                    EngineErrorCode.Conflict,
+                    'sync: timed out restoring the checkpoint',
+                    {
+                      details: { reason: 'restore-timeout' },
+                    },
+                  )
+                : writer.stop(),
+            );
+            this.tick();
+          },
+          restoring ? writer.restoreTimeoutMs : writer.timeoutMs,
+        );
       }
       try {
         this.transport.send(job.pack!);

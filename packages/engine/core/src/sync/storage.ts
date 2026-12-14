@@ -37,8 +37,10 @@ export interface SyncStorage {
   acquire(scope: SyncCheckpointScope, signal: AbortSignal): Promise<SyncStorageSession | null>;
   /** Refuse an absent slot if the application knows a generation should exist. */
   readonly requireExisting?: boolean;
-  /** Deadline for each storage operation and worker mutation in milliseconds. Defaults to 30 seconds. */
+  /** Deadline per storage call, retry decision and normal worker mutation. Defaults to 30 seconds. */
   readonly timeoutMs?: number;
+  /** Deadline in milliseconds for the worker to restore a loaded checkpoint. Defaults to 120 seconds. */
+  readonly restoreTimeoutMs?: number;
 }
 
 /** Shared by every view of one storage-backed document. */

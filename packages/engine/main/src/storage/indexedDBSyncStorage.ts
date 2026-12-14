@@ -19,13 +19,18 @@ import {
   type StoredSyncSubmission,
 } from '@embedpdf/engine-core/runtime';
 
+import { storageTimeouts } from './storageTimeouts';
+
 /** Create a separate store binding for each authenticated account and document. */
 export interface IndexedDBSyncStorageOptions {
   readonly workspaceId: string;
   readonly documentId: string;
   readonly userId: string;
   readonly requireExisting?: boolean;
+  /** Per storage call, retry decision and normal worker mutation. Defaults to 30 seconds. */
   readonly timeoutMs?: number;
+  /** Worker deadline in milliseconds for restoring the loaded checkpoint. Defaults to 120 seconds. */
+  readonly restoreTimeoutMs?: number;
 }
 
 export interface IndexedDBSyncStorage extends SyncStorage {
@@ -242,17 +247,10 @@ async function reserve(slot: string, signal: AbortSignal): Promise<(() => void) 
  * An absent slot may also mean the browser evicted site data. Use requireExisting if known.
  */
 export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): IndexedDBSyncStorage {
-  const { workspaceId, documentId, userId, requireExisting, timeoutMs = 30000 } = options;
-  if (
-    [workspaceId, documentId, userId].some((id) => typeof id !== 'string' || !id.trim()) ||
-    !Number.isSafeInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 2147483647
-  )
-    throw new EngineError(
-      EngineErrorCode.InvalidArg,
-      'sync: invalid storage identifiers or timeout',
-    );
+  const { workspaceId, documentId, userId, requireExisting } = options;
+  const { timeoutMs, restoreTimeoutMs } = storageTimeouts(options);
+  if ([workspaceId, documentId, userId].some((id) => typeof id !== 'string' || !id.trim()))
+    throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage identifiers');
   const key = (base: SyncBase) =>
     JSON.stringify([
       workspaceId,
@@ -289,6 +287,7 @@ export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): Inde
 
   return {
     timeoutMs,
+    restoreTimeoutMs,
     requireExisting,
     async acquire(
       input: SyncCheckpointScope,
