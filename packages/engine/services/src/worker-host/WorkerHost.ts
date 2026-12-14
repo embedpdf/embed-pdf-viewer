@@ -328,6 +328,16 @@ function isPageRender(job: PageSpaceJob): job is HeldPageRender {
  */
 export class WorkerHost {
   private readonly sessions = new Map<string, DocumentSession>();
+  /** A change must not answer retries or evict older undo records until its transaction commits. */
+  private readonly stagedChanges = new WeakMap<
+    DocumentSession,
+    {
+      readonly opId: string;
+      readonly fingerprint: string;
+      readonly result: KeptResult;
+      readonly record: ChangeRecord | null;
+    }
+  >();
   /** The sync a locked session keeps once it is unlocked, by session key. */
   private readonly lockedSync = new Map<string, SyncOpenRequest>();
   private readonly baseDocuments: BaseDocumentRegistry;
@@ -846,7 +856,7 @@ export class WorkerHost {
             `unknown request kind: ${(msg as WorkerRequest).kind}`,
           );
       }
-      if (transacted?.inTransaction()) transacted.commitTransaction();
+      if (transacted?.inTransaction()) this.commitWrite(transacted);
       sync?.endJob(true);
       this.resolve(msg, resultPack);
     } catch (err) {
@@ -858,6 +868,7 @@ export class WorkerHost {
       }
       sync?.endJob(!dropped);
       const error: SerializedEngineError = serializeError(err);
+      if (transacted) this.settleChange(transacted, error);
       // Reject envelopes never carry binary; explicit EMPTY_TRANSFER
       // documents that intent.
       this.post(wirePack({ kind: 'reject', jobId: msg.jobId, error }, EMPTY_TRANSFER));
@@ -1624,10 +1635,23 @@ export class WorkerHost {
     return prior.result as ChangeResult<C>;
   }
 
-  /**
-   * Runs a change and keeps its answer under `opId`: the result and the record
-   * that undoes it, or a refusal the change keeps (see `isKeptRefusal`).
-   */
+  private commitWrite(session: DocumentSession): void {
+    session.commitTransaction();
+    this.settleChange(session);
+  }
+
+  /** A failed commit can itself be a refusal the caller must get again, such as a full layer. */
+  private settleChange(session: DocumentSession, error?: SerializedEngineError): void {
+    const change = this.stagedChanges.get(session);
+    if (!change) return;
+    this.stagedChanges.delete(session);
+    const { opId, fingerprint, result, record } = change;
+    const ledger = changeLedgerOf(session);
+    if (!error) ledger.keepApplied(opId, fingerprint, result, record);
+    else if (isKeptRefusal(error.code)) ledger.keepRefused(opId, fingerprint, error);
+  }
+
+  /** Stage a success for commit. A refusal during the change already has its final answer. */
   private recorded<C extends PdfCoordinates | PageCoordinates>(
     session: DocumentSession,
     opId: string,
@@ -1646,12 +1670,12 @@ export class WorkerHost {
       sync?.noteChange(opId, applied.items, signal, space);
       const result = resultOf(session, applied);
       // Kept in the space it answers in (KeptResult).
-      ledger.keepApplied(
+      this.stagedChanges.set(session, {
         opId,
         fingerprint,
-        result as KeptResult,
-        result.meta.undoable ? applied.record : null,
-      );
+        result: result as KeptResult,
+        record: result.meta.undoable ? applied.record : null,
+      });
       return result;
     } catch (err) {
       if (EngineError.is(err) && isKeptRefusal(err.code)) {
@@ -2906,7 +2930,7 @@ export class WorkerHost {
     // The write is done and read back: keep it. Nothing after this point
     // can abort it; a failure from here on (the layer save) leaves a
     // committed write that the caller must not mistake for a refused one.
-    if (session.inTransaction()) session.commitTransaction();
+    if (session.inTransaction()) this.commitWrite(session);
     // A final change ends undo for itself and everything before it.
     if (FINAL_CHANGES.has(payload.tag)) changeLedgerOf(session).endUndo();
     // Every successful write funnels through here. Forms mutators

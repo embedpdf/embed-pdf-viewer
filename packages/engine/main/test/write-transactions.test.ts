@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   EngineError,
   EngineErrorCode,
+  OBJECT_NUMBER_CEILING,
   measureFromKnownLength,
   type AnnotationRef,
   type AttachmentRef,
@@ -35,10 +36,11 @@ import { InlineTransport } from '../src/transport/InlineTransport';
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) => readFile(resolve(here, 'fixtures', name));
 
-/** The runtime, with one native call made to throw once when armed, after `skip` calls go through. */
+/** Force a native call to throw or return a number once, after `skip` calls go through. */
 function failing(runtime: PdfRuntimeModule) {
   let armed: string | null = null;
   let skip = 0;
+  let forcedNumber: number | undefined;
   let fired = false;
   const fn = new Proxy(runtime.fn, {
     get(target, name, receiver) {
@@ -51,14 +53,16 @@ function failing(runtime: PdfRuntimeModule) {
         }
         armed = null;
         fired = true;
+        if (forcedNumber !== undefined) return forcedNumber;
         throw new Error(`forced failure in ${String(name)}`);
       };
     },
   });
   return {
     runtime: Object.create(runtime, { fn: { value: fn } }) as PdfRuntimeModule,
-    arm(name: string, calls = 0) {
+    arm(name: string, calls = 0, returnValue?: number) {
       armed = name;
+      forcedNumber = returnValue;
       skip = calls;
       fired = false;
     },
@@ -100,6 +104,100 @@ describe.each(['wasm', 'native'] as const)(
       return { fault, engine, doc, firstPage };
     }
 
+    test('a direct create can retry the same operation id after rollback', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const opId = 'retry-create';
+        const create = () => page.create({ subtype: 'square', box: rect(20) }, { opId });
+        fault.arm('EPDFLayer_IsInTransaction');
+        await expect(create()).rejects.toThrow('forced failure');
+        expect((await page.list()).annotations).toHaveLength(0);
+        expect((await doc.sync.snapshot()).records).toHaveLength(0);
+        await expect(doc.apply({ undoOf: opId })).rejects.toMatchObject({
+          code: EngineErrorCode.UndoUnavailable,
+        });
+
+        const created = await create();
+        expect((await page.list()).annotations).toEqual([created.annotation]);
+        expect((await doc.sync.snapshot()).records).toHaveLength(1);
+        expect((await create()).annotation.ref).toEqual(created.annotation.ref);
+        expect((await page.list()).annotations).toHaveLength(1);
+        await doc.apply({ undoOf: opId });
+        expect((await page.list()).annotations).toHaveLength(0);
+      } finally {
+        await engine.destroy();
+      }
+    });
+
+    test('a refusal at commit is kept instead of the staged success', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const create = (opId: string) =>
+          page.create({ subtype: 'square', box: rect(20) }, { opId });
+        fault.arm('EPDFLayer_GetLastObjectNumber', 0, OBJECT_NUMBER_CEILING + 1);
+        await expect(create('full')).rejects.toMatchObject({ code: EngineErrorCode.LayerFull });
+        expect(fault.fired()).toBe(true);
+        // The native call now succeeds. Only a new operation can use it.
+        await expect(create('full')).rejects.toMatchObject({ code: EngineErrorCode.LayerFull });
+        expect((await page.list()).annotations).toHaveLength(0);
+        expect((await doc.sync.snapshot()).records).toHaveLength(0);
+        await create('next');
+        expect((await page.list()).annotations).toHaveLength(1);
+      } finally {
+        await engine.destroy();
+      }
+    });
+
+    test('undo and redo can each retry a rolled back change and replay a committed one', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const created = await page.create({ subtype: 'square', box: rect(20) });
+        let undoOf = created.meta.opId;
+        for (const [opId, count] of [
+          ['undo', 0],
+          ['redo', 1],
+        ] as const) {
+          const apply = () => doc.apply({ undoOf }, { opId });
+          const before = await doc.sync.snapshot();
+          fault.arm('EPDFLayer_IsInTransaction');
+          await expect(apply()).rejects.toThrow('forced failure');
+          expect(await doc.sync.snapshot()).toEqual(before);
+          expect((await page.list()).annotations).toHaveLength(1 - count);
+          const result = await apply();
+          expect((await page.list()).annotations).toHaveLength(count);
+          const after = await doc.sync.snapshot();
+          expect(after.records[0]!.rev.n).toBe(before.records[0]!.rev.n + 1);
+          expect(await apply()).toEqual(result);
+          expect(await doc.sync.snapshot()).toEqual(after);
+          undoOf = opId;
+        }
+      } finally {
+        await engine.destroy();
+      }
+    });
+
+    test('a rolled back no-op cannot reserve the operation id of a later edit', async () => {
+      const { fault, engine, doc, firstPage } = await open();
+      try {
+        const page = doc.page(firstPage).annotations;
+        const created = await page.create({ subtype: 'square', box: rect(20) });
+        await page.update(created.annotation.ref, { contents: 'changed' });
+        const skip = () => doc.apply({ undoOf: created.meta.opId }, { opId: 'skip' });
+        fault.arm('EPDFLayer_IsInTransaction');
+        await expect(skip()).rejects.toThrow('forced failure');
+        await expect(doc.apply({ undoOf: 'skip' })).rejects.toMatchObject({
+          code: EngineErrorCode.UndoUnavailable,
+        });
+        expect((await skip()).items[0]?.type).toBe('skipped');
+        expect((await doc.apply({ undoOf: 'skip' })).items).toEqual([]);
+      } finally {
+        await engine.destroy();
+      }
+    });
+
     test('a failed batch before the first sync call preserves earlier records and can retry', async () => {
       const { fault, engine, doc, firstPage } = await open();
       try {
@@ -111,23 +209,26 @@ describe.each(['wasm', 'native'] as const)(
         });
         const before = await page.list();
         const batch = () =>
-          doc.apply({
-            ops: [
-              { type: 'annotations.update', ref: note.ref, patch: { contents: 'after' } },
-              {
-                type: 'annotations.create',
-                page: firstPage,
-                data: {
-                  subtype: 'file-attachment',
-                  rect: rect(50),
-                  file: { name: 'child.bin' },
-                  reply: { to: note.ref },
+          doc.apply(
+            {
+              ops: [
+                { type: 'annotations.update', ref: note.ref, patch: { contents: 'after' } },
+                {
+                  type: 'annotations.create',
+                  page: firstPage,
+                  data: {
+                    subtype: 'file-attachment',
+                    rect: rect(50),
+                    file: { name: 'child.bin' },
+                    reply: { to: note.ref },
+                  },
+                  resources: { file: new Uint8Array([0, 1, 2, 3]) },
                 },
-                resources: { file: new Uint8Array([0, 1, 2, 3]) },
-              },
-              { type: 'annotations.delete', ref: note.ref },
-            ],
-          });
+                { type: 'annotations.delete', ref: note.ref },
+              ],
+            },
+            { opId: 'retry-batch' },
+          );
         fault.arm('EPDFLayer_IsInTransaction');
         await expect(batch()).rejects.toThrow();
         expect(fault.fired()).toBe(true);
