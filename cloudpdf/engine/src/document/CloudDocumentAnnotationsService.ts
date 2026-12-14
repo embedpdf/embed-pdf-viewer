@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   annotationImportFacts,
@@ -77,7 +78,11 @@ export class CloudDocumentAnnotationsService implements Omit<
     const { pages } = options;
     if (pages !== undefined) {
       return AbortablePromise.run<AnnotationList>(async (signal) =>
-        concatAnnotationLists(await Promise.all(pages.map((page) => this.readPage(page, signal)))),
+        concatAnnotationLists(
+          await Promise.all(
+            snapshotData(pages, 'annotations.list').map((page) => this.readPage(page, signal)),
+          ),
+        ),
       );
     }
     return AbortablePromise.run<AnnotationList>(async (signal) => {
@@ -136,6 +141,7 @@ export class CloudDocumentAnnotationsService implements Omit<
       );
     }
     return AbortablePromise.run<AnnotationBundle>(async (signal) => {
+      selection = snapshotData(selection, 'annotations.export');
       const read = async (s: AbortSignal): Promise<FormData> => {
         const manifest = await this.manifest.get(s);
         const path = this.exportPathAt(manifest, selection);
@@ -185,7 +191,8 @@ export class CloudDocumentAnnotationsService implements Omit<
     }
     return AbortablePromise.run<AnnotationImportResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'annotations.import', bundle, options };
+      return this.writes.run(opId, signal, request, async (write, { bundle, options }) => {
         const { resources, ...rest } = bundle;
         const sizes = new Map(Object.entries(resources).map(([id, bytes]) => [id, bytes.length]));
         assertAnnotationBundleManifest(bundle, sizes, await this.importLimits());

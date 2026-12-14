@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   deletedAnnotationsOf,
@@ -132,6 +133,7 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
       );
     }
     return AbortablePromise.run<AnnotationAppearanceImagesResult>(async (signal) => {
+      options = snapshotData(options, 'annotations.renderAppearances');
       checkImageQuality(options.quality);
       // The cloud appearance endpoint is always content-addressed, so the URL
       // must carry an explicit network format (PNG/WebP). Default to WebP when
@@ -273,7 +275,8 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
       this.writes.run(
         opId,
         signal,
-        async (write) => {
+        { kind: 'annotations.create', data, resources },
+        async (write, { data, resources }) => {
           // Without resources the request is the plain JSON POST of the data;
           // with them it is multipart (see `buildAnnotationMutationForm`).
           const wireResources = await resolveAnnotationResources(resources);
@@ -328,11 +331,16 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
       encodeAnnotKey(ref),
     );
     return AbortablePromise.run<AnnotationUpdateResult>((signal) =>
-      this.writes.run(opId, signal, async (write) => {
-        const wireResources = await resolveAnnotationResources(resources);
-        const result = await this.patchMutation(write, path, { patch }, wireResources, signal);
-        return this.absorbMutation(opId, result, 'annotations.updated');
-      }),
+      this.writes.run(
+        opId,
+        signal,
+        { kind: 'annotations.update', patch, resources },
+        async (write, { patch, resources }) => {
+          const wireResources = await resolveAnnotationResources(resources);
+          const result = await this.patchMutation(write, path, { patch }, wireResources, signal);
+          return this.absorbMutation(opId, result, 'annotations.updated');
+        },
+      ),
     );
   }
 
@@ -385,7 +393,7 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
       encodeAnnotKey(ref),
     );
     return AbortablePromise.run<AnnotationDeleteResult>((signal) =>
-      this.writes.run(opId, signal, async (write) => {
+      this.writes.run(opId, signal, { kind: 'annotations.delete' }, async (write) => {
         const result = await write.send((sent) =>
           this.http.deleteJson(
             path,
@@ -429,25 +437,30 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
     }
     const path = wirePaths.layerPageAnnotationsReorder(this.docId, this.layerName, this.pageRef);
     return AbortablePromise.run<AnnotationReorderResult>((signal) =>
-      this.writes.run(opId, signal, async (write) => {
-        const result = await write.send((sent) =>
-          this.http.postJson(
-            path,
-            { refs, position },
-            (raw) => AnnotationReorderResultSchema.parse(raw),
-            signal,
-            sent,
-          ),
-        );
-        // A reorder moves only the annotations: widgets have their own order.
-        this.manifest.apply(result.meta, ['annotations']);
-        this.publisher.publishWrite(opId, {
-          type: 'annotations.reordered',
-          page: this.pageRef,
-          ...result,
-        });
-        return result;
-      }),
+      this.writes.run(
+        opId,
+        signal,
+        { kind: 'annotations.reorder', refs, position },
+        async (write, { refs, position }) => {
+          const result = await write.send((sent) =>
+            this.http.postJson(
+              path,
+              { refs, position },
+              (raw) => AnnotationReorderResultSchema.parse(raw),
+              signal,
+              sent,
+            ),
+          );
+          // A reorder moves only the annotations: widgets have their own order.
+          this.manifest.apply(result.meta, ['annotations']);
+          this.publisher.publishWrite(opId, {
+            type: 'annotations.reordered',
+            page: this.pageRef,
+            ...result,
+          });
+          return result;
+        },
+      ),
     );
   }
 
@@ -479,24 +492,29 @@ export class CloudPageAnnotationsService implements PageAnnotationsService {
     }
     const path = wirePaths.layerPageAnnotationsFlatten(this.docId, this.layerName, this.pageRef);
     return AbortablePromise.run<AnnotationFlattenResult>((signal) =>
-      this.writes.run(opId, signal, async (write) => {
-        const result = await write.send((sent) =>
-          this.http.postJson(
-            path,
-            { refs, usage },
-            (raw) => AnnotationFlattenResultSchema.parse(raw),
-            signal,
-            sent,
-          ),
-        );
-        // Nothing applied comes back without a cache delta: no artifact, no
-        // coherence bump, no event.
-        if (result.meta.cacheDelta === null) return result;
-        // Flatten bakes annotations and form fields into page content.
-        this.manifest.apply(result.meta, ['content', 'annotations', 'forms']);
-        this.publisher.publishWrite(opId, { type: 'annotations.flattened', ...result });
-        return result;
-      }),
+      this.writes.run(
+        opId,
+        signal,
+        { kind: 'annotations.flatten', refs },
+        async (write, { refs }) => {
+          const result = await write.send((sent) =>
+            this.http.postJson(
+              path,
+              { refs, usage },
+              (raw) => AnnotationFlattenResultSchema.parse(raw),
+              signal,
+              sent,
+            ),
+          );
+          // Nothing applied comes back without a cache delta: no artifact, no
+          // coherence bump, no event.
+          if (result.meta.cacheDelta === null) return result;
+          // Flatten bakes annotations and form fields into page content.
+          this.manifest.apply(result.meta, ['content', 'annotations', 'forms']);
+          this.publisher.publishWrite(opId, { type: 'annotations.flattened', ...result });
+          return result;
+        },
+      ),
     );
   }
 

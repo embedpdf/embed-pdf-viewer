@@ -205,10 +205,13 @@ export function runSearchConformance(
     test('a cursor replayed against a different query is rejected', async () => {
       const doc = await openFixture(engine, options);
       try {
-        const first = await doc.search.query({
+        const limit = { pages: 1 };
+        const pending = doc.search.query({
           text: fixture.presentLiteral,
-          limit: { pages: 1 },
+          limit,
         });
+        limit.pages = 1000;
+        const first = await pending;
         expect(first.nextCursor !== null).toBe(true);
         let caught: unknown;
         try {

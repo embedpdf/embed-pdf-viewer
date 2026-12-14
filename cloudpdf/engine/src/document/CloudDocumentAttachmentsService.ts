@@ -85,17 +85,18 @@ export class CloudDocumentAttachmentsService implements Omit<
         new EngineError(EngineErrorCode.DocNotOpen, `document ${this.docId} is closed`),
       );
     }
+    const { key } = ref;
     return AbortablePromise.run<Uint8Array>(async (signal) => {
       const buildPath = async (s: AbortSignal): Promise<string> => {
         const manifest = await this.manifest.get(s);
         // Same plane switch as list(): the byte leaf shares too.
         const pin = tokenPinOf('attachments', manifest.engine);
         return planesInherited(manifest, ['attachments'])
-          ? wirePaths.docAttachmentFile(this.docId, ref.key, manifest.attachmentsVersion, pin)
+          ? wirePaths.docAttachmentFile(this.docId, key, manifest.attachmentsVersion, pin)
           : wirePaths.layerAttachmentFile(
               this.docId,
               this.layerName,
-              ref.key,
+              key,
               manifest.attachmentsVersion,
               pin,
             );

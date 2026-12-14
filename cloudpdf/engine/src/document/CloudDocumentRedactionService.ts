@@ -45,7 +45,8 @@ export class CloudDocumentRedactionService implements DocumentRedactionService {
     }
     return AbortablePromise.run<RedactionApplyResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'redaction.apply', scope };
+      return this.writes.run(opId, signal, request, async (write, { scope }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerRedactionsApply(this.docId, this.layerName),

@@ -2,6 +2,7 @@ import {
   opIdOf,
   resolveSignatureAppearance,
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   deletedFieldOf,
@@ -171,7 +172,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormSetValueResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.setValue', ref, value };
+      return this.writes.run(opId, signal, request, async (write, { ref, value }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormFieldValue(this.docId, this.layerName, encodeFieldRefKey(ref)),
@@ -195,7 +197,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     const refs = fields === undefined ? undefined : Array.isArray(fields) ? fields : [fields];
     return AbortablePromise.run<FormResetResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.reset', refs };
+      return this.writes.run(opId, signal, request, async (write, { refs }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormReset(this.docId, this.layerName),
@@ -226,6 +229,7 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     const rejected = this.rejectIfClosed<FormBundle>();
     if (rejected) return rejected;
     return AbortablePromise.run<FormBundle>(async (signal) => {
+      selection = snapshotData(selection, 'forms.export');
       const read = async (s: AbortSignal): Promise<FormData> => {
         const manifest = await this.manifest.get(s);
         const path = this.exportPathAt(manifest, selection);
@@ -270,7 +274,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormImportResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.import', bundle, options };
+      return this.writes.run(opId, signal, request, async (write, { bundle, options }) => {
         // Checked first: what the server lacks is asked of a bundle that is one.
         const manifest = await this.checkedManifest(bundle);
         // A server older than purposes or placeholders would drop one without
@@ -324,7 +329,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormValuesImportResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.importValues', bundle, options };
+      return this.writes.run(opId, signal, request, async (write, { bundle, options }) => {
         const body: FormValuesImportBody = {
           bundle: await this.checkedManifest(bundle),
           options: options.attribution !== undefined ? { attribution: options.attribution } : {},
@@ -369,10 +375,12 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     return AbortablePromise.run<FormFieldCreateResult>(async (signal) => {
       const opId = opIdOf(options);
       const { objectNumber, widgetObjectNumbers } = options;
+      const request = { kind: 'forms.create', draft, widgetObjectNumbers };
       return this.writes.run(
         opId,
         signal,
-        async (write) => {
+        request,
+        async (write, { draft, widgetObjectNumbers }) => {
           const result = await write.send((sent) =>
             this.http.postJson(
               withObjectNumbers(wirePaths.layerFormFields(this.docId, this.layerName), {
@@ -405,7 +413,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (lacking) return AbortablePromise.rejectReason(lacking);
     return AbortablePromise.run<FormFieldUpdateResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.update', ref, patch };
+      return this.writes.run(opId, signal, request, async (write, { ref, patch }) => {
         const result = await write.send((sent) =>
           this.http.patchJson(
             wirePaths.layerFormFieldByKey(this.docId, this.layerName, encodeFieldRefKey(ref)),
@@ -429,7 +438,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormFieldUpdateResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.setSignatureAppearance', ref, appearance };
+      return this.writes.run(opId, signal, request, async (write, { ref, appearance }) => {
         const path = wirePaths.layerFormFieldSignatureAppearance(
           this.docId,
           this.layerName,
@@ -461,7 +471,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormFieldDeleteResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.delete', ref };
+      return this.writes.run(opId, signal, request, async (write, { ref }) => {
         const result = await write.send((sent) =>
           this.http.deleteJson(
             wirePaths.layerFormFieldByKey(this.docId, this.layerName, encodeFieldRefKey(ref)),
@@ -493,10 +504,12 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     return AbortablePromise.run<FormWidgetLinkResult>(async (signal) => {
       const opId = opIdOf(options);
       const { objectNumber, splitObjectNumber } = options;
+      const request = { kind: 'forms.addWidget', ref, placement };
       return this.writes.run(
         opId,
         signal,
-        async (write) => {
+        request,
+        async (write, { ref, placement }) => {
           const result = await write.send((sent) =>
             this.http.postJson(
               withObjectNumbers(
@@ -525,7 +538,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormWidgetLinkResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.removeWidget', ref, widget };
+      return this.writes.run(opId, signal, request, async (write, { ref, widget }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormFieldWidgetsDetach(
@@ -555,7 +569,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (lacking) return AbortablePromise.rejectReason(lacking);
     return AbortablePromise.run<FormWidgetUpdateResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.updateWidget', widget, patch };
+      return this.writes.run(opId, signal, request, async (write, { widget, patch }) => {
         const result = await write.send((sent) =>
           this.http.patchJson(
             wirePaths.layerFormWidget(
@@ -583,7 +598,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormWidgetDeleteResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.deleteWidget', widget };
+      return this.writes.run(opId, signal, request, async (write, { widget }) => {
         const result = await write.send((sent) =>
           this.http.deleteJson(
             wirePaths.layerFormWidget(
@@ -611,7 +627,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormCalculationsReorderResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.reorderCalculations', fields, position };
+      return this.writes.run(opId, signal, request, async (write, { fields, position }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormCalculationsReorder(this.docId, this.layerName),
@@ -644,7 +661,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     }
     return AbortablePromise.run<FormWidgetsReorderResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.reorderWidgets', widgets, position, page };
+      return this.writes.run(opId, signal, request, async (write, { widgets, position, page }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormWidgetsReorder(this.docId, this.layerName, page),
@@ -664,7 +682,8 @@ export class CloudDocumentFormsService implements Omit<DocumentFormsService, For
     if (rejected) return rejected;
     return AbortablePromise.run<FormRepairResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'forms.repair', options };
+      return this.writes.run(opId, signal, request, async (write, { options }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerFormRepair(this.docId, this.layerName),

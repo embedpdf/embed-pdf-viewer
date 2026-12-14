@@ -268,6 +268,12 @@ const result = await withTemporaryInput(ref, (field) =>
 expect(result.field.name).toBe('city');
 ```
 
+Run input ownership cases in the shared engine conformance suites. Cover a
+direct write and a queued `document.apply()` using the same draft. Check
+the first answer and read back the final value. Include a deferred read
+and a changed array of targets. For a cloud retry, check the data on both
+attempts.
+
 Use structured cloning with the actual transfer list at the worker boundary,
 as in `packages/engine/main/test/browser-worker-transport.test.ts`. Check
 nested proxies, which buffers move, an invalid value with its path and a
