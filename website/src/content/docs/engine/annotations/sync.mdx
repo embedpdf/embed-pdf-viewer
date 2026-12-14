@@ -147,7 +147,7 @@ even on a retry.
 
 ```ts
 import { createHash } from 'node:crypto';
-import { parseSyncChange, stringifySyncAnswer } from '@embedpdf/engine-core';
+import { parseSyncChange, stringifySyncAnswer, stringifySyncSnapshot } from '@embedpdf/engine-core';
 import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
 
 async function submit(user, workspaceId, documentId, submissionId, body) {
@@ -175,7 +175,7 @@ async function submit(user, workspaceId, documentId, submissionId, body) {
 
     if (stored.records.length) {
       await tx.upsertRowsAndResources(doc, stored);
-      await tx.enqueueBroadcast(doc, stored);
+      await tx.enqueueBroadcast(doc, stringifySyncSnapshot(stored));
     }
     const response = stringifySyncAnswer(answer);
     await tx.saveSubmission(key, { writer: author.identity.userId, fingerprint, response, refused });
@@ -184,8 +184,11 @@ async function submit(user, workspaceId, documentId, submissionId, body) {
 }
 ```
 
-Deliver queued broadcasts after commit. Each accepted key advances its own server
-revision by one. Repeating the request above returns the original answer even
+Deliver queued broadcasts after commit. Each message contains the accepted rows and
+all their resources. The answer goes only to the sender and can omit bytes it already
+has. Each accepted key advances its own server revision by one.
+
+Repeating the request above returns the original answer even
 after a later edit. Reusing the ID with a different body fails. Keep the saved
 answer for as long as a client might retry.
 
@@ -204,9 +207,25 @@ answers file contains inputs that must fail decoding. CI runs these same files.
 
 Keep one confirmed row per key, including deletion rows, so a delayed update cannot
 bring a deleted annotation back. On first connection or after a gap, load a consistent
-snapshot and subscribe from its position in the stream. Pass the snapshot and subsequent
-broadcasts to `sync.apply()`. Advance your cursor only after each call succeeds.
-`keyOf(ref)` and `refOf(key)` translate between a local annotation and its shared key.
+snapshot and subscribe from its position in the stream. Use `stringifySyncSnapshot`
+for both the full snapshot and subsequent broadcasts. The JSON contains `base`,
+`records` and `resources`, with each attachment or appearance encoded once as base64.
+
+On the receiving device, process messages in order. Advance your cursor only after
+each call succeeds.
+
+```ts
+import { parseSyncSnapshot } from '@embedpdf/engine';
+
+async function receive(text: string) {
+  await sync.apply(await parseSyncSnapshot(text));
+}
+```
+
+Parsing checks the transfer limits and verifies each resource against its SHA-256 ID.
+Only accept broadcasts from your trusted server. Applying a broadcast leaves outstanding
+submissions in the queue until their answers arrive. `keyOf(ref)` and `refOf(key)`
+translate between a local annotation and its shared key.
 
 In server order, `snapshot()` contains only confirmed rows. If the server saved Ann's edit
 but the answer was lost, Ann can receive a newer broadcast from Bob and still see her

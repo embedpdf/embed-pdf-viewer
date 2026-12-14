@@ -511,8 +511,10 @@ export type { SyncTransferOptions } from './sync/codec';
 export {
   parseSyncAnswer,
   parseSyncChange,
+  parseSyncSnapshot,
   stringifySyncAnswer,
   stringifySyncChange,
+  stringifySyncSnapshot,
 } from './sync/codec';
 
 // Attachment vocabulary — one set of file metadata fields shared by the

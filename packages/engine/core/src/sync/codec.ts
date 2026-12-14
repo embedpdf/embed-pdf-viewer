@@ -1,5 +1,5 @@
 /**
- * Changes and answers as JSON, each resource in base64, for a relay, a
+ * Changes, snapshots and answers as JSON, each resource in base64, for a relay, a
  * server or a database. Input may be hostile, so a parse checks the shape,
  * the limits and every resource against its id before anything uses it,
  * the cheapest checks first.
@@ -30,7 +30,7 @@ import {
 } from '../transfer/bundleLimits';
 
 export interface SyncTransferOptions {
-  /** Changes and answers use the bundle limits unless specified here. */
+  /** Changes, snapshots and answers use the bundle limits unless specified here. */
   readonly limits?: BundleLimits;
 }
 
@@ -62,7 +62,7 @@ export function assertSyncInput(
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
   assertEnvelope(payload, input);
   if (check === 'envelope') return;
-  assertManifest(payload, input, sizesOf(input.resources), DEFAULT_BUNDLE_LIMITS);
+  assertManifest(payload, input, sizesOf(payload, input.resources), DEFAULT_BUNDLE_LIMITS);
 }
 
 /**
@@ -72,7 +72,7 @@ export function assertSyncInput(
 export function stringifySyncChange(change: SyncChange, options?: SyncTransferOptions): string {
   const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
   assertEnvelope('change', change);
-  assertManifest('change', change, sizesOf(change.resources), limits);
+  assertManifest('change', change, sizesOf('change', change.resources), limits);
   const { format, version, base, opId, records } = change;
   return JSON.stringify({
     format,
@@ -104,6 +104,31 @@ export async function parseSyncChange(
   return { format, version, base, opId, records, resources };
 }
 
+/** Encode a full snapshot or a server broadcast with all the bytes its records name. */
+export function stringifySyncSnapshot(
+  snapshot: SyncSnapshot,
+  options?: SyncTransferOptions,
+): string {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  assertEnvelope('snapshot', snapshot);
+  const { base, records, resources } = snapshot;
+  assertManifest('snapshot', snapshot, sizesOf('snapshot', resources), limits);
+  return JSON.stringify({ base, records, resources: encode(resources) });
+}
+
+/** Read a snapshot for apply(), checking the manifest, size limits and resource hashes. */
+export async function parseSyncSnapshot(
+  text: string,
+  options?: SyncTransferOptions,
+): Promise<SyncSnapshot> {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  const { value, sizes } = readText('snapshot', text, limits);
+  assertManifest('snapshot', value, sizes, limits);
+  const resources = await decode('snapshot', value.resources as Record<string, string>);
+  const { base, records } = value as unknown as SyncSnapshot;
+  return { base, records, resources };
+}
+
 /** Check a direct answer. Only the matching submission can supply omitted bytes. */
 export function assertSyncAnswer(
   answer: SyncAnswer,
@@ -111,7 +136,7 @@ export function assertSyncAnswer(
   submitted?: SyncChange['resources'],
 ): void {
   assertEnvelope('answer', answer);
-  assertManifest('answer', answer, sizesOf(answer.resources), limits, submitted);
+  assertManifest('answer', answer, sizesOf('answer', answer.resources), limits, submitted);
 }
 
 /** Encode an answer. Resources already in this submission need not travel twice. */
@@ -414,10 +439,13 @@ function encode(resources: Readonly<Record<string, Uint8Array>>): Record<string,
   return encoded;
 }
 
-function sizesOf(resources: Readonly<Record<string, Uint8Array>>): Map<string, number> {
+function sizesOf(
+  payload: Payload,
+  resources: Readonly<Record<string, Uint8Array>>,
+): Map<string, number> {
   const sizes = new Map<string, number>();
   for (const [id, bytes] of Object.entries(resources ?? {})) {
-    if (!(bytes instanceof Uint8Array)) invalid('change', `resource ${id} is not bytes`);
+    if (!(bytes instanceof Uint8Array)) invalid(payload, `resource ${id} is not bytes`);
     sizes.set(id, bytes.length);
   }
   return sizes;

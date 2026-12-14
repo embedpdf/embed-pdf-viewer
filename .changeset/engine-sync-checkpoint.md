@@ -6,6 +6,8 @@ Open a local document with `sync: 'server'`, `identity.userId` and `syncStorage`
 
 TypeScript infers the sync methods from the order you pass to `open()`. A document opened with `sync: 'server'` exposes `doc.sync.pending()` directly. Views created with `doc.with()` preserve that choice.
 
+Send confirmed rows or a full snapshot as JSON with `stringifySyncSnapshot`. Use `parseSyncSnapshot` before `doc.sync.apply()` to restore and verify attachment bytes.
+
 All views share `doc.sync.recovery`. The engine retries a storage failure once. Subscribe to `onFailure` before editing to offer a manual retry while the edit is pending. A successful retry resumes the document. Once the operation has rejected, a retry can still save the batch when available, then reopen the document. Signing or changing the base requires a fresh open. A second editor cannot take over an active IndexedDB slot.
 
 When storage fails after the worker finishes, `doc.sync.recovery.downloadCopy()` can save a separate PDF with unsaved fields and unconfirmed edits. Check `canDownloadCopy` before offering it. Keep the original file and checkpoint for synchronization.

@@ -105,6 +105,8 @@ describe('annotation sync exports', () => {
     expect(core).not.toHaveProperty('reconcileSyncChange');
     expect(core.checkSyncRecord).toBeTypeOf('function');
     expect(core.parseSyncChange).toBeTypeOf('function');
+    expect(core.parseSyncSnapshot).toBeTypeOf('function');
+    expect(core.stringifySyncSnapshot).toBeTypeOf('function');
     expect(core.compareSyncRevisions).toBeTypeOf('function');
     expect(core.encodeSyncKey).toBeTypeOf('function');
   });

@@ -18,7 +18,12 @@ import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { LocalEngine, type LocalDocumentHandle } from '../src/index';
+import {
+  LocalEngine,
+  parseSyncSnapshot,
+  stringifySyncSnapshot,
+  type LocalDocumentHandle,
+} from '../src/index';
 import { refuse, serverSync } from './helpers/syncHandles';
 import {
   annotationsByKey,
@@ -143,7 +148,8 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     const initial = await reconcileSyncChange({ ...context, current, submission: submission! });
     expect(initial.answer.resources).toEqual({});
     expect(initial.stored.resources).toEqual(submission!.change.resources);
-    await b.sync.apply(initial.stored);
+    const broadcast = stringifySyncSnapshot(initial.stored);
+    await b.sync.apply(await parseSyncSnapshot(broadcast));
     expect(await sync.answer(await parseSyncAnswer(stringifySyncAnswer(initial.answer)))).toBe(
       'settled',
     );

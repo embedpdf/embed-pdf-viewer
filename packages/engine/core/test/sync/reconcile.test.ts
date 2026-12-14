@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import {
   parseSyncAnswer,
   parseSyncChange,
+  parseSyncSnapshot,
   permissionFlagsOf,
   stringifySyncAnswer,
+  stringifySyncSnapshot,
   type SyncKey,
   type SyncReconcileInput,
   type SyncRecord,
@@ -23,9 +25,7 @@ function fixture(name: string) {
 async function example(name = 'creation'): Promise<SyncReconcileInput> {
   const { input } = fixture(name);
   input.submission.change = await parseSyncChange(JSON.stringify(input.submission.change));
-  for (const [id, bytes] of Object.entries(input.current.resources)) {
-    input.current.resources[id] = new Uint8Array(Buffer.from(bytes as string, 'base64'));
-  }
+  input.current = await parseSyncSnapshot(JSON.stringify(input.current));
   return input;
 }
 
@@ -56,14 +56,10 @@ describe('the published server examples', () => {
     const input = await example(name);
     const original = structuredClone(input);
     const { stored, answer, refused } = await reconcileSyncChange(input);
-    const resources = Object.fromEntries(
-      Object.entries(stored.resources).map(([id, bytes]) => [
-        id,
-        Buffer.from(bytes).toString('base64'),
-      ]),
-    );
+    const broadcast = stringifySyncSnapshot(stored);
+    expect(await parseSyncSnapshot(broadcast)).toEqual(stored);
     expect({
-      stored: { ...stored, resources },
+      stored: JSON.parse(broadcast),
       answer: JSON.parse(stringifySyncAnswer(answer)),
       refused,
     }).toEqual(fixture(name).expected);

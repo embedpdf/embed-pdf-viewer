@@ -7,8 +7,10 @@ import {
   assertSyncInput,
   parseSyncAnswer,
   parseSyncChange,
+  parseSyncSnapshot,
   stringifySyncAnswer,
   stringifySyncChange,
+  stringifySyncSnapshot,
 } from '../../src/sync/codec';
 import {
   SYNC_CHANGE_FORMAT,
@@ -187,6 +189,80 @@ describe('stringifySyncChange and parseSyncChange', () => {
     ).toThrow(tooLarge('items'));
     expect(() => stringifySyncChange({ ...original, resources: {} })).toThrow(invalid);
   });
+});
+
+describe('stringifySyncSnapshot and parseSyncSnapshot', () => {
+  it('round-trips an empty snapshot and a saved layer with shared bytes and a deletion', async () => {
+    const { base, records, resources } = await change();
+    const empty = { base, records: [], resources: {} };
+    expect(await parseSyncSnapshot(stringifySyncSnapshot(empty))).toEqual(empty);
+    const [stamp, deleted] = records;
+    const second: SyncRecord = {
+      ...stamp!,
+      key: { kind: 'named', page, name: 'second' },
+      data: { ...stamp!.data!, nm: 'second' },
+    };
+    const snapshot = {
+      base: { ...base, layerSha256: 'b'.repeat(64) },
+      records: [stamp!, second, deleted!],
+      resources,
+    };
+    const text = stringifySyncSnapshot(snapshot);
+    expect(JSON.parse(text)).toEqual({
+      ...snapshot,
+      resources: { [await resourceIdOf(drawing)]: 'AQIDBAU=' },
+    });
+    const parsed = await parseSyncSnapshot(text);
+    expect(parsed).toEqual(snapshot);
+    expect(Object.values(parsed.resources)[0]).not.toBe(drawing);
+  });
+
+  it('requires exactly the named bytes and keeps change and answer fields out', async () => {
+    const original = await change();
+    const { base, records, resources } = original;
+    const snapshot = { base, records, resources };
+    const json = JSON.parse(stringifySyncSnapshot(snapshot));
+    for (const edit of [
+      { resources: {} },
+      { records: [] },
+      { opId: 'op-1' },
+      { submissionId: 'sub-1' },
+      { none: [] },
+      { base: { ...base, sha256: 'invalid' } },
+      { records: [{ ...records[0], key: null }] },
+    ]) {
+      await expect(parseSyncSnapshot(JSON.stringify({ ...json, ...edit }))).rejects.toThrow(
+        invalid,
+      );
+      expect(() => stringifySyncSnapshot({ ...snapshot, ...edit } as never)).toThrow(invalid);
+    }
+    await expect(parseSyncSnapshot(stringifySyncChange(original))).rejects.toThrow(invalid);
+    expect(() => stringifySyncSnapshot(original)).toThrow(invalid);
+    await expect(parseSyncSnapshot('bad json')).rejects.toThrow(invalid);
+  });
+
+  it('checks resource encoding and content against the hash', async () => {
+    const { base, records, resources } = await change();
+    const id = await resourceIdOf(drawing);
+    const json = JSON.parse(stringifySyncSnapshot({ base, records, resources }));
+    for (const wrong of ['***', 'AAAA', [1, 2, 3, 4, 5]]) {
+      json.resources[id] = wrong;
+      await expect(parseSyncSnapshot(JSON.stringify(json))).rejects.toThrow(invalid);
+    }
+    expect(() => stringifySyncSnapshot(json)).toThrow(/sync snapshot: resource .* is not bytes/);
+  });
+
+  it.each(['items', 'resources', 'manifestBytes', 'resourceBytes', 'bundleBytes'] as const)(
+    'checks %s on both sides of the transfer',
+    async (limit) => {
+      const { base, records, resources } = await change();
+      const snapshot = { base, records, resources };
+      const text = stringifySyncSnapshot(snapshot);
+      const options = { limits: { ...DEFAULT_BUNDLE_LIMITS, [limit]: 0 } };
+      expect(() => stringifySyncSnapshot(snapshot, options)).toThrow(tooLarge(limit));
+      await expect(parseSyncSnapshot(text, options)).rejects.toThrow(tooLarge(limit));
+    },
+  );
 });
 
 describe('stringifySyncAnswer and parseSyncAnswer', () => {
