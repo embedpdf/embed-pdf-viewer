@@ -145,7 +145,7 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     expect(await pixels(copy)).toBe(await pixels(a));
   }
 
-  test('the reference backend confirms an attachment and returns its bytes on a refused replacement', async () => {
+  test('the reference backend restores confirmed attachment bytes and dates on a refused replacement', async () => {
     const a = await open();
     const b = await open(bob);
     const sync = serverSync(a);
@@ -172,6 +172,27 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     );
     await agree(a, b);
 
+    // A confirmed file can predate the current session. Its dates include their own offsets.
+    const [row] = initial.stored.records;
+    if (row?.data?.subtype !== 'file-attachment' || !row.data.file)
+      throw new Error('expected file');
+    const dates = {
+      createdAt: '2020-05-04T03:02:01-07:00',
+      modifiedAt: '2021-06-05T04:03:02+01:00',
+    };
+    const confirmed = {
+      ...initial.stored,
+      records: [
+        {
+          ...row,
+          rev: { n: row.rev.n + 1, session: 'remote' },
+          data: { ...row.data, file: { ...row.data.file, ...dates } },
+        },
+      ],
+    };
+    await a.sync.apply(confirmed);
+    await b.sync.apply(confirmed);
+
     await page.update(
       annotation.ref,
       { file: { name: 'two.bin' } },
@@ -181,7 +202,7 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     const refused = await reconcileSyncChange({
       ...context,
       author: { ...context.author, scope: [] },
-      current: initial.stored,
+      current: confirmed,
       submission: replacement!,
     });
     expect(refused.stored.records).toEqual([]);
@@ -189,7 +210,13 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     expect(await sync.answer(await parseSyncAnswer(stringifySyncAnswer(refused.answer)))).toBe(
       'settled',
     );
+    const attachment = async (doc: LocalDocumentHandle) =>
+      (await listed(doc, file.page)).find((item) => item.subtype === 'file-attachment');
+    expect(await attachment(a)).toMatchObject({ file: dates });
     await agree(a, b);
+    expect(await attachment(await open(ann, {}, await a.download()))).toMatchObject({
+      file: dates,
+    });
   });
 
   test('a server refusal of a note edit also rolls back its new popup', async () => {

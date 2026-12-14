@@ -166,9 +166,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
               from: attribution,
               ...(attribution.importedBy ? { importedBy: attribution.importedBy } : {}),
             },
-            ...(data.subtype === 'file-attachment' && data.file
-              ? { fileDates: { createdAt: data.file.createdAt, modifiedAt: data.file.modifiedAt } }
-              : {}),
+            ...(attribution.fileDates ? { fileDates: attribution.fileDates } : {}),
             keepsTakenName: true,
             label: `sync: ${key}`,
           },
@@ -252,5 +250,8 @@ function attributionOf(data: SyncAnnotation): ExactAttribution {
     modifiedBy: text(fields.modifiedBy),
     groupId: text(fields.groupId),
     importedBy: text(fields.importedBy),
+    ...(data.subtype === 'file-attachment' && data.file
+      ? { fileDates: { createdAt: data.file.createdAt, modifiedAt: data.file.modifiedAt } }
+      : {}),
   };
 }
