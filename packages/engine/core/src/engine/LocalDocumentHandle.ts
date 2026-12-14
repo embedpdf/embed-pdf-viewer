@@ -45,7 +45,7 @@ export interface LocalDocumentHandle extends DocumentHandle {
    */
   downloadLayer(): AbortablePromise<Uint8Array>;
   /**
-   * Open with `sync: true` to use this handle's sync methods.
+   * Open with `sync: 'client'` or `sync: 'server'` to track changes.
    * The document's annotations as records, to keep its copies on other
    * devices the same: each local write out, records from elsewhere in.
    */

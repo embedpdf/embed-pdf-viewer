@@ -35,6 +35,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { clientSync, serverSync, refuse } from './helpers/syncHandles';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import { pdf } from './helpers/miniPdf';
 import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
@@ -122,7 +123,7 @@ let opened = 0;
 const open = (on: LocalEngine): Promise<LocalDocumentHandle> =>
   on.open(
     { kind: 'bytes', id: `sync-keys-as-opened-${++opened}`, bytes: file.slice() },
-    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: 'client' as const, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 
 const annotationOf = (page: PageRef, test: (annotation: Annotation) => boolean): AnnotationRef => {
@@ -172,7 +173,7 @@ beforeEach(() => {
 async function recordsOf(write: Write): Promise<SyncChange> {
   const source = await open(two);
   const changes: SyncChange[] = [];
-  source.sync.onChange((change) => {
+  clientSync(source).onChange((change) => {
     changes.push(change);
   });
   await write(source);
@@ -562,7 +563,7 @@ describe('doc.sync lookups', () => {
         baseBytes: file.slice(),
         layer: { kind: 'fresh' },
       },
-      { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+      { sync: 'client' as const, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
     );
     vi.mocked(readPageKeys).mockClear();
     // As if the update named no page.
@@ -581,7 +582,7 @@ describe('doc.sync lookups', () => {
   test('a lookup needs doc.annotate.read', async () => {
     const doc = await one.open(
       { kind: 'bytes', id: `sync-keys-as-opened-${++opened}`, bytes: file.slice() },
-      { sync: true, scope: ['doc.open'] },
+      { sync: 'client' as const, scope: ['doc.open'] },
     );
     await expect(doc.sync.keyOf(named(P1, 'only'))).rejects.toThrow();
     await expect(doc.sync.refOf({ kind: 'named', page: P1, name: 'only' })).rejects.toThrow();
@@ -608,6 +609,74 @@ describe('a changed working copy requires a new sync base', () => {
     ],
   ];
   test.each(changes)(
+    '%s rolls back with pending server edits, then succeeds after settlement',
+    async (_, write) => {
+      const doc = await one.open(
+        { kind: 'bytes', bytes: file.slice() },
+        { sync: 'server', scope: ['*'], identity: { userId: 'user' } },
+      );
+      try {
+        const sync = serverSync(doc);
+        await doc.page(P1).annotations.update(named(P1, 'only'), { contents: 'pending' });
+        const pending = await sync.pending();
+        expect(pending).toHaveLength(1);
+        const before = await doc.pages.list();
+        const page = await doc.page(P2).annotations.list();
+        const third = await doc.page(P3).annotations.list();
+        await doc.redaction.apply({ pages: [P2] });
+        await expect(write(doc)).rejects.toMatchObject({
+          code: 'Conflict',
+          details: { reason: 'pending-submissions' },
+        });
+        expect(await doc.pages.list()).toEqual(before);
+        expect(await doc.page(P2).annotations.list()).toEqual(page);
+        expect(await doc.page(P3).annotations.list()).toEqual(third);
+        expect(await sync.pending()).toEqual(pending);
+        await sync.answer(refuse(pending[0]!));
+        await write(doc);
+        await expect(sync.snapshot()).rejects.toMatchObject(conflict);
+        expect(await sync.pending()).toEqual([]);
+      } finally {
+        await doc.close();
+      }
+    },
+  );
+
+  test('a server batch cannot hide edits behind a page change, in either order', async () => {
+    const doc = await one.open(
+      { kind: 'bytes', bytes: file.slice() },
+      { sync: 'server', scope: ['*'], identity: { userId: 'user' } },
+    );
+    try {
+      const sync = serverSync(doc);
+      const rotate = { type: 'pages.rotate' as const, pages: [P2], rotation: 90 as const };
+      const edit = {
+        type: 'annotations.update' as const,
+        ref: named(P1, 'only'),
+        patch: { contents: 'lost' },
+      };
+      const before = await doc.page(P1).annotations.list();
+      const layout = await doc.pages.list();
+      for (const ops of [
+        [rotate, edit],
+        [edit, rotate],
+      ]) {
+        await expect(doc.apply({ ops })).rejects.toMatchObject({
+          code: 'Conflict',
+          details: { reason: 'mixed-base-change' },
+        });
+        expect(await doc.pages.list()).toEqual(layout);
+        expect(await doc.page(P1).annotations.list()).toEqual(before);
+      }
+      await doc.apply({ ops: [] });
+      expect(await sync.pending()).toEqual([]);
+      expect((await sync.snapshot()).records).toEqual([]);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test.each(changes)(
     '%s pauses exchange while editing and key lookup continue',
     async (_, write) => {
       const change = await recordsOf((doc) =>
@@ -622,7 +691,7 @@ describe('a changed working copy requires a new sync base', () => {
       const doc = await open(one);
       try {
         const sent: SyncChange[] = [];
-        doc.sync.onChange((c) => {
+        clientSync(doc).onChange((c) => {
           sent.push(c);
         });
         const events: string[] = [];
@@ -641,7 +710,7 @@ describe('a changed working copy requires a new sync base', () => {
         expect(sent).toEqual([]);
         const reopened = await two.open(
           { kind: 'bytes', id: `new-base-${++opened}`, bytes: await doc.download() },
-          { sync: true, scope: ['*'] },
+          { sync: 'client' as const, scope: ['*'] },
         );
         try {
           expect((await reopened.sync.snapshot()).records).toEqual([]);
@@ -662,7 +731,7 @@ describe('a changed working copy requires a new sync base', () => {
     // Listing the whole page would exceed the action model limit.
     const doc = await one.open(
       { kind: 'bytes', id: `many-links-${++opened}`, bytes: trickyFile(520) },
-      { sync: true, scope: ['*'], identity: { userId: 'user' } },
+      { sync: 'client' as const, scope: ['*'], identity: { userId: 'user' } },
     );
     const read = vi.spyOn(RawAnnotationReader.prototype, 'listOne');
     try {
@@ -686,7 +755,7 @@ describe('a changed working copy requires a new sync base', () => {
     const doc = await open(one);
     try {
       const sent: SyncChange[] = [];
-      doc.sync.onChange((change) => {
+      clientSync(doc).onChange((change) => {
         sent.push(change);
       });
       await doc.pages.rotate([P2], 90);
@@ -747,11 +816,11 @@ describe('a changed working copy requires a new sync base', () => {
   test('reading keys needs no download permission but exporting records does', async () => {
     const doc = await one.open(
       { kind: 'bytes', id: `read-only-${++opened}`, bytes: file.slice() },
-      { sync: true, scope: ['doc.open', 'doc.annotate.read'] },
+      { sync: 'client' as const, scope: ['doc.open', 'doc.annotate.read'] },
     );
     expect(await doc.sync.keyOf(named(P1, 'only'))).toBeTruthy();
     await expect(doc.sync.snapshot()).rejects.toThrow();
-    expect(() => doc.sync.onChange(() => undefined)).toThrow();
+    expect(() => clientSync(doc).onChange(() => undefined)).toThrow();
     await doc.close();
   });
 });

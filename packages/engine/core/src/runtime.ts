@@ -42,7 +42,11 @@ export type { LocalEngine } from './engine/LocalEngine';
 export { isLocalDocument } from './engine/LocalDocumentHandle';
 export type { LocalDocumentHandle } from './engine/LocalDocumentHandle';
 export type {
+  ClientDocumentSync,
+  DisabledDocumentSync,
   DocumentSync,
+  ServerDocumentSync,
+  SyncPendingHandler,
   SyncApplyOptions,
   SyncApplyOrigin,
   SyncChangeHandler,

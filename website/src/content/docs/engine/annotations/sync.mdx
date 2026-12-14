@@ -1,6 +1,6 @@
 ---
 title: Sync
-description: Keep a document's annotations the same on every device that has it open. Each device sends its own changes and applies everyone else's.
+description: Exchange annotation edits between copies of the same PDF. Let clients order edits or ask an authoritative server to confirm them.
 engines: [local]
 ---
 
@@ -8,67 +8,133 @@ engines: [local]
 
 # Sync
 
-Keep a document's annotations the same on every device that has it open. Each device sends its
-own changes and applies everyone else's.
+Choose who decides the order of annotation edits when you open the document. Every handle
+of that document shares the same choice. Omit `sync` to skip tracking. Reopen to change it.
+
+| Open option | Use it when | How to send edits |
+| --- | --- | --- |
+| `sync: 'client'` | One writer saves and restores changes, or devices exchange changes directly or through a relay. | Subscribe with `onChange`. |
+| `sync: 'server'` | A trusted server decides which changes to accept and assigns revisions. | Read `pending()` and return each server response to `answer()`. |
+
+Your app supplies the connection, authentication and storage. All devices must open the
+same PDF and, if used, the same saved layer. An edit and its sync records commit together,
+including edits made before the first listener subscribes.
+
+## Client ordering
 
 ```ts
 import { parseSyncChange, stringifySyncChange } from '@embedpdf/engine';
 
 const doc = await engine.open(
   { kind: 'bytes', bytes },
-  { sync: true, identity: { userId: me.id, displayName: me.name }, scope: me.scope },
+  { sync: 'client', identity: { userId: me.id, displayName: me.name }, scope: me.scope },
 );
+const sync = doc.sync;
+if (sync.order !== 'client') throw new Error('Expected client ordering');
 
-// Send what changes on this device.
-doc.sync.onChange((change) => socket.send(stringifySyncChange(change)));
+const stop = sync.onChange((change) => socket.send(stringifySyncChange(change)));
 
-// Apply what changes on the others.
 socket.on('change', async ({ text, sender }) => {
-  await doc.sync.apply(await parseSyncChange(text), {
+  const result = await sync.apply(await parseSyncChange(text), {
     author: { identity: { userId: sender.id }, scope: sender.scope },
   });
+  reportRefusals(result.dropped);
 });
 ```
 
-Alice adds a highlight and it appears on Bob's screen. Bob replies and the reply appears on
-Alice's. Turn sync on when you open the document: it can't be turned on later.
+`onChange` sends local changes requested after subscription, including undo and redo,
+once the document events have been published. Call `stop()` to unsubscribe. A listener's
+return value has no effect on a committed write. Use `snapshot()` to cover earlier edits.
 
-## Send your changes
+For checked delivery, get `sender` from the authenticated connection. Never trust an identity
+or scope supplied in the change. The receiving engine checks each record against the writer's
+rights. If an edit might arrive before the annotation it edits, give each writer a unique
+`annotationNamePrefix` at open, such as `'alice:'`, and pass the same prefix as
+`author.namePrefix`. For a trusted restore, omit `author` to keep the stored attribution.
 
-`onChange` calls your function after every write on this device: a create, an edit, a delete,
-an undo. Changes that came in through `apply` aren't sent again, so devices never echo each other.
+## Server ordering
 
-## Apply theirs
-
-`author` is the person who made the change. Take it from your server's login of the sender,
-never from the message. Each device checks the change as if that person had made it there: a
-user who may only edit their own annotations can't delete Bob's through sync either. What isn't
-allowed comes back in `result.dropped`.
-
-## Join late
-
-A device that opens the document later catches up in one call. Keep the latest record of each
-annotation on your server, one row per `key`, and apply them all when a device opens:
+Local edits appear immediately. For example, if Ann edits a note twice, the second edit
+stays visible until the server answers both submissions. The newest confirmed revision
+then wins, even when the answers arrive out of order. A refused creation disappears.
+A refused edit to an existing annotation returns to the latest confirmed value, or the
+original file value when the server has no row for it.
 
 ```ts
-await doc.sync.apply(await loadSnapshot(documentId)); // your own stored data: no author
+import { parseSyncAnswer, stringifySyncChange } from '@embedpdf/engine';
+
+const doc = await engine.open(
+  { kind: 'bytes', bytes },
+  { sync: 'server', identity: { userId: me.id }, scope: me.scope },
+);
+const sync = doc.sync;
+if (sync.order !== 'server') throw new Error('Expected server ordering');
+
+await sync.apply(await server.loadConfirmedRows(documentId));
+
+const drain = async () => {
+  const batch = await sync.pending();
+  await storage.persistInOrder(documentId, batch);
+  for (const { submissionId, change } of batch) {
+    const body = await server.submit(documentId, submissionId, stringifySyncChange(change));
+    await sync.answer(await parseSyncAnswer(body));
+    await storage.markDelivered(documentId, submissionId);
+  }
+};
+
+const stop = sync.onPending(() => scheduleDrain(drain));
 ```
 
-`doc.sync.snapshot()` gives everything that changed on a device since the file was opened.
+Use one sender per document. The app's `scheduleDrain` runs one drain at a time,
+remembers a notification during a run and schedules a retry on reconnect. `onPending`
+also wakes a new listener when work already exists. `pending()` returns detached copies in
+commit order. Reading them leaves the queue intact.
 
-## Good to know
+- Send each change with its original `submissionId`, including retries after a timeout.
+  On the server, authenticate the writer, check permissions and store the request and its
+  answer atomically. A retry of the same submission returns the original answer.
+- An answer identifies the same base and submission. Every submitted key appears once
+  in `records` (the confirmed row, including a deletion) or `none` (no stored row).
+  The server must decide linked edits together. It may omit resource bytes already
+  supplied with this submission. Include every new or corrected resource.
+- `answer()` returns `'settled'` when the response commits, including a refusal. A
+  duplicate or unknown ID on the same base returns `'ignored'`. A malformed answer
+  leaves the submission available for retry.
+- Use `apply({ base, records, resources })` for trusted server broadcasts. Include
+  all referenced bytes. A broadcast can update the confirmed rows even while a local
+  edit is visible. Only `answer()` clears a submission. Server ordering rejects `author`.
 
-- Changes can arrive late, twice or out of order: a record never replaces a newer one. If your
-  transport can deliver an edit before the annotation it edits, give each person a prefix:
-  `annotationNamePrefix: 'alice:'` when opening, and the same as `author.namePrefix`.
-- Every device opens the same file. A change from another version is refused with
-  `Conflict` (`other-version`).
-- Inserting, deleting, moving or rotating pages, flattening and applied redactions pause sync.
-  Save and reopen.
-- A signature starts sync over on the signed file: changes from before it are refused.
-- Form fields don't travel through sync. They travel with [forms](/docs/engine/forms).
+## Joining and reconnecting
+
+Keep one confirmed row per key, including deletion rows, so a delayed update cannot
+bring a deleted annotation back. Load a consistent snapshot and subscribe to changes
+from its position in the stream. `keyOf(ref)` and `refOf(key)` translate between a
+local annotation and its shared key.
+
+In server order, `snapshot()` contains only confirmed rows. Closing drops the in-memory
+queue. Persist outstanding submissions before closing if delivery must survive a restart.
+After reopening, send the saved submissions in order and load the confirmed rows. The
+new handle ignores answers to old IDs. A snapshot alone cannot restore offline pending edits.
+
+## Limits and changes to the file
+
+- Each document can hold 1,000 submissions. New edits must fit a 50 MiB budget for
+  retained data, including manifests, originals and shared resources counted once.
+  A full queue rejects the edit with `Conflict` and reason `pending-full`. Deliver
+  pending work and retry. A single oversized bundle can fail with `PayloadTooLarge`.
+- A different PDF or saved layer gives `Conflict` with reason `other-version`.
+  Inserting, deleting, restoring, moving or rotating pages, flattening and applying
+  redactions pause exchange with reason `needs-new-base`. Save and reopen to resume.
+  A completed signature starts a fresh exchange on the signed file.
+- Pending server submissions block these operations and signing with reason
+  `pending-submissions`. Keep annotation and page changes in separate batches.
+  Server ordering rejects a mixed batch with reason `mixed-base-change`.
+- Form values travel with [forms](/docs/engine/forms). Sync carries annotations only.
 
 ## Permissions
 
-Sending needs `doc.annotate.read` and `doc.download`. Applying needs `doc.annotate.modify`
-and `doc.annotate.import` on the receiving device.
+Reading outgoing data needs `doc.annotate.read` and `doc.download`. Key lookups
+need `doc.annotate.read`. Receiving records and settling answers require
+`doc.annotate.modify` and `doc.annotate.import`. A server-ordered writer needs all
+four grants to enqueue edits. Remote changes publish remote events without creating
+local undo entries or sending the same change back.

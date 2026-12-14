@@ -2,6 +2,7 @@ import { iconRect } from '@embedpdf/engine-core/conformance';
 import { encodeSyncKey } from '@embedpdf/engine-core/runtime';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 
+import { clientSync } from './helpers/syncHandles';
 import { SyncNetwork, shownAt, syncFile, type SyncFile } from './helpers/syncNetwork';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 
@@ -106,7 +107,7 @@ describe.each(['checked', 'trusted'] as const)('undo with %s delivery', (mode) =
       rev: { n: record!.rev.n + 1, session: 'remote' },
       data: { ...record!.data!, modifiedAt },
     };
-    const received = await net.devices[alice]!.sync.apply(
+    const received = await clientSync(net.devices[alice]!).apply(
       { ...snapshot, records: [dated] },
       mode === 'checked' ? { author: { identity: { userId: 'user-0' }, scope: ['*'] } } : {},
     );

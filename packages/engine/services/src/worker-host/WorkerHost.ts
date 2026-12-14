@@ -557,7 +557,10 @@ export class WorkerHost {
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
         sync = syncTrackerOf(transacted);
-        sync?.beginJob('syncSendsNothing' in msg && msg.syncSendsNothing === true);
+        sync?.beginJob(
+          'syncSendsNothing' in msg && msg.syncSendsNothing === true,
+          'syncDeliveryError' in msg ? msg.syncDeliveryError : undefined,
+        );
       }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.
@@ -1111,6 +1114,7 @@ export class WorkerHost {
     req: SignaturesPrepareWorkerRequest,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
+    syncTrackerOf(session)?.assertNoPending();
     // The live document is untouched: no mutation, no artifact.
     const result = new SignatureMutator(
       this.runtime,
@@ -1129,6 +1133,9 @@ export class WorkerHost {
     req: SignaturesCompleteWorkerRequest,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
+    // A replay of an earlier completion installs nothing.
+    if (session.pendingSigning?.prepared.signingId === req.input.signingId)
+      syncTrackerOf(session)?.assertNoPending();
     const result = new SignatureMutator(
       this.runtime,
       session,
@@ -2894,6 +2901,14 @@ export class WorkerHost {
     payload: P,
     artifactPath?: string,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    // Empty operations bypass finishMutation. The transaction decides
+    // whether the new base is required, including a failed artifact save.
+    if (
+      payload.tag === 'annotations.flatten' ||
+      payload.tag === 'pages.flatten' ||
+      payload.tag === 'redaction.apply'
+    )
+      syncTrackerOf(session)?.requireNewBase();
     // The write is done and read back: keep it. Nothing after this point
     // can abort it; a failure from here on (the layer save) leaves a
     // committed write that the caller must not mistake for a refused one.
@@ -2919,14 +2934,6 @@ export class WorkerHost {
     const fonts = fontsChangedSince(this.runtime, session)
       ? { ...written, fontsChanged: true as const }
       : written;
-    // Empty operations bypass finishMutation. The transaction decides
-    // whether the new base is required, including a failed artifact save.
-    if (
-      payload.tag === 'annotations.flatten' ||
-      payload.tag === 'pages.flatten' ||
-      payload.tag === 'redaction.apply'
-    )
-      syncTrackerOf(session)?.requireNewBase();
     const sync = this.syncWriteOf(session);
     const reported = sync ? { ...fonts, sync: sync.facts } : fonts;
     const transfer = sync?.transfer ?? [];
@@ -3008,7 +3015,12 @@ export class WorkerHost {
     const session = this.requireSession(req);
     const tracker = this.requireSyncTracker(session, req.docId);
     const { status, written } = tracker.answer(req.answer, signal);
-    const payload = { tag: 'sync.answer' as const, status, written };
+    const payload = {
+      tag: 'sync.answer' as const,
+      status,
+      written,
+      hasPending: tracker.hasPending,
+    };
     return written.length ? this.finishMutation(session, payload) : wirePack(payload);
   }
 

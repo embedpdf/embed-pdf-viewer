@@ -271,7 +271,11 @@ export type {
   DocumentEventType,
   EventOrigin,
   // Sync: a document's annotations as records, kept the same on other devices.
+  ClientDocumentSync,
+  DisabledDocumentSync,
   DocumentSync,
+  ServerDocumentSync,
+  SyncPendingHandler,
   SyncApplyOptions,
   SyncApplyOrigin,
   SyncChangeHandler,

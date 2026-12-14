@@ -168,6 +168,8 @@ export interface WriteJobFields {
    * asked for. The worker keeps the records but transfers no outgoing bytes.
    */
   syncSendsNothing?: boolean;
+  /** A local edit that would enqueue a submission must also be allowed to deliver it. */
+  syncDeliveryError?: SerializedEngineError;
 }
 
 export interface OpenFatMemoryWorkerRequest {
@@ -274,7 +276,7 @@ export interface OpenLayerFileBaseWorkerRequest {
 
 /** What a session that keeps its sync is opened with. */
 export interface SyncOpenRequest {
-  order?: 'client' | 'server';
+  order: 'client' | 'server';
   /** The session the records of its local writes carry, as its events name it. */
   session: string;
 }
@@ -1972,6 +1974,7 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | { tag: 'sync.pending'; submissions: SyncSubmission[] }
   | ({
       tag: 'sync.answer';
+      hasPending: boolean;
       status: 'settled' | 'ignored';
       written: SyncWrittenItem<C>[];
     } & WritePayloadFacts)

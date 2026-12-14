@@ -13,8 +13,8 @@ import { describe, expect, test } from 'vitest';
 
 import { pdf } from './helpers/miniPdf';
 import { makePng } from './helpers/syncNetwork';
-import { LocalSyncTable } from '../src/document/LocalDocumentSync';
 import { WorkerHost } from '../../services/src/worker-host/WorkerHost';
+import { LocalSyncTable } from '../src/document/LocalDocumentSync';
 
 const page = toPageRef(3);
 const authority = { identity: { userId: 'ann' }, grants: null, protection: null };
@@ -31,13 +31,13 @@ type Job = WorkerRequest extends infer T
     : never
   : never;
 
-/** Exercise the worker before the server open option reaches the public handle. */
+/** Check the worker protocol and transferred buffers independently of the public handle. */
 async function worker(prefer: 'wasm' | 'native', order: 'client' | 'server' = 'server') {
   const runtime = await createPdfRuntime({ prefer });
   const hub = new EventHub();
   const events: DocumentEvent[] = [];
   hub.subscribe((event) => events.push(event));
-  const table = new LocalSyncTable(hub);
+  const table = new LocalSyncTable(hub, order);
   let id = 0;
   let received: WorkerResponse | undefined;
   let transfers = 0;

@@ -10,6 +10,8 @@ import {
   annotationKey,
   changeEvents,
   decodeSyncKey,
+  deserializeError,
+  type SerializedEngineError,
   encodeSyncKey,
   isValidPageObjectNumber,
   localKeyAssignmentsOf,
@@ -139,6 +141,7 @@ export class SyncTracker implements SyncKeyTable {
   private stateBeforeJob: SyncState | null = null;
   /** No listener was present when this job was requested. */
   private sendsNothing = false;
+  private deliveryError?: SerializedEngineError;
   /**
    * SHA-256 of the saved layer the document was opened with, `null` when it
    * was opened with none; `undefined` until it is first needed.
@@ -429,15 +432,33 @@ export class SyncTracker implements SyncKeyTable {
    * A write job opens its transaction: what the job changes in the table
    * from now on is noted, entry by entry, for a dropped one to take back.
    */
-  beginJob(sendsNothing: boolean): void {
+  beginJob(sendsNothing: boolean, deliveryError?: SerializedEngineError): void {
+    this.deliveryError = deliveryError;
     this.stateBeforeJob = this.store.state;
     this.sendsNothing = sendsNothing;
     this.journal.begin();
     this.beginWrite();
   }
 
+  get hasPending(): boolean {
+    return !!this.store.submissions?.size;
+  }
+
+  /** A change of base would discard the server's outstanding answers. */
+  assertNoPending(): void {
+    if (this.hasPending)
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        'sync: settle pending edits before changing the file',
+        {
+          details: { reason: 'pending-submissions' },
+        },
+      );
+  }
+
   /** Mark a structural write while it can still roll back. */
   requireNewBase(): void {
+    this.assertNoPending();
     this.pauseOnCommit = true;
     this.pending = null;
   }
@@ -456,6 +477,7 @@ export class SyncTracker implements SyncKeyTable {
     const before = this.stateBeforeJob;
     this.stateBeforeJob = null;
     this.sendsNothing = false;
+    this.deliveryError = undefined;
     this.pending = null;
     if (kept || !before) {
       this.journal.keep();
@@ -500,6 +522,15 @@ export class SyncTracker implements SyncKeyTable {
     )
       this.requireNewBase();
     if (!events.some((event) => event.type.startsWith('annotations.'))) return;
+    if (this.order === 'server' && this.pauseOnCommit) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        'sync: separate annotation edits from page changes',
+        {
+          details: { reason: 'mixed-base-change' },
+        },
+      );
+    }
     const keys = {
       keyOf: (ref: AnnotationRef) => this.keyOfRef(ref),
       engineMintedName: (ref: AnnotationRef, name: string) =>
@@ -551,6 +582,8 @@ export class SyncTracker implements SyncKeyTable {
     const queue = this.store.submissions;
     let submissionId: string | undefined;
     if (queue && change.records.length) {
+      // Only the worker knows whether a batch or undo actually produced a submission.
+      if (this.deliveryError) throw deserializeError(this.deliveryError);
       const resources: Record<ResourceId, Uint8Array> = {};
       for (const [id, bytes] of Object.entries(this.bytesOf(change.records, view, 'retain'))) {
         const key = id as ResourceId;

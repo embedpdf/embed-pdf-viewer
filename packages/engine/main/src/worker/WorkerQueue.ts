@@ -26,6 +26,8 @@ import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from '
 import type { Transport } from '../transport/Transport';
 
 export interface JobSpec {
+  /** A successful worker response that arrived after the caller cancelled. */
+  onAbandoned?: (payload: WorkerResultPayload) => void;
   /**
    * Producer-supplied factory: given a freshly allocated `jobId`, return
    * the typed request plus its transfer manifest. For non-binary kinds
@@ -66,6 +68,7 @@ export interface JobQueue {
 }
 
 interface Job {
+  onAbandoned?: JobSpec['onAbandoned'];
   readonly jobId: JobId;
   /** Null while an async `buildPack` builds it. */
   pack: WirePack<WorkerJobRequest> | null;
@@ -189,6 +192,7 @@ export class WorkerQueue implements JobQueue {
         rank: 0,
         sent: false,
         preempted: false,
+        onAbandoned: spec.onAbandoned,
         resolve: (payload) => resolve(payload as R),
         reject,
         aborted: false,
@@ -386,6 +390,10 @@ export class WorkerQueue implements JobQueue {
 
     if (job.aborted) {
       job.reject(new AbortError(job.abortReason));
+      if (msg.kind === 'resolve' && job.onAbandoned) {
+        const payload = msg.result;
+        queueMicrotask(() => job.onAbandoned?.(payload));
+      }
       if (msg.kind === 'resolve' && msg.result.tag === 'open') {
         this.closeAbandoned(place, msg.result.docId);
       }

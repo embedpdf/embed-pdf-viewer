@@ -6,7 +6,8 @@
  * leaves.
  */
 import { createHash } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
   decodeSyncKey,
   encodeSyncKey,
@@ -17,9 +18,10 @@ import {
   type PageRef,
   type SyncChange,
 } from '@embedpdf/engine-core/runtime';
-import { iconRect } from '@embedpdf/engine-core/conformance';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { clientSync, serverSync, refuse } from './helpers/syncHandles';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
-import { readPageKeys } from '../../services/src/features/sync/internal/readPageKeys';
 import {
   annotationsByKey,
   keyText,
@@ -28,6 +30,7 @@ import {
   sortedSnapshot,
   syncFile,
 } from './helpers/syncNetwork';
+import { readPageKeys } from '../../services/src/features/sync/internal/readPageKeys';
 
 // Each read of a page's keys: the same function, watched.
 vi.mock('../../services/src/features/sync/internal/readPageKeys', async (importOriginal) => {
@@ -73,7 +76,7 @@ beforeEach(() => {
 let copies = 0;
 const id = (label: string) => `sync-after-signature-${label}-${++copies}`;
 function as(userId: string) {
-  return { sync: true, scope: ['*'], identity: { userId, displayName: userId } };
+  return { sync: 'client' as const, scope: ['*'], identity: { userId, displayName: userId } };
 }
 
 /** A copy of `bytes`, as an app opens it. */
@@ -84,7 +87,7 @@ function openCopy(label: string, userId: string, bytes: Uint8Array = file) {
 /** Every change `doc` sends from now on. Adding the handler starts the sync. */
 function listen(doc: LocalDocumentHandle): SyncChange[] {
   const sent: SyncChange[] = [];
-  doc.sync.onChange((change) => {
+  clientSync(doc).onChange((change) => {
     sent.push(change);
   });
   return sent;
@@ -163,6 +166,50 @@ async function editBeforeSigning(signer: LocalDocumentHandle): Promise<SyncChang
   expect(sent).toHaveLength(5);
   return sent;
 }
+
+test('signing waits for submissions, respects cancellation and preserves retries on the signed base', async () => {
+  const doc = await engine.open(
+    { kind: 'bytes', bytes: file.slice() },
+    { ...as('ann'), sync: 'server' },
+  );
+  try {
+    const sync = serverSync(doc);
+    const original = await doc.version();
+    const edit = () => doc.page(pageRef).annotations.update(named, { contents: 'pending' });
+    const named = await noteOf(doc);
+    await edit();
+    const answer = refuse((await sync.pending())[0]!);
+    await expect(doc.signatures.prepare({ field: SIG })).rejects.toMatchObject({
+      code: 'Conflict',
+      details: { reason: 'pending-submissions' },
+    });
+    expect(await doc.version()).toEqual(original);
+    await sync.answer(answer);
+    const first = await doc.signatures.prepare({ field: SIG });
+    await doc.signatures.cancel(first.signingId);
+    const prepared = await doc.signatures.prepare({ field: SIG });
+    const input = {
+      signingId: prepared.signingId,
+      expectedVersion: prepared.expectedVersion,
+      cms: FAKE_CMS,
+    };
+    expect((await doc.signatures.complete(input)).status).toBe('completed');
+    await expect(sync.answer(answer)).rejects.toMatchObject({
+      details: { reason: 'other-version' },
+    });
+    const signed = await doc.version();
+    expect(signed).not.toEqual(original);
+    expect((await sync.snapshot()).base).toEqual(signed);
+    await edit();
+    expect((await doc.signatures.complete(input)).status).toBe('already-completed');
+    const pending = await sync.pending();
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.change.base).toEqual(signed);
+    await sync.answer(refuse(pending[0]!));
+  } finally {
+    await doc.close();
+  }
+});
 
 describe('doc.sync after a signature completed in the session', () => {
   test('the signer and a copy opened on the signed file name every annotation alike, with nothing written since', async () => {
