@@ -167,6 +167,39 @@ async function editBeforeSigning(signer: LocalDocumentHandle): Promise<SyncChang
   return sent;
 }
 
+test('signing releases storage for the old base, the signed file needs a fresh open', async () => {
+  const release = vi.fn();
+  const doc = await engine.open(
+    { kind: 'bytes', bytes: file.slice() },
+    {
+      ...as('ann'),
+      sync: 'server',
+      syncStorage: {
+        async acquire() {
+          return {
+            async load() {
+              return null;
+            },
+            async commit() {
+              return 'stored';
+            },
+            release,
+          };
+        },
+      },
+    },
+  );
+  try {
+    const sync = serverSync(doc);
+    await sign(doc);
+    expect(sync.recovery?.state).toBe('reopen');
+    expect(release).toHaveBeenCalledTimes(1);
+    await expect(sync.snapshot()).rejects.toMatchObject({ details: { reason: 'needs-new-base' } });
+  } finally {
+    await doc.close();
+  }
+});
+
 test('signing waits for submissions, respects cancellation and preserves retries on the signed base', async () => {
   const doc = await engine.open(
     { kind: 'bytes', bytes: file.slice() },

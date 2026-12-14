@@ -4,12 +4,15 @@ import {
   assertSyncAnswer,
   serializeError,
   type SyncAnswer,
+  type SyncRecovery,
   type SyncSubmission,
   type SyncPendingHandler,
   EngineError,
   EngineErrorCode,
   SYNC_CHANGE_FORMAT,
   SYNC_CHANGE_VERSION,
+  SYNC_OUTGOING_CAPABILITIES,
+  SYNC_INCOMING_CAPABILITIES,
   changeEvents,
   encodeSyncKey,
   generateUuid,
@@ -75,6 +78,7 @@ export class LocalSyncTable {
   constructor(
     private readonly hub: EventHub,
     readonly order: 'client' | 'server' = 'client',
+    readonly recovery: SyncRecovery | null = null,
   ) {
     this.stopListening = hub.subscribe((event) => this.published(event));
   }
@@ -105,6 +109,12 @@ export class LocalSyncTable {
     return () => {
       this.senders.delete(notify);
     };
+  }
+
+  /** A restored queue has no local write event. Unlock may already have listeners. */
+  resumePending(): void {
+    this.hasPending = true;
+    this.wakeSenders();
   }
 
   private wakeSenders(): void {
@@ -246,6 +256,10 @@ class LocalDocumentSync {
     private readonly table: LocalSyncTable | undefined,
   ) {
     this.order = table?.order ?? null;
+  }
+
+  get recovery() {
+    return this.table?.recovery ?? null;
   }
 
   private requireTable(expected?: LocalSyncTable['order']): LocalSyncTable {
@@ -489,13 +503,11 @@ export function localDocumentSync(
 }
 
 function assertOutgoing(guard: ScopeGuard): void {
-  guard.assertCapability('doc.annotate.read');
-  guard.assertCapability('doc.download');
+  for (const capability of SYNC_OUTGOING_CAPABILITIES) guard.assertCapability(capability);
 }
 
 function assertIncoming(guard: ScopeGuard): void {
-  guard.assertCapability('doc.annotate.modify');
-  guard.assertCapability('doc.annotate.import');
+  for (const capability of SYNC_INCOMING_CAPABILITIES) guard.assertCapability(capability);
 }
 
 /**

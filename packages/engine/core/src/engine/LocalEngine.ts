@@ -1,3 +1,4 @@
+import type { ClientDocumentSync, DisabledDocumentSync, ServerDocumentSync } from './DocumentSync';
 import type { Engine } from './Engine';
 import type { FontService } from './FontService';
 import type { LocalDocumentHandle } from './LocalDocumentHandle';
@@ -12,6 +13,19 @@ import { AbortablePromise } from '../promise/AbortablePromise';
  * checks with {@link isLocalEngine}.
  */
 export interface LocalEngine extends Engine {
+  /** A known order selects the matching sync methods on this document and its views. */
+  open(
+    input: OpenInput,
+    options?: OpenOptions & { sync?: null },
+  ): AbortablePromise<LocalDocumentHandle<DisabledDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'client' },
+  ): AbortablePromise<LocalDocumentHandle<ClientDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'server' },
+  ): AbortablePromise<LocalDocumentHandle<ServerDocumentSync>>;
   open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandle>;
 
   /**

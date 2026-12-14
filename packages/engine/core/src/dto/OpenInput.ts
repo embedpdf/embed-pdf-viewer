@@ -1,3 +1,4 @@
+import type { SyncStorage } from '../sync/storage';
 import type { Identity } from '../auth/scope';
 
 /**
@@ -178,6 +179,13 @@ export interface OpenOptions {
   sync?: 'client' | 'server' | null;
 
   /**
+   * Local server order only. Restore synchronized annotations and pending submissions before
+   * the first read. An edit succeeds only after storage commits. Requires identity.userId,
+   * annotation read, modification, import and download rights, and the original PDF and layer.
+   */
+  syncStorage?: SyncStorage;
+
+  /**
    * Local engine only. Prefix generated names and sync keys for annotations.
    * Existing names, names supplied by the app and form widget names stay as they are.
    * For peers that can receive an edit before its create, give each author a
@@ -203,9 +211,9 @@ export interface OpenOptions {
    * `annotations:set-group:all`, etc.) — same enforcement, the same
    * `Forbidden` errors.
    *
-   * Defaults to `['*']` (admin wildcard) when omitted, with a one-time
-   * console warning. Set explicitly to test realistic permissions
-   * locally before pointing the same SDK code at the cloud.
+   * Omit to follow the file's permission flags and allow actions they do
+   * not govern. Explicit grants can extend those rights. Use `['*']` only
+   * when the user may override the file's flags.
    *
    * The cloud engine takes what the session may do from the document's
    * token, so it doesn't use this option, and says so in development.

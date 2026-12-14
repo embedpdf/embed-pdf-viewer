@@ -1,5 +1,5 @@
 /**
- * Changes and answers as JSON, each resource in base64, for a relay, a
+ * Changes, snapshots and answers as JSON, each resource in base64, for a relay, a
  * server or a database. Input may be hostile, so a parse checks the shape,
  * the limits and every resource against its id before anything uses it,
  * the cheapest checks first.
@@ -30,11 +30,15 @@ import {
 } from '../transfer/bundleLimits';
 
 export interface SyncTransferOptions {
-  /** Changes and answers use the bundle limits unless specified here. */
+  /** Changes, snapshots and answers use the bundle limits unless specified here. */
   readonly limits?: BundleLimits;
 }
 
 type Payload = 'change' | 'answer' | 'snapshot';
+
+// Only snapshot JSON carries these fields. A server can build SyncSnapshot directly from its rows.
+const SYNC_SNAPSHOT_FORMAT = 'embedpdf/sync-snapshot';
+const SYNC_SNAPSHOT_VERSION = 1;
 
 const PAYLOAD_FIELDS: Record<Payload, readonly string[]> = {
   change: ['format', 'version', 'base', 'opId', 'records', 'resources'],
@@ -58,11 +62,13 @@ export function assertSyncInput(
   check: 'manifest' | 'envelope' = 'manifest',
 ): void {
   if (!isRecord(input)) invalid('change', 'it is not an object');
+  if (input.format === SYNC_SNAPSHOT_FORMAT)
+    invalid('snapshot', 'use parseSyncSnapshot(text) before calling apply()');
   const payload =
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
   assertEnvelope(payload, input);
   if (check === 'envelope') return;
-  assertManifest(payload, input, sizesOf(input.resources), DEFAULT_BUNDLE_LIMITS);
+  assertManifest(payload, input, sizesOf(payload, input.resources), DEFAULT_BUNDLE_LIMITS);
 }
 
 /**
@@ -72,7 +78,7 @@ export function assertSyncInput(
 export function stringifySyncChange(change: SyncChange, options?: SyncTransferOptions): string {
   const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
   assertEnvelope('change', change);
-  assertManifest('change', change, sizesOf(change.resources), limits);
+  assertManifest('change', change, sizesOf('change', change.resources), limits);
   const { format, version, base, opId, records } = change;
   return JSON.stringify({
     format,
@@ -104,6 +110,37 @@ export async function parseSyncChange(
   return { format, version, base, opId, records, resources };
 }
 
+/** Encode a full snapshot or a server broadcast as versioned JSON with all referenced bytes. */
+export function stringifySyncSnapshot(
+  snapshot: SyncSnapshot,
+  options?: SyncTransferOptions,
+): string {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  assertEnvelope('snapshot', snapshot);
+  const { base, records, resources } = snapshot;
+  assertManifest('snapshot', snapshot, sizesOf('snapshot', resources), limits);
+  return JSON.stringify({
+    format: SYNC_SNAPSHOT_FORMAT,
+    version: SYNC_SNAPSHOT_VERSION,
+    base,
+    records,
+    resources: encode(resources),
+  });
+}
+
+/** Check the snapshot version, manifest, limits and resource hashes, then return the rows for apply(). */
+export async function parseSyncSnapshot(
+  text: string,
+  options?: SyncTransferOptions,
+): Promise<SyncSnapshot> {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  const { value, sizes } = readText('snapshot', text, limits);
+  assertManifest('snapshot', value, sizes, limits);
+  const resources = await decode('snapshot', value.resources as Record<string, string>);
+  const { base, records } = value as unknown as SyncSnapshot;
+  return { base, records, resources };
+}
+
 /** Check a direct answer. Only the matching submission can supply omitted bytes. */
 export function assertSyncAnswer(
   answer: SyncAnswer,
@@ -111,7 +148,7 @@ export function assertSyncAnswer(
   submitted?: SyncChange['resources'],
 ): void {
   assertEnvelope('answer', answer);
-  assertManifest('answer', answer, sizesOf(answer.resources), limits, submitted);
+  assertManifest('answer', answer, sizesOf('answer', answer.resources), limits, submitted);
 }
 
 /** Encode an answer. Resources already in this submission need not travel twice. */
@@ -160,6 +197,13 @@ function readText(
       cause: error,
     });
   }
+  if (payload === 'snapshot') {
+    if (!isRecord(value)) invalid(payload, 'it is not an object');
+    const { format, version, ...snapshot } = value;
+    if (format !== SYNC_SNAPSHOT_FORMAT) invalid(payload, 'unknown format');
+    assertSyncVersion(payload, SYNC_SNAPSHOT_VERSION, version);
+    value = snapshot;
+  }
   assertEnvelope(payload, value);
   const encoded = value.resources;
   const sizes = new Map<string, number>();
@@ -169,6 +213,29 @@ function readText(
     sizes.set(id, size);
   }
   return { value, sizes };
+}
+
+/** Check this before reading any fields specific to a version of a stored or transmitted value. */
+export function assertSyncVersion(
+  payload: Payload | 'checkpoint',
+  expected: number,
+  received: unknown,
+): void {
+  if (!Number.isSafeInteger(received))
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      `sync ${payload}: missing or malformed version`,
+      payload === 'checkpoint' ? { details: { reason: 'invalid-checkpoint' } } : undefined,
+    );
+  if (received !== expected) {
+    throw new EngineError(
+      EngineErrorCode.InvalidArg,
+      `sync ${payload}: unsupported version ${received}`,
+      {
+        details: { reason: 'unsupported-version', expected, received },
+      },
+    );
+  }
 }
 
 /** Check the version before interpreting any fields specific to that version. */
@@ -181,17 +248,7 @@ function assertEnvelope(
     const format = payload === 'change' ? SYNC_CHANGE_FORMAT : SYNC_ANSWER_FORMAT;
     if (value.format !== format) invalid(payload, 'unknown format');
     const expected = payload === 'change' ? SYNC_CHANGE_VERSION : SYNC_ANSWER_VERSION;
-    const received = value.version;
-    if (!Number.isSafeInteger(received)) invalid(payload, 'missing or malformed version');
-    if (received !== expected) {
-      throw new EngineError(
-        EngineErrorCode.InvalidArg,
-        `sync ${payload}: unsupported version ${received}`,
-        {
-          details: { reason: 'unsupported-version', expected, received },
-        },
-      );
-    }
+    assertSyncVersion(payload, expected, value.version);
   }
   if (!isRecord(value.resources)) invalid(payload, 'missing resources');
   if (payload === 'change' && (typeof value.opId !== 'string' || value.opId.length === 0))
@@ -401,10 +458,13 @@ function encode(resources: Readonly<Record<string, Uint8Array>>): Record<string,
   return encoded;
 }
 
-function sizesOf(resources: Readonly<Record<string, Uint8Array>>): Map<string, number> {
+function sizesOf(
+  payload: Payload,
+  resources: Readonly<Record<string, Uint8Array>>,
+): Map<string, number> {
   const sizes = new Map<string, number>();
   for (const [id, bytes] of Object.entries(resources ?? {})) {
-    if (!(bytes instanceof Uint8Array)) invalid('change', `resource ${id} is not bytes`);
+    if (!(bytes instanceof Uint8Array)) invalid(payload, `resource ${id} is not bytes`);
     sizes.set(id, bytes.length);
   }
   return sizes;

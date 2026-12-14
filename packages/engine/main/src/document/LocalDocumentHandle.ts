@@ -80,9 +80,53 @@ interface OpenDocument {
   readonly render: DocumentRenderService;
   readonly sync: LocalSyncTable | undefined;
   readonly isClosed: () => boolean;
+  closing?: Promise<void>;
   close(): void;
   /** The handles `with()` made, by their facts, so asking twice gives the same one. */
   readonly withFacts: Map<string, LocalDocumentHandle>;
+}
+
+/** Both downloads go through the same grant and the worker's signature checks. */
+function downloadBuffer(
+  queue: JobQueue,
+  docId: string,
+  isClosed: () => boolean,
+  guard: ScopeGuard,
+  mode: PdfSaveMode,
+  recoveryCopy = false,
+): AbortablePromise<Uint8Array> {
+  if (isClosed()) {
+    return AbortablePromise.rejectReason(
+      new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${docId}`),
+    );
+  }
+  const check = () => guard.assertCapability('doc.download');
+  try {
+    check();
+  } catch (err) {
+    return AbortablePromise.rejectReason(err);
+  }
+  const submission = queue.enqueue<WorkerResultPayload>({
+    checkRecoveryCopy: recoveryCopy ? check : undefined,
+    buildPack: (jobId: JobId) =>
+      wirePack({
+        kind: 'document.saveBuffer',
+        effect: 'snapshot',
+        jobId,
+        docId,
+        mode,
+      }),
+  });
+  return AbortablePromise.run<Uint8Array>(async (signal) => {
+    const onAbort = () => submission.abort(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    const payload = await submission;
+    if (payload.tag !== 'document.saveBuffer') {
+      throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+    }
+    return new Uint8Array(payload.bytes);
+  });
 }
 
 export class LocalDocumentHandle implements LocalDocumentHandleContract {
@@ -132,6 +176,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
     trackSync?: OpenOptions['sync'],
+    hasPending = false,
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -143,7 +188,12 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = trackSync ? new LocalSyncTable(hub, trackSync) : undefined;
+    const recovery = queue.checkpointWriter(id)?.recoveryFor({
+      allowed: () => !closed && guard.can('doc.download'),
+      download: () => downloadBuffer(queue, id, isClosed, guard, 'incremental', true),
+    });
+    const sync = trackSync ? new LocalSyncTable(hub, trackSync, recovery ?? null) : undefined;
+    if (hasPending) sync?.resumePending();
     const doc: OpenDocument = {
       id,
       queue,
@@ -158,7 +208,10 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
         queue,
         { isClosed },
         guard,
-        () => pool.topUp(),
+        (pending) => {
+          pool.topUp();
+          if (pending) sync?.resumePending();
+        },
       ),
       objectNumbers: pool,
       render: { getPolicy: () => AbortablePromise.resolveValue(renderPolicy) },
@@ -308,40 +361,13 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   }
 
   download(options: DownloadOptions = {}): AbortablePromise<Uint8Array> {
-    if (this.closed) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.id}`),
-      );
-    }
-    try {
-      this.guard.assertCapability('doc.download');
-    } catch (err) {
-      return AbortablePromise.rejectReason(err);
-    }
-    const docId = this.id;
-    const mode = options.mode ?? DEFAULT_PDF_SAVE_MODE;
-    // A rewrite of a signed document is refused by the worker (one rule for
-    // both engines).
-    const submission = this.queue.enqueue<WorkerResultPayload>({
-      buildPack: (jobId: JobId) =>
-        wirePack({
-          kind: 'document.saveBuffer',
-          effect: 'snapshot',
-          jobId,
-          docId,
-          mode,
-        }),
-    });
-    return AbortablePromise.run<Uint8Array>(async (signal) => {
-      const onAbort = () => submission.abort(signal.reason);
-      if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
-      const payload = await submission;
-      if (payload.tag !== 'document.saveBuffer') {
-        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
-      }
-      return new Uint8Array(payload.bytes);
-    });
+    return downloadBuffer(
+      this.queue,
+      this.id,
+      this.doc.isClosed,
+      this.guard,
+      options.mode ?? DEFAULT_PDF_SAVE_MODE,
+    );
   }
 
   /** Export just this document's layer as a re-openable artifact. */
@@ -403,15 +429,27 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   }
 
   close(): AbortablePromise<void> {
+    const closing = this.doc.closing;
+    if (closing) return AbortablePromise.run(() => closing);
     if (this.closed) {
       return AbortablePromise.resolveValue<void>(undefined);
     }
+    const writer = this.doc.queue.checkpointWriter(this.id);
+    if (writer?.callingStore)
+      return AbortablePromise.rejectReason(
+        new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot close its own document'),
+      );
     this.doc.close();
     this.doc.queue.forgetWorkingSets(this.id);
     const docId = this.id;
     const submission = this.queue.enqueue<WorkerResultPayload>({
       buildPack: (jobId: JobId) => wirePack({ kind: 'close', effect: 'close', jobId, docId }),
     });
+    if (writer) {
+      // Cancelling one caller must not cancel the shared close or turn a failed flush into success.
+      const done = (this.doc.closing = submission.then(() => undefined));
+      return AbortablePromise.run(() => done);
+    }
     return AbortablePromise.run<void>(async (signal) => {
       const onAbort = () => submission.abort(signal.reason);
       if (signal.aborted) onAbort();

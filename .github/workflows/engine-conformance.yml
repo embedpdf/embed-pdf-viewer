@@ -139,3 +139,6 @@ jobs:
       - name: Viewer tests in a browser
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
         run: pnpm --filter @embedpdf/viewer test
+      - name: IndexedDB recovery and storage conformance in Chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node packages/engine/main/test/sync-storage-browser.mjs

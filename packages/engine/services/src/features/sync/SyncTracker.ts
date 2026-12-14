@@ -34,6 +34,8 @@ import {
   type SyncApplyResult,
   type SyncAuthorContext,
   type SyncBase,
+  type SyncCheckpoint,
+  type SyncCheckpointChanges,
   type SyncKey,
   type SyncKeyAssignment,
   type SyncLocalContext,
@@ -41,8 +43,10 @@ import {
   type SyncRecord,
   type SyncState,
 } from '@embedpdf/engine-core/runtime';
+import { planSyncCheckpoint, readSyncCheckpoint } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import type { SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
 import { readPageKeys } from './internal/readPageKeys';
 import { captureFileOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
 import { SyncRecordStore } from './internal/SyncRecordStore';
@@ -59,6 +63,7 @@ import { sha256HexOf, sha256HexOfFile } from '../../runtime/digest';
 import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
+import { applyReorder, planReorder, readPageStack } from '../annotations/internal/stackingOrder';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
@@ -123,6 +128,13 @@ export class SyncTracker implements SyncKeyTable {
   /** What the running job changed in the tables below, to take back if its transaction is dropped. */
   private readonly journal = new MapJournal();
   private store: SyncRecordStore;
+  private checkpoints?: SyncCheckpointWriter;
+  private storageBound = false;
+
+  get trackingCheckpoints(): boolean {
+    return !!this.checkpoints;
+  }
+  private prepared: SyncCheckpointChanges | null = null;
   /** By ref string, the key an annotation has, or had when it was last in the document. */
   private readonly refKeys = new JournaledMap<string, SyncKey>(this.journal);
   /** By key string, the annotation the document shows under it. */
@@ -193,7 +205,8 @@ export class SyncTracker implements SyncKeyTable {
    * layer is part of the new bytes.
    */
   startOver(): void {
-    this.paused = false;
+    // A storage claim only covers the original base, including across repeated signatures.
+    this.paused = this.storageBound;
     this.pauseOnCommit = false;
     this.forget();
   }
@@ -201,6 +214,7 @@ export class SyncTracker implements SyncKeyTable {
   /** Let go of everything kept of the file: the keys, the revisions, what waits. */
   private forget(): void {
     this.journal.keep();
+    this.checkpoints = undefined;
     this.store = new SyncRecordStore(this.journal, this.order);
     this.stateBeforeJob = null;
     this.pending = null;
@@ -426,6 +440,72 @@ export class SyncTracker implements SyncKeyTable {
     return !!shown && annotationKey(shown) !== annotationKey(ref);
   }
 
+  /** Materialize a validated server checkpoint on the untouched opening PDF in the host's transaction. */
+  restore(checkpoint: SyncCheckpoint, userId: string, signal: AbortSignal): boolean {
+    const queue = this.requireSubmissions();
+    const { fn, mem } = this.runtime;
+    const saved = readSyncCheckpoint(checkpoint, {
+      base: this.base(),
+      userId,
+      hasPage: ({ objectNumber }) => {
+        if (this.indexOfPage(objectNumber) === undefined) return false;
+        this.readPage(objectNumber);
+        return true;
+      },
+      cameWithFile: (key) => this.cameWithFile(key),
+      resourceIdOf: (bytes) => `sha256-${sha256HexOf(fn, mem, bytes)}`,
+    });
+    this.beforeWrite([], signal);
+    for (const [id, bytes] of Object.entries(saved.resources)) {
+      this.bytes.set(id as ResourceId, bytes.buffer);
+    }
+    queue.load(saved.pending);
+    const view = this.view(signal);
+    const plan = planSyncCheckpoint(saved, view);
+    // An edit followed by its undo can already match the opening PDF. No native write
+    // will run its capture hook, but a later refusal still needs the file dictionary.
+    for (const key of saved.server.unanswered.keys()) {
+      if (saved.server.keptAside.has(key) || !this.fileKeys.has(key)) continue;
+      const ref = this.keyRefs.get(key);
+      if (ref) this.beforeChange(ref, signal, view);
+    }
+    const written = this.carryOut(plan, view, signal, {
+      toValidate: [
+        ...saved.effective,
+        ...saved.server.keptAside.values(),
+        ...saved.pending.flatMap(({ change }) => change.records),
+      ],
+    });
+    return written.length > 0;
+  }
+
+  /** Only storage-backed sessions track checkpoint resources. Start between jobs. */
+  trackCheckpoints(): void {
+    this.requireSubmissions();
+    if (this.stateBeforeJob || this.paused)
+      throw new Error('sync: expected an idle, active session');
+    this.storageBound = true;
+    this.checkpoints ??= this.store.trackCheckpoints((records) => {
+      const resources: Record<ResourceId, Uint8Array> = {};
+      for (const [id, bytes] of Object.entries(this.bytesOf(records, undefined, 'retain'))) {
+        resources[id as ResourceId] = new Uint8Array(bytes);
+      }
+      return resources;
+    });
+  }
+
+  /** Initial storage generation, taken before admitting further edits. */
+  checkpoint(userId: string, generation: string): SyncCheckpoint {
+    if (!this.checkpoints || this.stateBeforeJob)
+      throw new Error('sync: expected an idle checkpoint writer');
+    return this.checkpoints.full({ base: this.base(), userId }, generation);
+  }
+
+  /** Read before native commit. Discard the detached batch if the transaction aborts. */
+  checkpointChanges(): SyncCheckpointChanges | null {
+    return this.pauseOnCommit ? null : this.prepared;
+  }
+
   // --- the job a write runs in
 
   /**
@@ -469,11 +549,14 @@ export class SyncTracker implements SyncKeyTable {
       // Preserve ref/key lookups for local edits and undo. Never replay a
       // waiting annotation or its bytes into a different page or a redaction.
       this.paused = true;
+      this.checkpoints = undefined;
       this.store = new SyncRecordStore(this.journal, this.order);
       this.bytes.clear();
     }
     this.gone.clear();
     this.pauseOnCommit = false;
+    if (kept && this.prepared) this.checkpoints?.committed(this.prepared);
+    this.prepared = null;
     const before = this.stateBeforeJob;
     this.stateBeforeJob = null;
     this.sendsNothing = false;
@@ -799,12 +882,38 @@ export class SyncTracker implements SyncKeyTable {
         },
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
+        placeCreated: (key, ref) => this.placeRecreated(key, ref),
         signal,
       });
     }
     this.store.commit(plan);
     this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, !!options.admitting);
+    if (this.checkpoints) this.prepared = this.checkpoints.changes(this.stateBeforeJob!);
     return written;
+  }
+
+  /** A refused delete can recreate a confirmed annotation absent from the clean PDF.
+   * File annotations and in-session removals already have native position captures. */
+  private placeRecreated(key: string, ref: AnnotationRef): void {
+    if (
+      !this.checkpoints ||
+      this.fileKeys.has(key) ||
+      !this.store.state.server?.unanswered.has(key)
+    )
+      return;
+    // Place each object before the next creation so a refused batch also keeps its order.
+    for (const other of this.checkpoints.following(key)) {
+      const before = this.keyRefs.get(other);
+      if (!before || before.page.objectNumber !== ref.page.objectNumber || this.fileKeys.has(other))
+        continue;
+      const stack = readPageStack(this.runtime, this.session, ref.page);
+      applyReorder(
+        this.runtime,
+        this.session,
+        planReorder(stack, 'annotations', [ref], { before }),
+      );
+      break;
+    }
   }
 
   private assign(assignments: readonly SyncKeyAssignment[]): void {

@@ -13,4 +13,10 @@
  */
 
 export * from './shared';
+export type {
+  SyncCheckpoint,
+  SyncCheckpointChanges,
+  SyncCheckpointScope,
+  StoredSyncSubmission,
+} from './sync/checkpoint';
 export type { SyncReconcileInput, SyncReconcileResult, SyncRefusal } from './sync/reconcile';

@@ -19,8 +19,28 @@ export type {
   SyncUnansweredWrite,
   SyncUnconfirmedRecord,
 } from './sync/state';
-export { assertSyncInput, assertSyncAnswer } from './sync/codec';
-export { assertAnnotationNamePrefix } from './sync/rights';
+export type {
+  PositionedSyncSubmission,
+  StoredSyncSubmission,
+  SyncCheckpoint,
+  SyncCheckpointChanges,
+  SyncCheckpointHeader,
+  SyncCheckpointScope,
+} from './sync/checkpoint';
+export {
+  MAX_SYNC_SUBMISSIONS,
+  SYNC_CHECKPOINT_VERSION,
+  SYNC_CHECKPOINT_FORMAT,
+  storedSyncSubmissionOf,
+  syncCheckpointOf,
+  syncSubmissionBytesOf,
+} from './sync/checkpoint';
+export { assertSyncInput, assertSyncAnswer, assertSyncVersion } from './sync/codec';
+export {
+  assertAnnotationNamePrefix,
+  SYNC_INCOMING_CAPABILITIES,
+  SYNC_OUTGOING_CAPABILITIES,
+} from './sync/rights';
 export { emptySyncState, highestSeenOf } from './sync/state';
 export type { SyncKeyAssignment, SyncLocalChange, SyncLocalContext } from './sync/records';
 export { localKeyAssignmentsOf, recordsOf, syncAnnotationOf } from './sync/records';

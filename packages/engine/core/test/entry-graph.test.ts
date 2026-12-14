@@ -100,9 +100,13 @@ describe('annotation sync exports', () => {
     const core = await import('../src/index');
     const validation = await import('../src/validation');
     expect(validation.reconcileSyncChange).toBeTypeOf('function');
+    expect(validation.readSyncCheckpoint).toBeTypeOf('function');
+    expect(core).not.toHaveProperty('readSyncCheckpoint');
     expect(core).not.toHaveProperty('reconcileSyncChange');
     expect(core.checkSyncRecord).toBeTypeOf('function');
     expect(core.parseSyncChange).toBeTypeOf('function');
+    expect(core.parseSyncSnapshot).toBeTypeOf('function');
+    expect(core.stringifySyncSnapshot).toBeTypeOf('function');
     expect(core.compareSyncRevisions).toBeTypeOf('function');
     expect(core.encodeSyncKey).toBeTypeOf('function');
   });
@@ -117,6 +121,7 @@ describe('annotation sync exports', () => {
       'planLocalChange',
       'recordsOf',
       'emptySyncState',
+      'syncCheckpointOf',
     ]) {
       expect(runtime).toHaveProperty(name);
       expect(core).not.toHaveProperty(name);

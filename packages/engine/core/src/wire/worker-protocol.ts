@@ -88,6 +88,7 @@ import type {
   SignedDocumentPolicy,
   ValidationInfoAddResult,
 } from '../signature/types';
+import type { SyncCheckpoint, SyncCheckpointChanges } from '../sync/checkpoint';
 import type { SyncAuthorContext } from '../sync/rights';
 import type {
   SyncAnswer,
@@ -279,6 +280,12 @@ export interface SyncOpenRequest {
   order: 'client' | 'server';
   /** The session the records of its local writes carry, as its events name it. */
   session: string;
+  /** Current writer and grants are supplied by the opener, independently of the stored data.
+   * Only after the worker checks access and identifies the base can the opener load storage. */
+  recovery?: {
+    readonly userId: string;
+    readonly scope: readonly string[];
+  };
 }
 
 /**
@@ -1786,6 +1793,13 @@ export type WorkerRequest<C extends Coordinates = PageCoordinates> =
   | AnnotationsExportWorkerRequest
   | AnnotationsImportWorkerRequest
   | SyncApplyWorkerRequest
+  | {
+      kind: 'sync.restore';
+      effect: 'open';
+      jobId: WorkerJobId;
+      docId: string;
+      checkpoint: SyncCheckpoint | null;
+    }
   | SyncPendingWorkerRequest
   | SyncAnswerWorkerRequest
   | SyncSnapshotWorkerRequest
@@ -1863,6 +1877,8 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | {
       tag: 'open';
       docId: string;
+      recoveryBase?: SyncBase;
+      hasPending?: boolean;
       security: DocumentSecurityProbeInfo;
       /** What the document's signatures forbid; `null` when unsigned or not probed (a locked open). */
       protection?: DocumentProtection | null;
@@ -1971,6 +1987,7 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       /** What each write did, in order, as the change items of the same writes say. */
       written: SyncWrittenItem<C>[];
     } & WritePayloadFacts)
+  | { tag: 'sync.restore'; hasPending: boolean }
   | { tag: 'sync.pending'; submissions: SyncSubmission[] }
   | ({
       tag: 'sync.answer';
@@ -2135,6 +2152,8 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
     }
   | {
       tag: 'document.checkPasswordPermissions';
+      recoveryBase?: SyncBase;
+      hasPending?: boolean;
       security: DocumentSecurityProbeInfo;
       protection?: DocumentProtection | null;
     }
@@ -2165,7 +2184,13 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
   | { tag: 'shutdown' };
 
 export type WorkerResponse =
-  | { kind: 'resolve'; jobId: WorkerJobId; result: WorkerResultPayload }
+  | {
+      kind: 'resolve';
+      jobId: WorkerJobId;
+      result: WorkerResultPayload;
+      /** Null ends recovery when the opening base changes. */
+      checkpoint?: SyncCheckpointChanges | null;
+    }
   | { kind: 'reject'; jobId: WorkerJobId; error: SerializedEngineError };
 
 export type WorkerLifecycleMessage = { kind: 'ready' } | { kind: 'init-error'; error: string };

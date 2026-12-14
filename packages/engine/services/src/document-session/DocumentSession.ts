@@ -290,12 +290,23 @@ export class DocumentSession {
    * Load a locked session with `password`. A wrong one throws
    * `DocPasswordIncorrect` and leaves the session parked for another try.
    */
-  unlockWith(password: string | null): void {
-    if (!this.parkedLoad) {
+  unlockWith(password: string | null): void;
+  unlockWith<T>(password: string | null, verify: () => T): T;
+  unlockWith<T>(password: string | null, verify?: () => T): T | undefined {
+    const load = this.parkedLoad;
+    if (!load) {
       throw new EngineError(EngineErrorCode.DocNotOpen, 'document session is not locked');
     }
-    this.parkedLoad(password);
+    load(password);
     this.parkedLoad = null;
+    try {
+      return verify?.();
+    } catch (error) {
+      // The user password opens the PDF even when the caller requires the owner.
+      this.close();
+      this.parkLocked(load);
+      throw error;
+    }
   }
 
   private parkedLoad: ((password: string | null) => void) | null = null;

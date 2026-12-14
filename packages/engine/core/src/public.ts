@@ -275,6 +275,14 @@ export type {
   DisabledDocumentSync,
   DocumentSync,
   ServerDocumentSync,
+  SyncStorage,
+  SyncStorageSession,
+  SyncStorageBatch,
+  SyncRecovery,
+  SyncCheckpoint,
+  SyncCheckpointChanges,
+  SyncCheckpointScope,
+  StoredSyncSubmission,
   SyncPendingHandler,
   SyncApplyOptions,
   SyncApplyOrigin,
@@ -296,11 +304,13 @@ export type {
   SyncTransferOptions,
 } from './runtime';
 
-// Sync: each key's one string form, and changes and answers as JSON.
+// Sync: each key's one string form, and changes, snapshots and answers as JSON.
 export { decodeSyncKey, encodeSyncKey } from './sync/key';
 export {
   parseSyncAnswer,
   parseSyncChange,
+  parseSyncSnapshot,
   stringifySyncAnswer,
   stringifySyncChange,
+  stringifySyncSnapshot,
 } from './sync/codec';

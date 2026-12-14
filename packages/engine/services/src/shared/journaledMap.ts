@@ -20,6 +20,21 @@ export class MapJournal {
     this.open = true;
   }
 
+  /** The first and final value of each entry touched in this run, in first-write order. */
+  *changesOf<K, V>(
+    map: ReadonlyMap<K, V>,
+  ): IterableIterator<{
+    key: K;
+    before: V | undefined;
+    after: V | undefined;
+  }> {
+    for (const entry of this.before) {
+      if (entry.map !== map) continue;
+      const key = entry.key as K;
+      yield { key, before: entry.value as V | undefined, after: map.get(key) };
+    }
+  }
+
   /** The run stands: what it changed stays. */
   keep(): void {
     this.forget();

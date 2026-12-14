@@ -35,6 +35,16 @@ function runOrder(jobs: Named[]): string[] {
 }
 
 describe('the job order', () => {
+  test('a stored write cannot overtake an earlier read on the same document', () => {
+    const read = job('earlier read', 'read');
+    const write = { ...job('stored edit', 'write', { rank: 9 }), waitsForReads: true };
+    const later = job('later read', 'read', { rank: 10 });
+    expect(runOrder([read, write, later])).toEqual(['earlier read', 'stored edit', 'later read']);
+    expect(
+      nextJob([{ ...read, sent: true }, write, later, job('other', 'read', { doc: 'b' })])?.name,
+    ).toBe('other');
+    expect(nextJob([{ ...read, built: false }, write, later])).toBeUndefined();
+  });
   test('read, then close: the close waits for the read, whatever their ranks', () => {
     const read = job('read', 'read');
     const close = job('close', 'close', { rank: 9 });

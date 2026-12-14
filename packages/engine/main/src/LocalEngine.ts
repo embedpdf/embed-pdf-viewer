@@ -11,10 +11,14 @@ import {
   LOCAL_ENGINE_BRAND,
   PermissionDenied,
   wirePack,
+  type ClientDocumentSync,
+  type DisabledDocumentSync,
   type EngineRenderPolicy,
+  type LocalDocumentHandle as LocalDocumentHandleContract,
   type LocalEngine as LocalEngineContract,
   type OpenInput,
   type OpenOptions,
+  type ServerDocumentSync,
 } from '@embedpdf/engine-core/runtime';
 
 import { LocalDocumentHandle } from './document/LocalDocumentHandle';
@@ -25,7 +29,8 @@ import { PortableImageEncoder } from './render/PortableImageEncoder';
 import { buildHandleScopeContext, ScopeGuard } from './scope';
 import type { Transport } from './transport/Transport';
 import type { JobId, WorkerResultPayload } from './worker/protocol';
-import { WorkerQueue } from './worker/WorkerQueue';
+import { StorageBinding } from './worker/StorageBinding';
+import { WorkerQueue, type JobSpec } from './worker/WorkerQueue';
 
 export interface LocalEngineOptions {
   transport: Transport;
@@ -74,7 +79,7 @@ export class LocalEngine implements LocalEngineContract {
   private readonly queue: WorkerQueue;
   private readonly imageEncoder: LocalImageEncoder;
   private readonly renderPolicy: EngineRenderPolicy;
-  private destroyed = false;
+  private shutdown?: Promise<void>;
 
   /**
    * Runtime font registration + fallback configuration. Present on the local
@@ -117,12 +122,25 @@ export class LocalEngine implements LocalEngineContract {
    * first `open()`. No-op for transports that are live from construction.
    */
   warmup(): void {
-    if (this.destroyed) return;
+    if (this.shutdown) return;
     void this.transport.start?.();
   }
 
-  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandle> {
-    if (this.destroyed) {
+  open(
+    input: OpenInput,
+    options?: OpenOptions & { sync?: null },
+  ): AbortablePromise<LocalDocumentHandleContract<DisabledDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'client' },
+  ): AbortablePromise<LocalDocumentHandleContract<ClientDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'server' },
+  ): AbortablePromise<LocalDocumentHandleContract<ServerDocumentSync>>;
+  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandleContract>;
+  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandleContract> {
+    if (this.shutdown) {
       return AbortablePromise.rejectReason(
         new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),
       );
@@ -130,7 +148,7 @@ export class LocalEngine implements LocalEngineContract {
 
     // A session without `doc.open` could do nothing: refuse it here, before
     // the file is loaded, as the cloud refuses the token at `/head`.
-    // (`pdf.permissions` grants it, and an omitted scope means every one.)
+    // The local default includes pdf.permissions, which grants doc.open.
     try {
       assertAnnotationNamePrefix(options?.annotationNamePrefix);
       if (options?.scope && !checkCapability('doc.open', options.scope, permissionFlagsOf(null))) {
@@ -150,16 +168,54 @@ export class LocalEngine implements LocalEngineContract {
         ),
       );
     }
+    if (options.syncStorage !== undefined) {
+      try {
+        const userId = options.identity?.userId;
+        if (
+          options.sync !== 'server' ||
+          typeof userId !== 'string' ||
+          !userId.trim() ||
+          !options.syncStorage
+        )
+          throw new EngineError(
+            EngineErrorCode.InvalidArg,
+            'syncStorage requires server order and identity.userId',
+          );
+        options.identity = { ...options.identity };
+        const context = buildHandleScopeContext({
+          scope: options.scope,
+          identity: options.identity,
+          pdfPermissionsBits: null,
+        });
+        // Both guards need the same grants even if the caller changes its array during open.
+        // Leave pdf.permissions unexpanded until the file is open or unlocked.
+        options.scope = [...context.scope];
+        return this.openFile(input, options, {
+          request: { userId, scope: options.scope },
+          writer: new StorageBinding(options.syncStorage, userId),
+        });
+      } catch (error) {
+        return AbortablePromise.rejectReason(error);
+      }
+    }
+    return this.openFile(input, options);
+  }
+
+  private openFile(
+    input: OpenInput,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
+  ): AbortablePromise<LocalDocumentHandle> {
     if (input.kind === 'bytes') {
-      return this.openBytes(input, options);
+      return this.openBytes(input, options, recovery);
     }
 
     if (input.kind === 'layerBytes') {
-      return this.openLayerBytes(input, options);
+      return this.openLayerBytes(input, options, recovery);
     }
 
     if (input.kind === 'layerFile') {
-      return this.openLayerFile(input, options);
+      return this.openLayerFile(input, options, recovery);
     }
 
     return AbortablePromise.rejectReason(
@@ -173,7 +229,8 @@ export class LocalEngine implements LocalEngineContract {
   /** A layer over a base file: PDFium range-reads the base from disk (Node runtimes only). */
   private openLayerFile(
     input: Extract<OpenInput, { kind: 'layerFile' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -194,6 +251,7 @@ export class LocalEngine implements LocalEngineContract {
     const baseSha256 = input.baseSha256;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
           {
@@ -220,7 +278,8 @@ export class LocalEngine implements LocalEngineContract {
 
   private openBytes(
     input: Extract<OpenInput, { kind: 'bytes' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -231,6 +290,7 @@ export class LocalEngine implements LocalEngineContract {
     const signedDocumentPolicy = this.signedDocumentPolicy;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       // open() is the one current producer that actually carries a buffer.
       // The buffer reference appears once in the payload and once in the
       // transfer manifest — same object, marked for zero-copy move so the
@@ -259,7 +319,8 @@ export class LocalEngine implements LocalEngineContract {
 
   private openLayerBytes(
     input: Extract<OpenInput, { kind: 'layerBytes' }>,
-    options?: OpenOptions,
+    options: OpenOptions,
+    recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
     const queue = this.queue;
     const password = options?.password ?? null;
@@ -279,6 +340,7 @@ export class LocalEngine implements LocalEngineContract {
     const baseSha256 = input.baseSha256;
 
     const submission = queue.enqueue<WorkerResultPayload>({
+      recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
           {
@@ -343,6 +405,7 @@ export class LocalEngine implements LocalEngineContract {
         payload.objectNumbers,
         this.engineFontListeners,
         options?.sync,
+        payload.hasPending,
       );
       if (payload.passwordRejected) handle.security.markPasswordRejected();
       return handle;
@@ -350,14 +413,10 @@ export class LocalEngine implements LocalEngineContract {
   }
 
   destroy(): AbortablePromise<void> {
-    if (this.destroyed) {
-      return AbortablePromise.resolveValue<void>(undefined);
-    }
-    this.destroyed = true;
-    return AbortablePromise.run<void>(async () => {
-      await this.queue.shutdown();
-      this.imageEncoder.destroy?.();
-    });
+    const shutdown = (this.shutdown ??= this.queue
+      .shutdown()
+      .finally(() => this.imageEncoder.destroy?.()));
+    return AbortablePromise.run(() => shutdown);
   }
 }
 

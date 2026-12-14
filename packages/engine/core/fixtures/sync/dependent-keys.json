@@ -143,6 +143,8 @@
       }
     },
     "current": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
       "base": {
         "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
         "sizeBytes": 840
@@ -195,6 +197,8 @@
   },
   "expected": {
     "stored": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
       "base": {
         "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
         "sizeBytes": 840
