@@ -129,6 +129,57 @@ test('only an identified server writer with current access can touch the store',
   expect(storage.release).toHaveBeenCalledTimes(1);
 });
 
+test.each(['wasm', 'native'] as const)(
+  'recovery keeps the file permissions and explicit overrides on %s',
+  async (prefer) => {
+    const engine = local(prefer);
+    const pdf = await file('uscis-i-140-protected.pdf');
+    const open = (scope?: string[]) =>
+      engine.open(
+        { kind: 'bytes', bytes: pdf.slice() },
+        {
+          identity: options.identity,
+          sync: 'server',
+          scope,
+          syncStorage: store(),
+        },
+      );
+    const doc = await open();
+    const page = (await doc.pages.list()).pages[0]!.ref;
+    expect(doc.security.allows('doc.annotate.modify')).toBe(true);
+    expect(doc.security.allows('doc.text.copy')).toBe(false);
+    await expect(doc.pages.rotate([page], 90)).rejects.toMatchObject({ code: 'Forbidden' });
+    await doc.close();
+    const grants = ['*'];
+    const opening = open(grants);
+    grants.length = 0;
+    const admin = await opening;
+    await admin.pages.rotate([page], 90);
+    await admin.close();
+  },
+);
+
+test.each(['open', 'unlock'])(
+  'a file denying comments refuses recovery before storage at %s',
+  async (when) => {
+    const engine = local();
+    const storage = store();
+    const opening = engine.open(
+      { kind: 'bytes', bytes: await file('encrypted.pdf') },
+      {
+        sync: 'server',
+        identity: options.identity,
+        syncStorage: storage,
+        password: when === 'open' ? '1234' : undefined,
+      },
+    );
+    const denied =
+      when === 'open' ? opening : (await opening).security.unlock({ password: '1234' });
+    await expect(denied).rejects.toMatchObject({ code: 'Forbidden' });
+    expect(storage.acquire).not.toHaveBeenCalled();
+  },
+);
+
 test('password retries leave storage untouched until access is known, then reads wait for the claim', async () => {
   const engine = local(),
     storage = store(),

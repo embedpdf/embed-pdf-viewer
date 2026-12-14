@@ -131,7 +131,7 @@ export class LocalEngine implements LocalEngineContract {
 
     // A session without `doc.open` could do nothing: refuse it here, before
     // the file is loaded, as the cloud refuses the token at `/head`.
-    // (`pdf.permissions` grants it, and an omitted scope means every one.)
+    // The local default includes pdf.permissions, which grants doc.open.
     try {
       assertAnnotationNamePrefix(options?.annotationNamePrefix);
       if (options?.scope && !checkCapability('doc.open', options.scope, permissionFlagsOf(null))) {
@@ -165,12 +165,14 @@ export class LocalEngine implements LocalEngineContract {
             'syncStorage requires server order and identity.userId',
           );
         options.identity = { ...options.identity };
-        options.scope = [...(options.scope ?? ['*'])];
-        buildHandleScopeContext({
+        const context = buildHandleScopeContext({
           scope: options.scope,
           identity: options.identity,
           pdfPermissionsBits: null,
         });
+        // Both guards need the same grants even if the caller changes its array during open.
+        // Leave pdf.permissions unexpanded until the file is open or unlocked.
+        options.scope = [...context.scope];
         return this.openFile(input, options, {
           request: { userId, scope: options.scope },
           writer: new StorageBinding(options.syncStorage, userId),

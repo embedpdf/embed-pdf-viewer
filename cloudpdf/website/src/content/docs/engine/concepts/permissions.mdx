@@ -37,9 +37,12 @@ const doc = await engine.open(
 );
 ```
 
-Without `scope`, the user gets every permission, and the engine logs a reminder once. That's
-handy while you build; pass the permissions your users will really have, so you see the interface
-they'll see.
+Omit `scope` to follow the PDF's permission flags. The default includes `pdf.permissions`
+and allows actions those flags do not govern, including downloads, importing annotations
+and form data, form scripts and submission, certification and group assignment.
+This applies with or without offline recovery. Explicit grants can extend those rights.
+Use `['*']` only when the user may override the file's flags. Enforced signature
+restrictions still apply.
 
 A scope without `doc.open` can't open the document: `open()` fails with `Forbidden`, as it does
 on a cloud server.

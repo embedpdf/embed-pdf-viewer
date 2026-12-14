@@ -211,9 +211,9 @@ export interface OpenOptions {
    * `annotations:set-group:all`, etc.) — same enforcement, the same
    * `Forbidden` errors.
    *
-   * Defaults to `['*']` (admin wildcard) when omitted, with a one-time
-   * console warning. Set explicitly to test realistic permissions
-   * locally before pointing the same SDK code at the cloud.
+   * Omit to follow the file's permission flags and allow actions they do
+   * not govern. Explicit grants can extend those rights. Use `['*']` only
+   * when the user may override the file's flags.
    *
    * The cloud engine takes what the session may do from the document's
    * token, so it doesn't use this option, and says so in development.
