@@ -27,7 +27,7 @@ export class SyncRecordStore {
   readonly originals?: Map<string, SyncOriginal>;
   readonly submissions?: SyncSubmissions;
 
-  constructor(journal: MapJournal, order: 'peer' | 'server' = 'peer') {
+  constructor(journal: MapJournal, order: 'client' | 'server' = 'client') {
     if (order === 'server') {
       this.originals = new JournaledMap(journal);
       this.submissions = new SyncSubmissions(journal);

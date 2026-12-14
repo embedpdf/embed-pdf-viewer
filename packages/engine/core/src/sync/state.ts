@@ -47,7 +47,7 @@ export interface SyncState {
 }
 
 /** The state of a document as it opened: nothing changed yet. */
-export function emptySyncState(order: 'peer' | 'server' = 'peer'): SyncState {
+export function emptySyncState(order: 'client' | 'server' = 'client'): SyncState {
   return {
     records: new Map(),
     waiting: new Map(),

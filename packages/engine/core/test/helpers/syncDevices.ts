@@ -329,7 +329,7 @@ export class SimDevice {
     /** The start of every name this device mints. */
     readonly prefix = `${session}-`,
   ) {
-    this.state = emptySyncState(answered ? 'server' : 'peer');
+    this.state = emptySyncState(answered ? 'server' : 'client');
     this.context = {
       session,
       keyOf: (ref) => this.keyOfRef(ref),

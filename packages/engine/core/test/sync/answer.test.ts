@@ -24,20 +24,20 @@ const row = (n: number, contents: string): SyncRecord => ({
 const answered = () => new SimDevice('me', new SimFile(), true);
 
 describe('planSyncAnswer', () => {
-  it('keeps peer state free of server queues and rejects a server answer', () => {
-    const peer = new SimDevice('me', new SimFile(), false);
-    const local = peer.update(NOTE, { contents: 'local' })!;
-    expect(peer.state.server).toBeUndefined();
+  it('keeps client state free of server queues and rejects a server answer', () => {
+    const client = new SimDevice('me', new SimFile(), false);
+    const local = client.update(NOTE, { contents: 'local' })!;
+    expect(client.state.server).toBeUndefined();
     expect(() =>
       planSyncAnswer({
-        state: peer.state,
+        state: client.state,
         submissionId: local.opId,
         keys: [decodeSyncKey(NOTE)!],
         answer: { records: [row(7, 'remote')], none: [] },
-        document: peer.view,
+        document: client.view,
       }),
     ).toThrow(expect.objectContaining({ code: EngineErrorCode.InvalidArg }));
-    expect(peer.state.records.get(NOTE)?.data?.contents).toBe('local');
+    expect(client.state.records.get(NOTE)?.data?.contents).toBe('local');
   });
 
   it('installs a confirmed row even when it shares the local provisional revision', () => {

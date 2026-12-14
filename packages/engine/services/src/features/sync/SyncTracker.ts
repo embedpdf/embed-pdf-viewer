@@ -154,7 +154,7 @@ export class SyncTracker implements SyncKeyTable {
     private readonly fonts: FontRegistrar | undefined,
     /** The session the records of local writes carry. */
     private readonly syncSession: string,
-    private readonly order: 'peer' | 'server',
+    private readonly order: 'client' | 'server',
   ) {
     this.store = new SyncRecordStore(this.journal, order);
   }
@@ -168,7 +168,7 @@ export class SyncTracker implements SyncKeyTable {
     session: DocumentSession,
     fonts: FontRegistrar | undefined,
     syncSession: string,
-    order: 'peer' | 'server' = 'peer',
+    order: 'client' | 'server' = 'client',
   ): void {
     const tracker = new SyncTracker(runtime, session, fonts, syncSession, order);
     trackers.set(session, tracker);

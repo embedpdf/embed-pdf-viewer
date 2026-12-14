@@ -1020,13 +1020,7 @@ export class WorkerHost {
 
   /** Keep the sync of a session that just opened, or unlocked. No key is read yet. */
   private keepSync(session: DocumentSession, sync: SyncOpenRequest): void {
-    SyncTracker.keep(
-      this.runtime,
-      session,
-      this.fonts,
-      sync.session,
-      sync.order === 'server' ? 'server' : 'peer',
-    );
+    SyncTracker.keep(this.runtime, session, this.fonts, sync.session, sync.order);
   }
 
   /**

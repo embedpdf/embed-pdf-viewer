@@ -23,7 +23,7 @@ export interface SyncOrder {
   finish(): SyncServerState | undefined;
 }
 
-const peer: SyncOrder = {
+const clientOrder: SyncOrder = {
   receive: (_, record, standing, checked) =>
     isLaterRevision(record.rev, standing) ? checked() : null,
   submit: () => {},
@@ -32,7 +32,7 @@ const peer: SyncOrder = {
 };
 
 export function orderFor(server?: SyncServerState): SyncOrder {
-  return server ? new ServerOrder(server) : peer;
+  return server ? new ServerOrder(server) : clientOrder;
 }
 
 /** The server's newest confirmed row, independent of the order its answers arrived in. */
@@ -57,7 +57,7 @@ export class ServerOrder implements SyncOrder {
     standing: SyncRevision | null,
     checked: () => SyncRecord | null,
   ): SyncRecord | null {
-    if (!this.unanswered.has(key)) return peer.receive(key, record, standing, checked);
+    if (!this.unanswered.has(key)) return clientOrder.receive(key, record, standing, checked);
     const row = checked();
     if (row) this.hold(key, row);
     return null;

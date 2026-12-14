@@ -67,7 +67,7 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
   if (!input.state.server) {
     throw new EngineError(
       EngineErrorCode.InvalidArg,
-      'A peer document cannot receive a server answer',
+      'A document using client ordering cannot receive a server answer',
     );
   }
   const order = new ServerOrder(input.state.server);

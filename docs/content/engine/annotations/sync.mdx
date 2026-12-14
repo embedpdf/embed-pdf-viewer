@@ -7,12 +7,18 @@ engines: [local]
 # Sync
 
 Choose who decides the order of annotation edits when you open the document. Every handle
-of that document shares the same choice. Omit `sync` to skip tracking. Reopen to change it.
+of that document shares the same choice. Omit `sync` or pass `sync: null` to skip tracking.
+Reopen the document to change the order.
 
 | Open option | Use it when | How to send edits |
 | --- | --- | --- |
 | `sync: 'client'` | One writer saves and restores changes, or devices exchange changes directly or through a relay. | Subscribe with `onChange`. |
 | `sync: 'server'` | A trusted server decides which changes to accept and assigns revisions. | Read `pending()` and return each server response to `answer()`. |
+
+Check `doc.sync.order` before calling a method specific to one order. With tracking
+disabled, the order is `null` and calls fail with `Conflict` and reason `sync-disabled`.
+Calling a method for the other order in JavaScript gives `Conflict` with reason
+`wrong-sync-order`. Subscribing throws immediately. Asynchronous calls reject.
 
 Your app supplies the connection, authentication and storage. All devices must open the
 same PDF and, if used, the same saved layer. An edit and its sync records commit together,
@@ -56,7 +62,8 @@ Local edits appear immediately. For example, if Ann edits a note twice, the seco
 stays visible until the server answers both submissions. The newest confirmed revision
 then wins, even when the answers arrive out of order. A refused creation disappears.
 A refused edit to an existing annotation returns to the latest confirmed value, or the
-original file value when the server has no row for it.
+original file value when the server has no row for it. If the server refuses a deletion,
+the annotation returns to its position on the page with the same local reference.
 
 ```ts
 import { parseSyncAnswer, stringifySyncChange } from '@embedpdf/engine';
@@ -205,6 +212,9 @@ new handle ignores answers to old IDs. A snapshot alone cannot restore offline p
   retained data, including manifests, originals and shared resources counted once.
   A full queue rejects the edit with `Conflict` and reason `pending-full`. Deliver
   pending work and retry. A single oversized bundle can fail with `PayloadTooLarge`.
+- Changes and answers each carry a protocol version. An unsupported version gives
+  `InvalidArg` with `details.reason` set to `unsupported-version`. Compare
+  `details.expected` and `details.received` to identify the mismatch.
 - A different PDF or saved layer gives `Conflict` with reason `other-version`.
   Inserting, deleting, restoring, moving or rotating pages, flattening and applying
   redactions pause exchange with reason `needs-new-base`. Save and reopen to resume.
@@ -212,7 +222,8 @@ new handle ignores answers to old IDs. A snapshot alone cannot restore offline p
 - Pending server submissions block these operations and signing with reason
   `pending-submissions`. Keep annotation and page changes in separate batches.
   Server ordering rejects a mixed batch with reason `mixed-base-change`.
-- Form values travel with [forms](/docs/engine/forms). Sync carries annotations only.
+- Annotation sync excludes [form values and widgets](/docs/engine/forms) and manual
+  changes to annotation stacking order. These changes stay local.
 
 ## Permissions
 
