@@ -67,7 +67,9 @@ export class StorageBinding {
     return this.inside || !!this.writer?.callingStore;
   }
   get failure() {
-    return this.stopped;
+    // Once the original call rejected, a late retry may have lost the claim.
+    // Even a successful retry cannot republish the original response.
+    return this.stopped && (this.writer?.failure ?? this.stopped);
   }
 
   stop(): EngineError {
@@ -86,7 +88,7 @@ export class StorageBinding {
       try {
         await writer.retry();
       } catch (failure) {
-        const outcome = writer.failure?.details?.outcome;
+        const outcome = writer.outcome;
         if (
           this.closing ||
           !this.listeners.size ||

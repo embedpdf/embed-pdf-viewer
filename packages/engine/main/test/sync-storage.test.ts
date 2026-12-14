@@ -553,6 +553,10 @@ test('a timeout is bounded and a late commit loses to the new claim', async () =
     store.generation = 'new';
     store.decide = undefined;
     await expect(writer.retry()).rejects.toMatchObject({ details: { outcome: 'stale' } });
+    expect(writer.canRetry).toBe(false);
+    await expect(doc.download()).rejects.toMatchObject({
+      details: { reason: 'recovery-required', outcome: 'stale' },
+    });
     finish.release();
     await tick();
     expect(late).toHaveBeenCalledWith(true, 'stale');

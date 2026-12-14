@@ -31,7 +31,7 @@ function recoveryRequired(outcome: Failure): EngineError {
  */
 export class CheckpointWriter {
   private outstanding?: CheckpointBatch;
-  private stopped?: EngineError;
+  private stopped?: Failure;
   private saving = false;
   private inside = false;
 
@@ -49,8 +49,12 @@ export class CheckpointWriter {
     return !!this.outstanding && !!this.stopped && !this.saving;
   }
 
-  get failure(): EngineError | undefined {
+  get outcome(): Failure | undefined {
     return this.stopped;
+  }
+
+  get failure(): EngineError | undefined {
+    return this.stopped && recoveryRequired(this.stopped);
   }
 
   /** A direct call from the adapter would wait on itself. Async cycles time out. */
@@ -59,11 +63,11 @@ export class CheckpointWriter {
   }
 
   stop(): EngineError {
-    return (this.stopped ??= recoveryRequired('worker'));
+    return recoveryRequired((this.stopped ??= 'worker'));
   }
 
   async write(changes: SyncCheckpointChanges): Promise<void> {
-    if (this.stopped) throw this.stopped;
+    if (this.stopped) throw recoveryRequired(this.stopped);
     if (this.outstanding) throw this.stop();
     this.outstanding = {
       version: SYNC_CHECKPOINT_VERSION,
@@ -116,10 +120,10 @@ export class CheckpointWriter {
     const outcome =
       decision === 'stale'
         ? 'stale'
-        : decision === 'aborted' && this.stopped?.details?.outcome !== 'unknown'
+        : decision === 'aborted' && this.stopped !== 'unknown'
           ? 'aborted'
           : 'unknown';
-    this.stopped = recoveryRequired(outcome);
-    throw this.stopped;
+    this.stopped = outcome;
+    throw recoveryRequired(outcome);
   }
 }
