@@ -202,6 +202,12 @@ export class AnnotationBatchApplier {
     if (prepared.length === 0)
       return { created: [], meta: metaOf(this.session.writeStamp(), [], []) };
 
+    const changing = annotationWriteWatcherOf(this.session)?.changing;
+    if (changing) {
+      for (const { create } of prepared) {
+        if (create.parent && 'existing' in create.parent) changing(create.parent.existing, signal);
+      }
+    }
     const placed = prepared.map(({ create, record, ctx, draft }): Placed => {
       throwIfAborted(signal);
       const annotPtr = fn.EPDFPage_CreateAnnotRaw(

@@ -9,6 +9,7 @@ import {
   type SyncTables,
 } from '@embedpdf/engine-core/runtime';
 
+import type { SyncOriginal } from './syncOriginal';
 import { JournaledMap, type MapJournal } from '../../../shared/journaledMap';
 
 /**
@@ -21,7 +22,11 @@ export class SyncRecordStore {
   private readonly references: Map<ResourceId, number>;
   state: SyncState;
 
-  constructor(journal: MapJournal) {
+  /** Private to this layer. Undo eviction cannot discard an unanswered edit's original. */
+  readonly originals?: Map<string, SyncOriginal>;
+
+  constructor(journal: MapJournal, order: 'peer' | 'server' = 'peer') {
+    if (order === 'server') this.originals = new JournaledMap(journal);
     this.tables = {
       records: new JournaledMap(journal),
       waiting: new JournaledMap(journal),
@@ -29,7 +34,7 @@ export class SyncRecordStore {
       unconfirmed: new JournaledMap(journal),
     };
     this.references = new JournaledMap(journal);
-    this.state = { ...emptySyncState(), ...this.tables };
+    this.state = { ...emptySyncState(order), ...this.tables };
   }
 
   get(key: string): SyncRecord | undefined {

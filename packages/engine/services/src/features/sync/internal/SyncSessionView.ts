@@ -18,6 +18,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import type { SyncOriginal } from './syncOriginal';
 import type { SyncRecordStore } from './SyncRecordStore';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { AnnotationResourceCollector } from '../../annotations/AnnotationExporter';
@@ -33,6 +34,8 @@ export interface SyncKeyTable {
   refOfKey(key: string): AnnotationRef | null;
   /** Whether the file as opened holds an annotation under `key`. */
   cameWithFile(key: string): boolean;
+  /** A file annotation retained while it can be restored. */
+  originalOf(key: string): SyncOriginal | undefined;
   /** An annotation that is gone, as it was when it was last in the document. */
   lastKnownOf(ref: AnnotationRef): SyncGone | null;
 }
@@ -129,11 +132,12 @@ export class SyncSessionView implements SyncDocumentView {
     return this.table.cameWithFile(key);
   }
 
-  fileOf(): SyncShown | null {
-    throw new EngineError(
-      EngineErrorCode.NotImplemented,
-      "the file's own state of an annotation is read for a server's answer, which this engine doesn't take",
-    );
+  fileOf(key: string): SyncShown | null {
+    if (!this.cameWithFile(key)) return null;
+    const original = this.table.originalOf(key);
+    if (!original)
+      throw new EngineError(EngineErrorCode.Unknown, `sync: missing original of ${key}`);
+    return original.shown;
   }
 
   /** The annotation `ref` names as the document holds it now, in page space; `null` when it is gone. */

@@ -367,6 +367,14 @@ export function revertAnnotation(
   authorizeUnprotected(ctx.authority, annotationWriteCapability(current.subtype));
   if (unchangedSince(ctx.runtime, ctx.session, step.objects)) {
     authorizeAnnotationUpdate(ctx.authority, current, undefined);
+    const changing = annotationWriteWatcherOf(ctx.session)?.changing;
+    if (changing) {
+      changing(ref, ctx.signal);
+      for (const object of step.objects) {
+        if (object.popupLink) changing(object.popupLink.parent, ctx.signal);
+      }
+      if (current.subtype === 'popup' && current.parent) changing(current.parent, ctx.signal);
+    }
     const redo = revertObjects(ctx.runtime, ctx.session, step.objects);
     const annotation = readAnnotation(ctx, ref);
     // Restoring the shared open flag restores both dictionaries. The

@@ -14,6 +14,8 @@ import {
   pageOfSyncKey,
   planLocalChange,
   planSyncApply,
+  planSyncAnswer,
+  type SyncAnswer,
   recordsOf,
   type Annotation,
   type AnnotationRef,
@@ -36,6 +38,7 @@ import {
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import { readPageKeys } from './internal/readPageKeys';
+import { captureOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
 import { SyncRecordStore } from './internal/SyncRecordStore';
 import {
   SyncSessionView,
@@ -111,7 +114,7 @@ export class SyncTracker implements SyncKeyTable {
   private writing = false;
   /** What the running job changed in the tables below, to take back if its transaction is dropped. */
   private readonly journal = new MapJournal();
-  private store = new SyncRecordStore(this.journal);
+  private store: SyncRecordStore;
   /** By ref string, the key an annotation has, or had when it was last in the document. */
   private readonly refKeys = new JournaledMap<string, SyncKey>(this.journal);
   /** By key string, the annotation the document shows under it. */
@@ -142,7 +145,10 @@ export class SyncTracker implements SyncKeyTable {
     private readonly fonts: FontRegistrar | undefined,
     /** The session the records of local writes carry. */
     private readonly syncSession: string,
-  ) {}
+    private readonly order: 'peer' | 'server',
+  ) {
+    this.store = new SyncRecordStore(this.journal, order);
+  }
 
   /**
    * Keep the sync of `session`, which just opened and has not been written.
@@ -153,13 +159,15 @@ export class SyncTracker implements SyncKeyTable {
     session: DocumentSession,
     fonts: FontRegistrar | undefined,
     syncSession: string,
+    order: 'peer' | 'server' = 'peer',
   ): void {
-    const tracker = new SyncTracker(runtime, session, fonts, syncSession);
+    const tracker = new SyncTracker(runtime, session, fonts, syncSession, order);
     trackers.set(session, tracker);
     watchAnnotationWrites(session, {
       popupChangedNote: (popup, note) => tracker.changedNotes.set(annotationKey(popup), note),
       minted: (page, nm) => tracker.minted.add(nameOnPage(page, nm)),
-      removing: (members) => tracker.noteRemoving(members),
+      changing: order === 'server' ? (ref, signal) => tracker.beforeChange(ref, signal) : undefined,
+      removing: (members, signal) => tracker.noteRemoving(members, signal),
       shownAsAnother: (ref) => tracker.shownAsAnother(ref),
     });
   }
@@ -184,7 +192,7 @@ export class SyncTracker implements SyncKeyTable {
   /** Let go of everything kept of the file: the keys, the revisions, what waits. */
   private forget(): void {
     this.journal.keep();
-    this.store = new SyncRecordStore(this.journal);
+    this.store = new SyncRecordStore(this.journal, this.order);
     this.stateBeforeJob = null;
     this.pending = null;
     this.fileKeys.clear();
@@ -246,6 +254,9 @@ export class SyncTracker implements SyncKeyTable {
    * A lookup on an unread page during the write must fail the transaction.
    */
   beforeWrite(pages: readonly PageRef[] | 'every', signal: AbortSignal): void {
+    // A layer includes its base hash in captures once it knows it. Read it
+    // before the first server write so undo and refusal compare the same bytes.
+    if (this.order === 'server' && !this.paused && this.layerSha256 === undefined) this.base();
     this.readKeysOf(pages, signal);
     this.writing = true;
   }
@@ -387,6 +398,10 @@ export class SyncTracker implements SyncKeyTable {
     return this.fileKeys.has(key);
   }
 
+  originalOf(key: string): SyncOriginal | undefined {
+    return this.store.originals?.get(key);
+  }
+
   lastKnownOf(ref: AnnotationRef): SyncGone | null {
     return this.gone.get(annotationKey(ref)) ?? null;
   }
@@ -427,7 +442,7 @@ export class SyncTracker implements SyncKeyTable {
       // Preserve ref/key lookups for local edits and undo. Never replay a
       // waiting annotation or its bytes into a different page or a redaction.
       this.paused = true;
-      this.store = new SyncRecordStore(this.journal);
+      this.store = new SyncRecordStore(this.journal, this.order);
       this.bytes.clear();
     }
     this.gone.clear();
@@ -554,6 +569,20 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- records from elsewhere
 
+  /** Reconcile an answer against the keys of the submission in this job's transaction. */
+  answer(
+    opId: string,
+    keys: readonly SyncKey[],
+    answer: SyncAnswer,
+    signal: AbortSignal,
+  ): SyncWritten[] {
+    throwIfAborted(signal);
+    const view = this.view(signal);
+    const plan = planSyncAnswer({ state: this.store.state, document: view, opId, keys, answer });
+    if (answer.resources) this.receiveResources(answer.resources, true, signal);
+    return this.carryOut(plan, view, signal);
+  }
+
   /** Check authors against the same document the transaction writes. */
   apply(
     records: readonly SyncRecord[],
@@ -563,20 +592,7 @@ export class SyncTracker implements SyncKeyTable {
     author?: SyncAuthorContext,
   ): SyncApplied {
     this.pending = null;
-    // A duplicate or superseded change cannot replace bytes already held.
-    for (const id of Object.keys(resources) as ResourceId[]) {
-      const bytes = resources[id]!;
-      if (author) {
-        throwIfAborted(signal);
-        const { fn, mem } = this.runtime;
-        if (id !== `sha256-${sha256HexOf(fn, mem, new Uint8Array(bytes))}`) {
-          throw new EngineError(EngineErrorCode.InvalidArg, 'sync resource does not match its id', {
-            details: { field: 'resources', id },
-          });
-        }
-      }
-      if (!this.bytes.has(id)) this.bytes.set(id, bytes);
-    }
+    this.receiveResources(resources, !!author, signal);
     const view = this.view(signal);
     const plan = planSyncApply({
       state: this.store.state,
@@ -609,6 +625,28 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- what both do
 
+  private receiveResources(
+    resources: Readonly<Record<ResourceId, ArrayBuffer | Uint8Array>>,
+    check: boolean,
+    signal: AbortSignal,
+  ): void {
+    // A duplicate or superseded change cannot replace bytes already held.
+    for (const id of Object.keys(resources) as ResourceId[]) {
+      const source = resources[id]!;
+      const bytes = source instanceof Uint8Array ? new Uint8Array(source).buffer : source;
+      if (check) {
+        throwIfAborted(signal);
+        const { fn, mem } = this.runtime;
+        if (id !== `sha256-${sha256HexOf(fn, mem, new Uint8Array(bytes))}`) {
+          throw new EngineError(EngineErrorCode.InvalidArg, 'sync resource does not match its id', {
+            details: { field: 'resources', id },
+          });
+        }
+      }
+      if (!this.bytes.has(id)) this.bytes.set(id, bytes);
+    }
+  }
+
   private view(signal: AbortSignal): SyncSessionView {
     return new SyncSessionView(this.runtime, this.session, this.fonts, this, signal);
   }
@@ -630,10 +668,11 @@ export class SyncTracker implements SyncKeyTable {
         table: this,
         view,
         writes: plan.writes,
+        server: plan.pending.server,
         toValidate,
         sessionOf: (key) => {
           const record = plan.accepted.has(key) ? plan.accepted.get(key) : this.store.get(key);
-          return record?.rev.session ?? this.syncSession;
+          return record?.rev.session || this.syncSession;
         },
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
@@ -670,11 +709,43 @@ export class SyncTracker implements SyncKeyTable {
     if (shown && annotationKey(shown) === annotationKey(ref)) this.keyRefs.delete(text);
   }
 
+  /** First write to a file key. Later edits must leave the same original available. */
+  private beforeChange(ref: AnnotationRef, signal: AbortSignal, prior?: SyncSessionView): void {
+    const originals = this.store.originals;
+    if (!originals || this.paused || this.pauseOnCommit) return;
+    const key = this.keyOfRef(ref);
+    if (!key) return;
+    const text = encodeSyncKey(key);
+    if (originals.has(text) || this.store.state.server!.unanswered.has(text)) return;
+    const previous = this.store.get(text);
+    if (previous && previous.rev.n > 0) {
+      // The confirmed drawing may be replaced before it can be held aside.
+      if (previous.data && Object.keys(previous.resources).length) {
+        for (const [id, bytes] of Object.entries(this.bytesOf([previous]))) {
+          this.bytes.set(id as ResourceId, bytes);
+        }
+      }
+      return;
+    }
+    if (!this.fileKeys.has(text)) return;
+    const view = prior ?? this.view(signal);
+    const original = captureOriginal(this.runtime, this.session, ref, view, text);
+    originals.set(text, original);
+    for (const id of Object.values(original.shown.resources)) {
+      if (id) this.bytes.set(id, view.resources.byId[id]!);
+    }
+  }
+
   /** A delete is about to remove `members`: keep each as it is, with the bytes beside it. */
-  private noteRemoving(members: readonly Annotation<PdfCoordinates>[]): void {
+  private noteRemoving(members: readonly Annotation<PdfCoordinates>[], signal: AbortSignal): void {
     if (this.paused || this.pauseOnCommit) return;
     const boxOf = visibleBoxReader(this.runtime, this.session);
     let collector: AnnotationResourceCollector | null = null;
+    if (this.store.originals) {
+      const prior = this.view(signal);
+      for (const member of members) this.beforeChange(member.ref, signal, prior);
+      captureRemovals(this.runtime, this.session, this.store.originals, members, prior);
+    }
     for (const member of members) {
       if (member.subtype === 'widget' || member.subtype === 'unsupported') continue;
       let resources: SyncRecord['resources'] = {};
@@ -733,7 +804,24 @@ export class SyncTracker implements SyncKeyTable {
       for (const id of Object.values(record.resources)) if (id) named.add(id);
     };
     const state = this.store.state;
-    if (state.server) for (const record of state.server.keptAside.values()) name(record);
+    let retained = 0;
+    if (state.server) {
+      for (const record of state.server.keptAside.values()) name(record);
+      for (const [key, original] of this.store.originals!) {
+        const needed = state.server.unanswered.has(key);
+        if (!needed && state.waiting.get(key)?.rev.n !== 0) {
+          this.store.originals!.delete(key);
+          continue;
+        }
+        retained += original.dictionary.byteLength;
+        if (original.removed) {
+          if (this.keyRefs.has(key))
+            this.store.originals!.set(key, { ...original, removed: undefined });
+          else retained += original.removed.capture.byteLength;
+        }
+        for (const id of Object.values(original.shown.resources)) if (id) named.add(id);
+      }
+    }
     assertWithinLimit('annotation', limits, 'resources', named.size);
     let total = state.waitingBytes;
     for (const id of named) {
@@ -744,6 +832,16 @@ export class SyncTracker implements SyncKeyTable {
       total += bytes.byteLength;
       assertWithinLimit('annotation', limits, 'bundleBytes', total);
       this.bytes.set(id, bytes);
+    }
+    if (retained && total + retained > limits.bundleBytes) {
+      throw new EngineError(EngineErrorCode.Conflict, 'sync: no room for an original annotation', {
+        details: {
+          reason: 'pending-full',
+          limit: 'bundleBytes',
+          max: limits.bundleBytes,
+          used: total + retained,
+        },
+      });
     }
     for (const id of [...this.bytes.keys()]) if (!named.has(id)) this.bytes.delete(id);
   }

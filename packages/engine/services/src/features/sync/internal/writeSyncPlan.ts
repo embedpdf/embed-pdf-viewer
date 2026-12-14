@@ -19,12 +19,14 @@ import {
   type SyncKey,
   type SyncKeyAssignment,
   type SyncRecord,
+  type SyncServerState,
   type SyncWrite,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
 import { writableDraftOf } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import { restoreOriginal } from './syncOriginal';
 import type { SyncKeyTable, SyncSessionView } from './SyncSessionView';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { throwIfAborted } from '../../../shared/abort';
@@ -47,6 +49,7 @@ export interface SyncPlanWriteInput {
   readonly table: SyncKeyTable;
   readonly view: SyncSessionView;
   readonly writes: readonly SyncWrite[];
+  readonly server?: SyncServerState;
   /** Incoming records that could write later, once their parent or owner is known. */
   readonly toValidate: readonly SyncRecord[];
   /** The session to credit for removing the annotation with this key. */
@@ -126,14 +129,16 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       });
       continue;
     }
-    if (write.type === 'revert') {
-      throw new EngineError(
-        EngineErrorCode.NotImplemented,
-        "sync: putting back the file's own state is part of taking a server's answer",
-      );
-    }
     const { record } = write;
     const key = encodeSyncKey(record.key);
+    // A provisional reply may become visible again before its own answer.
+    // Recreating it from a draft would replace the object that a refusal needs.
+    const pending = write.type === 'create' && input.server?.unanswered.has(key);
+    if (write.type === 'revert' || (pending && table.originalOf(key)?.removed)) {
+      const item = restoreOriginal(input, record);
+      if (item) written.push({ session: input.sessionOf(key), item });
+      continue;
+    }
     const data = record.data!;
     const page = pageOfSyncKey(record.key);
     const { reply } = data;
