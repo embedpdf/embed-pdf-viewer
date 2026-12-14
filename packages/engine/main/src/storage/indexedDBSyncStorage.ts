@@ -311,46 +311,72 @@ export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): Inde
         throw error;
       }
       let active = true;
+
+      // A closed connection cannot start a transaction. Keep the Web Lock and
+      // run the same checks on a fresh connection, once, within the original deadline.
+      async function connected<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
+        try {
+          return await run();
+        } catch (error) {
+          if (
+            !active ||
+            signal.aborted ||
+            !(error instanceof DOMException) ||
+            error.name !== 'InvalidStateError'
+          )
+            throw error;
+          const fresh = await database(signal);
+          if (!active || signal.aborted) {
+            fresh.close();
+            throw new AbortError();
+          }
+          db.close();
+          db = fresh;
+          return run();
+        }
+      }
       return {
-        load: (signal) => load(db, slot, signal),
+        load: (signal) => connected(signal, () => load(db, slot, signal)),
         async commit(batch, signal) {
           if (!active) return 'stale';
-          return transaction<'stale' | 'stored'>(
-            db,
-            slot,
-            signal,
-            'readwrite',
-            (old, headers, entries, finish) => {
-              if (
-                !active ||
-                batch.version !== SYNC_CHECKPOINT_VERSION ||
-                (batch.changes !== null && old?.owner !== batch.owner)
-              ) {
-                finish('stale');
-                return;
-              }
-              if (old?.owner === batch.owner && old.generation === batch.generation) {
+          return connected(signal, () =>
+            transaction<'stale' | 'stored'>(
+              db,
+              slot,
+              signal,
+              'readwrite',
+              (old, headers, entries, finish) => {
+                if (
+                  !active ||
+                  batch.version !== SYNC_CHECKPOINT_VERSION ||
+                  (batch.changes !== null && old?.owner !== batch.owner)
+                ) {
+                  finish('stale');
+                  return;
+                }
+                if (old?.owner === batch.owner && old.generation === batch.generation) {
+                  finish('stored');
+                  return;
+                }
+                if ((old?.generation ?? null) !== batch.expected) {
+                  finish('stale');
+                  return;
+                }
+                headers.put(
+                  {
+                    format: SYNC_CHECKPOINT_FORMAT,
+                    version: batch.version,
+                    base,
+                    userId,
+                    owner: batch.owner,
+                    generation: batch.generation,
+                  },
+                  slot,
+                );
+                install(entries, slot, batch);
                 finish('stored');
-                return;
-              }
-              if ((old?.generation ?? null) !== batch.expected) {
-                finish('stale');
-                return;
-              }
-              headers.put(
-                {
-                  format: SYNC_CHECKPOINT_FORMAT,
-                  version: batch.version,
-                  base,
-                  userId,
-                  owner: batch.owner,
-                  generation: batch.generation,
-                },
-                slot,
-              );
-              install(entries, slot, batch);
-              finish('stored');
-            },
+              },
+            ),
           );
         },
         release() {

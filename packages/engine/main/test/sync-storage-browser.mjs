@@ -89,11 +89,27 @@ try {
   }
   const a = await tab(),
     b = await tab();
+  // Close the live connection between edits. The next write must reconnect
+  // under the original claim, and the second tab must still be locked out.
+  await a.evaluate(() => {
+    const original = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      const request = original.apply(this, args);
+      if (args[0] === 'embedpdf-sync') {
+        request.addEventListener('success', () => {
+          window.editorConnection = request.result;
+          IDBFactory.prototype.open = original;
+        });
+      }
+      return request;
+    };
+  });
   assert.equal(await a.evaluate(() => openDoc()), 'active');
   assert.equal(await b.evaluate(() => openDoc()), 'storage-busy');
   const first = await a.evaluate(async () => {
     const rect = { x: 22, y: 33, width: 84, height: 55 };
     const one = await notes.create({ subtype: 'square', rect, contents: 'first' });
+    editorConnection.close();
     await notes.create({ subtype: 'square', rect, contents: 'second' });
     await notes.update(one.annotation.ref, { contents: 'updated' });
     await notes.create(
@@ -111,6 +127,7 @@ try {
     };
   });
   assert.equal(first.ids.length, 4);
+  assert.equal(await b.evaluate(() => openDoc()), 'storage-busy');
   assert.equal(
     await b.evaluate(
       ({ base, generation }) => storage.discard(base, generation).catch((e) => e.details.reason),
