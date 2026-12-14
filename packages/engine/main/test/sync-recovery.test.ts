@@ -289,7 +289,7 @@ test('closing a document waits for an in-flight storage retry before releasing t
   const doc = await engine.open(input(), { ...options, syncStorage: storage });
   const recovery = serverSync(doc).recovery!;
   const page = (await doc.pages.list()).pages[0]!.ref;
-  storage.commit.mockResolvedValueOnce('aborted');
+  storage.commit.mockResolvedValueOnce('aborted').mockResolvedValueOnce('aborted');
   await expect(
     doc
       .page(page)

@@ -264,11 +264,47 @@ Check `error.details.reason` and the shared `sync.recovery` on a server handle.
 | `invalid-checkpoint` or `unsupported-version` | Preserve the stored data. Use a compatible engine or investigate the invalid data. |
 | `recovery-required` after opening | Stop the sender and edits. If `recovery.canRetry` is true, call `await recovery.retry()` before closing. It retries only the storage write, with the same IDs. |
 
-Recovery starts in `opening` and becomes `active` once the store is ready. A failed
-write leaves the handle in `failed`. A successful retry moves it to `reopen`. Close
-and reopen the original bytes to resume. If you close with an unresolved failure,
-`doc.close()` releases the slot and rejects. Report that unsaved work may be missing.
-A closed handle reports `closed`.
+Recovery starts in `opening` and becomes `active` once the store is ready. If a
+write aborts or its outcome is unknown, the engine retries storage once automatically
+(`retrying`). It uses the same generation and bytes. The PDF edit runs only once.
+All views wait for storage before reading, rendering, exporting or sending that edit.
+Other documents can continue working.
+
+To let the user free space and retry, subscribe **before editing**. Register one
+handler for the document, since all views share recovery.
+
+```ts
+if (doc.sync.order === 'server' && doc.sync.recovery) {
+  const recovery = doc.sync.recovery
+  const unsubscribe = recovery.onFailure(async (outcome) => {
+    // Ask only about storage. Reads on this document wait for the decision.
+    if (await askToRetry(outcome) && recovery.state === 'failed') {
+      try {
+        await recovery.retry()
+      } catch (error) {
+        reportStorageError(error)
+      }
+    }
+  })
+  // Call unsubscribe() when you remove the editor.
+}
+```
+
+If both attempts fail, the listener gets `aborted` (nothing installed) or `unknown`
+(the reply may have been lost). In `failed`, start one manual retry within
+`timeoutMs`. On success, the original call completes, events fire and the sender
+can run. The same document returns to `active`. Cancelling the caller stops its
+wait. It cannot undo a native commit.
+
+Without a listener, on expiry or if that retry fails, the operation rejects with
+`recovery-required` and the handle moves to `reopen`. A late retry can still
+save the batch when `canRetry` is true. Reopen the original bytes to resume, since
+the rejected operation can no longer deliver its result. A lost worker response
+or a stale claim requires reopening without a storage retry.
+
+Closing ends a pending decision and waits for any storage attempt already running.
+With an unresolved failure, `doc.close()` releases the slot and rejects. Report that
+unsaved work may be missing. A closed handle reports `closed`.
 
 ### Providing your own store
 

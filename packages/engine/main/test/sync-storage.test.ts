@@ -289,6 +289,102 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
     }
   });
 
+  test.each(['lost reply', 'aborted'] as const)(
+    'one automatic retry resumes the original edit after %s',
+    async (failure) => {
+      const { engine, doc, store, sync, annotations, writer } = await device(prefer);
+      try {
+        const sender = vi.fn(),
+          failed = vi.fn(),
+          events = vi.fn();
+        sync.onPending(sender);
+        doc.events.subscribe(events);
+        writer.onFailure(failed);
+        store.decide = async (batch) => {
+          store.decide = undefined;
+          if (failure === 'aborted') return 'aborted';
+          store.install(batch);
+          throw new Error('lost reply');
+        };
+        await annotations.create(square, { opId: 'original' });
+        await tick();
+        expect(writer.state).toBe('active');
+        expect(writer.canRetry).toBe(false);
+        expect(failed).not.toHaveBeenCalled();
+        expect(store.attempts).toEqual([store.attempts[0], store.attempts[0]]);
+        expect(sender).toHaveBeenCalledTimes(1);
+        expect(events).toHaveBeenCalled();
+        expect((await annotations.list()).annotations).toHaveLength(1);
+        expect(await sync.pending()).toHaveLength(1);
+        expect(store.rows.changes).toHaveLength(1);
+        await annotations.create(square);
+        expect(store.attempts[2]!.expected).toBe(store.attempts[0]!.generation);
+      } finally {
+        await engine.destroy();
+      }
+    },
+  );
+
+  test('a user retry releases the original result, events, reads and sender once across views', async () => {
+    const { engine, doc, store, sync, annotations, writer, open } = await device(prefer, true);
+    try {
+      const observed = gate(),
+        sender = vi.fn(),
+        published = vi.fn(),
+        events = vi.fn();
+      const view = doc.with({ view: 'second' });
+      const listener = vi.fn(observed.release);
+      const off = serverSync(view).recovery!.onFailure(listener);
+      doc.events.subscribe(events);
+      sync.onPending(sender);
+      store.decide = async () => 'aborted';
+      const writing = annotations.create(square, { opId: 'wait-for-user' }).then(published);
+      const waiting = [view.download(), serverSync(view).pending()].map((p) => p.then(published));
+      await observed.wait;
+      expect(listener).toHaveBeenCalledWith('aborted');
+      expect(writer.state).toBe('failed');
+      expect(writer.canRetry).toBe(true);
+      expect(store.attempts).toHaveLength(2);
+      const other = await open('another');
+      await other.pages.list();
+      expect(published).not.toHaveBeenCalled();
+      expect(events).not.toHaveBeenCalled();
+      expect(sender).not.toHaveBeenCalled();
+      const block = store.block();
+      const retry = writer.retry();
+      await block.started;
+      expect(writer.state).toBe('retrying');
+      expect(writer.canRetry).toBe(false);
+      await expect(writer.retry()).rejects.toMatchObject({
+        details: { reason: 'no-storage-retry' },
+      });
+      block.release();
+      await Promise.all([retry, writing, ...waiting]);
+      await tick();
+      expect(writer.state).toBe('active');
+      expect(sender).toHaveBeenCalledTimes(1);
+      expect(events).toHaveBeenCalled();
+      const eventCount = events.mock.calls.length;
+      expect(published).toHaveBeenCalledTimes(3);
+      expect(store.attempts).toEqual(Array(3).fill(store.attempts[0]));
+      expect(store.rows.pending.size).toBe(1);
+      expect(await sync.pending()).toHaveLength(1);
+      expect((await annotations.list()).annotations).toHaveLength(1);
+      await annotations.create(square);
+      await tick();
+      expect(events).toHaveBeenCalledTimes(eventCount * 2);
+      expect(sender).toHaveBeenCalledTimes(2);
+      off();
+      store.decide = async () => 'aborted';
+      await expect(annotations.create(square)).rejects.toMatchObject(recovery);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(writer.state).toBe('reopen');
+      await expect(doc.close()).rejects.toMatchObject(recovery);
+    } finally {
+      await engine.destroy();
+    }
+  });
+
   test('a definite abort pauses all views, retry stores the exact batch even after transfer', async () => {
     const { engine, doc, annotations, sync, store, writer, reopen, open } = await device(
       prefer,
@@ -325,7 +421,7 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       expect((await (await open('b')).pages.list()).pages.length).toBeGreaterThan(0);
       store.decide = undefined;
       await writer.retry();
-      expect(store.attempts[1]).toEqual(store.attempts[0]);
+      expect(store.attempts).toEqual(Array(3).fill(store.attempts[0]));
       expect(writer.state).toBe('reopen');
       await doc.close();
       const again = await reopen();
@@ -337,6 +433,67 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       await engine.destroy();
     }
   });
+});
+
+test.each(['close', 'shutdown', 'expiry', 'failed retry'] as const)(
+  'a pending recovery decision is bounded by %s',
+  async (end) => {
+    const { engine, doc, writer, annotations, store } = await device(
+      'native',
+      false,
+      end === 'expiry' ? 100 : 5000,
+    );
+    const notified = gate();
+    const listener = vi.fn(notified.release);
+    writer.onFailure(listener);
+    store.decide = async () => {
+      throw new Error('reply lost');
+    };
+    const writing = expect(annotations.create(square)).rejects.toMatchObject({
+      details: { reason: 'recovery-required', outcome: 'unknown' },
+    });
+    await notified.wait;
+    expect(listener).toHaveBeenCalledWith('unknown');
+    if (end === 'failed retry') await expect(writer.retry()).rejects.toMatchObject(recovery);
+    if (end === 'expiry' || end === 'failed retry') {
+      await writing;
+      expect(writer.state).toBe('reopen');
+      expect(writer.canRetry).toBe(true);
+    }
+    await Promise.all([
+      writing,
+      expect(end === 'shutdown' ? engine.destroy() : doc.close()).rejects.toMatchObject(recovery),
+    ]);
+    expect(writer.state).toBe('closed');
+    expect(writer.canRetry).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.attempts).toHaveLength(end === 'failed retry' ? 3 : 2);
+    if (end !== 'shutdown') await engine.destroy();
+  },
+);
+
+test('aborting the caller during the recovery decision does not cancel persistence', async () => {
+  const { engine, store, annotations, sync, writer } = await device('wasm');
+  try {
+    const notified = gate(),
+      sender = vi.fn();
+    sync.onPending(sender);
+    writer.onFailure(notified.release);
+    store.decide = async () => 'aborted';
+    const writing = annotations.create(square);
+    await notified.wait;
+    writing.abort();
+    await expect(writing).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sender).not.toHaveBeenCalled();
+    store.decide = undefined;
+    await writer.retry();
+    expect(await sync.pending()).toHaveLength(1);
+    await tick();
+    expect(sender).toHaveBeenCalledTimes(1);
+    expect(writer.state).toBe('active');
+  } finally {
+    await engine.destroy();
+  }
 });
 
 test('a lost storage reply can be retried idempotently without overwriting a newer writer', async () => {
@@ -354,7 +511,7 @@ test('a lost storage reply can be retried idempotently without overwriting a new
     store.decide = undefined;
     await writer.retry();
     expect(store.rows.changes).toHaveLength(1);
-    expect(store.attempts[2]).toEqual(store.attempts[0]);
+    expect(store.attempts).toEqual(Array(4).fill(store.attempts[0]));
     expect(writer.state).toBe('reopen');
     await doc.close();
     const again = await reopen();
@@ -574,6 +731,9 @@ test('changing the storage version fences the previous owner even when the gener
     });
     await expect(writer.retry()).rejects.toMatchObject({ code: 'Conflict' });
     expect(store.rows.changes).toHaveLength(0);
+    expect(store.attempts).toHaveLength(1);
+    expect(writer.state).toBe('reopen');
+    expect(writer.canRetry).toBe(false);
     await expect(doc.close()).rejects.toMatchObject(recovery);
   } finally {
     await engine.destroy();

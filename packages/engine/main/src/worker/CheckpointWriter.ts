@@ -26,9 +26,8 @@ function recoveryRequired(outcome: Failure): EngineError {
 }
 
 /**
- * One claim for one open. A failed publication stops that handle. Retrying
- * stores the same detached update without ever repeating the PDF operation.
- * Reopen to rebuild the view and its listeners from the winning generation.
+ * Keep the detached update until this claim stores it or loses ownership.
+ * A storage retry never repeats the PDF operation.
  */
 export class CheckpointWriter {
   private outstanding?: CheckpointBatch;
@@ -118,6 +117,7 @@ export class CheckpointWriter {
     }
     if (decision === 'stored') {
       this.generation = batch.generation;
+      this.stopped = undefined;
       this.outstanding = undefined;
       return;
     }

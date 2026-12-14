@@ -202,6 +202,7 @@ export class WorkerQueue implements JobQueue {
         new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot call its own document'),
       );
     }
+    if (line.effect === 'close') writer?.beginClose();
     if (spec.recovery) {
       const req = pack?.payload;
       if (
@@ -628,6 +629,7 @@ export class WorkerQueue implements JobQueue {
     if (this.destroyed) return;
     this.destroyed = true;
 
+    for (const writer of this.writers.values()) writer.beginClose();
     for (const job of this.jobs) job.restoring?.abort();
     // Reject anything not sent yet.
     for (const job of [...this.jobs]) {

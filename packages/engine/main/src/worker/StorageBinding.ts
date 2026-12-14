@@ -18,6 +18,8 @@ function unavailable(reason: string) {
   return new EngineError(EngineErrorCode.Conflict, 'sync: ' + reason, { details: { reason } });
 }
 
+type FailureListener = Parameters<SyncRecovery['onFailure']>[0];
+
 /** An open holds a reservation during validation. Only a verified checkpoint may claim the slot. */
 export class StorageBinding {
   private session?: SyncStorageSession;
@@ -25,6 +27,9 @@ export class StorageBinding {
   private stopped?: EngineError;
   private releaseError?: EngineError;
   private retrying?: Promise<void>;
+  private readonly listeners = new Set<FailureListener>();
+  private resume?: (attempt: Promise<void> | null) => void;
+  private closing = false;
   private phase: SyncRecovery['state'] = 'opening';
   private inside = false;
   readonly timeoutMs: number;
@@ -48,20 +53,17 @@ export class StorageBinding {
         return binding.phase;
       },
       get canRetry() {
-        return binding.phase === 'failed' && !!binding.writer?.canRetry;
+        return (
+          !binding.closing && !!(binding.resume || binding.stopped) && !!binding.writer?.canRetry
+        );
       },
-      retry: () =>
-        AbortablePromise.run(async () => {
-          if (!this.recovery.canRetry || !this.writer || this.retrying)
-            throw unavailable('no-storage-retry');
-          this.retrying = this.writer.retry();
-          try {
-            await this.retrying;
-            this.phase = 'reopen';
-          } finally {
-            this.retrying = undefined;
-          }
-        }),
+      onFailure: (handler: FailureListener) => {
+        if (!this.closing) this.listeners.add(handler);
+        return () => {
+          this.listeners.delete(handler);
+        };
+      },
+      retry: () => AbortablePromise.run(() => this.retry()),
     });
   }
 
@@ -69,17 +71,86 @@ export class StorageBinding {
     return this.inside || !!this.writer?.callingStore;
   }
   get failure() {
-    return this.stopped ?? this.writer?.failure;
+    return this.stopped;
   }
 
   stop(): EngineError {
-    this.phase = 'failed';
-    return this.writer?.stop() ?? (this.stopped ??= unavailable('recovery-required'));
+    this.phase = 'reopen';
+    return (this.stopped ??= this.writer?.stop() ?? unavailable('recovery-required'));
   }
 
   async write(changes: SyncCheckpointChanges) {
-    if (!this.writer || this.phase !== 'active') throw this.stop();
-    await this.writer.write(changes);
+    const writer = this.writer;
+    if (!writer || this.phase !== 'active') throw this.stop();
+    try {
+      await writer.write(changes);
+    } catch (error) {
+      if (!writer.canRetry) throw error;
+      this.phase = 'retrying';
+      try {
+        await writer.retry();
+      } catch (failure) {
+        const outcome = writer.failure?.details?.outcome;
+        if (
+          this.closing ||
+          !this.listeners.size ||
+          (outcome !== 'aborted' && outcome !== 'unknown')
+        )
+          throw failure;
+        await this.waitForRetry(outcome, failure);
+      }
+      this.phase = 'active';
+    }
+  }
+
+  /** The queue keeps the original response and publishes it only if this wait succeeds. */
+  private waitForRetry(outcome: 'aborted' | 'unknown', failure: unknown): Promise<void> {
+    this.phase = 'failed';
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => this.resume?.(null), this.timeoutMs);
+      this.resume = (attempt) => {
+        clearTimeout(timer);
+        this.resume = undefined;
+        if (attempt) resolve(attempt);
+        else reject(failure);
+      };
+      for (const listener of this.listeners) {
+        void Promise.resolve()
+          .then(() => {
+            if (this.resume && this.listeners.has(listener)) return listener(outcome);
+          })
+          .catch((error) => {
+            queueMicrotask(() => {
+              throw error;
+            });
+          });
+      }
+    });
+  }
+
+  private async retry(): Promise<void> {
+    if (!this.recovery.canRetry || !this.writer || this.retrying)
+      throw unavailable('no-storage-retry');
+    const resume = this.resume;
+    this.phase = 'retrying';
+    this.retrying = this.writer.retry();
+    resume?.(this.retrying);
+    try {
+      await this.retrying;
+      this.phase = resume ? 'active' : 'reopen';
+    } catch (error) {
+      this.phase = 'reopen';
+      throw error;
+    } finally {
+      this.retrying = undefined;
+    }
+  }
+
+  /** Closing cancels a user decision, never an in-flight storage attempt. */
+  beginClose() {
+    this.closing = true;
+    this.listeners.clear();
+    this.resume?.(null);
   }
 
   async open(
@@ -167,6 +238,7 @@ export class StorageBinding {
   }
 
   release(phase: 'closed' | 'reopen') {
+    this.beginClose();
     this.phase = phase;
     const session = this.session;
     this.session = undefined;
@@ -181,7 +253,7 @@ export class StorageBinding {
 
   async close() {
     if (this.retrying) await this.retrying.catch(() => {});
-    const error = this.phase === 'failed' ? this.failure : undefined;
+    const error = this.writer?.failure;
     this.release('closed');
     if (error || this.releaseError) throw error ?? this.releaseError;
   }

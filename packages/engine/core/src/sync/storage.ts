@@ -43,10 +43,19 @@ export interface SyncStorage {
 
 /** Shared by every view of one storage-backed document. */
 export interface SyncRecovery {
-  /** Recovery starts after unlock. A changed base or a storage failure requires reopening. */
-  readonly state: 'opening' | 'active' | 'failed' | 'reopen' | 'closed';
-  /** True while an exact update is available for another storage attempt. */
+  /** A failed write awaits user action. Once the operation rejects, the handle needs a reopen. */
+  readonly state: 'opening' | 'active' | 'retrying' | 'failed' | 'reopen' | 'closed';
+  /** True when the exact update can be stored again, even after the original call rejected. */
   readonly canRetry: boolean;
-  /** Retry persistence only. After success close and reopen to resume from the stored generation. */
+  /**
+   * Subscribe before editing to keep a write pending after one automatic storage retry.
+   * In failed, call retry() within timeoutMs to continue the same operation. Without a
+   * listener, on expiry or on close the operation rejects. Returns an unsubscribe function.
+   */
+  onFailure(handler: (outcome: 'aborted' | 'unknown') => void | PromiseLike<void>): () => void;
+  /**
+   * Retry storage without replaying the edit. Success in failed resumes the document.
+   * In reopen it only saves the batch, since the original call already rejected.
+   */
   retry(): AbortablePromise<void>;
 }
