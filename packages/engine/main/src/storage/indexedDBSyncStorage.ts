@@ -22,15 +22,13 @@ import {
 import { storageTimeouts } from './storageTimeouts';
 
 /** Create a separate store binding for each authenticated account and document. */
-export interface IndexedDBSyncStorageOptions {
+export interface IndexedDBSyncStorageOptions extends Pick<
+  SyncStorage,
+  'requireExisting' | 'storageTimeoutMs' | 'workerTimeoutMs' | 'retryDecisionTimeoutMs'
+> {
   readonly workspaceId: string;
   readonly documentId: string;
   readonly userId: string;
-  readonly requireExisting?: boolean;
-  /** Per storage call, retry decision and normal worker mutation. Defaults to 30 seconds. */
-  readonly timeoutMs?: number;
-  /** Worker deadline in milliseconds for restoring the loaded checkpoint. Defaults to 120 seconds. */
-  readonly restoreTimeoutMs?: number;
 }
 
 export interface IndexedDBSyncStorage extends SyncStorage {
@@ -265,7 +263,7 @@ async function reserve(slot: string, signal: AbortSignal): Promise<(() => void) 
  */
 export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): IndexedDBSyncStorage {
   const { workspaceId, documentId, userId, requireExisting } = options;
-  const { timeoutMs, restoreTimeoutMs } = storageTimeouts(options);
+  const timeouts = storageTimeouts(options);
   if ([workspaceId, documentId, userId].some((id) => typeof id !== 'string' || !id.trim()))
     throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage identifiers');
   const key = (base: SyncBase) =>
@@ -287,7 +285,7 @@ export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): Inde
       const controller = new AbortController();
       const cancel = () => controller.abort();
       signal.addEventListener('abort', cancel, { once: true });
-      const timer = setTimeout(cancel, timeoutMs);
+      const timer = setTimeout(cancel, timeouts.storageTimeoutMs);
       try {
         const db = await database(controller.signal);
         try {
@@ -303,8 +301,7 @@ export function indexedDBSyncStorage(options: IndexedDBSyncStorageOptions): Inde
   }
 
   return {
-    timeoutMs,
-    restoreTimeoutMs,
+    ...timeouts,
     requireExisting,
     async acquire(
       input: SyncCheckpointScope,

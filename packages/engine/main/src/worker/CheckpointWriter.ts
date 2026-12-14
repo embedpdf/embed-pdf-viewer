@@ -39,7 +39,7 @@ export class CheckpointWriter {
     private readonly store: SyncStorageSession,
     private readonly owner: string,
     private generation: string,
-    private readonly timeoutMs: number,
+    private readonly storageTimeoutMs: number,
   ) {
     if (!owner || !generation)
       throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid checkpoint claim');
@@ -91,7 +91,7 @@ export class CheckpointWriter {
         timer = setTimeout(() => {
           resolve('unknown');
           controller.abort();
-        }, this.timeoutMs);
+        }, this.storageTimeoutMs);
       });
       // An adapter may transfer the bytes, mutate its input, or answer after a timeout.
       this.inside = true;

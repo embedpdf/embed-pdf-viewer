@@ -247,12 +247,22 @@ reached storage. Reopen to check before repeating an edit.
   out the annotations. After authorization and confirmation, close the editor and
   call `await storage.discard(base, generation)`. A changed generation returns
   `false`. A live editor gives `storage-busy`.
-- Set `timeoutMs` on the adapter for each storage operation, retry decision and
-  ordinary worker mutation (30 seconds by default). Set `restoreTimeoutMs` separately
-  for the worker to restore the loaded checkpoint (120 seconds by default).
-  Reopening loads the complete generation into memory. Storage waits allow other
+- Reopening loads the complete generation into memory. Storage waits allow other
   documents to proceed, but restoring the PDF occupies the worker. Budget memory
   for attachments and use separate workers if other documents must stay responsive.
+
+### Recovery deadlines
+
+Set these options in milliseconds on `indexedDBSyncStorage` or your own adapter.
+
+| Option | Default | What it limits |
+| --- | --- | --- |
+| `storageTimeoutMs` | 30 seconds | Each storage call, including each attempt to store a batch. |
+| `workerTimeoutMs` | 120 seconds | Each worker write, unlock check or restore. This includes the first `sync.apply` and edits outside annotation sync. |
+| `retryDecisionTimeoutMs` | 5 minutes | Time to start a manual retry after `onFailure`. The storage attempt gets its own deadline. |
+
+If a worker write times out, it may already have changed the PDF. The handle
+requires reopening. Avoid repeating that write automatically.
 
 ### Handling failures
 
@@ -261,7 +271,7 @@ Check `error.details.reason` and the shared `sync.recovery` on a server handle.
 | Situation | What to do |
 | --- | --- |
 | `storage-unavailable` or `storage-timeout` at open | Check storage access and capacity, then reopen. |
-| `restore-timeout` | The worker took too long to restore. The previous generation is intact. Increase `restoreTimeoutMs` and reopen. |
+| `restore-timeout` | The worker took too long to restore. The previous generation is intact. Increase `workerTimeoutMs` and reopen. |
 | `stale-checkpoint` | Reopen to load the winning generation. |
 | `invalid-checkpoint` or `unsupported-version` | Preserve the stored data. Use a compatible engine or investigate the invalid data. |
 | `recovery-required` after opening | Stop the sender and edits. If `recovery.canRetry` is true, call `await recovery.retry()` before closing. It retries only the storage write, with the same IDs. |
@@ -294,7 +304,7 @@ if (doc.sync.order === 'server' && doc.sync.recovery) {
 
 If both attempts fail, the listener gets `aborted` (nothing installed) or `unknown`
 (the reply may have been lost). In `failed`, start one manual retry within
-`timeoutMs`. On success, the original call completes, events fire and the sender
+`retryDecisionTimeoutMs`. On success, the original call completes, events fire and the sender
 can run. The same document returns to `active`. Cancelling the caller stops its
 wait. It cannot undo a native commit.
 

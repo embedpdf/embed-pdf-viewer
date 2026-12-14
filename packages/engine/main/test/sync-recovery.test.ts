@@ -130,16 +130,18 @@ test('only an identified server writer with current access can touch the store',
   expect(storage.release).toHaveBeenCalledTimes(1);
 });
 
-test('storage and restore deadlines are validated before acquiring a slot', async () => {
+test('recovery deadlines are validated before acquiring a slot', async () => {
   const engine = local(),
     storage = store();
   const ids = { workspaceId: 'w', documentId: 'd', userId: 'ann' };
-  expect(indexedDBSyncStorage(ids)).toMatchObject({ timeoutMs: 30000, restoreTimeoutMs: 120000 });
-  expect(indexedDBSyncStorage({ ...ids, timeoutMs: 150, restoreTimeoutMs: 900 })).toMatchObject({
-    timeoutMs: 150,
-    restoreTimeoutMs: 900,
+  expect(indexedDBSyncStorage(ids)).toMatchObject({
+    storageTimeoutMs: 30_000,
+    workerTimeoutMs: 120_000,
+    retryDecisionTimeoutMs: 300_000,
   });
-  for (const key of ['timeoutMs', 'restoreTimeoutMs']) {
+  const timeouts = { storageTimeoutMs: 150, workerTimeoutMs: 900, retryDecisionTimeoutMs: 1200 };
+  expect(indexedDBSyncStorage({ ...ids, ...timeouts })).toMatchObject(timeouts);
+  for (const key of Object.keys(timeouts)) {
     for (const ms of [0, -1, 0.1, Infinity, 2147483648]) {
       const bad = { [key]: ms };
       expect(() => indexedDBSyncStorage({ ...ids, ...bad })).toThrowError(/timeout/);
@@ -243,7 +245,7 @@ test.each(['missing', 'newer', 'rejected', 'stale', 'aborted', 'timeout'] as con
       storage = store();
     const syncStorage = {
       ...storage,
-      timeoutMs: failure === 'timeout' ? 60 : 5000,
+      storageTimeoutMs: failure === 'timeout' ? 60 : 5000,
       requireExisting: failure === 'missing',
     };
     const reasons = {
@@ -289,7 +291,7 @@ test.each(['abort', 'shutdown', 'timeout'] as const)(
     });
     const opening = engine.open(input(), {
       ...options,
-      syncStorage: { ...storage, timeoutMs: outcome === 'timeout' ? 45 : 5000 },
+      syncStorage: { ...storage, storageTimeoutMs: outcome === 'timeout' ? 45 : 5000 },
     });
     const error = opening.catch((e) => e);
     await entered.wait;

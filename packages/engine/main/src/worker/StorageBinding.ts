@@ -33,17 +33,14 @@ export class StorageBinding {
   private closing = false;
   private phase: SyncRecovery['state'] = 'opening';
   private inside = false;
-  readonly timeoutMs: number;
-  readonly restoreTimeoutMs: number;
+  readonly timeouts: ReturnType<typeof storageTimeouts>;
   readonly recovery: SyncRecovery;
 
   constructor(
     private readonly storage: SyncStorage,
     private readonly userId: string,
   ) {
-    const timeouts = storageTimeouts(storage);
-    this.timeoutMs = timeouts.timeoutMs;
-    this.restoreTimeoutMs = timeouts.restoreTimeoutMs;
+    this.timeouts = storageTimeouts(storage);
     if (typeof storage.acquire !== 'function')
       throw new EngineError(EngineErrorCode.InvalidArg, 'sync: invalid storage');
     const binding = this;
@@ -106,7 +103,7 @@ export class StorageBinding {
   private waitForRetry(outcome: 'aborted' | 'unknown', failure: unknown): Promise<void> {
     this.phase = 'failed';
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => this.resume?.(null), this.timeoutMs);
+      const timer = setTimeout(() => this.resume?.(null), this.timeouts.retryDecisionTimeoutMs);
       this.resume = (attempt) => {
         clearTimeout(timer);
         this.resume = undefined;
@@ -190,7 +187,7 @@ export class StorageBinding {
     );
     if (decision !== 'stored')
       throw unavailable(decision === 'stale' ? 'stale-checkpoint' : 'storage-unavailable');
-    this.writer = new CheckpointWriter(session, owner, generation, this.timeoutMs);
+    this.writer = new CheckpointWriter(session, owner, generation, this.timeouts.storageTimeoutMs);
     this.phase = 'active';
     return pending;
   }
@@ -203,7 +200,7 @@ export class StorageBinding {
     if (cancelled.aborted) throw new AbortError(cancelled.reason);
     const controller = new AbortController();
     const abort = () => controller.abort();
-    const deadline = setTimeout(abort, this.timeoutMs);
+    const deadline = setTimeout(abort, this.timeouts.storageTimeoutMs);
     cancelled.addEventListener('abort', abort, { once: true });
     try {
       const timeout = new Promise<never>((_, reject) => {

@@ -379,25 +379,22 @@ export class WorkerQueue implements JobQueue {
         // A restore precedes the claim, so abandoning that open leaves storage untouched.
         // A missing mutation reply may mean the worker committed. Fence the live handle.
         const restoring = job.pack?.payload.kind === 'sync.restore';
-        job.replyTimer = setTimeout(
-          () => {
-            this.inFlight--;
-            this.remove(job);
-            job.reject(
-              restoring
-                ? new EngineError(
-                    EngineErrorCode.Conflict,
-                    'sync: timed out restoring the checkpoint',
-                    {
-                      details: { reason: 'restore-timeout' },
-                    },
-                  )
-                : writer.stop(),
-            );
-            this.tick();
-          },
-          restoring ? writer.restoreTimeoutMs : writer.timeoutMs,
-        );
+        job.replyTimer = setTimeout(() => {
+          this.inFlight--;
+          this.remove(job);
+          job.reject(
+            restoring
+              ? new EngineError(
+                  EngineErrorCode.Conflict,
+                  'sync: timed out restoring the checkpoint',
+                  {
+                    details: { reason: 'restore-timeout' },
+                  },
+                )
+              : writer.stop(),
+          );
+          this.tick();
+        }, writer.timeouts.workerTimeoutMs);
       }
       try {
         this.transport.send(job.pack!);

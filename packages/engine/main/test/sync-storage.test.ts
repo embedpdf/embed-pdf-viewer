@@ -71,7 +71,17 @@ class Store {
   }
 }
 
-async function device(prefer: 'wasm' | 'native', worker = false, timeout = 5000, concurrency = 1) {
+type Deadlines = Pick<
+  SyncStorage,
+  'storageTimeoutMs' | 'workerTimeoutMs' | 'retryDecisionTimeoutMs'
+>;
+
+async function device(
+  prefer: 'wasm' | 'native',
+  worker = false,
+  timeouts: Deadlines = {},
+  concurrency = 1,
+) {
   const runtime = await createPdfRuntime({ prefer });
   const transport = worker ? await syncWorkerTransport(runtime) : new InlineTransport(runtime);
   const engine = LocalEngine.fromTransport({ transport, concurrency });
@@ -82,7 +92,7 @@ async function device(prefer: 'wasm' | 'native', worker = false, timeout = 5000,
       { sync: 'server', identity: { userId: 'ann' }, scope: ['*'] },
     );
   const syncStorage: SyncStorage = {
-    timeoutMs: timeout,
+    ...timeouts,
     async acquire(scope) {
       return {
         async load() {
@@ -107,7 +117,7 @@ async function device(prefer: 'wasm' | 'native', worker = false, timeout = 5000,
       };
     },
   };
-  const reopen = (deadlines: Pick<SyncStorage, 'timeoutMs' | 'restoreTimeoutMs'> = {}) =>
+  const reopen = (deadlines: Deadlines = {}) =>
     engine.open(
       { kind: 'bytes', bytes: bytes.slice(), id: 'a' },
       {
@@ -443,11 +453,9 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
 test.each(['close', 'shutdown', 'expiry', 'failed retry'] as const)(
   'a pending recovery decision is bounded by %s',
   async (end) => {
-    const { engine, doc, writer, annotations, store } = await device(
-      'native',
-      false,
-      end === 'expiry' ? 100 : 5000,
-    );
+    const { engine, doc, writer, annotations, store } = await device('native', false, {
+      retryDecisionTimeoutMs: end === 'expiry' ? 100 : 5000,
+    });
     const notified = gate();
     const listener = vi.fn(notified.release);
     writer.onFailure(listener);
@@ -527,7 +535,9 @@ test('a lost storage reply can be retried idempotently without overwriting a new
 });
 
 test('a timeout is bounded and a late commit loses to the new claim', async () => {
-  const { engine, store, annotations, writer, doc } = await device('native', false, 40);
+  const { engine, store, annotations, writer, doc } = await device('native', false, {
+    storageTimeoutMs: 40,
+  });
   const finish = gate();
   const late = vi.fn();
   try {
@@ -633,14 +643,70 @@ test('a timed-out restore leaves the previous generation available for a slower 
     await doc.close();
     const previous = store.generation;
     delay = true;
-    await expect(reopen({ restoreTimeoutMs: 20 })).rejects.toMatchObject({
+    await expect(reopen({ workerTimeoutMs: 20 })).rejects.toMatchObject({
       details: { reason: 'restore-timeout' },
     });
     expect(store.generation).toBe(previous);
-    const again = await reopen({ timeoutMs: 20, restoreTimeoutMs: 1000 });
+    const again = await reopen({ storageTimeoutMs: 20, workerTimeoutMs: 1000 });
     expect(await serverSync(again).pending()).toEqual(pending);
     expect(store.generation).not.toBe(previous);
     await again.close();
+  } finally {
+    await engine.destroy();
+  }
+});
+
+test('a short storage timeout does not end a metadata write, first sync or user decision', async () => {
+  const subscribe = InlineTransport.prototype.onMessage;
+  const delayed: string[] = [];
+  vi.spyOn(InlineTransport.prototype, 'onMessage').mockImplementationOnce(function (
+    this: InlineTransport,
+    handler,
+  ) {
+    return subscribe.call(this, (msg) => {
+      if (
+        msg.kind === 'resolve' &&
+        (msg.result.tag === 'metadata.update' || msg.result.tag === 'sync.apply')
+      ) {
+        delayed.push(msg.result.tag);
+        setTimeout(() => handler(msg), 60);
+      } else handler(msg);
+    });
+  });
+  const { engine, doc, store, sync, annotations, writer, page, open } = await device(
+    'native',
+    false,
+    {
+      storageTimeoutMs: 15,
+      workerTimeoutMs: 2000,
+      retryDecisionTimeoutMs: 2000,
+    },
+  );
+  try {
+    const source = await open('source');
+    await source.page(page).annotations.create(square);
+    const remote = serverSync(source);
+    const [submission] = await remote.pending();
+    await remote.answer(accept(submission!));
+    await doc.metadata.update({ title: 'Local title' });
+    await sync.apply(await source.sync.snapshot());
+    expect(delayed).toEqual(['metadata.update', 'sync.apply']);
+    expect((await doc.metadata.get()).title).toBe('Local title');
+    expect((await annotations.list()).annotations).toHaveLength(1);
+
+    const notified = gate();
+    writer.onFailure(notified.release);
+    store.decide = async () => 'aborted';
+    const writing = annotations.create({ ...square, contents: 'local edit' });
+    await notified.wait;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(writer.state).toBe('failed');
+    store.decide = undefined;
+    await writer.retry();
+    await writing;
+    expect(writer.state).toBe('active');
+    expect(await sync.pending()).toHaveLength(1);
+    expect((await annotations.list()).annotations).toHaveLength(2);
   } finally {
     await engine.destroy();
   }
@@ -658,7 +724,9 @@ test('a late worker response cannot publish a timed-out edit or hold a second do
       else handler(msg);
     });
   });
-  const { engine, open, annotations, doc, store, sync } = await device('native', false, 100);
+  const { engine, open, annotations, doc, store, sync } = await device('native', false, {
+    workerTimeoutMs: 100,
+  });
   try {
     const b = await open('b');
     const changed = vi.fn();
@@ -737,8 +805,8 @@ test('the adapter cannot call its own document or close it while committing', as
 });
 
 test('multiple hosts and concurrent readers stay isolated during a native storage wait', async () => {
-  const a = await device('native', false, 5000, 3);
-  const b = await device('native', false, 5000, 3);
+  const a = await device('native', false, {}, 3);
+  const b = await device('native', false, {}, 3);
   const block = a.store.block();
   try {
     const writing = a.annotations.create(square);

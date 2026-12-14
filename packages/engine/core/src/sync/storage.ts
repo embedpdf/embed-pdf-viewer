@@ -37,10 +37,12 @@ export interface SyncStorage {
   acquire(scope: SyncCheckpointScope, signal: AbortSignal): Promise<SyncStorageSession | null>;
   /** Refuse an absent slot if the application knows a generation should exist. */
   readonly requireExisting?: boolean;
-  /** Deadline per storage call, retry decision and normal worker mutation. Defaults to 30 seconds. */
-  readonly timeoutMs?: number;
-  /** Deadline in milliseconds for the worker to restore a loaded checkpoint. Defaults to 120 seconds. */
-  readonly restoreTimeoutMs?: number;
+  /** Deadline in milliseconds per storage call, including each retry. Defaults to 30 seconds. */
+  readonly storageTimeoutMs?: number;
+  /** Deadline in milliseconds for each worker write, unlock check or restore. Defaults to 120 seconds. */
+  readonly workerTimeoutMs?: number;
+  /** Time in milliseconds to start a retry after onFailure. Defaults to 5 minutes. */
+  readonly retryDecisionTimeoutMs?: number;
 }
 
 /** Shared by every view of one storage-backed document. */
@@ -51,7 +53,7 @@ export interface SyncRecovery {
   readonly canRetry: boolean;
   /**
    * Subscribe before editing to keep a write pending after one automatic storage retry.
-   * In failed, call retry() within timeoutMs to continue the same operation. Without a
+   * In failed, call retry() within retryDecisionTimeoutMs to continue the same operation. Without a
    * listener, on expiry or on close the operation rejects. Returns an unsubscribe function.
    */
   onFailure(handler: (outcome: 'aborted' | 'unknown') => void | PromiseLike<void>): () => void;
