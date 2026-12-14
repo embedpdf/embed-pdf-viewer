@@ -1,5 +1,11 @@
 # @embedpdf/engine-core
 
+## 3.7.1
+
+### Patch Changes
+
+- [#1245](https://github.com/embedpdf/embed-pdf-viewer/pull/1245) by [@bobsingor](https://github.com/bobsingor) – `unflatten` and `flatten` now refuse a key with a `__proto__`, `constructor` or `prototype` segment, and `unflatten` follows only the fields its result holds itself.
+
 ## 3.7.0
 
 ### Minor Changes

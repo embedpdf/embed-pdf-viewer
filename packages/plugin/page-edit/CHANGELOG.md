@@ -1,5 +1,7 @@
 # @embedpdf/plugin-page-edit
 
+## 3.7.1
+
 ## 3.7.0
 
 ## 3.6.0
