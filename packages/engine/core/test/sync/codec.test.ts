@@ -260,6 +260,8 @@ describe('stringifySyncSnapshot and parseSyncSnapshot', () => {
     const tagged = { format, version: 1, ...snapshot };
     expect(() => stringifySyncSnapshot(tagged)).toThrow(invalid);
     expect(() => assertSyncInput(tagged)).toThrow(invalid);
+    const unknownFormat = { ...tagged, format: 'other' };
+    expect(() => assertSyncInput(unknownFormat)).toThrow('sync change: unknown format');
   });
 
   it('requires exactly the named bytes and keeps change and answer fields out', async () => {

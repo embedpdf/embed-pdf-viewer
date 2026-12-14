@@ -62,6 +62,8 @@ export function assertSyncInput(
   check: 'manifest' | 'envelope' = 'manifest',
 ): void {
   if (!isRecord(input)) invalid('change', 'it is not an object');
+  if (input.format === SYNC_SNAPSHOT_FORMAT)
+    invalid('snapshot', 'use parseSyncSnapshot(text) before calling apply()');
   const payload =
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
   assertEnvelope(payload, input);

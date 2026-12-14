@@ -16,7 +16,13 @@ import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, test, 
 
 import { clientSync, refuse } from './helpers/syncHandles';
 import { LocalSyncTable, noticingSyncChanges } from '../src/document/LocalDocumentSync';
-import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
+import {
+  createLocalEngine,
+  parseSyncSnapshot,
+  stringifySyncSnapshot,
+  type LocalDocumentHandle,
+  type LocalEngine,
+} from '../src/index';
 import { listed, syncFile } from './helpers/syncNetwork';
 import { pagesWrittenBy } from '../../services/src/features/sync/internal/pagesWrittenBy';
 import { readPageKeys } from '../../services/src/features/sync/internal/readPageKeys';
@@ -128,6 +134,28 @@ describe('choosing whether to track when opening a local document', () => {
       await client.close();
     }
   });
+
+  test.each(['client', 'server'] as const)(
+    'apply points callers to parseSyncSnapshot for snapshot JSON in %s order',
+    async (sync) => {
+      const doc = await engine.open(
+        { kind: 'bytes', bytes: original.slice() },
+        { sync, scope: ['*'] },
+      );
+      try {
+        const snapshot = await doc.sync.snapshot();
+        const text = stringifySyncSnapshot(snapshot);
+        await expect(doc.sync.apply(JSON.parse(text))).rejects.toMatchObject({
+          code: 'InvalidArg',
+          message: 'sync snapshot: use parseSyncSnapshot(text) before calling apply()',
+        });
+        await doc.sync.apply(await parseSyncSnapshot(text));
+        expect(await doc.sync.snapshot()).toEqual(snapshot);
+      } finally {
+        await doc.close();
+      }
+    },
+  );
 
   test('omitting sync skips key scans and preserves editing and undo', async () => {
     const doc = await engine.open(
