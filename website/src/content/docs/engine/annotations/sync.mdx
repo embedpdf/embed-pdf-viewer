@@ -288,6 +288,21 @@ return `null` if busy. Its session has three operations.
 3. `release` gives up the reservation synchronously. Prevent late writes from that
    session. Honor cancellation and avoid calling back into the waiting document.
 
+Preserve insertion order for effective rows. Updating an existing key keeps its place.
+A `null` map entry removes the key, so inserting it again appends it. A row with
+`data: null` represents a deletion and keeps its place. Sorting by key or rewriting
+an update as a delete followed by an insert can change which annotation is on top.
+
+Load pending submissions in increasing `position` order, allowing gaps. Preserve each
+request's record and resource ID order so a retry has the original request body.
+Apply resource additions and releases in the same transaction as the rows and header.
+
+Test a custom adapter with `runSyncStorageConformance(runner, { label, makeStorage })`
+from `@embedpdf/engine-core/conformance`. Pass your test runner's `describe`, `test`,
+`expect`, `beforeAll` and `afterAll`. Have `makeStorage(testId, userId)` return a fresh,
+disposable store bound to that user for each test. The tests exercise writer exclusion,
+generation checks, retries, row ordering and resource removal.
+
 ## Limits and changes to the file
 
 - Each document can hold 1,000 submissions. New edits must fit a 50 MiB budget for
