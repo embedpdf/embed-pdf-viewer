@@ -182,7 +182,8 @@ export class CloudDocumentPagesService implements Omit<DocumentPagesService, Pag
     }
     return AbortablePromise.run<PageNameResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: page ? 'pages.setName' : 'pages.removeName', body, page };
+      return this.writes.run(opId, signal, request, async (write, { body, page }) => {
         const result = await write.send((sent) =>
           this.http.postJson(path, body, (raw) => PageNameResultSchema.parse(raw), signal, sent),
         );
@@ -221,7 +222,8 @@ export class CloudDocumentPagesService implements Omit<DocumentPagesService, Pag
     }
     return AbortablePromise.run<PageFlattenResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'pages.flatten', pages };
+      return this.writes.run(opId, signal, request, async (write, { pages }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerPagesFlatten(this.docId, this.layerName),

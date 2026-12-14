@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   canonicalSearchQuery,
@@ -53,6 +54,7 @@ export class CloudDocumentSearchService implements DocumentSearchService {
       );
     }
     return AbortablePromise.run<SearchSlice>(async (signal) => {
+      request = snapshotData(request, 'search.query');
       // Snippets are their own resource (and CDN prefix): they need `doc.text.copy`.
       const path = request.snippets ? wirePaths.layerSearchFull : wirePaths.layerSearchRects;
       const get = (token: string) =>

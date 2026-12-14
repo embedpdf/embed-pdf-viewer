@@ -50,6 +50,11 @@ and reactive proxies follow the same rule.
   Put every mutable input in `data` and read it from the argument to
   `prepare`. Both paths use `snapshotData` from `@embedpdf/engine-core/runtime`
   and name the operation so errors identify the offending field.
+- Cloud writes pass the operation kind and all mutable request data to
+  `CloudWrites.run`. Build the URL, body and events from its captured input.
+  The same data must survive resource preparation, waiting behind another
+  write and a retry. Capture a batched change before checking its ops, and
+  capture read arguments before awaiting a manifest or a layout.
 - Resource resolvers make private copies of borrowed bytes. Callers keep
   borrowed buffers unchanged until the call settles. Only the producer
   lists buffers it owns for transfer in `wirePack`. A snapshot leaves

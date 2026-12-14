@@ -96,7 +96,10 @@ export function runRedactionApplyConformance(
           if (event.type === 'redaction.applied') events.push(event);
         });
 
-        const result = await doc.redaction.apply({ annotations: [marked.annotation.ref] });
+        const annotations = [marked.annotation.ref];
+        const applying = doc.redaction.apply({ annotations });
+        annotations.length = 0;
+        const result = await applying;
         expect(RedactionApplyResultSchema.safeParse(result).success).toBe(true);
         expect(result.results).toHaveLength(1);
         expect(result.results[0].page.objectNumber).toBe(pageObjectNumber);

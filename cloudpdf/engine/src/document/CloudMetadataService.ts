@@ -42,6 +42,7 @@ interface MetadataDeps {
 
 /** One half of the Info dict: the leaf it reads and the route it writes. */
 interface MetadataLeaf<T, R> {
+  kind: 'metadata.update' | 'metadata.updateCustom';
   docPath: (docId: string, metadataVersion: number, pin: TokenPin) => string;
   layerPath: (docId: string, layerName: string, metadataVersion: number, pin: TokenPin) => string;
   updatePath: (docId: string, layerName: string) => string;
@@ -50,6 +51,7 @@ interface MetadataLeaf<T, R> {
 }
 
 const STANDARD: MetadataLeaf<DocumentMetadata, MetadataUpdateResult> = {
+  kind: 'metadata.update',
   docPath: wirePaths.docMetadata,
   layerPath: wirePaths.layerMetadata,
   updatePath: wirePaths.layerMetadataUpdate,
@@ -58,6 +60,7 @@ const STANDARD: MetadataLeaf<DocumentMetadata, MetadataUpdateResult> = {
 };
 
 const CUSTOM: MetadataLeaf<CustomMetadata, CustomMetadataUpdateResult> = {
+  kind: 'metadata.updateCustom',
   docPath: wirePaths.docCustomMetadata,
   layerPath: wirePaths.layerCustomMetadata,
   updatePath: wirePaths.layerCustomMetadataUpdate,
@@ -116,7 +119,8 @@ function writeLeaf<R extends { meta: MutationMeta }>(
   if (deps.isClosed()) return AbortablePromise.rejectReason(closedError(deps.docId));
   return AbortablePromise.run<R>(async (signal) => {
     const opId = opIdOf(options);
-    return deps.writes.run(opId, signal, async (write) => {
+    const request = { kind: leaf.kind, patch };
+    return deps.writes.run(opId, signal, request, async (write, { patch }) => {
       const result = await write.send((sent) =>
         deps.http.postJson(
           leaf.updatePath(deps.docId, deps.layerName),

@@ -1,5 +1,6 @@
 import {
   AbortError,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   type Change,
@@ -111,13 +112,17 @@ export class CloudWrites {
     private readonly gate: WriteGate | null = null,
   ) {}
 
-  run<T>(
+  run<I extends { kind: string }, T>(
     opId: string,
     signal: AbortSignal,
-    body: (write: CloudWrite) => Promise<T>,
+    input: I,
+    body: (write: CloudWrite, captured: I) => Promise<T>,
     /** The object numbers the write creates objects at. */
     named: readonly (number | undefined)[] = [],
   ): Promise<T> {
+    // Capture before reserving numbers or waiting for the previous write.
+    // The same input supplies each attempt if the gate needs another grant.
+    const captured = snapshotData(input, input.kind);
     // A change called after this write goes after it.
     this.open = null;
     const before = this.last;
@@ -138,7 +143,7 @@ export class CloudWrites {
         });
       },
     };
-    const settled = body(write).then(
+    const settled = body(write, captured).then(
       (result) => {
         this.pool.endWrite(numbers, 'committed');
         return result;

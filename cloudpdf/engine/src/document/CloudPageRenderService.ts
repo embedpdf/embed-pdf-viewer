@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   createPageImageHandle,
@@ -70,7 +71,9 @@ export class CloudPageRenderService implements PageRenderService {
         ),
       );
     }
-    return AbortablePromise.run((signal) => source(this.pageRef, options, signal));
+    return AbortablePromise.run((signal) =>
+      source(this.pageRef, snapshotData(options, 'render.raw'), signal),
+    );
   }
 
   image(options: PageImageOptions = {}): AbortablePromise<PageRenderImage> {
@@ -80,6 +83,7 @@ export class CloudPageRenderService implements PageRenderService {
       );
     }
     return AbortablePromise.run<PageRenderImage>(async (signal) => {
+      options = snapshotData(options, 'render.image');
       checkImageQuality(options.quality);
       const format = normalizeFormat(options.format);
       // A picture draws what the caller may read, and needs its own right: a

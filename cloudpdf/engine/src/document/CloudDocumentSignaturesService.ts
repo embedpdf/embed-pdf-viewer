@@ -2,6 +2,7 @@ import {
   opIdOf,
   resolveSignatureAppearance,
   AbortablePromise,
+  snapshotData,
   EngineError,
   EngineErrorCode,
   type AnalyzeInput,
@@ -103,6 +104,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     const rejected = this.closedRejection();
     if (rejected) return rejected;
     return AbortablePromise.run<Uint8Array>(async (signal) => {
+      field = snapshotData(field, 'signatures.getContents');
       const manifest = await this.manifest.get(signal);
       const name = await this.fieldName(field, signal);
       return this.http.getBytes(
@@ -121,6 +123,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     const rejected = this.closedRejection();
     if (rejected) return rejected;
     return AbortablePromise.run<Uint8Array>(async (signal) => {
+      field = snapshotData(field, 'signatures.getDigest');
       const manifest = await this.manifest.get(signal);
       const name = await this.fieldName(field, signal);
       return this.http.getBytes(
@@ -163,6 +166,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     const rejected = this.closedRejection();
     if (rejected) return rejected;
     return AbortablePromise.run<ChangeAnalysis>(async (signal) => {
+      input = snapshotData(input, 'signatures.analyze');
       const manifest = await this.manifest.get(signal);
       if (input.until === 'working-copy') {
         return this.http.getJsonWithRefresh(
@@ -215,7 +219,8 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     if (lacking) return AbortablePromise.rejectReason(lacking);
     return AbortablePromise.run<SignaturePrepared>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'signatures.prepare', input };
+      return this.writes.run(opId, signal, request, async (write, { input }) => {
         const { appearance, ...rest } = input;
         // A signing with no mark sends no part: only a mark is checked.
         const read = await resolveSignatureAppearance(appearance ?? null);
@@ -262,7 +267,8 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     if (rejected) return rejected;
     return AbortablePromise.run<SignatureCompleteResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'signatures.complete', input };
+      return this.writes.run(opId, signal, request, async (write, { input }) => {
         const result = await write.send((sent) =>
           this.http.postJson(
             wirePaths.layerSignatureComplete(this.docId, this.layerName, input.signingId),
@@ -294,7 +300,8 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     if (rejected) return rejected;
     return AbortablePromise.run<SignatureCancelResult>(async (signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'signatures.cancel', signingId };
+      return this.writes.run(opId, signal, request, async (write, { signingId }) => {
         const result = await write.send((sent) =>
           this.http.deleteJson(
             wirePaths.layerSignatureCancel(this.docId, this.layerName, signingId),
@@ -345,11 +352,12 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     const rejected = this.closedRejection();
     if (rejected) return rejected;
     return AbortablePromise.run<ValidationInfoAddResult>(async (signal) => {
-      await this.manifest.get(signal);
-      const lacking = this.serverLacks("storing a document's validation data");
-      if (lacking) throw lacking;
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const request = { kind: 'signatures.addValidationInfo', input };
+      return this.writes.run(opId, signal, request, async (write, { input }) => {
+        await this.manifest.get(signal);
+        const lacking = this.serverLacks("storing a document's validation data");
+        if (lacking) throw lacking;
         // Each entry as base64, as a completion carries its CMS.
         const body = {
           ...(input.certificates ? { certificates: input.certificates.map(toBase64) } : {}),

@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   DEFAULT_BUNDLE_LIMITS,
   DEFAULT_PDF_SAVE_MODE,
   EngineError,
@@ -420,6 +421,7 @@ export class CloudDocumentHandle implements DocumentHandle {
   }
 
   page(ref: PageRef): PageHandle {
+    ref = snapshotData(ref, 'document.page');
     return new CloudPageHandle(
       ref,
       this.http,

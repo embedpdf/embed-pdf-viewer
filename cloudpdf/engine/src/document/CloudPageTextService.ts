@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   createTextLayout,
   EngineError,
   EngineErrorCode,
@@ -45,9 +46,10 @@ export class CloudPageTextService implements PageTextService {
   }
 
   slice(range: TextRange): AbortablePromise<string> {
-    return AbortablePromise.run(async (signal) =>
-      sliceText(await this.get().abortWith(signal), range),
-    );
+    return AbortablePromise.run(async (signal) => {
+      const requested = snapshotData(range, 'text.slice');
+      return sliceText(await this.get().abortWith(signal), requested);
+    });
   }
 
   layout(): AbortablePromise<TextLayout> {

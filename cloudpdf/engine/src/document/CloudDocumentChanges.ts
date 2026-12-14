@@ -8,6 +8,7 @@ import {
   isUndoChange,
   objectNumbersNamedBy,
   opIdOf,
+  snapshotData,
   resolveChangeResources,
   type Change,
   type ChangeAnswer,
@@ -79,6 +80,7 @@ export class CloudDocumentChanges {
     let opId: string;
     try {
       opId = opIdOf(options);
+      change = snapshotData(change, 'document.apply', 'change');
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }

@@ -125,6 +125,22 @@ export function runMetadataConformance(
       expect(EngineError.is(caught, EngineErrorCode.DocNotOpen)).toBe(true);
     });
 
+    test('direct writes and queued changes keep the submitted patch', async () => {
+      const doc = await openFixture(engine, options);
+      try {
+        const draft = new Proxy({ title: 'First' }, {});
+        const direct = doc.metadata.update(draft);
+        draft.title = 'Second';
+        const queued = doc.apply({ ops: [{ type: 'metadata.update', patch: draft }] });
+        draft.title = '';
+        const [result] = await Promise.all([direct, queued]);
+        expect(result.metadata.title).toBe('First');
+        expect((await doc.metadata.get()).title).toBe('Second');
+      } finally {
+        await doc.close();
+      }
+    });
+
     test('update() sets standard fields, custom.update() sets custom keys, each read sees its own', async () => {
       const doc = await openFixture(engine, options);
       try {

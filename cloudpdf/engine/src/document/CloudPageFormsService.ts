@@ -1,5 +1,6 @@
 import {
   AbortablePromise,
+  snapshotData,
   checkImageQuality,
   EngineError,
   EngineErrorCode,
@@ -44,6 +45,7 @@ export class CloudPageFormsService implements PageFormsService {
       );
     }
     return AbortablePromise.run<AnnotationAppearanceImagesResult>(async (signal) => {
+      options = snapshotData(options, 'forms.renderAppearances');
       checkImageQuality(options.quality);
       // A content-addressed URL carries an explicit network format.
       const format: PageNetworkRenderFormat = options.format ?? 'webp';

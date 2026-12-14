@@ -37,7 +37,7 @@ describe('the write line', () => {
     let inFlight = 0;
     let most = 0;
     const write = (name: string, prepareMs: number) =>
-      writes.run(name, signal(), async (line) => {
+      writes.run(name, signal(), { kind: 'test' }, async (line) => {
         await new Promise((resolve) => setTimeout(resolve, prepareMs));
         return line.send(async () => {
           inFlight++;
@@ -58,15 +58,19 @@ describe('the write line', () => {
     const writes = new CloudWrites(newPool());
     const sent: string[] = [];
     let release!: () => void;
-    const first = writes.run('a', signal(), (line) =>
+    const first = writes.run('a', signal(), { kind: 'test' }, (line) =>
       line.send(async () => {
         await new Promise<void>((resolve) => (release = resolve));
         sent.push('a');
       }),
     );
     const abort = new AbortController();
-    const second = writes.run('b', abort.signal, (line) => line.send(async () => sent.push('b')));
-    const third = writes.run('c', signal(), (line) => line.send(async () => sent.push('c')));
+    const second = writes.run('b', abort.signal, { kind: 'test' }, (line) =>
+      line.send(async () => sent.push('b')),
+    );
+    const third = writes.run('c', signal(), { kind: 'test' }, (line) =>
+      line.send(async () => sent.push('c')),
+    );
     await tick();
     abort.abort();
     await expect(second).rejects.toBeInstanceOf(AbortError);
@@ -80,7 +84,7 @@ describe('the write line', () => {
   test('a write asks for a top-up while the pool is low, and its numbers go to the pool', async () => {
     const pool = newPool();
     const writes = new CloudWrites(pool);
-    const options = await writes.run('op-1', signal(), (line) =>
+    const options = await writes.run('op-1', signal(), { kind: 'test' }, (line) =>
       line.send(async (sent) => {
         sent.write?.onObjectNumbers?.([{ first: 40, count: 32 }]);
         return sent;
@@ -89,7 +93,9 @@ describe('the write line', () => {
     expect(options.write).toMatchObject({ opId: 'op-1', reserveObjectNumbers: 32 });
     pool.receive([], 900);
     expect(pool.held).toBe(32);
-    const next = await writes.run('op-2', signal(), (line) => line.send(async (sent) => sent));
+    const next = await writes.run('op-2', signal(), { kind: 'test' }, (line) =>
+      line.send(async (sent) => sent),
+    );
     expect(next.write?.reserveObjectNumbers).toBeUndefined();
   });
 
@@ -102,11 +108,14 @@ describe('the write line', () => {
     });
     const writes = new CloudWrites(pool);
     const [spent, kept] = [pool.take()!, pool.take()!];
-    await writes.run('ok', signal(), (line) => line.send(async () => 'ok'), [spent]);
+    await writes.run('ok', signal(), { kind: 'test' }, (line) => line.send(async () => 'ok'), [
+      spent,
+    ]);
     await expect(
       writes.run(
         'fails',
         signal(),
+        { kind: 'test' },
         () => Promise.reject(new EngineError(EngineErrorCode.Network, 'down')),
         [kept],
       ),
@@ -150,7 +159,7 @@ describe('changes in the line', () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     const sender = recordingSender();
     const writes = new CloudWrites(newPool(), sender.send);
-    const first = writes.run('w', signal(), (line) => line.send(() => gate));
+    const first = writes.run('w', signal(), { kind: 'test' }, (line) => line.send(() => gate));
     const answers = Promise.all(['a', 'b', 'c'].map((opId) => writes.change(signal(), sent(opId))));
     await tick();
     expect(sender.requests).toEqual([]);
@@ -186,7 +195,7 @@ describe('changes in the line', () => {
     });
     await Promise.all([
       writes.change(signal(), sent('a')),
-      writes.run('w', signal(), (line) => line.send(async () => order.push('w'))),
+      writes.run('w', signal(), { kind: 'test' }, (line) => line.send(async () => order.push('w'))),
       writes.change(signal(), sent('b')),
       writes.change(signal(), sent('c')),
     ]);
@@ -216,7 +225,7 @@ describe('changes in the line', () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     const sender = recordingSender();
     const writes = new CloudWrites(newPool(), sender.send);
-    const first = writes.run('w', signal(), (line) => line.send(() => gate));
+    const first = writes.run('w', signal(), { kind: 'test' }, (line) => line.send(() => gate));
     const abort = new AbortController();
     const aborted = writes.change(abort.signal, sent('aborted'));
     const broken = writes.change(signal(), Promise.reject(new Error('unreadable')));
@@ -397,8 +406,10 @@ describe('the gate', () => {
     const writes = new CloudWrites(newPool(), undefined, gate);
     const sent: string[] = [];
     let refuseOnce = true;
-    const first = writes.run('a', signal(), (line) =>
+    const draft = { title: 'Submitted' };
+    const first = writes.run('a', signal(), { kind: 'metadata.update', draft }, (line, input) =>
       line.send(async (options) => {
+        expect(input.draft.title).toBe('Submitted');
         sent.push(options.write!.opId!);
         if (refuseOnce) {
           refuseOnce = false;
@@ -407,12 +418,13 @@ describe('the gate', () => {
         return 'a';
       }),
     );
-    const second = writes.run('b', signal(), (line) =>
+    const second = writes.run('b', signal(), { kind: 'test' }, (line) =>
       line.send(async (options) => {
         sent.push(options.write!.opId!);
         return 'b';
       }),
     );
+    draft.title = '';
     await tick();
     expect(sent).toEqual([]);
     gate.open();
@@ -435,8 +447,10 @@ describe('the gate', () => {
       },
       refused: () => false,
     });
-    const refused = writes.run('a', signal(), (line) => line.send(async () => 'a'));
-    const next = writes.run('b', signal(), (line) => line.send(async () => 'b'));
+    const refused = writes.run('a', signal(), { kind: 'test' }, (line) =>
+      line.send(async () => 'a'),
+    );
+    const next = writes.run('b', signal(), { kind: 'test' }, (line) => line.send(async () => 'b'));
     await expect(refused).rejects.toMatchObject({ code: EngineErrorCode.VisitorIdentityRequired });
     expect(await next).toBe('b');
   });
