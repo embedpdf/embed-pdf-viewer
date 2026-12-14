@@ -25,7 +25,7 @@ import type { StorageBinding } from './StorageBinding';
 import { nextJobId } from './jobIds';
 import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
-import type { Transport } from '../transport/Transport';
+import { NOT_CLONEABLE_REASON, type Transport } from '../transport/Transport';
 
 export interface JobSpec {
   /** Only on open. The writer stays on this thread and belongs to the accepted session. */
@@ -411,11 +411,14 @@ export class WorkerQueue implements JobQueue {
       try {
         this.transport.send(job.pack!);
       } catch (error) {
-        // A transport may fail synchronously. A sent mutation has no safe replay here.
         if (!this.byId.has(job.jobId) || job.saving) continue;
         this.inFlight--;
         this.remove(job);
-        job.reject(job.waitsForReads && writer ? writer.stop() : error);
+        // A clone error happens before delivery. Only an uncertain write needs recovery.
+        const cloneFailed =
+          EngineError.is(error, EngineErrorCode.InvalidArg) &&
+          error.details?.reason === NOT_CLONEABLE_REASON;
+        job.reject(job.waitsForReads && writer && !cloneFailed ? writer.stop() : error);
       }
     }
   }

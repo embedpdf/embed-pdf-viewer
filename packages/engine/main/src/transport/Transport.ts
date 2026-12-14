@@ -1,5 +1,8 @@
 import type { WirePack, WorkerRequest, WorkerResponse } from '@embedpdf/engine-core/runtime';
 
+/** A clone failure guarantees the request never reached the worker. */
+export const NOT_CLONEABLE_REASON = 'not-cloneable';
+
 /**
  * The pluggable boundary between the WorkerQueue (lives on the main thread)
  * and the WorkerHost (which actually runs PDFium). Both real Web Workers and
@@ -13,7 +16,7 @@ import type { WirePack, WorkerRequest, WorkerResponse } from '@embedpdf/engine-c
  * is no thread boundary to cross.
  */
 export interface Transport {
-  /** Send a request to the host. May be sync or async transport. */
+  /** Throw if a job cannot be sent. Once accepted, even a buffered job owes one response. */
   send(pack: WirePack<WorkerRequest>): void;
 
   /**

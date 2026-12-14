@@ -8,6 +8,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
 import { LocalEngine } from '../src/LocalEngine';
 import { ScopeGuard } from '../src/scope';
+import { BrowserWorkerTransport } from '../src/transport/BrowserWorkerTransport';
 import { InlineTransport } from '../src/transport/InlineTransport';
 import { type CheckpointBatch, type StorageDecision } from '../src/worker/CheckpointWriter';
 import { CheckpointRows } from './helpers/CheckpointRows';
@@ -933,6 +934,32 @@ test('a late worker response cannot publish a timed-out edit or hold a second do
     expect(store.attempts).toHaveLength(0);
     expect(changed).not.toHaveBeenCalled();
     await expect(doc.close()).rejects.toMatchObject(recovery);
+  } finally {
+    await engine.destroy();
+  }
+});
+
+test('a write that fails to clone leaves checkpoint storage active for the next write', async () => {
+  const { engine, annotations, writer, store, sync } = await device('wasm', true);
+  try {
+    const send = BrowserWorkerTransport.prototype.send;
+    vi.spyOn(BrowserWorkerTransport.prototype, 'send').mockImplementationOnce(function (
+      this: BrowserWorkerTransport,
+      pack,
+    ) {
+      // A repeated transfer makes the message port refuse the request before delivery.
+      const buffer = new ArrayBuffer(8);
+      send.call(this, { ...pack, transfer: [buffer, buffer] });
+    });
+    await expect(annotations.create(square)).rejects.toMatchObject({
+      code: 'InvalidArg',
+      details: { reason: 'not-cloneable' },
+    });
+    expect(writer.state).toBe('active');
+    expect(store.attempts).toHaveLength(0);
+    await annotations.create(square);
+    expect(await sync.pending()).toHaveLength(1);
+    expect(store.attempts).toHaveLength(1);
   } finally {
     await engine.destroy();
   }

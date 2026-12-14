@@ -83,6 +83,40 @@ describe('LazyTransport', () => {
     expect(seen).toEqual([{ kind: 'resolve', jobId: 7, result: { tag: 'fonts.clearFallbacks' } }]);
   });
 
+  test('a buffered request that fails to send rejects alone and the worker stays usable', async () => {
+    const inner = new RecordingTransport();
+    vi.spyOn(inner, 'send').mockImplementationOnce(() => {
+      throw new Error('send failed');
+    });
+    const lazy = new LazyTransport(async () => inner);
+    const seen: WorkerResponse[] = [];
+    lazy.onMessage((message) => seen.push(message));
+    lazy.send(pack(1));
+    lazy.send(pack(2));
+    await lazy.start();
+    lazy.send(pack(3));
+    expect(inner.sent.map((entry) => entry.payload.jobId)).toEqual([2, 3]);
+    expect(seen).toMatchObject([{ kind: 'reject', jobId: 1, error: { message: 'send failed' } }]);
+  });
+
+  test('a failed buffered abort leaves the job to settle on its own response', async () => {
+    const inner = new RecordingTransport();
+    const send = inner.send.bind(inner);
+    vi.spyOn(inner, 'send').mockImplementation((request) => {
+      if (request.payload.kind === 'abort') throw new Error('abort failed');
+      send(request);
+    });
+    const lazy = new LazyTransport(async () => inner);
+    const seen: WorkerResponse[] = [];
+    lazy.onMessage((message) => seen.push(message));
+    lazy.send(pack(1));
+    lazy.send(wirePack({ kind: 'abort', jobId: 1 }));
+    await lazy.start();
+    expect(seen).toEqual([]);
+    inner.emit({ kind: 'resolve', jobId: 1, result: { tag: 'fonts.clearFallbacks' } });
+    expect(seen).toMatchObject([{ kind: 'resolve', jobId: 1 }]);
+  });
+
   test('boot failure rejects every buffered pack and all future sends', async () => {
     const reported = vi.spyOn(console, 'error').mockImplementation(() => {});
     const lazy = new LazyTransport(async () => {
