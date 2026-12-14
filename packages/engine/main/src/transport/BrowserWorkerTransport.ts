@@ -6,7 +6,7 @@ import {
   type WorkerResponse,
 } from '@embedpdf/engine-core/runtime';
 
-import type { Transport } from './Transport';
+import { NOT_CLONEABLE_REASON, type Transport } from './Transport';
 
 interface InitReadyMsg {
   kind: 'ready';
@@ -115,7 +115,7 @@ export class BrowserWorkerTransport implements Transport {
       throw new EngineError(
         EngineErrorCode.InvalidArg,
         `Cannot send ${operation} to the engine worker. An argument could not be cloned. Use plain data, such as a Svelte $state.snapshot() or a Vue toRaw() value.`,
-        { cause, details: { operation, reason: cause.name } },
+        { cause, details: { operation, reason: NOT_CLONEABLE_REASON } },
       );
     }
   }

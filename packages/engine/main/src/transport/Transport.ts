@@ -1,5 +1,8 @@
 import type { WirePack, WorkerRequest, WorkerResponse } from '@embedpdf/engine-core/runtime';
 
+/** A clone failure guarantees the request never reached the worker. */
+export const NOT_CLONEABLE_REASON = 'not-cloneable';
+
 /**
  * The pluggable boundary between the WorkerQueue (lives on the main thread)
  * and the WorkerHost (which actually runs PDFium). Both real Web Workers and

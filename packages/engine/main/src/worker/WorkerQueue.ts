@@ -25,7 +25,7 @@ import type { StorageBinding } from './StorageBinding';
 import { nextJobId } from './jobIds';
 import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
-import type { Transport } from '../transport/Transport';
+import { NOT_CLONEABLE_REASON, type Transport } from '../transport/Transport';
 
 export interface JobSpec {
   /** Only on open. The writer stays on this thread and belongs to the accepted session. */
@@ -417,7 +417,7 @@ export class WorkerQueue implements JobQueue {
         // A clone error happens before delivery. Only an uncertain write needs recovery.
         const cloneFailed =
           EngineError.is(error, EngineErrorCode.InvalidArg) &&
-          error.details?.reason === 'DataCloneError';
+          error.details?.reason === NOT_CLONEABLE_REASON;
         job.reject(job.waitsForReads && writer && !cloneFailed ? writer.stop() : error);
       }
     }
