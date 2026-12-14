@@ -66,6 +66,21 @@ export function readSyncCheckpoint(
   input: unknown,
   context: SyncCheckpointContext,
 ): CheckedSyncCheckpoint {
+  try {
+    return validateCheckpoint(input, context);
+  } catch (error) {
+    // Shared record and change validators also run outside recovery.
+    // Keep specific reasons such as unsupported-version intact.
+    if (!EngineError.is(error, EngineErrorCode.InvalidArg) || error.details?.reason !== undefined)
+      throw error;
+    throw new EngineError(error.code, error.message, {
+      cause: error,
+      details: { ...error.details, reason: 'invalid-checkpoint' },
+    });
+  }
+}
+
+function validateCheckpoint(input: unknown, context: SyncCheckpointContext): CheckedSyncCheckpoint {
   if (!isRecord(input) || input.format !== SYNC_CHECKPOINT_FORMAT) invalid('unknown format');
   assertSyncVersion('checkpoint', SYNC_CHECKPOINT_VERSION, input.version);
   if (!hasText(input.generation) || !hasText(input.userId)) invalid('missing generation or writer');

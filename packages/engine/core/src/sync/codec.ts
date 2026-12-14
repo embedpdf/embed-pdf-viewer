@@ -181,6 +181,7 @@ export function assertSyncVersion(
     throw new EngineError(
       EngineErrorCode.InvalidArg,
       `sync ${payload}: missing or malformed version`,
+      payload === 'checkpoint' ? { details: { reason: 'invalid-checkpoint' } } : undefined,
     );
   if (received !== expected) {
     throw new EngineError(

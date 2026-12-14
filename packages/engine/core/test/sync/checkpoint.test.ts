@@ -219,6 +219,47 @@ describe('server checkpoint', () => {
     expect(() => readSyncCheckpoint(copy, { ...context, hasPage: () => false })).toThrow(/page/);
   });
 
+  it('names malformed checkpoint data from shared validators and preserves specific reasons', () => {
+    const copy = saved();
+    const [first] = copy.pending;
+    const pending = (change: object) => ({
+      pending: [{ ...first!, change: { ...first!.change, ...change } }],
+    });
+    const unexpected = { ...row, unknown: true };
+    for (const bad of [
+      { version: null },
+      { base: { ...base, unexpected: true } },
+      { effective: [unexpected] },
+      { keptAside: [unexpected] },
+      pending({ records: [unexpected] }),
+      pending({ version: null }),
+    ]) {
+      expect(() => readSyncCheckpoint({ ...copy, ...bad }, context)).toThrow(
+        expect.objectContaining({
+          code: EngineErrorCode.InvalidArg,
+          details: expect.objectContaining({ reason: 'invalid-checkpoint' }),
+        }),
+      );
+    }
+    expect(() => readSyncCheckpoint({ ...copy, ...pending({ version: 2 }) }, context)).toThrow(
+      expect.objectContaining({
+        code: EngineErrorCode.InvalidArg,
+        details: { reason: 'unsupported-version', expected: 1, received: 2 },
+      }),
+    );
+    expect(() =>
+      readSyncCheckpoint(
+        { ...copy, ...pending({ base: { ...base, sizeBytes: base.sizeBytes + 1 } }) },
+        context,
+      ),
+    ).toThrow(
+      expect.objectContaining({
+        code: EngineErrorCode.Conflict,
+        details: expect.objectContaining({ reason: 'other-version' }),
+      }),
+    );
+  });
+
   it('rejects inconsistent indexes and malformed rows even when hidden behind a newer edit', () => {
     const copy = saved();
     const [a, b] = copy.pending;

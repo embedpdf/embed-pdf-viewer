@@ -273,7 +273,8 @@ Check `error.details.reason` and the shared `sync.recovery` on a server handle.
 | `storage-unavailable` or `storage-timeout` at open | Check storage access and capacity, then reopen. |
 | `restore-timeout` | The worker took too long to restore. The previous generation is intact. Increase `workerTimeoutMs` and reopen. |
 | `stale-checkpoint` | Reopen to load the winning generation. |
-| `invalid-checkpoint` or `unsupported-version` | Preserve the stored data. Use a compatible engine or investigate the invalid data. |
+| `invalid-checkpoint` | Preserve the stored data and investigate the malformed checkpoint, including any invalid rows or pending changes. |
+| `unsupported-version` | Preserve the stored data and open it with an engine that understands its version. |
 | `recovery-required` after opening | Stop the sender and edits. If `recovery.canRetry` is true, call `await recovery.retry()` before closing. It retries only the storage write, with the same IDs. |
 
 Recovery starts in `opening` and becomes `active` once the store is ready. If a

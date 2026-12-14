@@ -357,6 +357,12 @@ describe.each(['wasm', 'native'] as const)('restoring at open (%s)', (prefer) =>
       await expect(
         open(input, { ...saved, version: 2 } as unknown as SyncCheckpoint),
       ).rejects.toMatchObject({ code: 'InvalidArg', details: { reason: 'unsupported-version' } });
+      const extra = { ...saved.effective[0]!, unknown: true };
+      await expect(open(input, { ...saved, effective: [extra] })).rejects.toMatchObject({
+        code: 'InvalidArg',
+        details: { reason: 'invalid-checkpoint' },
+        message: expect.stringContaining('unknown field'),
+      });
       await expect(
         open(input, { ...saved, pending: [...saved.pending, ...saved.pending] }),
       ).rejects.toMatchObject({ code: 'InvalidArg', details: { reason: 'invalid-checkpoint' } });

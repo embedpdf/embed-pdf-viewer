@@ -226,7 +226,9 @@ try {
     }, version);
   const old = await replaceVersion(2);
   assert.equal(await b.evaluate(() => openDoc()), 'unsupported-version');
-  assert.deepEqual(await replaceVersion(1), { ...old, version: 2 });
+  assert.deepEqual(await replaceVersion(null), { ...old, version: 2 });
+  assert.equal(await b.evaluate(() => openDoc()), 'invalid-checkpoint');
+  assert.deepEqual(await replaceVersion(1), { ...old, version: null });
   assert.equal(
     await b.evaluate((generation) => storage.discard(base, generation), first.generation),
     false,
