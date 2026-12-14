@@ -11,10 +11,14 @@ import {
   LOCAL_ENGINE_BRAND,
   PermissionDenied,
   wirePack,
+  type ClientDocumentSync,
+  type DisabledDocumentSync,
   type EngineRenderPolicy,
+  type LocalDocumentHandle as LocalDocumentHandleContract,
   type LocalEngine as LocalEngineContract,
   type OpenInput,
   type OpenOptions,
+  type ServerDocumentSync,
 } from '@embedpdf/engine-core/runtime';
 
 import { LocalDocumentHandle } from './document/LocalDocumentHandle';
@@ -122,7 +126,20 @@ export class LocalEngine implements LocalEngineContract {
     void this.transport.start?.();
   }
 
-  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandle> {
+  open(
+    input: OpenInput,
+    options?: OpenOptions & { sync?: null },
+  ): AbortablePromise<LocalDocumentHandleContract<DisabledDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'client' },
+  ): AbortablePromise<LocalDocumentHandleContract<ClientDocumentSync>>;
+  open(
+    input: OpenInput,
+    options: OpenOptions & { sync: 'server' },
+  ): AbortablePromise<LocalDocumentHandleContract<ServerDocumentSync>>;
+  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandleContract>;
+  open(input: OpenInput, options?: OpenOptions): AbortablePromise<LocalDocumentHandleContract> {
     if (this.shutdown) {
       return AbortablePromise.rejectReason(
         new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),

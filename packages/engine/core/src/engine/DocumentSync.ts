@@ -138,7 +138,7 @@ export interface ServerDocumentSync extends SyncView {
 }
 
 /**
- * Choose `sync: 'client'` or `sync: 'server'` at open and narrow by `order`.
+ * A literal sync option selects the matching methods. When the choice is dynamic, narrow by `order`.
  * With tracking disabled, `order` is null and calls fail with `sync-disabled`.
  * Calling a method for the other order from JavaScript fails with Conflict and
  * reason `wrong-sync-order`. Subscriptions throw and asynchronous methods reject.

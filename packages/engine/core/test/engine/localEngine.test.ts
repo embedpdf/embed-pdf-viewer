@@ -6,6 +6,13 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import type { DocumentHandle } from '../../src/engine/DocumentHandle';
+import type { OpenInput, OpenOptions } from '../../src/dto/OpenInput';
+import type {
+  ClientDocumentSync,
+  DisabledDocumentSync,
+  DocumentSync,
+  ServerDocumentSync,
+} from '../../src/engine/DocumentSync';
 import type { Engine } from '../../src/engine/Engine';
 import { isLocalDocument, type LocalDocumentHandle } from '../../src/engine/LocalDocumentHandle';
 import { isLocalEngine, type LocalEngine } from '../../src/engine/LocalEngine';
@@ -34,6 +41,36 @@ describe('local checks', () => {
     // `Symbol.for`: a second bundled copy of engine-core recognises the same engine.
     const engine = plain<Engine>({ [Symbol.for('@embedpdf/engine/local')]: true });
     expect(isLocalEngine(engine)).toBe(true);
+  });
+
+  it('keeps the selected sync methods on local opens and views', () => {
+    async function check(engine: Engine, input: OpenInput, options: OpenOptions) {
+      const shared = await engine.open(input, { sync: 'server' });
+      expectTypeOf(shared).toEqualTypeOf<DocumentHandle>();
+      if (!isLocalEngine(engine)) return;
+      const server = await engine.open(input, { sync: 'server' });
+      const view = server.with({ view: 'second' }).with({ priority: 'auto' });
+      expectTypeOf(view.sync).toEqualTypeOf<ServerDocumentSync>();
+      // @ts-expect-error Only client ordering publishes local changes directly.
+      server.sync.onChange(() => {});
+      const client = await engine.open(input, { sync: 'client' });
+      expectTypeOf(client.with({}).sync).toEqualTypeOf<ClientDocumentSync>();
+      // @ts-expect-error Only the server queue has pending submissions.
+      await client.sync.pending();
+      expectTypeOf((await engine.open(input)).sync).toEqualTypeOf<DisabledDocumentSync>();
+      expectTypeOf(
+        (await engine.open(input, { scope: ['*'] })).sync,
+      ).toEqualTypeOf<DisabledDocumentSync>();
+      expectTypeOf(
+        (await engine.open(input, { sync: null })).sync,
+      ).toEqualTypeOf<DisabledDocumentSync>();
+      const dynamic = await engine.open(input, options);
+      expectTypeOf(dynamic.sync).toEqualTypeOf<DocumentSync>();
+      // @ts-expect-error An optional order needs a check before reading the server queue.
+      await dynamic.sync.pending();
+      if (dynamic.sync.order === 'server') await dynamic.sync.pending();
+    }
+    expectTypeOf(check).toBeFunction();
   });
 
   it('narrow the shared types to the local ones', () => {

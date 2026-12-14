@@ -12,9 +12,9 @@ import {
   type SyncChange,
   type WorkerJobRequest,
 } from '@embedpdf/engine-core/runtime';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, test, vi } from 'vitest';
 
-import { clientSync, serverSync, refuse } from './helpers/syncHandles';
+import { clientSync, refuse } from './helpers/syncHandles';
 import { LocalSyncTable, noticingSyncChanges } from '../src/document/LocalDocumentSync';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import { listed, syncFile } from './helpers/syncNetwork';
@@ -110,6 +110,25 @@ describe('choosing whether to track when opening a local document', () => {
     },
   );
 
+  test('a literal order is available inside a named function and across views', async () => {
+    const input = () => ({ kind: 'bytes' as const, bytes: original.slice() });
+    const server = await engine.open(input(), { sync: 'server', scope: ['*'] });
+    const client = await engine.open(input(), { sync: 'client', scope: ['*'] });
+    try {
+      async function pending() {
+        return server.with({ view: 'other' }).sync.pending();
+      }
+      expect(await pending()).toEqual([]);
+      const stop = client.with({}).sync.onChange(() => {});
+      stop();
+      expectTypeOf(server.sync.order).toEqualTypeOf<'server'>();
+      expectTypeOf(client.sync.order).toEqualTypeOf<'client'>();
+    } finally {
+      await server.close();
+      await client.close();
+    }
+  });
+
   test('omitting sync skips key scans and preserves editing and undo', async () => {
     const doc = await engine.open(
       { kind: 'bytes', id: `without-sync-${++copies}`, bytes: original.slice() },
@@ -130,6 +149,7 @@ describe('choosing whether to track when opening a local document', () => {
       await expect(
         doc.sync.refOf({ kind: 'named', page: pageRef, name: 'local' }),
       ).rejects.toMatchObject(disabled);
+      expectTypeOf(doc.sync.order).toEqualTypeOf<null>();
       expect(doc.sync.order).toBeNull();
       expect(() => Reflect.get(doc.sync, 'onChange').call(doc.sync, () => {})).toThrow(
         expect.objectContaining(disabled),
@@ -205,7 +225,7 @@ describe('an opted-in document before its first sync call', () => {
       { scope: ['*'], sync: 'server' },
     );
     try {
-      const sync = serverSync(doc);
+      const sync = doc.sync;
       const wake = vi.fn();
       sync.onPending(wake);
       failNextKeyRead();

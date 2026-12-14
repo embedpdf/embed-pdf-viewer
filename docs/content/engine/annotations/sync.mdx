@@ -15,8 +15,13 @@ Reopen the document to change the order.
 | `sync: 'client'` | One writer saves and restores changes, or devices exchange changes directly or through a relay. | Subscribe with `onChange`. |
 | `sync: 'server'` | A trusted server decides which changes to accept and assigns revisions. | Read `pending()` and return each server response to `answer()`. |
 
-Check `doc.sync.order` before calling a method specific to one order. With tracking
-disabled, the order is `null` and calls fail with `Conflict` and reason `sync-disabled`.
+When you pass `sync: 'client'` or `sync: 'server'` directly to a local engine, TypeScript
+knows which methods are available on the returned document and its `doc.with()` views.
+If your options can select different orders, check `doc.sync.order` before calling a
+method specific to one order.
+
+With tracking disabled, the order is `null` and calls fail with `Conflict` and reason
+`sync-disabled`.
 Calling a method for the other order in JavaScript gives `Conflict` with reason
 `wrong-sync-order`. Subscribing throws immediately. Asynchronous calls reject.
 
@@ -34,7 +39,6 @@ const doc = await engine.open(
   { sync: 'client', identity: { userId: me.id, displayName: me.name }, scope: me.scope },
 );
 const sync = doc.sync;
-if (sync.order !== 'client') throw new Error('Expected client ordering');
 
 const stop = sync.onChange((change) => socket.send(stringifySyncChange(change)));
 
@@ -77,14 +81,13 @@ const doc = await engine.open(
   { sync: 'server', identity: { userId: me.id }, scope: me.scope, syncStorage: storage },
 );
 const sync = doc.sync;
-if (sync.order !== 'server') throw new Error('Expected server ordering');
 
-const drain = async () => {
+async function drain() {
   for (const { submissionId, change } of await sync.pending()) {
     const body = await server.submit(documentId, submissionId, stringifySyncChange(change));
     await sync.answer(await parseSyncAnswer(body));
   }
-};
+}
 
 const wakeSender = () => scheduleDrain(drain);
 const stop = sync.onPending(wakeSender);
@@ -287,8 +290,8 @@ To let the user free space and retry, subscribe **before editing**. Register one
 handler for the document, since all views share recovery.
 
 ```ts
-if (doc.sync.order === 'server' && doc.sync.recovery) {
-  const recovery = doc.sync.recovery
+const recovery = doc.sync.recovery
+if (recovery) {
   const unsubscribe = recovery.onFailure(async (outcome) => {
     // Ask only about storage. Reads on this document wait for the decision.
     if (await askToRetry(outcome) && recovery.state === 'failed') {
