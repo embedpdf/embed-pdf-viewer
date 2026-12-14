@@ -10,7 +10,7 @@
  *   | `read`                                 | a write, content write or open of its document |
  *   | `snapshot`, `session`, `write`,        | any job of its document but a read             |
  *   | `contentWrite`, `open`                 |                                                |
- *   | `close`                                | any job of its document                        |
+ *   | storage-backed write or `close`         | any job of its document                        |
  *   | `runtimeWrite`                         | any job                                        |
  *   | any job                                | a runtime write                                |
  *
@@ -32,6 +32,8 @@ export interface JobInLine {
   readonly effect: RequestEffect;
   /** Its document; absent for a job of no document (fonts, a file probe). */
   readonly docId: string | undefined;
+  /** A storage-backed mutation also waits for earlier reads, even preempted ones. */
+  readonly waitsForReads?: boolean;
   /** Sent to the worker: it can't be sent again, but it holds back until it's done. */
   readonly sent: boolean;
   /** Its request is built. One that isn't yet holds back what it would, but can't be sent. */
@@ -116,8 +118,12 @@ function blockersOf(jobs: readonly JobInLine[]): number[][] {
       line = { jobs: [], lastOrdered: -1, lastChange: -1 };
       lines.set(job.docId, line);
     }
-    if (job.effect === 'close') blockers.push(...line.jobs);
-    else if (job.effect === 'read') pushIfAny(blockers, line.lastChange);
+    if (job.effect === 'close' || job.waitsForReads) {
+      blockers.push(...line.jobs);
+      // This job now waits for all of them. Later writes need only wait for
+      // this job and any that follow it, even when hundreds of edits queue up.
+      line.jobs.length = 0;
+    } else if (job.effect === 'read') pushIfAny(blockers, line.lastChange);
     else pushIfAny(blockers, line.lastOrdered);
 
     line.jobs.push(index);

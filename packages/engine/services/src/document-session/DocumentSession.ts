@@ -1,6 +1,7 @@
 import {
   EngineError,
   EngineErrorCode,
+  generateUuidV7,
   OBJECT_NUMBER_CEILING,
   OBJECT_NUMBER_ISSUE_LIMIT,
   isValidPageObjectNumber,
@@ -118,6 +119,14 @@ export class DocumentSession {
    * main-thread guard subtracts the matching capabilities.
    */
   signedDocumentPolicy: SignedDocumentPolicy = 'protect';
+  /** Chosen at open and shared by every handle, including after unlocking. */
+  annotationNamePrefix = '';
+
+  /** A fresh /NM or a separate sync key for a caller-named annotation. */
+  mintAnnotationName(): string {
+    return this.annotationNamePrefix + generateUuidV7();
+  }
+
   /** The password the document was opened with; signing candidates open with the same one. */
   password: string | null = null;
   /**
@@ -281,12 +290,23 @@ export class DocumentSession {
    * Load a locked session with `password`. A wrong one throws
    * `DocPasswordIncorrect` and leaves the session parked for another try.
    */
-  unlockWith(password: string | null): void {
-    if (!this.parkedLoad) {
+  unlockWith(password: string | null): void;
+  unlockWith<T>(password: string | null, verify: () => T): T;
+  unlockWith<T>(password: string | null, verify?: () => T): T | undefined {
+    const load = this.parkedLoad;
+    if (!load) {
       throw new EngineError(EngineErrorCode.DocNotOpen, 'document session is not locked');
     }
-    this.parkedLoad(password);
+    load(password);
     this.parkedLoad = null;
+    try {
+      return verify?.();
+    } catch (error) {
+      // The user password opens the PDF even when the caller requires the owner.
+      this.close();
+      this.parkLocked(load);
+      throw error;
+    }
   }
 
   private parkedLoad: ((password: string | null) => void) | null = null;

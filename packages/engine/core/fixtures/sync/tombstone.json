@@ -1,0 +1,222 @@
+{
+  "input": {
+    "submission": {
+      "submissionId": "submit-tombstone",
+      "change": {
+        "format": "embedpdf/sync",
+        "version": 1,
+        "base": {
+          "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+          "sizeBytes": 840
+        },
+        "opId": "edit",
+        "records": [
+          {
+            "type": "annotation",
+            "key": {
+              "kind": "named",
+              "page": {
+                "kind": "objectNumber",
+                "objectNumber": 3
+              },
+              "name": "shape"
+            },
+            "rev": {
+              "n": 1,
+              "session": "ann-1"
+            },
+            "data": null,
+            "resources": {},
+            "owner": {
+              "author": "Ann",
+              "userId": "ann",
+              "createdBy": "ann",
+              "groupId": null
+            }
+          }
+        ],
+        "resources": {}
+      }
+    },
+    "current": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "records": [
+        {
+          "type": "annotation",
+          "key": {
+            "kind": "named",
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "name": "shape"
+          },
+          "rev": {
+            "n": 6,
+            "session": "bob-2"
+          },
+          "data": {
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "hasAppearance": true,
+            "appearanceState": null,
+            "structurePosition": null,
+            "nm": "shape",
+            "invisible": false,
+            "hidden": false,
+            "print": true,
+            "noZoom": false,
+            "noRotate": false,
+            "noView": false,
+            "readOnly": false,
+            "locked": false,
+            "toggleNoView": false,
+            "lockedContents": false,
+            "rect": {
+              "x": 50,
+              "y": 50,
+              "width": 75,
+              "height": 60
+            },
+            "contents": "An earlier edit",
+            "subject": null,
+            "author": "Bob",
+            "createdAt": "2026-12-14T10:47:44Z",
+            "modifiedAt": "2026-12-14T10:47:44Z",
+            "blendMode": "normal",
+            "groupId": null,
+            "userId": "bob",
+            "createdBy": "bob",
+            "modifiedBy": "bob",
+            "importedBy": null,
+            "actions": null,
+            "subtype": "square",
+            "color": "#ff0000",
+            "opacity": 1,
+            "strokeWidth": 1,
+            "borderStyle": "solid",
+            "dashArray": null,
+            "interiorColor": null,
+            "box": {
+              "x": 50,
+              "y": 50,
+              "width": 75,
+              "height": 60
+            },
+            "rotation": null,
+            "cloudyIntensity": null,
+            "richText": null,
+            "reply": null
+          },
+          "resources": {}
+        }
+      ],
+      "resources": {}
+    },
+    "pages": [
+      {
+        "kind": "objectNumber",
+        "objectNumber": 3
+      }
+    ],
+    "originals": [],
+    "author": {
+      "identity": {
+        "userId": "ann",
+        "displayName": "Ann"
+      },
+      "scope": ["*"]
+    },
+    "permissionFlags": {
+      "print": true,
+      "modifyContents": true,
+      "copy": true,
+      "modifyAnnotations": true,
+      "fillForms": true,
+      "copyForAccessibility": true,
+      "assemble": true,
+      "printHighQuality": true
+    },
+    "protection": null
+  },
+  "expected": {
+    "stored": {
+      "format": "embedpdf/sync-snapshot",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "records": [
+        {
+          "type": "annotation",
+          "key": {
+            "kind": "named",
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "name": "shape"
+          },
+          "rev": {
+            "n": 7,
+            "session": "ann-1"
+          },
+          "data": null,
+          "resources": {},
+          "owner": {
+            "author": "Bob",
+            "userId": "bob",
+            "createdBy": "bob",
+            "groupId": null
+          }
+        }
+      ],
+      "resources": {}
+    },
+    "answer": {
+      "format": "embedpdf/sync-answer",
+      "version": 1,
+      "base": {
+        "sha256": "1e06a6e12329f0c3760680a70baea126e040e66e0bf34d3b14a71863096ee1e3",
+        "sizeBytes": 840
+      },
+      "submissionId": "submit-tombstone",
+      "records": [
+        {
+          "type": "annotation",
+          "key": {
+            "kind": "named",
+            "page": {
+              "kind": "objectNumber",
+              "objectNumber": 3
+            },
+            "name": "shape"
+          },
+          "rev": {
+            "n": 7,
+            "session": "ann-1"
+          },
+          "data": null,
+          "resources": {},
+          "owner": {
+            "author": "Bob",
+            "userId": "bob",
+            "createdBy": "bob",
+            "groupId": null
+          }
+        }
+      ],
+      "none": [],
+      "resources": {}
+    },
+    "refused": []
+  }
+}

@@ -1,0 +1,432 @@
+---
+title: Sync
+description: Keep a document's annotations the same on every device that has it open, live or after working offline.
+engines: [local]
+---
+
+# Sync
+
+Sync keeps a document's annotations the same on every device that has it open. Alice adds a
+highlight on her laptop and it appears on Bob's phone. Bob replies to her note and the reply
+appears on Alice's screen.
+
+Each device sends the annotation changes made on it and applies the changes made on the
+others. You bring the connection, such as a WebSocket or your own API, and decide who may
+change what. The engine works out what to send, and applies what arrives in the right order,
+however late or out of order it comes.
+
+Sync covers annotations: highlights, notes and replies, shapes, stamps and the other kinds on
+the [annotations](/docs/engine/annotations) pages. Form fields travel with
+[forms](/docs/engine/forms).
+
+## Pick a mode
+
+Turn sync on when you open the document, with one of two modes:
+
+| Mode             | Who decides which changes count                                                              | Use it for                                                         |
+| :--------------- | :------------------------------------------------------------------------------------------- | :----------------------------------------------------------------- |
+| `sync: 'client'` | Each device. Changes go from device to device, directly or through a server that passes them on. | A live review, or saving a user's changes and loading them again. |
+| `sync: 'server'` | Your server. It accepts or refuses each change before the other devices get it.             | Shared documents where your server has the last word, and offline work. |
+
+Without `sync`, the document keeps no sync records. To turn sync on later, or switch modes,
+open the document again.
+
+### `doc.sync`
+
+Every document you open has a `doc.sync` object with the methods of its mode. Open with
+`sync: 'client'` and it has `onChange`. Open with `sync: 'server'` and it has `pending` and
+`answer`. TypeScript knows which from your `open()` call, and so do the views you make with
+`doc.with()`.
+
+`doc.sync.order` says which mode the document was opened with: `'client'`, `'server'`, or `null`
+when sync is off. Check it only when your code picks the mode at runtime, or gets the document
+from somewhere else:
+
+```ts
+if (doc.sync.order === 'server') await doc.sync.pending();
+```
+
+A method of the other mode fails with `Conflict` and reason `wrong-sync-order`. With sync off,
+every method fails with reason `sync-disabled`.
+
+## Client mode
+
+```ts
+import { parseSyncChange, stringifySyncChange } from '@embedpdf/engine';
+
+const doc = await engine.open(
+  { kind: 'bytes', bytes },
+  { sync: 'client', identity: { userId: me.id, displayName: me.name }, scope: me.scope },
+);
+const sync = doc.sync;
+
+// Send what changes on this device.
+sync.onChange((change) => socket.send(stringifySyncChange(change)));
+
+// Apply what changes on the others.
+socket.on('change', async ({ text, sender }) => {
+  await sync.apply(await parseSyncChange(text), {
+    author: { identity: { userId: sender.id }, scope: sender.scope },
+  });
+});
+```
+
+That's all a live review needs.
+
+### Send your changes
+
+`onChange` calls your function after every annotation change made on this device: a create, an
+edit, a delete, an undo or a redo. It returns a function that stops it. Changes that came in
+through `apply` aren't sent again, so devices never echo each other. Changes made before you
+subscribed aren't sent either: `sync.snapshot()` has them.
+
+### Apply theirs
+
+`author` is the person who made the change. Take it from your server's login of the sender,
+never from the message itself. The device checks the change as if that person had made it
+there: a user who may only edit their own annotations can't delete Bob's through sync either.
+What isn't allowed is left out, and listed in `result.dropped`.
+
+Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
+each annotation.
+
+### Save and load
+
+To pick up where the user left off, save a snapshot and apply it after opening the same file
+again:
+
+```ts
+import { parseSyncSnapshot, stringifySyncSnapshot } from '@embedpdf/engine';
+
+const text = stringifySyncSnapshot(await sync.snapshot()); // save this text
+await sync.apply(await parseSyncSnapshot(text)); // after opening the same file again
+```
+
+The snapshot has every annotation that changed since the file was opened, deleted ones
+included: their records (`data: null`) stop a late change from bringing an annotation back.
+The text carries stamp images and attached files as base64, and parsing checks each one. Apply
+your own stored data without an `author`, so it keeps who wrote each annotation.
+
+To keep a shared copy on a server instead, store the latest record of each annotation, one row
+per `key`, and apply them all the same way when a device opens the document.
+
+### Changes out of order
+
+A change can arrive late, twice or out of order: a record never replaces a newer one. When an
+edit can arrive before the annotation it edits, as between peers with no server in between, give
+each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the same prefix
+as `author.namePrefix` when you apply Alice's changes. No prefix may start with another one.
+
+## Server mode
+
+In server mode your server decides which changes count:
+
+1. A user edits. The edit shows on their screen at once and waits in `sync.pending()`.
+2. Your app sends each waiting change to your server.
+3. The server accepts or refuses it, saves what it accepts and answers. It sends what it
+   accepted to the other devices.
+4. Your app hands the answer to `sync.answer()`. An accepted change stays. A refused one is
+   taken back: a new annotation disappears, and an edit or a delete goes back to the last value
+   the server accepted, or to the file's own.
+
+```ts
+import { parseSyncAnswer, parseSyncSnapshot, stringifySyncChange } from '@embedpdf/engine';
+
+const doc = await engine.open(
+  { kind: 'bytes', bytes },
+  { sync: 'server', identity: { userId: me.id }, scope: me.scope },
+);
+const sync = doc.sync;
+
+// Send each waiting change to your server, oldest first, and hand back its answer.
+async function sendPending() {
+  for (const { submissionId, change } of await sync.pending()) {
+    const answer = await api.submit(documentId, submissionId, stringifySyncChange(change));
+    await sync.answer(await parseSyncAnswer(answer));
+  }
+}
+sync.onPending(sendPending);
+
+// Apply what the server accepted from the other devices.
+api.onAccepted(async (text) => {
+  await sync.apply(await parseSyncSnapshot(text));
+});
+```
+
+### Send the waiting changes
+
+- `onPending` calls your function when a change starts waiting, and right away when changes
+  are already waiting. It returns a function that stops it.
+- Run one `sendPending()` at a time. When `onPending` fires while it runs, run it again after.
+- When the network fails, stop. When it's back, call `sendPending()` again, even if nobody
+  edited since.
+- Always send a change with its own `submissionId`. Sent twice, it gets the same answer twice,
+  so a retry is safe. A second copy of an answer returns `'ignored'`; a new one, `'settled'`.
+- An answer that can't be read fails, and its change keeps waiting, so you can send it again.
+- Stop the listener and the sender before you close the document.
+
+### Apply what others did
+
+Your server sends the rows it accepted to the other devices as text, made with
+`stringifySyncSnapshot`. Each message holds the rows and every file they name. A device reads it
+with `parseSyncSnapshot` and applies it. Server mode takes no `author`: your server already
+checked the rows. Only take these messages from your own server.
+
+The text says which version of the format it's in. When your server runs a newer engine than the
+device, `parseSyncSnapshot` fails with reason `unsupported-version` before it reads any rows.
+Keep your place in the stream, and ask the user to update the app.
+
+A device that joins later loads all the server's rows for the document, applies them, then
+applies what the server accepts after that, in order. Move your place in the stream on only
+after each `apply()` succeeds. Applying rows from others leaves this device's own waiting
+changes waiting, until their answers arrive.
+
+`sync.snapshot()` holds the rows the server accepted, not the edits still waiting. If an answer
+is lost, send the change again with the same `submissionId`: the server gives the answer it
+saved.
+
+### On your server
+
+For each change a device sends, your server:
+
+1. Checks who sent it. If it has seen this `submissionId` before, it returns the answer it saved.
+2. Loads what it knows about the document.
+3. Decides with `reconcileSyncChange`.
+4. Saves the accepted rows and the answer in one transaction. After that, sends the accepted
+   rows to the other devices.
+
+`reconcileSyncChange`, from `@embedpdf/engine-core/validation`, decides without opening the PDF.
+Only the change comes from the device. Everything else comes from your server:
+
+| Input                          | What it is                                                                                                                                                                                                          |
+| :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `submission`                   | `{ submissionId, change }`, as the device sent it.                                                                                                                                                                  |
+| `current`                      | The rows the server accepted so far, deleted ones included, as `{ base, records, resources }`. For the first change: the document's `base`, no records and no resources.                                            |
+| `pages`                        | The page refs of the file.                                                                                                                                                                                          |
+| `originals`                    | The annotations already in the file: each one's `key`, its `owner` (`syncOwnerOf(annotation)`) and, for a reply or a popup, the keys it points to as `links`. Work them out once, when you add the document: open it with sync and use `sync.keyOf(ref)`. |
+| `author`                       | The sender's identity and scope, from your login.                                                                                                                                                                   |
+| `permissionFlags`, `protection` | What the PDF's own permissions allow, and what its signatures forbid (`null` for nothing). Read them when you add the document.                                                                                    |
+
+It returns `stored`, the rows to save and send to the other devices; `answer`, for the device
+that sent the change; and `refused`, why each refused annotation was refused. The answer can
+leave out files the sender sent itself. The rows for the other devices hold them all.
+
+```ts
+import { createHash } from 'node:crypto';
+import { parseSyncChange, stringifySyncAnswer, stringifySyncSnapshot } from '@embedpdf/engine-core';
+import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
+
+async function submit(user, documentId, submissionId, body) {
+  const change = await parseSyncChange(body);
+  const fingerprint = createHash('sha256').update(body).digest('hex');
+
+  return db.transaction(async (tx) => {
+    // One change at a time per document.
+    const doc = await tx.lockDocument(documentId);
+    const author = await tx.authorizeSync(user, doc);
+
+    // Seen before: the same answer again.
+    const previous = await tx.findSubmission(doc, submissionId);
+    if (previous) {
+      if (previous.writer !== author.identity.userId || previous.fingerprint !== fingerprint) {
+        throw new ConflictError('Submission ID already used');
+      }
+      return previous.response;
+    }
+
+    const { current, pages, originals, permissionFlags, protection } = await tx.readSyncState(doc);
+    const { stored, answer, refused } = await reconcileSyncChange({
+      submission: { submissionId, change },
+      current, pages, originals, author, permissionFlags, protection,
+    });
+
+    if (stored.records.length) {
+      await tx.upsertRowsAndResources(doc, stored);
+      await tx.enqueueBroadcast(doc, stringifySyncSnapshot(stored)); // sent after the commit
+    }
+    const response = stringifySyncAnswer(answer);
+    const writer = author.identity.userId;
+    await tx.saveSubmission(doc, submissionId, { writer, fingerprint, response, refused });
+    return response;
+  });
+}
+```
+
+- Key each saved answer by the document, its file (`base`) and the `submissionId`. The same ID
+  with a different body fails. Keep the saved answer as long as a device might retry.
+- Check who sent it on a retry too.
+- You can load just the rows and originals of the keys in the change and their parents (the
+  comment a reply answers, a popup's note), by both their old and their new links.
+- A change that can't be valid, such as a reply to itself or a resource that doesn't match its
+  id, throws instead of returning.
+- For a server in another language, `@embedpdf/engine-core/fixtures/sync` holds JSON examples,
+  each an `input` with its `expected` result, resource bytes in base64. CI runs the same files.
+
+Why an annotation was refused:
+
+| `reason`             | What happened                                                                      |
+| :------------------- | :--------------------------------------------------------------------------------- |
+| `permission-denied`  | The sender's scope doesn't allow it.                                               |
+| `protected-document` | A signature in the document forbids changing annotations.                          |
+| `name-prefix`        | A new annotation's name doesn't start with the sender's prefix.                    |
+| `missing-parent`     | A reply or popup whose parent neither the server nor the change has.               |
+| `linked-refusal`     | Decided together with a refused change, such as a popup and its note's open flag. |
+
+The rest of the same change can still be accepted.
+
+## Work offline
+
+In server mode, `syncStorage` saves everything the device has on the device: the accepted rows
+and the edits still waiting. The user can close the document offline, open it again and keep
+working. The waiting edits are sent when the connection is back.
+
+```ts
+import { indexedDBSyncStorage } from '@embedpdf/engine';
+
+const storage = indexedDBSyncStorage({ workspaceId, documentId, userId: me.id });
+const doc = await engine.open(
+  { kind: 'bytes', bytes },
+  { sync: 'server', identity: { userId: me.id }, scope: me.scope, syncStorage: storage },
+);
+```
+
+- Keep the PDF itself, and its saved layer if you use one, on the device too: open the same
+  bytes again, as the same user, with the same IDs.
+- An edit succeeds only once it's saved, so nothing the user sees is lost on a reload.
+- One editor at a time: a second tab that opens the document gets `storage-busy`. Views from
+  `doc.with()` share the first one's.
+- Undo starts empty each time the document opens.
+- Only annotations are saved. Save the PDF for any other change.
+
+### In the browser
+
+- `indexedDBSyncStorage` needs IndexedDB and Web Locks.
+- A browser can delete a site's data, unsent edits included. A missing save looks like a first
+  open. When you know there should be one, pass `requireExisting: true`, and opening fails with
+  `missing-checkpoint` instead.
+- The saved data can hold sensitive text, deleted content and attached files. Keep it to the
+  signed-in user. When they lose access, keep it until they get access back or choose to delete
+  it. `await storage.inspect(base)` gives the saved generation, or `null`, without reading the
+  annotations. To delete it, ask the user, close the editor and call
+  `await storage.discard(base, generation)`.
+- Opening loads the whole saved state into memory, and restoring it keeps the worker busy. Use a
+  separate worker when other documents must stay responsive.
+
+### Time limits
+
+Pass these, in milliseconds, to `indexedDBSyncStorage` or your own storage:
+
+| Option                   | Default    | What it limits                                                                                          |
+| :----------------------- | :--------- | :------------------------------------------------------------------------------------------------------ |
+| `storageTimeoutMs`       | 30 seconds | Each storage call, each try to save included.                                                           |
+| `workerTimeoutMs`        | 2 minutes  | Each change the worker makes to the PDF, with sync or not, and restoring the saved state when it opens. |
+| `retryDecisionTimeoutMs` | 5 minutes  | How long the user has to choose to retry after a save fails.                                            |
+
+A change that runs past `workerTimeoutMs` may have reached the PDF anyway, so the document has to
+be opened again. Don't repeat that change on your own.
+
+### When saving fails
+
+When an edit can't be saved, the engine tries once more on its own. If that fails too, the edit
+waits for you. Listen with `sync.recovery.onFailure`, before the user edits, to ask the user
+what to do, for example to free up space:
+
+```ts
+const recovery = sync.recovery; // null without syncStorage
+if (recovery) {
+  recovery.onFailure(async () => {
+    if ((await askToRetry()) && recovery.state === 'failed') {
+      await recovery.retry().catch(showError); // saves the same edit again; it isn't made twice
+    }
+  });
+}
+```
+
+Retry within `retryDecisionTimeoutMs`. When the retry works, the edit completes as if nothing happened.
+Without a listener, when the time runs out, or when the retry fails, the edit fails with
+`recovery-required`. Then open the document again. Until you do, `recovery.retry()` can still
+save the edit while `recovery.canRetry` is true. All views of the document share one
+`recovery`, so listen once.
+
+The saved state holds annotations only. After a failed save, other changes made in this
+session, such as a form value or the document's title, can be gone when the document opens
+again. Before closing, offer the user a copy of the PDF as it is now:
+
+```ts
+if (recovery?.canDownloadCopy) {
+  const bytes = await recovery.downloadCopy();
+  // Let the user save these bytes as a new file.
+}
+```
+
+`canDownloadCopy` is true when the engine knows the edit went through and only saving it
+failed. The copy holds this session's edits, the one that wasn't saved included. It needs
+`doc.download`. It sends nothing and leaves the saved state alone: keep the original PDF and
+the saved state for sync. If a copy can't be made anymore, it fails with reason
+`no-recovery-copy`, and past `workerTimeoutMs` with `recovery-copy-timeout`.
+
+If opening fails, `error.details.reason` says why:
+
+| `reason`                                        | What to do                                                                         |
+| :---------------------------------------------- | :--------------------------------------------------------------------------------- |
+| `storage-unavailable`, `storage-timeout`        | Check that storage is available and has space, then open again.                    |
+| `storage-busy`                                  | Another tab has the document open. Close it first.                                 |
+| `missing-checkpoint`                            | There's no saved state, and you passed `requireExisting: true`.                    |
+| `restore-timeout`                               | Restoring took too long. Nothing changed: raise `workerTimeoutMs` and open again.  |
+| `stale-checkpoint`                              | Another editor saved a newer state. Open again.                                    |
+| `invalid-checkpoint`                            | The saved state is damaged. Keep it, to find out what happened.                    |
+| `unsupported-version`                           | Another engine version saved it. Keep it, and open it with a version that reads it. |
+
+### Your own storage
+
+To save somewhere else, implement `SyncStorage`. Its `acquire()` reserves the document for one
+editor, or returns `null` when another one has it. The reservation has three methods:
+
+1. `load()` reads the saved state, or returns `null` when there's none. Don't change it.
+2. `commit(batch)` saves a new generation, only when the saved one is still the one it
+   expects. A batch with `changes: null` claims the slot. Return `'stored'` (also for a batch
+   already saved), `'stale'` when the generation doesn't match, `'aborted'` only when nothing was
+   saved. Throw when you don't know.
+3. `release()` gives the reservation up, at once. Refuse any late write from it.
+
+Keep the order of rows as they were added: an update keeps its place, a row set to `null` is
+removed, and adding it again puts it last. A deleted annotation's row (`data: null`) keeps its
+place. Order decides which annotation is on top. Load waiting changes by their `position`, and
+keep each one's records and resources in their order, so a retry sends the same body. Save rows,
+resources and the header in one transaction.
+
+Test your storage with `runSyncStorageConformance(runner, { label, makeStorage })` from
+`@embedpdf/engine-core/conformance`. Pass your test runner's `describe`, `test`, `expect`,
+`beforeAll` and `afterAll`. `makeStorage(testId, userId)` returns a new, empty store for that
+user.
+
+## Good to know
+
+- Every device opens the same file, and the same saved layer if there is one. A change from
+  another one is refused with `Conflict` and reason `other-version`.
+- Adding, deleting, moving or rotating pages, flattening and applying redactions pause sync
+  (reason `needs-new-base`). Save and open the new file to go on.
+- In server mode, page changes and signing wait until every waiting change has its answer:
+  until then they fail with reason `pending-submissions`. Make page changes and annotation
+  changes in separate batches: a batch with both fails with reason `mixed-base-change`.
+- A signature starts sync over on the signed file. With `syncStorage`, open the signed file
+  again; the old saved state stays until you discard it.
+- Server mode holds up to 1,000 waiting changes and 50 MB. When it's full, an edit fails with
+  `Conflict` and reason `pending-full`: send what's waiting and try again.
+- One `apply()`, and one text from the `stringify` helpers, holds at most 10,000 records and
+  50 MB of files. Split a bigger snapshot into parts, each with the files its records name, and
+  apply them in turn.
+- Form fields and the stacking order of annotations aren't synced.
+- `sync.keyOf(ref)` and `sync.refOf(key)` turn an annotation's ref into its key, the same on
+  every device, and back.
+- Changes from other devices fire events with `origin.kind: 'remote'`, and can't be undone here.
+
+## Permissions
+
+| To                                                      | Needs                                         |
+| :------------------------------------------------------ | :-------------------------------------------- |
+| Send changes: `onChange`, `onPending`, `pending()`, `snapshot()` | `doc.annotate.read` and `doc.download` |
+| Look up keys: `keyOf()`, `refOf()`                      | `doc.annotate.read`                           |
+| Receive changes: `apply()`, `answer()`                  | `doc.annotate.modify` and `doc.annotate.import` |
+
+In server mode a user needs all four to edit, and to open with `syncStorage`.

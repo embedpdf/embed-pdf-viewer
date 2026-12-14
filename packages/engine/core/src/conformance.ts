@@ -1,3 +1,7 @@
+export {
+  runSyncStorageConformance,
+  type SyncStorageConformanceOptions,
+} from './conformance/runSyncStorageConformance';
 export { runMetadataConformance } from './conformance/runMetadataConformance';
 export { runMeasurementConformance } from './conformance/runMeasurementConformance';
 export type {

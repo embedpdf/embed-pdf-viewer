@@ -2,9 +2,9 @@ import {
   EngineError,
   EngineErrorCode,
   PDF_SUBTYPE_TO_CODE,
-  generateUuidV7,
   toPageRef,
   type AnnotationActor,
+  type AnnotationAuthority,
   type AnnotationDraft,
   type Annotation,
   type AnnotationListMutationMeta,
@@ -18,8 +18,10 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
-import { pdfPageCountOf } from './internal/write/stampDrawing';
+import { fontWriteContext } from '../fonts/DocumentFontReader';
+import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { annotationRefOf } from './internal/identity/annotationName';
+import { annotationWriteWatcherOf } from './internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from './internal/identity/resolveAnnotIndexRaw';
 import { prepareCreate } from './internal/mutations/prepareCreate';
 import { annotationIndexByName, nameTakenError } from './internal/read/annotationIndexByName';
@@ -35,6 +37,7 @@ import {
   type RestoredAttribution,
 } from './internal/write/restoreAttribution';
 import { stampCreation } from './internal/write/stampCreation';
+import { pdfPageCountOf } from './internal/write/stampDrawing';
 import { linkPopup, linkReply } from './internal/write/writeAnnotationRelationship';
 import {
   objectNumberUnavailable,
@@ -42,8 +45,6 @@ import {
   type WriteStamp,
 } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
-import { fontWriteContext } from '../fonts/DocumentFontReader';
-import type { FontRegistrar } from '../fonts/FontRegistrar';
 
 /**
  * What a link points at: another create of the same change, by its place in
@@ -82,6 +83,12 @@ export interface BatchCreate {
       };
   /** A copied file attachment's file dates, kept in either attribution. */
   readonly fileDates?: Pick<AttachmentFileInfo, 'createdAt' | 'modifiedAt'>;
+  /**
+   * Write its `nm` even when another annotation of the page has it: an
+   * annotation written on another device, which names it as that device
+   * did. Every other create needs a free name.
+   */
+  readonly keepsTakenName?: boolean;
   /** Names the create in an error, such as `import: item 3`. */
   readonly label?: string;
 }
@@ -137,7 +144,16 @@ export class AnnotationBatchApplier {
     private readonly fonts?: FontRegistrar,
   ) {}
 
-  create(creates: readonly BatchCreate[], signal: AbortSignal): BatchCreateResult {
+  /** Check a draft and its resources before its links are available. No PDF write. */
+  checkDraft(draft: BatchCreate['draft'], resources?: WireAnnotationResources): void {
+    prepareCreate(draft, resources, this.writeContext(resources));
+  }
+
+  create(
+    creates: readonly BatchCreate[],
+    signal: AbortSignal,
+    authority?: AnnotationAuthority,
+  ): BatchCreateResult {
     throwIfAborted(signal);
     const { fn, mem } = this.runtime;
     const docPtr = this.session.requireDocPtr();
@@ -148,13 +164,17 @@ export class AnnotationBatchApplier {
       const given = labelled(create.label, () =>
         prepareCreate(create.draft, create.resources, ctx),
       );
-      labelled(create.label, () => this.claimName(given.nm, record, claimed));
+      if (!create.keepsTakenName) {
+        labelled(create.label, () => this.claimName(given.nm, record, claimed));
+      }
       // A create of your own left without a name gets a fresh one, never
       // taken: no claim needed. `nm: null` asks for none.
-      const draft =
-        given.nm !== undefined || create.attribution.kind !== 'stamp'
-          ? given
-          : { ...given, nm: generateUuidV7() };
+      let draft = given;
+      if (given.nm === undefined && create.attribution.kind === 'stamp') {
+        const nm = this.session.mintAnnotationName();
+        draft = { ...given, nm };
+        annotationWriteWatcherOf(this.session)?.minted(record.pageObjectNumber, nm);
+      }
       if (create.objectNumber !== undefined) {
         labelled(create.label, () => this.session.claimObjectNumber(create.objectNumber!));
       }
@@ -182,6 +202,12 @@ export class AnnotationBatchApplier {
     if (prepared.length === 0)
       return { created: [], meta: metaOf(this.session.writeStamp(), [], []) };
 
+    const changing = annotationWriteWatcherOf(this.session)?.changing;
+    if (changing) {
+      for (const { create } of prepared) {
+        if (create.parent && 'existing' in create.parent) changing(create.parent.existing, signal);
+      }
+    }
     const placed = prepared.map(({ create, record, ctx, draft }): Placed => {
       throwIfAborted(signal);
       const annotPtr = fn.EPDFPage_CreateAnnotRaw(
@@ -241,9 +267,19 @@ export class AnnotationBatchApplier {
       if (parent !== undefined) {
         this.withOpen(placed[at]!, (popupPtr) =>
           openTarget(parent, (parentPtr) => {
-            linkPopup(this.runtime, popupPtr, parentPtr);
-            if (typeof parent === 'number') return;
-            linked.push(annotationRefOf(fn, mem, docPtr, parent.page, parentPtr, parent.index));
+            if (typeof parent === 'number') {
+              linkPopup(this.runtime, popupPtr, parentPtr);
+              return;
+            }
+            const changed = linkPopup(this.runtime, popupPtr, parentPtr, authority);
+            const note = annotationRefOf(fn, mem, docPtr, parent.page, parentPtr, parent.index);
+            linked.push(note);
+            if (changed) {
+              annotationWriteWatcherOf(this.session)?.popupChangedNote(
+                annotationRefOf(fn, mem, docPtr, parent.page, popupPtr, placed[at]!.index),
+                note,
+              );
+            }
           }),
         );
       }

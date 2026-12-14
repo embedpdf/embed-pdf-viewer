@@ -19,6 +19,13 @@ const { annotations, dropped } = await target.annotations.import(bundle, { attri
 Use it to copy annotations to a new version of a document, to keep them in your own database
 apart from the PDF, or to move a review from one file to another.
 
+<Engine local>
+
+To keep annotations the same on several devices while people edit, use
+[sync](/docs/engine/annotations/sync).
+
+</Engine>
+
 ## Export
 
 ```ts
@@ -119,8 +126,7 @@ is its author and owner, and the dates are now. It needs what creating each anno
 nothing more, so a user who may create their own annotations may paste them. It's the one to use
 for a user pasting annotations.
 
-In both modes an attached file keeps its own dates: they're facts about the file, not about who
-wrote the annotation.
+In either mode, an attached file keeps its own dates.
 
 ### What's left out
 

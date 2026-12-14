@@ -109,6 +109,15 @@ export function resultInPageSpace(
       // In page space already: the change applier converts each item as its
       // op runs (ChangeSpace).
       return payload;
+    case 'sync.answer':
+    case 'sync.apply':
+      return {
+        ...payload,
+        written: payload.written.map(({ session, item }) => ({
+          session,
+          item: itemInPageSpace(item, boxOf),
+        })),
+      };
     case 'annotations.import':
       return {
         ...payload,

@@ -203,7 +203,7 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }
-    const actor = this.guard.actorForCreate(groupId);
+    const authority = this.guard.annotationAuthority();
     const { resources, objectNumber } = options;
     // A `File` brings its name and type; the bytes travel without them.
     const data = withFileFromResource(draft, resources);
@@ -215,8 +215,8 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
     const submission = this.queue.enqueue<WorkerResultPayload>({
       buildPack: withResources(
         { kind: 'annotations.create', effect: 'write', docId, page: ref },
-        { page: ref, draft: data, resources, actor },
-        async (jobId, { page, draft, resources, actor }) => {
+        { page: ref, draft: data, resources, authority },
+        async (jobId, { page, draft, resources, authority }) => {
           // Each resource becomes a private copy (async: Blob bytes resolve
           // async). The copy rides the wirePack transfer list and is detached
           // by the worker transport, while the caller's bytes stay intact.
@@ -232,7 +232,7 @@ export class LocalPageAnnotationsService implements LocalPageAnnotationsServiceC
               draft,
               ...(objectNumber !== undefined ? { objectNumber } : {}),
               ...(hasAnnotationResources(wireResources) ? { resources: wireResources } : {}),
-              ...(actor ? { actor } : {}),
+              authority,
             },
             annotationResourceBuffers(wireResources),
           );

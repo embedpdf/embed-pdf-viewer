@@ -15,6 +15,8 @@ import {
   type DocCapability,
   type DocumentFieldLock,
   type DocumentProtection,
+  type SyncAuthor,
+  type SyncAuthorContext,
   EngineError,
   EngineErrorCode,
   expandRawScope,
@@ -25,6 +27,7 @@ import {
   type FieldWriteAction,
   PermissionDenied,
   protectedCapabilities,
+  snapshotData,
 } from '@embedpdf/engine-core/runtime';
 
 import type { HandleScopeContext } from './HandleScopeContext';
@@ -229,6 +232,15 @@ export class ScopeGuard {
    */
   changeAuthority(): ChangeAuthority {
     return { ...this.annotationAuthority(), protection: this.protection };
+  }
+
+  /** The app identifies the writer. Only the open document supplies its restrictions. */
+  syncAuthorContext(author: SyncAuthor): SyncAuthorContext {
+    return {
+      author: snapshotData(author, 'sync.apply', 'options.author'),
+      permissionFlags: this.ctx.permissionFlags,
+      protection: this.protection,
+    };
   }
 
   /** Throws `ProtectedDocument` when a signature forbids annotation writes. */

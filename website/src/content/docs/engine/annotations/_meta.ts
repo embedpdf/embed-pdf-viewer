@@ -10,5 +10,6 @@ export default {
   'file-attachments': 'File attachments',
   measurements: 'Measurements',
   'import-export': 'Import & export',
+  sync: 'Sync',
   appearances: 'Drawing annotations yourself',
 };

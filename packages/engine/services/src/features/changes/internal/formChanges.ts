@@ -70,6 +70,7 @@ import {
   unchangedSince,
   type PendingCapture,
 } from './objectCaptures';
+import { IGNORED_ANNOTATION_KEYS } from './undoComparison';
 import { withScratch } from '../../../runtime/memory/scratch';
 import { readUtf16String } from '../../../runtime/memory/strings';
 import { valuesEqual } from '../../../shared/valuesEqual';
@@ -973,7 +974,9 @@ export function restoreWidget(ctx: ChangeContext, step: WidgetRestoreStep): Done
 export function deleteRestoredWidget(ctx: ChangeContext, step: WidgetDeleteStep): Done {
   authorizeCapability(ctx.authority, 'doc.forms.modify');
   const current = tryWidgetRow(ctx, step.widget);
-  if (!current || !valuesEqual(current, step.left)) return leftAlone(ctx, 'forms.deleteWidget');
+  if (!current || !valuesEqual(current, step.left, IGNORED_ANNOTATION_KEYS)) {
+    return leftAlone(ctx, 'forms.deleteWidget');
+  }
   return writeWidgetDelete(ctx, current);
 }
 

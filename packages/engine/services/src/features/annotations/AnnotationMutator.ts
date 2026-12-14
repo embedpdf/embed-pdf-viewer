@@ -35,6 +35,7 @@ import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
 import { fontWriteContext, type FontRegistrar } from '../fonts';
 import { annotationRefOf } from './internal/identity/annotationName';
+import { annotationWriteWatcherOf } from './internal/identity/annotationWriteWatch';
 import { openAnnotAtRaw, resolveAnnotIndexRaw } from './internal/identity/resolveAnnotIndexRaw';
 import { annotationMutationMeta } from './internal/mutations/annotationMutationMeta';
 import { readContextFor } from './internal/read/annotationReadContext';
@@ -49,6 +50,7 @@ import { settleAnnotationTurn } from './internal/write/writeAnnotationTransformM
 import { RawAnnotationReader } from './RawAnnotationReader';
 import { generateAppearance } from './internal/write/generateAppearance';
 import { writeAnnotationModified } from './internal/write/writeAnnotationBase';
+import { writeExactAttribution, type ExactAttribution } from './internal/write/restoreAttribution';
 import { promoteInlineAnnotations } from './internal/write/promoteInlineAnnotations';
 import { assertMarkKeepsItsLook, refitWidgetMark } from './internal/write/writeWidgetAnnotation';
 import {
@@ -119,6 +121,8 @@ export class AnnotationMutator {
     draft: AnnotationDraft<PdfCoordinates>,
     signal: AbortSignal,
     options: {
+      /** Check a popup that also edits an existing note. */
+      readonly authority?: AnnotationAuthority;
       /** Who creates it: stamped as its author. */
       readonly actor?: AnnotationActor;
       /** The bytes beside the draft, by role. */
@@ -152,6 +156,7 @@ export class AnnotationMutator {
         },
       ],
       signal,
+      options.authority,
     );
     return { annotation: created[0]!, meta };
   }
@@ -167,9 +172,16 @@ export class AnnotationMutator {
     authority: AnnotationAuthority,
     signal: AbortSignal,
     resources?: WireAnnotationResources,
+    /**
+     * The attribution to write instead of the session's: an annotation as
+     * another device wrote it keeps who made it, who changed it and when.
+     */
+    attribution?: ExactAttribution,
   ): AnnotationUpdateResult<PdfCoordinates> {
     throwIfAborted(signal);
     const { fn, mem } = this.runtime;
+    const changing = annotationWriteWatcherOf(this.session)?.changing;
+    changing?.(ref, signal);
     // An update edits in place, so the annotation keeps its position
     // throughout: opened again there after its appearance is baked.
     const { pageIndex, index } = resolveAnnotIndexRaw(this.runtime, this.session, ref);
@@ -224,6 +236,11 @@ export class AnnotationMutator {
       // patch. A write that redraws or re-places the drawing starts from the
       // turn the annotation reads: our keys record it first.
       const impact = resources?.appearance ? 'regenerate' : appearanceImpactOf(currentDto, patch);
+      if (changing && currentDto.subtype === 'popup' && patch.subtype === 'popup') {
+        const parent = patch.parent ?? currentDto.parent;
+        if (parent && (patch.open !== undefined || patch.parent !== undefined))
+          changing(parent, signal);
+      }
       if (impact !== 'inert') settleAnnotationTurn(fn, mem, annotPtr);
 
       // A sibling kind (the resolver allows no other) is named first: its
@@ -295,15 +312,21 @@ export class AnnotationMutator {
             other,
             open,
             currentDto.subtype === 'popup',
+            attribution ? undefined : actor?.userId,
           );
         }
       }
       // Refresh standard /M (modified date) on every update — independent
       // of whether the patch touched any subtype-specific field. Then
       // refresh /EMBD_Metadata/UpdatedBy if an actor was supplied;
-      // UserID/GroupID/CreatedBy are preserved across updates.
-      writeAnnotationModified(fn, mem, annotPtr);
-      applyEmbedMetadataOnUpdate(fn, mem, annotPtr, actor);
+      // UserID/GroupID/CreatedBy are preserved across updates. A write from
+      // another device writes the attribution it carries instead.
+      if (attribution) {
+        writeExactAttribution(fn, mem, annotPtr, attribution);
+      } else {
+        writeAnnotationModified(fn, mem, annotPtr);
+        applyEmbedMetadataOnUpdate(fn, mem, annotPtr, actor);
+      }
       // The appearance decision (engine-core `appearanceImpactOf`): an /AP is
       // content, not cache — a foreign-authored stream (Acrobat's rich /AP, an
       // image stamp) is destroyed only as the explicit consequence of a
@@ -451,6 +474,7 @@ export class AnnotationMutator {
     // position first, so the positions still to go hold. The raw remove also
     // deletes the indirect object.
     throwIfAborted(signal);
+    annotationWriteWatcherOf(this.session)?.removing(members, signal);
     promoteInlineAnnotations(this.runtime, this.session, pageObjectNumber);
     for (const index of [...positions].sort((a, b) => b - a)) {
       if (!fn.EPDFPage_RemoveAnnotRaw(docPtr, pageIndex, index)) {
