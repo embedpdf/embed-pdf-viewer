@@ -44,23 +44,26 @@ import { readPopupLink, restorePopupLink } from '../../changes/internal/popupLin
 /** An edit replaces a dictionary. Deletion also removes the page's entry. */
 export interface SyncOriginal {
   readonly ref: AnnotationRef;
-  readonly shown: SyncShown;
-  readonly manifestBytes: number;
-  readonly objectNumber: number;
-  readonly dictionary: Uint8Array;
+  /** Only a key without a confirmed row can fall back to the file's dictionary. */
+  readonly file?: {
+    readonly shown: SyncShown;
+    readonly manifestBytes: number;
+    readonly objectNumber: number;
+    readonly dictionary: Uint8Array;
+  };
   readonly removed?: {
     readonly capture: Uint8Array;
     readonly positions: ReadonlyMap<string, number>;
   };
 }
 
-export function captureOriginal(
+export function captureFileOriginal(
   runtime: PdfRuntimeModule,
   session: DocumentSession,
   ref: AnnotationRef,
   view: SyncSessionView,
   key: string,
-): SyncOriginal {
+): NonNullable<SyncOriginal['file']> {
   if (ref.kind === 'baseIndex') promoteInlineAnnotations(runtime, session, ref.page.objectNumber);
   const shown = view.shownOf(key);
   if (!shown) throw new EngineError(EngineErrorCode.Unknown, `sync: cannot capture ${key}`);
@@ -70,7 +73,6 @@ export function captureOriginal(
       ? ref.objectNumber
       : runtime.fn.EPDFLayer_GetBirthObjectNumber(docPtr, ref.page.objectNumber, ref.baseIndex);
   return {
-    ref,
     shown,
     manifestBytes: manifestBytesOf(shown),
     objectNumber: number,
@@ -91,8 +93,9 @@ export function captureRemovals(
   for (const { ref } of members) {
     const key = view.shownKeyOf(ref);
     if (!key) continue;
-    const original = originals.get(key);
-    if (!original) continue;
+    // A confirmed row supplies the values, but only the PDF knows the object
+    // number and the position that earlier undo entries still refer to.
+    const original = originals.get(key) ?? { ref };
     if (!positions) {
       for (const saved of originals.values()) {
         if (saved.removed && saved.ref.page.objectNumber === ref.page.objectNumber) {
@@ -124,7 +127,9 @@ export function restoreOriginal(
   const key = encodeSyncKey(record.key);
   const original = table.originalOf(key);
   if (!original) throw new EngineError(EngineErrorCode.Unknown, `sync: missing original of ${key}`);
-  const { ref } = original;
+  const { ref, file } = original;
+  if (record.rev.n === 0 && !file)
+    throw new EngineError(EngineErrorCode.Unknown, `sync: missing file dictionary of ${key}`);
   const { page } = ref;
   const docPtr = session.requireDocPtr();
   const current = table.refOfKey(key);
@@ -133,10 +138,8 @@ export function restoreOriginal(
   }
   // A local undo can put the original back before either answer arrives.
   const matchesOriginal = () =>
-    bytesEqual(
-      original.dictionary,
-      exportDict(runtime, docPtr, original.objectNumber, ['AP', 'FS']),
-    );
+    file &&
+    bytesEqual(file.dictionary, exportDict(runtime, docPtr, file.objectNumber, ['AP', 'FS']));
   if (current && matchesOriginal()) return null;
   const before = current && view.read(current);
   const popup = before?.popup ?? null;
@@ -150,8 +153,8 @@ export function restoreOriginal(
     restorePosition(input, ref, original.removed.positions);
   }
   // A delete after an edit captured the provisional dictionary with its membership.
-  if (record.rev.n === 0 && (current || !matchesOriginal())) {
-    importDict(runtime, docPtr, original.dictionary);
+  if (file && record.rev.n === 0 && (current || !matchesOriginal())) {
+    importDict(runtime, docPtr, file.dictionary);
   }
 
   const changed = [ref];
@@ -219,7 +222,7 @@ export function restoreOriginal(
 }
 
 /** Two deletes can each capture position zero. Move only the restored
- * member if it landed on the wrong side of another file annotation. */
+ * member if it landed on the wrong side of another annotation. */
 function restorePosition(
   input: SyncPlanWriteInput,
   ref: AnnotationRef,

@@ -378,6 +378,87 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     await agree(fresh, other);
   });
 
+  test.each(['created', 'edited'] as const)(
+    'a refused delete preserves the ref, stacking and earlier undo of a confirmed %s square',
+    async (source) => {
+      const a = await open();
+      const b = await open(bob);
+      const sync = serverSync(a);
+      const page = a.page(file.page).annotations;
+      const room = new Room();
+      const confirm = async () => {
+        const answer = room.submit((await sync.pending())[0]!);
+        await sync.answer(answer);
+        await b.sync.apply(rowsOf(answer));
+      };
+      const earlier =
+        source === 'created'
+          ? await page.create({ subtype: 'square', rect, interiorColor: '#ff0000' })
+          : await page.update((await sync.refOf(decodeSyncKey(file.SQUARE)!))!, {
+              interiorColor: '#ff0000',
+            });
+      const { ref, rect: bounds } = earlier.annotation;
+      const key = (await sync.keyOf(ref))!;
+      await confirm();
+      await page.create({ subtype: 'square', rect: bounds, interiorColor: '#0000ff' });
+      await confirm();
+      const before = await listed(a, file.page);
+      await page.delete(ref);
+      await sync.answer(room.submit((await sync.pending())[0]!, false));
+
+      expect(await sync.refOf(key)).toEqual(ref);
+      expect(await listed(a, file.page)).toEqual(before);
+      await agree(a, b);
+      const undo = await a.apply({ undoOf: earlier.meta.opId });
+      expect(undo.items[0]?.type).toBe(
+        source === 'created' ? 'annotations.delete' : 'annotations.update',
+      );
+      expect(await sync.pending()).toHaveLength(1);
+    },
+  );
+
+  test('a refused update followed by a refused delete restores the confirmed values', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    const page = a.page(file.page).annotations;
+    const room = new Room();
+    const { annotation } = await page.create(circle);
+    const first = room.submit((await sync.pending())[0]!);
+    await sync.answer(first);
+    await b.sync.apply(rowsOf(first));
+    await page.update(annotation.ref, { contents: 'unconfirmed' });
+    await page.delete(annotation.ref);
+    const [update, deletion] = await sync.pending();
+    await sync.answer(room.submit(deletion!, false));
+    expect(await sync.refOf(first.records[0]!.key)).toBeNull();
+    await sync.answer(room.submit(update!, false));
+    expect(await sync.refOf(first.records[0]!.key)).toEqual(annotation.ref);
+    await agree(a, b);
+  });
+
+  test('a newer confirmed edit wins while a refused delete keeps its place', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    const page = a.page(file.page).annotations;
+    const room = new Room();
+    const { annotation } = await page.create(circle);
+    const first = room.submit((await sync.pending())[0]!);
+    await sync.answer(first);
+    await b.sync.apply(rowsOf(first));
+    const key = first.records[0]!.key;
+    await page.delete(annotation.ref);
+    const refusal = room.submit((await sync.pending())[0]!, false);
+    await b.page(file.page).annotations.update((await b.sync.refOf(key))!, { contents: 'later' });
+    const later = room.submit((await serverSync(b).pending())[0]!);
+    await serverSync(b).answer(later);
+    await sync.apply(rowsOf(later));
+    await sync.answer(refusal);
+    expect(await sync.refOf(key)).toEqual(annotation.ref);
+    await agree(a, b);
+  });
+
   test('a refused update restores raw popup links, undo does not remove a later change', async () => {
     const a = await open();
     const b = await open(bob);

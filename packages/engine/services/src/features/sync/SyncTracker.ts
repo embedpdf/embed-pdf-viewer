@@ -44,7 +44,7 @@ import {
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
 import { readPageKeys } from './internal/readPageKeys';
-import { captureOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
+import { captureFileOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
 import { SyncRecordStore } from './internal/SyncRecordStore';
 import {
   SyncSessionView,
@@ -792,7 +792,6 @@ export class SyncTracker implements SyncKeyTable {
         table: this,
         view,
         writes: plan.writes,
-        server: plan.pending.server,
         toValidate,
         sessionOf: (key) => {
           const record = plan.accepted.has(key) ? plan.accepted.get(key) : this.store.get(key);
@@ -853,9 +852,9 @@ export class SyncTracker implements SyncKeyTable {
     }
     if (!this.fileKeys.has(text)) return;
     const view = prior ?? this.view(signal, true);
-    const original = captureOriginal(this.runtime, this.session, ref, view, text);
-    originals.set(text, original);
-    for (const id of Object.values(original.shown.resources)) {
+    const file = captureFileOriginal(this.runtime, this.session, ref, view, text);
+    originals.set(text, { ref, file });
+    for (const id of Object.values(file.shown.resources)) {
       if (id && !this.bytes.has(id)) this.bytes.set(id, view.resources.byId[id]!);
     }
   }
@@ -969,19 +968,23 @@ export class SyncTracker implements SyncKeyTable {
     const positions = new Set<ReadonlyMap<string, number>>();
     let retained = 0;
     for (const [key, original] of originals) {
-      if (!state.server.unanswered.has(key) && state.waiting.get(key)?.rev.n !== 0) {
+      if (!state.server.unanswered.has(key) && !state.waiting.has(key)) {
         originals.delete(key);
         continue;
       }
-      retained += original.dictionary.byteLength + original.manifestBytes;
+      if (original.file) {
+        retained += original.file.dictionary.byteLength + original.file.manifestBytes;
+        for (const id of Object.values(original.file.shown.resources)) if (id) named.add(id);
+      }
       if (original.removed) {
-        if (this.keyRefs.has(key)) originals.set(key, { ...original, removed: undefined });
-        else {
+        if (this.keyRefs.has(key)) {
+          if (original.file) originals.set(key, { ref: original.ref, file: original.file });
+          else originals.delete(key);
+        } else {
           retained += original.removed.capture.byteLength;
           positions.add(original.removed.positions);
         }
       }
-      for (const id of Object.values(original.shown.resources)) if (id) named.add(id);
     }
     for (const order of positions) retained += manifestBytesOf([...order]);
     return retained;

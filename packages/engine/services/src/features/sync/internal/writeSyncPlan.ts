@@ -17,7 +17,6 @@ import {
   type SyncKey,
   type SyncKeyAssignment,
   type SyncRecord,
-  type SyncServerState,
   type SyncWrite,
   type WireAnnotationResources,
 } from '@embedpdf/engine-core/runtime';
@@ -47,7 +46,6 @@ export interface SyncPlanWriteInput {
   readonly table: SyncKeyTable;
   readonly view: SyncSessionView;
   readonly writes: readonly SyncWrite[];
-  readonly server?: SyncServerState;
   /** Incoming records that could write later, once their parent or owner is known. */
   readonly toValidate: readonly SyncRecord[];
   /** The session to credit for removing the annotation with this key. */
@@ -129,10 +127,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     }
     const { record } = write;
     const key = encodeSyncKey(record.key);
-    // A provisional reply may become visible again before its own answer.
-    // Recreating it from a draft would replace the object that a refusal needs.
-    const pending = write.type === 'create' && input.server?.unanswered.has(key);
-    if (write.type === 'revert' || (pending && table.originalOf(key)?.removed)) {
+    if (write.type === 'revert') {
       const item = restoreOriginal(input, record);
       if (item) written.push({ session: input.sessionOf(key), item });
       continue;
@@ -147,7 +142,13 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     if (draft.subtype === 'popup' && shows?.data.subtype === 'text') draft.open = shows.data.open;
     const attribution = attributionOf(data);
 
-    if (write.type === 'create') {
+    // Restore membership before comparing values. A newer confirmed row can
+    // have won while the annotation was absent.
+    const restored =
+      write.type === 'create' && table.originalOf(key)?.removed
+        ? restoreOriginal(input, record)
+        : null;
+    if (write.type === 'create' && !restored) {
       const { created, meta } = batch.create(
         [
           {
@@ -191,6 +192,7 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
       semanticEqual(shown.data, data) &&
       semanticEqual(shown.resources, record.resources)
     ) {
+      if (restored) written.push({ session: input.sessionOf(key), item: restored });
       continue;
     }
     const ref = refOf(record.key, 'an update of');
@@ -216,7 +218,10 @@ export function writeSyncPlan(input: SyncPlanWriteInput): SyncWritten[] {
     view.forget(page.objectNumber);
     written.push({
       session: record.rev.session,
-      item: { type: 'annotations.update', page, ...result },
+      item:
+        restored?.type === 'annotations.restore'
+          ? { ...restored, annotations: [result.annotation] }
+          : { type: 'annotations.update', page, ...result },
     });
   }
   return written;

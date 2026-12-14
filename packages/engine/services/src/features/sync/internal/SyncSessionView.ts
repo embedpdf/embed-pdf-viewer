@@ -34,7 +34,7 @@ export interface SyncKeyTable {
   refOfKey(key: string): AnnotationRef | null;
   /** Whether the file as opened holds an annotation under `key`. */
   cameWithFile(key: string): boolean;
-  /** A file annotation retained while it can be restored. */
+  /** An annotation retained while it can be restored. */
   originalOf(key: string): SyncOriginal | undefined;
   /** An annotation that is gone, as it was when it was last in the document. */
   lastKnownOf(ref: AnnotationRef): SyncGone | null;
@@ -135,7 +135,7 @@ export class SyncSessionView implements SyncDocumentView {
 
   fileOf(key: string): SyncShown | null {
     if (!this.cameWithFile(key)) return null;
-    const original = this.table.originalOf(key);
+    const original = this.table.originalOf(key)?.file;
     if (!original)
       throw new EngineError(EngineErrorCode.Unknown, `sync: missing original of ${key}`);
     return original.shown;
