@@ -2,10 +2,8 @@
 '@embedpdf/engine': minor
 ---
 
-Add local annotation synchronization with `engine.open(input, { sync: true })`. The document tracks edits from open and rejects a write if its records cannot be kept, even before a listener subscribes. With tracking off, `doc.sync` reports `Conflict` with reason `sync-disabled`. Reopen the document to enable tracking.
+Add local annotation synchronization with `sync: 'client'` for peers and save-and-load apps or `sync: 'server'` for edits confirmed by a server. An edit and its sync records commit together even before the first listener subscribes. Omit `sync` or pass `null` to skip tracking and reopen to change the order. JavaScript calls made with tracking disabled or with the wrong order report `sync-disabled` or `wrong-sync-order` respectively.
 
-`doc.sync.onChange` delivers local writes requested after subscription, once their events are published. `snapshot()` includes earlier changes. Both require `doc.annotate.read` and `doc.download` because records can include attachments. Key lookups require only `doc.annotate.read`. Use `apply()` to restore trusted records from the same PDF and saved layer. Remote changes preserve attribution, publish remote events and create no local undo entry. A different base returns `Conflict` with reason `other-version`.
+In client order, `onChange` delivers local writes requested after subscription. In server order, use `onPending`, `pending()` and `answer()` to deliver and settle submissions. The confirmed snapshot excludes pending edits. Persist outstanding submissions before closing to retry them after a restart. Both orders support `apply`, `snapshot`, `keyOf` and `refOf`. Remote changes create no local undo entry.
 
-If deleting a thread would exceed the limit for retained attachment or stamp bytes, the delete fails with `PayloadTooLarge` and the thread stays intact.
-
-Page layout changes, flattening and applied redactions pause exchange with reason `needs-new-base`. Save and reopen to share the edited PDF. A completed signature starts a fresh sync base on the signed file.
+Server writers need annotation read, modify, import and download rights. A full queue refuses new edits with reason `pending-full`. Page layout changes, flattening and applied redactions pause exchange until save and reopen. A completed signature starts over on the signed file. Settle pending submissions before any of these operations.

@@ -30,6 +30,7 @@ import {
 import { expect } from 'vitest';
 
 import { pdf } from './miniPdf';
+import { clientSync } from './syncHandles';
 import type { LocalDocumentHandle, LocalEngine } from '../../src/index';
 
 const helloWorld = resolve(
@@ -85,7 +86,7 @@ export class SyncNetwork {
   ) {
     this.sent = devices.map(() => []);
     devices.forEach((device, from) => {
-      device.sync.onChange((change) => {
+      clientSync(device).onChange((change) => {
         this.sent[from]!.push(change);
         devices.forEach((_, to) => {
           if (to !== from) this.pending.push({ from, to, change });
@@ -108,7 +109,7 @@ export class SyncNetwork {
         await engine.open(
           { kind: 'bytes', id: `sync-device-${++opened}`, bytes: bytes.slice() },
           {
-            sync: true,
+            sync: 'client' as const,
             scope: ['*'],
             identity: identityOf(index),
           },
@@ -139,7 +140,7 @@ export class SyncNetwork {
     const at = this.pending.indexOf(message);
     if (at >= 0 && !again) this.pending.splice(at, 1);
     const device = this.devices[message.to]!;
-    const result = await device.sync.apply(
+    const result = await clientSync(device).apply(
       message.change,
       this.mode === 'checked'
         ? { author: { identity: identityOf(message.from), scope: ['*'] } }
@@ -321,7 +322,11 @@ export async function syncFile(engine: LocalEngine, rotation: PdfRotation = 0): 
           })
         : new Uint8Array(await readFile(helloWorld)),
     },
-    { sync: true, scope: ['*'], identity: { userId: 'author', displayName: 'Author' } },
+    {
+      sync: 'client' as const,
+      scope: ['*'],
+      identity: { userId: 'author', displayName: 'Author' },
+    },
   );
   const { pages } = await doc.pages.list();
   const pageRef = toPageRef(pages[0]!.ref.objectNumber);
@@ -357,7 +362,7 @@ export async function syncFile(engine: LocalEngine, rotation: PdfRotation = 0): 
 
   const copy = await engine.open(
     { kind: 'bytes', id: `sync-file-${++opened}`, bytes: bytes.slice() },
-    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: 'client' as const, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
   const layout = (await copy.pages.list()).pages[0]!;
   expect(layout.rotation).toBe(rotation);

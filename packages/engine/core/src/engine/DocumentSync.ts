@@ -1,7 +1,14 @@
 import type { AnnotationRef } from '../identity/AnnotationRef';
 import type { AbortablePromise } from '../promise/AbortablePromise';
 import type { SyncAuthor } from '../sync/rights';
-import type { SyncApplyResult, SyncChange, SyncKey, SyncSnapshot } from '../sync/types';
+import type {
+  SyncAnswer,
+  SyncApplyResult,
+  SyncChange,
+  SyncKey,
+  SyncSnapshot,
+  SyncSubmission,
+} from '../sync/types';
 
 /**
  * Called with the records of each local write, once its events are
@@ -38,39 +45,37 @@ export interface SyncApplyOptions {
   readonly origin?: SyncApplyOrigin;
 }
 
-/**
- * Pass `sync: true` when opening a local document. With tracking off,
- * `onChange` throws and the other methods reject with Conflict and reason
- * `sync-disabled`. Tracking cannot be enabled after opening.
- *
- * A document's annotations as records, one per annotation, to keep its
- * copies on other devices the same: every local write is sent as records
- * (`onChange`), records from elsewhere are applied (`apply`), and
- * everything that differs from the file as opened is one snapshot.
- *
- * Records name each annotation by a key that is the same on every copy of
- * one file (`keyOf`, `refOf`), and belong to that file as it was opened:
- * its version, and the saved layer it was opened with (`SyncBase`). `apply`
- * refuses records of another.
- *
- * A signature that completes in the session moves the document to the
- * signed file, and its sync starts over there, as on a copy opened on that
- * file: the keys are the signed file's, `snapshot()` holds nothing, and
- * records of the file before are refused.
- *
- * Page insert, delete, restore, reorder and rotation, flattening and applied
- * redactions pause exchange on commit. Listen for their document events.
- * From then on handlers receive no changes and apply and snapshot reject
- * with Conflict (reason `needs-new-base`), even after undo. Local editing
- * and key lookups continue. Save and reopen to share the edited PDF.
- * Persist any outgoing changes before a structural edit. Waiting records
- * belong only to the old file and are discarded on commit.
- *
- * While tracking is active, each write commits together with its records.
- * If tracking fails, the write fails and the document can retry, even
- * before the first listener or snapshot.
- */
-export interface DocumentSync {
+/** Called after a local submission commits, or when subscribing with work already pending. */
+export type SyncPendingHandler = () => void | Promise<void>;
+
+/** Shared lookups and export for a single version of the PDF and its saved layer. */
+interface SyncView {
+  /** One record per changed key and the bytes they name. In server order only confirmed rows appear, even while a pending edit is visible. Needs `doc.annotate.read` and `doc.download`. */
+  snapshot(): AbortablePromise<SyncSnapshot>;
+  /**
+   * The key of the annotation `ref` names, or named while it was in the
+   * document; `null` for none, or a widget. Needs `doc.annotate.read`.
+   */
+  keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null>;
+  /**
+   * The annotation the document shows under `key`; `null` when it shows
+   * none. Needs `doc.annotate.read`.
+   */
+  refOf(key: SyncKey): AbortablePromise<AnnotationRef | null>;
+}
+
+/** No records are tracked. Calls reject with Conflict and reason `sync-disabled`. */
+export interface DisabledDocumentSync extends SyncView {
+  readonly order: null;
+  apply(
+    change: SyncChange | SyncSnapshot,
+    options?: SyncApplyOptions,
+  ): AbortablePromise<SyncApplyResult>;
+}
+
+/** Each device orders edits locally. Use this for save and restore, peers and relays. */
+export interface ClientDocumentSync extends SyncView {
+  readonly order: 'client';
   /**
    * Calls `handler` with the records of each local write asked for after
    * this returns; returns a stop function. A write asked for before, still
@@ -99,16 +104,48 @@ export interface DocumentSync {
     change: SyncChange | SyncSnapshot,
     options?: SyncApplyOptions,
   ): AbortablePromise<SyncApplyResult>;
-  /** Everything that differs from the file as opened: one record per key and the bytes they name. Needs `doc.annotate.read` and `doc.download`. */
-  snapshot(): AbortablePromise<SyncSnapshot>;
-  /**
-   * The key of the annotation `ref` names, or named while it was in the
-   * document; `null` for none, or a widget. Needs `doc.annotate.read`.
-   */
-  keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null>;
-  /**
-   * The annotation the document shows under `key`; `null` when it shows
-   * none. Needs `doc.annotate.read`.
-   */
-  refOf(key: SyncKey): AbortablePromise<AnnotationRef | null>;
 }
+
+/** A server decides which edits are confirmed and assigns their revisions. */
+export interface ServerDocumentSync extends SyncView {
+  readonly order: 'server';
+  /** Apply self-contained, authoritative rows. A broadcast cannot settle a submission. */
+  apply(
+    change: SyncChange | SyncSnapshot,
+    options?: { readonly origin?: SyncApplyOrigin; readonly author?: never },
+  ): AbortablePromise<SyncApplyResult>;
+  /**
+   * Subscribe to work and return an unsubscribe function. Each call is a hint to
+   * read pending(). A listener's return value never settles an edit. Requires
+   * `doc.annotate.read` and `doc.download`.
+   */
+  onPending(handler: SyncPendingHandler): () => void;
+  /**
+   * Detached copies in commit order, including edits made before subscribing.
+   * Persist these before closing if delivery must survive a restart. Requires
+   * `doc.annotate.read` and `doc.download`.
+   */
+  pending(): AbortablePromise<readonly SyncSubmission[]>;
+  /**
+   * Settle every key of one submission together. An unknown or already settled
+   * id on this base returns `ignored`. Requires `doc.annotate.modify` and
+   * `doc.annotate.import`.
+   */
+  answer(answer: SyncAnswer): AbortablePromise<'settled' | 'ignored'>;
+}
+
+/**
+ * Choose `sync: 'client'` or `sync: 'server'` at open and narrow by `order`.
+ * With tracking disabled, `order` is null and calls fail with `sync-disabled`.
+ * Calling a method for the other order from JavaScript fails with Conflict and
+ * reason `wrong-sync-order`. Subscriptions throw and asynchronous methods reject.
+ * All handles of the document share the choice. While tracking is active each
+ * write commits together with its records, even before a listener subscribes.
+ *
+ * Page changes, flattening and applied redactions pause exchange on commit
+ * until save and reopen. A completed signature starts tracking on the signed
+ * file. Pending server submissions block both operations with Conflict and
+ * reason `pending-submissions`. Server order rejects mixed page and annotation
+ * changes even when the queue is empty.
+ */
+export type DocumentSync = DisabledDocumentSync | ClientDocumentSync | ServerDocumentSync;

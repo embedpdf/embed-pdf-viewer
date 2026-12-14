@@ -6,22 +6,24 @@
  * the answer and what was kept aside. A refusal is an answer like any
  * other: the server's own row, or no row.
  */
+import { answerRowsOf } from './answerKeys';
 import { decodeSyncKey, encodeSyncKey } from './key';
 import { newestConfirmed, ServerOrder } from './ordering';
-import { problemOf, SyncPlanner, type SyncPlan } from './plan';
+import { SyncPlanner, type SyncPlan } from './plan';
+import { problemOf } from './recordChecks';
 import { FILE_REVISION } from './revision';
 import type { SyncDocumentView, SyncState } from './state';
-import type { SyncAnswer, SyncKey, SyncRecord } from './types';
+import type { SyncAnswerRows, SyncKey, SyncRecord } from './types';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
 
 export interface SyncAnswerInput {
   readonly state: SyncState;
-  /** The change answered: its `opId` and the keys of its records. */
-  readonly opId: string;
+  /** The id and keys of the stored submission. */
+  readonly submissionId: string;
   readonly keys: readonly SyncKey[];
-  readonly answer: SyncAnswer;
+  readonly answer: SyncAnswerRows;
   readonly document: SyncDocumentView;
   readonly limits?: BundleLimits;
 }
@@ -40,20 +42,19 @@ export function answeredRecordOf(
 }
 
 /**
- * Plan taking a server's answer to the local change `opId`. For each key
+ * Plan taking a server's answer to the submission `submissionId`. For each key
  * of the change the write is answered; a key with a later unanswered write
  * keeps showing it, and keeps the answer aside. Every other key shows
  * {@link answeredRecordOf}: where the server has no row, an annotation the
  * change made is removed, and one that came with the file goes back to
  * how the file has it.
  *
- * `InvalidArg` before anything changes when the answer leaves a key of
- * the change out, or holds a record that isn't valid. Rows for other keys
- * are ignored, and so is a key whose write was answered already.
+ * Reject an invalid row or a mismatch with the submission before anything
+ * changes. A key whose write was already answered stays as it is.
  */
 export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
   const { answer, document } = input;
-  const rows = new Map<string, SyncRecord>();
+  const rows = answerRowsOf(answer, input.keys);
   for (const record of answer.records) {
     const problem = problemOf(record, document);
     if (problem) {
@@ -61,23 +62,12 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
         details: { reason: problem },
       });
     }
-    rows.set(encodeSyncKey(record.key), record);
-  }
-  const none = new Set(answer.none.map(encodeSyncKey));
-  const keys = [...new Set(input.keys.map(encodeSyncKey))];
-  const missing = keys.filter((key) => !rows.has(key) && !none.has(key));
-  if (missing.length > 0) {
-    throw new EngineError(
-      EngineErrorCode.InvalidArg,
-      `sync answer: no row and no "none" for ${missing.join(', ')}`,
-      { details: { keys: missing } },
-    );
   }
 
   if (!input.state.server) {
     throw new EngineError(
       EngineErrorCode.InvalidArg,
-      'A peer document cannot receive a server answer',
+      'A document using client ordering cannot receive a server answer',
     );
   }
   const order = new ServerOrder(input.state.server);
@@ -87,9 +77,14 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
     input.limits ?? DEFAULT_BUNDLE_LIMITS,
     order,
   );
-  for (const key of keys) {
-    const shown = order.answer(key, input.opId, () => rows.get(key) ?? fileRecordOf(key, document));
-    if (shown === undefined) continue;
+  // Apply decisions in submission order even if the server reordered the rows.
+  for (const submitted of input.keys) {
+    const key = encodeSyncKey(submitted);
+    const confirmed = order.answer(key, input.submissionId, rows.get(key)!);
+    if (confirmed === undefined) continue;
+    // A missing server row needs the original only once all writes have
+    // answers and no confirmed row has taken its place.
+    const shown = confirmed ?? (document.cameWithFile(key) ? fileRecordOf(key, document) : null);
     if (shown) {
       planner.accept(key, shown);
     } else {

@@ -124,6 +124,8 @@ import {
   type ChangeResult,
   type DocumentApplyWorkerRequest,
   type SyncApplyWorkerRequest,
+  type SyncAnswerWorkerRequest,
+  type SyncPendingWorkerRequest,
   type SyncKeyOfWorkerRequest,
   type SyncOpenRequest,
   type SyncRefOfWorkerRequest,
@@ -565,7 +567,10 @@ export class WorkerHost {
       if (transacted && writesDocument(msg)) {
         transacted.beginTransaction(msg.opId);
         sync = syncTrackerOf(transacted);
-        sync?.beginJob('syncSendsNothing' in msg && msg.syncSendsNothing === true);
+        sync?.beginJob(
+          'syncSendsNothing' in msg && msg.syncSendsNothing === true,
+          'syncDeliveryError' in msg ? msg.syncDeliveryError : undefined,
+        );
       }
       // What the write draws with no font for a character is read back at
       // finishMutation; start from nothing.
@@ -618,6 +623,12 @@ export class WorkerHost {
           break;
         case 'sync.apply':
           resultPack = this.handleSyncApply(msg, ctrl.signal);
+          break;
+        case 'sync.pending':
+          resultPack = this.handleSyncPending(msg, ctrl.signal);
+          break;
+        case 'sync.answer':
+          resultPack = this.handleSyncAnswer(msg, ctrl.signal);
           break;
         case 'sync.snapshot':
           resultPack = this.handleSyncSnapshot(msg, ctrl.signal);
@@ -1020,7 +1031,7 @@ export class WorkerHost {
 
   /** Keep the sync of a session that just opened, or unlocked. No key is read yet. */
   private keepSync(session: DocumentSession, sync: SyncOpenRequest): void {
-    SyncTracker.keep(this.runtime, session, this.fonts, sync.session);
+    SyncTracker.keep(this.runtime, session, this.fonts, sync.session, sync.order);
   }
 
   /**
@@ -1108,6 +1119,7 @@ export class WorkerHost {
     req: SignaturesPrepareWorkerRequest,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
+    syncTrackerOf(session)?.assertNoPending();
     // The live document is untouched: no mutation, no artifact.
     const result = new SignatureMutator(
       this.runtime,
@@ -1126,6 +1138,9 @@ export class WorkerHost {
     req: SignaturesCompleteWorkerRequest,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
+    // A replay of an earlier completion installs nothing.
+    if (session.pendingSigning?.prepared.signingId === req.input.signingId)
+      syncTrackerOf(session)?.assertNoPending();
     const result = new SignatureMutator(
       this.runtime,
       session,
@@ -2904,6 +2919,14 @@ export class WorkerHost {
     payload: P,
     artifactPath?: string,
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    // Empty operations bypass finishMutation. The transaction decides
+    // whether the new base is required, including a failed artifact save.
+    if (
+      payload.tag === 'annotations.flatten' ||
+      payload.tag === 'pages.flatten' ||
+      payload.tag === 'redaction.apply'
+    )
+      syncTrackerOf(session)?.requireNewBase();
     // The write is done and read back: keep it. Nothing after this point
     // can abort it; a failure from here on (the layer save) leaves a
     // committed write that the caller must not mistake for a refused one.
@@ -2929,14 +2952,6 @@ export class WorkerHost {
     const fonts = fontsChangedSince(this.runtime, session)
       ? { ...written, fontsChanged: true as const }
       : written;
-    // Empty operations bypass finishMutation. The transaction decides
-    // whether the new base is required, including a failed artifact save.
-    if (
-      payload.tag === 'annotations.flatten' ||
-      payload.tag === 'pages.flatten' ||
-      payload.tag === 'redaction.apply'
-    )
-      syncTrackerOf(session)?.requireNewBase();
     const sync = this.syncWriteOf(session);
     const reported = sync ? { ...fonts, sync: sync.facts } : fonts;
     const transfer = sync?.transfer ?? [];
@@ -2957,6 +2972,7 @@ export class WorkerHost {
     return {
       facts: {
         opId: local.opId,
+        ...(local.enqueued ? { enqueued: true as const } : {}),
         ...(local.base ? { base: local.base } : {}),
         records: local.records,
         resources: local.resources,
@@ -2984,20 +3000,7 @@ export class WorkerHost {
   ): WirePack<WorkerResultPayload<PdfCoordinates>> {
     const session = this.requireSession(req);
     const tracker = this.requireSyncTracker(session, req.docId);
-    // Records of another file name other annotations: none is applied. A
-    // copy opened with another saved layer, or with none, is another file.
-    const base = tracker.base();
-    if (
-      base.sha256 !== req.base.sha256 ||
-      base.sizeBytes !== req.base.sizeBytes ||
-      base.layerSha256 !== req.base.layerSha256
-    ) {
-      throw new EngineError(
-        EngineErrorCode.Conflict,
-        'sync: the records belong to another version of the file',
-        { details: { reason: 'other-version', expected: req.base, actual: base } },
-      );
-    }
+    tracker.checkBase(req.base);
     const applied = tracker.apply(req.records, req.resources, req.limits, signal, req.author);
     const payload = {
       tag: 'sync.apply' as const,
@@ -3007,6 +3010,36 @@ export class WorkerHost {
     // Records that only wait, or were superseded, write nothing: no save.
     if (applied.written.length === 0) return wirePack(payload);
     return this.finishMutation(session, payload, req.artifactPath);
+  }
+
+  private handleSyncPending(
+    req: SyncPendingWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const tracker = this.requireSyncTracker(this.requireSession(req), req.docId);
+    const submissions = tracker.pendingSubmissions(signal);
+    const transfer = new Set<ArrayBuffer>();
+    for (const { change } of submissions) {
+      for (const bytes of Object.values(change.resources))
+        transfer.add(bytes.buffer as ArrayBuffer);
+    }
+    return wirePack({ tag: 'sync.pending', submissions }, [...transfer]);
+  }
+
+  private handleSyncAnswer(
+    req: SyncAnswerWorkerRequest,
+    signal: AbortSignal,
+  ): WirePack<WorkerResultPayload<PdfCoordinates>> {
+    const session = this.requireSession(req);
+    const tracker = this.requireSyncTracker(session, req.docId);
+    const { status, written } = tracker.answer(req.answer, signal);
+    const payload = {
+      tag: 'sync.answer' as const,
+      status,
+      written,
+      hasPending: tracker.hasPending,
+    };
+    return written.length ? this.finishMutation(session, payload) : wirePack(payload);
   }
 
   /** `doc.sync.snapshot`: everything that differs from the file as opened, as records. */

@@ -333,7 +333,9 @@ describe('recordsOf', () => {
       ]),
       server: {
         keptAside: new Map(),
-        unanswered: new Map([['named:3:note', [{ opId: 'op', rev: { n: 7, session: 's' } }]]]),
+        unanswered: new Map([
+          ['named:3:note', [{ submissionId: 'op', rev: { n: 7, session: 's' } }]],
+        ]),
       },
     };
     const note = document.held.get(annotationKey(ref(10)))!;

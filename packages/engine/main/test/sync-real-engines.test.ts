@@ -8,7 +8,7 @@
  * A failing random run names its seed: `SYNC_REAL_SEED=<seed>` runs that
  * one again, `SYNC_REAL_RUNS=<count>` runs a batch of new ones.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
 import {
   EngineError,
   EngineErrorCode,
@@ -20,7 +20,9 @@ import {
   type PageRef,
   type SyncChange,
 } from '@embedpdf/engine-core/runtime';
-import { creatables, iconRect } from '@embedpdf/engine-core/conformance';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { clientSync } from './helpers/syncHandles';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import {
   Random,
@@ -74,7 +76,7 @@ async function openCopy(
 ): Promise<LocalDocumentHandle> {
   return engine.open(
     { kind: 'bytes', id: `sync-real-${label}-${++copies}`, bytes: bytes.slice() },
-    { sync: true, scope: ['*'], identity: { userId, displayName: userId } },
+    { sync: 'client' as const, scope: ['*'], identity: { userId, displayName: userId } },
   );
 }
 
@@ -135,7 +137,7 @@ describe('doc.sync: onChange', () => {
       if ('origin' in event) seen.push(`event:${event.type}`);
     });
     const changes: SyncChange[] = [];
-    const stop = doc.sync.onChange((change) => {
+    const stop = clientSync(doc).onChange((change) => {
       seen.push('change');
       changes.push(change);
     });
@@ -164,14 +166,14 @@ describe('doc.sync: onChange', () => {
     const onError = (error: unknown) => reported.push(error);
     process.on('uncaughtException', onError);
     try {
-      doc.sync.onChange(() => {
+      clientSync(doc).onChange(() => {
         throw new Error('handler failed');
       });
-      doc.sync.onChange(async () => {
+      clientSync(doc).onChange(async () => {
         throw new Error('async handler failed');
       });
       const got: SyncChange[] = [];
-      doc.sync.onChange((change) => {
+      clientSync(doc).onChange((change) => {
         got.push(change);
       });
       await doc.page(pageRef).annotations.create({
@@ -193,7 +195,7 @@ describe('doc.sync: onChange', () => {
   test('a write sync has nothing to send for sends nothing', async () => {
     const doc = await openCopy('nothing-to-send');
     const changes: SyncChange[] = [];
-    doc.sync.onChange((change) => {
+    clientSync(doc).onChange((change) => {
       changes.push(change);
     });
     await doc.metadata.update({ title: 'Not an annotation' });
@@ -398,7 +400,7 @@ describe('doc.sync with no server, on real engines', () => {
             // changes also reach its reopened copy, in a different order.
             delivered.push(...net.pending.filter((m) => m.to === observed).map((m) => m.change));
             for (const device of net.devices)
-              device.sync.onChange((change) => {
+              clientSync(device).onChange((change) => {
                 delivered.push(change);
               });
           }

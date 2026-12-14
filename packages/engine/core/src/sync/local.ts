@@ -1,5 +1,6 @@
 import { encodeSyncKey } from './key';
-import { SyncPlanner, syncLinksOf, WAITS, type SyncPlan } from './plan';
+import { SyncPlanner, WAITS, type SyncPlan } from './plan';
+import { syncLinksOf } from './recordChecks';
 import type { SyncLocalChange } from './records';
 import type { SyncDocumentView, SyncState } from './state';
 import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
@@ -8,7 +9,8 @@ export interface SyncLocalChangeInput {
   readonly state: SyncState;
   /** What {@link recordsOf} made of the change. */
   readonly change: SyncLocalChange;
-  readonly opId: string;
+  /** Stable on retry. Only server submissions enter the unanswered index. */
+  readonly submissionId?: string;
   /** The document after the change, its new keys included. */
   readonly document: SyncDocumentView;
   readonly limits?: BundleLimits;
@@ -42,7 +44,7 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     const key = encodeSyncKey(record.key);
     planner.accepted.set(key, record);
     planner.unwait(key);
-    planner.order.submit(key, { opId: input.opId, rev: record.rev }, input.state.records.get(key));
+    planner.order.submit(key, input.submissionId, record.rev, input.state.records.get(key));
     if (record.data && removedKeys.has(key) && !planner.overlay.isShown(key)) {
       planner.wait(key, record);
     } else if (record.data && planner.overlay.isShown(key)) {

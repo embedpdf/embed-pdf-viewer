@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
   EngineErrorCode,
   encodeSyncKey,
@@ -11,7 +12,8 @@ import {
   type PageRef,
   type SyncSnapshot,
 } from '@embedpdf/engine-core/runtime';
-import { iconRect } from '@embedpdf/engine-core/conformance';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import { annotationsByKey, makePng } from './helpers/syncNetwork';
 
@@ -35,7 +37,7 @@ describe('doc.sync: save and load (engine-local, wasm runtime)', () => {
     engine.open(
       { kind: 'bytes', id: `sync-save-load-${++opened}`, bytes: bytes.slice() },
       {
-        sync: true,
+        sync: 'client' as const,
         scope: ['*'],
         identity: { userId: 'alice', displayName: 'Alice' },
       },

@@ -141,7 +141,15 @@ export class LocalEngine implements LocalEngineContract {
     }
 
     // Capture the choice before a queued open builds its worker request.
-    options = { ...options, sync: options?.sync === true };
+    options = { ...options };
+    if (options.sync != null && options.sync !== 'client' && options.sync !== 'server') {
+      return AbortablePromise.rejectReason(
+        new EngineError(
+          EngineErrorCode.InvalidArg,
+          "sync must be 'client', 'server' or null when specified",
+        ),
+      );
+    }
     if (input.kind === 'bytes') {
       return this.openBytes(input, options);
     }
@@ -201,7 +209,7 @@ export class LocalEngine implements LocalEngineContract {
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
             annotationNamePrefix: options?.annotationNamePrefix,
-            ...(options?.sync ? { sync: { session: sessionId } } : {}),
+            ...(options?.sync ? { sync: { session: sessionId, order: options.sync } } : {}),
           },
           transfer,
         ),
@@ -240,7 +248,7 @@ export class LocalEngine implements LocalEngineContract {
             signedDocumentPolicy,
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
             annotationNamePrefix: options?.annotationNamePrefix,
-            ...(options?.sync ? { sync: { session: sessionId } } : {}),
+            ...(options?.sync ? { sync: { session: sessionId, order: options.sync } } : {}),
           },
           [buffer],
         ),
@@ -286,7 +294,7 @@ export class LocalEngine implements LocalEngineContract {
             ...(baseSha256 ? { baseSha256 } : {}),
             reserveObjectNumbers: OBJECT_NUMBER_POOL_SIZE,
             annotationNamePrefix: options?.annotationNamePrefix,
-            ...(options?.sync ? { sync: { session: sessionId } } : {}),
+            ...(options?.sync ? { sync: { session: sessionId, order: options.sync } } : {}),
           },
           transfer,
         ),

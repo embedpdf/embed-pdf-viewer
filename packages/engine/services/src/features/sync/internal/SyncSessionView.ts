@@ -18,6 +18,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
+import type { SyncOriginal } from './syncOriginal';
 import type { SyncRecordStore } from './SyncRecordStore';
 import type { DocumentSession } from '../../../document-session/DocumentSession';
 import { AnnotationResourceCollector } from '../../annotations/AnnotationExporter';
@@ -33,6 +34,8 @@ export interface SyncKeyTable {
   refOfKey(key: string): AnnotationRef | null;
   /** Whether the file as opened holds an annotation under `key`. */
   cameWithFile(key: string): boolean;
+  /** An annotation retained while it can be restored. */
+  originalOf(key: string): SyncOriginal | undefined;
   /** An annotation that is gone, as it was when it was last in the document. */
   lastKnownOf(ref: AnnotationRef): SyncGone | null;
 }
@@ -65,6 +68,7 @@ export class SyncSessionView implements SyncDocumentView {
     private readonly fonts: FontRegistrar | undefined,
     private readonly table: SyncKeyTable,
     private readonly signal: AbortSignal,
+    private singleRead = false,
   ) {
     this.boxOf = visibleBoxReader(runtime, session);
     this.resources = new AnnotationResourceCollector(runtime, session, UNLIMITED);
@@ -129,11 +133,12 @@ export class SyncSessionView implements SyncDocumentView {
     return this.table.cameWithFile(key);
   }
 
-  fileOf(): SyncShown | null {
-    throw new EngineError(
-      EngineErrorCode.NotImplemented,
-      "the file's own state of an annotation is read for a server's answer, which this engine doesn't take",
-    );
+  fileOf(key: string): SyncShown | null {
+    if (!this.cameWithFile(key)) return null;
+    const original = this.table.originalOf(key)?.file;
+    if (!original)
+      throw new EngineError(EngineErrorCode.Unknown, `sync: missing original of ${key}`);
+    return original.shown;
   }
 
   /** The annotation `ref` names as the document holds it now, in page space; `null` when it is gone. */
@@ -142,6 +147,18 @@ export class SyncSessionView implements SyncDocumentView {
     if (written) return written;
     let pageAnnotations: Annotation[];
     try {
+      // A capture or answer usually needs one annotation. If it also needs
+      // linked rows, fall back to one shared page read for the rest.
+      if (this.singleRead && !this.pages.has(ref.page.objectNumber)) {
+        this.singleRead = false;
+        const row = new RawAnnotationReader(this.runtime, this.session, this.fonts).readOne(
+          ref,
+          this.signal,
+        );
+        const annotation = pageAnnotationOf(row, this.boxOf(ref.page), this.boxOf);
+        this.writtenByRef.set(annotationKey(ref), annotation);
+        return annotation;
+      }
       pageAnnotations = this.pageOf(ref.page.objectNumber);
     } catch (error) {
       // A page that is gone holds nothing.

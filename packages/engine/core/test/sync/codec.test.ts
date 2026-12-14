@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { toPageRef } from '../../src/identity/PageRef';
 import {
+  assertSyncAnswer,
   assertSyncInput,
   parseSyncAnswer,
   parseSyncChange,
@@ -63,6 +64,19 @@ const tooLarge = (limit: string) =>
   });
 
 describe('assertSyncInput', () => {
+  it('identifies an unsupported version before checking version-specific fields', async () => {
+    const future = { format: 'embedpdf/sync', version: 2, extra: true };
+    const error = expect.objectContaining({
+      code: 'InvalidArg',
+      details: { reason: 'unsupported-version', expected: 1, received: 2 },
+    });
+    expect(() => stringifySyncChange(future as never)).toThrow(error);
+    await expect(parseSyncChange(JSON.stringify(future))).rejects.toThrow(error);
+    const answer = { ...future, format: 'embedpdf/sync-answer' };
+    expect(() => stringifySyncAnswer(answer as never)).toThrow(error);
+    await expect(parseSyncAnswer(JSON.stringify(answer))).rejects.toThrow(error);
+  });
+
   it('checks both in-memory formats and refuses a partial change envelope', async () => {
     const input = await change();
     const { base, records, resources } = input;
@@ -176,24 +190,74 @@ describe('stringifySyncChange and parseSyncChange', () => {
 });
 
 describe('stringifySyncAnswer and parseSyncAnswer', () => {
-  it('give back the answer, with or without resources', async () => {
+  const envelope = {
+    format: 'embedpdf/sync-answer',
+    version: 1,
+    submissionId: 'submission-1',
+    base: { sha256: 'a'.repeat(64), sizeBytes: 1000, layerSha256: 'b'.repeat(64) },
+  } as const;
+
+  it('verifies supplied bytes and leaves resolution of references to the pending submission', async () => {
     const { records, resources } = await change();
-    const answer = { records, none: [{ kind: 'named' as const, page, name: 'gone' }], resources };
+    const answer = {
+      ...envelope,
+      records,
+      none: [{ kind: 'named' as const, page, name: 'gone' }],
+      resources,
+    };
     expect(await parseSyncAnswer(stringifySyncAnswer(answer))).toEqual(answer);
-    const bare = JSON.stringify({ records: [records[1]], none: [] });
-    expect(await parseSyncAnswer(bare)).toEqual({ records: [records[1]], none: [], resources: {} });
+    const reference = { ...answer, resources: {} };
+    expect(await parseSyncAnswer(stringifySyncAnswer(reference))).toEqual(reference);
+    expect(() => assertSyncAnswer(reference, DEFAULT_BUNDLE_LIMITS, {})).toThrow(invalid);
+    expect(() => assertSyncAnswer(reference, DEFAULT_BUNDLE_LIMITS, resources)).not.toThrow();
+    expect(() =>
+      assertSyncAnswer(
+        reference,
+        { ...DEFAULT_BUNDLE_LIMITS, resourceBytes: drawing.length - 1 },
+        resources,
+      ),
+    ).toThrow(tooLarge('resourceBytes'));
+    const corrupt = JSON.parse(stringifySyncAnswer(answer));
+    corrupt.resources[Object.keys(resources)[0]!] = 'AAAA';
+    await expect(parseSyncAnswer(JSON.stringify(corrupt))).rejects.toThrow(invalid);
   });
 
-  it('refuse a "none" that is no key, and count it toward the items limit', async () => {
+  it('requires a valid base, id and distinct results in both direct calls and JSON', async () => {
+    const { records } = await change();
+    const key = records[0]!.key;
+    const valid = { ...envelope, records, none: [], resources: {} };
+    for (const bad of [
+      { format: 'other' },
+      { version: 2 },
+      { submissionId: '' },
+      { base: undefined },
+      { resources: undefined },
+      { none: [key] },
+      { records: [], none: [key, key] },
+      { records: [records[0], records[0]] },
+      { records: [{ ...records[0], rev: { n: 0, session: 's' } }] },
+      { records: [{ ...records[1], resources: records[0]!.resources }] },
+      { records: [{ ...records[0], resources: {} }] },
+      { records: [{ ...records[0], resources: { file: records[0]!.resources.appearance } }] },
+      { records: [{ ...records[0], data: { ...records[0]!.data!, subtype: 'unknown' } }] },
+    ]) {
+      const answer = { ...valid, ...bad };
+      expect(() => assertSyncAnswer(answer as never)).toThrow(invalid);
+      await expect(parseSyncAnswer(JSON.stringify(answer))).rejects.toThrow(invalid);
+    }
+  });
+
+  it('refuses invalid keys and counts none toward the items limit', async () => {
+    const answer = { ...envelope, records: [], resources: {} };
     await expect(
-      parseSyncAnswer(JSON.stringify({ records: [], none: ['named:3:x'] })),
+      parseSyncAnswer(JSON.stringify({ ...answer, none: ['named:3:x'] })),
     ).rejects.toThrow(invalid);
     const none = [
       { kind: 'named', page, name: 'a' },
       { kind: 'named', page, name: 'b' },
     ];
     await expect(
-      parseSyncAnswer(JSON.stringify({ records: [], none }), {
+      parseSyncAnswer(JSON.stringify({ ...answer, none }), {
         limits: { ...DEFAULT_BUNDLE_LIMITS, items: 1 },
       }),
     ).rejects.toThrow(tooLarge('items'));

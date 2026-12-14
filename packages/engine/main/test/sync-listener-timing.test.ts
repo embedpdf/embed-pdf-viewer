@@ -15,6 +15,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
+import { clientSync } from './helpers/syncHandles';
 import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import {
@@ -64,7 +65,7 @@ let copies = 0;
 async function openCopy(label: string, on: LocalEngine = engine): Promise<LocalDocumentHandle> {
   return on.open(
     { kind: 'bytes', id: `sync-listener-timing-${label}-${++copies}`, bytes: original.slice() },
-    { sync: true, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    { sync: 'client' as const, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
   );
 }
 
@@ -101,7 +102,7 @@ describe('tracking from open', () => {
       const first = await doc.sync.snapshot();
       expect(first.records).toHaveLength(3);
       expect(read).not.toHaveBeenCalled();
-      doc.sync.onChange(() => {})();
+      clientSync(doc).onChange(() => {})();
       await page.annotations.update(square, { contents: 'two' });
       read.mockClear();
       const later = await doc.sync.snapshot();
@@ -120,7 +121,7 @@ describe('tracking from open', () => {
     const peer = await openCopy('peer-owned');
     try {
       const events: SyncChange[] = [];
-      source.sync.onChange((change) => {
+      clientSync(source).onChange((change) => {
         events.push(change);
       });
       const created = await source.page(pageRef).annotations.create({
@@ -227,7 +228,7 @@ describe('doc.sync: what a handler gets', () => {
       contents: 'asked before',
     });
     const got: SyncChange[] = [];
-    doc.sync.onChange((change) => {
+    clientSync(doc).onChange((change) => {
       got.push(change);
     });
     const after = page.annotations.update(square, { contents: 'asked after' });
@@ -248,11 +249,11 @@ describe('doc.sync: what a handler gets', () => {
     const square = await refAt(doc, SQUARE);
     const first: SyncChange[] = [];
     const later: SyncChange[] = [];
-    doc.sync.onChange((change) => {
+    clientSync(doc).onChange((change) => {
       first.push(change);
     });
     const one = doc.page(pageRef).annotations.update(square, { contents: 'one' });
-    doc.sync.onChange((change) => {
+    clientSync(doc).onChange((change) => {
       later.push(change);
     });
     const two = doc.page(pageRef).annotations.update(square, { contents: 'two' });
@@ -270,7 +271,7 @@ describe('doc.sync: tracking without a listener', () => {
     for (const seed of seedsToRun()) {
       // One with a handler from open, one with none, each on its own engine.
       const heard = await openCopy('heard');
-      heard.sync.onChange(() => {});
+      clientSync(heard).onChange(() => {});
       const quiet = await openCopy('quiet', second);
       const source = await openCopy('source');
       const docs = [heard, quiet];

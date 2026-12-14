@@ -17,6 +17,8 @@ import {
   type DocumentAttachmentsService,
   type DocumentActionsService,
   type DocumentEventStream,
+  type DocumentSync,
+  type OpenOptions,
   type DocumentOutlineService,
   type ObjectNumberPool,
   type ObjectNumberRange,
@@ -53,7 +55,7 @@ import { LocalDocumentRedactionService } from './LocalDocumentRedactionService';
 import { LocalDocumentSearchService } from './LocalDocumentSearchService';
 import { LocalDocumentSecurityService } from './LocalDocumentSecurityService';
 import { LocalDocumentSignaturesService } from './LocalDocumentSignaturesService';
-import { LocalDocumentSync, LocalSyncTable, noticingSyncChanges } from './LocalDocumentSync';
+import { localDocumentSync, LocalSyncTable, noticingSyncChanges } from './LocalDocumentSync';
 import { LocalMetadataService } from './LocalMetadataService';
 import { LocalObjectNumberPool } from './LocalObjectNumberPool';
 import { LocalPageHandle } from './LocalPageHandle';
@@ -98,7 +100,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   readonly redaction: DocumentRedactionService;
   readonly security: LocalDocumentSecurityService;
   readonly signatures: LocalDocumentSignaturesService;
-  readonly sync: LocalDocumentSync;
+  readonly sync: DocumentSync;
   /**
    * The engine's configured render policy, advertised through the same
    * `policy()` every engine exposes (engine parity: plugin code never
@@ -129,7 +131,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     objectNumbers?: ObjectNumberRange,
     /** Told when the engine's fonts change: this document's joins while it is open. */
     engineFontListeners?: Set<() => void>,
-    trackSync = false,
+    trackSync?: OpenOptions['sync'],
   ): LocalDocumentHandle {
     let closed = false;
     const isClosed = () => closed;
@@ -141,7 +143,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     // The engine's fonts are in every open document's list.
     const engineFontsChanged = () => publisher.publishFact({ type: 'fonts.changed' });
     engineFontListeners?.add(engineFontsChanged);
-    const sync = trackSync ? new LocalSyncTable(hub) : undefined;
+    const sync = trackSync ? new LocalSyncTable(hub, trackSync) : undefined;
     const doc: OpenDocument = {
       id,
       queue,
@@ -178,7 +180,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
   ) {
     const { id, guard, publisher } = doc;
     const jobs = noticingFontChanges(doc.queue.withFacts(facts), publisher);
-    const queue = doc.sync ? noticingSyncChanges(jobs, doc.sync) : jobs;
+    const queue = doc.sync ? noticingSyncChanges(jobs, doc.sync, guard) : jobs;
     const view = { isClosed: doc.isClosed };
     this.id = id;
     this.queue = queue;
@@ -215,7 +217,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     this.redaction = new LocalDocumentRedactionService(id, queue, view, guard, publisher);
     this.signatures = new LocalDocumentSignaturesService(id, queue, view, guard, publisher);
     this.changes = new LocalDocumentChanges(id, queue, view, guard, publisher);
-    this.sync = new LocalDocumentSync(id, queue, view, guard, doc.sync);
+    this.sync = localDocumentSync(id, queue, view, guard, doc.sync);
   }
 
   private get closed(): boolean {

@@ -66,10 +66,13 @@ describe('the sync gate with a server', () => {
       const answers = network.pending.filter((message) => message.kind === 'answer');
       const ordered = answerOrder === 'in order' ? answers : [...answers].reverse();
       const first = network.deliver(ordered[0]!)!;
-      // The first answer leaves a later write unanswered: kept aside, the write still shown.
+      // Only a stored row is held aside. A refusal with no row leaves the
+      // original in the document's capture until the last answer.
       expect(first.keptAside).toHaveLength(0);
       expect(network.devices[0]!.annotationAt(NOTE)!.contents).toBe('changed again');
-      expect(network.devices[0]!.state.server!.keptAside.has(NOTE)).toBe(true);
+      expect(network.devices[0]!.state.server!.keptAside.get(NOTE)?.data?.contents).toBe(
+        answerOrder === 'reversed' ? 'changed again' : undefined,
+      );
       network.deliver(ordered[1]!);
       network.deliverAll(new Random(1));
       network.expectConverged();

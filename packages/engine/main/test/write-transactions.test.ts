@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { describe, expect, test } from 'vitest';
+
 import {
   EngineError,
   EngineErrorCode,
@@ -28,6 +28,8 @@ import {
   type PageRef,
 } from '@embedpdf/engine-core';
 import { createPdfRuntime, type PdfRuntimeModule } from '@embedpdf/engine-runtime';
+import { describe, expect, test } from 'vitest';
+
 import { LocalEngine } from '../src/LocalEngine';
 import { InlineTransport } from '../src/transport/InlineTransport';
 
@@ -96,7 +98,7 @@ describe.each(['wasm', 'native'] as const)(
           id: `tx-${prefer}`,
           bytes: new Uint8Array(await fixture('hello_world.pdf')),
         },
-        { sync: true, scope: ['*'] },
+        { sync: 'client' as const, scope: ['*'] },
       );
       const firstPage: PageRef = (await doc.pages.list()).pages[0]!.ref;
       return { fault, engine, doc, firstPage };

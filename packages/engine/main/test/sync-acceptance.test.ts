@@ -25,6 +25,7 @@ import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { WorkerHost } from '@embedpdf/engine-services';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
+import { clientSync } from './helpers/syncHandles';
 import { LocalEngine, type LocalDocumentHandle } from '../src/index';
 import {
   annotationsByKey,
@@ -81,7 +82,7 @@ afterAll(async () => {
 let copies = 0;
 const id = (label: string) => `sync-acceptance-${label}-${++copies}`;
 const as = (userId: string) => ({
-  sync: true,
+  sync: 'client' as const,
   scope: ['*'],
   identity: { userId, displayName: userId },
 });
@@ -94,7 +95,7 @@ function openCopy(label: string, userId: string): Promise<LocalDocumentHandle> {
 /** Every change `doc` sends from now on. Adding the handler starts the sync. */
 function listen(doc: LocalDocumentHandle): SyncChange[] {
   const sent: SyncChange[] = [];
-  doc.sync.onChange((change) => {
+  clientSync(doc).onChange((change) => {
     sent.push(change);
   });
   return sent;

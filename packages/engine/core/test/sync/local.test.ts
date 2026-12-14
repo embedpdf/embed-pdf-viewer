@@ -43,7 +43,6 @@ describe('planLocalChange', () => {
   const batch = (records: SyncRecord[], removed: SyncRecord[], items = 10) =>
     planLocalChange({
       state: emptySyncState(),
-      opId: 'batch',
       change: {
         records,
         keys: [],

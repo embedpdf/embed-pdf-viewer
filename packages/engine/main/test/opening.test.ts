@@ -8,8 +8,10 @@
  */
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { describe, expect, test, vi } from 'vitest';
+
 import { isAbortError, type DocumentHandle, type OpenInput } from '@embedpdf/engine-core/runtime';
+import { describe, expect, test, vi } from 'vitest';
+
 import { createLocalEngine, EngineError, EngineErrorCode } from '../src/index';
 
 const fixture = (name: string) => resolve(__dirname, 'fixtures', name);
@@ -35,7 +37,7 @@ async function rejection(call: Promise<unknown>): Promise<unknown> {
   );
 }
 
-test.each([false, true])(
+test.each([undefined, null, 'client', 'server'] as const)(
   'a locked document keeps its sync choice (%s) through unlock',
   async (sync) => {
     await withEngine(async (engine) => {
@@ -45,6 +47,8 @@ test.each([false, true])(
       );
       try {
         await doc.security.unlock({ password: '5678', mode: 'owner' });
+        expect(doc.sync.order).toBe(sync ?? null);
+        if (doc.sync.order === 'server') expect(await doc.sync.pending()).toEqual([]);
         if (sync) expect((await doc.sync.snapshot()).records).toHaveLength(0);
         else
           await expect(doc.sync.snapshot()).rejects.toMatchObject({

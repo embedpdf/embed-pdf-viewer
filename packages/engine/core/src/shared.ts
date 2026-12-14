@@ -469,6 +469,7 @@ export { widgetFlagsOf, widgetPlacementOf } from './transfer/formFieldCreates';
 export type {
   SyncAnnotation,
   SyncAnswer,
+  SyncSubmission,
   SyncApplyResult,
   SyncBase,
   SyncChange,
@@ -482,7 +483,12 @@ export type {
   SyncRevision,
   SyncSnapshot,
 } from './sync/types';
-export { SYNC_CHANGE_FORMAT, SYNC_CHANGE_VERSION } from './sync/types';
+export {
+  SYNC_ANSWER_FORMAT,
+  SYNC_ANSWER_VERSION,
+  SYNC_CHANGE_FORMAT,
+  SYNC_CHANGE_VERSION,
+} from './sync/types';
 export { decodeSyncKey, encodeSyncKey, isSyncKey, pageOfSyncKey } from './sync/key';
 export { isSyncOwner, syncOwnerOf } from './sync/owner';
 export {

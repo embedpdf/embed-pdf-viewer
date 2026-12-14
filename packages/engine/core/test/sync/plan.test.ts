@@ -252,7 +252,7 @@ describe('planSyncApply', () => {
       ...on.state,
       server: {
         keptAside: new Map(),
-        unanswered: new Map([[NOTE, [{ opId: 'op', rev: { n: 1, session: 'me' } }]]]),
+        unanswered: new Map([[NOTE, [{ submissionId: 'op', rev: { n: 1, session: 'me' } }]]]),
       },
     };
     const plan = planSyncApply({

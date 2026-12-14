@@ -9,11 +9,14 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
 import type { Annotation, AnnotationRef, PageRef, SyncChange } from '@embedpdf/engine-core/runtime';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { clientSync, serverSync, refuse } from './helpers/syncHandles';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
-import { sha256HexOf, sha256HexOfFile } from '../../services/src/runtime/digest';
 import { annotationsByKey, listed, sortedSnapshot, syncFile } from './helpers/syncNetwork';
+import { sha256HexOf, sha256HexOfFile } from '../../services/src/runtime/digest';
 
 // Each hash the worker takes of bytes or of a file: the same functions, watched.
 vi.mock('../../services/src/runtime/digest', async (importOriginal) => {
@@ -38,7 +41,7 @@ let available = false;
 let copies = 0;
 const id = (label: string) => `sync-layer-file-${label}-${++copies}`;
 const as = (userId: string) => ({
-  sync: true,
+  sync: 'client' as const,
   scope: ['*'],
   identity: { userId, displayName: userId },
 });
@@ -104,10 +107,46 @@ const openOnBytes = (label: string) =>
     as(label),
   );
 
+test('a late server answer names the exact layer across disk and memory opens', async () => {
+  if (!available) return;
+  const options = { ...as('writer'), sync: 'server' as const };
+  const fromDisk = await engine.open(
+    { kind: 'layerFile', basePath, layer: { kind: 'artifact-file', path: layerPath } },
+    options,
+  );
+  const fromBytes = await engine.open(
+    {
+      kind: 'layerBytes',
+      baseBytes: baseBytes.slice(),
+      layer: { kind: 'artifact', bytes: layerBytes.slice() },
+    },
+    options,
+  );
+  const other = await engine.open({ kind: 'layerBytes', baseBytes: baseBytes.slice() }, options);
+  try {
+    const sync = serverSync(fromDisk);
+    await fromDisk
+      .page(pageRef)
+      .annotations.create({ subtype: 'circle', rect: { x: 12, y: 14, width: 25, height: 25 } });
+    const answer = refuse((await sync.pending())[0]!);
+    expect(answer.base.layerSha256).toBe(createHash('sha256').update(layerBytes).digest('hex'));
+    expect(await serverSync(fromBytes).answer(answer)).toBe('ignored');
+    await expect(serverSync(other).answer(answer)).rejects.toMatchObject({
+      details: { reason: 'other-version' },
+    });
+    expect(await sync.answer(answer)).toBe('settled');
+    expect(await annotationsByKey(fromDisk, pageRef)).toEqual(
+      await annotationsByKey(fromBytes, pageRef),
+    );
+  } finally {
+    await Promise.all([fromDisk.close(), fromBytes.close(), other.close()]);
+  }
+});
+
 /** Every change `doc` sends from now on. Adding the handler starts the sync. */
 function listen(doc: LocalDocumentHandle): SyncChange[] {
   const sent: SyncChange[] = [];
-  doc.sync.onChange((change) => {
+  clientSync(doc).onChange((change) => {
     sent.push(change);
   });
   return sent;

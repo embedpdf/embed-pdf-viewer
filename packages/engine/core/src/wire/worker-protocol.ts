@@ -38,9 +38,8 @@ import type { FormFieldDraft, WidgetPlacement } from '../forms/draft';
 import type { FormFieldPatch } from '../forms/patch';
 import type { FormSnapshot } from '../forms/snapshot';
 import type { FormFieldValue } from '../forms/value';
-import type { PdfRect } from '../geometry/primitives';
 import type { AnnotationRef } from '../identity/AnnotationRef';
-import type { FormFieldRef, FormWidget } from '../identity/FormFieldRef';
+import type { FormFieldRef } from '../identity/FormFieldRef';
 import type { ObjectNumberRange } from '../identity/ObjectNumbers';
 import type { PageRef } from '../identity/PageRef';
 import type { AnnotationFlattenResult } from '../mutation/AnnotationFlattenResult';
@@ -90,7 +89,14 @@ import type {
   ValidationInfoAddResult,
 } from '../signature/types';
 import type { SyncAuthorContext } from '../sync/rights';
-import type { SyncApplyResult, SyncBase, SyncKey, SyncRecord } from '../sync/types';
+import type {
+  SyncAnswer,
+  SyncApplyResult,
+  SyncBase,
+  SyncKey,
+  SyncRecord,
+  SyncSubmission,
+} from '../sync/types';
 import type { WireAnnotationBundle } from '../transfer/AnnotationBundle';
 import type { AnnotationImportResult } from '../transfer/annotationImport';
 import type { BundleImportPages, ResourceId } from '../transfer/bundle';
@@ -162,6 +168,8 @@ export interface WriteJobFields {
    * asked for. The worker keeps the records but transfers no outgoing bytes.
    */
   syncSendsNothing?: boolean;
+  /** A local edit that would enqueue a submission must also be allowed to deliver it. */
+  syncDeliveryError?: SerializedEngineError;
 }
 
 export interface OpenFatMemoryWorkerRequest {
@@ -268,6 +276,7 @@ export interface OpenLayerFileBaseWorkerRequest {
 
 /** What a session that keeps its sync is opened with. */
 export interface SyncOpenRequest {
+  order: 'client' | 'server';
   /** The session the records of its local writes carry, as its events name it. */
   session: string;
 }
@@ -277,6 +286,8 @@ export interface SyncOpenRequest {
  * annotations it wrote, and the bytes the records name, each once.
  */
 export interface SyncWriteFacts {
+  /** A server submission committed. The sender reads its bytes with sync.pending. */
+  enqueued?: true;
   opId: string;
   /**
    * The file the records belong to, as the document is on it now. Left out
@@ -760,6 +771,25 @@ export interface SyncApplyWorkerRequest extends WriteJobFields {
   /** The limits the records must stay within; the defaults otherwise. */
   limits?: BundleLimits;
   artifactPath?: string;
+}
+
+/** Read a detached copy of all unanswered submissions in commit order. */
+export interface SyncPendingWorkerRequest {
+  kind: 'sync.pending';
+  effect: 'snapshot';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
+}
+
+/** Settle one submission in the same transaction as the PDF changes it causes. */
+export interface SyncAnswerWorkerRequest extends WriteJobFields {
+  kind: 'sync.answer';
+  effect: 'write';
+  jobId: WorkerJobId;
+  docId: string;
+  layerName?: string;
+  answer: SyncAnswer;
 }
 
 /** Everything that differs from the file as opened, as records (`doc.sync.snapshot`). */
@@ -1756,6 +1786,8 @@ export type WorkerRequest<C extends Coordinates = PageCoordinates> =
   | AnnotationsExportWorkerRequest
   | AnnotationsImportWorkerRequest
   | SyncApplyWorkerRequest
+  | SyncPendingWorkerRequest
+  | SyncAnswerWorkerRequest
   | SyncSnapshotWorkerRequest
   | SyncKeyOfWorkerRequest
   | SyncRefOfWorkerRequest
@@ -1937,6 +1969,13 @@ export type WorkerResultPayload<C extends Coordinates = PageCoordinates> =
       tag: 'sync.apply';
       result: SyncApplyResult;
       /** What each write did, in order, as the change items of the same writes say. */
+      written: SyncWrittenItem<C>[];
+    } & WritePayloadFacts)
+  | { tag: 'sync.pending'; submissions: SyncSubmission[] }
+  | ({
+      tag: 'sync.answer';
+      hasPending: boolean;
+      status: 'settled' | 'ignored';
       written: SyncWrittenItem<C>[];
     } & WritePayloadFacts)
   | {

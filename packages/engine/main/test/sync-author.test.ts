@@ -9,6 +9,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest';
 
+import { clientSync } from './helpers/syncHandles';
 import {
   Random,
   annotationsByKey,
@@ -37,7 +38,7 @@ afterAll(async () => {
 async function open(options: OpenOptions = {}) {
   const doc = await engine.open(
     { kind: 'bytes', bytes: file.bytes.slice() },
-    { sync: true, scope: ['*'], ...options },
+    { sync: 'client' as const, scope: ['*'], ...options },
   );
   copies.push(doc);
   return doc;
@@ -79,12 +80,33 @@ function edit(record: SyncRecord, n: number, contents: string | null): SyncRecor
   };
 }
 
+test.each(['trusted', 'checked'] as const)(
+  '%s apply refuses an unknown change version and still accepts a snapshot',
+  async (mode) => {
+    const doc = await open();
+    const snapshot = await submission();
+    const options = mode === 'checked' ? { author: alice } : {};
+    const future = { ...snapshot, format: 'embedpdf/sync', version: 2, opId: 'future' };
+    const sync = clientSync(doc);
+    await expect(sync.apply(future, options)).rejects.toMatchObject({
+      code: 'InvalidArg',
+      details: { reason: 'unsupported-version', expected: 1, received: 2 },
+    });
+    expect((await sync.snapshot()).records).toHaveLength(0);
+    expect(await sync.refOf(snapshot.records[0].key)).toBeNull();
+    expect((await sync.apply(snapshot, options)).applied).toEqual(snapshot.records);
+  },
+);
+
 test('the checked identity reaches the PDF, remote event and snapshot, leaving the input unchanged', async () => {
   const doc = await open();
   const change = await submission();
   const events: DocumentEvent[] = [];
   doc.events.subscribe((event) => events.push(event));
-  const result = await doc.sync.apply(change, { author: alice, origin: { sessionId: 'relay' } });
+  const result = await clientSync(doc).apply(change, {
+    author: alice,
+    origin: { sessionId: 'relay' },
+  });
   expect(result.applied).toEqual(change.records);
   expect(change.records[0].data?.userId).toBe('impostor');
   const owner = { author: 'ALICE', userId: 'alice', createdBy: 'alice', modifiedBy: 'alice' };
@@ -100,9 +122,9 @@ test('a reviewer cannot edit, delete or resurrect another author’s annotation'
   const doc = await open();
   const change = await submission();
   const [record] = change.records;
-  await doc.sync.apply(change, { author: alice });
+  await clientSync(doc).apply(change, { author: alice });
   const apply = (author: SyncAuthor, ...records: SyncRecord[]) =>
-    doc.sync.apply({ ...change, records }, { author });
+    clientSync(doc).apply({ ...change, records }, { author });
   const denied = await apply(bob, edit(record, 2, 'forged'), edit(record, 3, null));
   expect(denied.dropped.map((item) => item.reason)).toEqual([
     'permission-denied',
@@ -145,7 +167,7 @@ test('only generated names get the prefix and every new sync key keeps it throug
   }
   const peer = await open();
   expect(
-    (await peer.sync.apply(await doc.sync.snapshot(), { author: alice })).applied,
+    (await clientSync(peer).apply(await doc.sync.snapshot(), { author: alice })).applied,
   ).toHaveLength(3);
 });
 
@@ -155,7 +177,7 @@ test('creating a popup needs update rights on the note only when its open flag c
     scope: [...receiveScope, 'doc.download', ...bob.scope],
   });
   const change = await submission();
-  await doc.sync.apply(change, { author: alice });
+  await clientSync(doc).apply(change, { author: alice });
   const parent = (await doc.sync.refOf(change.records[0].key))!;
   const annotations = doc.page(file.page).annotations;
   const popup = {
@@ -182,7 +204,9 @@ test('a reviewer receives another user’s note and can reply and edit only thei
   });
   await writer.page(file.page).annotations.create(note);
   const change = await writer.sync.snapshot();
-  expect((await reader.sync.apply(change, { author: alice })).applied).toEqual(change.records);
+  expect((await clientSync(reader).apply(change, { author: alice })).applied).toEqual(
+    change.records,
+  );
   const parent = await reader.sync.refOf(change.records[0]!.key);
   expect(parent).not.toBeNull();
   const annotations = reader.page(file.page).annotations;
@@ -192,7 +216,7 @@ test('a reviewer receives another user’s note and can reply and edit only thei
   await expect(annotations.delete(parent!)).rejects.toMatchObject({ code: 'Forbidden' });
 
   const replies: SyncChange[] = [];
-  reader.sync.onChange((reply) => {
+  clientSync(reader).onChange((reply) => {
     replies.push(reply);
   });
   const { annotation } = await annotations.create({
@@ -204,7 +228,7 @@ test('a reviewer receives another user’s note and can reply and edit only thei
   await Promise.resolve();
   expect(replies).toHaveLength(2);
   for (const reply of replies) {
-    expect((await writer.sync.apply(reply, { author: bob })).applied).toEqual(reply.records);
+    expect((await clientSync(writer).apply(reply, { author: bob })).applied).toEqual(reply.records);
   }
   expect(await annotationsByKey(reader, file.page)).toEqual(
     await annotationsByKey(writer, file.page),
@@ -216,7 +240,9 @@ test('a reviewer receives another user’s note and can reply and edit only thei
   await Promise.resolve();
   expect(replies).toHaveLength(3);
   const deletion = replies[2]!;
-  expect((await writer.sync.apply(deletion, { author: bob })).applied).toEqual(deletion.records);
+  expect((await clientSync(writer).apply(deletion, { author: bob })).applied).toEqual(
+    deletion.records,
+  );
   expect(await reader.sync.refOf(change.records[0]!.key)).toEqual(parent);
   expect(await annotationsByKey(reader, file.page)).toEqual(
     await annotationsByKey(writer, file.page),
@@ -234,7 +260,7 @@ test('a watch-only handle can receive changes with all three local actions restr
     ],
   });
   const change = await submission();
-  expect((await doc.sync.apply(change, { author: alice })).applied).toEqual(change.records);
+  expect((await clientSync(doc).apply(change, { author: alice })).applied).toEqual(change.records);
   const ref = await doc.sync.refOf(change.records[0].key);
   expect(ref).not.toBeNull();
   const annotations = doc.page(file.page).annotations;
@@ -259,7 +285,10 @@ test.each(['restore', 'stamp'] as const)(
     await importer.annotations.import(bundle, { attribution });
     const snapshot = await importer.sync.snapshot();
     expect(snapshot.records).toHaveLength(1);
-    const result = await peer.sync.apply(snapshot, attribution === 'stamp' ? { author: bob } : {});
+    const result = await clientSync(peer).apply(
+      snapshot,
+      attribution === 'stamp' ? { author: bob } : {},
+    );
     expect(result.applied).toEqual(snapshot.records);
     const owner = attribution === 'restore' ? 'alice' : 'bob';
     for (const doc of [importer, peer]) {
@@ -279,7 +308,7 @@ test('a create without the writer’s agreed prefix waits for an owner', async (
   await writer.page(file.page).annotations.create(note);
   const change = await writer.sync.snapshot();
   const peer = await open();
-  const result = await peer.sync.apply(change, { author: alice });
+  const result = await clientSync(peer).apply(change, { author: alice });
   expect(result.waiting).toEqual(change.records);
   expect(await peer.sync.refOf(change.records[0]!.key)).toBeNull();
 });
@@ -289,7 +318,9 @@ test('only an app-authorized receiver can import, even with a privileged author'
   for (const grant of ['doc.annotate.modify', 'doc.annotate.import']) {
     const doc = await open({ scope: ['doc.open', 'doc.annotate.read', grant] });
     for (const options of [{}, { author: admin }]) {
-      await expect(doc.sync.apply(change, options)).rejects.toMatchObject({ code: 'Forbidden' });
+      await expect(clientSync(doc).apply(change, options)).rejects.toMatchObject({
+        code: 'Forbidden',
+      });
     }
     expect(await doc.sync.refOf(change.records[0].key)).toBeNull();
   }
@@ -306,12 +337,14 @@ test('bad author options fail the call without falling back to a trusted restore
     null,
     undefined,
   ]) {
-    await expect(doc.sync.apply(change, { author: author as SyncAuthor })).rejects.toMatchObject({
+    await expect(
+      clientSync(doc).apply(change, { author: author as SyncAuthor }),
+    ).rejects.toMatchObject({
       code: 'InvalidArg',
     });
   }
   expect((await doc.sync.snapshot()).records).toEqual([]);
-  await doc.sync.apply(change);
+  await clientSync(doc).apply(change);
   expect((await doc.sync.snapshot()).records[0]?.data?.userId).toBe('impostor');
 });
 
@@ -326,15 +359,15 @@ test('a later edit arriving before the create uses the captured identity and sco
     identity: { userId: 'moderator' },
     scope: ['annotations:update:all'],
   };
-  const pending = doc.sync.apply({ ...change, records: [edited] }, { author: authority });
+  const pending = clientSync(doc).apply({ ...change, records: [edited] }, { author: authority });
   authority.identity.userId = 'changed';
   authority.scope.length = 0;
   expect((await pending).waiting).toEqual([edited]);
-  expect((await doc.sync.apply({ ...change, records: [forged] }, { author: bob })).waiting).toEqual(
-    [forged],
-  );
+  expect(
+    (await clientSync(doc).apply({ ...change, records: [forged] }, { author: bob })).waiting,
+  ).toEqual([forged]);
   expect((await doc.sync.snapshot()).records).toEqual([]);
-  const result = await doc.sync.apply(change, { author: alice });
+  const result = await clientSync(doc).apply(change, { author: alice });
   expect(result.applied).toEqual([edited]);
   expect(result.dropped).toEqual([{ record: forged, reason: 'permission-denied' }]);
   expect(await shownAt(doc, file.page, encodeSyncKey(record.key))).toMatchObject({
@@ -349,7 +382,7 @@ test('reviewers cannot claim a different group or delete an unseen key without d
   const change = await submission();
   const [record] = change.records;
   const otherGroup = { ...record, data: { ...record.data!, groupId: 'legal' } };
-  const result = await doc.sync.apply(
+  const result = await clientSync(doc).apply(
     { ...change, records: [otherGroup, edit(record, 2, null)] },
     { author: { ...alice, scope: ['annotations:create:self'] } },
   );
@@ -358,11 +391,11 @@ test('reviewers cannot claim a different group or delete an unseen key without d
     'permission-denied',
   ]);
   expect((await doc.sync.snapshot()).records).toEqual([]);
-  expect((await doc.sync.apply(change, { author: alice })).applied).toHaveLength(1);
+  expect((await clientSync(doc).apply(change, { author: alice })).applied).toHaveLength(1);
 });
 
 test('a key prefix does not enable tracking or rename an annotation from the original file', async () => {
-  const doc = await open({ sync: false, annotationNamePrefix: 'reviewer:' });
+  const doc = await open({ sync: undefined, annotationNamePrefix: 'reviewer:' });
   const page = doc.page(file.page);
   expect((await page.annotations.list()).annotations.some((a) => a.nm === 'file-note')).toBe(true);
   expect((await page.annotations.create(note)).annotation.nm).toMatch(/^reviewer:.+/);
@@ -386,12 +419,15 @@ test('a checked stamp can wait for its parent with the accepted identity and byt
   const { base, records, resources } = await source.sync.snapshot();
   const stamp = records.find((r) => r.data?.subtype === 'stamp')!;
   const doc = await open();
-  const held = await doc.sync.apply({ base, records: [stamp], resources }, { author: alice });
+  const held = await clientSync(doc).apply(
+    { base, records: [stamp], resources },
+    { author: alice },
+  );
   expect(held.waiting).toEqual([stamp]);
   const waiting = await doc.sync.snapshot();
   expect(waiting.resources).toEqual(resources);
   expect(waiting.records[0]?.data?.userId).toBe('alice');
-  await doc.sync.apply(
+  await clientSync(doc).apply(
     { base, records: records.filter((r) => r !== stamp), resources: {} },
     { author: alice },
   );
@@ -430,7 +466,7 @@ test('reordered and repeated edits from owners, reviewers and moderators converg
     );
   }
   const receive = (doc: LocalDocumentHandle, { author, record }: (typeof messages)[number]) =>
-    doc.sync.apply({ base, records: [record], resources: {} }, { author });
+    clientSync(doc).apply({ base, records: [record], resources: {} }, { author });
   for (const message of messages) await receive(ordered, message);
   const expected = sortedSnapshot(await ordered.sync.snapshot());
   expect(
@@ -468,29 +504,49 @@ test('reordered and repeated edits from owners, reviewers and moderators converg
   }
 });
 
-test('a certified document rejects even an administrator before changing any annotation', async () => {
-  const doc = await open();
-  await doc.forms.create({
-    kind: 'signature',
-    name: 'approval',
-    widgets: [{ page: file.page, rect: { x: 50, y: 500, width: 200, height: 70 } }],
-  });
-  const prepared = await doc.signatures.prepare({
-    field: { kind: 'fqn', name: 'approval' },
-    certify: { permission: 2 },
-  });
-  await doc.signatures.complete({
-    signingId: prepared.signingId,
-    expectedVersion: prepared.expectedVersion,
-    cms: new Uint8Array([0x30, 3, 2, 1, 1]),
-  });
-  const change = await submission();
-  const before = await doc.sync.snapshot();
-  await expect(
-    doc.sync.apply({ ...change, base: before.base }, { author: admin }),
-  ).rejects.toMatchObject({ code: 'ProtectedDocument' });
-  expect(await doc.sync.snapshot()).toEqual(before);
-});
+test.each(['client', 'server'] as const)(
+  'a certified document blocks %s imports even for an administrator',
+  async (sync) => {
+    const doc = await open({ sync });
+    await doc.forms.create({
+      kind: 'signature',
+      name: 'approval',
+      widgets: [{ page: file.page, rect: { x: 50, y: 500, width: 200, height: 70 } }],
+    });
+    const prepared = await doc.signatures.prepare({
+      field: { kind: 'fqn', name: 'approval' },
+      certify: { permission: 2 },
+    });
+    await doc.signatures.complete({
+      signingId: prepared.signingId,
+      expectedVersion: prepared.expectedVersion,
+      cms: new Uint8Array([0x30, 3, 2, 1, 1]),
+    });
+    const change = await submission();
+    const before = await doc.sync.snapshot();
+    const input = { ...change, base: before.base };
+    const applying =
+      doc.sync.order === 'server'
+        ? doc.sync.apply(input)
+        : clientSync(doc).apply(input, { author: admin });
+    await expect(applying).rejects.toMatchObject({ code: 'ProtectedDocument' });
+    if (doc.sync.order === 'server') {
+      await expect(
+        doc.sync.answer({
+          format: 'embedpdf/sync-answer',
+          version: 1,
+          submissionId: 'late',
+          base: before.base,
+          records: [],
+          none: [],
+          resources: {},
+        }),
+      ).rejects.toMatchObject({ code: 'ProtectedDocument' });
+      expect(await doc.sync.pending()).toEqual([]);
+    }
+    expect(await doc.sync.snapshot()).toEqual(before);
+  },
+);
 
 test('a checked import verifies resource ids before a stamp can enter the document', async () => {
   const doc = await open();
@@ -504,32 +560,34 @@ test('a checked import verifies resource ids before a stamp can enter the docume
   const input = await source.sync.snapshot();
   const id = input.records[0]!.resources.appearance!;
   const wrong = { ...input, resources: { [id]: new Uint8Array([1, 2, 3]) } };
-  await expect(doc.sync.apply(wrong, { author: alice })).rejects.toMatchObject({
+  await expect(clientSync(doc).apply(wrong, { author: alice })).rejects.toMatchObject({
     code: 'InvalidArg',
     details: { id },
   });
   expect((await doc.sync.snapshot()).records).toEqual([]);
-  expect((await doc.sync.apply(input, { author: alice })).applied).toHaveLength(1);
+  expect((await clientSync(doc).apply(input, { author: alice })).applied).toHaveLength(1);
 });
 
 test('a live change keeps the writer’s prefixed key and cannot be changed while queued', async () => {
   const source = await open({ identity: alice.identity, annotationNamePrefix: alice.namePrefix });
   const doc = await open();
   const outgoing: SyncChange[] = [];
-  source.sync.onChange((change) => {
+  clientSync(source).onChange((change) => {
     outgoing.push(change);
   });
   await source.page(file.page).annotations.create(note);
   await Promise.resolve();
   const change = outgoing[0]!;
   const record = change.records[0]!;
-  const first = doc.sync.apply(change, { author: alice });
+  const first = clientSync(doc).apply(change, { author: alice });
   Object.assign(record.data!, { contents: 'changed by caller' });
   expect((await first).applied[0]?.data?.contents).toBe('original');
   const snapshot = await doc.sync.snapshot();
   expect(snapshot.records[0]?.data).toMatchObject({ contents: 'original', userId: 'alice' });
   expect(snapshot.records[0]?.key).toEqual(record.key);
-  await expect(doc.sync.apply({ ...change, opId: '' }, { author: alice })).rejects.toMatchObject({
+  await expect(
+    clientSync(doc).apply({ ...change, opId: '' }, { author: alice }),
+  ).rejects.toMatchObject({
     code: 'InvalidArg',
   });
   expect(await doc.sync.snapshot()).toEqual(snapshot);
@@ -538,14 +596,17 @@ test('a live change keeps the writer’s prefixed key and cannot be changed whil
 test('one batch can reject a forged edit and commit an authorized create', async () => {
   const change = await submission();
   const doc = await open();
-  await doc.sync.apply(change, { author: alice });
+  await clientSync(doc).apply(change, { author: alice });
   const denied = edit(change.records[0], 2, 'forged');
   const allowed: SyncRecord = {
     ...change.records[0],
     key: { kind: 'named', page: file.page, name: 'bob:note' },
     data: { ...change.records[0].data!, nm: 'bob:note', contents: 'mine' },
   };
-  const result = await doc.sync.apply({ ...change, records: [denied, allowed] }, { author: bob });
+  const result = await clientSync(doc).apply(
+    { ...change, records: [denied, allowed] },
+    { author: bob },
+  );
   expect(result.applied).toEqual([allowed]);
   expect(result.dropped).toEqual([{ record: denied, reason: 'permission-denied' }]);
   expect(
@@ -576,10 +637,13 @@ test.each(['trusted', 'checked'])(
     };
     const doc = await open();
     await expect(
-      doc.sync.apply({ ...change, records: [reply] }, mode === 'checked' ? { author: bob } : {}),
+      clientSync(doc).apply(
+        { ...change, records: [reply] },
+        mode === 'checked' ? { author: bob } : {},
+      ),
     ).rejects.toMatchObject({ code: 'InvalidArg' });
     expect((await doc.sync.snapshot()).records).toHaveLength(0);
-    const result = await doc.sync.apply(change, mode === 'checked' ? { author: alice } : {});
+    const result = await clientSync(doc).apply(change, mode === 'checked' ? { author: alice } : {});
     expect(result.applied).toEqual([parent]);
   },
 );
@@ -598,7 +662,7 @@ test('a waiting popup links to the real parent when it arrives', async () => {
   const main = records.find((r) => r.data?.subtype === 'text')!;
   const doc = await open();
   const apply = (record: SyncRecord) =>
-    doc.sync.apply({ base, records: [record], resources }, { author: alice });
+    clientSync(doc).apply({ base, records: [record], resources }, { author: alice });
   expect((await apply(popup)).waiting).toEqual([popup]);
   expect(await doc.sync.refOf(popup.key)).toBeNull();
   await apply(main);

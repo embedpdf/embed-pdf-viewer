@@ -180,6 +180,8 @@ export class AnnotationMutator {
   ): AnnotationUpdateResult<PdfCoordinates> {
     throwIfAborted(signal);
     const { fn, mem } = this.runtime;
+    const changing = annotationWriteWatcherOf(this.session)?.changing;
+    changing?.(ref, signal);
     // An update edits in place, so the annotation keeps its position
     // throughout: opened again there after its appearance is baked.
     const { pageIndex, index } = resolveAnnotIndexRaw(this.runtime, this.session, ref);
@@ -234,6 +236,11 @@ export class AnnotationMutator {
       // patch. A write that redraws or re-places the drawing starts from the
       // turn the annotation reads: our keys record it first.
       const impact = resources?.appearance ? 'regenerate' : appearanceImpactOf(currentDto, patch);
+      if (changing && currentDto.subtype === 'popup' && patch.subtype === 'popup') {
+        const parent = patch.parent ?? currentDto.parent;
+        if (parent && (patch.open !== undefined || patch.parent !== undefined))
+          changing(parent, signal);
+      }
       if (impact !== 'inert') settleAnnotationTurn(fn, mem, annotPtr);
 
       // A sibling kind (the resolver allows no other) is named first: its
@@ -467,7 +474,7 @@ export class AnnotationMutator {
     // position first, so the positions still to go hold. The raw remove also
     // deletes the indirect object.
     throwIfAborted(signal);
-    annotationWriteWatcherOf(this.session)?.removing(members);
+    annotationWriteWatcherOf(this.session)?.removing(members, signal);
     promoteInlineAnnotations(this.runtime, this.session, pageObjectNumber);
     for (const index of [...positions].sort((a, b) => b - a)) {
       if (!fn.EPDFPage_RemoveAnnotRaw(docPtr, pageIndex, index)) {

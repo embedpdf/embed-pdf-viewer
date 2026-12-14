@@ -21,11 +21,11 @@ import { planLocalChange } from '../../src/sync/local';
 import {
   commitSyncPlan,
   planSyncApply,
-  syncLinksOf,
   type SyncPlan,
   type SyncTables,
   type SyncWrite,
 } from '../../src/sync/plan';
+import { syncLinksOf } from '../../src/sync/recordChecks';
 import { recordsOf, syncAnnotationOf, type SyncLocalContext } from '../../src/sync/records';
 import { compareSyncRevisions, FILE_REVISION } from '../../src/sync/revision';
 import type { SyncAuthorContext } from '../../src/sync/rights';
@@ -37,7 +37,7 @@ import {
 } from '../../src/sync/state';
 import type {
   SyncAnnotation,
-  SyncAnswer,
+  SyncAnswerRows,
   SyncApplyResult,
   SyncKey,
   SyncOwner,
@@ -329,7 +329,7 @@ export class SimDevice {
     /** The start of every name this device mints. */
     readonly prefix = `${session}-`,
   ) {
-    this.state = emptySyncState(answered ? 'server' : 'peer');
+    this.state = emptySyncState(answered ? 'server' : 'client');
     this.context = {
       session,
       keyOf: (ref) => this.keyOfRef(ref),
@@ -437,12 +437,18 @@ export class SimDevice {
   }
 
   /** Take a server's answer to one of this device's changes. */
-  answer(opId: string, answer: SyncAnswer): SyncApplyResult {
+  answer(opId: string, answer: SyncAnswerRows): SyncApplyResult {
     const keys = this.unansweredOps.get(opId);
     if (!keys)
       throw new Error(`${this.session}: an answer to ${opId}, which isn't waiting for one`);
     this.unansweredOps.delete(opId);
-    const plan = planSyncAnswer({ state: this.state, opId, keys, answer, document: this.view });
+    const plan = planSyncAnswer({
+      state: this.state,
+      submissionId: opId,
+      keys,
+      answer,
+      document: this.view,
+    });
     this.carryOut(plan);
     return plan.result;
   }
@@ -615,7 +621,7 @@ export class SimDevice {
     const plan = planLocalChange({
       state: this.state,
       change,
-      opId,
+      submissionId: opId,
       document: this.view,
     });
     if (this.answered && change.records.length > 0) {
@@ -1042,7 +1048,7 @@ export class SimServer {
   take(
     records: readonly SyncRecord[],
     refuse: boolean,
-  ): { answer: SyncAnswer; stored: SyncRecord[] } {
+  ): { answer: SyncAnswerRows; stored: SyncRecord[] } {
     const stored: SyncRecord[] = [];
     if (!refuse) {
       for (const record of records) {
@@ -1081,7 +1087,7 @@ type Message =
       readonly kind: 'answer';
       readonly to: number;
       readonly opId: string;
-      readonly answer: SyncAnswer;
+      readonly answer: SyncAnswerRows;
     };
 
 export interface SyncNetworkOptions {

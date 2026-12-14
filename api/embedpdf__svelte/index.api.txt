@@ -474,7 +474,7 @@ NotAllowedMode [TypeAliasDeclaration] (from packages/plugin/commands/src/contrac
 OpenDocumentOptions [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type OpenDocumentOptions = OpenOptions &{ readonly activate?: boolean; readonly name?: string; readonly signal?: AbortSignal; } ;
 OpenDocumentResult [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface OpenDocumentResult{ readonly document: DocumentInfo; }
 OpenInput [TypeAliasDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export type OpenInput = | OpenInputBytes | OpenInputLayerBytes | OpenInputLayerFile | OpenInputById | OpenInputToken | OpenInputGrant;
-OpenOptions [InterfaceDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export interface OpenOptions{ sync?: boolean; annotationNamePrefix?: string; password?: string; scope?: ReadonlyArray<string>; identity?: Identity; }
+OpenOptions [InterfaceDeclaration] (from packages/engine/core/src/dto/OpenInput.ts): export interface OpenOptions{ sync?: 'client' | 'server' | null; annotationNamePrefix?: string; password?: string; scope?: ReadonlyArray<string>; identity?: Identity; }
 OpenSequenceCompletedEvent [InterfaceDeclaration] (from packages/plugin/actions/src/contract.ts): export interface OpenSequenceCompletedEvent{ readonly result: ActionTriggerResult; }
 OpenSource [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type OpenSource = | OpenInput | UrlSource | ((signal: AbortSignal) => OpenInput | UrlSource | Promise<OpenInput | UrlSource>);
 OpenSurfaceOptions [InterfaceDeclaration] (from packages/plugin/shell/src/contract.ts): export interface OpenSurfaceOptions{ readonly exclusive?: string; readonly props?: SurfaceProps; readonly focus?: boolean; }

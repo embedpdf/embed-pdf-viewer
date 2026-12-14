@@ -1,6 +1,11 @@
 import {
   AbortablePromise,
   assertSyncInput,
+  assertSyncAnswer,
+  serializeError,
+  type SyncAnswer,
+  type SyncSubmission,
+  type SyncPendingHandler,
   EngineError,
   EngineErrorCode,
   SYNC_CHANGE_FORMAT,
@@ -45,7 +50,7 @@ export interface SyncAsk {
 
 /**
  * What every handle of one open document shares of its sync: the
- * `onChange` handlers, and the records of each local write until its events
+ * change or pending handlers, and the facts of each local write until its events
  * are published.
  *
  * The worker keeps the sync itself (keys, revisions, waiting records),
@@ -64,7 +69,13 @@ export class LocalSyncTable {
   private asked = 0;
   private readonly stopListening: () => void;
 
-  constructor(private readonly hub: EventHub) {
+  private readonly senders = new Set<() => void>();
+  private hasPending = false;
+
+  constructor(
+    private readonly hub: EventHub,
+    readonly order: 'client' | 'server' = 'client',
+  ) {
     this.stopListening = hub.subscribe((event) => this.published(event));
   }
 
@@ -76,6 +87,32 @@ export class LocalSyncTable {
     };
   }
 
+  /** Register before checking for existing work so a commit cannot fall between. */
+  onPending(handler: SyncPendingHandler): () => void {
+    const notify = () => {
+      try {
+        const result = handler();
+        if (result && typeof result.then === 'function') result.then(undefined, report);
+      } catch (error) {
+        report(error);
+      }
+    };
+    this.senders.add(notify);
+    if (this.hasPending)
+      queueMicrotask(() => {
+        if (this.hasPending && this.senders.has(notify)) notify();
+      });
+    return () => {
+      this.senders.delete(notify);
+    };
+  }
+
+  private wakeSenders(): void {
+    for (const notify of [...this.senders]) {
+      if (this.senders.has(notify)) notify();
+    }
+  }
+
   /** A job is asked for: its number, and where the sync stands. */
   ask(): SyncAsk {
     return {
@@ -85,9 +122,21 @@ export class LocalSyncTable {
   }
 
   /** What the answer of job `number` says of the sync: what a local write sent. */
-  notice(payload: WorkerResultPayload, number: number): void {
+  notice(payload: WorkerResultPayload, number: number, abandoned = false): void {
+    if (payload.tag === 'sync.answer') {
+      this.hasPending = payload.hasPending;
+      // Only a committed response reaches this observer. It has no local write to publish.
+      if (payload.written.length) this.publishRemote(generateUuid(), payload.written);
+      return;
+    }
     if (!('sync' in payload) || !payload.sync) return;
     const facts = payload.sync;
+    // A worker that committed before cancellation still owes the server a
+    // submission. The cancelled caller will never publish its local events.
+    if (abandoned) {
+      if (facts.enqueued) this.send(facts, number);
+      return;
+    }
     this.unpublished.set(facts.opId, { facts, number });
   }
 
@@ -124,6 +173,7 @@ export class LocalSyncTable {
   /** The document closed: nothing more is sent. */
   close(): void {
     this.stopListening();
+    this.senders.clear();
     this.handlers.clear();
     this.unpublished.clear();
   }
@@ -150,6 +200,11 @@ export class LocalSyncTable {
     // What waited for an annotation the write brought back is shown now,
     // as the sessions' that wrote it.
     if (facts.settled.length > 0) this.publishRemote(generateUuid(), facts.settled);
+    if (facts.enqueued) {
+      this.hasPending = true;
+      this.wakeSenders();
+      return;
+    }
     // No base: no handler listened as the write was asked for.
     const { base } = facts;
     if (facts.records.length === 0 || !base) return;
@@ -180,34 +235,41 @@ export class LocalSyncTable {
  * `doc.sync` for one handle: its calls go through that handle's queue, with
  * its facts, over the table every handle of the document shares.
  */
-export class LocalDocumentSync implements DocumentSync {
+class LocalDocumentSync {
+  readonly order: DocumentSync['order'];
+
   constructor(
     private readonly docId: string,
     private readonly queue: JobQueue,
     private readonly view: { isClosed(): boolean },
     private readonly guard: ScopeGuard,
     private readonly table: LocalSyncTable | undefined,
-  ) {}
+  ) {
+    this.order = table?.order ?? null;
+  }
 
-  private requireTable(): LocalSyncTable {
+  private requireTable(expected?: LocalSyncTable['order']): LocalSyncTable {
+    if (this.view.isClosed())
+      throw new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`);
     if (!this.table) {
       throw new EngineError(
         EngineErrorCode.Conflict,
-        'open with sync: true to exchange annotations',
+        "open with sync: 'client' or 'server' to exchange annotations",
         {
           details: { reason: 'sync-disabled' },
         },
       );
     }
+    if (expected && this.table.order !== expected) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        `sync: this operation requires ${expected} ordering`,
+        {
+          details: { reason: 'wrong-sync-order', expected, actual: this.table.order },
+        },
+      );
+    }
     return this.table;
-  }
-
-  onChange(handler: SyncChangeHandler): () => void {
-    const table = this.requireTable();
-    // Like an annotation export, a change can carry files and drawings.
-    this.guard.assertCapability('doc.annotate.read');
-    this.guard.assertCapability('doc.download');
-    return table.onChange(handler);
   }
 
   keyOf(ref: AnnotationRef): AbortablePromise<SyncKey | null> {
@@ -239,27 +301,29 @@ export class LocalDocumentSync implements DocumentSync {
     change: SyncChange | SyncSnapshot,
     options: SyncApplyOptions = {},
   ): AbortablePromise<SyncApplyResult> {
-    if (this.view.isClosed()) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
-      );
-    }
     let table: LocalSyncTable;
     let author: SyncAuthorContext | undefined;
     try {
       table = this.requireTable();
       // Receiving another person's edits is an import even when the app
       // asks the worker to check the writer's own rights too.
-      this.guard.assertCapability('doc.annotate.modify');
-      this.guard.assertCapability('doc.annotate.import');
+      assertIncoming(this.guard);
       if ('author' in options) {
+        if (table.order === 'server')
+          throw new EngineError(
+            EngineErrorCode.InvalidArg,
+            'sync: server rows must be authoritative',
+          );
         // An unsuccessful lookup must never turn a checked apply into a trusted restore.
         if (!options.author)
           throw new EngineError(EngineErrorCode.InvalidArg, 'missing sync author');
         author = this.guard.syncAuthorContext(options.author);
+      }
+      if (author || table.order === 'server') {
         assertSyncInput(change);
         change = { ...change, base: { ...change.base }, records: structuredClone(change.records) };
       } else {
+        assertSyncInput(change, 'envelope');
         assertEveryResource(change);
       }
     } catch (err) {
@@ -295,15 +359,9 @@ export class LocalDocumentSync implements DocumentSync {
   }
 
   snapshot(): AbortablePromise<SyncSnapshot> {
-    if (this.view.isClosed()) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
-      );
-    }
     try {
       this.requireTable();
-      this.guard.assertCapability('doc.annotate.read');
-      this.guard.assertCapability('doc.download');
+      assertOutgoing(this.guard);
     } catch (err) {
       return AbortablePromise.rejectReason(err);
     }
@@ -333,11 +391,6 @@ export class LocalDocumentSync implements DocumentSync {
     buildPack: JobSpec['buildPack'],
     answer: (payload: WorkerResultPayload) => { found: T } | null,
   ): AbortablePromise<T> {
-    if (this.view.isClosed()) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.DocNotOpen, `document not open: ${this.docId}`),
-      );
-    }
     try {
       this.requireTable();
       this.guard.assertCapability('doc.annotate.read');
@@ -361,6 +414,88 @@ export class LocalDocumentSync implements DocumentSync {
     else signal.addEventListener('abort', onAbort, { once: true });
     return submission;
   }
+
+  onChange(handler: SyncChangeHandler): () => void {
+    const table = this.requireTable('client');
+    assertOutgoing(this.guard);
+    return table.onChange(handler);
+  }
+
+  onPending(handler: SyncPendingHandler): () => void {
+    const table = this.requireTable('server');
+    assertOutgoing(this.guard);
+    return table.onPending(handler);
+  }
+
+  pending(): AbortablePromise<readonly SyncSubmission[]> {
+    return AbortablePromise.run(async (signal) => {
+      this.requireTable('server');
+      assertOutgoing(this.guard);
+      const payload = await this.run(signal, {
+        buildPack: (jobId) =>
+          wirePack({ kind: 'sync.pending', effect: 'snapshot', jobId, docId: this.docId }),
+      });
+      if (payload.tag !== 'sync.pending') {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      return payload.submissions;
+    });
+  }
+
+  answer(answer: SyncAnswer): AbortablePromise<'settled' | 'ignored'> {
+    return AbortablePromise.run(async (signal) => {
+      this.requireTable('server');
+      assertIncoming(this.guard);
+      assertSyncAnswer(answer);
+      // Own both the rows and the bytes before another job or the caller can change them.
+      const resources = transferableResources(answer.resources);
+      const copy: SyncAnswer = {
+        ...answer,
+        base: { ...answer.base },
+        records: structuredClone(answer.records),
+        none: structuredClone(answer.none),
+        resources: bytesOf(resources),
+      };
+      const payload = await this.run(signal, {
+        buildPack: (jobId) =>
+          wirePack(
+            {
+              kind: 'sync.answer',
+              effect: 'write',
+              jobId,
+              opId: generateUuid(),
+              docId: this.docId,
+              answer: copy,
+            },
+            Object.values(resources),
+          ),
+      });
+      if (payload.tag !== 'sync.answer') {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      return payload.status;
+    });
+  }
+}
+
+export function localDocumentSync(
+  docId: string,
+  queue: JobQueue,
+  view: { isClosed(): boolean },
+  guard: ScopeGuard,
+  table: LocalSyncTable | undefined,
+): DocumentSync {
+  return new LocalDocumentSync(docId, queue, view, guard, table);
+}
+
+function assertOutgoing(guard: ScopeGuard): void {
+  guard.assertCapability('doc.annotate.read');
+  guard.assertCapability('doc.download');
+}
+
+function assertIncoming(guard: ScopeGuard): void {
+  guard.assertCapability('doc.annotate.modify');
+  guard.assertCapability('doc.annotate.import');
 }
 
 /**
@@ -368,18 +503,25 @@ export class LocalDocumentSync implements DocumentSync {
  * before the caller publishes the write's events, returning the original
  * promise so the observer adds no extra turn.
  */
-export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): JobQueue {
+export function noticingSyncChanges(
+  queue: JobQueue,
+  table: LocalSyncTable,
+  guard?: ScopeGuard,
+): JobQueue {
   return {
     enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> => {
       // The write is asked for at this call: a handler added after it doesn't get it.
       const ask = table.ask();
       const submission = queue.enqueue<R>({
         ...spec,
+        ...(table.order === 'server' && {
+          onAbandoned: (payload: WorkerResultPayload) => table.notice(payload, ask.number, true),
+        }),
         buildPack: (jobId: JobId) => {
           const built = spec.buildPack(jobId);
-          return built instanceof Promise
-            ? built.then((pack) => withSyncAsk(pack, ask))
-            : withSyncAsk(built, ask);
+          const prepare = (pack: WirePack<WorkerJobRequest>) =>
+            withSyncAsk(pack, ask, table.order === 'server' ? guard : undefined);
+          return built instanceof Promise ? built.then(prepare) : prepare(built);
         },
       });
       // Heard here, before the caller that is handed the promise below. A
@@ -394,9 +536,25 @@ export function noticingSyncChanges(queue: JobQueue, table: LocalSyncTable): Job
 }
 
 // A listener added while a write is queued receives only later writes.
-function withSyncAsk(pack: WirePack<WorkerJobRequest>, ask: SyncAsk): WirePack<WorkerJobRequest> {
+function withSyncAsk(
+  pack: WirePack<WorkerJobRequest>,
+  ask: SyncAsk,
+  serverGuard?: ScopeGuard,
+): WirePack<WorkerJobRequest> {
   const request = pack.payload;
   if (!ask.sendsNothing || !('opId' in request)) return pack;
+  if (serverGuard && request.kind !== 'sync.answer' && request.kind !== 'sync.apply') {
+    try {
+      assertOutgoing(serverGuard);
+      assertIncoming(serverGuard);
+    } catch (error) {
+      // The worker can still allow a form edit, a skipped undo or a cached retry.
+      return {
+        ...pack,
+        payload: { ...request, syncSendsNothing: true, syncDeliveryError: serializeError(error) },
+      };
+    }
+  }
   return { ...pack, payload: { ...request, syncSendsNothing: true } };
 }
 

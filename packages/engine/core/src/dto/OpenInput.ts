@@ -170,11 +170,12 @@ export type OpenInput =
 
 export interface OpenOptions {
   /**
-   * Local engine only. Set to true to track annotation records from open,
-   * even before the first listener. Without it no records are kept and
-   * doc.sync reports Conflict with reason sync-disabled. Reopen to opt in.
+   * Local engine only. Choose 'client' for peer or save-and-load ordering,
+   * or 'server' for authoritative answers. The engine tracks changes
+   * even before the first listener. Omit this option or pass null to disable
+   * tracking. Reopen the document to change the order.
    */
-  sync?: boolean;
+  sync?: 'client' | 'server' | null;
 
   /**
    * Local engine only. Prefix generated names and sync keys for annotations.

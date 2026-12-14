@@ -9,6 +9,8 @@ import {
   type SyncTables,
 } from '@embedpdf/engine-core/runtime';
 
+import type { SyncOriginal } from './syncOriginal';
+import { SyncSubmissions } from './SyncSubmissions';
 import { JournaledMap, type MapJournal } from '../../../shared/journaledMap';
 
 /**
@@ -21,7 +23,15 @@ export class SyncRecordStore {
   private readonly references: Map<ResourceId, number>;
   state: SyncState;
 
-  constructor(journal: MapJournal) {
+  /** Private to this layer. Undo eviction cannot discard an unanswered edit's original. */
+  readonly originals?: Map<string, SyncOriginal>;
+  readonly submissions?: SyncSubmissions;
+
+  constructor(journal: MapJournal, order: 'client' | 'server' = 'client') {
+    if (order === 'server') {
+      this.originals = new JournaledMap(journal);
+      this.submissions = new SyncSubmissions(journal);
+    }
     this.tables = {
       records: new JournaledMap(journal),
       waiting: new JournaledMap(journal),
@@ -29,7 +39,7 @@ export class SyncRecordStore {
       unconfirmed: new JournaledMap(journal),
     };
     this.references = new JournaledMap(journal);
-    this.state = { ...emptySyncState(), ...this.tables };
+    this.state = { ...emptySyncState(order), ...this.tables };
   }
 
   get(key: string): SyncRecord | undefined {
@@ -37,8 +47,11 @@ export class SyncRecordStore {
   }
 
   *records(): IterableIterator<SyncRecord> {
-    for (const record of this.tables.records.values()) {
-      if (record.rev.n !== FILE_REVISION.n) yield record;
+    const { server } = this.state;
+    for (const [key, record] of this.tables.records) {
+      // Only a confirmed row belongs in a snapshot, even while the user sees a newer local edit.
+      const confirmed = server?.unanswered.has(key) ? server.keptAside.get(key) : record;
+      if (confirmed && confirmed.rev.n !== FILE_REVISION.n) yield confirmed;
     }
   }
 
