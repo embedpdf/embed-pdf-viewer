@@ -937,7 +937,10 @@ describe('signing', () => {
       const events: SignatureChange[] = [];
       collectEvents(signature, events);
       await signature.refresh();
-      signature.setTarget(SIG);
+      const selected = { kind: 'fqn' as const, name: 'sig' };
+      signature.setTarget(selected);
+      selected.name = 'other';
+      expect(signature.getTarget()).toEqual(SIG);
       expect(events.at(-1)).toMatchObject({ type: 'target', field: SIG });
 
       const result = await signature.sign({

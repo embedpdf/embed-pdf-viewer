@@ -179,7 +179,8 @@ export function mergeSettings<T>(
     const change = valueAt(changes, path);
     if (change === undefined) continue;
     const value = filledFrom(valueAt(declaration?.defaults, path), change);
-    if (!sameValue(valueAt(merged, path), value)) merged = withValueAt(merged, path, value);
+    if (!sameValue(valueAt(merged, path), value))
+      merged = withValueAt(merged, path, ownReplacement(value));
   }
   return merged as T;
 }
@@ -220,10 +221,40 @@ function filledFrom(defaultValue: unknown, change: unknown): unknown {
   return filled;
 }
 
+/**
+ * Take ownership of an array setting, including the records inside it.
+ * Settings such as command lists can also contain functions and live services.
+ * Preserve those leaves and keep whole service settings opaque.
+ */
+function ownReplacement(value: unknown): unknown {
+  if (value instanceof Date) return new Date(value.getTime());
+  if (!Array.isArray(value)) return value;
+  const copies = new WeakMap<object, unknown>();
+  const copy = (item: unknown): unknown => {
+    if (item instanceof Date) return new Date(item.getTime());
+    if (!Array.isArray(item) && !isPlainObject(item)) return item;
+    if (copies.has(item)) return copies.get(item);
+    const result = Array.isArray(item)
+      ? new Array(item.length)
+      : Object.create(Object.getPrototypeOf(item));
+    copies.set(item, result);
+    for (const key of Object.keys(item)) {
+      Object.defineProperty(result, key, {
+        value: copy(Reflect.get(item, key)),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return result;
+  };
+  return copy(value);
+}
+
 function mergeValue(base: unknown, change: unknown): unknown {
   if (change === undefined) return base;
   // Arrays and other values replace; an equal one keeps the object already there.
-  if (!isPlainObject(change)) return sameValue(base, change) ? base : change;
+  if (!isPlainObject(change)) return sameValue(base, change) ? base : ownReplacement(change);
   const into = isPlainObject(base) ? base : {};
   let merged: Record<string, unknown> | null = null;
   for (const key of Object.keys(change)) {

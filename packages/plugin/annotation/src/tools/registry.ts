@@ -1,3 +1,4 @@
+import { snapshotInput } from '@embedpdf/core';
 import {
   defaultsFor,
   kindNamed,
@@ -105,7 +106,7 @@ export function createToolRegistry(
     store.commit({
       type: 'setDefaults',
       preset: registry.get(toolId)?.preset ?? toolId,
-      patch: changes,
+      patch: snapshotInput(changes, 'annotation', 'annotation.tools.updateDefaults'),
     });
     events.toolDefaultsChanged.emit({ toolId, defaults: toolPropertiesOf(toolId).defaults });
   };

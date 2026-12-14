@@ -39,7 +39,8 @@ export function createTarget(
   return {
     clearIfTarget,
     api: {
-      setTarget: (field) => ctx.state.update(setTarget, field),
+      setTarget: (field) =>
+        ctx.state.update(setTarget, snapshotInput(field, 'signature', 'signature.setTarget')),
       requestInspection: (field) => inspectionRequested.emit({ field }),
     } satisfies Partial<SignatureCapability>,
   };
