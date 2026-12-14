@@ -89,6 +89,17 @@ try {
   }
   const a = await tab(),
     b = await tab();
+  // Reacquiring in the same turn must wait for the browser to finish releasing
+  // our lock, even through a different adapter bound to the same slot.
+  await a.evaluate(async () => {
+    const scope = { userId: 'ann', base: { sha256: 'a'.repeat(64), sizeBytes: 2048 } };
+    const signal = new AbortController().signal;
+    for (let i = 0; i < 3; i++) {
+      const session = await store('ann', 'handoff').acquire(scope, signal);
+      if (!session) throw new Error('immediate reacquisition lost the released slot');
+      session.release();
+    }
+  });
   // Close the live connection between edits. The next write must reconnect
   // under the original claim, and the second tab must still be locked out.
   await a.evaluate(() => {

@@ -226,19 +226,36 @@ function install(entries: IDBObjectStore, slot: string, batch: SyncStorageBatch)
   for (const id of changes.released) update('resources', id, null);
 }
 
+// release() fences the old session immediately. Chromium finishes relinquishing
+// the Web Lock asynchronously. Wait only for our own releases already in progress.
+const releasing = new Map<string, Promise<unknown>>();
+
 /** A Web Lock excludes live tabs. The durable owner token also fences late transactions. */
 async function reserve(slot: string, signal: AbortSignal): Promise<(() => void) | null> {
   if (!globalThis.navigator?.locks || !globalThis.indexedDB) throw conflict('storage-unavailable');
+  const previous = releasing.get(slot);
+  if (previous) await previous;
+  if (signal.aborted) throw new AbortError();
   return new Promise((resolve, reject) => {
-    void navigator.locks
-      .request(databaseName + ':' + slot, { ifAvailable: true }, (lock) => {
+    const request: Promise<unknown> = navigator.locks.request(
+      databaseName + ':' + slot,
+      { ifAvailable: true },
+      (lock) => {
         if (!lock || signal.aborted) {
           resolve(null);
           return;
         }
-        return new Promise<void>((release) => resolve(release));
-      })
-      .catch(reject);
+        return new Promise<void>((release) => {
+          resolve(() => {
+            releasing.set(slot, request);
+            release();
+          });
+        });
+      },
+    );
+    void request.catch(reject).finally(() => {
+      if (releasing.get(slot) === request) releasing.delete(slot);
+    });
   });
 }
 
