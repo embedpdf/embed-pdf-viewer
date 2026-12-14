@@ -145,12 +145,29 @@ export interface SyncSnapshot {
   readonly resources: Readonly<Record<ResourceId, Uint8Array>>;
 }
 
-/** A server's answer to one change: its rows for the keys of that change. */
+/** A retry sends the same id and the same change, even after later edits. */
+export interface SyncSubmission {
+  readonly submissionId: string;
+  readonly change: SyncChange;
+}
+
+export const SYNC_ANSWER_FORMAT = 'embedpdf/sync-answer';
+export const SYNC_ANSWER_VERSION = 1;
+
+/** The server must decide every submitted key exactly once. */
+export type SyncAnswerRows = Pick<SyncAnswer, 'records' | 'none'>;
+
+/** A server's answer to one submission on this exact file and saved layer. */
 export interface SyncAnswer {
+  readonly format: typeof SYNC_ANSWER_FORMAT;
+  readonly version: typeof SYNC_ANSWER_VERSION;
+  readonly base: SyncBase;
+  readonly submissionId: string;
   readonly records: readonly SyncRecord[];
   /** Keys of that change the server has no row for. */
   readonly none: readonly SyncKey[];
-  readonly resources?: Readonly<Record<ResourceId, Uint8Array>>;
+  /** Bytes named by the submission itself can be omitted from this answer. */
+  readonly resources: Readonly<Record<ResourceId, Uint8Array>>;
 }
 
 /** Why an incoming record was left out. */

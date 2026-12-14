@@ -13,7 +13,12 @@ export interface SyncOrder {
     standing: SyncRevision | null,
     checked: () => SyncRecord | null,
   ): SyncRecord | null;
-  submit(key: string, write: SyncUnansweredWrite, previous?: SyncRecord): void;
+  submit(
+    key: string,
+    submissionId: string | undefined,
+    rev: SyncRevision,
+    previous?: SyncRecord,
+  ): void;
   kept(key: string, record: SyncRecord): boolean;
   finish(): SyncServerState | undefined;
 }
@@ -84,12 +89,18 @@ export class ServerOrder implements SyncOrder {
       : (this.state.keptAside.get(key) ?? null);
   }
 
-  submit(key: string, write: SyncUnansweredWrite, previous?: SyncRecord): void {
+  submit(
+    key: string,
+    submissionId: string | undefined,
+    rev: SyncRevision,
+    previous?: SyncRecord,
+  ): void {
+    if (!submissionId) throw new Error('sync: missing submission for a local write');
     // Only the first outstanding edit replaces a confirmed row. Later
     // writes to this key replace provisional values.
     if (!this.unanswered.has(key) && previous && previous.rev.n > 0) this.hold(key, previous);
     this.writes ??= new Map(this.state.unanswered);
-    this.writes.set(key, [...(this.writes.get(key) ?? []), structuredClone(write)]);
+    this.writes.set(key, [...(this.writes.get(key) ?? []), { submissionId, rev: { ...rev } }]);
   }
 
   private hold(key: string, row: SyncRecord): void {
@@ -99,10 +110,10 @@ export class ServerOrder implements SyncOrder {
   }
 
   /** Undefined keeps the local value. Null leaves the key as it was at open. */
-  answer(key: string, opId: string, row: SyncRecord | null): SyncRecord | null | undefined {
+  answer(key: string, submissionId: string, row: SyncRecord | null): SyncRecord | null | undefined {
     const pending = this.unanswered.get(key);
-    if (!pending?.some((write) => write.opId === opId)) return undefined;
-    const remaining = pending.filter((write) => write.opId !== opId);
+    if (!pending?.some((write) => write.submissionId === submissionId)) return undefined;
+    const remaining = pending.filter((write) => write.submissionId !== submissionId);
     this.writes ??= new Map(this.state.unanswered);
     if (remaining.length) {
       this.writes.set(key, remaining);

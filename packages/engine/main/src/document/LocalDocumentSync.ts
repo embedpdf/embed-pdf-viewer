@@ -86,6 +86,11 @@ export class LocalSyncTable {
 
   /** What the answer of job `number` says of the sync: what a local write sent. */
   notice(payload: WorkerResultPayload, number: number): void {
+    if (payload.tag === 'sync.answer') {
+      // Only a committed response reaches this observer. It has no local write to publish.
+      if (payload.written.length) this.publishRemote(generateUuid(), payload.written);
+      return;
+    }
     if (!('sync' in payload) || !payload.sync) return;
     const facts = payload.sync;
     this.unpublished.set(facts.opId, { facts, number });

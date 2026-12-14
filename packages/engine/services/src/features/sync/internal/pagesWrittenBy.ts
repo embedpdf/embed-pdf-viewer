@@ -60,6 +60,10 @@ export function pagesWrittenBy(
       }
       return pages;
     }
+    case 'sync.answer':
+      // The tracker rejects a malformed envelope before any PDF write.
+      if (!Array.isArray(request.answer?.records) || !Array.isArray(request.answer.none)) return [];
+      return pagesOfRecords(request.answer.records, request.answer.none);
     case 'sync.apply':
       return pagesOfRecords(request.records);
     // It writes no annotation of the document as it is: it installs the
@@ -78,15 +82,19 @@ export function pagesWrittenBy(
  * a revision only once its page's keys are read. A record whose keys can't
  * be read makes it every page.
  */
-function pagesOfRecords(records: readonly SyncRecord[]): readonly PageRef[] | 'every' {
+function pagesOfRecords(
+  records: readonly SyncRecord[],
+  none: readonly SyncKey[] = [],
+): readonly PageRef[] | 'every' {
   const pages: PageRef[] = [];
   const add = (key: unknown): boolean => {
     if (!isSyncKey(key)) return false;
     pages.push(pageOfSyncKey(key));
     return true;
   };
+  for (const key of none) if (!add(key)) return 'every';
   for (const record of records) {
-    if (!add(record.key)) return 'every';
+    if (!add(record?.key)) return 'every';
     const data = record.data as {
       readonly reply?: { readonly to: SyncKey } | null;
       readonly parent?: SyncKey | null;

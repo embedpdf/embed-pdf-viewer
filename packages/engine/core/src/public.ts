@@ -277,6 +277,7 @@ export type {
   SyncChangeHandler,
   SyncAnnotation,
   SyncAnswer,
+  SyncSubmission,
   SyncApplyResult,
   SyncBase,
   SyncChange,

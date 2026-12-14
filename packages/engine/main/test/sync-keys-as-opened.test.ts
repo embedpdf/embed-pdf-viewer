@@ -201,9 +201,10 @@ type WriteKind = Extract<WorkerJobRequest, { effect: 'write' | 'contentWrite' }>
 /** A write of one kind, on a document that has done nothing yet. */
 type Write = (doc: LocalDocumentHandle) => Promise<unknown>;
 
-/** Writes the local engine never sends: each must read every page, whatever it names. */
+/** Worker jobs the public handle does not yet send. Check their declared page sets directly. */
 interface NeverSent {
   readonly neverSent: string;
+  readonly pages?: readonly PageRef[];
   readonly request: object;
 }
 
@@ -270,6 +271,18 @@ const WRITES: Record<WriteKind, readonly Write[] | NeverSent> = {
   'annotations.import': [
     (doc) => doc.annotations.import(annotationBundle, { attribution: 'restore' }),
   ],
+  'sync.answer': {
+    neverSent: 'the worker takes server answers before the public open option is available',
+    request: {
+      kind: 'sync.answer',
+      effect: 'write',
+      answer: {
+        records: [{ key: { kind: 'named', page: P1, name: 'only' }, data: null }],
+        none: [{ kind: 'named', page: P2, name: 'twin' }],
+      },
+    },
+    pages: [P2, P1],
+  },
   'sync.apply': [async (doc) => doc.sync.apply(await deleteTwin())],
   'annotations.reorder': [
     (doc) => doc.page(P1).annotations.reorder([named(P1, 'twin', 'twin b')], 'start'),
@@ -413,8 +426,10 @@ describe('doc.sync reads each page as the file opened', () => {
     [WriteKind, (typeof WRITES)[WriteKind]]
   >) {
     if ('neverSent' in writes) {
-      test(`${kind}: never sent locally (${writes.neverSent}); it reads every page`, () => {
-        expect(pagesWrittenBy(writes.request as WorkerJobRequest<never>)).toBe('every');
+      test(`${kind} reads the pages it needs (${writes.neverSent})`, () => {
+        expect(pagesWrittenBy(writes.request as WorkerJobRequest<never>)).toEqual(
+          writes.pages ?? 'every',
+        );
       });
       continue;
     }

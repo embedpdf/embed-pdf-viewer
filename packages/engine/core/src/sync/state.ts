@@ -3,7 +3,7 @@ import type { SyncAnnotation, SyncRecord, SyncRevision } from './types';
 
 /** A local write whose server hasn't answered yet. */
 export interface SyncUnansweredWrite {
-  readonly opId: string;
+  readonly submissionId: string;
   /** What the device sent; never compared with incoming records. */
   readonly rev: SyncRevision;
 }

@@ -2,6 +2,8 @@ import {
   DEFAULT_BUNDLE_LIMITS,
   encodeSyncKey,
   type AnnotationRef,
+  type SyncAnswer,
+  type SyncRecord,
   type PdfCoordinates,
   type RecordedOp,
   type WireAnnotationResources,
@@ -10,6 +12,7 @@ import {
 import { createPdfRuntime, type PdfRuntimeModule } from '@embedpdf/engine-runtime';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 
+import { transferableResources } from '../src/document/bundleResources';
 import { makePng } from './helpers/syncNetwork';
 import { pdf, latin1 } from './helpers/miniPdf';
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
@@ -103,18 +106,31 @@ function open(bytes: Uint8Array, layer?: LayerSource) {
       tracker.writeEnded();
     }
   }
-  const write = (change: Operation[] | ChangeRecord) =>
+  const pending = () => tracker.pendingSubmissions(signal);
+  const settle = (answer: SyncAnswer) => job(() => tracker.answer(answer, signal));
+  const write = (change: Operation[] | ChangeRecord, opId?: string) =>
     job((id) => {
       const result = Array.isArray(change)
         ? changes.apply(change, authority, signal, FILE_SPACE)
         : changes.undo(change, authority, signal, FILE_SPACE);
-      tracker.noteChange(id, result.items, signal, 'file');
-      const sent = tracker.takeLocalWrite()!;
+      tracker.noteChange(opId ?? id, result.items, signal, 'file');
+      const facts = tracker.takeLocalWrite()!;
+      expect(facts).toMatchObject({ enqueued: true, records: [], resources: {}, base: null });
+      const { submissionId, change: sent } = pending().at(-1)!;
       const keys = sent.records.map((row) => row.key);
-      const refuse = () => job(() => tracker.answer(id, keys, { records: [], none: keys }, signal));
-      return { refuse, record: result.record, sent, keys };
+      const answer = (records: readonly SyncRecord[] = []): SyncAnswer => ({
+        format: 'embedpdf/sync-answer',
+        version: 1,
+        base: sent.base,
+        submissionId,
+        records,
+        none: records.length ? [] : keys,
+        resources: {},
+      });
+      const refuse = () => settle(answer()).written;
+      return { refuse, answer, record: result.record, sent, keys, submissionId };
     });
-  return { tracker, write, list, raw, save, job, changes, session };
+  return { tracker, write, list, raw, save, job, changes, session, pending, settle };
 }
 
 describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => {
@@ -155,7 +171,8 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
         expect(doc.list()).toEqual([first, other]);
         if (before) expect(doc.raw(4)).toEqual(before);
         expect(open(bytes, doc.save()).list()).toEqual([first, other]);
-        expect(doc.tracker.snapshot(signal).records).toHaveLength(1);
+        expect(doc.tracker.snapshot(signal).records).toEqual([]);
+        expect(doc.pending()).toHaveLength(1);
       },
     );
   }
@@ -210,7 +227,7 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
           FILE_SPACE,
         );
         doc.tracker.noteChange(id, result.items, signal, 'file');
-        key = encodeSyncKey(doc.tracker.takeLocalWrite()!.records[0]!.key);
+        key = encodeSyncKey(doc.pending()[0]!.change.records[0]!.key);
         expect(doc.tracker.originalOf(key)).toBeDefined();
         throw new Error('dropped');
       }),
@@ -257,7 +274,7 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
     const edit = doc.write([update(before[0]!.ref, 'one')]);
     expect(() =>
       doc.job(() => {
-        doc.tracker.answer(edit.sent.opId, edit.keys, { records: [], none: edit.keys }, signal);
+        doc.tracker.answer(edit.answer(), signal);
         throw new Error('dropped');
       }),
     ).toThrow('dropped');
@@ -376,12 +393,190 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
     resources: { appearance: makePng(8, 4, [0, 0, 255, 255]).slice().buffer },
   });
 
+  test('an answer settles one submission even when a local operation id is reused', () => {
+    const doc = open(fixture());
+    const ref = doc.list()[0]!.ref;
+    const first = doc.write([update(ref, 'one')], 'same');
+    const second = doc.write([update(ref, 'two')], 'same');
+    expect(first.submissionId).not.toBe(second.submissionId);
+    expect(doc.pending().map((s) => s.change.opId)).toEqual(['same', 'same']);
+    expect(doc.tracker.snapshot(signal).records).toEqual([]);
+    const answer = second.answer(second.sent.records);
+    expect(doc.settle(answer)).toEqual({ status: 'settled', written: [] });
+    expect(doc.settle(answer)).toEqual({ status: 'ignored', written: [] });
+    expect(doc.tracker.snapshot(signal).records).toEqual(second.sent.records);
+    expect(doc.pending().map((s) => s.submissionId)).toEqual([first.submissionId]);
+    expect(first.refuse()).toEqual([]);
+    expect(doc.pending()).toEqual([]);
+    expect(doc.list()[0]?.contents).toBe('two');
+    const third = doc.write([update(ref, 'three')], 'same');
+    expect(doc.settle(answer).status).toBe('ignored');
+    expect(doc.pending()[0]?.submissionId).toBe(third.submissionId);
+    expect(doc.tracker.snapshot(signal).records).toEqual(second.sent.records);
+  });
+
+  test('a cancelled middle answer keeps the original delivery order and every byte', () => {
+    const doc = open(fixture());
+    const ref = doc.list()[0]!.ref;
+    doc.write([update(ref, 'one')]);
+    const second = doc.write([update(ref, 'two')]);
+    doc.write([update(ref, 'three')]);
+    const before = doc.pending();
+    expect(() =>
+      doc.job(() => {
+        doc.tracker.answer(second.answer(second.sent.records), signal);
+        throw new Error('dropped');
+      }),
+    ).toThrow('dropped');
+    expect(doc.pending()).toEqual(before);
+    expect(doc.tracker.snapshot(signal).records).toEqual([]);
+    expect(doc.list()[0]?.contents).toBe('three');
+  });
+
+  test('a corrupt deferred row, a wrong base or a partial decision cannot settle a batch', () => {
+    const doc = open(fixture());
+    const [a, b] = doc.list();
+    const first = doc.write([update(a!.ref, 'one'), update(b!.ref, 'other')]);
+    doc.write([update(a!.ref, 'two')]);
+    const before = doc.pending();
+    const visible = doc.list();
+    const answer = first.answer(first.sent.records);
+    const [row, other] = first.sent.records;
+    const invalid = { ...row!, data: { ...row!.data!, rect: 'bad' } } as unknown as SyncRecord;
+    for (const bad of [
+      { ...answer, records: [row!] },
+      { ...answer, records: [row!, row!] },
+      { ...answer, records: [other!, invalid] },
+      {
+        ...answer,
+        records: [
+          { ...row!, data: { ...row!.data!, reply: { type: 'reply' as const, to: row!.key } } },
+          other!,
+        ],
+      },
+    ]) {
+      expect(() => doc.settle(bad)).toThrow();
+      expect(doc.pending()).toEqual(before);
+      expect(doc.list()).toEqual(visible);
+      expect(doc.tracker.snapshot(signal).records).toEqual([]);
+    }
+    const wrong = { ...answer, base: { ...answer.base, layerSha256: 'c'.repeat(64) } };
+    expect(() => doc.settle(wrong)).toThrow(expect.objectContaining({ code: 'Conflict' }));
+    expect(doc.settle(answer).status).toBe('settled');
+    expect(() => doc.settle(wrong)).toThrow(expect.objectContaining({ code: 'Conflict' }));
+    expect(doc.tracker.snapshot(signal).records).toEqual(first.sent.records);
+  });
+
+  test('a server correction at the provisional revision takes effect and is not echoed', () => {
+    const doc = open(fixture());
+    const edit = doc.write([update(doc.list()[0]!.ref, 'pending')]);
+    const row = edit.sent.records[0]!;
+    const confirmed = { ...row, data: { ...row.data!, contents: 'corrected' } };
+    const result = doc.settle(edit.answer([confirmed]));
+    expect(result.written.map((entry) => entry.item.type)).toEqual(['annotations.update']);
+    expect(doc.list()[0]?.contents).toBe('corrected');
+    expect(doc.pending()).toEqual([]);
+    expect(doc.tracker.snapshot(signal).records).toEqual([confirmed]);
+  });
+
+  test('a confirmed deletion is in the snapshot behind a visible undo', () => {
+    const doc = open(fixture());
+    const deletion = doc.write([remove(doc.list()[0]!.ref)]);
+    const undo = doc.write(deletion.record);
+    expect(doc.settle(deletion.answer(deletion.sent.records)).written).toEqual([]);
+    expect(doc.list()).toHaveLength(2);
+    expect(doc.tracker.snapshot(signal).records).toEqual(deletion.sent.records);
+    undo.refuse();
+    expect(doc.list()).toHaveLength(1);
+    expect(doc.pending()).toEqual([]);
+  });
+
+  test('a broadcast is confirmed while the submission stays pending', () => {
+    const doc = open(fixture());
+    const edit = doc.write([update(doc.list()[0]!.ref, 'one')]);
+    doc.job(() => doc.tracker.apply(edit.sent.records, {}, undefined, signal));
+    expect(doc.pending()).toHaveLength(1);
+    expect(doc.tracker.snapshot(signal).records).toEqual(edit.sent.records);
+    expect(edit.refuse()).toEqual([]);
+    expect(doc.list()[0]?.contents).toBe('one');
+  });
+
+  test('pending copies can be transferred without losing the drawing needed for an older answer', () => {
+    const doc = open(fixture());
+    const first = doc.write([stamp()]);
+    const second = doc.write([replaceStamp(doc.list()[2]!.ref)]);
+    const copy = doc.pending();
+    const drawing = Object.values(copy[0]!.change.resources)[0]!;
+    structuredClone(copy, { transfer: [drawing.buffer as ArrayBuffer] });
+    expect(drawing.byteLength).toBe(0);
+    expect(doc.pending()[0]!.change).toEqual(first.sent);
+    const answer = first.answer(first.sent.records);
+    expect(doc.settle(answer).written).toEqual([]);
+    const confirmed = doc.tracker.snapshot(signal);
+    expect(confirmed.records).toEqual(first.sent.records);
+    expect(confirmed.resources).toEqual(transferableResources(first.sent.resources));
+    second.refuse();
+    expect(doc.pending()).toEqual([]);
+    expect(doc.tracker.snapshot(signal)).toEqual(confirmed);
+    expect(doc.settle(answer).status).toBe('ignored');
+  });
+
+  test('answers cannot borrow a different submission’s bytes or supply a bad hash', () => {
+    const doc = open(fixture());
+    const first = doc.write([stamp()]);
+    const second = doc.write([replaceStamp(doc.list()[2]!.ref)]);
+    const answer = second.answer(first.sent.records);
+    const id = Object.keys(first.sent.resources)[0]!;
+    expect(() => doc.settle(answer)).toThrow(expect.objectContaining({ code: 'InvalidArg' }));
+    expect(() => doc.settle({ ...answer, resources: { [id]: new Uint8Array([0]) } })).toThrow(
+      expect.objectContaining({ code: 'InvalidArg' }),
+    );
+    expect(() =>
+      doc.job(() => doc.tracker.apply(first.sent.records, {}, undefined, signal)),
+    ).toThrow(expect.objectContaining({ code: 'InvalidArg' }));
+    expect(doc.pending()).toHaveLength(2);
+    expect(doc.settle({ ...answer, resources: first.sent.resources }).status).toBe('settled');
+    first.refuse();
+    expect(doc.tracker.snapshot(signal).records).toEqual(first.sent.records);
+  });
+
+  test('a full queue rolls back the edit and accepts the same edit once a slot opens', () => {
+    const doc = open(fixture());
+    const ref = doc.list()[0]!.ref;
+    const submit = (text: string) =>
+      doc.job((id) => {
+        const result = doc.changes.apply([update(ref, text)], authority, signal, FILE_SPACE);
+        doc.tracker.noteChange(id, result.items, signal, 'file');
+      });
+    const first = doc.write([update(ref, '0')]);
+    for (let n = 1; n < 1000; n++) submit(String(n));
+    expect(() => submit('retry')).toThrow(
+      expect.objectContaining({
+        code: 'Conflict',
+        details: expect.objectContaining({
+          reason: 'pending-full',
+          limit: 'submissions',
+          max: 1000,
+          used: 1001,
+        }),
+      }),
+    );
+    expect(doc.list()[0]?.contents).toBe('999');
+    expect(doc.pending()).toHaveLength(1000);
+    first.refuse();
+    submit('retry');
+    expect(doc.pending()).toHaveLength(1000);
+    expect(doc.list()[0]?.contents).toBe('retry');
+  }, 30000);
+
   test('a refused replacement restores the last confirmed stamp with its drawing', () => {
     const bytes = fixture();
     const source = open(bytes);
     const { sent } = source.write([stamp()]);
     const doc = open(bytes);
-    doc.job(() => doc.tracker.apply(sent.records, sent.resources, undefined, signal));
+    doc.job(() =>
+      doc.tracker.apply(sent.records, transferableResources(sent.resources), undefined, signal),
+    );
     const before = doc.tracker.snapshot(signal);
     const ref = doc.list()[2]!.ref;
     const pending = doc.write([replaceStamp(ref)]);

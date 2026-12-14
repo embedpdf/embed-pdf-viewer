@@ -1,7 +1,10 @@
 import {
   ANNOTATION_RESOURCE_ROLES,
   DEFAULT_BUNDLE_LIMITS,
+  assertSyncAnswer,
+  assertSyncInput,
   assertWithinLimit,
+  manifestBytesOf,
   EngineError,
   EngineErrorCode,
   annotationKey,
@@ -15,7 +18,6 @@ import {
   planLocalChange,
   planSyncApply,
   planSyncAnswer,
-  type SyncAnswer,
   recordsOf,
   type Annotation,
   type AnnotationRef,
@@ -25,6 +27,8 @@ import {
   type PageRef,
   type PdfCoordinates,
   type ResourceId,
+  type SyncAnswer,
+  type SyncSubmission,
   type SyncApplyResult,
   type SyncAuthorContext,
   type SyncBase,
@@ -46,6 +50,7 @@ import {
   type SyncGone,
   type SyncKeyTable,
 } from './internal/SyncSessionView';
+import { pendingFull, type SyncSubmissions } from './internal/SyncSubmissions';
 import { writeSyncPlan, type SyncWritten } from './internal/writeSyncPlan';
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { sha256HexOf, sha256HexOfFile } from '../../runtime/digest';
@@ -68,7 +73,8 @@ export function syncTrackerOf(session: DocumentSession): SyncTracker | undefined
 /** What one local write sent, for its caller to hand on. */
 export interface SyncLocalWrite {
   readonly opId: string;
-  /** The base is hashed only if a listener will receive the records. */
+  /** Server ordering reports only the commit. The sender reads the payload from the queue. */
+  readonly enqueued?: true;
   readonly base: SyncBase | null;
   readonly records: SyncRecord[];
   readonly resources: Record<ResourceId, ArrayBuffer>;
@@ -542,13 +548,37 @@ export class SyncTracker implements SyncKeyTable {
     };
     const change = recordsOf(read, this.store.state, context);
     this.assign(change.keys);
+    const queue = this.store.submissions;
+    let submissionId: string | undefined;
+    if (queue && change.records.length) {
+      const resources: Record<ResourceId, Uint8Array> = {};
+      for (const [id, bytes] of Object.entries(this.bytesOf(change.records, view, 'retain'))) {
+        const key = id as ResourceId;
+        if (!this.bytes.has(key)) this.bytes.set(key, bytes);
+        resources[key] = new Uint8Array(this.bytes.get(key)!);
+      }
+      submissionId = queue.add(opId, this.base(), change.records, resources);
+    }
     const plan = planLocalChange({
       state: this.store.state,
       change,
-      opId,
+      submissionId,
       document: view,
     });
-    const settled = this.carryOut(plan, view, signal);
+    const settled = this.carryOut(plan, view, signal, { admitting: !!submissionId });
+    if (queue) {
+      if (submissionId || settled.length) {
+        this.pending = {
+          opId,
+          ...(submissionId ? { enqueued: true as const } : {}),
+          base: null,
+          records: [],
+          resources: {},
+          settled,
+        };
+      }
+      return;
+    }
     if ((this.sendsNothing || change.records.length === 0) && settled.length === 0) return;
     this.pending = {
       opId,
@@ -569,18 +599,60 @@ export class SyncTracker implements SyncKeyTable {
 
   // --- records from elsewhere
 
-  /** Reconcile an answer against the keys of the submission in this job's transaction. */
+  private requireSubmissions(): SyncSubmissions {
+    const queue = this.store.submissions;
+    if (!queue)
+      throw new EngineError(EngineErrorCode.InvalidArg, 'sync: this document uses client ordering');
+    return queue;
+  }
+
+  pendingSubmissions(signal: AbortSignal): SyncSubmission[] {
+    throwIfAborted(signal);
+    return this.requireSubmissions().pending();
+  }
+
+  checkBase(expected: SyncBase): void {
+    const actual = this.base();
+    if (
+      actual.sha256 !== expected.sha256 ||
+      actual.sizeBytes !== expected.sizeBytes ||
+      actual.layerSha256 !== expected.layerSha256
+    ) {
+      throw new EngineError(
+        EngineErrorCode.Conflict,
+        'sync: the records belong to another version of the file',
+        { details: { reason: 'other-version', expected, actual } },
+      );
+    }
+  }
+
+  /** A broadcast never settles a submission. Only an answer for this exact base and id can. */
   answer(
-    opId: string,
-    keys: readonly SyncKey[],
     answer: SyncAnswer,
     signal: AbortSignal,
-  ): SyncWritten[] {
+  ): {
+    status: 'settled' | 'ignored';
+    written: SyncWritten[];
+  } {
     throwIfAborted(signal);
+    const queue = this.requireSubmissions();
+    const change = queue.get(answer?.submissionId);
+    assertSyncAnswer(answer, DEFAULT_BUNDLE_LIMITS, change?.resources);
+    this.checkBase(answer.base);
+    if (!change) return { status: 'ignored', written: [] };
     const view = this.view(signal);
-    const plan = planSyncAnswer({ state: this.store.state, document: view, opId, keys, answer });
-    if (answer.resources) this.receiveResources(answer.resources, true, signal);
-    return this.carryOut(plan, view, signal);
+    const plan = planSyncAnswer({
+      state: this.store.state,
+      document: view,
+      submissionId: answer.submissionId,
+      keys: change.records.map((row) => row.key),
+      answer,
+    });
+    this.receiveResources(answer.resources, true, signal);
+    queue.remove(answer.submissionId);
+    // A row held behind another edit must be writable when that later edit settles.
+    const written = this.carryOut(plan, view, signal, { toValidate: answer.records });
+    return { status: 'settled', written };
   }
 
   /** Check authors against the same document the transaction writes. */
@@ -592,7 +664,19 @@ export class SyncTracker implements SyncKeyTable {
     author?: SyncAuthorContext,
   ): SyncApplied {
     this.pending = null;
-    this.receiveResources(resources, !!author, signal);
+    if (this.store.submissions) {
+      if (author)
+        throw new EngineError(
+          EngineErrorCode.InvalidArg,
+          'sync: server rows must be authoritative',
+        );
+      // Broadcasts are self-contained even when this device holds a matching pending resource.
+      const buffers: Record<ResourceId, Uint8Array> = {};
+      for (const [id, bytes] of Object.entries(resources))
+        buffers[id as ResourceId] = new Uint8Array(bytes);
+      assertSyncInput({ base: this.base(), records, resources: buffers });
+    }
+    this.receiveResources(resources, !!author || !!this.store.submissions, signal);
     const view = this.view(signal);
     const plan = planSyncApply({
       state: this.store.state,
@@ -601,12 +685,13 @@ export class SyncTracker implements SyncKeyTable {
       ...(limits ? { limits } : {}),
       ...(author ? { author } : {}),
     });
-    const written = this.carryOut(plan, view, signal, limits);
+    const written = this.carryOut(plan, view, signal, { limits });
     return { result: plan.result, written };
   }
 
   /**
-   * Everything that differs from the file as opened: a record for each key
+   * Server snapshots contain only confirmed rows, including those held behind local edits.
+   * In client order there is a record for each key
    * written since it opened, shown, waiting or deleted, and the bytes they
    * name. What stands at the file's own revision is left out: the file says
    * it already, and such a record never replaces anything.
@@ -656,9 +741,15 @@ export class SyncTracker implements SyncKeyTable {
     plan: SyncPlan,
     view: SyncSessionView,
     signal: AbortSignal,
-    limits = DEFAULT_BUNDLE_LIMITS,
+    options: {
+      limits?: BundleLimits;
+      toValidate?: readonly SyncRecord[];
+      admitting?: boolean;
+    } = {},
   ): SyncWritten[] {
-    const toValidate = plan.result.waiting;
+    const { waiting, keptAside } = plan.result;
+    const toValidate =
+      options.toValidate ?? (keptAside.length ? [...waiting, ...keptAside] : waiting);
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0 || toValidate.length > 0) {
       written = writeSyncPlan({
@@ -680,7 +771,7 @@ export class SyncTracker implements SyncKeyTable {
       });
     }
     this.store.commit(plan);
-    this.keepWaitingBytes(view, limits);
+    this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, !!options.admitting);
     return written;
   }
 
@@ -721,8 +812,8 @@ export class SyncTracker implements SyncKeyTable {
     if (previous && previous.rev.n > 0) {
       // The confirmed drawing may be replaced before it can be held aside.
       if (previous.data && Object.keys(previous.resources).length) {
-        for (const [id, bytes] of Object.entries(this.bytesOf([previous]))) {
-          this.bytes.set(id as ResourceId, bytes);
+        for (const [id, bytes] of Object.entries(this.bytesOf([previous], undefined, 'retain'))) {
+          if (!this.bytes.has(id as ResourceId)) this.bytes.set(id as ResourceId, bytes);
         }
       }
       return;
@@ -732,7 +823,7 @@ export class SyncTracker implements SyncKeyTable {
     const original = captureOriginal(this.runtime, this.session, ref, view, text);
     originals.set(text, original);
     for (const id of Object.values(original.shown.resources)) {
-      if (id) this.bytes.set(id, view.resources.byId[id]!);
+      if (id && !this.bytes.has(id)) this.bytes.set(id, view.resources.byId[id]!);
     }
   }
 
@@ -759,7 +850,7 @@ export class SyncTracker implements SyncKeyTable {
       });
     }
     for (const [id, bytes] of Object.entries(collector?.byId ?? {})) {
-      this.bytes.set(id as ResourceId, bytes);
+      if (!this.bytes.has(id as ResourceId)) this.bytes.set(id as ResourceId, bytes);
     }
   }
 
@@ -767,6 +858,7 @@ export class SyncTracker implements SyncKeyTable {
   private bytesOf(
     records: readonly SyncRecord[],
     view?: SyncSessionView,
+    use: 'retain' | 'transfer' = 'transfer',
   ): Record<ResourceId, ArrayBuffer> {
     const found: Record<ResourceId, ArrayBuffer> = {};
     let collector = view?.resources;
@@ -791,59 +883,75 @@ export class SyncTracker implements SyncKeyTable {
           );
         }
         // A transfer must leave any waiting record's buffer intact.
-        found[id] = this.bytes.get(id) === bytes ? bytes.slice(0) : bytes;
+        found[id] = use === 'transfer' && this.bytes.get(id) === bytes ? bytes.slice(0) : bytes;
       }
     }
     return found;
   }
 
-  /** The PDF holds visible resources. Retain bytes only for records held outside it. */
-  private keepWaitingBytes(view: SyncSessionView, limits: BundleLimits): void {
-    const named = new Set(this.store.waitingResources());
-    const name = (record: SyncRecord) => {
-      for (const id of Object.values(record.resources)) if (id) named.add(id);
-    };
+  /** The PDF owns visible bytes. Everything else names its buffers here once by hash. */
+  private retainResources(view: SyncSessionView, limits: BundleLimits, admitting: boolean): void {
     const state = this.store.state;
-    let retained = 0;
+    const incoming = new Set(this.store.waitingResources());
+    let incomingBytes = state.waitingBytes;
     if (state.server) {
-      for (const record of state.server.keptAside.values()) name(record);
-      for (const [key, original] of this.store.originals!) {
-        const needed = state.server.unanswered.has(key);
-        if (!needed && state.waiting.get(key)?.rev.n !== 0) {
-          this.store.originals!.delete(key);
-          continue;
-        }
-        retained += original.dictionary.byteLength;
-        if (original.removed) {
-          if (this.keyRefs.has(key))
-            this.store.originals!.set(key, { ...original, removed: undefined });
-          else retained += original.removed.capture.byteLength;
-        }
-        for (const id of Object.values(original.shown.resources)) if (id) named.add(id);
+      for (const record of state.server.keptAside.values()) {
+        incomingBytes += manifestBytesOf(record);
+        for (const id of Object.values(record.resources)) if (id) incoming.add(id);
       }
     }
-    assertWithinLimit('annotation', limits, 'resources', named.size);
-    let total = state.waitingBytes;
-    for (const id of named) {
+    assertWithinLimit('annotation', limits, 'resources', incoming.size);
+    const keep = (id: ResourceId) => {
       const bytes = this.bytes.get(id) ?? view.resources.byId[id];
       if (!bytes)
         throw new EngineError(EngineErrorCode.Unknown, `sync: missing retained resource ${id}`);
       assertWithinLimit('annotation', limits, 'resourceBytes', bytes.byteLength);
-      total += bytes.byteLength;
-      assertWithinLimit('annotation', limits, 'bundleBytes', total);
-      this.bytes.set(id, bytes);
+      if (!this.bytes.has(id)) this.bytes.set(id, bytes);
+      return bytes.byteLength;
+    };
+    for (const id of incoming) incomingBytes += keep(id);
+    assertWithinLimit('annotation', limits, 'bundleBytes', incomingBytes);
+    const queue = this.store.submissions;
+    if (queue) {
+      const pending = new Set<ResourceId>();
+      let retained = queue.retain(pending) + this.retainOriginals(pending);
+      let combined = incomingBytes + retained;
+      for (const id of pending) {
+        const size = keep(id);
+        retained += size;
+        if (!incoming.has(id)) combined += size;
+        incoming.add(id);
+      }
+      // Admission counts everything. Reserve the separate inbound bundle allowance
+      // for answers, so a full queue can still receive a correction and drain.
+      const used = admitting ? combined : retained;
+      if (used > limits.bundleBytes) pendingFull('bundleBytes', limits.bundleBytes, used);
     }
-    if (retained && total + retained > limits.bundleBytes) {
-      throw new EngineError(EngineErrorCode.Conflict, 'sync: no room for an original annotation', {
-        details: {
-          reason: 'pending-full',
-          limit: 'bundleBytes',
-          max: limits.bundleBytes,
-          used: total + retained,
-        },
-      });
+    for (const id of [...this.bytes.keys()]) if (!incoming.has(id)) this.bytes.delete(id);
+  }
+
+  private retainOriginals(named: Set<ResourceId>): number {
+    const { state, originals } = this.store;
+    if (!originals || !state.server) return 0;
+    const positions = new Set<ReadonlyMap<string, number>>();
+    let retained = 0;
+    for (const [key, original] of originals) {
+      if (!state.server.unanswered.has(key) && state.waiting.get(key)?.rev.n !== 0) {
+        originals.delete(key);
+        continue;
+      }
+      retained += original.dictionary.byteLength + manifestBytesOf(original.shown);
+      if (original.removed) {
+        if (this.keyRefs.has(key)) originals.set(key, { ...original, removed: undefined });
+        else {
+          retained += original.removed.capture.byteLength;
+          positions.add(original.removed.positions);
+        }
+      }
+      for (const id of Object.values(original.shown.resources)) if (id) named.add(id);
     }
-    for (const id of [...this.bytes.keys()]) if (!named.has(id)) this.bytes.delete(id);
+    for (const order of positions) retained += manifestBytesOf([...order]);
+    return retained;
   }
 }
 

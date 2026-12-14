@@ -31,7 +31,7 @@ describe('planSyncAnswer', () => {
     expect(() =>
       planSyncAnswer({
         state: peer.state,
-        opId: local.opId,
+        submissionId: local.opId,
         keys: [decodeSyncKey(NOTE)!],
         answer: { records: [row(7, 'remote')], none: [] },
         document: peer.view,
@@ -81,7 +81,7 @@ describe('planSyncAnswer', () => {
     const change = device.update(NOTE, { contents: 'mine' })!;
     const input = {
       state: device.state,
-      opId: change.opId,
+      submissionId: change.opId,
       keys: [decodeSyncKey(NOTE)!],
       document: device.view,
     };
@@ -94,6 +94,32 @@ describe('planSyncAnswer', () => {
         answer: { records: [{ ...row(1, 'x'), rev: { n: 0, session: '' } }], none: [] },
       }),
     ).toThrow(expect.objectContaining({ code: EngineErrorCode.InvalidArg }));
+  });
+
+  it('rejects repeated, extra and conflicting answers before consuming any key', () => {
+    const device = answered();
+    const local = device.update(NOTE, { contents: 'pending' })!;
+    const key = decodeSyncKey(NOTE)!;
+    const other = decodeSyncKey('named:3:extra')!;
+    const stored = row(2, 'server');
+    for (const answer of [
+      { records: [stored, stored], none: [] },
+      { records: [stored], none: [key] },
+      { records: [], none: [key, key] },
+      { records: [stored], none: [other] },
+      { records: [], none: [other] },
+    ]) {
+      expect(() =>
+        planSyncAnswer({
+          state: device.state,
+          submissionId: local.opId,
+          keys: [key],
+          answer,
+          document: device.view,
+        }),
+      ).toThrow(expect.objectContaining({ code: EngineErrorCode.InvalidArg }));
+    }
+    expect(device.state.server!.unanswered.size).toBe(1);
   });
 
   it('removes an annotation the change made when the server has no row for it', () => {
@@ -129,7 +155,7 @@ describe('planSyncAnswer', () => {
     const refuse = (opId: string) =>
       planSyncAnswer({
         state: device.state,
-        opId,
+        submissionId: opId,
         keys,
         answer: { records: [], none: keys },
         document: {
@@ -153,7 +179,7 @@ describe('planSyncAnswer', () => {
     device.answer(second.opId, { records: [row(2, 'two')], none: [] });
     const again = planSyncAnswer({
       state: device.state,
-      opId: first.opId,
+      submissionId: first.opId,
       keys: [decodeSyncKey(NOTE)!],
       answer: { records: [row(1, 'one')], none: [] },
       document: device.view,
