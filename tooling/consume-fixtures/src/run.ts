@@ -199,6 +199,7 @@ const FIXTURES: Fixture[] = [
   {
     name: 'tsc-nodenext',
     packages: [
+      '@cloudpdf/engine',
       '@embedpdf/core-geometry',
       '@embedpdf/engine-core',
       '@embedpdf/engine',
