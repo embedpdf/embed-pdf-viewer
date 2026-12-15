@@ -12,8 +12,8 @@ appears on Alice's screen.
 
 Each device sends the annotation changes made on it and applies the changes made on the
 others. You bring the connection, such as a WebSocket or your own API, and decide who may
-change what. The engine works out what to send, and applies what arrives in the right order,
-however late or out of order it comes.
+change what. The engine compares revisions and resolves links. Your app handles delivery
+and retries.
 
 Sync covers annotations: highlights, notes and replies, shapes, stamps and the other kinds on
 the [annotations](/docs/engine/annotations) pages. Form fields travel with
@@ -65,13 +65,16 @@ sync.onChange((change) => socket.send(stringifySyncChange(change)));
 
 // Apply what changes on the others.
 socket.on('change', async ({ text, sender }) => {
-  await sync.apply(await parseSyncChange(text), {
-    author: { identity: { userId: sender.id }, scope: sender.scope },
-  });
+  const author = { identity: { userId: sender.id }, scope: sender.scope };
+  const result = await sync.apply(await parseSyncChange(text), { author });
+  if (result.waiting.length || result.dropped.some((d) => d.reason === 'waiting-full')) {
+    await inbox.keep({ text, author });
+  }
 });
 ```
 
-That's all a live review needs.
+Here `socket` and `inbox` belong to your app. The inbox keeps the original message and its
+authenticated author so you can replay it after a restart. A durable message log can do the same.
 
 ### Send your changes
 
@@ -85,7 +88,18 @@ subscribed aren't sent either: `sync.snapshot()` has them.
 `author` is the person who made the change. Take it from your server's login of the sender,
 never from the message itself. The device checks the change as if that person had made it
 there: a user who may only edit their own annotations can't delete Bob's through sync either.
-What isn't allowed is left out, and listed in `result.dropped`.
+Check the result even when `apply()` succeeds. One call can accept some rows and drop others.
+
+| Result | What to do |
+| :----- | :--------- |
+| `applied` or `superseded` | No retry is needed for this revision. |
+| `waiting` | The engine keeps the row and checks it again when the missing parent or ownership information arrives. Keep the original message for recovery. |
+| `dropped` with `waiting-full` | The engine left this row out and kept any earlier revision. Save the message and retry after a dependency arrives or space opens up for that writer. |
+| Other `dropped` reasons | Check the record and the writer's permissions. Repeated delivery cannot fix an invalid record. |
+
+If you track a position in a stream, save the accepted changes and anything you need to
+replay before advancing it. Let later messages through once you've saved that work. The
+missing parent may be in the next message. If the call fails, keep your previous position.
 
 Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
 each annotation.
@@ -102,10 +116,15 @@ const text = stringifySyncSnapshot(await sync.snapshot()); // save this text
 await sync.apply(await parseSyncSnapshot(text)); // after opening the same file again
 ```
 
-The snapshot has every annotation that changed since the file was opened, deleted ones
-included: their records (`data: null`) stop a late change from bringing an annotation back.
-The text carries stamp images and attached files as base64, and parsing checks each one. Apply
-your own stored data without an `author`, so it keeps who wrote each annotation.
+The snapshot holds accepted changes, including replies waiting for a parent and deleted rows
+(`data: null`) that stop a late change from bringing an annotation back. It omits dropped rows
+and edits still waiting for proof of ownership. The text carries stamp images and attached
+files as base64, and parsing checks each one.
+
+Load all parts of your trusted snapshot without an `author` before applying live changes.
+This keeps each writer's attribution. Then replay outstanding messages with their original
+bytes and authenticated `author`, including the same scope and name prefix. Repeating an
+accepted revision is safe. Never apply a snapshot from multiple writers as one person's edits.
 
 To keep a shared copy on a server instead, store the latest record of each annotation, one row
 per `key`, and apply them all the same way when a device opens the document.
@@ -116,6 +135,27 @@ A change can arrive late, twice or out of order: a record never replaces a newer
 edit can arrive before the annotation it edits, as between peers with no server in between, give
 each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the same prefix
 as `author.namePrefix` when you apply Alice's changes. No prefix may start with another one.
+
+### When replies have to wait
+
+If Alice's reply arrives before Bob's note, the engine can keep it until the note arrives.
+Deleting the note hides its replies, even when a writer is at their limit. Undoing the delete
+brings back every reply that hasn't itself been deleted.
+
+With an `author`, each writer has a separate allowance per document, keyed by
+`author.identity.userId`. Changing sessions, groups or prefixes keeps the same allowance.
+An editor who changes someone else's reply uses the editor's allowance. The engine checks
+which new rows still need to wait after resolving links in the batch.
+
+| Why a new row has to wait | What counts toward that writer's limit |
+| :------------------------ | :--------------------------------------- |
+| A link is missing, or ownership is uncertain | Unresolved links and edits awaiting ownership checks. A chain through the writer's own replies counts if it ends at a missing link or loops back. |
+| The target is known but unavailable, such as a deleted note | All of that writer's waiting rows, including hidden replies and edits awaiting ownership checks. |
+
+Only growth past a [limit](#size-limits) can cause `waiting-full`. For example, if Bob
+deletes a thread with 10,000 of Alice's replies, the engine keeps all of them. Alice can
+still send an early reply to a different note. A new reply to the deleted note may need
+a retry after Bob restores it. Other writers keep their own allowances throughout.
 
 ## Server mode
 
@@ -176,10 +216,13 @@ The text says which version of the format it's in. When your server runs a newer
 device, `parseSyncSnapshot` fails with reason `unsupported-version` before it reads any rows.
 Keep your place in the stream, and ask the user to update the app.
 
-A device that joins later loads all the server's rows for the document, applies them, then
-applies what the server accepts after that, in order. Move your place in the stream on only
-after each `apply()` succeeds. Applying rows from others leaves this device's own waiting
-changes waiting, until their answers arrive.
+A device that joins later loads all the server's rows, then follows the stream in order.
+Advance the saved position only after applying and saving the rows. If either step fails
+or a row is dropped, check the reason before resuming from the last saved position.
+
+A confirmed reply can wait for a deleted parent without using a client writer's allowance.
+A row in `keptAside` waits for the server to answer a local edit to the same annotation.
+Both are safe to advance past once saved.
 
 `sync.snapshot()` holds the rows the server accepted, not the edits still waiting. If an answer
 is lost, send the change again with the same `submissionId`: the server gives the answer it
@@ -255,6 +298,10 @@ async function submit(user, documentId, submissionId, body) {
 - Key each saved answer by the document, its file (`base`) and the `submissionId`. The same ID
   with a different body fails. Keep the saved answer as long as a device might retry.
 - Check who sent it on a retry too.
+- If you limit the size of a document, check growth in the same transaction before accepting
+  the change. `reconcileSyncChange` can work with just the affected rows, so it cannot enforce
+  a document-wide limit for you. Decide linked edits together, save the decision for retries
+  and broadcast only accepted rows.
 - You can load just the rows and originals of the keys in the change and their parents (the
   comment a reply answers, a popup's note), by both their old and their new links.
 - A change that can't be valid, such as a reply to itself or a resource that doesn't match its
@@ -391,7 +438,8 @@ editor, or returns `null` when another one has it. The reservation has three met
 
 Keep the order of rows as they were added: an update keeps its place, a row set to `null` is
 removed, and adding it again puts it last. A deleted annotation's row (`data: null`) keeps its
-place. Order decides which annotation is on top. Load waiting changes by their `position`, and
+place. Order affects which annotation is on top. An early reply appears when its parent
+becomes available. Load waiting changes by their `position`, and
 keep each one's records and resources in their order, so a retry sends the same body. Save rows,
 resources and the header in one transaction.
 
@@ -399,6 +447,30 @@ Test your storage with `runSyncStorageConformance(runner, { label, makeStorage }
 `@embedpdf/engine-core/conformance`. Pass your test runner's `describe`, `test`, `expect`,
 `beforeAll` and `afterAll`. `makeStorage(testId, userId)` returns a new, empty store for that
 user.
+
+## Size limits
+
+| Size | One transfer | One checked writer's waiting allowance |
+| :--- | -----------: | --------------------------------------: |
+| Records | 10,000 | 10,000 |
+| Manifest (UTF-8 JSON) | 16 MiB | 16 MiB |
+| Distinct resource IDs | 2,000 | 2,000 |
+| Manifest plus resource bytes | 50 MiB | 50 MiB |
+
+Each `apply()` and each encoded message must fit one transfer. Split a large snapshot before
+encoding it. Keep the same `base` and record order, and include exactly the resources each
+part needs. A transfer over the limit fails with `PayloadTooLarge`.
+
+A shared file counts once per transfer and once per writer. An edit awaiting an ownership
+check also counts the saved author information. Trusted loads, server answers and offline
+recovery keep accepted rows even if the total exceeds one writer's allowance. Memory use
+can grow with the number of writers, hidden replies and files. Control who can write and
+how much data you accept.
+
+Server mode has a separate queue for up to 1,000 unanswered local submissions and 50 MiB,
+including the data needed to restore edits if the server refuses them. Hidden replies alone
+don't fill it. If an edit fails with `Conflict` and reason `pending-full`, send pending
+submissions, apply their answers and retry the edit.
 
 ## Good to know
 
@@ -411,11 +483,6 @@ user.
   changes in separate batches: a batch with both fails with reason `mixed-base-change`.
 - A signature starts sync over on the signed file. With `syncStorage`, open the signed file
   again; the old saved state stays until you discard it.
-- Server mode holds up to 1,000 waiting changes and 50 MB. When it's full, an edit fails with
-  `Conflict` and reason `pending-full`: send what's waiting and try again.
-- One `apply()`, and one text from the `stringify` helpers, holds at most 10,000 records and
-  50 MB of files. Split a bigger snapshot into parts, each with the files its records name, and
-  apply them in turn.
 - Form fields and the stacking order of annotations aren't synced.
 - `sync.keyOf(ref)` and `sync.refOf(key)` turn an annotation's ref into its key, the same on
   every device, and back.
