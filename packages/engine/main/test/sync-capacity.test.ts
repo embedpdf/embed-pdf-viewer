@@ -12,7 +12,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 
 import { SyncRecordStore } from '../../services/src/features/sync/internal/SyncRecordStore';
 import { SyncSessionView } from '../../services/src/features/sync/internal/SyncSessionView';
-import { LocalEngine, type LocalDocumentHandle } from '../src/index';
+import {
+  EngineError,
+  EngineErrorCode,
+  LocalEngine,
+  parseSyncChange,
+  stringifySyncChange,
+  type LocalDocumentHandle,
+} from '../src/index';
 import { clientSync } from './helpers/syncHandles';
 import { annotationsByKey, sortedSnapshot, syncFile } from './helpers/syncNetwork';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
@@ -96,7 +103,7 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       { author },
     );
 
-  test('a complex checked transfer fails atomically and can be delivered in smaller batches', async () => {
+  async function complexTransfer() {
     limits.items = 9;
     const doc = await open('Reader');
     const ana = reviewer('Ana');
@@ -110,6 +117,11 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       return { ...next, rev: { ...next.rev, n: next.rev.n + 1 } };
     });
     const visible = row('Ana:visible', undefined, true);
+    return { doc, ana, visible, chain };
+  }
+
+  test('a complex checked transfer fails atomically and can be delivered in smaller batches', async () => {
+    const { doc, ana, visible, chain } = await complexTransfer();
     const before = await doc.sync.snapshot();
     const shown = await annotationsByKey(doc, file.page);
     await turn();
@@ -133,6 +145,52 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
     );
     expect(await doc.sync.refOf(visible.key)).not.toBeNull();
     expect((await doc.sync.snapshot()).resources).toEqual(source.resources);
+  });
+
+  test('another writer can continue before a deferred change is replayed with its author', async () => {
+    const { doc, ana, visible, chain } = await complexTransfer();
+    const sync = clientSync(doc);
+    const text = stringifySyncChange({
+      format: 'embedpdf/sync',
+      version: 1,
+      opId: 'ana-replies',
+      base: source.base,
+      records: [visible, ...chain],
+      resources: source.resources,
+    });
+    const inbox: { text: string; author: SyncAuthor }[] = [];
+    const change = await parseSyncChange(text);
+    try {
+      await sync.apply(change, { author: ana });
+    } catch (error) {
+      if (
+        !EngineError.is(error, EngineErrorCode.PayloadTooLarge) ||
+        error.details?.reason !== 'sync-too-complex'
+      )
+        throw error;
+      inbox.push(structuredClone({ text, author: ana }));
+    }
+    expect(inbox).toHaveLength(1);
+    const note = row('Bob:note');
+    expect((await send(doc, reviewer('Bob'), note)).applied).toEqual([note]);
+    expect(await sync.refOf(note.key)).not.toBeNull();
+    expect(await sync.refOf(visible.key)).toBeNull();
+
+    // The parent arrives later in the stream. The original change can now fit intact.
+    const root = row('Ana:gone');
+    const restored = { ...root, rev: { ...root.rev, n: root.rev.n + 1 } };
+    expect((await send(doc, ana, restored)).applied).toEqual([restored]);
+    const saved = inbox[0]!;
+    const result = await sync.apply(await parseSyncChange(saved.text), { author: saved.author });
+    expect(result.applied).toEqual([visible, ...chain]);
+    expect(result.dropped).toEqual([]);
+    const snapshot = await sync.snapshot();
+    expect(snapshot.resources).toEqual(source.resources);
+    for (const record of [visible, ...chain, note]) {
+      expect(await sync.refOf(record.key)).not.toBeNull();
+      const stored = snapshot.records.find((r) => r.data?.nm === record.data!.nm);
+      expect(stored?.data?.userId).toBe(record === note ? 'Bob' : 'Ana');
+    }
   });
 
   test('loads a trusted client snapshot larger than the encoded manifest limit', async () => {
