@@ -54,8 +54,8 @@ const RESOURCE_ENTRY_CHARACTERS = 81;
 const ENVELOPE_CHARACTERS = 512;
 
 /**
- * Trusted client imports check the envelope and let the planner drop individual
- * records. Checked and server imports validate the whole manifest before copying.
+ * All transfers must fit on their own. Trusted client imports let the planner
+ * drop individual records. Checked and server imports validate the whole manifest.
  */
 export function assertSyncInput(
   input: SyncChange | SyncSnapshot,
@@ -67,8 +67,13 @@ export function assertSyncInput(
   const payload =
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
   assertEnvelope(payload, input);
-  if (check === 'envelope') return;
-  assertManifest(payload, input, sizesOf(payload, input.resources), DEFAULT_BUNDLE_LIMITS);
+  const sizes = sizesOf(payload, input.resources);
+  if (check === 'envelope') {
+    if (!Array.isArray(input.records)) invalid(payload, 'records is not a list');
+    transferBytes(payload, { records: input.records, none: [] }, sizes, DEFAULT_BUNDLE_LIMITS);
+    return;
+  }
+  assertManifest(payload, input, sizes, DEFAULT_BUNDLE_LIMITS);
 }
 
 /**
@@ -260,6 +265,24 @@ function assertEnvelope(
     invalid(payload, 'missing submission id');
 }
 
+function transferBytes(
+  payload: Payload,
+  manifest: { records: readonly unknown[]; none: readonly unknown[]; [field: string]: unknown },
+  sizes: ReadonlyMap<string, number>,
+  limits: BundleLimits,
+): number {
+  withinLimit(payload, limits, 'items', manifest.records.length + manifest.none.length);
+  withinLimit(payload, limits, 'resources', sizes.size);
+  let bytes = manifestBytesOf(manifest);
+  withinLimit(payload, limits, 'manifestBytes', bytes);
+  for (const size of sizes.values()) {
+    withinLimit(payload, limits, 'resourceBytes', size);
+    bytes += size;
+  }
+  withinLimit(payload, limits, 'bundleBytes', bytes);
+  return bytes;
+}
+
 /**
  * Everything but the resources' bytes, given their sizes by id: the
  * envelope, the limits, each record's shape, and that records and
@@ -284,9 +307,8 @@ function assertManifest(
   const none = payload === 'answer' ? value.none : [];
   if (!Array.isArray(none)) invalid(payload, 'none is not a list');
 
-  withinLimit(payload, limits, 'items', records.length + none.length);
-  withinLimit(payload, limits, 'resources', sizes.size);
-  let bytes = manifestBytesOf(
+  let bytes = transferBytes(
+    payload,
     payload === 'answer'
       ? {
           format: value.format,
@@ -297,13 +319,9 @@ function assertManifest(
           none,
         }
       : { records, none },
+    sizes,
+    limits,
   );
-  withinLimit(payload, limits, 'manifestBytes', bytes);
-  for (const size of sizes.values()) {
-    withinLimit(payload, limits, 'resourceBytes', size);
-    bytes += size;
-  }
-  withinLimit(payload, limits, 'bundleBytes', bytes);
 
   const named = new Set<string>();
   for (const [index, record] of records.entries()) {

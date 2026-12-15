@@ -12,9 +12,13 @@ import { assertSyncInput, assertSyncRecordResources, assertSyncVersion } from '.
 import { syncDraftOf } from './draft';
 import { encodeSyncKey, pageOfSyncKey } from './key';
 import { SyncPlanner, type SyncPlan } from './plan';
-import { emptySyncState, type SyncDocumentView } from './state';
 import { problemOf, syncLinksOf } from './recordChecks';
-import type { SyncServerState, SyncUnansweredWrite } from './state';
+import {
+  emptySyncState,
+  type SyncDocumentView,
+  type SyncServerState,
+  type SyncUnansweredWrite,
+} from './state';
 import { SYNC_CHANGE_FORMAT, type SyncBase, type SyncChange, type SyncRecord } from './types';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -237,7 +241,8 @@ function validateCheckpoint(input: unknown, context: SyncCheckpointContext): Che
 
 /**
  * Rebuild waiting links on the clean opening file in stored order. A checkpoint may cover
- * many transfers. Each row has already passed validation, and waiting limits still apply.
+ * many transfers. Each row has already passed validation. A child can precede its
+ * parent anywhere in the generation.
  * Install the server indexes only after planning so a provisional edit cannot block itself.
  */
 export function planSyncCheckpoint(

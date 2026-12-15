@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -170,6 +171,22 @@ describe('server checkpoint', () => {
     }));
     const checked = readSyncCheckpoint({ ...copy, effective }, context);
     expect(planSyncCheckpoint(checked, document).accepted.size).toBe(effective.length);
+  });
+
+  it('restores children saved before their parent even when temporary waits exceed a transfer', () => {
+    const children = Array.from({ length: DEFAULT_BUNDLE_LIMITS.items + 1 }, (_, i) => ({
+      ...row,
+      key: { kind: 'named' as const, page: row.data!.page, name: 'child-' + i },
+      data: { ...row.data!, reply: { type: 'reply' as const, to: row.key } },
+    }));
+    const checked = readSyncCheckpoint(
+      { ...saved(), effective: [...children, row], pending: [], keptAside: [] },
+      context,
+    );
+    const plan = planSyncCheckpoint(checked, document);
+    expect(plan.writes).toHaveLength(children.length + 1);
+    expect(plan.pending.waitingCount).toBe(0);
+    expect(plan.pending.waitingBytes).toBe(0);
   });
 
   it('counts shared bytes once for pending writes and allows a larger confirmed history', () => {

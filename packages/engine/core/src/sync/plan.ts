@@ -120,9 +120,8 @@ export interface SyncApplyInput {
  * key string sorts first, and the others wait. Records for an annotation
  * with an unanswered local write are kept aside.
  *
- * `PayloadTooLarge` when there are more records than `limits.items` or
- * removing an annotation would lose a child already accepted. A new
- * record with no room to wait is dropped as `waiting-full`. An invalid or
+ * `PayloadTooLarge` when there are more records than `limits.items`.
+ * A checked input with no room to wait is dropped as `waiting-full`. An invalid or
  * unauthorized record is dropped with a reason. An author without a user
  * id is refused with `InvalidArg`.
  */
@@ -297,7 +296,7 @@ export class SyncPlanner {
     const effective = this.order.receive(key, record, this.standingOf(key), () =>
       author ? this.check(key, record, author) : record,
     );
-    if (effective) this.accept(key, effective, record);
+    if (effective) this.accept(key, effective, author ? record : undefined);
   }
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
@@ -317,10 +316,11 @@ export class SyncPlanner {
 
   /**
    * Make `record` what stands for `key`, whatever stood before: shown
-   * when it can be, waiting otherwise. Only a new incoming record may
-   * be dropped at capacity. Recovery of a file row uses revision zero.
+   * when it can be, waiting otherwise. Only checked inputs compete for
+   * room. Confirmed rows and children hidden by a delete already belong
+   * to the document, even when they arrive before their parent.
    */
-  accept(key: string, record: SyncRecord, submitted?: SyncRecord): void {
+  accept(key: string, record: SyncRecord, checkedInput?: SyncRecord): void {
     const shown = this.overlay.isShown(key);
     const data = record.data;
     if (data === null) {
@@ -333,8 +333,8 @@ export class SyncPlanner {
     }
     const placement = this.placementOf(key, data);
     if (placement === WAITS) {
-      if (submitted && !this.hasRoomToWait(key, record)) {
-        this.dropped.push({ record: submitted, reason: 'waiting-full' });
+      if (checkedInput && !this.hasRoomToWait(key, record)) {
+        this.dropped.push({ record: checkedInput, reason: 'waiting-full' });
         return;
       }
       this.accepted.set(key, record);
@@ -485,7 +485,7 @@ export class SyncPlanner {
   }
 
   /** Whether one more record, or this one in place of the key's, stays within the limits. */
-  hasRoomToWait(key: string, record: SyncRecord): boolean {
+  private hasRoomToWait(key: string, record: SyncRecord): boolean {
     const replacing = this.waitingOf(key);
     const count = this.waitingCount + (replacing ? 0 : 1);
     const bytes =
@@ -494,17 +494,6 @@ export class SyncPlanner {
   }
 
   wait(key: string, record: SyncRecord): void {
-    // An incoming record can be refused before acceptance. Once it stands,
-    // a delete that cannot retain it must fail as a whole.
-    if (!this.hasRoomToWait(key, record)) {
-      throw new EngineError(
-        EngineErrorCode.PayloadTooLarge,
-        'sync: no room to retain a removed annotation',
-        {
-          details: { reason: 'waiting-full' },
-        },
-      );
-    }
     this.unwait(key);
     if (!this.recordOf(key)) this.accepted.set(key, record);
     this.waiting.set(key, record);

@@ -4,6 +4,7 @@ import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { answeredRecordOf, planSyncAnswer } from '../../src/sync/answer';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
 import type { SyncRecord } from '../../src/sync/types';
+import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
 import { SimDevice, SimFile } from '../helpers/syncDevices';
 
 const NOTE = 'named:3:file-note';
@@ -24,6 +25,23 @@ const row = (n: number, contents: string): SyncRecord => ({
 const answered = () => new SimDevice('me', new SimFile(), true);
 
 describe('planSyncAnswer', () => {
+  it('settles a correction that hides more children than one transfer can hold', () => {
+    const device = answered();
+    const local = device.update(NOTE, { contents: 'pending' })!;
+    const deletion = { ...row(2, ''), data: null };
+    const plan = planSyncAnswer({
+      state: device.state,
+      submissionId: local.opId,
+      keys: [deletion.key],
+      answer: { records: [deletion], none: [] },
+      document: device.view,
+      limits: { ...DEFAULT_BUNDLE_LIMITS, items: 1 },
+    });
+    expect(plan.pending.server!.unanswered.size).toBe(0);
+    expect(plan.pending.waitingCount).toBe(2);
+    expect(plan.accepted.get(NOTE)).toEqual(deletion);
+  });
+
   it('keeps client state free of server queues and rejects a server answer', () => {
     const client = new SimDevice('me', new SimFile(), false);
     const local = client.update(NOTE, { contents: 'local' })!;

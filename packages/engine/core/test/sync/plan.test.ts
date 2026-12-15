@@ -132,8 +132,44 @@ describe('planSyncApply', () => {
     ).toThrow(expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }));
   });
 
-  it('drops what would wait once the waiting records reach the limits, as waiting-full', () => {
+  it.each(['client', 'server'] as const)(
+    'keeps every trusted %s row across transfers at the waiting limit',
+    (order) => {
+      const on = new SimDevice('me', new SimFile(), order === 'server');
+      const tables = deviceTables();
+      const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 2 };
+      const parent = record('named:3:missing', [1, 's']);
+      const children = ['a', 'b', 'c'].map((name) =>
+        record(`named:3:${name}`, [1, 's'], replyTo('named:3:missing')),
+      );
+      const other = record('named:3:other', [1, 's']);
+      let state = on.state;
+      const deliver = (records: SyncRecord[]) => {
+        const plan = planSyncApply({ state, records, document: on.view, limits });
+        state = commitSyncPlan(tables, plan);
+        expect(plan.result.dropped).toEqual([]);
+        return plan;
+      };
+      expect(deliver(children.slice(0, 2)).result.waiting).toHaveLength(2);
+      expect(deliver([other, children[2]!]).result).toMatchObject({
+        applied: [other],
+        waiting: [children[2]],
+      });
+      expect(state.waitingCount).toBe(3);
+      expect(deliver([parent]).writes).toHaveLength(4);
+      expect(state.waitingCount).toBe(0);
+      expect(state.waitingBytes).toBe(0);
+      expect(state.records.size).toBe(5);
+    },
+  );
+
+  it('drops a checked input that exceeds the waiting limits as waiting-full', () => {
     const on = device();
+    const author = {
+      author: { identity: { userId: 'writer' }, scope: ['*'] },
+      permissionFlags: permissionFlagsOf(null),
+      protection: null,
+    };
     const tables = deviceTables();
     let state: SyncState = on.state;
     const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 3 };
@@ -142,6 +178,7 @@ describe('planSyncApply', () => {
       const plan = planSyncApply({
         state,
         records: [record(`named:3:${name}`, [1, 's'], replyTo('named:3:absent'))],
+        author,
         document: on.view,
         limits,
       });
@@ -162,6 +199,7 @@ describe('planSyncApply', () => {
       ],
       document: on.view,
       limits: tight,
+      author,
     });
     expect(big.result.dropped.map((drop) => drop.reason)).toEqual(['waiting-full']);
   });

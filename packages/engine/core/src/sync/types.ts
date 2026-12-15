@@ -189,7 +189,7 @@ export type SyncDropReason =
   | 'permission-denied'
   /** Applied as an author, and a signature in the document forbids changing annotations. */
   | 'protected-document'
-  /** It would wait, and the records waiting already reach the limits. */
+  /** A checked input needs more room to wait than the limits allow. */
   | 'waiting-full';
 
 export interface SyncDrop {

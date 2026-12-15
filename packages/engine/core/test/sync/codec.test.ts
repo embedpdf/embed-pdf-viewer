@@ -66,6 +66,19 @@ const tooLarge = (limit: string) =>
   });
 
 describe('assertSyncInput', () => {
+  it('bounds a trusted transfer while leaving individual record decisions to the planner', async () => {
+    const input = await change();
+    const invalidRow = { ...input.records[0]!, type: 'unknown' } as never;
+    expect(() => assertSyncInput({ ...input, records: [invalidRow] }, 'envelope')).not.toThrow();
+    const chunk = new Uint8Array(1024 * 1024);
+    const resources = Object.fromEntries(
+      Array.from({ length: 51 }, (_, n) => ['sha256-' + n.toString(16).padStart(64, '0'), chunk]),
+    );
+    expect(() => assertSyncInput({ ...input, resources }, 'envelope')).toThrow(
+      tooLarge('bundleBytes'),
+    );
+  });
+
   it('identifies an unsupported version before checking version-specific fields', async () => {
     const future = { format: 'embedpdf/sync', version: 2, extra: true };
     const error = expect.objectContaining({
