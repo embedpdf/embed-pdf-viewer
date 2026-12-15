@@ -243,9 +243,10 @@ describe('a reply removed in the batch that edited it', () => {
 });
 
 describe('transferring resources that wait for a parent', () => {
-  test('a trusted restore can span transfers while new checked waits still have a byte limit', async () => {
+  test('each writer can retain a file even when another writer has filled their byte limit', async () => {
     const from = await openCopy('from', 'from');
     const to = await openCopy('to', 'to');
+    const restored = await openCopy('restored', 'restored');
     try {
       const sent = listen(from);
       const page = from.page(pageRef).annotations;
@@ -269,24 +270,38 @@ describe('transferring resources that wait for a parent', () => {
       expect((await sync.apply(first!, { author })).waiting).toHaveLength(1);
       const before = await sync.snapshot();
       nextLimits = { bundleBytes: 16 * 1024 };
-      await expect(sync.apply(second!, { author })).rejects.toMatchObject({
-        code: EngineErrorCode.PayloadTooLarge,
-        details: { limit: 'bundleBytes' },
-      });
+      expect((await sync.apply(second!, { author })).dropped).toEqual([
+        { record: second!.records[0], reason: 'waiting-full' },
+      ]);
       expect(await sync.snapshot()).toEqual(before);
       nextLimits = { bundleBytes: 16 * 1024 };
-      expect((await sync.apply(second!)).waiting).toHaveLength(1);
+      const other = { identity: { userId: 'other' }, scope: ['*'] };
+      expect((await sync.apply(second!, { author: other })).waiting).toHaveLength(1);
       const together = (await from.sync.snapshot()).resources;
       expect(Object.keys(together)).toHaveLength(2);
       expect((await sync.snapshot()).resources).toEqual(together);
-      await sync.apply(parent!);
-      for (const reply of [first!, second!]) {
-        expect(await sync.refOf(reply.records[0]!.key)).not.toBeNull();
+      // A trusted reload can span transfers. It recovers the first writer's
+      // allowance from the stamped row, even before its parent arrives.
+      const replay = clientSync(restored);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      await replay.apply(before);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await replay.apply(second!, { author })).dropped).toEqual([
+        { record: second!.records[0], reason: 'waiting-full' },
+      ]);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await replay.apply(second!)).waiting).toHaveLength(1);
+      expect((await replay.snapshot()).resources).toEqual(together);
+      for (const target of [sync, replay]) {
+        await target.apply(parent!);
+        for (const reply of [first!, second!]) {
+          expect(await target.refOf(reply.records[0]!.key)).not.toBeNull();
+        }
+        expect((await target.snapshot()).resources).toEqual(together);
       }
-      expect((await sync.snapshot()).resources).toEqual(together);
     } finally {
       nextLimits = undefined;
-      await closeAll(from, to);
+      await closeAll(from, to, restored);
     }
   });
 

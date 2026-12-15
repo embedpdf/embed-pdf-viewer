@@ -1,5 +1,12 @@
 import type { SyncAuthorContext } from './rights';
 import type { SyncAnnotation, SyncRecord, SyncRevision } from './types';
+import type { ResourceId } from '../transfer/bundle';
+import type { BundleLimits } from '../transfer/bundleLimits';
+
+export type WaitingUsage = Pick<
+  BundleLimits,
+  'items' | 'manifestBytes' | 'resources' | 'bundleBytes'
+>;
 
 /** A local write whose server hasn't answered yet. */
 export interface SyncUnansweredWrite {
@@ -39,6 +46,10 @@ export interface SyncState {
   /** The waiting keys that can move when their parent or target changes. */
   readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
+  /** Derived client indexes. A writer's unresolved work is a subset of all their waits. */
+  readonly unresolved: ReadonlyMap<string, boolean>;
+  readonly waitingUsage: ReadonlyMap<string, WaitingUsage>;
+  readonly waitingReferences: ReadonlyMap<string, number>;
   readonly server?: SyncServerState;
   /** Waiting and unconfirmed records together, including multiple candidates for one key. */
   readonly waitingCount: number;
@@ -53,6 +64,9 @@ export function emptySyncState(order: 'client' | 'server' = 'client'): SyncState
     waiting: new Map(),
     waitingByLink: new Map(),
     unconfirmed: new Map(),
+    unresolved: new Map(),
+    waitingUsage: new Map(),
+    waitingReferences: new Map(),
     ...(order === 'server' ? { server: { unanswered: new Map(), keptAside: new Map() } } : {}),
     waitingCount: 0,
     waitingBytes: 0,
@@ -84,6 +98,8 @@ export interface SyncShown {
  * document now: an apply keeps its own writes on top.
  */
 export interface SyncDocumentView {
+  /** Length of a retained or incoming buffer, when the engine holds resource bytes. */
+  resourceBytesOf?(id: ResourceId): number;
   /** The annotation the document shows under `key`, linked by keys; `null` when it shows none. */
   shownOf(key: string): SyncShown | null;
   /** The keys of the annotations the document shows whose `reply.to`, or popup `parent`, is `key`. */

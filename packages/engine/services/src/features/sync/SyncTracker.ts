@@ -100,8 +100,6 @@ export interface SyncApplied {
   readonly written: SyncWritten[];
 }
 
-type SyncAdmission = 'submission' | 'checked-wait';
-
 /**
  * The sync of one open document, kept in its worker beside the document,
  * so every write sees the table as the write before it left it:
@@ -684,7 +682,7 @@ export class SyncTracker implements SyncKeyTable {
       document: view,
     });
     const settled = this.carryOut(plan, view, signal, {
-      admission: submissionId ? 'submission' : undefined,
+      newSubmission: !!submissionId,
     });
     if (queue) {
       if (submissionId || settled.length) {
@@ -805,10 +803,7 @@ export class SyncTracker implements SyncKeyTable {
       ...(limits ? { limits } : {}),
       ...(author ? { author } : {}),
     });
-    const written = this.carryOut(plan, view, signal, {
-      limits,
-      admission: author && plan.result.waiting.length ? 'checked-wait' : undefined,
-    });
+    const written = this.carryOut(plan, view, signal, { limits });
     return { result: plan.result, written };
   }
 
@@ -856,7 +851,15 @@ export class SyncTracker implements SyncKeyTable {
   }
 
   private view(signal: AbortSignal, singleRead = false): SyncSessionView {
-    return new SyncSessionView(this.runtime, this.session, this.fonts, this, signal, singleRead);
+    return new SyncSessionView(
+      this.runtime,
+      this.session,
+      this.fonts,
+      this,
+      signal,
+      this.bytes,
+      singleRead,
+    );
   }
 
   /** Make a plan's writes, then keep its state and the bytes its waiting records name. */
@@ -867,7 +870,7 @@ export class SyncTracker implements SyncKeyTable {
     options: {
       limits?: BundleLimits;
       toValidate?: readonly SyncRecord[];
-      admission?: SyncAdmission;
+      newSubmission?: boolean;
     } = {},
   ): SyncWritten[] {
     const { waiting, keptAside } = plan.result;
@@ -894,7 +897,7 @@ export class SyncTracker implements SyncKeyTable {
       });
     }
     this.store.commit(plan);
-    this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, options.admission);
+    this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, options.newSubmission);
     if (this.checkpoints) this.prepared = this.checkpoints.changes(this.stateBeforeJob!);
     return written;
   }
@@ -1041,7 +1044,7 @@ export class SyncTracker implements SyncKeyTable {
   private retainResources(
     view: SyncSessionView,
     limits: BundleLimits,
-    admission?: SyncAdmission,
+    newSubmission = false,
   ): void {
     const state = this.store.state;
     const needed = new Set(this.store.waitingResources());
@@ -1053,25 +1056,20 @@ export class SyncTracker implements SyncKeyTable {
     // A confirmed row may share a buffer with a pending edit. Keep one copy,
     // and charge the queue once only while that edit still needs it.
     const queue = this.store.submissions;
-    const pending = admission === 'submission' ? new Set<ResourceId>() : undefined;
+    const pending = newSubmission ? new Set<ResourceId>() : undefined;
     let pendingBytes = 0;
     if (queue) {
       pendingBytes = queue.retain(pending ?? needed) + this.retainOriginals(needed, pending);
       if (pending) for (const id of pending) needed.add(id);
     }
-    const checkedWait = admission === 'checked-wait';
-    if (checkedWait) assertWithinLimit('annotation', limits, 'resources', needed.size);
-    let waitingBytes = state.waitingBytes;
     for (const id of needed) {
       const bytes = this.bytes.get(id) ?? view.resources.byId[id];
       if (!bytes)
         throw new EngineError(EngineErrorCode.Unknown, `sync: missing retained resource ${id}`);
       assertWithinLimit('annotation', limits, 'resourceBytes', bytes.byteLength);
       if (!this.bytes.has(id)) this.bytes.set(id, bytes);
-      if (checkedWait) waitingBytes += bytes.byteLength;
       if (pending?.has(id)) pendingBytes += bytes.byteLength;
     }
-    if (checkedWait) assertWithinLimit('annotation', limits, 'bundleBytes', waitingBytes);
     // Only a new submission needs room. A correction can itself hide a pending child.
     if (pending && pendingBytes > limits.bundleBytes)
       pendingFull('bundleBytes', limits.bundleBytes, pendingBytes);

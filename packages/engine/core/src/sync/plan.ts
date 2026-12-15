@@ -16,7 +16,13 @@ import { syncOwnerOf } from './owner';
 import { problemOf, syncLinksOf } from './recordChecks';
 import { FILE_REVISION, isLaterRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
-import type { SyncDocumentView, SyncShown, SyncState, SyncUnconfirmedRecord } from './state';
+import type {
+  SyncDocumentView,
+  SyncShown,
+  SyncState,
+  SyncUnconfirmedRecord,
+  WaitingUsage,
+} from './state';
 import type {
   SyncAnnotation,
   SyncApplyResult,
@@ -26,6 +32,7 @@ import type {
   SyncRecord,
   SyncRevision,
 } from './types';
+import { accountForWaiting, type WaitingChanges } from './waiting';
 import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -63,6 +70,7 @@ export interface SyncPlan {
   readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
   /** Changed candidates only. An empty list clears the key. */
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
+  readonly capacity?: WaitingChanges;
   readonly pending: Pick<SyncState, 'waitingCount' | 'server' | 'waitingBytes'>;
   readonly result: SyncApplyResult;
 }
@@ -72,6 +80,9 @@ export interface SyncTables {
   readonly waiting: Map<string, SyncRecord>;
   readonly waitingByLink: Map<string, ReadonlySet<string>>;
   readonly unconfirmed: Map<string, readonly SyncUnconfirmedRecord[]>;
+  readonly unresolved: Map<string, boolean>;
+  readonly waitingUsage: Map<string, WaitingUsage>;
+  readonly waitingReferences: Map<string, number>;
 }
 
 /**
@@ -93,9 +104,24 @@ export function commitSyncPlan(tables: SyncTables, plan: SyncPlan): SyncState {
     if (links.size) waitingByLink.set(key, links);
     else waitingByLink.delete(key);
   }
-  for (const [key, candidates] of plan.unconfirmed) {
-    if (candidates.length) tables.unconfirmed.set(key, structuredClone(candidates));
+  // Clone the changed lists together so candidates keep one private copy of their author.
+  for (const [key, candidates] of structuredClone([...plan.unconfirmed])) {
+    if (candidates.length) tables.unconfirmed.set(key, candidates);
     else tables.unconfirmed.delete(key);
+  }
+  if (plan.capacity) {
+    for (const [key, missing] of plan.capacity.unresolved) {
+      if (missing) tables.unresolved.set(key, true);
+      else tables.unresolved.delete(key);
+    }
+    for (const [key, usage] of plan.capacity.usage) {
+      if (usage.items) tables.waitingUsage.set(key, usage);
+      else tables.waitingUsage.delete(key);
+    }
+    for (const [key, count] of plan.capacity.references) {
+      if (count) tables.waitingReferences.set(key, count);
+      else tables.waitingReferences.delete(key);
+    }
   }
   return { ...plan.pending, ...tables };
 }
@@ -135,9 +161,54 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
     );
   }
   if (input.author) assertSyncAuthor(input.author);
-  const planner = new SyncPlanner(input.state, input.document, limits);
-  for (const record of input.records) planner.receive(record, input.author);
-  return planner.finish();
+  const refused = new Set<SyncRecord>();
+  const checked = input.author && new Set(input.records);
+  for (;;) {
+    const planner = new SyncPlanner(input.state, input.document);
+    for (const record of input.records) {
+      if (!refused.has(record)) planner.receive(record, input.author);
+    }
+    const { plan, excess } = accountForWaiting(
+      input.state,
+      input.document,
+      planner.finish(),
+      checked,
+      input.limits,
+    );
+    if (!excess.length) {
+      if (!refused.size) return plan;
+      const dropped = [...plan.result.dropped];
+      for (const record of input.records) {
+        if (refused.delete(record)) dropped.push({ record, reason: 'waiting-full' });
+      }
+      return { ...plan, result: { ...plan.result, dropped } };
+    }
+    // Restore prior revisions before deciding about children they may show.
+    // Independent excess rows leave together in a single pass.
+    const earlier = new Set(plan.result.superseded.map((row) => encodeSyncKey(row.key)));
+    const blocked = new Set<string>();
+    for (const row of excess) {
+      const key = encodeSyncKey(row.key);
+      // Removing a new unresolved row leaves a missing link. Its children
+      // still need the same allowance, even in a long chain of excess rows.
+      if (
+        earlier.has(key) ||
+        input.state.records.has(key) ||
+        input.document.cameWithFile(key) ||
+        !plan.capacity?.unresolved.get(key)
+      )
+        blocked.add(key);
+    }
+    for (const key of blocked) {
+      const children = plan.waitingByLink.get(key) ?? input.state.waitingByLink.get(key);
+      if (children) for (const child of children) blocked.add(child);
+    }
+    const roots = excess.filter((record) => {
+      const data = record.data;
+      return !data || !syncLinksOf(data).some((link) => blocked.has(link));
+    });
+    for (const record of roots.length ? roots : excess) refused.add(record);
+  }
 }
 
 /** A record that can't be shown yet. */
@@ -225,7 +296,6 @@ export class SyncPlanner {
   constructor(
     private readonly state: SyncState,
     readonly document: SyncDocumentView,
-    private readonly limits: BundleLimits,
     readonly order: SyncOrder = orderFor(state.server),
   ) {
     this.overlay = new DocumentOverlay(document);
@@ -296,7 +366,7 @@ export class SyncPlanner {
     const effective = this.order.receive(key, record, this.standingOf(key), () =>
       author ? this.check(key, record, author) : record,
     );
-    if (effective) this.accept(key, effective, author ? record : undefined);
+    if (effective) this.accept(key, effective);
   }
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
@@ -320,7 +390,7 @@ export class SyncPlanner {
    * room. Confirmed rows and children hidden by a delete already belong
    * to the document, even when they arrive before their parent.
    */
-  accept(key: string, record: SyncRecord, checkedInput?: SyncRecord): void {
+  accept(key: string, record: SyncRecord): void {
     const shown = this.overlay.isShown(key);
     const data = record.data;
     if (data === null) {
@@ -333,10 +403,6 @@ export class SyncPlanner {
     }
     const placement = this.placementOf(key, data);
     if (placement === WAITS) {
-      if (checkedInput && !this.hasRoomToWait(key, record)) {
-        this.dropped.push({ record: checkedInput, reason: 'waiting-full' });
-        return;
-      }
       this.accepted.set(key, record);
       if (shown) this.remove(key);
       this.wait(key, record);
@@ -474,23 +540,15 @@ export class SyncPlanner {
   private closureOf(key: string): string[] {
     const members: string[] = [];
     const seen = new Set<string>();
-    const visit = (member: string): void => {
-      if (seen.has(member)) return;
+    const stack = [key];
+    while (stack.length) {
+      const member = stack.pop()!;
+      if (seen.has(member)) continue;
       seen.add(member);
       members.push(member);
-      for (const child of this.overlay.linkedTo(member)) visit(child);
-    };
-    visit(key);
+      for (const child of this.overlay.linkedTo(member).reverse()) stack.push(child);
+    }
     return members;
-  }
-
-  /** Whether one more record, or this one in place of the key's, stays within the limits. */
-  private hasRoomToWait(key: string, record: SyncRecord): boolean {
-    const replacing = this.waitingOf(key);
-    const count = this.waitingCount + (replacing ? 0 : 1);
-    const bytes =
-      this.waitingBytes - (replacing ? this.bytesOf(replacing) : 0) + this.bytesOf(record);
-    return count <= this.limits.items && bytes <= this.limits.manifestBytes;
   }
 
   wait(key: string, record: SyncRecord): void {
@@ -527,13 +585,6 @@ export class SyncPlanner {
           entry.record.rev.n === record.rev.n && entry.record.rev.session === record.rev.session,
       )
     ) {
-      return;
-    }
-    if (
-      this.waitingCount + 1 > this.limits.items ||
-      this.waitingBytes + this.bytesOf(record) > this.limits.manifestBytes
-    ) {
-      this.dropped.push({ record, reason: 'waiting-full' });
       return;
     }
     this.unconfirmed.set(key, [...held, { record, author }]);

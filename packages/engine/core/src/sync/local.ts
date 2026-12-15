@@ -3,7 +3,8 @@ import { SyncPlanner, WAITS, type SyncPlan } from './plan';
 import { syncLinksOf } from './recordChecks';
 import type { SyncLocalChange } from './records';
 import type { SyncDocumentView, SyncState } from './state';
-import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
+import { accountForWaiting } from './waiting';
+import type { BundleLimits } from '../transfer/bundleLimits';
 
 export interface SyncLocalChangeInput {
   readonly state: SyncState;
@@ -24,11 +25,7 @@ export interface SyncLocalChangeInput {
  * what waited for an annotation the change made is shown.
  */
 export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
-  const planner = new SyncPlanner(
-    input.state,
-    input.document,
-    input.limits ?? DEFAULT_BUNDLE_LIMITS,
-  );
+  const planner = new SyncPlanner(input.state, input.document);
   // The batch can write a child before deleting its parent. Only untouched
   // children inherit their previous revision. The others have their own final record.
   const removedKeys = new Set(input.change.removed.map(({ key }) => encodeSyncKey(key)));
@@ -67,5 +64,5 @@ export function planLocalChange(input: SyncLocalChangeInput): SyncPlan {
     if (planner.overlay.isShown(key)) planner.reconcile(key);
     planner.enqueue(key);
   }
-  return planner.finish();
+  return accountForWaiting(input.state, input.document, planner.finish()).plan;
 }

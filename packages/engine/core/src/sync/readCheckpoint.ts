@@ -249,7 +249,7 @@ export function planSyncCheckpoint(
   checked: CheckedSyncCheckpoint,
   document: SyncDocumentView,
 ): SyncPlan {
-  const planner = new SyncPlanner(emptySyncState('server'), document, limits);
+  const planner = new SyncPlanner(emptySyncState('server'), document);
   for (const row of checked.effective) planner.accept(encodeSyncKey(row.key), row);
   const plan = planner.finish();
   return { ...plan, pending: { ...plan.pending, server: checked.server } };

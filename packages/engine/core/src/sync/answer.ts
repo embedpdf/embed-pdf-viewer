@@ -16,7 +16,7 @@ import type { SyncDocumentView, SyncState } from './state';
 import type { SyncAnswerRows, SyncKey, SyncRecord } from './types';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
-import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
+import type { BundleLimits } from '../transfer/bundleLimits';
 
 export interface SyncAnswerInput {
   readonly state: SyncState;
@@ -71,12 +71,7 @@ export function planSyncAnswer(input: SyncAnswerInput): SyncPlan {
     );
   }
   const order = new ServerOrder(input.state.server);
-  const planner = new SyncPlanner(
-    input.state,
-    document,
-    input.limits ?? DEFAULT_BUNDLE_LIMITS,
-    order,
-  );
+  const planner = new SyncPlanner(input.state, document, order);
   // Apply decisions in submission order even if the server reordered the rows.
   for (const submitted of input.keys) {
     const key = encodeSyncKey(submitted);
