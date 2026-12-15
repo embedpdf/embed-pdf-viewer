@@ -14,8 +14,8 @@ appears on Alice's screen.
 
 Each device sends the annotation changes made on it and applies the changes made on the
 others. You bring the connection, such as a WebSocket or your own API, and decide who may
-change what. The engine compares revisions and resolves links. Your app handles delivery
-and retries.
+change what. The engine works out what to send, and applies what arrives in the right order,
+however late or out of order it comes.
 
 Sync covers annotations: highlights, notes and replies, shapes, stamps and the other kinds on
 the [annotations](/docs/engine/annotations) pages. Form fields travel with
@@ -55,11 +55,8 @@ every method fails with reason `sync-disabled`.
 
 ```ts
 import {
-  EngineError,
-  EngineErrorCode,
   parseSyncChange,
   stringifySyncChange,
-  type SyncApplyResult,
 } from '@embedpdf/engine';
 
 const doc = await engine.open(
@@ -68,44 +65,27 @@ const doc = await engine.open(
     sync: 'client',
     identity: { userId: me.id, displayName: me.name },
     scope: me.scope,
-    annotationNamePrefix: me.namePrefix,
   },
 );
 const sync = doc.sync;
 
 // Send what changes on this device.
-sync.onChange((change) => socket.send(stringifySyncChange(change)));
+sync.onChange((change) => {
+  socket.send(stringifySyncChange(change));
+});
 
 // Apply what changes on the others.
 socket.on('change', async ({ text, sender }) => {
-  const author = {
-    identity: { userId: sender.id },
-    scope: sender.scope,
-    namePrefix: sender.namePrefix,
-  };
-  const change = await parseSyncChange(text);
-  let result: SyncApplyResult;
-  try {
-    result = await sync.apply(change, { author });
-  } catch (error) {
-    if (
-      !EngineError.is(error, EngineErrorCode.PayloadTooLarge) ||
-      error.details?.reason !== 'sync-too-complex'
-    ) {
-      throw error;
-    }
-    await inbox.keep({ text, author, reason: 'sync-too-complex' });
-    return;
-  }
-  if (result.waiting.length || result.dropped.some((d) => d.reason === 'waiting-full')) {
-    await inbox.keep({ text, author });
-  }
+  await sync.apply(await parseSyncChange(text), {
+    author: {
+      identity: { userId: sender.id },
+      scope: sender.scope,
+    },
+  });
 });
 ```
 
-Here `socket` and `inbox` belong to your app. The socket delivers one message at a time and
-waits for the handler to finish. `inbox.keep` saves the original message and its authenticated
-author to durable storage so you can replay it after a restart.
+That's all a live review needs.
 
 ### Send your changes
 
@@ -119,50 +99,19 @@ subscribed aren't sent either: `sync.snapshot()` has them.
 `author` is the person who made the change. Take it from your server's login of the sender,
 never from the message itself. The device checks the change as if that person had made it
 there: a user who may only edit their own annotations can't delete Bob's through sync either.
-Check the result even when `apply()` succeeds. One call can accept some rows and drop others.
-
-| Result | What to do |
-| :----- | :--------- |
-| `applied` or `superseded` | No retry is needed for this revision. |
-| `waiting` | The engine keeps the row and checks it again when the missing parent or ownership information arrives. Keep the original message for recovery. |
-| `dropped` with `waiting-full` | The engine left this row out and kept any earlier revision. Save the message and retry after a dependency arrives or space opens up for that writer. |
-| Other `dropped` reasons | Check the record and the writer's permissions. Repeated delivery cannot fix an invalid record. |
-
-The engine sends one final revision per annotation in each change. If a checked batch
-contains several revisions of the same key and the newest eligible revision can't fit,
-the engine keeps the revision from before the call. Earlier eligible revisions from that
-batch also get `waiting-full`. Invalid or unauthorized records keep their own reasons,
-and revisions already covered by the document remain `superseded`.
-
-When several refusals depend on each other, the engine can reach its planning limit.
-In that case `apply()` rejects the whole call with `PayloadTooLarge` and
-`details.reason === 'sync-too-complex'`. Nothing was applied. Save the message in the
-inbox and let later messages through. The next one might restore a missing parent or
-come from another writer.
-
-If you track a stream position, advance it only after the handler succeeds and you've
-durably saved both the accepted changes and any deferred work. For `sync-too-complex`,
-the inbox entry alone is enough. If parsing fails, `apply()` throws another error or the
-save fails, keep your previous position.
-
-### When to retry and clear the inbox
-
-- For `sync-too-complex`, retry a single change intact after a dependency arrives. If
-  you combined changes, deliver the originals separately. For a checked snapshot, send
-  smaller groups in order with their resources and the same authenticated author. Keep
-  revisions of a key together. Retrying the same batch immediately can hit the limit again.
-- For `waiting`, let the engine retry as new records arrive. After a restart, load your
-  trusted snapshot first, then replay messages the snapshot didn't cover.
-- For `waiting-full`, replay the original message when its parent arrives, a thread is
-  restored or the writer has fewer waiting rows. Retrying in a loop leaves the same rows
-  competing for the same space. Always use the original authenticated author and grants.
-- Clear a message once **every** row is accounted for. A saved snapshot can prove it holds
-  that key at the same or a newer revision, even if a reply is still hidden. A row waiting
-  for proof of ownership can be missing from the snapshot, so keep its message. Record
-  permanent failures separately for review and stop retrying those rows.
 
 Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
 each annotation.
+
+`apply()` returns what happened to each annotation in the change:
+
+- `applied`: it's in the document now.
+- `superseded`: this device already had it, or something newer.
+- `waiting`: it needs something that hasn't arrived, such as the note a reply belongs to. It
+  shows up by itself when that arrives.
+- `dropped`: it was left out, and `reason` says why, for example because the author isn't allowed
+  to make that change. Only `waiting-full` is worth trying again: see
+  [size limits](#size-limits).
 
 ### Save and load
 
@@ -170,58 +119,43 @@ To pick up where the user left off, save a snapshot and apply it after opening t
 again:
 
 ```ts
-import { parseSyncSnapshot, splitSyncSnapshot, stringifySyncSnapshot } from '@embedpdf/engine';
+import {
+  parseSyncSnapshot,
+  stringifySyncSnapshot,
+} from '@embedpdf/engine';
 
-// Save the parts together in order.
-const parts = splitSyncSnapshot(await sync.snapshot());
-const texts = parts.map((part) => stringifySyncSnapshot(part));
+// Save this text.
+const text = stringifySyncSnapshot(await sync.snapshot());
 
-// After opening the same file again, finish loading before taking live changes.
-for (const text of texts) {
-  await sync.apply(await parseSyncSnapshot(text));
-}
+// After opening the same file again:
+await sync.apply(await parseSyncSnapshot(text));
 ```
 
-The snapshot holds accepted changes, including replies waiting for a parent and deleted rows
-(`data: null`) that stop a late change from bringing an annotation back. It omits dropped rows
-and edits still waiting for proof of ownership. The text carries stamp images and attached
-files as base64, and parsing checks each one.
-
-Load all parts of your trusted snapshot without an `author` before applying live changes.
-This keeps each writer's attribution. Then replay outstanding messages with their original
-bytes and authenticated `author`, including the same scope and name prefix. Repeating an
-accepted revision is safe. Never apply a snapshot from multiple writers as one person's edits.
+The snapshot has every annotation that changed since the file was opened, deleted ones
+included: their records (`data: null`) stop a late change from bringing an annotation back.
+The text carries stamp images and attached files as base64, and parsing checks each one. Apply
+your own stored data without an `author`, so it keeps who wrote each annotation, and before any
+live changes. For a very large document, [split the snapshot](#size-limits).
 
 To keep a shared copy on a server instead, store the latest record of each annotation, one row
 per `key`, and apply them all the same way when a device opens the document.
 
 ### Changes out of order
 
-A change can arrive late, twice or out of order: a record never replaces a newer one. When an
-edit can arrive before the annotation it edits, as between peers with no server in between, give
-each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the same prefix
-as `author.namePrefix` when you apply Alice's changes. No prefix may start with another one.
+When one server passes the changes on in the order it got them, you can skip this section.
 
-### When replies have to wait
+A change can arrive late or twice. An older change never replaces a newer one, and applying the
+same change again does nothing, so it's always safe to send one again. A reply that arrives
+before its note waits, and shows up when the note arrives. A saved snapshot keeps it too.
 
-If Alice's reply arrives before Bob's note, the engine can keep it until the note arrives.
-Deleting the note hides its replies, even when a writer is at their limit. Undoing the delete
-brings back every reply that hasn't itself been deleted.
+When an edit can arrive before the annotation it edits, as between devices with no server in
+between, give each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the
+same prefix as `author.namePrefix` when you apply Alice's changes. No prefix may start with
+another one. Without prefixes, someone who edits Alice's note can end up as its owner, if the
+edit arrives first.
 
-With an `author`, each writer has a separate allowance per document, keyed by
-`author.identity.userId`. Changing sessions, groups or prefixes keeps the same allowance.
-An editor who changes someone else's reply uses the editor's allowance. The engine checks
-which new rows still need to wait after resolving links in the batch.
-
-| Why a new row has to wait | What counts toward that writer's limit |
-| :------------------------ | :--------------------------------------- |
-| A link is missing, or ownership is uncertain | Unresolved links and edits awaiting ownership checks. A chain through the writer's own replies counts if it ends at a missing link or loops back. |
-| The target is known but unavailable, such as a deleted note | All of that writer's waiting rows, including hidden replies and edits awaiting ownership checks. |
-
-Only growth past a [limit](#size-limits) can cause `waiting-full`. For example, if Bob
-deletes a thread with 10,000 of Alice's replies, the engine keeps all of them. Alice can
-still send an early reply to a different note. A new reply to the deleted note may need
-a retry after Bob restores it. Other writers keep their own allowances throughout.
+With prefixes, such an early edit waits for the annotation, and a snapshot doesn't hold it. Keep
+the changes you receive, and apply them again after you load a snapshot.
 
 ## Server mode
 
@@ -236,18 +170,31 @@ In server mode your server decides which changes count:
    the server accepted, or to the file's own.
 
 ```ts
-import { parseSyncAnswer, parseSyncSnapshot, stringifySyncChange } from '@embedpdf/engine';
+import {
+  parseSyncAnswer,
+  parseSyncSnapshot,
+  stringifySyncChange,
+} from '@embedpdf/engine';
 
 const doc = await engine.open(
   { kind: 'bytes', bytes },
-  { sync: 'server', identity: { userId: me.id }, scope: me.scope },
+  {
+    sync: 'server',
+    identity: { userId: me.id },
+    scope: me.scope,
+  },
 );
 const sync = doc.sync;
 
-// Send each waiting change to your server, oldest first, and hand back its answer.
+// Send what's waiting, oldest first. Hand back each answer.
 async function sendPending() {
   for (const { submissionId, change } of await sync.pending()) {
-    const answer = await api.submit(documentId, submissionId, stringifySyncChange(change));
+    const text = stringifySyncChange(change);
+    const answer = await api.submit(
+      documentId,
+      submissionId,
+      text,
+    );
     await sync.answer(await parseSyncAnswer(answer));
   }
 }
@@ -282,13 +229,11 @@ The text says which version of the format it's in. When your server runs a newer
 device, `parseSyncSnapshot` fails with reason `unsupported-version` before it reads any rows.
 Keep your place in the stream, and ask the user to update the app.
 
-A device that joins later loads all the server's rows, then follows the stream in order.
-Advance the saved position only after applying and saving the rows. If either step fails
-or a row is dropped, check the reason before resuming from the last saved position.
-
-A confirmed reply can wait for a deleted parent without using a client writer's allowance.
-A row in `keptAside` waits for the server to answer a local edit to the same annotation.
-Both are safe to advance past once saved.
+A device that joins later loads all the server's rows for the document, applies them, then
+applies what the server accepts after that, in order. Move your place in the stream on only
+after each `apply()` succeeds. Applying rows from others leaves this device's own waiting
+changes waiting, until their answers arrive. A row for an annotation with such a change comes
+back in `keptAside`, and the engine uses it when the answer arrives.
 
 `sync.snapshot()` holds the rows the server accepted, not the edits still waiting. If an answer
 is lost, send the change again with the same `submissionId`: the server gives the answer it
@@ -322,40 +267,61 @@ leave out files the sender sent itself. The rows for the other devices hold them
 
 ```ts
 import { createHash } from 'node:crypto';
-import { parseSyncChange, stringifySyncAnswer, stringifySyncSnapshot } from '@embedpdf/engine-core';
-import { reconcileSyncChange } from '@embedpdf/engine-core/validation';
+import {
+  parseSyncChange,
+  stringifySyncAnswer,
+  stringifySyncSnapshot,
+} from '@embedpdf/engine-core';
+import {
+  reconcileSyncChange,
+} from '@embedpdf/engine-core/validation';
 
 async function submit(user, documentId, submissionId, body) {
   const change = await parseSyncChange(body);
-  const fingerprint = createHash('sha256').update(body).digest('hex');
+  const fingerprint = createHash('sha256')
+    .update(body)
+    .digest('hex');
 
   return db.transaction(async (tx) => {
     // One change at a time per document.
     const doc = await tx.lockDocument(documentId);
     const author = await tx.authorizeSync(user, doc);
+    const writer = author.identity.userId;
 
     // Seen before: the same answer again.
     const previous = await tx.findSubmission(doc, submissionId);
     if (previous) {
-      if (previous.writer !== author.identity.userId || previous.fingerprint !== fingerprint) {
+      if (
+        previous.writer !== writer ||
+        previous.fingerprint !== fingerprint
+      ) {
         throw new ConflictError('Submission ID already used');
       }
       return previous.response;
     }
 
-    const { current, pages, originals, permissionFlags, protection } = await tx.readSyncState(doc);
-    const { stored, answer, refused } = await reconcileSyncChange({
+    // current, pages, originals, permissionFlags and protection
+    const state = await tx.readSyncState(doc);
+    const result = await reconcileSyncChange({
       submission: { submissionId, change },
-      current, pages, originals, author, permissionFlags, protection,
+      author,
+      ...state,
     });
+    const { stored, answer, refused } = result;
 
     if (stored.records.length) {
       await tx.upsertRowsAndResources(doc, stored);
-      await tx.enqueueBroadcast(doc, stringifySyncSnapshot(stored)); // sent after the commit
+      // Sent to the other devices after the commit.
+      const text = stringifySyncSnapshot(stored);
+      await tx.enqueueBroadcast(doc, text);
     }
     const response = stringifySyncAnswer(answer);
-    const writer = author.identity.userId;
-    await tx.saveSubmission(doc, submissionId, { writer, fingerprint, response, refused });
+    await tx.saveSubmission(doc, submissionId, {
+      writer,
+      fingerprint,
+      response,
+      refused,
+    });
     return response;
   });
 }
@@ -364,10 +330,8 @@ async function submit(user, documentId, submissionId, body) {
 - Key each saved answer by the document, its file (`base`) and the `submissionId`. The same ID
   with a different body fails. Keep the saved answer as long as a device might retry.
 - Check who sent it on a retry too.
-- If you limit the size of a document, check growth in the same transaction before accepting
-  the change. `reconcileSyncChange` can work with just the affected rows, so it cannot enforce
-  a document-wide limit for you. Decide linked edits together, save the decision for retries
-  and broadcast only accepted rows.
+- `reconcileSyncChange` doesn't limit how many annotations a document can have. To set a limit,
+  check it in the same transaction, before you save.
 - You can load just the rows and originals of the keys in the change and their parents (the
   comment a reply answers, a popup's note), by both their old and their new links.
 - A change that can't be valid, such as a reply to itself or a resource that doesn't match its
@@ -396,10 +360,19 @@ working. The waiting edits are sent when the connection is back.
 ```ts
 import { indexedDBSyncStorage } from '@embedpdf/engine';
 
-const storage = indexedDBSyncStorage({ workspaceId, documentId, userId: me.id });
+const storage = indexedDBSyncStorage({
+  workspaceId,
+  documentId,
+  userId: me.id,
+});
 const doc = await engine.open(
   { kind: 'bytes', bytes },
-  { sync: 'server', identity: { userId: me.id }, scope: me.scope, syncStorage: storage },
+  {
+    sync: 'server',
+    identity: { userId: me.id },
+    scope: me.scope,
+    syncStorage: storage,
+  },
 );
 ```
 
@@ -419,9 +392,9 @@ const doc = await engine.open(
   `missing-checkpoint` instead.
 - The saved data can hold sensitive text, deleted content and attached files. Keep it to the
   signed-in user. When they lose access, keep it until they get access back or choose to delete
-  it. `await storage.inspect(base)` gives the saved generation, or `null`, without reading the
+  it. `storage.inspect(base)` gives the saved generation, or `null`, without reading the
   annotations. To delete it, ask the user, close the editor and call
-  `await storage.discard(base, generation)`.
+  `storage.discard(base, generation)`.
 - Opening loads the whole saved state into memory, and restoring it keeps the worker busy. Use a
   separate worker when other documents must stay responsive.
 
@@ -449,7 +422,8 @@ const recovery = sync.recovery; // null without syncStorage
 if (recovery) {
   recovery.onFailure(async () => {
     if ((await askToRetry()) && recovery.state === 'failed') {
-      await recovery.retry().catch(showError); // saves the same edit again; it isn't made twice
+      // Saves the same edit again; it isn't made twice.
+      await recovery.retry().catch(showError);
     }
   });
 }
@@ -504,45 +478,58 @@ editor, or returns `null` when another one has it. The reservation has three met
 
 Keep the order of rows as they were added: an update keeps its place, a row set to `null` is
 removed, and adding it again puts it last. A deleted annotation's row (`data: null`) keeps its
-place. Order affects which annotation is on top. An early reply appears when its parent
-becomes available. Load waiting changes by their `position`, and
+place. Order affects which annotation is on top. Load waiting changes by their `position`, and
 keep each one's records and resources in their order, so a retry sends the same body. Save rows,
 resources and the header in one transaction.
 
-Test your storage with `runSyncStorageConformance(runner, { label, makeStorage })` from
-`@embedpdf/engine-core/conformance`. Pass your test runner's `describe`, `test`, `expect`,
-`beforeAll` and `afterAll`. `makeStorage(testId, userId)` returns a new, empty store for that
-user.
+Test your storage with `runSyncStorageConformance`, from `@embedpdf/engine-core/conformance`. Its
+first argument holds your test runner's `describe`, `test`, `expect`, `beforeAll` and `afterAll`.
+The second is `{ label, makeStorage }`, where `makeStorage(testId, userId)` returns a new, empty
+store for that user.
 
 ## Size limits
 
-| Size | One transfer | One checked writer's waiting allowance |
-| :--- | -----------: | --------------------------------------: |
-| Records | 10,000 | 10,000 |
-| Manifest (UTF-8 JSON) | 16 MiB | 16 MiB |
-| Distinct resource IDs | 2,000 | 2,000 |
-| Manifest plus resource bytes | 50 MiB | 50 MiB |
+One message, or one saved text, holds at most:
 
-Each encoded message, checked change and server broadcast must fit one transfer. In client
-mode, a trusted snapshot object passed directly to `apply()` without an `author` can have a
-larger manifest. Its record and resource limits still apply, including 50 MiB of files.
+| What                 | Limit  |
+| :------------------- | :----- |
+| Annotations          | 10,000 |
+| Files and images     | 2,000  |
+| Annotations, as JSON | 16 MB  |
+| Everything together  | 50 MB  |
 
-Use [`splitSyncSnapshot`](#save-and-load) before encoding a snapshot or broadcasting
-accepted rows. The parts keep the same `base` and record order. Each includes exactly the
-resources its records use. Apply them in order, then advance your saved position. Each
-`apply()` commits separately. If a single row and its resources exceed a limit, splitting
-fails with `PayloadTooLarge` before returning any parts. Keep changes and answers intact.
+A snapshot can be larger than that. `splitSyncSnapshot` cuts it into parts that fit. Save them
+together, and apply them in the same order:
 
-A shared file counts once per transfer and once per writer. An edit awaiting an ownership
-check also counts the saved author information. Trusted loads, server answers and offline
-recovery keep accepted rows even if the total exceeds one writer's allowance. Memory use
-can grow with the number of writers, hidden replies and files. Control who can write and
-how much data you accept.
+```ts
+import {
+  parseSyncSnapshot,
+  splitSyncSnapshot,
+  stringifySyncSnapshot,
+} from '@embedpdf/engine';
 
-Server mode has a separate queue for up to 1,000 unanswered local submissions and 50 MiB,
-including the data needed to restore edits if the server refuses them. Hidden replies alone
-don't fill it. If an edit fails with `Conflict` and reason `pending-full`, send pending
-submissions, apply their answers and retry the edit.
+const parts = splitSyncSnapshot(await sync.snapshot());
+const texts = parts.map((part) => stringifySyncSnapshot(part));
+
+// After opening the same file again:
+for (const text of texts) {
+  await sync.apply(await parseSyncSnapshot(text));
+}
+```
+
+**Waiting changes in client mode.** The same limits apply to the changes one person can have
+waiting on a device. Past them, a new change of theirs that has to wait is dropped with reason
+`waiting-full`. Keep the message and apply it again later, for example when the note it belongs to
+has arrived. Other people's changes aren't affected, and deleting a note never loses its replies:
+undo brings them all back.
+
+In rare cases `apply()` can't work out a change from someone past those limits. It then fails with
+`PayloadTooLarge` and reason `sync-too-complex`, and applies nothing. Go on with the next message,
+and apply this one again later too.
+
+**Waiting changes in server mode.** Up to 1,000 changes, and 50 MB, can wait for your server's
+answer. After that, an edit fails with `Conflict` and reason `pending-full`: send what's waiting
+and try again.
 
 ## Good to know
 
