@@ -84,7 +84,7 @@ describe('admitting a checked wait', () => {
   });
 
   it.each([false, true])(
-    'checks older revisions without replaying the batch (reverse %s)',
+    'refuses all candidate revisions together without replaying the batch (reverse %s)',
     (reverse) => {
       const { send, standing } = receiver({ manifestBytes: 1 });
       const edits = Array.from({ length: 64 }, (_, i) =>
@@ -96,9 +96,9 @@ describe('admitting a checked wait', () => {
       const receive = vi.spyOn(SyncPlanner.prototype, 'receive');
       try {
         const result = send(ana, independent, ...edits, usable);
-        expect(result.dropped).toEqual(edits.flatMap(full));
-        expect(result.applied).toEqual([independent, usable]);
-        expect(standing('one')?.rev.n).toBe(1);
+        expect(result.dropped).toEqual([...edits, usable].flatMap(full));
+        expect(result.applied).toEqual([independent]);
+        expect(standing('one')).toBeUndefined();
         expect(receive.mock.calls.length).toBeLessThanOrEqual(4 * edits.length);
       } finally {
         receive.mockRestore();
@@ -106,7 +106,7 @@ describe('admitting a checked wait', () => {
     },
   );
 
-  it('can fall back to a smaller wait from the same transfer', () => {
+  it('does not substitute a smaller revision from the same transfer', () => {
     const small = row('one', 'missing');
     const stamped = checkSyncRecord(small, null, ana);
     if (stamped.status !== 'allowed') throw new Error('expected a checked row');
@@ -116,13 +116,13 @@ describe('admitting a checked wait', () => {
       data: { ...small.data!, contents: 'longer' },
     }));
     expect(send(ana, ...larger, small)).toMatchObject({
-      waiting: [small],
-      dropped: larger.flatMap(full),
+      waiting: [],
+      dropped: [...larger, small].flatMap(full),
     });
-    expect(standing('one')?.rev.n).toBe(1);
+    expect(standing('one')).toBeUndefined();
   });
 
-  it('lets an earlier revision use its original place ahead of a competing wait', () => {
+  it('leaves room for an independent wait when the latest revision cannot fit', () => {
     const small = row('one', 'missing');
     const stamped = checkSyncRecord(small, null, ana);
     if (stamped.status !== 'allowed') throw new Error('expected a checked row');
@@ -130,8 +130,8 @@ describe('admitting a checked wait', () => {
     const other = row('two', 'missing');
     const large = { ...row('one', 'missing', 2), data: { ...small.data!, contents: 'larger' } };
     expect(send(ana, small, other, large)).toMatchObject({
-      waiting: [small],
-      dropped: [other, large].flatMap(full),
+      waiting: [other],
+      dropped: [small, large].flatMap(full),
     });
   });
 

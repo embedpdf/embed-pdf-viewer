@@ -14,7 +14,7 @@ import { decodeSyncKey, encodeSyncKey } from './key';
 import { orderFor, type SyncOrder } from './ordering';
 import { syncOwnerOf } from './owner';
 import { problemOf, syncLinksOf } from './recordChecks';
-import { compareSyncRevisions, FILE_REVISION, isLaterRevision } from './revision';
+import { FILE_REVISION, isLaterRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
   SyncDocumentView,
@@ -32,7 +32,7 @@ import type {
   SyncRecord,
   SyncRevision,
 } from './types';
-import { accountForWaiting, type WaitTrial, type WaitingChanges } from './waiting';
+import { accountForWaiting, type WaitingChanges } from './waiting';
 import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -134,6 +134,10 @@ export interface SyncApplyInput {
   readonly limits?: BundleLimits;
 }
 
+// Normal deliveries need one pass, and an independent refusal needs a second.
+// Leave room for dependent moves without allowing a pass per input record.
+const MAX_PLANNING_PASSES = 8;
+
 /**
  * Plan applying `records` from elsewhere. A record replaces what the
  * device has for its key only when it is later; it is then shown when
@@ -142,7 +146,8 @@ export interface SyncApplyInput {
  * key string sorts first, and the others wait. Records for an annotation
  * with an unanswered local write are kept aside.
  *
- * `PayloadTooLarge` when there are more records than `limits.items`.
+ * `PayloadTooLarge` when there are more records than `limits.items` or
+ * settling dependent refusals would exceed the planning limit.
  * A checked input with no room to wait is dropped as `waiting-full`. An invalid or
  * unauthorized record is dropped with a reason. An author without a user
  * id is refused with `InvalidArg`.
@@ -157,67 +162,57 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
     );
   }
   if (input.author) assertSyncAuthor(input.author);
-  const refused = new Set<SyncRecord>();
+  const refused = new Set<string>();
+  const dropped = new Map<SyncRecord, SyncDrop>();
   const checked = input.author && new Set(input.records);
-  for (;;) {
+  for (let pass = 1; pass <= MAX_PLANNING_PASSES; pass++) {
     const planner = new SyncPlanner(input.state, input.document);
     const deferredChecks = new Set<string>();
     for (const record of input.records) {
-      if (refused.has(record)) continue;
-      planner.receive(record, input.author);
+      if (dropped.has(record)) continue;
+      planner.receive(record, input.author, refused);
       // A reply takes its place as soon as its parent appears, even when
       // the same rows arrive in one transfer or during checkpoint replay.
       planner.release(deferredChecks);
     }
     // A held edit still needs the final owner, not a transient revision.
     for (const key of deferredChecks) planner.enqueue(key);
-    const { plan, excess, alternatives } = accountForWaiting(
+    const { plan, excess } = accountForWaiting(
       input.state,
       input.document,
       planner.finish(),
       checked,
       input.limits,
     );
-    if (!excess.length) {
-      if (!refused.size) return plan;
-      const dropped = [...plan.result.dropped];
-      for (const record of input.records) {
-        if (refused.delete(record)) dropped.push({ record, reason: 'waiting-full' });
-      }
-      return { ...plan, result: { ...plan.result, dropped } };
+    if (!excess.length || !checked) {
+      if (!dropped.size) return plan;
+      const result = { ...plan.result, dropped: [...dropped.values(), ...plan.result.dropped] };
+      return { ...plan, result };
     }
-    const earlier = new Map<string, SyncRecord[]>();
-    for (const row of plan.result.superseded) {
-      const key = encodeSyncKey(row.key);
-      let revisions = earlier.get(key);
-      if (!revisions) earlier.set(key, (revisions = []));
-      revisions.push(row);
+
+    // Only the latest eligible revision of a key can stand for this transfer.
+    // Keep the reasons for rejected inputs. Earlier calls' held records must
+    // still be checked against the owner that survives the next pass.
+    for (const drop of plan.result.dropped) {
+      if (checked.has(drop.record)) dropped.set(drop.record, drop);
     }
-    const trials = new Map<SyncRecord, WaitTrial>();
-    for (const record of independentRefusals(input, plan, excess, earlier)) {
-      refused.add(record);
-      const key = encodeSyncKey(record.key);
-      const revisions = earlier.get(key);
-      // Other refusals may free space or put a parent back. Settle them
-      // before pricing older revisions against the remaining batch.
-      if (
-        excess.length === 1 &&
-        revisions &&
-        plan.waiting.get(key) &&
-        !input.state.unconfirmed.has(key)
-      ) {
-        olderWaits(input, plan, record, revisions, trials);
-      }
-    }
-    if (trials.size && alternatives) {
-      const fits = alternatives(trials);
-      const viable = new Set<SyncRecord>();
-      for (const [row, { latest }] of trials) {
-        if (fits.has(row)) viable.add(latest);
-        if (!viable.has(latest)) refused.add(row);
-      }
+    for (const row of independentRefusals(input, plan, excess)) {
+      refused.add(encodeSyncKey(row.key));
     }
   }
+
+  throw new EngineError(
+    EngineErrorCode.PayloadTooLarge,
+    'sync: too many dependent refusals, send smaller batches',
+    {
+      details: {
+        reason: 'sync-too-complex',
+        limit: 'planningPasses',
+        max: MAX_PLANNING_PASSES,
+        value: MAX_PLANNING_PASSES + 1,
+      },
+    },
+  );
 }
 
 /**
@@ -229,7 +224,6 @@ function independentRefusals(
   { state, document }: SyncApplyInput,
   plan: SyncPlan,
   excess: SyncRecord[],
-  earlier: ReadonlyMap<string, SyncRecord[]>,
 ): SyncRecord[] {
   const changed = new Set<string>();
   const stable = new Set<string>();
@@ -237,8 +231,7 @@ function independentRefusals(
   for (const row of excess) {
     const key = encodeSyncKey(row.key);
     const prior = state.waiting.get(key);
-    if (earlier.has(key)) changed.add(key);
-    else if (prior) {
+    if (prior) {
       if (
         prior.data!.subtype === 'popup' ||
         (missing(key) && prior.data!.modifiedBy !== plan.waiting.get(key)?.data?.modifiedBy) ||
@@ -272,42 +265,6 @@ function independentRefusals(
     (row) => !row.data || !syncLinksOf(row.data).some((link) => changed.has(link)),
   );
   return roots.length ? roots : excess;
-}
-
-/** When the newest revision cannot wait, try its predecessors at the same
- * key without replaying the other keys. Stop at a viable revision, a change
- * of ownership or any link whose placement depends on the batch. */
-function olderWaits(
-  { state, document, author }: SyncApplyInput,
-  plan: SyncPlan,
-  latest: SyncRecord,
-  revisions: SyncRecord[],
-  trials: Map<SyncRecord, WaitTrial>,
-): void {
-  const key = encodeSyncKey(latest.key);
-  const prior = state.records.get(key);
-  const data = prior?.data ?? document.shownOf(key)?.data;
-  const owner = data ? syncOwnerOf(data) : prior?.owner;
-  const target = latest.data?.reply?.to;
-  if (!target || latest.data!.subtype === 'popup') return;
-  const link = encodeSyncKey(target);
-  const missing = plan.capacity?.unresolved.get(key) ?? state.unresolved.has(key);
-  revisions.sort((a, b) => compareSyncRevisions(b.rev, a.rev));
-  for (const row of revisions) {
-    if (prior && !isLaterRevision(row.rev, prior.rev)) break;
-    if (!row.data || row.data.subtype === 'popup' || !row.data.reply) break;
-    const targetKey = encodeSyncKey(row.data.reply.to);
-    if (targetKey !== link) {
-      // Another absent parent or another deleted parent gives the same
-      // placement only if it uses the same allowance and cannot change.
-      if (plan.accepted.has(targetKey) || plan.waiting.has(targetKey)) break;
-      const target = state.records.get(targetKey);
-      if (missing ? target || document.cameWithFile(targetKey) : target?.data !== null) break;
-    }
-    const verdict = checkSyncRecord(row, owner ? { owner } : null, author!);
-    if (verdict.status !== 'allowed') break;
-    trials.set(row, { latest, record: verdict.record, missing });
-  }
 }
 
 /** A record that can't be shown yet. */
@@ -445,7 +402,11 @@ export class SyncPlanner {
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
-  receive(record: SyncRecord, author: SyncAuthorContext | undefined): void {
+  receive(
+    record: SyncRecord,
+    author: SyncAuthorContext | undefined,
+    refused?: ReadonlySet<string>,
+  ): void {
     this.received.add(record);
     const problem = problemOf(record, this.document);
     if (problem) {
@@ -453,21 +414,35 @@ export class SyncPlanner {
       return;
     }
     const key = encodeSyncKey(record.key);
-    this.consider(key, record, author);
+    this.consider(key, record, author, refused?.has(key));
   }
 
-  private consider(key: string, record: SyncRecord, author?: SyncAuthorContext): void {
+  private consider(
+    key: string,
+    record: SyncRecord,
+    author?: SyncAuthorContext,
+    full = false,
+  ): void {
     const effective = this.order.receive(key, record, this.standingOf(key), () =>
-      author ? this.check(key, record, author) : record,
+      author ? this.check(key, record, author, full) : record,
     );
     if (effective) this.accept(key, effective);
   }
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
-  private check(key: string, record: SyncRecord, author: SyncAuthorContext): SyncRecord | null {
+  private check(
+    key: string,
+    record: SyncRecord,
+    author: SyncAuthorContext,
+    full: boolean,
+  ): SyncRecord | null {
     const verdict = checkSyncRecord(record, this.existingOf(key), author);
-    if (verdict.status === 'refused') {
-      this.dropped.push({ record, reason: verdict.reason });
+    // A newer row may have superseded this revision before its first check.
+    if (verdict.status === 'refused' || full) {
+      this.dropped.push({
+        record,
+        reason: verdict.status === 'refused' ? verdict.reason : 'waiting-full',
+      });
       return null;
     }
     if (verdict.status === 'unconfirmed') {

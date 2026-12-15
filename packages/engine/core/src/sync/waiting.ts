@@ -86,12 +86,6 @@ interface Replacement {
   readonly next: Charge;
 }
 
-export interface WaitTrial {
-  readonly latest: SyncRecord;
-  readonly record: SyncRecord;
-  readonly missing: boolean;
-}
-
 /** One buffer counts once in each writer's total and once in their unresolved subset. */
 class Usage {
   readonly usage = new Map<string, WaitingUsage>();
@@ -135,7 +129,7 @@ class Usage {
   }
 
   /** A trusted load can start above any limit. Only growth needs space. */
-  admit(changes: Replacement[], limits: WaitingUsage, trial = false): boolean {
+  admit(changes: Replacement[], limits: WaitingUsage): boolean {
     const before = new Map<string, WaitingUsage>();
     for (const { next } of changes) {
       const name = (next.unresolved ? 'missing:' : 'all:') + next.writer;
@@ -145,22 +139,18 @@ class Usage {
       this.change(prior, -1);
       this.change(next, 1);
     }
-    let fits = true;
     for (const [name, previous] of before) {
       const after = this.get(name);
       const fields = Object.keys(EMPTY) as (keyof WaitingUsage)[];
       if (fields.some((field) => after[field] > limits[field] && after[field] > previous[field])) {
-        fits = false;
-        break;
+        for (const { prior, next } of changes) {
+          this.change(next, -1);
+          this.change(prior, 1);
+        }
+        return false;
       }
     }
-    if (trial || !fits) {
-      for (const { prior, next } of changes) {
-        this.change(next, -1);
-        this.change(prior, 1);
-      }
-    }
-    return fits;
+    return true;
   }
 }
 
@@ -178,7 +168,6 @@ export function accountForWaiting(
 ): {
   plan: SyncPlan;
   excess: SyncRecord[];
-  alternatives?: (trials: ReadonlyMap<SyncRecord, WaitTrial>) => Set<SyncRecord>;
 } {
   if (state.server) return { plan, excess: [] };
   const unresolved = unresolvedOf(state, document, plan);
@@ -237,28 +226,5 @@ export function accountForWaiting(
       ? submitted.filter((_, i) => !costs.admit([changes[i]!], limits))
       : [];
   const capacity = { unresolved, usage: costs.usage, references: costs.references };
-  // Each earlier version must fail both the net batch test and the test
-  // at its own position. Walk the other successful charges backwards once.
-  function alternatives(trials: ReadonlyMap<SyncRecord, WaitTrial>) {
-    const fits = new Set<SyncRecord>();
-    const refused = new Set(excess);
-    const tests = new Map<SyncRecord, Replacement>();
-    for (const [row, { latest, record, missing }] of trials) {
-      const prior = candidates.get(latest)!.prior;
-      const test = { prior, next: charge(record, missing)! };
-      if (costs.admit([test], limits, true)) fits.add(row);
-      else tests.set(row, test);
-    }
-    for (const row of [...checked!].reverse()) {
-      const test = tests.get(row);
-      if (test && costs.admit([test], limits, true)) fits.add(row);
-      const change = candidates.get(row);
-      if (change && !refused.has(row)) {
-        costs.change(change.next, -1);
-        costs.change(change.prior, 1);
-      }
-    }
-    return fits;
-  }
-  return { plan: { ...plan, capacity }, excess, alternatives };
+  return { plan: { ...plan, capacity }, excess };
 }
