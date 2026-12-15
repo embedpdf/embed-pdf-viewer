@@ -14,7 +14,7 @@ import { decodeSyncKey, encodeSyncKey } from './key';
 import { orderFor, type SyncOrder } from './ordering';
 import { syncOwnerOf } from './owner';
 import { problemOf, syncLinksOf } from './recordChecks';
-import { FILE_REVISION, isLaterRevision } from './revision';
+import { compareSyncRevisions, FILE_REVISION, isLaterRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
   SyncDocumentView,
@@ -32,7 +32,7 @@ import type {
   SyncRecord,
   SyncRevision,
 } from './types';
-import { accountForWaiting, type WaitingChanges } from './waiting';
+import { accountForWaiting, type WaitTrial, type WaitingChanges } from './waiting';
 import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
@@ -171,7 +171,7 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
       // boundaries. Give ready replies their place at the same point here.
       if (input.state.server) planner.release();
     }
-    const { plan, excess } = accountForWaiting(
+    const { plan, excess, alternatives } = accountForWaiting(
       input.state,
       input.document,
       planner.finish(),
@@ -186,31 +186,127 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
       }
       return { ...plan, result: { ...plan.result, dropped } };
     }
-    // Restore prior revisions before deciding about children they may show.
-    // Independent excess rows leave together in a single pass.
-    const earlier = new Set(plan.result.superseded.map((row) => encodeSyncKey(row.key)));
-    const blocked = new Set<string>();
-    for (const row of excess) {
+    const earlier = new Map<string, SyncRecord[]>();
+    for (const row of plan.result.superseded) {
       const key = encodeSyncKey(row.key);
-      // Removing a new unresolved row leaves a missing link. Its children
-      // still need the same allowance, even in a long chain of excess rows.
+      let revisions = earlier.get(key);
+      if (!revisions) earlier.set(key, (revisions = []));
+      revisions.push(row);
+    }
+    const trials = new Map<SyncRecord, WaitTrial>();
+    for (const record of independentRefusals(input, plan, excess, earlier)) {
+      refused.add(record);
+      const key = encodeSyncKey(record.key);
+      const revisions = earlier.get(key);
+      // Other refusals may free space or put a parent back. Settle them
+      // before pricing older revisions against the remaining batch.
       if (
-        earlier.has(key) ||
-        input.state.records.has(key) ||
-        input.document.cameWithFile(key) ||
-        !plan.capacity?.unresolved.get(key)
+        excess.length === 1 &&
+        revisions &&
+        plan.waiting.get(key) &&
+        !input.state.unconfirmed.has(key)
+      ) {
+        olderWaits(input, plan, record, revisions, trials);
+      }
+    }
+    if (trials.size && alternatives) {
+      const fits = alternatives(trials);
+      const viable = new Set<SyncRecord>();
+      for (const [row, { latest }] of trials) {
+        if (fits.has(row)) viable.add(latest);
+        if (!viable.has(latest)) refused.add(row);
+      }
+    }
+  }
+}
+
+/**
+ * Restore a parent first only if it can change the placement or allowance of
+ * a child. Reverting a chain of hidden edits to equally hidden replies does
+ * neither. A previous link that the batch changes may itself become visible.
+ */
+function independentRefusals(
+  { state, document }: SyncApplyInput,
+  plan: SyncPlan,
+  excess: SyncRecord[],
+  earlier: ReadonlyMap<string, SyncRecord[]>,
+): SyncRecord[] {
+  const changed = new Set<string>();
+  const stable = new Set<string>();
+  const missing = (key: string) => plan.capacity?.unresolved.get(key) ?? state.unresolved.has(key);
+  for (const row of excess) {
+    const key = encodeSyncKey(row.key);
+    const prior = state.waiting.get(key);
+    if (earlier.has(key)) changed.add(key);
+    else if (prior) {
+      if (
+        prior.data!.subtype === 'popup' ||
+        (missing(key) && prior.data!.modifiedBy !== plan.waiting.get(key)?.data?.modifiedBy) ||
+        state.unresolved.has(key) !== missing(key)
       )
-        blocked.add(key);
+        changed.add(key);
+      else stable.add(key);
+    } else if (state.records.has(key) || document.cameWithFile(key) || !missing(key)) {
+      changed.add(key);
     }
-    for (const key of blocked) {
-      const children = plan.waitingByLink.get(key) ?? input.state.waitingByLink.get(key);
-      if (children) for (const child of children) blocked.add(child);
+  }
+  // Follow the old links through the replies that would be restored. An
+  // old target edited elsewhere in the batch can release an entire thread.
+  const affected = new Set<string>();
+  for (const key of stable) {
+    for (const parent of syncLinksOf(state.waiting.get(key)!.data!)) {
+      if (!stable.has(parent) && (plan.accepted.has(parent) || plan.waiting.has(parent)))
+        affected.add(key);
     }
-    const roots = excess.filter((record) => {
-      const data = record.data;
-      return !data || !syncLinksOf(data).some((link) => blocked.has(link));
-    });
-    for (const record of roots.length ? roots : excess) refused.add(record);
+  }
+  for (const key of affected) {
+    changed.add(key);
+    for (const child of state.waitingByLink.get(key) ?? [])
+      if (stable.has(child)) affected.add(child);
+  }
+  for (const key of changed) {
+    const children = plan.waitingByLink.get(key) ?? state.waitingByLink.get(key);
+    if (children) for (const child of children) changed.add(child);
+  }
+  const roots = excess.filter(
+    (row) => !row.data || !syncLinksOf(row.data).some((link) => changed.has(link)),
+  );
+  return roots.length ? roots : excess;
+}
+
+/** When the newest revision cannot wait, try its predecessors at the same
+ * key without replaying the other keys. Stop at a viable revision, a change
+ * of ownership or any link whose placement depends on the batch. */
+function olderWaits(
+  { state, document, author }: SyncApplyInput,
+  plan: SyncPlan,
+  latest: SyncRecord,
+  revisions: SyncRecord[],
+  trials: Map<SyncRecord, WaitTrial>,
+): void {
+  const key = encodeSyncKey(latest.key);
+  const prior = state.records.get(key);
+  const data = prior?.data ?? document.shownOf(key)?.data;
+  const owner = data ? syncOwnerOf(data) : prior?.owner;
+  const target = latest.data?.reply?.to;
+  if (!target || latest.data!.subtype === 'popup') return;
+  const link = encodeSyncKey(target);
+  const missing = plan.capacity?.unresolved.get(key) ?? state.unresolved.has(key);
+  revisions.sort((a, b) => compareSyncRevisions(b.rev, a.rev));
+  for (const row of revisions) {
+    if (prior && !isLaterRevision(row.rev, prior.rev)) break;
+    if (!row.data || row.data.subtype === 'popup' || !row.data.reply) break;
+    const targetKey = encodeSyncKey(row.data.reply.to);
+    if (targetKey !== link) {
+      // Another absent parent or another deleted parent gives the same
+      // placement only if it uses the same allowance and cannot change.
+      if (plan.accepted.has(targetKey) || plan.waiting.has(targetKey)) break;
+      const target = state.records.get(targetKey);
+      if (missing ? target || document.cameWithFile(targetKey) : target?.data !== null) break;
+    }
+    const verdict = checkSyncRecord(row, owner ? { owner } : null, author!);
+    if (verdict.status !== 'allowed') break;
+    trials.set(row, { latest, record: verdict.record, missing });
   }
 }
 
@@ -605,14 +701,14 @@ export class SyncPlanner {
    * changes.
    */
   release(): void {
-    while (this.queue.size > 0) {
-      const [key] = this.queue as Set<string>;
-      this.queue.delete(key!);
-      this.checkUnconfirmed(key!);
-      const waiters = this.waiters.get(key!) ?? this.state.waitingByLink.get(key!);
+    // A Set iterator also visits keys enqueued while releasing their parents.
+    for (const key of this.queue) {
+      this.queue.delete(key);
+      this.checkUnconfirmed(key);
+      const waiters = this.waiters.get(key) ?? this.state.waitingByLink.get(key);
       for (const waiter of [...(waiters ?? [])].sort()) {
         const record = this.waitingOf(waiter);
-        if (!record || !syncLinksOf(record.data!).includes(key!)) continue;
+        if (!record || !syncLinksOf(record.data!).includes(key)) continue;
         const placement = this.placementOf(waiter, record.data!);
         if (placement === WAITS) continue;
         this.unwait(waiter);

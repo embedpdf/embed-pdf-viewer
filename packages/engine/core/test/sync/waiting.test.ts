@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { permissionFlagsOf } from '../../src/auth/scope';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
-import { commitSyncPlan, planSyncApply } from '../../src/sync/plan';
+import { commitSyncPlan, planSyncApply, SyncPlanner } from '../../src/sync/plan';
 import { syncLinksOf } from '../../src/sync/recordChecks';
 import { checkSyncRecord, type SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncAnnotation, SyncRecord } from '../../src/sync/types';
@@ -57,6 +57,84 @@ function receiver(overrides: Partial<BundleLimits> = { items: 2 }) {
 }
 
 describe('admitting a checked wait', () => {
+  it('refuses hidden replacements together and still shows the child of a refused move', () => {
+    const { send, standing, device } = receiver({ manifestBytes: 1 });
+    const names = Array.from({ length: 64 }, (_, i) => 'reply-' + i);
+    send(ana, row('gone'), row('visible'), ...names.map((name) => row(name, 'gone')));
+    send(ana, deleted('gone'));
+    const edits = names.map((name, i) => {
+      const edit = row(name, i ? names[i - 1] : 'gone', 2);
+      return { ...edit, data: { ...edit.data!, contents: 'larger' } };
+    });
+    const move = row('visible', names.at(-1), 2);
+    const child = row('child', 'visible');
+    const independent = row('independent');
+    const receive = vi.spyOn(SyncPlanner.prototype, 'receive');
+    try {
+      const result = send(ana, independent, ...edits, move, child);
+      expect(result.applied).toEqual([independent, child]);
+      expect(result.dropped).toEqual([...edits, move].flatMap(full));
+      expect(device.state.waiting.size).toBe(names.length);
+      expect(standing('visible')?.rev.n).toBe(1);
+      expect(standing('reply-63')?.rev.n).toBe(1);
+      expect(receive.mock.calls.filter(([r]) => r === independent).length).toBeLessThanOrEqual(3);
+    } finally {
+      receive.mockRestore();
+    }
+  });
+
+  it.each([false, true])(
+    'checks older revisions without replaying the batch (reverse %s)',
+    (reverse) => {
+      const { send, standing } = receiver({ manifestBytes: 1 });
+      const edits = Array.from({ length: 64 }, (_, i) =>
+        row('one', reverse ? 'missing-' + i : 'missing', i + 2),
+      );
+      if (reverse) edits.reverse();
+      const usable = row('one');
+      const independent = row('other');
+      const receive = vi.spyOn(SyncPlanner.prototype, 'receive');
+      try {
+        const result = send(ana, independent, ...edits, usable);
+        expect(result.dropped).toEqual(edits.flatMap(full));
+        expect(result.applied).toEqual([independent, usable]);
+        expect(standing('one')?.rev.n).toBe(1);
+        expect(receive.mock.calls.length).toBeLessThanOrEqual(4 * edits.length);
+      } finally {
+        receive.mockRestore();
+      }
+    },
+  );
+
+  it('can fall back to a smaller wait from the same transfer', () => {
+    const small = row('one', 'missing');
+    const stamped = checkSyncRecord(small, null, ana);
+    if (stamped.status !== 'allowed') throw new Error('expected a checked row');
+    const { send, standing } = receiver({ manifestBytes: manifestBytesOf(stamped.record) });
+    const larger = [2, 3].map((n) => ({
+      ...row('one', 'missing', n),
+      data: { ...small.data!, contents: 'longer' },
+    }));
+    expect(send(ana, ...larger, small)).toMatchObject({
+      waiting: [small],
+      dropped: larger.flatMap(full),
+    });
+    expect(standing('one')?.rev.n).toBe(1);
+  });
+
+  it('lets an earlier revision use its original place ahead of a competing wait', () => {
+    const small = row('one', 'missing');
+    const stamped = checkSyncRecord(small, null, ana);
+    if (stamped.status !== 'allowed') throw new Error('expected a checked row');
+    const { send } = receiver({ manifestBytes: manifestBytesOf(stamped.record) });
+    const other = row('two', 'missing');
+    const large = { ...row('one', 'missing', 2), data: { ...small.data!, contents: 'larger' } };
+    expect(send(ana, small, other, large)).toMatchObject({
+      waiting: [small],
+      dropped: [other, large].flatMap(full),
+    });
+  });
+
   it.skipIf(!process.env.EPDF_SYNC_BENCH_LIMITS)(
     'releases a full chain and leaves its usage unchanged on an unrelated write',
     () => {
