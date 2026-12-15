@@ -52,11 +52,22 @@ every method fails with reason `sync-disabled`.
 ## Client mode
 
 ```ts
-import { parseSyncChange, stringifySyncChange } from '@embedpdf/engine';
+import {
+  EngineError,
+  EngineErrorCode,
+  parseSyncChange,
+  stringifySyncChange,
+  type SyncApplyResult,
+} from '@embedpdf/engine';
 
 const doc = await engine.open(
   { kind: 'bytes', bytes },
-  { sync: 'client', identity: { userId: me.id, displayName: me.name }, scope: me.scope },
+  {
+    sync: 'client',
+    identity: { userId: me.id, displayName: me.name },
+    scope: me.scope,
+    annotationNamePrefix: me.namePrefix,
+  },
 );
 const sync = doc.sync;
 
@@ -65,16 +76,34 @@ sync.onChange((change) => socket.send(stringifySyncChange(change)));
 
 // Apply what changes on the others.
 socket.on('change', async ({ text, sender }) => {
-  const author = { identity: { userId: sender.id }, scope: sender.scope };
-  const result = await sync.apply(await parseSyncChange(text), { author });
+  const author = {
+    identity: { userId: sender.id },
+    scope: sender.scope,
+    namePrefix: sender.namePrefix,
+  };
+  const change = await parseSyncChange(text);
+  let result: SyncApplyResult;
+  try {
+    result = await sync.apply(change, { author });
+  } catch (error) {
+    if (
+      !EngineError.is(error, EngineErrorCode.PayloadTooLarge) ||
+      error.details?.reason !== 'sync-too-complex'
+    ) {
+      throw error;
+    }
+    await inbox.keep({ text, author, reason: 'sync-too-complex' });
+    return;
+  }
   if (result.waiting.length || result.dropped.some((d) => d.reason === 'waiting-full')) {
     await inbox.keep({ text, author });
   }
 });
 ```
 
-Here `socket` and `inbox` belong to your app. The inbox keeps the original message and its
-authenticated author so you can replay it after a restart. A durable message log can do the same.
+Here `socket` and `inbox` belong to your app. The socket delivers one message at a time and
+waits for the handler to finish. `inbox.keep` saves the original message and its authenticated
+author to durable storage so you can replay it after a restart.
 
 ### Send your changes
 
@@ -105,17 +134,21 @@ and revisions already covered by the document remain `superseded`.
 
 When several refusals depend on each other, the engine can reach its planning limit.
 In that case `apply()` rejects the whole call with `PayloadTooLarge` and
-`details.reason === 'sync-too-complex'`. Nothing was applied. If you combined changes,
-deliver the original changes separately. For a checked snapshot, send smaller groups in
-order with their resources and the same authenticated author. Keep revisions of a key
-together. Retrying an identical batch can hit the same limit again.
+`details.reason === 'sync-too-complex'`. Nothing was applied. Save the message in the
+inbox and let later messages through. The next one might restore a missing parent or
+come from another writer.
 
-If you track a position in a stream, save the accepted changes and anything you need to
-replay before advancing it. Let later messages through once you've saved that work. The
-missing parent may be in the next message. If the call fails, keep your previous position.
+If you track a stream position, advance it only after the handler succeeds and you've
+durably saved both the accepted changes and any deferred work. For `sync-too-complex`,
+the inbox entry alone is enough. If parsing fails, `apply()` throws another error or the
+save fails, keep your previous position.
 
 ### When to retry and clear the inbox
 
+- For `sync-too-complex`, retry a single change intact after a dependency arrives. If
+  you combined changes, deliver the originals separately. For a checked snapshot, send
+  smaller groups in order with their resources and the same authenticated author. Keep
+  revisions of a key together. Retrying the same batch immediately can hit the limit again.
 - For `waiting`, let the engine retry as new records arrive. After a restart, load your
   trusted snapshot first, then replay messages the snapshot didn't cover.
 - For `waiting-full`, replay the original message when its parent arrives, a thread is
