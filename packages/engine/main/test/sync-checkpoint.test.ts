@@ -317,7 +317,7 @@ describe.each(['wasm', 'native'] as const)('checkpoint transactions (%s)', (pref
       const [removal] = await sync.pending();
       await sync.answer(refuse(removal!));
       const restored = await check();
-      expect(restored.state.waitingCount).toBe(0);
+      expect(restored.state.waiting.size).toBe(0);
       expect((await annotations.list()).annotations).toHaveLength(2);
     } finally {
       await engine.destroy();

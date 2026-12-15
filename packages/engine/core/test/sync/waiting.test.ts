@@ -314,7 +314,7 @@ describe('admitting a checked wait', () => {
     send(undefined, { ...incoming, data: { ...incoming.data!, userId: 'Ana', modifiedBy: null } });
     expect(device.state.waitingUsage.size).toBe(0);
     expect(send(ana, row('new', 'missing')).waiting).toHaveLength(1);
-    expect(device.state.waitingCount).toBe(2);
+    expect(device.state.waiting.size).toBe(2);
   });
 
   it('holds a candidate once, checks it against its real owner and moves its charge once', () => {

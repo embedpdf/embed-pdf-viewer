@@ -51,10 +51,6 @@ export interface SyncState {
   readonly waitingUsage: ReadonlyMap<string, WaitingUsage>;
   readonly waitingReferences: ReadonlyMap<string, number>;
   readonly server?: SyncServerState;
-  /** Waiting and unconfirmed records together, including multiple candidates for one key. */
-  readonly waitingCount: number;
-  /** The size of the waiting and unconfirmed records, as UTF-8 JSON. */
-  readonly waitingBytes: number;
 }
 
 /** The state of a document as it opened: nothing changed yet. */
@@ -68,8 +64,6 @@ export function emptySyncState(order: 'client' | 'server' = 'client'): SyncState
     waitingUsage: new Map(),
     waitingReferences: new Map(),
     ...(order === 'server' ? { server: { unanswered: new Map(), keptAside: new Map() } } : {}),
-    waitingCount: 0,
-    waitingBytes: 0,
   };
 }
 

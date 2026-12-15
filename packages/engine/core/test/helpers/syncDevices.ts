@@ -558,10 +558,6 @@ export class SimDevice {
 
   /** What an engine keeps true: links reach shown annotations, one popup each, a note's open shared. */
   private checkDocument(): void {
-    let waiting = this.state.waiting.size;
-    for (const held of this.state.unconfirmed.values()) waiting += held.length;
-    if (waiting !== this.state.waitingCount)
-      throw new Error(`${this.session}: wrong waiting count`);
     for (const [link, keys] of this.state.waitingByLink) {
       for (const key of keys) {
         const waiting = this.state.waiting.get(key);

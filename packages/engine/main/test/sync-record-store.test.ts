@@ -234,7 +234,7 @@ test('a deferred author check keeps its own copy of the input and identity', () 
   expect(held.result.waiting[0]).toBe(incoming);
   expect(held.accepted.size).toBe(0);
   store.commit(held);
-  expect(store.state.waitingCount).toBe(1);
+  expect(store.state.unconfirmed.get('named:3:outside')).toHaveLength(1);
   author.author.identity.userId = 'changed';
   Object.assign(incoming.data!, { contents: 'changed' });
   const release = planSyncApply({
@@ -243,7 +243,7 @@ test('a deferred author check keeps its own copy of the input and identity', () 
     document: empty,
   });
   store.commit(release);
-  expect(store.state.waitingCount).toBe(0);
+  expect(store.state.unconfirmed.size).toBe(0);
   expect(store.get('named:3:outside')?.data).toMatchObject({
     contents: 'outside',
     modifiedBy: 'moderator',

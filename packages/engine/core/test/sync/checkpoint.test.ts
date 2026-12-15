@@ -185,8 +185,8 @@ describe('server checkpoint', () => {
     );
     const plan = planSyncCheckpoint(checked, document);
     expect(plan.writes).toHaveLength(children.length + 1);
-    expect(plan.pending.waitingCount).toBe(0);
-    expect(plan.pending.waitingBytes).toBe(0);
+    expect([...plan.waiting.values()].every((row) => row === null)).toBe(true);
+    expect([...plan.waitingByLink.values()].every((keys) => keys.size === 0)).toBe(true);
   });
 
   it('releases each saved reply before moving to the next independent thread', () => {

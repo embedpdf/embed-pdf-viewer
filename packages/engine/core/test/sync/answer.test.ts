@@ -38,7 +38,7 @@ describe('planSyncAnswer', () => {
       limits: { ...DEFAULT_BUNDLE_LIMITS, items: 1 },
     });
     expect(plan.pending.server!.unanswered.size).toBe(0);
-    expect(plan.pending.waitingCount).toBe(2);
+    expect([...plan.waiting.values()].filter(Boolean)).toHaveLength(2);
     expect(plan.accepted.get(NOTE)).toEqual(deletion);
   });
 

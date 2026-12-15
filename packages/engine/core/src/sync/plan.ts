@@ -36,11 +36,7 @@ import { accountForWaiting, type WaitTrial, type WaitingChanges } from './waitin
 import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
-import {
-  DEFAULT_BUNDLE_LIMITS,
-  manifestBytesOf,
-  type BundleLimits,
-} from '../transfer/bundleLimits';
+import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
 
 /**
  * One write a plan asks of the engine. None is a local change: each
@@ -71,7 +67,7 @@ export interface SyncPlan {
   /** Changed candidates only. An empty list clears the key. */
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
   readonly capacity?: WaitingChanges;
-  readonly pending: Pick<SyncState, 'waitingCount' | 'server' | 'waitingBytes'>;
+  readonly pending: Pick<SyncState, 'server'>;
   readonly result: SyncApplyResult;
 }
 
@@ -375,8 +371,6 @@ export class SyncPlanner {
   private readonly waiting = new Map<string, SyncRecord | null>();
   private readonly unconfirmed = new Map<string, readonly SyncUnconfirmedRecord[]>();
   readonly overlay: DocumentOverlay;
-  private waitingBytes: number;
-  private waitingCount: number;
   private readonly writes: SyncWrite[] = [];
   /** By link target, the waiting records that link to it. */
   private readonly waiters = new Map<string, Set<string>>();
@@ -390,7 +384,6 @@ export class SyncPlanner {
   private readonly received = new Set<SyncRecord>();
   private readonly stamped = new Map<SyncRecord, SyncRecord>();
   private readonly dropped: SyncDrop[] = [];
-  private readonly bytes = new WeakMap<SyncRecord, number>();
 
   constructor(
     private readonly state: SyncState,
@@ -398,8 +391,6 @@ export class SyncPlanner {
     readonly order: SyncOrder = orderFor(state.server),
   ) {
     this.overlay = new DocumentOverlay(document);
-    this.waitingBytes = state.waitingBytes;
-    this.waitingCount = state.waitingCount;
   }
 
   private unconfirmedOf(key: string): readonly SyncUnconfirmedRecord[] | undefined {
@@ -654,8 +645,6 @@ export class SyncPlanner {
     this.unwait(key);
     if (!this.recordOf(key)) this.accepted.set(key, record);
     this.waiting.set(key, record);
-    this.waitingCount += 1;
-    this.waitingBytes += this.bytesOf(record);
     for (const link of syncLinksOf(record.data!)) this.waitersOf(link).add(key);
     this.enqueue(key);
   }
@@ -665,8 +654,6 @@ export class SyncPlanner {
     if (!record) return;
     this.waiting.set(key, null);
     for (const link of syncLinksOf(record.data!)) this.waitersOf(link).delete(key);
-    this.waitingCount -= 1;
-    this.waitingBytes -= this.bytesOf(record);
   }
 
   /** Copy only the link set that this transaction changes. */
@@ -687,8 +674,6 @@ export class SyncPlanner {
       return;
     }
     this.unconfirmed.set(key, [...held, { record, author }]);
-    this.waitingCount += 1;
-    this.waitingBytes += this.bytesOf(record);
   }
 
   enqueue(key: string): void {
@@ -721,10 +706,6 @@ export class SyncPlanner {
     const held = this.unconfirmedOf(key);
     if (!held?.length || !this.existingOf(key)) return;
     this.unconfirmed.set(key, []);
-    for (const { record } of held) {
-      this.waitingCount -= 1;
-      this.waitingBytes -= this.bytesOf(record);
-    }
     const ordered = [...held].sort((left, right) =>
       isLaterRevision(left.record.rev, right.record.rev) ? 1 : -1,
     );
@@ -734,28 +715,17 @@ export class SyncPlanner {
     }
   }
 
-  private bytesOf(record: SyncRecord): number {
-    let size = this.bytes.get(record);
-    if (size === undefined) this.bytes.set(record, (size = manifestBytesOf(record)));
-    return size;
-  }
-
   /** Show what can now be shown, and return the writes, the state and what became of each record. */
   finish(): SyncPlan {
     this.release();
     const server = this.order.finish();
-    const pending = {
-      waitingCount: this.waitingCount,
-      ...(server ? { server } : {}),
-      waitingBytes: this.waitingBytes,
-    };
     return {
       writes: this.writes,
       accepted: this.accepted,
       waiting: this.waiting,
       unconfirmed: this.unconfirmed,
       waitingByLink: this.waiters,
-      pending,
+      pending: server ? { server } : {},
       result: this.resultOf(),
     };
   }

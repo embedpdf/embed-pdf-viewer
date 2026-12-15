@@ -155,10 +155,10 @@ describe('planSyncApply', () => {
         applied: [other],
         waiting: [children[2]],
       });
-      expect(state.waitingCount).toBe(3);
+      expect(state.waiting.size).toBe(3);
       expect(deliver([parent]).writes).toHaveLength(4);
-      expect(state.waitingCount).toBe(0);
-      expect(state.waitingBytes).toBe(0);
+      expect(state.waiting.size).toBe(0);
+      expect(state.waitingByLink.size).toBe(0);
       expect(state.records.size).toBe(5);
     },
   );
