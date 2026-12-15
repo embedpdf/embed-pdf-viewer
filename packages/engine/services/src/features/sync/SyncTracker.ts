@@ -46,8 +46,8 @@ import {
 import { planSyncCheckpoint, readSyncCheckpoint } from '@embedpdf/engine-core/validation';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
-import type { SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
 import { readPageKeys } from './internal/readPageKeys';
+import type { SyncCheckpointWriter } from './internal/SyncCheckpointWriter';
 import { captureFileOriginal, captureRemovals, type SyncOriginal } from './internal/syncOriginal';
 import { SyncRecordStore } from './internal/SyncRecordStore';
 import {
@@ -63,9 +63,9 @@ import { sha256HexOf, sha256HexOfFile } from '../../runtime/digest';
 import { throwIfAborted } from '../../shared/abort';
 import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
-import { applyReorder, planReorder, readPageStack } from '../annotations/internal/stackingOrder';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
+import { applyReorder, planReorder, readPageStack } from '../annotations/internal/stackingOrder';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { visibleBoxReader } from '../pages/PagesReader';
 import { SignatureReader } from '../signature';
@@ -99,6 +99,8 @@ export interface SyncApplied {
   /** Each write it made, in order, in the file's space. */
   readonly written: SyncWritten[];
 }
+
+type SyncAdmission = 'submission' | 'checked-wait';
 
 /**
  * The sync of one open document, kept in its worker beside the document,
@@ -681,7 +683,9 @@ export class SyncTracker implements SyncKeyTable {
       submissionId,
       document: view,
     });
-    const settled = this.carryOut(plan, view, signal, { admitting: !!submissionId });
+    const settled = this.carryOut(plan, view, signal, {
+      admission: submissionId ? 'submission' : undefined,
+    });
     if (queue) {
       if (submissionId || settled.length) {
         this.pending = {
@@ -801,7 +805,10 @@ export class SyncTracker implements SyncKeyTable {
       ...(limits ? { limits } : {}),
       ...(author ? { author } : {}),
     });
-    const written = this.carryOut(plan, view, signal, { limits });
+    const written = this.carryOut(plan, view, signal, {
+      limits,
+      admission: author && plan.result.waiting.length ? 'checked-wait' : undefined,
+    });
     return { result: plan.result, written };
   }
 
@@ -860,7 +867,7 @@ export class SyncTracker implements SyncKeyTable {
     options: {
       limits?: BundleLimits;
       toValidate?: readonly SyncRecord[];
-      admitting?: boolean;
+      admission?: SyncAdmission;
     } = {},
   ): SyncWritten[] {
     const { waiting, keptAside } = plan.result;
@@ -887,7 +894,7 @@ export class SyncTracker implements SyncKeyTable {
       });
     }
     this.store.commit(plan);
-    this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, !!options.admitting);
+    this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, options.admission);
     if (this.checkpoints) this.prepared = this.checkpoints.changes(this.stateBeforeJob!);
     return written;
   }
@@ -1031,65 +1038,68 @@ export class SyncTracker implements SyncKeyTable {
   }
 
   /** The PDF owns visible bytes. Everything else names its buffers here once by hash. */
-  private retainResources(view: SyncSessionView, limits: BundleLimits, admitting: boolean): void {
+  private retainResources(
+    view: SyncSessionView,
+    limits: BundleLimits,
+    admission?: SyncAdmission,
+  ): void {
     const state = this.store.state;
-    const incoming = new Set(this.store.waitingResources());
-    let incomingBytes = state.waitingBytes;
+    const needed = new Set(this.store.waitingResources());
     if (state.server) {
       for (const record of state.server.keptAside.values()) {
-        incomingBytes += manifestBytesOf(record);
-        for (const id of Object.values(record.resources)) if (id) incoming.add(id);
+        for (const id of Object.values(record.resources)) if (id) needed.add(id);
       }
     }
-    assertWithinLimit('annotation', limits, 'resources', incoming.size);
-    const keep = (id: ResourceId) => {
+    // A confirmed row may share a buffer with a pending edit. Keep one copy,
+    // and charge the queue once only while that edit still needs it.
+    const queue = this.store.submissions;
+    const pending = admission === 'submission' ? new Set<ResourceId>() : undefined;
+    let pendingBytes = 0;
+    if (queue) {
+      pendingBytes = queue.retain(pending ?? needed) + this.retainOriginals(needed, pending);
+      if (pending) for (const id of pending) needed.add(id);
+    }
+    const checkedWait = admission === 'checked-wait';
+    if (checkedWait) assertWithinLimit('annotation', limits, 'resources', needed.size);
+    let waitingBytes = state.waitingBytes;
+    for (const id of needed) {
       const bytes = this.bytes.get(id) ?? view.resources.byId[id];
       if (!bytes)
         throw new EngineError(EngineErrorCode.Unknown, `sync: missing retained resource ${id}`);
       assertWithinLimit('annotation', limits, 'resourceBytes', bytes.byteLength);
       if (!this.bytes.has(id)) this.bytes.set(id, bytes);
-      return bytes.byteLength;
-    };
-    for (const id of incoming) incomingBytes += keep(id);
-    assertWithinLimit('annotation', limits, 'bundleBytes', incomingBytes);
-    const queue = this.store.submissions;
-    if (queue) {
-      const pending = new Set<ResourceId>();
-      let retained = queue.retain(pending) + this.retainOriginals(pending);
-      let combined = incomingBytes + retained;
-      for (const id of pending) {
-        const size = keep(id);
-        retained += size;
-        if (!incoming.has(id)) combined += size;
-        incoming.add(id);
-      }
-      // Admission counts everything. Reserve the separate inbound bundle allowance
-      // for answers, so a full queue can still receive a correction and drain.
-      const used = admitting ? combined : retained;
-      if (used > limits.bundleBytes) pendingFull('bundleBytes', limits.bundleBytes, used);
+      if (checkedWait) waitingBytes += bytes.byteLength;
+      if (pending?.has(id)) pendingBytes += bytes.byteLength;
     }
-    for (const id of [...this.bytes.keys()]) if (!incoming.has(id)) this.bytes.delete(id);
+    if (checkedWait) assertWithinLimit('annotation', limits, 'bundleBytes', waitingBytes);
+    // Only a new submission needs room. A correction can itself hide a pending child.
+    if (pending && pendingBytes > limits.bundleBytes)
+      pendingFull('bundleBytes', limits.bundleBytes, pendingBytes);
+    for (const id of [...this.bytes.keys()]) if (!needed.has(id)) this.bytes.delete(id);
   }
 
-  private retainOriginals(named: Set<ResourceId>): number {
+  private retainOriginals(needed: Set<ResourceId>, pending?: Set<ResourceId>): number {
     const { state, originals } = this.store;
     if (!originals || !state.server) return 0;
     const positions = new Set<ReadonlyMap<string, number>>();
     let retained = 0;
     for (const [key, original] of originals) {
-      if (!state.server.unanswered.has(key) && !state.waiting.has(key)) {
+      const unanswered = state.server.unanswered.has(key);
+      if (!unanswered && !state.waiting.has(key)) {
         originals.delete(key);
         continue;
       }
+      const charge = unanswered ? pending : undefined;
       if (original.file) {
-        retained += original.file.dictionary.byteLength + original.file.manifestBytes;
+        if (charge) retained += original.file.dictionary.byteLength + original.file.manifestBytes;
+        const named = charge ?? needed;
         for (const id of Object.values(original.file.shown.resources)) if (id) named.add(id);
       }
       if (original.removed) {
         if (this.keyRefs.has(key)) {
           if (original.file) originals.set(key, { ref: original.ref, file: original.file });
           else originals.delete(key);
-        } else {
+        } else if (charge) {
           retained += original.removed.capture.byteLength;
           positions.add(original.removed.positions);
         }

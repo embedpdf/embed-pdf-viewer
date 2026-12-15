@@ -6,12 +6,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 
-import {
-  EngineError,
-  EngineErrorCode,
-  toPageRef,
-  type SyncRecord,
-} from '@embedpdf/engine-core/runtime';
+import { EngineError, toPageRef, type SyncRecord } from '@embedpdf/engine-core/runtime';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { test } from 'vitest';
 
@@ -334,9 +329,9 @@ test.skipIf(!process.env.EPDF_SYNC_BENCH)(
   300_000,
 );
 
-// Two distinct replies exceed the default aggregate limit only once both must wait.
+// Each reply fits a transfer. Their combined bytes exceed one transfer.
 test.skipIf(!process.env.EPDF_SYNC_BENCH_LIMITS)(
-  'a refused thread delete leaves the PDF and keys intact',
+  'deleting and restoring a thread keeps both large attachments',
   async () => {
     const engine = LocalEngine.fromTransport({
       transport: new InlineTransport(await createPdfRuntime({ prefer: 'wasm' })),
@@ -360,26 +355,30 @@ test.skipIf(!process.env.EPDF_SYNC_BENCH_LIMITS)(
           },
           { resources: { file: new Uint8Array(26 * 1024 * 1024).fill(byte) } },
         );
-        children.push(annotation.ref);
+        children.push(await doc.sync.keyOf(annotation.ref));
       }
       const key = await doc.sync.keyOf(parent.ref);
       assert.ok(key);
-      await assert.rejects(
-        Promise.resolve(ann.delete(parent.ref)),
-        (e) =>
-          EngineError.is(e) &&
-          e.code === EngineErrorCode.PayloadTooLarge &&
-          e.details?.limit === 'bundleBytes',
-      );
-      assert.deepEqual(await doc.sync.refOf(key), parent.ref);
-      assert.equal((await ann.list()).annotations.filter((a) => a.subtype !== 'widget').length, 3);
-      await ann.delete(children[0]!);
-      await ann.delete(parent.ref);
+      const deleted = await ann.delete(parent.ref);
       assert.equal(await doc.sync.refOf(key), null);
-      assert.deepEqual(
-        Object.values((await doc.sync.snapshot()).resources).map((b) => b.byteLength),
-        [26 * 1024 * 1024],
-      );
+      const checkFiles = async () => {
+        const { resources } = await doc.sync.snapshot();
+        assert.deepEqual(
+          Object.values(resources)
+            .map((b) => b[0])
+            .sort(),
+          [1, 2],
+        );
+        for (const [id, file] of Object.entries(resources)) {
+          assert.equal(file.byteLength, 26 * 1024 * 1024);
+          assert.equal(id, 'sha256-' + createHash('sha256').update(file).digest('hex'));
+        }
+      };
+      await checkFiles();
+      await doc.apply({ undoOf: deleted.meta.opId });
+      assert.ok(await doc.sync.refOf(key));
+      for (const child of children) assert.ok(await doc.sync.refOf(child!));
+      await checkFiles();
       await doc.close();
     } finally {
       await engine.destroy();
