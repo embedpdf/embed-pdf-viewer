@@ -48,11 +48,12 @@ async function worker(prefer: 'wasm' | 'native', order: 'client' | 'server' = 's
   const docId = 'room';
   function send(job: Job): WorkerResultPayload {
     received = undefined;
+    const ask = table.ask();
     host.receive(structuredClone({ ...job, docId, jobId: ++id }) as WorkerRequest);
     const response = received as WorkerResponse | undefined;
     if (!response) throw new Error('expected a synchronous worker job');
     if (response.kind === 'reject') throw response.error;
-    table.notice(response.result, id);
+    table.notice(response.result, ask);
     return response.result;
   }
   function open() {

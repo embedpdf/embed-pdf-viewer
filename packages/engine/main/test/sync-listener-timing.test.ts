@@ -1,22 +1,26 @@
 /**
  * A document tracking from open needs the same records before and after the
- * first listener. A handler gets only the writes asked for after it joined.
+ * first listener. A handler gets the writes asked for while it listens: from
+ * the moment it joined to the moment it stopped, or the document closed.
  *
  * A failing random run names its seed: `SYNC_REAL_SEED=<seed>` runs that
  * one again, `SYNC_REAL_RUNS=<count>` runs a batch of new ones.
  */
 import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
+  EventHub,
   encodeSyncKey,
   type PageRef,
   type SyncChange,
   type SyncRecord,
   type SyncSnapshot,
+  type SyncWriteFacts,
 } from '@embedpdf/engine-core/runtime';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 
-import { clientSync } from './helpers/syncHandles';
+import { clientSync, serverSync } from './helpers/syncHandles';
 import { RawAnnotationReader } from '../../services/src/features/annotations/RawAnnotationReader';
+import { LocalSyncTable } from '../src/document/LocalDocumentSync';
 import { createLocalEngine, type LocalDocumentHandle, type LocalEngine } from '../src/index';
 import {
   Random,
@@ -29,6 +33,7 @@ import {
   syncFile,
   tinyPng,
 } from './helpers/syncNetwork';
+import type { WorkerResultPayload } from '../src/worker/protocol';
 
 const FIXED_SEEDS = [1, 2, 3, 4];
 
@@ -263,6 +268,231 @@ describe('doc.sync: what a handler gets', () => {
     expect(contentsOf(first)).toEqual([['one'], ['two']]);
     expect(contentsOf(later)).toEqual([['two']]);
     await doc.close();
+  });
+});
+
+describe.each(['wasm', 'native'] as const)('doc.sync on %s: where a handler ends', (prefer) => {
+  let own: LocalEngine;
+
+  beforeAll(async () => {
+    own = await createLocalEngine({ runtime: { prefer } });
+  });
+
+  afterAll(async () => {
+    await own.destroy();
+  });
+
+  const circle = (contents: string) => ({
+    subtype: 'circle' as const,
+    rect: { x: 200, y: 200, width: 30, height: 30 },
+    contents,
+  });
+
+  test('a write still running when its handler stops is sent to it; one asked for after is not', async () => {
+    const doc = await openCopy('stopped', own);
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    const got: SyncChange[] = [];
+    const stop = clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const running = page.annotations.update(square, { contents: 'asked before stop' });
+    stop();
+    const after = page.annotations.update(square, { contents: 'asked after stop' });
+    await running;
+    await after;
+    await settled();
+    expect(contentsOf(got)).toEqual([['asked before stop']]);
+    await doc.close();
+  });
+
+  test('every write still running when the handler stops is sent, in the order asked for', async () => {
+    const doc = await openCopy('stopped-five', own);
+    const page = doc.page(pageRef);
+    const got: SyncChange[] = [];
+    const stop = clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const names = ['one', 'two', 'three', 'four', 'five'];
+    const running = names.map((name) => page.annotations.create(circle(name)));
+    stop();
+    await Promise.all(running);
+    await settled();
+    expect(contentsOf(got)).toEqual(names.map((name) => [name]));
+    await doc.close();
+  });
+
+  test('a handler that takes over gets the writes asked for from then on: each write goes to one of them', async () => {
+    const doc = await openCopy('hand-over', own);
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    const first: SyncChange[] = [];
+    const next: SyncChange[] = [];
+    const stop = clientSync(doc).onChange((change) => {
+      first.push(change);
+    });
+    const one = page.annotations.update(square, { contents: 'one' });
+    stop();
+    clientSync(doc).onChange((change) => {
+      next.push(change);
+    });
+    const two = page.annotations.update(square, { contents: 'two' });
+    await one;
+    await two;
+    await settled();
+    expect(contentsOf(first)).toEqual([['one']]);
+    expect(contentsOf(next)).toEqual([['two']]);
+    await doc.close();
+  });
+
+  test('the same function, stopped and added again, gets a running write once', async () => {
+    const doc = await openCopy('added-again', own);
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    const got: SyncChange[] = [];
+    const handler = (change: SyncChange) => {
+      got.push(change);
+    };
+    const stop = clientSync(doc).onChange(handler);
+    const running = page.annotations.update(square, { contents: 'running' });
+    stop();
+    clientSync(doc).onChange(handler);
+    await running;
+    await settled();
+    expect(contentsOf(got)).toEqual([['running']]);
+    await doc.close();
+  });
+
+  test('a write is sent before its own promise resolves', async () => {
+    const doc = await openCopy('before-answer', own);
+    const page = doc.page(pageRef);
+    const got: SyncChange[] = [];
+    clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const { annotation } = await page.annotations.create(circle('created'));
+    expect(got).toHaveLength(1);
+    await page.annotations.update(annotation.ref, { contents: 'updated' });
+    expect(got).toHaveLength(2);
+    const removed = await page.annotations.delete(annotation.ref);
+    expect(got).toHaveLength(3);
+    await doc.apply({ undoOf: removed.meta.opId });
+    expect(got).toHaveLength(4);
+    await doc.close();
+  });
+
+  test('close() hands over a write still running before it resolves', async () => {
+    const doc = await openCopy('closing', own);
+    const got: SyncChange[] = [];
+    clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const running = doc.page(pageRef).annotations.create(circle('asked before close'));
+    await doc.close();
+    expect(contentsOf(got)).toEqual([['asked before close']]);
+    await expect(running).resolves.toMatchObject({
+      annotation: { contents: 'asked before close' },
+    });
+  });
+
+  test('close() hands over every write still running, in the order asked for', async () => {
+    const doc = await openCopy('closing-five', own);
+    const page = doc.page(pageRef);
+    const got: SyncChange[] = [];
+    clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const names = ['one', 'two', 'three', 'four', 'five'];
+    const running = names.map((name) => page.annotations.create(circle(name)));
+    await doc.close();
+    expect(contentsOf(got)).toEqual(names.map((name) => [name]));
+    await Promise.all(running);
+  });
+
+  test('close() does not wait for what a handler returns', async () => {
+    const doc = await openCopy('slow-handler', own);
+    let finish!: () => void;
+    const sending = new Promise<void>((done) => {
+      finish = done;
+    });
+    let sent = false;
+    clientSync(doc).onChange(async () => {
+      await sending;
+      sent = true;
+    });
+    await doc.page(pageRef).annotations.create(circle('slow'));
+    await doc.close();
+    expect(sent).toBe(false);
+    finish();
+    await settled();
+    expect(sent).toBe(true);
+  });
+
+  test('stopping twice, or after the document closed, does nothing', async () => {
+    const doc = await openCopy('stop-twice', own);
+    const stop = clientSync(doc).onChange(() => {});
+    stop();
+    stop();
+    await doc.close();
+    expect(() => stop()).not.toThrow();
+  });
+
+  test('a closing document sends no hint of pending work: pending() could not answer it', async () => {
+    const doc = await own.open(
+      { kind: 'bytes', id: `sync-listener-timing-server-${++copies}`, bytes: original.slice() },
+      { sync: 'server' as const, scope: ['*'], identity: { userId: 'user', displayName: 'user' } },
+    );
+    const hinted = vi.fn();
+    serverSync(doc).onPending(hinted);
+    const running = doc.page(pageRef).annotations.create(circle('asked before close'));
+    await doc.close();
+    await running;
+    await settled();
+    expect(hinted).not.toHaveBeenCalled();
+  });
+});
+
+describe('the sync table at close', () => {
+  const facts = (opId: string): SyncWriteFacts => ({
+    opId,
+    base: { sha256: 'file', sizeBytes: 1 },
+    records: [{ key: { name: opId } } as unknown as SyncRecord],
+    resources: {},
+    settled: [],
+  });
+  const answer = (opId: string) =>
+    ({ tag: 'annotations.create', sync: facts(opId) }) as unknown as WorkerResultPayload;
+
+  test('a write answered, with its events still to come, is handed over when the close is answered', () => {
+    const table = new LocalSyncTable(new EventHub());
+    const got: string[] = [];
+    table.onChange((change) => {
+      got.push(change.opId);
+    });
+    table.notice(answer('write'), table.ask());
+    expect(got).toEqual([]);
+    table.close();
+    expect(got).toEqual(['write']);
+  });
+
+  test('it goes to the handlers that listened as it was asked for, and once', async () => {
+    const hub = new EventHub();
+    const table = new LocalSyncTable(hub);
+    const first: string[] = [];
+    const later: string[] = [];
+    const stop = table.onChange((change) => {
+      first.push(change.opId);
+    });
+    const ask = table.ask();
+    stop();
+    table.onChange((change) => {
+      later.push(change.opId);
+    });
+    table.notice(answer('write'), ask);
+    table.close();
+    await settled();
+    expect(first).toEqual(['write']);
+    expect(later).toEqual([]);
   });
 });
 

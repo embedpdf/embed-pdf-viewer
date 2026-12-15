@@ -13,8 +13,8 @@ import type {
 
 /**
  * Called with the records of each local write, once its events are
- * published. The write stands at once: nothing the handler returns changes
- * it.
+ * published and before the write's own promise resolves. The write stands
+ * at once: nothing the handler returns changes it, and nothing waits for it.
  */
 export type SyncChangeHandler = (change: SyncChange) => void | Promise<void>;
 
@@ -78,10 +78,13 @@ export interface DisabledDocumentSync extends SyncView {
 export interface ClientDocumentSync extends SyncView {
   readonly order: 'client';
   /**
-   * Calls `handler` with the records of each local write asked for after
-   * this returns; returns a stop function. A write asked for before, still
-   * running, is not sent to it: `snapshot()` covers it. Like `snapshot()`,
-   * needs `doc.annotate.read` and `doc.download` for the bytes in the records.
+   * Calls `handler` with the records of each local write asked for while it
+   * listens: after this returns, and before the stop function it returns is
+   * called. A write asked for before, still running, is not sent to it:
+   * `snapshot()` covers it. A write still running when it stops is sent to
+   * it, so a call can come after the stop, and `close()` resolves after the
+   * last call. Like `snapshot()`, needs `doc.annotate.read` and
+   * `doc.download` for the bytes in the records.
    */
   onChange(handler: SyncChangeHandler): () => void;
   /**

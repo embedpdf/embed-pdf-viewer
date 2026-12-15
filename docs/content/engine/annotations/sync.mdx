@@ -92,6 +92,16 @@ edit, a delete, an undo or a redo. It returns a function that stops it. Changes 
 through `apply` aren't sent again, so devices never echo each other. Changes made before you
 subscribed aren't sent either: `sync.snapshot()` has them.
 
+Your function gets every change you asked for while it was listening, also one that is still
+running when you stop it or close the document:
+
+- It is called before the change's own promise resolves. After `await`, it has the change.
+- It can be called after you stopped it, for a change you asked for before.
+- `doc.close()` resolves after the last call.
+
+The engine doesn't wait for what your function returns. A send that takes time can still be
+running after `doc.close()`.
+
 ### Apply theirs
 
 `author` is the person who made the change. Take it from your server's login of the sender,
