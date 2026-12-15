@@ -1,4 +1,5 @@
 import {
+  snapshotInput,
   annotationKey,
   CONTINUOUS_RENDER_POLICY,
   isPluginError,
@@ -388,6 +389,7 @@ export function createRenderController(ctx: PluginContext<RenderState, RenderSet
       });
     }
     const signal = options.signal;
+    const { width, scale, rotation } = options;
     const draw = (drawn: PageRef): Promise<PageImageHandle> => {
       const task = ctx.doc
         .with({ priority: 'high' })
@@ -395,10 +397,10 @@ export function createRenderController(ctx: PluginContext<RenderState, RenderSet
         .render.image({
           ...(rect ? { target: { kind: 'rect' as const, rect } } : {}),
           viewport:
-            options.width !== undefined
-              ? { kind: 'width', width: Math.max(1, Math.round(options.width)) }
-              : { kind: 'scale', scale: options.scale ?? 1 },
-          ...(options.rotation ? { rotation: options.rotation } : {}),
+            width !== undefined
+              ? { kind: 'width', width: Math.max(1, Math.round(width)) }
+              : { kind: 'scale', scale: scale ?? 1 },
+          ...(rotation ? { rotation } : {}),
           ...layers,
           ...(format !== undefined ? { format } : {}),
           ...(quality !== undefined ? { quality } : {}),
@@ -481,6 +483,8 @@ export function createRenderController(ctx: PluginContext<RenderState, RenderSet
     options: RenderPagesOptions = {},
   ): Promise<BatchResult<PageRender, PageRef | number>> {
     ctx.assertAllowed(RENDER_SCOPE, 'render.renderPages');
+    pages = snapshotInput(pages, 'render', 'render.renderPages');
+    options = { ...options };
     const concurrency = Math.max(1, options.concurrency ?? DEFAULT_BATCH_CONCURRENCY);
     // Each entry keeps its place in the input, so the result reads in the
     // order given whatever order the renders finished in.

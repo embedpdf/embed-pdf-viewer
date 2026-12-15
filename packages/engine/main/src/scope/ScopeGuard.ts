@@ -27,6 +27,7 @@ import {
   type FieldWriteAction,
   PermissionDenied,
   protectedCapabilities,
+  snapshotData,
 } from '@embedpdf/engine-core/runtime';
 
 import type { HandleScopeContext } from './HandleScopeContext';
@@ -236,7 +237,7 @@ export class ScopeGuard {
   /** The app identifies the writer. Only the open document supplies its restrictions. */
   syncAuthorContext(author: SyncAuthor): SyncAuthorContext {
     return {
-      author: structuredClone(author),
+      author: snapshotData(author, 'sync.apply', 'options.author'),
       permissionFlags: this.ctx.permissionFlags,
       protection: this.protection,
     };

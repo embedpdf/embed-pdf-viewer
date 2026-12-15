@@ -127,6 +127,27 @@ describe.each(['inline', 'worker'] as const)('server ordering through %s', (tran
     expect(await pixels(copy)).toBe(await pixels(a));
   }
 
+  test('a reactive draft, answer and broadcast keep the submitted records', async () => {
+    const a = await open();
+    const b = await open(bob);
+    const sync = serverSync(a);
+    const draft = new Proxy({ ...circle }, {});
+    const creating = a.page(file.page).annotations.create(draft);
+    draft.contents = '';
+    await creating;
+    const [submission] = await sync.pending();
+    const answer = new Room().submit(submission!);
+    expect(answer.records[0]?.data?.contents).toBe('early');
+
+    const records = new Proxy([...answer.records], {});
+    const settling = sync.answer({ ...answer, records, none: new Proxy([], {}) });
+    const applying = b.sync.apply({ ...rowsOf(answer), records });
+    records.length = 0;
+    expect(await settling).toBe('settled');
+    expect((await applying).applied).toEqual(answer.records);
+    await agree(a, b);
+  });
+
   test('the reference backend restores confirmed attachment bytes and dates on a refused replacement', async () => {
     const a = await open();
     const b = await open(bob);

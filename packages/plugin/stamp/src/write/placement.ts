@@ -6,6 +6,7 @@
  * its reusable per-page extraction becomes target/user/time specific.
  */
 import {
+  snapshotInput,
   DocumentsToken,
   toPluginError,
   toPluginErrorInfo,
@@ -217,6 +218,7 @@ export function createPlacement(
     const documentId = targetOf(options);
     const { asset, binary } = assetOf(assetId);
     assertMayPlace(documentId, 'stamp.armAsset');
+    const targetWidth = options?.targetWidth;
     const placement = await ctx.cancellable(
       signal,
       materializeForPlacement(documentId, asset, binary),
@@ -229,7 +231,7 @@ export function createPlacement(
     await annotation.stamps.arm(
       {
         ...stampPayload(asset, placement, placement !== binary),
-        targetWidth: options?.targetWidth,
+        targetWidth,
       },
       { signal },
     );
@@ -283,6 +285,7 @@ export function createPlacement(
     const documentId = targetOf(options);
     assetOf(assetId);
     assertMayPlace(documentId, 'stamp.placeAsset');
+    placement = snapshotInput(placement, 'stamp', 'stamp.placeAsset');
     return placeOn(documentId, assetId, placement, options?.signal);
   };
 
@@ -297,6 +300,7 @@ export function createPlacement(
     const documentId = targetOf(options);
     assetOf(assetId);
     assertMayPlace(documentId, 'stamp.placeAssetOnPages');
+    placement = snapshotInput(placement, 'stamp', 'stamp.placeAssetOnPages');
     // Every page is resolved before the first placement: a page that isn't
     // there refuses the call, and nothing is placed.
     const targetPages =

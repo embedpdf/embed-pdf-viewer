@@ -85,10 +85,12 @@ describe('writes', () => {
       kind: 'goto',
       destination: { kind: 'xyz', page: toPageRef(4), x: 10, y: 40, zoom: null },
     } as const;
+    const options = { select: true };
     const pending = outline.create(
       { title: 'New', parent: C, position: 'start', target, color: '#00AAFF' },
-      { select: true },
+      options,
     );
+    options.select = false;
     await vi.waitFor(() => expect(gated.held).toHaveLength(1));
     expect(titlesOf(outline)).toEqual(['A', 'A1', 'B', 'C', 'New', 'C1', 'D']);
     const [ref] = outline.getSelected();

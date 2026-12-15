@@ -166,6 +166,7 @@ export type {
 export type { PageTextService } from './engine/PageTextService';
 export type { PageRenderService, RawPageRenderService } from './engine/PageRenderService';
 
+export { snapshotData } from './wire/snapshotData';
 export { wirePack, EMPTY_TRANSFER } from './wire/WirePack';
 export type { WirePack } from './wire/WirePack';
 

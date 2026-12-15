@@ -3,7 +3,7 @@
  * A click first offers the widget's `/A` tree to the dispatcher; only a
  * tree-less widget falls back to the form's own scripted activation.
  */
-import { PluginError, type OperationOptions } from '@embedpdf/core';
+import { PluginError, snapshotInput, type OperationOptions } from '@embedpdf/core';
 import { type AnnotationRef, type FormFieldRef } from '@embedpdf/engine-core/runtime';
 import { ActionsToken, createHoverPump } from '@embedpdf/plugin-actions/contract';
 import type { ActionSource } from '@embedpdf/plugin-actions/contract';
@@ -97,6 +97,7 @@ export function createActivation(
   return {
     api: {
       activateWidget: async (annotationRef, options): Promise<WidgetActivationResult> => {
+        annotationRef = snapshotInput(annotationRef, 'form', 'form.activateWidget');
         const field = fieldForWidget(fields.view(), widgetObjectOf(annotationRef));
         if (!field) throw new PluginError('not-found', 'form', 'no form field owns this widget');
         const actions = ctx.tryGet(ActionsToken);

@@ -4,7 +4,7 @@
  * Removal deletes the page; relabel renames the registry entry. All through
  * the per-library mutation queue.
  */
-import type { OperationOptions } from '@embedpdf/core';
+import { snapshotInput, type OperationOptions } from '@embedpdf/core';
 import { resolveBinarySource, sniffBinaryMetadata } from '@embedpdf/engine-core/runtime';
 import type { AnnotationRef, PageRef } from '@embedpdf/engine-core/runtime';
 
@@ -54,6 +54,7 @@ export function createAssetWrites(
   ): Promise<{ asset: StampAsset }> => {
     const signal = options?.signal;
     throwIfCancelled(signal);
+    input = snapshotInput(input, 'stamp', 'stamp.createAsset');
     if (input.libraryId && !ctx.state.get().libraries[input.libraryId]) {
       throw notFound('library', input.libraryId);
     }
@@ -212,6 +213,7 @@ export function createAssetWrites(
     const signal = options?.signal;
     throwIfCancelled(signal);
     const documentId = targetOf(options);
+    input = snapshotInput(input, 'stamp', 'stamp.createAssetFromAnnotations');
     if (!canCreateFromAnnotations(documentId)) {
       throw permissionDenied('doc.download', 'stamp.createAssetFromAnnotations');
     }
@@ -271,6 +273,7 @@ export function createAssetWrites(
     patch: StampAssetPatch,
     options?: OperationOptions,
   ): Promise<{ asset: StampAsset }> => {
+    patch = snapshotInput(patch, 'stamp', 'stamp.updateAsset');
     const signal = options?.signal;
     throwIfCancelled(signal);
     const initial = ctx.state.get().assets[id];

@@ -93,7 +93,7 @@ function held() {
 }
 
 describe('store.apply', () => {
-  it('an update shows at once, and the change sent is its patch, as given', async () => {
+  it('an update shows at once and captures the patch the caller submitted', async () => {
     const harness = annotationHarness();
     await harness.load([square(20)]);
     const write = held();
@@ -106,7 +106,7 @@ describe('store.apply', () => {
     expect(pending!.shows).toEqual([{ type: 'annotations.update', ref: refOf(20), patch }]);
     expect(pending!.label).toEqual({ key: 'annotation.update', count: 1 });
     expect(harness.update).toHaveBeenCalledWith(refOf(20), patch);
-    expect(harness.update.mock.calls[0]![1]).toBe(patch);
+    expect(harness.update.mock.calls[0]![1]).not.toBe(patch);
 
     write.resolve({ annotation: square(20, '#00ff00') });
     await done;

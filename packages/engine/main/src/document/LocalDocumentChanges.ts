@@ -14,8 +14,8 @@ import {
 } from '@embedpdf/engine-core/runtime';
 
 import type { ScopeGuard } from '../scope';
-import type { JobId, WorkerResultPayload } from '../worker/protocol';
-import type { JobQueue } from '../worker/WorkerQueue';
+import type { WorkerResultPayload } from '../worker/protocol';
+import { withResources, type JobQueue } from '../worker/WorkerQueue';
 
 interface DocClosedView {
   isClosed(): boolean;
@@ -59,27 +59,31 @@ export class LocalDocumentChanges {
         meta: { affectedPages: [], cacheDelta: null, opId, undoable: false },
       });
     }
+    const undoOf = isUndoChange(change) ? change.undoOf : undefined;
     const authority = this.guard.changeAuthority();
     const docId = this.docId;
     // Queued now, so it keeps its place among this document's calls while
     // its bytes are read.
     const submission = this.queue.enqueue<WorkerResultPayload>({
-      line: { effect: 'write', docId },
-      buildPack: async (jobId: JobId) => {
-        const wire = await resolveChangeResources(change);
-        return wirePack(
-          {
-            kind: 'document.apply',
-            effect: 'write',
-            jobId,
-            opId,
-            docId,
-            change: wire.change,
-            authority,
-          },
-          wire.buffers,
-        );
-      },
+      buildPack: withResources(
+        { kind: 'document.apply', effect: 'write', docId },
+        { change, authority },
+        async (jobId, { change, authority }) => {
+          const wire = await resolveChangeResources(change);
+          return wirePack(
+            {
+              kind: 'document.apply',
+              effect: 'write',
+              jobId,
+              opId,
+              docId,
+              change: wire.change,
+              authority,
+            },
+            wire.buffers,
+          );
+        },
+      ),
     });
     return AbortablePromise.run<ChangeResult>(async (signal) => {
       const onAbort = () => submission.abort(signal.reason);
@@ -90,7 +94,6 @@ export class LocalDocumentChanges {
         throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
       }
       if (!payload.replayed) {
-        const undoOf = isUndoChange(change) ? change.undoOf : undefined;
         this.publisher.publishChange(opId, changeEvents(payload.result), undoOf);
       }
       return payload.result;

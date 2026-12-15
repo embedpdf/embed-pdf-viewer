@@ -8,7 +8,12 @@
  * own verb makes it, so it is staged on the document's queue as that verb's
  * call.
  */
-import { PluginError, type HistoryOptions, type OperationOptions } from '@embedpdf/core';
+import {
+  PluginError,
+  snapshotInput,
+  type HistoryOptions,
+  type OperationOptions,
+} from '@embedpdf/core';
 import { defaultsFor, linkChildrenOf } from '@embedpdf/core-annotation';
 import {
   ANNOTATION_FIELD_NAMES,
@@ -113,6 +118,7 @@ export function createCrud(
     resources?: AnnotationResources,
     options: OperationOptions = {},
   ): Promise<{ annotation: Annotation }> => {
+    ref = snapshotInput(ref, 'annotation', 'annotation.update');
     const annotation = await ctx.cancellable(
       options.signal,
       appliedAnnotationOf(
@@ -194,10 +200,11 @@ export function createCrud(
       ctx.assertAllowed('annotations:create', 'annotation.duplicate');
     }
     if (!refs.length && !lent.length) return { annotations: [], dropped: [] };
+    refs = snapshotInput(refs, 'annotation', 'annotation.duplicate');
     const page = options.page === undefined ? undefined : ctx.pageOf(options.page).ref;
     const placement = {
       ...(page ? { page } : {}),
-      ...(options.offset ? { offset: options.offset } : {}),
+      ...(options.offset ? { offset: { ...options.offset } } : {}),
     };
     const lender = lent.length ? lending.lender() : null;
     const lentCopy = lender ? await lender.copyOps(lent, placement) : null;
@@ -266,6 +273,7 @@ export function createCrud(
     options: OperationOptions = {},
   ): Promise<AnnotationBundle> => {
     ctx.assertAllowed('doc.download', 'annotation.export');
+    selection = snapshotInput(selection, 'annotation', 'annotation.export');
     const pages = pageRefsOf(selection.pages);
     // What the user sees is what the bundle carries: typed text and pending writes land first.
     await ctx.cancellable(options.signal, settle());
@@ -283,7 +291,12 @@ export function createCrud(
     options: AnnotationImportOptions & OperationOptions & HistoryOptions = {},
   ): Promise<AnnotationImportResult> => {
     ctx.assertAllowed('annotations:create', 'annotation.import');
-    const { signal, history, ...importOptions } = options;
+    const { signal, history, ...data } = options;
+    const { bundle: captured, importOptions } = snapshotInput(
+      { bundle, importOptions: data },
+      'annotation',
+      'annotation.import',
+    );
     // One change on the queue: what was typed is sent first, and the history
     // keeps it as one step unless the caller says it isn't one.
     const change = ctx.changes.stage({
@@ -292,7 +305,7 @@ export function createCrud(
       history,
       send: (doc, { opId }) =>
         ctx
-          .cancellable(signal, doc.annotations.import(bundle, { ...importOptions, opId }))
+          .cancellable(signal, doc.annotations.import(captured, { ...importOptions, opId }))
           .then((result) => ({
             items: [{ type: 'annotations.import' as const, ...result }],
             meta: result.meta,

@@ -13,7 +13,7 @@
  * side, only the caller's signal or the close ends them, and each publishes its
  * own verdicts.
  */
-import { isPluginError, PluginError } from '@embedpdf/core';
+import { snapshotInput, isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
@@ -43,17 +43,16 @@ export function createValidation(
     options: SignatureValidateOptions,
   ): Promise<readonly SignatureVerdict[] | null> => {
     if (!ctx.doc.signatures) return null;
+    const { signal, until } = options;
+    const validationTime = snapshotInput(options.validationTime, 'signature', 'signature.validate');
     // The cryptography loads the first time a signature is checked.
-    const { validateSignatures } = await whileWanted(
-      options.signal,
-      import('@embedpdf/core-signature'),
-    );
+    const { validateSignatures } = await whileWanted(signal, import('@embedpdf/core-signature'));
     return whileWanted(
-      options.signal,
+      signal,
       validateSignatures(ctx.doc, {
         trust: settings.get().trust,
-        validationTime: options.validationTime,
-        until: options.until ?? 'working-copy',
+        validationTime,
+        until: until ?? 'working-copy',
       }),
     );
   };

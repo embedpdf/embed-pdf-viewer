@@ -1,4 +1,5 @@
 import {
+  snapshotInput,
   PluginError,
   isPluginError,
   toPluginError,
@@ -199,6 +200,7 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
   // before the session is touched. The run still starts synchronously, so a newer search
   // supersedes an older one in the order they were called.
   async function search(query: SearchQuery, options: SearchOptions = {}): Promise<SearchResult> {
+    query = snapshotInput(query, 'search', 'search.search');
     if (query.text.length === 0) {
       clear();
       return { status: 'complete', hitCount: 0 };
@@ -329,6 +331,7 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
 
     // ── the service ──────────────────────────────────────────────────────
     findAll: async (query, options = {}) => {
+      query = snapshotInput(query, 'search', 'search.findAll');
       ctx.assertAllowed('doc.text.search', 'findAll');
       // Snippets pinned on are a requirement: refuse here rather than ask the engine.
       if (options.snippets) ctx.assertAllowed('doc.text.copy', 'findAll');

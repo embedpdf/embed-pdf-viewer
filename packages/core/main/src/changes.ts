@@ -29,6 +29,7 @@ import {
   generateUuidV7,
   objectNumbersNamedBy,
   objectNumbersReferencedBy,
+  snapshotData,
   type Annotation,
   type Attachment,
   type Change,
@@ -44,6 +45,18 @@ import {
 
 import { PluginError, toPluginError } from './errors';
 import { createEventHook, type EventHook } from './event-hook';
+
+/**
+ * Capture a plugin's data before an await or a queued callback delays staging.
+ * Keep live controls such as signals and signing keys outside the value.
+ */
+export function snapshotInput<T>(value: T, capability: string, operation: string): T {
+  try {
+    return snapshotData(value, operation);
+  } catch (error) {
+    throw toPluginError(capability, error);
+  }
+}
 
 /** What a change is called in history and refusals: an i18n key and its values. */
 export interface ChangeLabel {
@@ -476,6 +489,12 @@ export function createDocumentChanges(options: {
   const forPlugin = (capability: string): ChangeQueue => ({
     stage(change) {
       assertOpen(capability);
+      // A mirror can replay these ops many times before the engine answers.
+      // Capture them before a group, a listener or a pending hold can use them.
+      change =
+        'send' in change
+          ? { ...change, label: snapshotInput(change.label, capability, change.label.key) }
+          : snapshotInput(change, capability, change.label.key);
       if ('undoOf' in change) {
         if (grouping) throw invalid(capability, 'an undo can not join a group');
       } else if ('send' in change) {
@@ -540,6 +559,8 @@ export function createDocumentChanges(options: {
     hold(label, options = {}) {
       assertOpen(capability);
       if (grouping) throw invalid(capability, 'a change can not be held inside a group');
+      label = snapshotInput(label, capability, label.key);
+      const merge = options.merge ?? null;
       let entry: Entry | null = null;
       let cancelled = false;
       const open = (): boolean =>
@@ -553,12 +574,13 @@ export function createDocumentChanges(options: {
         },
         set(ops, undo = []) {
           if (!open()) return;
+          ({ ops, undo } = snapshotInput({ ops, undo }, capability, label.key));
           if (!entry) {
             entry = createEntry({
               label,
               ops,
               undoOf: null,
-              merge: options.merge ?? null,
+              merge,
               shows: ops,
               undo,
               history: true,
@@ -588,7 +610,11 @@ export function createDocumentChanges(options: {
       assertOpen(capability);
       if (grouping) return run();
       sendHolds();
-      const group: Grouping = { label, capability, entry: null };
+      const group: Grouping = {
+        label: snapshotInput(label, capability, label.key),
+        capability,
+        entry: null,
+      };
       grouping = group;
       let value: ReturnType<typeof run>;
       try {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computed, h, shallowRef } from 'vue';
+import { computed, h, ref, shallowRef } from 'vue';
 import type { Ref } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount } from '@vue/test-utils';
@@ -13,7 +13,7 @@ import { FormLayer, FormToken, formPlugin, toFieldRef } from '../src/form';
 import { interactionPlugin } from '../src/interaction';
 import { makePageContext, providePage } from '../src/runtime';
 import type { PageContextValue } from '../src/runtime';
-import { signaturePlugin, useSignatureState, useSignerRows } from '../src/signature';
+import { signaturePlugin, useSignature, useSignatureState, useSignerRows } from '../src/signature';
 import type { SignerRow } from '../src/signature';
 import { StampToken } from '../src/stamp';
 import type {
@@ -47,8 +47,9 @@ const wasm = resolve(
 );
 
 describe('a signature field in the form layer', () => {
-  it('makes an empty field the target the next mark goes to', { timeout: 45_000 }, async () => {
+  it('fills and clears a field kept in deep state', { timeout: 45_000 }, async () => {
     const bytes = new Uint8Array(await readFile(resolve(fixtures, 'hello_world.pdf')));
+    const mark = new Uint8Array(await readFile(resolve(fixtures, 'signature_artwork.pdf')));
     // happy-dom's browser-shaped globals would steer the wasm toward fetch(): hand it over.
     const wasmBinary = new Uint8Array(await readFile(wasm));
     const engine = (await createLocalEngine({
@@ -56,7 +57,9 @@ describe('a signature field in the form layer', () => {
     })) as unknown as Engine;
     const context = shallowRef<PageContextValue | null>(null);
     let target!: Readonly<Ref<unknown>>;
+    let signature!: ReturnType<typeof useSignature>;
     const Reader = probe(() => {
+      signature = useSignature();
       ({ target } = useSignatureState());
     });
     const Page = probe(() => {
@@ -105,6 +108,15 @@ describe('a signature field in the form layer', () => {
 
       // The field's own address, as the form layer's items carry it.
       expect(target.value).toEqual(form.get(toFieldRef('approval'))?.ref);
+
+      const field = ref({ kind: 'fqn' as const, name: 'approval' }).value;
+      expect(() => structuredClone(field)).toThrow();
+      const filled = signature.fillField(field, { source: mark });
+      field.name = 'different';
+      await filled;
+      field.name = 'approval';
+      await signature.clearField(field);
+      expect(signature.isBusy()).toBe(false);
     } finally {
       wrapper.unmount();
       // The kernel closes its documents first (a second destroy joins the Viewer's).

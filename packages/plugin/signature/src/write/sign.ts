@@ -19,7 +19,7 @@
  * signal is asked while the key is waited for, before the typed text is written, once the
  * engine has prepared the signing, and right before the seal.
  */
-import { PluginError, type OperationOptions } from '@embedpdf/core';
+import { PluginError, snapshotInput, type OperationOptions } from '@embedpdf/core';
 import type { CmsSigner } from '@embedpdf/core-signature';
 import type { FormField, FormFieldRef, SignaturePrepared } from '@embedpdf/engine-core/runtime';
 
@@ -185,6 +185,12 @@ export function createSigning(
     input: SignFieldInput,
     options?: OperationOptions,
   ): Promise<SignFieldResult> => {
+    const { signingKey, timestampAuthority, ...data } = input;
+    input = {
+      ...snapshotInput(data, 'signature', 'signature.sign'),
+      signingKey,
+      timestampAuthority,
+    };
     assertMaySign(input, 'signature.sign');
     if (options?.signal?.aborted) throw cancelled(options.signal);
     return withBusy(() => seal(input, options, { beforePrepare: requireTypingWritten }));
@@ -194,6 +200,11 @@ export function createSigning(
     input: PrepareSignatureInput,
     options?: OperationOptions,
   ): Promise<SignaturePrepared> => {
+    const { timestampAuthority: authorityPort, ...data } = input;
+    input = {
+      ...snapshotInput(data, 'signature', 'signature.prepareSignature'),
+      timestampAuthority: authorityPort,
+    };
     assertMaySign(input, 'signature.prepareSignature');
     const signal = options?.signal;
     if (signal?.aborted) throw cancelled(signal);

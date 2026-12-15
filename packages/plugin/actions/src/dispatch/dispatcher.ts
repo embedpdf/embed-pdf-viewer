@@ -9,7 +9,7 @@
  * rejects `operation-cancelled`; `dispatch` never rejects, so it resolves
  * `cancelled`.
  */
-import { isPluginError, PluginError, type OperationOptions } from '@embedpdf/core';
+import { snapshotInput, isPluginError, PluginError, type OperationOptions } from '@embedpdf/core';
 import { annotationKey, type PdfActionTree } from '@embedpdf/engine-core/runtime';
 
 import { eventOf, triggerOriginOf } from '../contract';
@@ -93,12 +93,17 @@ export function createDispatcher(
     // operation then lands ahead of this action in the queue) and resets the
     // cascade budget.
     if (actionContext.origin === 'user') noteUserActivity();
-    return enqueue(async () => {
-      budget.scriptNodes = 0; // one script budget per dispatch
-      const result = await runAndEmit(tree, actionContext, signal);
-      if (result.status === 'cancelled') throw cancelled('actions.execute', signal);
-      return result;
-    }, options);
+    return enqueue.withInput(
+      'actions.execute',
+      { tree, actionContext },
+      async ({ tree, actionContext }) => {
+        budget.scriptNodes = 0; // one script budget per dispatch
+        const result = await runAndEmit(tree, actionContext, signal);
+        if (result.status === 'cancelled') throw cancelled('actions.execute', signal);
+        return result;
+      },
+      options,
+    );
   };
 
   const canExecute = (tree: PdfActionTree, actionContext: ActionContext): boolean => {
@@ -204,14 +209,31 @@ export function createDispatcher(
     // resets the cascade budget), noted before taking the queue slot, so an
     // armed open sequence runs first.
     if (triggerOriginOf(trigger) === 'user') noteUserActivity();
-    return enqueue(() => {
-      budget.scriptNodes = 0; // one script budget per dispatch
-      return resolveAndRun(trigger, signal);
-    }, options).catch(
-      // Only a signal that fired while the trigger waited for its turn gets
-      // here: resolveAndRun itself never throws.
-      (): ActionTriggerResult => ({ status: 'cancelled', steps: [], diagnostics: [] }),
-    );
+    return enqueue
+      .withInput(
+        'actions.dispatch',
+        trigger,
+        (trigger) => {
+          budget.scriptNodes = 0; // one script budget per dispatch
+          return resolveAndRun(trigger, signal);
+        },
+        options,
+      )
+      .catch(
+        (error: unknown): ActionTriggerResult =>
+          isPluginError(error, 'operation-cancelled')
+            ? { status: 'cancelled', steps: [], diagnostics: [] }
+            : {
+                status: 'refused',
+                steps: [],
+                diagnostics: [
+                  {
+                    code: 'trigger-failed',
+                    message: error instanceof Error ? error.message : String(error),
+                  },
+                ],
+              },
+      );
   };
 
   /** The tree `executeNamed` runs, and its context: a click from your code unless `context` says otherwise. */
@@ -239,6 +261,7 @@ export function createDispatcher(
   /** The raw tree behind a source, read from the document, with no dispatch
    *  rules applied (the /A-shadows-U rule lives in `resolveAndRun`). */
   const readActionTree = async (source: ActionTreeSource): Promise<PdfActionTree | null> => {
+    source = snapshotInput(source, 'actions', 'actions.readActionTree');
     switch (source.kind) {
       case 'annotation': {
         const annotation = await readAnnotation(ctx, form, source.annotation);

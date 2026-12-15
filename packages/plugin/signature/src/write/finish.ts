@@ -42,7 +42,7 @@
  * engine holds. Where they differ, a change got in between: the signing is cancelled and
  * prepared again with the lock of the form the engine held.
  */
-import { PluginError } from '@embedpdf/core';
+import { PluginError, snapshotInput } from '@embedpdf/core';
 import type { SignerPort } from '@embedpdf/core-signature';
 import {
   fieldHoldsValue,
@@ -304,8 +304,9 @@ export function createFinishing(
   };
 
   const finish = async (options: SignatureFinishOptions = {}): Promise<SignatureFinishResult> => {
-    const { field: named, signingKey, ...rest } = options;
-    const { signal } = rest;
+    const { signingKey, timestampAuthority, signal, ...data } = options;
+    const { field: named, ...facts } = snapshotInput(data, 'signature', 'signature.finish');
+    const rest = { ...facts, timestampAuthority, signal };
     if (signal?.aborted) throw cancelled(signal);
     // The fields and the signatures are read before a field is picked from them.
     if (!snapshot()) await ctx.cancellable(signal, mirror.settled());

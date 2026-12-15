@@ -7,6 +7,7 @@
 import {
   PluginError,
   annotationKey,
+  snapshotInput,
   toPluginError,
   toPluginErrorInfo,
   type BatchResult,
@@ -170,7 +171,7 @@ export function createMarking(
     const applied: AnnotationRef[] = [];
     const skipped: BatchResult<AnnotationRef, AnnotationRef>['skipped'][number][] = [];
     const failed: BatchResult<AnnotationRef, AnnotationRef>['failed'][number][] = [];
-    for (const ref of refs) {
+    for (const ref of snapshotInput(refs, 'redaction', 'redaction.unmark')) {
       if (!isPending(ref)) {
         skipped.push({ ref, reason: 'not a pending redaction mark' });
         continue;

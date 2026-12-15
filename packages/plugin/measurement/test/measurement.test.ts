@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEventHook, type PageInfo } from '@embedpdf/core';
-import { createTestContext } from '@embedpdf/core/testing';
+import { createTestContext, withTemporaryInput } from '@embedpdf/core/testing';
 import { measureFromRatio, toPageRef, viewportsWithScale } from '@embedpdf/engine-core/runtime';
 import type { ChangeOp, PageMeasurementViewport, PdfMeasure } from '@embedpdf/engine-core/runtime';
 import {
@@ -334,7 +334,9 @@ describe('page viewports on the layout', () => {
   it('sets a scale and re-measures in one change, and has the scale the engine answers', async () => {
     const { measurement, annotation, apply } = harness({ engine: true });
 
-    const [report] = await measurement.setScale(PAGE, ONE_TO_HUNDRED);
+    const [report] = await withTemporaryInput(ONE_TO_HUNDRED, (scale) =>
+      measurement.setScale(PAGE, scale),
+    );
 
     expect(apply).toHaveBeenCalledOnce();
     expect(apply.mock.calls[0]![0].ops).toEqual([

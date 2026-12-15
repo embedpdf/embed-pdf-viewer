@@ -195,6 +195,63 @@ async function loaded(options?: Parameters<typeof harness>[0]) {
 const own = (opId: string, index = 0, count = 1) => origin('local', { id: opId, index, count });
 
 describe('a staged change', () => {
+  it('replays the submitted patch after later staging invalidates the view', async () => {
+    const { ctx, notes, calls } = await loaded();
+    const patch = new Proxy({ contents: 'My comment' }, {});
+    const undo = { contents: 'one' };
+    const pending = ctx.changes.stage({
+      label: { key: 'note.edit' },
+      ops: [{ type: 'annotations.update', ref: ref(1), patch }],
+      undo: [{ type: 'annotations.update', ref: ref(1), patch: undo }],
+    });
+    expect(notes.view()[1]).toBe('My comment');
+    patch.contents = '';
+    undo.contents = '';
+    ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'dos')] });
+    expect(notes.view()).toEqual({ 1: 'My comment', 2: 'dos' });
+    expect(structuredClone(calls[0]!.change)).toEqual({ ops: [write(1, 'My comment')] });
+    expect(pending.undo).toEqual([write(1, 'one')]);
+  });
+
+  it('takes a fresh snapshot at each hold.set and at each stage in a group', async () => {
+    const { ctx, notes, calls } = await loaded();
+    const label = { key: 'note.edit' };
+    const hold = ctx.changes.hold(label);
+    const ops = [write(1, 'first')];
+    hold.set(ops);
+    ops[0] = write(1, 'second');
+    expect(notes.view()[1]).toBe('first');
+    hold.set(ops);
+    ops.length = 0;
+    hold.send();
+    expect(calls[0]!.change).toEqual({ ops: [write(1, 'second')] });
+    ctx.changes.group(label, () => {
+      const part = [write(2, 'group')];
+      ctx.changes.stage({ label, ops: part });
+      part.length = 0;
+    });
+    expect(calls[1]!.change).toEqual({ ops: [write(2, 'group')] });
+  });
+
+  it('names the plugin and field when staging invalid data, before showing it', async () => {
+    const { ctx, notes, calls } = await loaded();
+    expect(() =>
+      ctx.changes.stage({
+        label: { key: 'note.edit' },
+        // @ts-expect-error A function can reach this API from JavaScript.
+        ops: [{ type: 'annotations.update', ref: ref(1), patch: { contents: () => '' } }],
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'invalid-input',
+        details: { operation: 'note.edit', path: 'ops[0].patch.contents', valueType: 'function' },
+      }),
+    );
+    expect(ctx.changes.listPending()).toHaveLength(0);
+    expect(notes.view()[1]).toBe('one');
+    expect(calls).toHaveLength(0);
+  });
+
   it('shows at once, and is sent in staging order', async () => {
     const { ctx, notes, calls } = await loaded();
     const first = ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(1, 'uno')] });

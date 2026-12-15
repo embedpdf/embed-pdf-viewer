@@ -103,10 +103,12 @@ test('the checked identity reaches the PDF, remote event and snapshot, leaving t
   const change = await submission();
   const events: DocumentEvent[] = [];
   doc.events.subscribe((event) => events.push(event));
-  const result = await clientSync(doc).apply(change, {
-    author: alice,
-    origin: { sessionId: 'relay' },
-  });
+  const origin = new Proxy({ sessionId: 'relay' }, {});
+  const author = new Proxy({ ...alice, identity: { ...alice.identity } }, {});
+  const pending = clientSync(doc).apply(change, { author, origin });
+  author.identity.userId = 'bob';
+  origin.sessionId = 'other';
+  const result = await pending;
   expect(result.applied).toEqual(change.records);
   expect(change.records[0].data?.userId).toBe('impostor');
   const owner = { author: 'ALICE', userId: 'alice', createdBy: 'alice', modifiedBy: 'alice' };

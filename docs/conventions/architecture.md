@@ -35,6 +35,28 @@ only converts page units to pixels with `@embedpdf/web` (`frameInPixels`,
 core's `scene()`, the drawing vocabulary every painter maps onto its own
 elements.
 
+## Data sent to a worker
+
+A call captures the records, arrays and dates that describe the operation.
+A caller can submit a patch and immediately clear the draft. Plain objects
+and reactive proxies follow the same rule.
+
+- The [change queue](./state-and-sync.md#pending-changes) captures what the
+  mirrors will replay. A [plugin that waits](./plugins.md#inputs-to-engine-calls)
+  before staging or calling the engine captures its inputs first.
+- The local engine also serves direct callers. Capture the request when it
+  enters the queue, for both inline and worker execution. Use
+  `withResources(line, data, prepare)` for a builder that awaits bytes.
+  Put every mutable input in `data` and read it from the argument to
+  `prepare`. Both paths use `snapshotData` from `@embedpdf/engine-core/runtime`
+  and name the operation so errors identify the offending field.
+- Resource resolvers make private copies of borrowed bytes. Callers keep
+  borrowed buffers unchanged until the call settles. Only the producer
+  lists buffers it owns for transfer in `wirePack`. A snapshot leaves
+  binary views, buffers and blobs with their owner.
+- Send the prepared request once. If a job cannot be sent, reject it and
+  release its queue slot, including during startup. The next job can run.
+
 ## Scopes and bring-up
 
 A plugin declares `scope: 'workspace'` (the default: one instance for the

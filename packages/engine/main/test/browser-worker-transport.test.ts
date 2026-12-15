@@ -1,5 +1,6 @@
 import {
   EngineErrorCode,
+  toFieldRef,
   wirePack,
   type MetadataPatch,
   type WorkerRequest,
@@ -40,7 +41,10 @@ const metadata = (patch: MetadataPatch) => ({
 describe('BrowserWorkerTransport', () => {
   test('rejects a clone failure and frees the queue for the next write', async () => {
     const { queue, postMessage, received } = await setup();
-    const invalid = queue.enqueue(metadata(new Proxy({ title: 'Draft' }, {})));
+    const buffer = new ArrayBuffer(16);
+    const invalid = queue.enqueue({
+      buildPack: (id) => wirePack(metadata({}).buildPack(id).payload, [buffer, buffer]),
+    });
     await expect(invalid).rejects.toMatchObject({
       code: EngineErrorCode.InvalidArg,
       message: expect.stringContaining('metadata.update'),
@@ -51,6 +55,67 @@ describe('BrowserWorkerTransport', () => {
     await queue.enqueue(metadata({ title: 'Valid' }));
     expect(received).toHaveLength(1);
     expect(received[0]).toMatchObject({ patch: { title: 'Valid' } });
+  });
+
+  test('captures queued patches and dates before the caller edits them', async () => {
+    const { queue, received, postMessage } = await setup();
+    const first = queue.enqueue(metadata({ title: 'First' }));
+    const patch = new Proxy({ title: 'Submitted', createdAt: new Date(42) }, {});
+    const next = queue.enqueue(metadata(patch));
+    patch.title = '';
+    patch.createdAt.setTime(0);
+    await Promise.all([first, next]);
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    expect(received[1]).toMatchObject({ patch: { title: 'Submitted', createdAt: new Date(42) } });
+  });
+
+  test('sends a change with nested proxies once and moves only the bytes the job owns', async () => {
+    const { queue, received } = await setup();
+    const field = new Proxy(toFieldRef('approval'), {});
+    const source = new Uint8Array([1, 2, 3]);
+    const appearance = source.slice();
+    const mark = { type: 'forms.setSignatureAppearance', field, appearance } as const;
+    const clear = { type: 'forms.setSignatureAppearance', field, appearance: null } as const;
+    const ops = new Proxy([mark, clear], {});
+    const fill = queue.enqueue({
+      buildPack: (jobId) =>
+        wirePack(
+          {
+            kind: 'document.apply',
+            effect: 'write',
+            jobId,
+            docId: 'doc',
+            opId: 'mark',
+            authority: { identity: {}, grants: null, protection: null },
+            change: { ops },
+          } as const,
+          [appearance.buffer],
+        ),
+    });
+    const next = queue.enqueue(metadata({ title: 'Signed' }));
+    await Promise.all([fill, next]);
+    expect(received.map((request) => request.kind)).toEqual(['document.apply', 'metadata.update']);
+    const request = received[0]!;
+    if (request.kind !== 'document.apply' || !('ops' in request.change))
+      throw new Error('expected ops');
+    const [first, second] = request.change.ops;
+    expect(first).toEqual({ type: mark.type, field: toFieldRef('approval'), appearance: source });
+    if (first?.type !== mark.type || second?.type !== clear.type) throw new Error('expected marks');
+    expect(first.field).toBe(second.field);
+    expect(appearance.byteLength).toBe(0);
+    expect(source.byteLength).toBe(3);
+  });
+
+  test('rejects invalid data with a path before sending it', async () => {
+    const { queue, postMessage } = await setup();
+    // @ts-expect-error A JavaScript caller can supply a function in a data field.
+    const invalid = queue.enqueue(metadata({ title: () => 'invalid' }));
+    await expect(invalid).rejects.toMatchObject({
+      code: EngineErrorCode.InvalidArg,
+      details: { operation: 'metadata.update', path: 'patch.title', valueType: 'function' },
+    });
+    expect(postMessage).not.toHaveBeenCalled();
+    await queue.enqueue(metadata({ title: 'After' }));
   });
 
   test('does not retry unrelated send errors', async () => {

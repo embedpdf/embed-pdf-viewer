@@ -10,3 +10,9 @@ export function signal<T>(initial: T): { value: T } {
     },
   };
 }
+
+/** A value kept in deep reactive state by the application. */
+export function reactiveValue<T>(initial: T): T {
+  const box = $state({ value: initial });
+  return box.value;
+}

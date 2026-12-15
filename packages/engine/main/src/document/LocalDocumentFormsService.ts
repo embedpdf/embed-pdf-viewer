@@ -55,7 +55,7 @@ import {
 import { ownedResources, transferableResources } from './bundleResources';
 import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
-import type { JobQueue } from '../worker/WorkerQueue';
+import { withResources, type JobQueue } from '../worker/WorkerQueue';
 
 interface DocClosedView {
   isClosed(): boolean;
@@ -309,26 +309,29 @@ export class LocalDocumentFormsService implements Omit<DocumentFormsService, For
     // Queued now, so it keeps its place among this document's calls while
     // its bytes are read.
     const submission = this.queue.enqueue<WorkerResultPayload>({
-      line: { effect: 'write', docId },
-      buildPack: async (jobId: JobId) => {
-        // A copy the job owns: the transfer detaches it, and the caller's bytes are only read.
-        const mark = signatureAppearanceBytes(await resolveSignatureAppearance(appearance));
-        const bytes = mark && (mark.bytes.buffer as ArrayBuffer);
-        return wirePack(
-          {
-            kind: 'forms.setSignatureAppearance',
-            effect: 'write',
-            jobId,
-            opId: write.opId,
-            docId,
-            ref,
-            // In the spelling the caller chose: `{ pdf }` is read as a PDF only.
-            ...(mark?.declaredPdf ? { pdf: bytes! } : { appearance: bytes }),
-            authority: this.guard.changeAuthority(),
-          },
-          bytes ? [bytes] : [],
-        );
-      },
+      buildPack: withResources(
+        { kind: 'forms.setSignatureAppearance', effect: 'write', docId },
+        { ref, appearance, authority: this.guard.changeAuthority() },
+        async (jobId, { ref, appearance, authority }) => {
+          // A copy the job owns: the transfer detaches it, and the caller's bytes are only read.
+          const mark = signatureAppearanceBytes(await resolveSignatureAppearance(appearance));
+          const bytes = mark && (mark.bytes.buffer as ArrayBuffer);
+          return wirePack(
+            {
+              kind: 'forms.setSignatureAppearance',
+              effect: 'write',
+              jobId,
+              opId: write.opId,
+              docId,
+              ref,
+              // In the spelling the caller chose: `{ pdf }` is read as a PDF only.
+              ...(mark?.declaredPdf ? { pdf: bytes! } : { appearance: bytes }),
+              authority,
+            },
+            bytes ? [bytes] : [],
+          );
+        },
+      ),
     });
     return this.await(submission, 'forms.setSignatureAppearance', (payload) => {
       this.publisher.publishWrite(write.opId, { type: 'forms.updated', ...payload.result });

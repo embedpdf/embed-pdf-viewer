@@ -50,7 +50,7 @@ import {
   type SignatureSignedEvent,
 } from '../src/contract';
 import { createSignatureController } from '../src/controller';
-import { initialSignatureModel, type SignatureModel } from '../src/model';
+import { initialSignatureModel, sameFieldRef, type SignatureModel } from '../src/model';
 import { signatureState } from '../src/state';
 import { createArmedMarkHandler } from '../src/tools/armed-mark';
 
@@ -1631,7 +1631,7 @@ describe('an image field', () => {
               getFieldForWidget: () => null,
               // A push button that takes an image: the field an image field is.
               get: (ref: FormFieldRef) =>
-                ref === INITIALS
+                sameFieldRef(ref, INITIALS)
                   ? { groupId: null, kind: 'pushbutton', takesImage: true }
                   : { groupId: null },
               setButtonImage,
@@ -1676,7 +1676,7 @@ describe('an image field', () => {
               getFieldForWidget: () => null,
               // A button that shows a picture and takes none: a logo.
               get: (ref: FormFieldRef) =>
-                ref === LOGO
+                sameFieldRef(ref, LOGO)
                   ? {
                       groupId: null,
                       kind: 'pushbutton',

@@ -114,6 +114,21 @@ useStageState()`), and reads a Svelte object once, like any Svelte reactive
 - **Events end with the component**: subscribed to the document in scope,
   again when that document changes, stopped when the component goes away.
 
+### Passing values to plugins
+
+Use the shared capability binding for every new plugin. Pass the value the
+contract asks for, including when that value is a reactive record or array.
+Resolve a framework wrapper where its API calls for it (`target.value` in
+Vue). Keep callbacks, signals and handles intact. Never snapshot or serialize
+the entire argument list. The [plugin and engine](./architecture.md#data-sent-to-a-worker)
+capture data for every binding. A new binding needs no proxy detection,
+`toRaw()` or `$state.snapshot()` around its capability calls.
+
+Prefer a plugin's reader when it already exposes the current value. When a
+component keeps a reference from an event and replaces it on the next event,
+use `shallowRef` in Vue or `$state.raw` in Svelte. This preserves the identity
+of the value the plugin supplied and still updates the UI on replacement.
+
 ### The page context is the seam
 
 A page surface (each page of a `<Stage>`, a `<PageView>`) provides the page,

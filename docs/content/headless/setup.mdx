@@ -79,12 +79,21 @@ It works with React 18 and later.
 It's written for Vue 3: components for your templates and composables for `<script setup>`. It
 needs Vue 3.4 or later.
 
+A field reference kept in `ref()` works directly with
+`signature.fillField(target.value, mark)`. Objects from `reactive()` work too.
+Use `shallowRef` if you only replace the reference on each event and want to
+preserve the original object's identity.
+
 </Fw>
 
 <Fw only="svelte">
 
 It's written for Svelte 5: components that take snippets, and functions that give you reactive
 state for your runes. It needs Svelte 5.29 or later.
+
+A field reference kept in `$state` works directly with
+`signature.fillField(target, mark)`. Use `$state.raw` if you only replace the
+reference on each event and want to preserve the original object's identity.
 
 </Fw>
 

@@ -365,7 +365,7 @@ export function createPageEditController(ctx: PluginContext<PageEditModel>) {
       refuse(ASSEMBLE, 'pageEdit.insertBlank', options);
       const position = positionOf(options.position);
       const count = options.count ?? 1;
-      const size = options.size ?? sizeAt(position);
+      const size = options.size ? { ...options.size } : sizeAt(position);
       return withNumbers(count, options, (objectNumbers) => {
         const change = stageChange(
           'insertBlank',
@@ -380,7 +380,8 @@ export function createPageEditController(ctx: PluginContext<PageEditModel>) {
     insertFromBytes: async (bytes, options = {}) => {
       refuse(ASSEMBLE, 'pageEdit.insertFromBytes', options);
       const position = positionOf(options.position);
-      const { pageIndexes, signal } = options;
+      const { signal } = options;
+      const pageIndexes = options.pageIndexes?.slice();
       if (pageIndexes?.length === 0) throw noPages();
       const source = pageIndexes ? await pagesOfBytes(bytes, pageIndexes, signal) : bytes;
       return insertBytes(pageIndexes?.length ?? null, source, position, options);

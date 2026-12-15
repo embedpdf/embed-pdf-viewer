@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { withTemporaryInput } from '@embedpdf/core/testing';
 
 import {
   toPageRef,
@@ -101,9 +102,8 @@ describe('actions dispatcher', () => {
       seen.push((node as Extract<PdfActionNode, { type: 'javascript' }>).script);
       return { status: 'executed' };
     });
-    const result = await capability.execute(
-      tree(script('a', [script('b', [script('c')]), script('d')])),
-      USER,
+    const result = await withTemporaryInput([script('b', [script('c')]), script('d')], (next) =>
+      capability.execute(tree(script('a', next)), USER),
     );
     expect(seen).toEqual(['a', 'b', 'c', 'd']);
     expect(result.nodes.map((node) => node.path)).toEqual([[], [0], [0, 0], [1]]);

@@ -7,6 +7,7 @@ import {
   deserializeError,
   placeFor,
   rank,
+  snapshotData,
   wirePack,
   type CallFacts,
   type CallPriority,
@@ -27,6 +28,30 @@ import { nextJob, ranksInLine } from './jobOrder';
 import type { JobId, WorkerRequest, WorkerResponse, WorkerResultPayload } from './protocol';
 import { NOT_CLONEABLE_REASON, type Transport } from '../transport/Transport';
 
+// Only withResources can construct a deferred request with captured inputs.
+const capturedInput = Symbol('capturedInput');
+interface DeferredPack {
+  readonly [capturedInput]: true;
+  readonly line: JobLine;
+  readonly ready: Promise<WirePack<WorkerJobRequest>>;
+}
+
+/**
+ * Capture a request before reading its resources. The queue assigns the id and
+ * takes the job's place immediately, even when a Blob takes time to read.
+ */
+export function withResources<T>(
+  line: JobLine,
+  data: T,
+  prepare: (jobId: JobId, input: T) => Promise<WirePack<WorkerJobRequest>>,
+): (jobId: JobId) => DeferredPack {
+  return (jobId) => ({
+    [capturedInput]: true,
+    line: snapshotData(line, line.kind),
+    ready: prepare(jobId, snapshotData(data, line.kind)),
+  });
+}
+
 export interface JobSpec {
   /** Only on open. The writer stays on this thread and belongs to the accepted session. */
   recovery?: {
@@ -44,17 +69,10 @@ export interface JobSpec {
    * `wirePack(req, [buffer])`. It runs when the job is queued: the request
    * states the job's effect and page, which decide when it runs.
    *
-   * It may return a promise when the request needs bytes read first (a
-   * Blob's). The job still takes its place in line when queued, as `line`
-   * describes it, so every call made after it waits for it as for any other
-   * job of its document; it is sent once its request is built.
+   * For async resources use {@link withResources}. It snapshots the data
+   * the builder will read, before the first wait.
    */
-  buildPack: (jobId: JobId) => WirePack<WorkerJobRequest> | Promise<WirePack<WorkerJobRequest>>;
-  /**
-   * The job's place in line while its request is being built: required when
-   * `buildPack` returns a promise, and must match the request it builds.
-   */
-  line?: JobLine;
+  buildPack: (jobId: JobId) => WirePack<WorkerJobRequest> | DeferredPack;
   /** The part of the request's page the job is about (a tile), in page space. */
   region?: PageBox;
 }
@@ -67,7 +85,8 @@ interface JobPlace {
 }
 
 /** A job's place in line before its request exists: always of a document. */
-export interface JobLine extends JobPlace {
+interface JobLine extends JobPlace {
+  readonly kind: WorkerJobRequest['kind'];
   readonly docId: string;
 }
 
@@ -185,29 +204,32 @@ export class WorkerQueue implements JobQueue {
       );
     }
     const jobId = nextJobId();
-    let built: WirePack<WorkerJobRequest> | Promise<WirePack<WorkerJobRequest>>;
+    let built: WirePack<WorkerJobRequest> | DeferredPack;
     try {
-      built = spec.buildPack(jobId);
+      const request = spec.buildPack(jobId);
+      built =
+        'ready' in request
+          ? request
+          : wirePack(snapshotData(request.payload, request.payload.kind), request.transfer);
     } catch (err) {
       return AbortablePromise.rejectReason<R>(err);
     }
-    const pack = built instanceof Promise ? null : built;
-    const line: JobPlace | undefined = pack ? lineOf(pack.payload) : spec.line;
-    if (!line) {
-      return AbortablePromise.rejectReason<R>(
-        new EngineError(EngineErrorCode.Unknown, 'a job built later must state its line'),
-      );
-    }
+    const pack = 'ready' in built ? null : built;
+    const line = 'ready' in built ? built.line : lineOf(built.payload);
 
+    // Resource preparation can still fail after a storage check refuses the job.
+    const refuse = (error: EngineError) => {
+      if ('ready' in built) void built.ready.catch(() => {});
+      return AbortablePromise.rejectReason<R>(error);
+    };
     const writer = line.docId === undefined ? undefined : this.writers.get(line.docId);
     if (writer?.callingStore) {
-      if (built instanceof Promise) void built.catch(() => {});
-      return AbortablePromise.rejectReason<R>(
+      return refuse(
         new EngineError(EngineErrorCode.Conflict, 'sync: storage cannot call its own document'),
       );
     }
     if (spec.checkRecoveryCopy && !writer?.canDownloadCopy) {
-      return AbortablePromise.rejectReason<R>(noRecoveryCopy());
+      return refuse(noRecoveryCopy());
     }
     if (line.effect === 'close') writer?.beginClose();
     if (spec.recovery) {
@@ -219,8 +241,7 @@ export class WorkerQueue implements JobQueue {
           req.kind !== 'open.layerFileBase') ||
         req.sync?.order !== 'server'
       ) {
-        if (built instanceof Promise) void built.catch(() => {});
-        return AbortablePromise.rejectReason<R>(
+        return refuse(
           new EngineError(
             EngineErrorCode.InvalidArg,
             'sync: recovery requires a server-ordered open',
@@ -247,7 +268,7 @@ export class WorkerQueue implements JobQueue {
         docId: line.docId,
         target: {
           ...(line.page ? { page: line.page } : {}),
-          ...(spec.region ? { region: spec.region } : {}),
+          ...(spec.region ? { region: { ...spec.region } } : {}),
           ...(facts.view !== undefined ? { view: facts.view } : {}),
         },
         priority: facts.priority ?? 'auto',
@@ -287,9 +308,9 @@ export class WorkerQueue implements JobQueue {
         signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      if (built instanceof Promise) {
-        built.then(
-          (later) => this.built(job, later, line),
+      if ('ready' in built) {
+        built.ready.then(
+          (later) => this.built(job, later, built.line),
           (err: unknown) => this.failedToBuild(job, err),
         );
       }
@@ -298,10 +319,11 @@ export class WorkerQueue implements JobQueue {
   }
 
   /** An async request is ready: the job may be sent when its turn comes. */
-  private built(job: Job, pack: WirePack<WorkerJobRequest>, line: JobPlace): void {
+  private built(job: Job, pack: WirePack<WorkerJobRequest>, line: JobLine): void {
     if (!this.byId.has(job.jobId)) return; // aborted, or the queue shut down
     const actual = lineOf(pack.payload);
     if (
+      pack.payload.kind !== line.kind ||
       actual.effect !== line.effect ||
       actual.docId !== line.docId ||
       actual.page?.objectNumber !== line.page?.objectNumber
@@ -333,6 +355,7 @@ export class WorkerQueue implements JobQueue {
    */
   setWorkingSet(docId: string, view: string, pages: readonly WorkingSetPage[]): void {
     if (this.destroyed) return;
+    pages = snapshotData(pages, 'pages.workingSet', 'pages');
     let views = this.workingSets.get(docId);
     if (pages.length > 0) {
       if (!views) {

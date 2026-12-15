@@ -37,27 +37,29 @@ export function createApplying(
   const runApply = (
     scopeOf: () => RedactionApplyScope,
     options: OperationOptions | undefined,
-  ): Promise<RedactionApplyResult> =>
-    queue(
+  ): Promise<RedactionApplyResult> => {
+    const signal = options?.signal;
+    return queue(
       async () => {
         const service = requireService();
         const scope = scopeOf();
         ctx.state.update(startApply);
         try {
-          return await ctx.cancellable(options?.signal, service.apply(scope));
+          return await ctx.cancellable(signal, service.apply(scope));
         } finally {
           ctx.state.update(finishApply);
         }
       },
-      { signal: options?.signal },
+      { signal },
     );
+  };
 
-  const apply = (
+  const apply = async (
     refs: readonly AnnotationRef[],
     options?: OperationOptions,
-  ): Promise<RedactionApplyResult> =>
-    runApply(() => {
-      const wanted = new Set(refs.map(annotationKey));
+  ): Promise<RedactionApplyResult> => {
+    const wanted = new Set(refs.map(annotationKey));
+    return runApply(() => {
       const marks = listPending()
         .filter((mark) => wanted.has(annotationKey(mark.ref)))
         .map((mark) => mark.ref);
@@ -66,6 +68,7 @@ export function createApplying(
       }
       return { annotations: marks };
     }, options);
+  };
 
   const applyPages = async (
     targets: readonly (PageRef | number)[],

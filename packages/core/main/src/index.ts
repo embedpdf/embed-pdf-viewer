@@ -15,6 +15,7 @@ export { isPdf } from './pdf-header';
 export { reload } from './mirror';
 export type { Mirror, MirrorChange, MirrorReload, MirrorSpec } from './mirror';
 export type { PageMirror, PageMirrorChange, PageMirrorSpec } from './page-mirror';
+export { snapshotInput } from './changes';
 export type {
   ChangeLabel,
   ChangeQueue,

@@ -732,3 +732,17 @@ export function gate(engine: Engine): Gate {
   });
   return state;
 }
+
+/**
+ * Give a call a record or array it can read only until it returns.
+ * Wrap a nested value to catch shallow copies. Await the result and check
+ * the submitted value in the write, the pending view and the answer.
+ */
+export function withTemporaryInput<T extends object, R>(input: T, submit: (value: T) => R): R {
+  const { proxy, revoke } = Proxy.revocable(input, {});
+  try {
+    return submit(proxy);
+  } finally {
+    revoke();
+  }
+}

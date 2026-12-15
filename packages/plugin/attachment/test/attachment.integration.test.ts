@@ -113,7 +113,12 @@ describe('adding and removing', () => {
     expect(added!.md5).not.toBeNull();
     expect(attachment.isPending(added!)).toBe(false);
     expect(history.getUndoLabel()).toEqual({ key: 'attachment.add', count: 1 });
-    expect(text((await attachment.download(added!)).bytes)).toBe('again');
+    const file = { ...added! };
+    const pending = attachment.download(file);
+    file.name = 'changed.txt';
+    const downloaded = await pending;
+    expect(downloaded.name).toBe('1 (2).txt');
+    expect(text(downloaded.bytes)).toBe('again');
     await kernel.destroy();
   });
 

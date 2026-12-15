@@ -363,6 +363,45 @@ export function connectLink(ctx: PluginContext<void>): void {
 - Engine values are in page space, the space plugins work in, so nothing
   converts them.
 
+### Inputs to engine calls
+
+A caller can change its draft as soon as the verb returns a promise. Use
+`ctx.changes.stage()` or a hold's `set()` directly when the operation is
+ready. They capture the data for the engine and for pending views. Pass
+plain or reactive data through the same path in every framework.
+
+If you wait, retain data or queue a callback before that point, capture the
+values you will use later with `snapshotInput` from `@embedpdf/core`. Name
+the plugin and operation. Keep the captured value for checks, the write
+and any event reporting the result. For example, a signature's destination
+must stay the same while its image loads.
+
+```ts
+const target = snapshotInput(field, 'signature', 'signature.fillField');
+const bytes = await markBytes(mark);
+await setAppearance(target, bytes, options);
+```
+
+For a serial queue, use `queue.withInput(operation, data, run, options)`.
+Read the data from the argument to `run`. A closure over the caller's object
+would still see later edits. If the operation needs only keys, derive them
+before queueing. Resolve the keys against the current document and check
+permissions when the operation runs.
+
+```ts
+return queue.withInput(
+  'actions.execute',
+  { tree, context },
+  async (input) => run(input.tree, input.context, signal),
+  { signal },
+);
+```
+
+A `stage({ send })` callback closes over its own arguments. Capture its
+data before scheduling the callback. Keep signals, signing keys, ports and
+callbacks separate so cancellation and live resources still work. Follow
+the [binary ownership rules](./architecture.md#data-sent-to-a-worker).
+
 ## Lifetime and async
 
 Everything a plugin acquires is owned by its instance and released when the
@@ -774,6 +813,9 @@ Its tests are in [`testing.md`](./testing.md#the-test-context).
   imported from a `/contract` entry.
 - Session state changes only through transitions in `model.ts`.
 - Engine data lives in a mirror or page mirror; verbs never write it.
+- [Inputs to engine calls](#inputs-to-engine-calls) are staged immediately
+  or captured before the first wait or deferred callback. A test edits the
+  caller's draft before the operation settles.
 - Events come from `ctx.events.source()`; fact events from where the
   confirmed event is applied, state-change events from `ctx.state.onChange`.
   A value in the State table is announced only from there.

@@ -17,6 +17,7 @@
  */
 import {
   PluginError,
+  snapshotInput,
   toPluginError,
   type ChangeLabel,
   type HeldChange,
@@ -116,6 +117,7 @@ export function createFill(
 
   /** Step 1: what the user did shows at once. */
   const begin = (request: FillRequest): Begun => {
+    request = snapshotInput(request, 'form', request.label?.key ?? 'form.fill');
     const before = fields.view();
     const shown = request.ops.reduce(predictFormOp, before);
     if (request.ops.length === 0) return { request, before, shown, hold: null };

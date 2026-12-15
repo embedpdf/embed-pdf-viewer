@@ -25,7 +25,7 @@ import {
 
 import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
-import type { JobQueue } from '../worker/WorkerQueue';
+import { withResources, type JobQueue } from '../worker/WorkerQueue';
 
 interface DocClosedView {
   isClosed(): boolean;
@@ -135,31 +135,35 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
     if (write.rejected) return write.rejected;
     const docId = this.docId;
     const authority = this.guard.changeAuthority();
+    const requested = input.field ? { ...input.field } : undefined;
     // Queued now, so it keeps its place among this document's calls while
     // the mark's bytes are read.
     const submission = this.queue.enqueue<WorkerResultPayload>({
-      line: { effect: 'snapshot', docId },
-      buildPack: async (jobId: JobId) => {
-        // The mark as a copy the job owns, in the spelling the caller chose:
-        // the caller's bytes are only read.
-        const appearance = await resolveSignatureAppearance(input.appearance ?? null);
-        const mark = signatureAppearanceBytes(appearance);
-        return wirePack(
-          {
-            kind: 'signatures.prepare',
-            effect: 'snapshot',
-            jobId,
-            docId,
-            input: appearance ? { ...input, appearance } : input,
-            authority,
-          },
-          mark ? [mark.bytes.buffer as ArrayBuffer] : [],
-        );
-      },
+      buildPack: withResources(
+        { kind: 'signatures.prepare', effect: 'snapshot', docId },
+        { input, authority },
+        async (jobId, { input, authority }) => {
+          // The mark as a copy the job owns, in the spelling the caller chose:
+          // the caller's bytes are only read.
+          const appearance = await resolveSignatureAppearance(input.appearance ?? null);
+          const mark = signatureAppearanceBytes(appearance);
+          return wirePack(
+            {
+              kind: 'signatures.prepare',
+              effect: 'snapshot',
+              jobId,
+              docId,
+              input: appearance ? { ...input, appearance } : input,
+              authority,
+            },
+            mark ? [mark.bytes.buffer as ArrayBuffer] : [],
+          );
+        },
+      ),
     });
     return this.await(submission, 'signatures.prepare', (payload) => {
       // The field that was named, or the one the engine made for a timestamp.
-      const field = input.field ?? payload.result.field;
+      const field = requested ?? payload.result.field;
       if (!field) {
         throw new EngineError(EngineErrorCode.Unknown, 'the prepared signing names no field');
       }

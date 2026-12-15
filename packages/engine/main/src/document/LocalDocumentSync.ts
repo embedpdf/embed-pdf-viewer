@@ -335,7 +335,6 @@ class LocalDocumentSync {
       }
       if (author || table.order === 'server') {
         assertSyncInput(change);
-        change = { ...change, base: { ...change.base }, records: structuredClone(change.records) };
       } else {
         assertSyncInput(change, 'envelope');
         assertEveryResource(change);
@@ -346,6 +345,7 @@ class LocalDocumentSync {
     const opId = 'opId' in change ? change.opId : generateUuid();
     const docId = this.docId;
     return AbortablePromise.run<SyncApplyResult>(async (signal) => {
+      const origin = { ...options.origin };
       const resources = transferableResources(change.resources);
       const payload = await this.run(signal, {
         buildPack: (jobId: JobId) =>
@@ -367,7 +367,7 @@ class LocalDocumentSync {
       if (payload.tag !== 'sync.apply') {
         throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
       }
-      table.publishRemote(opId, payload.written, options.origin);
+      table.publishRemote(opId, payload.written, origin);
       return payload.result;
     });
   }
@@ -461,15 +461,8 @@ class LocalDocumentSync {
       this.requireTable('server');
       assertIncoming(this.guard);
       assertSyncAnswer(answer);
-      // Own both the rows and the bytes before another job or the caller can change them.
+      // The queue captures the rows. Only the private resource copies can be transferred.
       const resources = transferableResources(answer.resources);
-      const copy: SyncAnswer = {
-        ...answer,
-        base: { ...answer.base },
-        records: structuredClone(answer.records),
-        none: structuredClone(answer.none),
-        resources: bytesOf(resources),
-      };
       const payload = await this.run(signal, {
         buildPack: (jobId) =>
           wirePack(
@@ -479,7 +472,7 @@ class LocalDocumentSync {
               jobId,
               opId: generateUuid(),
               docId: this.docId,
-              answer: copy,
+              answer: { ...answer, resources: bytesOf(resources) },
             },
             Object.values(resources),
           ),
@@ -533,7 +526,7 @@ export function noticingSyncChanges(
           const built = spec.buildPack(jobId);
           const prepare = (pack: WirePack<WorkerJobRequest>) =>
             withSyncAsk(pack, ask, table.order === 'server' ? guard : undefined);
-          return built instanceof Promise ? built.then(prepare) : prepare(built);
+          return 'ready' in built ? { ...built, ready: built.ready.then(prepare) } : prepare(built);
         },
       });
       // Heard here, before the caller that is handed the promise below. A

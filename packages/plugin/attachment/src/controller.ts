@@ -1,6 +1,7 @@
 import {
   memo,
   PluginError,
+  snapshotInput,
   toPluginError,
   type DocCapability,
   type OperationOptions,
@@ -204,6 +205,7 @@ export function createAttachmentController(ctx: PluginContext<AttachmentModel>) 
   const create: AttachmentCapability['create'] = async (sources, options) => {
     refuse(MODIFY, 'attachment.add', options);
     if (sources.length === 0) return NO_FILES;
+    sources = snapshotInput(sources, 'attachment', 'attachment.add');
     // The names in the document decide the free ones, so they are read first.
     await ctx.cancellable(options?.signal, files.ensureLoaded());
     const taken = new Set((files.view() ?? []).map((file) => file.ref.key));
@@ -243,6 +245,7 @@ export function createAttachmentController(ctx: PluginContext<AttachmentModel>) 
   };
 
   const download: AttachmentCapability['download'] = async (file, options) => {
+    file = snapshotInput(file, 'attachment', 'attachment.download');
     const content = (bytes: Uint8Array): AttachmentContent => ({
       bytes,
       name: displayNameOf(file),
