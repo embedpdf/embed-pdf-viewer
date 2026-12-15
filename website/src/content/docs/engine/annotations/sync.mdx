@@ -103,6 +103,18 @@ If you track a position in a stream, save the accepted changes and anything you 
 replay before advancing it. Let later messages through once you've saved that work. The
 missing parent may be in the next message. If the call fails, keep your previous position.
 
+### When to retry and clear the inbox
+
+- For `waiting`, let the engine retry as new records arrive. After a restart, load your
+  trusted snapshot first, then replay messages the snapshot didn't cover.
+- For `waiting-full`, replay the original message when its parent arrives, a thread is
+  restored or the writer has fewer waiting rows. Retrying in a loop leaves the same rows
+  competing for the same space. Always use the original authenticated author and grants.
+- Clear a message once **every** row is accounted for. A saved snapshot can prove it holds
+  that key at the same or a newer revision, even if a reply is still hidden. A row waiting
+  for proof of ownership can be missing from the snapshot, so keep its message. Record
+  permanent failures separately for review and stop retrying those rows.
+
 Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
 each annotation.
 
@@ -112,10 +124,16 @@ To pick up where the user left off, save a snapshot and apply it after opening t
 again:
 
 ```ts
-import { parseSyncSnapshot, stringifySyncSnapshot } from '@embedpdf/engine';
+import { parseSyncSnapshot, splitSyncSnapshot, stringifySyncSnapshot } from '@embedpdf/engine';
 
-const text = stringifySyncSnapshot(await sync.snapshot()); // save this text
-await sync.apply(await parseSyncSnapshot(text)); // after opening the same file again
+// Save the parts together in order.
+const parts = splitSyncSnapshot(await sync.snapshot());
+const texts = parts.map((part) => stringifySyncSnapshot(part));
+
+// After opening the same file again, finish loading before taking live changes.
+for (const text of texts) {
+  await sync.apply(await parseSyncSnapshot(text));
+}
 ```
 
 The snapshot holds accepted changes, including replies waiting for a parent and deleted rows
@@ -459,9 +477,15 @@ user.
 | Distinct resource IDs | 2,000 | 2,000 |
 | Manifest plus resource bytes | 50 MiB | 50 MiB |
 
-Each `apply()` and each encoded message must fit one transfer. Split a large snapshot before
-encoding it. Keep the same `base` and record order, and include exactly the resources each
-part needs. A transfer over the limit fails with `PayloadTooLarge`.
+Each encoded message, checked change and server broadcast must fit one transfer. In client
+mode, a trusted snapshot object passed directly to `apply()` without an `author` can have a
+larger manifest. Its record and resource limits still apply, including 50 MiB of files.
+
+Use [`splitSyncSnapshot`](#save-and-load) before encoding a snapshot or broadcasting
+accepted rows. The parts keep the same `base` and record order. Each includes exactly the
+resources its records use. Apply them in order, then advance your saved position. Each
+`apply()` commits separately. If a single row and its resources exceed a limit, splitting
+fails with `PayloadTooLarge` before returning any parts. Keep changes and answers intact.
 
 A shared file counts once per transfer and once per writer. An edit awaiting an ownership
 check also counts the saved author information. Trusted loads, server answers and offline
