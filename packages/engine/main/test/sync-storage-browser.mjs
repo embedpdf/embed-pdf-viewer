@@ -169,6 +169,14 @@ try {
   );
   // Losing a tab must release its lock without an explicit document close.
   await a.close();
+  // Chromium can report the tab closed before it releases the only lock on this origin.
+  await b.evaluate(async () => {
+    const deadline = AbortSignal.timeout(5000);
+    while ((await navigator.locks.query()).held.length) {
+      deadline.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  });
   assert.equal(await b.evaluate(() => openDoc(storage, ['doc.open'])), 'Forbidden');
   assert.equal(await b.evaluate((base) => storage.inspect(base), first.base), first.generation);
   assert.equal(await b.evaluate(() => openDoc()), 'active');
