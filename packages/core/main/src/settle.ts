@@ -1,6 +1,7 @@
 /**
- * Settling a document: before something reads the whole file (a download), everything its
- * plugins hold back from the engine is sent, and the engine has answered. Each plugin registers
+ * Settling a document: before something reads the whole file (a download), and before a
+ * document that tracks annotation records closes, everything its plugins hold back from the
+ * engine is sent, and the engine has answered. Each plugin registers
  * a flush with `ctx.onSettle()` for what it holds back: text typed a moment ago, a drawing waiting
  * for its next stroke, the writes on their way in its write queue. The rules are in
  * `docs/conventions/state-and-sync.md`.

@@ -611,6 +611,10 @@ file has everything the user sees.
   the engine has.
 - The caller's `signal`, or the document closing, cancels the wait with
   `operation-cancelled`.
+- A document that tracks annotation records (opened with `sync`) is settled
+  once more before it closes, so what a plugin holds back still reaches the
+  document's sync handlers. That wait ends after 10 seconds, and is reported
+  when it does. Any other document closes without it.
 
 ## Resources
 

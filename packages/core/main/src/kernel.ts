@@ -30,6 +30,7 @@ import {
 } from './settings';
 import { planPlugins } from './order';
 import { createScope, CancelledError, isCancelled, type Scope } from './scope';
+import { connectSync, syncConnectionOf, syncOrderOf, tracksSync } from './sync-connection';
 import {
   DocumentsToken,
   type AnyPlugin,
@@ -87,6 +88,12 @@ import {
 } from '@embedpdf/engine-core/runtime';
 
 const EMPTY_PAGES: readonly PageLayout[] = Object.freeze([]);
+
+/**
+ * How long the close of a document that tracks annotation records waits, in all, for its
+ * edits to be finished and for the app's sync handlers and cleanup.
+ */
+const SYNC_CLOSE_WAIT_MS = 10_000;
 
 /** Kernel lifecycle. Monotonic: created → starting → started, then destroying →
  *  destroyed; `failed` is a terminal branch off starting. */
@@ -350,6 +357,10 @@ interface DocumentSession extends SessionRef {
   views: Map<CapabilityToken<unknown>, unknown>;
   /** `connect` halves of `create()`, run once every instance of the document is built. */
   connectors: Map<AnyPlugin, () => void>;
+  /** The edits being finished before the close, once a close that waits for them began. */
+  finishing: Promise<void> | null;
+  /** The end of what the close waits for (`SYNC_CLOSE_WAIT_MS`), from its first wait on. */
+  closeWait: { readonly signal: AbortSignal; cancel(): void } | null;
   /** How many changes the document has had since it opened: a download that read them all clears `hasUnsavedChanges`. */
   changeCount: number;
   /**
@@ -414,6 +425,7 @@ export function createKernel(config: {
 }): Kernel {
   const { engine, plugins } = config;
   const report = config.report ?? ((error: unknown) => console.error('[kernel]', error));
+  const clock = config.clock ?? timerClock;
   const store = createStore(report);
   const plan = planPlugins(plugins);
   const documentScopedPlugins = plan.ordered.filter(isDocumentScoped);
@@ -555,6 +567,8 @@ export function createKernel(config: {
       building: new Set(),
       views: new Map(),
       connectors: new Map(),
+      finishing: null,
+      closeWait: null,
       leases: new Map(),
       settleFlushes: new Set(),
       downloadWraps: [],
@@ -568,7 +582,42 @@ export function createKernel(config: {
     // A download waits for every change: open holds are sent, and the answers awaited.
     session.settleFlushes.add(() => session.changes.settle());
     session.scope.defer(() => session.changes.close());
+    session.scope.defer(() => session.closeWait?.cancel());
     return session;
+  }
+
+  /** The signal that ends what this document's close waits for; its time runs from the first call. */
+  function closeWaitOf(session: DocumentSession): AbortSignal {
+    if (!session.closeWait) {
+      const ended = new AbortController();
+      session.closeWait = {
+        signal: ended.signal,
+        cancel: clock.after(SYNC_CLOSE_WAIT_MS, () => ended.abort()),
+      };
+    }
+    return session.closeWait.signal;
+  }
+
+  /**
+   * A document that tracks annotation records finishes the edits already made before it
+   * closes, as a download does: what its plugins hold back is sent and the engine's answers
+   * are awaited, so each edit reaches the document's sync handlers. The document is whole
+   * meanwhile, its tab included. Null for any other document, and for one that never became
+   * ready: those close at once.
+   */
+  function finishEdits(session: DocumentSession): Promise<void> | null {
+    if (session.finishing) return session.finishing;
+    if (session.phase !== 'ready' || !session.handle || !tracksSync(session.handle)) return null;
+    session.finishing = settle(session.settleFlushes, [closeWaitOf(session)], report).catch(() => {
+      report(
+        new PluginError(
+          'operation-failed',
+          'documents',
+          `"${session.id}" closed before its edits were finished`,
+        ),
+      );
+    });
+    return session.finishing;
   }
 
   /** One transition at a time per session (open, then possibly unlock). */
@@ -612,6 +661,10 @@ export function createKernel(config: {
     const inFlight = closingSessions.get(session);
     if (inFlight) return inFlight;
     const closing = (async () => {
+      // Only a document that tracks annotation records waits here; any other is still in the
+      // call that closed it when its tab disappears.
+      const finishing = finishEdits(session);
+      if (finishing) await finishing;
       session.phase = 'closing';
       unpublishSlot(session.id); // synchronous: the tab disappears now
       for (const lease of session.leases.values()) lease.revoke(); // write authority ends now
@@ -1298,7 +1351,7 @@ export function createKernel(config: {
     workspaceSignal: workspaceCancel.signal,
     workspaceLeases,
     report,
-    clock: config.clock ?? timerClock,
+    clock,
     measurer: config.measurer ?? null,
     resolveCapability,
     tryResolveCapability: tryResolveInternal,
@@ -1408,6 +1461,14 @@ export function createKernel(config: {
     });
     session.scope.defer(unsubscribeEvents);
 
+    // The app's sync connection starts before any plugin exists, so before any write, and
+    // ends after every plugin is torn down and before the engine's document closes.
+    const connection = syncConnectionOf(session.openOptions?.sync);
+    const connected =
+      connection &&
+      connectSync({ connection, doc: session.handle!, documentId: session.id, report });
+    if (connected) session.scope.defer(() => connected.end(closeWaitOf(session)));
+
     for (const plugin of documentScopedPlugins) {
       // The lease is the write authority for this instance's slice. Revoking it
       // is the first teardown to run at close (LIFO), synchronously, so nothing
@@ -1476,15 +1537,18 @@ export function createKernel(config: {
 
   /**
    * The engine's open options for a document: its own, and the viewer's `scope` and
-   * `identity` where it has none. A document's own replace the viewer's, never merge.
+   * `identity` where it has none. A document's own replace the viewer's, never merge. Of
+   * `sync` the engine gets the order; the connection is the kernel's to make.
    */
   function engineOptionsOf(options: OpenDocumentOptions | undefined) {
-    const { activate: _activate, name: _name, signal: _signal, ...own } = options ?? {};
+    const { activate: _activate, name: _name, signal: _signal, sync, ...own } = options ?? {};
     const viewer = viewerSettings.api.getSettings();
     const scope = own.scope ?? viewer.scope ?? undefined;
     const identity = own.identity ?? viewer.identity ?? undefined;
+    const syncOrder = syncOrderOf(sync);
     return {
       ...own,
+      ...(syncOrder !== undefined ? { sync: syncOrder } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...(identity !== undefined ? { identity } : {}),
     };
@@ -1896,6 +1960,10 @@ export function createKernel(config: {
     },
     destroy: () => {
       return (destroyPromise ??= (async () => {
+        // Documents that track annotation records finish their edits while the kernel is
+        // whole. Without one, nothing is awaited before the status changes.
+        const finishing = [...sessions.values()].flatMap((session) => finishEdits(session) ?? []);
+        if (finishing.length > 0) await Promise.all(finishing);
         const wasFailed = status === 'failed';
         status = 'destroying'; // an in-flight start exits at its next check
         workspaceCancel.abort(new CancelledError('kernel destroyed'));
