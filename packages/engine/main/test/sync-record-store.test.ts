@@ -158,6 +158,9 @@ test('editing one key never enumerates the standing records or unrelated waiting
     store.state.waiting,
     store.state.waitingByLink,
     store.state.unconfirmed,
+    store.state.unresolved,
+    store.state.waitingUsage,
+    store.state.waitingReferences,
   ]) {
     for (const method of [Symbol.iterator, 'entries', 'keys', 'values', 'forEach'] as const) {
       vi.spyOn(table, method).mockImplementation(() => {
@@ -188,8 +191,13 @@ test('a failed transaction restores waiting links, record identities and shared 
     data: { ...r.data!, reply: { to: parent.key, type: 'reply' as const } },
     resources: { appearance: id },
   }));
-  store.commit(planSyncApply({ state: store.state, records: replies, document: empty }));
+  store.commit(
+    planSyncApply({ state: store.state, records: replies, document: empty, author: editor }),
+  );
   const before = store.state;
+  const usage = new Map(before.waitingUsage);
+  const references = new Map(before.waitingReferences);
+  expect([...references.values()]).toEqual([2, 2]);
   const first = store.get('named:3:a');
   journal.begin();
   store.commit(planSyncApply({ state: store.state, records: [note('a', 2)], document: empty }));
@@ -197,11 +205,17 @@ test('a failed transaction restores waiting links, record identities and shared 
   store.commit(planSyncApply({ state: store.state, records: [parent], document: empty }));
   expect([...store.waitingResources()]).toEqual([]);
   expect(store.state.waitingByLink.size).toBe(0);
+  expect(store.state.waitingUsage.size).toBe(0);
+  expect(store.state.waitingReferences.size).toBe(0);
+  expect(store.state.unresolved.size).toBe(0);
   journal.takeBack();
   store.state = before;
   expect(store.get('named:3:a')).toBe(first);
   expect(store.get(encodeSyncKey(parent.key))).toBeUndefined();
   expect(store.state.waiting.size).toBe(2);
+  expect(new Map(store.state.waitingUsage)).toEqual(usage);
+  expect(new Map(store.state.waitingReferences)).toEqual(references);
+  expect(store.state.unresolved.size).toBe(2);
   expect(store.state.waitingByLink.get(encodeSyncKey(parent.key))?.size).toBe(2);
   expect([...store.waitingResources()]).toEqual([id]);
   store.commit(planSyncApply({ state: store.state, records: [parent], document: empty }));
@@ -220,7 +234,7 @@ test('a deferred author check keeps its own copy of the input and identity', () 
   expect(held.result.waiting[0]).toBe(incoming);
   expect(held.accepted.size).toBe(0);
   store.commit(held);
-  expect(store.state.waitingCount).toBe(1);
+  expect(store.state.unconfirmed.get('named:3:outside')).toHaveLength(1);
   author.author.identity.userId = 'changed';
   Object.assign(incoming.data!, { contents: 'changed' });
   const release = planSyncApply({
@@ -229,9 +243,25 @@ test('a deferred author check keeps its own copy of the input and identity', () 
     document: empty,
   });
   store.commit(release);
-  expect(store.state.waitingCount).toBe(0);
+  expect(store.state.unconfirmed.size).toBe(0);
   expect(store.get('named:3:outside')?.data).toMatchObject({
     contents: 'outside',
     modifiedBy: 'moderator',
   });
+});
+
+test('one batch keeps a single private copy of the author for deferred checks', () => {
+  const store = new SyncRecordStore(new MapJournal());
+  const author = { ...editor, author: { ...editor.author, namePrefix: 'own:' } };
+  store.commit(
+    planSyncApply({
+      state: store.state,
+      document: empty,
+      records: [note('a'), note('b')],
+      author,
+    }),
+  );
+  const [a, b] = [...store.state.unconfirmed.values()];
+  expect(a![0]!.author).not.toBe(author);
+  expect(a![0]!.author).toBe(b![0]!.author);
 });

@@ -15,6 +15,7 @@ import {
   encodeSyncKey,
   semanticEqual,
   type AnnotationRef,
+  type BundleLimits,
   type PageRef,
   type SyncChange,
   type SyncRecord,
@@ -38,7 +39,7 @@ import {
 } from './helpers/syncNetwork';
 
 let engine: LocalEngine;
-let nextResourceLimit: number | undefined;
+let nextLimits: Partial<BundleLimits> | undefined;
 let original: Uint8Array;
 let pageRef: PageRef;
 let NOTE: string;
@@ -57,9 +58,9 @@ beforeAll(async () => {
     transport: {
       send(pack) {
         const message = structuredClone(pack.payload, { transfer: [...pack.transfer] });
-        if (message.kind === 'sync.apply' && nextResourceLimit !== undefined) {
-          const limits = { ...DEFAULT_BUNDLE_LIMITS, resourceBytes: nextResourceLimit };
-          nextResourceLimit = undefined;
+        if (message.kind === 'sync.apply' && nextLimits) {
+          const limits = { ...DEFAULT_BUNDLE_LIMITS, ...nextLimits };
+          nextLimits = undefined;
           queueMicrotask(() => host.receive({ ...message, limits }));
         } else queueMicrotask(() => host.receive(message));
       },
@@ -242,6 +243,68 @@ describe('a reply removed in the batch that edited it', () => {
 });
 
 describe('transferring resources that wait for a parent', () => {
+  test('each writer can retain a file even when another writer has filled their byte limit', async () => {
+    const from = await openCopy('from', 'from');
+    const to = await openCopy('to', 'to');
+    const restored = await openCopy('restored', 'restored');
+    try {
+      const sent = listen(from);
+      const page = from.page(pageRef).annotations;
+      const { annotation } = await page.create({ subtype: 'text', rect: iconRect(10, 10) });
+      for (const byte of [1, 2]) {
+        await page.create(
+          {
+            subtype: 'file-attachment',
+            rect: iconRect(10, 50),
+            file: { name: byte + '.bin' },
+            reply: { to: annotation.ref },
+          },
+          { resources: { file: new Uint8Array(9 * 1024).fill(byte) } },
+        );
+      }
+      await settled();
+      const [parent, first, second] = sent;
+      const sync = clientSync(to);
+      const author = { identity: { userId: 'from' }, scope: ['*'] };
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await sync.apply(first!, { author })).waiting).toHaveLength(1);
+      const before = await sync.snapshot();
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await sync.apply(second!, { author })).dropped).toEqual([
+        { record: second!.records[0], reason: 'waiting-full' },
+      ]);
+      expect(await sync.snapshot()).toEqual(before);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      const other = { identity: { userId: 'other' }, scope: ['*'] };
+      expect((await sync.apply(second!, { author: other })).waiting).toHaveLength(1);
+      const together = (await from.sync.snapshot()).resources;
+      expect(Object.keys(together)).toHaveLength(2);
+      expect((await sync.snapshot()).resources).toEqual(together);
+      // A trusted reload can span transfers. It recovers the first writer's
+      // allowance from the stamped row, even before its parent arrives.
+      const replay = clientSync(restored);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      await replay.apply(before);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await replay.apply(second!, { author })).dropped).toEqual([
+        { record: second!.records[0], reason: 'waiting-full' },
+      ]);
+      nextLimits = { bundleBytes: 16 * 1024 };
+      expect((await replay.apply(second!)).waiting).toHaveLength(1);
+      expect((await replay.snapshot()).resources).toEqual(together);
+      for (const target of [sync, replay]) {
+        await target.apply(parent!);
+        for (const reply of [first!, second!]) {
+          expect(await target.refOf(reply.records[0]!.key)).not.toBeNull();
+        }
+        expect((await target.snapshot()).resources).toEqual(together);
+      }
+    } finally {
+      nextLimits = undefined;
+      await closeAll(from, to, restored);
+    }
+  });
+
   test.each(['stamp', 'file-attachment'] as const)(
     'two %s replies keep their shared bytes through two snapshots',
     async (subtype) => {
@@ -281,19 +344,26 @@ describe('transferring resources that wait for a parent', () => {
         cancelled.abort();
         await expect(cancelled).rejects.toThrow();
         await reading;
-        nextResourceLimit = 1;
+        nextLimits = { resourceBytes: 1 };
         await expect(to.sync.apply({ ...snap, records: children })).rejects.toMatchObject({
           code: EngineErrorCode.PayloadTooLarge,
           details: { limit: 'resourceBytes' },
         });
         expect((await to.sync.snapshot()).records).toHaveLength(0);
         expect(Object.keys(resources)).toHaveLength(1);
-        expect((await to.sync.apply({ ...snap, records: children })).waiting).toHaveLength(2);
+        const sync = clientSync(to);
+        const writers = ['Ana', 'Carol'].map((userId) => ({ identity: { userId }, scope: ['*'] }));
+        for (const [i, child] of children.entries()) {
+          const result = await sync.apply({ ...snap, records: [child] }, { author: writers[i]! });
+          expect(result.waiting).toEqual([child]);
+        }
         for (let i = 0; i < 2; i++) {
           const saved = await to.sync.snapshot();
           expect(saved.resources).toEqual(resources);
           for (const [id, bytes] of Object.entries(saved.resources)) {
             expect('sha256-' + createHash('sha256').update(bytes).digest('hex')).toBe(id);
+            structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
+            expect(bytes.byteLength).toBe(0);
           }
         }
         const remove = (record: SyncRecord) => ({
@@ -302,13 +372,20 @@ describe('transferring resources that wait for a parent', () => {
           data: null,
           resources: {},
         });
-        await to.sync.apply({ ...snap, records: [remove(children[0]!)], resources: {} });
+        const removal = remove(children[0]!);
+        const deleted = await sync.apply(
+          { ...snap, records: [removal], resources: {} },
+          {
+            author: writers[0]!,
+          },
+        );
+        expect(deleted.applied).toEqual([removal]);
         expect((await to.sync.snapshot()).resources).toEqual(resources);
         await to.sync.apply({ ...snap, records: [note], resources: {} });
         expect((await listed(to, pageRef)).filter((a) => a.subtype === subtype)).toHaveLength(1);
         expect((await to.annotations.export()).resources).toMatchObject(resources);
         // A later job's limit does not include visible resources already in the PDF.
-        nextResourceLimit = 1;
+        nextLimits = { resourceBytes: 1 };
         await to.sync.apply({ ...snap, records: [note], resources: {} });
         // Visible records keep the same resource identity as waiting ones.
         // Neither the caller's buffer nor an older row can replace its bytes.

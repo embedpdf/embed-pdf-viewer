@@ -15,6 +15,7 @@ import {
   SYNC_CHANGE_VERSION,
   type SyncAnswer,
   type SyncChange,
+  type SyncRecord,
   type SyncSnapshot,
 } from './types';
 import { ANNOTATION_RESOURCE_ROLE_NAMES, assertAnnotationResources } from '../annotation/resources';
@@ -54,8 +55,9 @@ const RESOURCE_ENTRY_CHARACTERS = 81;
 const ENVELOPE_CHARACTERS = 512;
 
 /**
- * Trusted client imports check the envelope and let the planner drop individual
- * records. Checked and server imports validate the whole manifest before copying.
+ * Checked and server imports validate the whole transfer. A trusted client
+ * snapshot can already be in memory without ever having been encoded. Keep
+ * its row and resource limits and let the planner decide individual records.
  */
 export function assertSyncInput(
   input: SyncChange | SyncSnapshot,
@@ -67,8 +69,19 @@ export function assertSyncInput(
   const payload =
     'format' in input || 'version' in input || 'opId' in input ? 'change' : 'snapshot';
   assertEnvelope(payload, input);
-  if (check === 'envelope') return;
-  assertManifest(payload, input, sizesOf(payload, input.resources), DEFAULT_BUNDLE_LIMITS);
+  const sizes = sizesOf(payload, input.resources);
+  if (check === 'envelope') {
+    if (!Array.isArray(input.records)) invalid(payload, 'records is not a list');
+    transferBytes(
+      payload,
+      { records: input.records, none: [] },
+      sizes,
+      DEFAULT_BUNDLE_LIMITS,
+      payload === 'change',
+    );
+    return;
+  }
+  assertManifest(payload, input, sizes, DEFAULT_BUNDLE_LIMITS);
 }
 
 /**
@@ -108,6 +121,81 @@ export async function parseSyncChange(
   const resources = await decode('change', value.resources as Record<string, string>);
   const { format, version, base, opId, records } = value as unknown as SyncChange;
   return { format, version, base, opId, records, resources };
+}
+
+/**
+ * Split a snapshot into ordered, self-contained transfers for stringifySyncSnapshot
+ * or apply. Each part shares the original records and byte arrays. An empty
+ * snapshot gives one empty part. If one record and its resources cannot fit,
+ * the call fails with PayloadTooLarge before returning any parts.
+ */
+export function splitSyncSnapshot(
+  snapshot: SyncSnapshot,
+  options?: SyncTransferOptions,
+): SyncSnapshot[] {
+  const limits = options?.limits ?? DEFAULT_BUNDLE_LIMITS;
+  assertEnvelope('snapshot', snapshot);
+  assertFields('snapshot', snapshot);
+  const sizes = sizesOf('snapshot', snapshot.resources);
+  const named = new Set<string>();
+  const parts: SyncSnapshot[] = [];
+  const emptyBytes = manifestBytesOf({ records: [], none: [] });
+  let records: SyncRecord[] = [];
+  let resources: Record<ResourceId, Uint8Array> = {};
+  let manifest = emptyBytes;
+  let files = 0;
+  let count = 0;
+  function flush() {
+    parts.push({ base: snapshot.base, records, resources });
+    records = [];
+    resources = {};
+    manifest = emptyBytes;
+    files = count = 0;
+  }
+
+  for (const [index, record] of snapshot.records.entries()) {
+    assertRecord('snapshot', record, index, sizes, named);
+    const ids = new Set(Object.values(record.resources));
+    const bytes = manifestBytesOf(record);
+    let additional = 0;
+    let newFiles = 0;
+    for (const id of ids) {
+      const size = sizes.get(id)!;
+      withinLimit('snapshot', limits, 'resourceBytes', size);
+      if (!(id in resources)) {
+        additional++;
+        newFiles += size;
+      }
+    }
+    // A nonempty array gains a comma as well as the new row.
+    const next = manifest + 1 + bytes;
+    if (
+      records.length &&
+      (records.length + 1 > limits.items ||
+        count + additional > limits.resources ||
+        next > limits.manifestBytes ||
+        next + files + newFiles > limits.bundleBytes)
+    )
+      flush();
+    manifest += bytes + (records.length ? 1 : 0);
+    records.push(record);
+    for (const id of ids) {
+      if (id in resources) continue;
+      resources[id] = snapshot.resources[id]!;
+      count++;
+      files += resources[id]!.byteLength;
+    }
+    if (records.length === 1) {
+      withinLimit('snapshot', limits, 'items', 1);
+      withinLimit('snapshot', limits, 'resources', count);
+      withinLimit('snapshot', limits, 'manifestBytes', manifest);
+      withinLimit('snapshot', limits, 'bundleBytes', manifest + files);
+    }
+  }
+  assertNamedResources('snapshot', sizes, named);
+  if (!records.length) transferBytes('snapshot', { records, none: [] }, sizes, limits);
+  flush();
+  return parts;
 }
 
 /** Encode a full snapshot or a server broadcast as versioned JSON with all referenced bytes. */
@@ -260,6 +348,25 @@ function assertEnvelope(
     invalid(payload, 'missing submission id');
 }
 
+function transferBytes(
+  payload: Payload,
+  manifest: { records: readonly unknown[]; none: readonly unknown[]; [field: string]: unknown },
+  sizes: ReadonlyMap<string, number>,
+  limits: BundleLimits,
+  measureManifest = true,
+): number {
+  withinLimit(payload, limits, 'items', manifest.records.length + manifest.none.length);
+  withinLimit(payload, limits, 'resources', sizes.size);
+  let bytes = measureManifest ? manifestBytesOf(manifest) : 0;
+  withinLimit(payload, limits, 'manifestBytes', bytes);
+  for (const size of sizes.values()) {
+    withinLimit(payload, limits, 'resourceBytes', size);
+    bytes += size;
+  }
+  withinLimit(payload, limits, 'bundleBytes', bytes);
+  return bytes;
+}
+
 /**
  * Everything but the resources' bytes, given their sizes by id: the
  * envelope, the limits, each record's shape, and that records and
@@ -272,21 +379,9 @@ function assertManifest(
   limits: BundleLimits,
   submitted?: SyncChange['resources'],
 ): void {
-  const fields = PAYLOAD_FIELDS[payload];
-  for (const field of Object.keys(value)) {
-    if (!fields.includes(field)) {
-      invalid(payload, `it has an unknown field '${field}'`);
-    }
-  }
-  assertBase(payload, value.base);
-  const { records } = value;
-  if (!Array.isArray(records)) invalid(payload, 'records is not a list');
-  const none = payload === 'answer' ? value.none : [];
-  if (!Array.isArray(none)) invalid(payload, 'none is not a list');
-
-  withinLimit(payload, limits, 'items', records.length + none.length);
-  withinLimit(payload, limits, 'resources', sizes.size);
-  let bytes = manifestBytesOf(
+  const { records, none } = assertFields(payload, value);
+  let bytes = transferBytes(
+    payload,
     payload === 'answer'
       ? {
           format: value.format,
@@ -297,13 +392,9 @@ function assertManifest(
           none,
         }
       : { records, none },
+    sizes,
+    limits,
   );
-  withinLimit(payload, limits, 'manifestBytes', bytes);
-  for (const size of sizes.values()) {
-    withinLimit(payload, limits, 'resourceBytes', size);
-    bytes += size;
-  }
-  withinLimit(payload, limits, 'bundleBytes', bytes);
 
   const named = new Set<string>();
   for (const [index, record] of records.entries()) {
@@ -324,6 +415,30 @@ function assertManifest(
       withinLimit(payload, limits, 'bundleBytes', bytes);
     }
   }
+  assertNamedResources(payload, sizes, named);
+}
+
+function assertFields(payload: Payload, value: Record<string, unknown>) {
+  const fields = PAYLOAD_FIELDS[payload];
+  for (const field of Object.keys(value)) {
+    if (!fields.includes(field)) {
+      invalid(payload, `it has an unknown field '${field}'`);
+    }
+  }
+  assertBase(payload, value.base);
+  const { records } = value;
+  if (!Array.isArray(records)) invalid(payload, 'records is not a list');
+  const none = payload === 'answer' ? value.none : [];
+  if (!Array.isArray(none)) invalid(payload, 'none is not a list');
+
+  return { records, none };
+}
+
+function assertNamedResources(
+  payload: Payload,
+  sizes: ReadonlyMap<string, number>,
+  named: ReadonlySet<string>,
+): void {
   for (const id of sizes.keys()) {
     if (!RESOURCE_ID_PATTERN.test(id))
       invalid(payload, `${JSON.stringify(id)} is not a resource id`);

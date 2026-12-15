@@ -16,7 +16,13 @@ import { syncOwnerOf } from './owner';
 import { problemOf, syncLinksOf } from './recordChecks';
 import { FILE_REVISION, isLaterRevision } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
-import type { SyncDocumentView, SyncShown, SyncState, SyncUnconfirmedRecord } from './state';
+import type {
+  SyncDocumentView,
+  SyncShown,
+  SyncState,
+  SyncUnconfirmedRecord,
+  WaitingUsage,
+} from './state';
 import type {
   SyncAnnotation,
   SyncApplyResult,
@@ -26,14 +32,11 @@ import type {
   SyncRecord,
   SyncRevision,
 } from './types';
+import { accountForWaiting, type WaitingChanges } from './waiting';
 import { semanticEqual } from '../annotation/appearance';
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
-import {
-  DEFAULT_BUNDLE_LIMITS,
-  manifestBytesOf,
-  type BundleLimits,
-} from '../transfer/bundleLimits';
+import { DEFAULT_BUNDLE_LIMITS, type BundleLimits } from '../transfer/bundleLimits';
 
 /**
  * One write a plan asks of the engine. None is a local change: each
@@ -63,7 +66,8 @@ export interface SyncPlan {
   readonly waitingByLink: ReadonlyMap<string, ReadonlySet<string>>;
   /** Changed candidates only. An empty list clears the key. */
   readonly unconfirmed: ReadonlyMap<string, readonly SyncUnconfirmedRecord[]>;
-  readonly pending: Pick<SyncState, 'waitingCount' | 'server' | 'waitingBytes'>;
+  readonly capacity?: WaitingChanges;
+  readonly pending: Pick<SyncState, 'server'>;
   readonly result: SyncApplyResult;
 }
 
@@ -72,6 +76,9 @@ export interface SyncTables {
   readonly waiting: Map<string, SyncRecord>;
   readonly waitingByLink: Map<string, ReadonlySet<string>>;
   readonly unconfirmed: Map<string, readonly SyncUnconfirmedRecord[]>;
+  readonly unresolved: Map<string, boolean>;
+  readonly waitingUsage: Map<string, WaitingUsage>;
+  readonly waitingReferences: Map<string, number>;
 }
 
 /**
@@ -93,9 +100,24 @@ export function commitSyncPlan(tables: SyncTables, plan: SyncPlan): SyncState {
     if (links.size) waitingByLink.set(key, links);
     else waitingByLink.delete(key);
   }
-  for (const [key, candidates] of plan.unconfirmed) {
-    if (candidates.length) tables.unconfirmed.set(key, structuredClone(candidates));
+  // Clone the changed lists together so candidates keep one private copy of their author.
+  for (const [key, candidates] of structuredClone([...plan.unconfirmed])) {
+    if (candidates.length) tables.unconfirmed.set(key, candidates);
     else tables.unconfirmed.delete(key);
+  }
+  if (plan.capacity) {
+    for (const [key, missing] of plan.capacity.unresolved) {
+      if (missing) tables.unresolved.set(key, true);
+      else tables.unresolved.delete(key);
+    }
+    for (const [key, usage] of plan.capacity.usage) {
+      if (usage.items) tables.waitingUsage.set(key, usage);
+      else tables.waitingUsage.delete(key);
+    }
+    for (const [key, count] of plan.capacity.references) {
+      if (count) tables.waitingReferences.set(key, count);
+      else tables.waitingReferences.delete(key);
+    }
   }
   return { ...plan.pending, ...tables };
 }
@@ -112,6 +134,10 @@ export interface SyncApplyInput {
   readonly limits?: BundleLimits;
 }
 
+// Normal deliveries need one pass, and an independent refusal needs a second.
+// Leave room for dependent moves without allowing a pass per input record.
+const MAX_PLANNING_PASSES = 8;
+
 /**
  * Plan applying `records` from elsewhere. A record replaces what the
  * device has for its key only when it is later; it is then shown when
@@ -121,8 +147,8 @@ export interface SyncApplyInput {
  * with an unanswered local write are kept aside.
  *
  * `PayloadTooLarge` when there are more records than `limits.items` or
- * removing an annotation would lose a child already accepted. A new
- * record with no room to wait is dropped as `waiting-full`. An invalid or
+ * settling dependent refusals would exceed the planning limit.
+ * A checked input with no room to wait is dropped as `waiting-full`. An invalid or
  * unauthorized record is dropped with a reason. An author without a user
  * id is refused with `InvalidArg`.
  */
@@ -136,9 +162,109 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
     );
   }
   if (input.author) assertSyncAuthor(input.author);
-  const planner = new SyncPlanner(input.state, input.document, limits);
-  for (const record of input.records) planner.receive(record, input.author);
-  return planner.finish();
+  const refused = new Set<string>();
+  const dropped = new Map<SyncRecord, SyncDrop>();
+  const checked = input.author && new Set(input.records);
+  for (let pass = 1; pass <= MAX_PLANNING_PASSES; pass++) {
+    const planner = new SyncPlanner(input.state, input.document);
+    const deferredChecks = new Set<string>();
+    for (const record of input.records) {
+      if (dropped.has(record)) continue;
+      planner.receive(record, input.author, refused);
+      // A reply takes its place as soon as its parent appears, even when
+      // the same rows arrive in one transfer or during checkpoint replay.
+      planner.release(deferredChecks);
+    }
+    // A held edit still needs the final owner, not a transient revision.
+    for (const key of deferredChecks) planner.enqueue(key);
+    const { plan, excess } = accountForWaiting(
+      input.state,
+      input.document,
+      planner.finish(),
+      checked,
+      input.limits,
+    );
+    if (!excess.length || !checked) {
+      if (!dropped.size) return plan;
+      const result = { ...plan.result, dropped: [...dropped.values(), ...plan.result.dropped] };
+      return { ...plan, result };
+    }
+
+    // Only the latest eligible revision of a key can stand for this transfer.
+    // Keep the reasons for rejected inputs. Earlier calls' held records must
+    // still be checked against the owner that survives the next pass.
+    for (const drop of plan.result.dropped) {
+      if (checked.has(drop.record)) dropped.set(drop.record, drop);
+    }
+    for (const row of independentRefusals(input, plan, excess)) {
+      refused.add(encodeSyncKey(row.key));
+    }
+  }
+
+  throw new EngineError(
+    EngineErrorCode.PayloadTooLarge,
+    'sync: too many dependent refusals, send smaller batches',
+    {
+      details: {
+        reason: 'sync-too-complex',
+        limit: 'planningPasses',
+        max: MAX_PLANNING_PASSES,
+        value: MAX_PLANNING_PASSES + 1,
+      },
+    },
+  );
+}
+
+/**
+ * Restore a parent first only if it can change the placement or allowance of
+ * a child. Reverting a chain of hidden edits to equally hidden replies does
+ * neither. A previous link that the batch changes may itself become visible.
+ */
+function independentRefusals(
+  { state, document }: SyncApplyInput,
+  plan: SyncPlan,
+  excess: SyncRecord[],
+): SyncRecord[] {
+  const changed = new Set<string>();
+  const stable = new Set<string>();
+  const missing = (key: string) => plan.capacity?.unresolved.get(key) ?? state.unresolved.has(key);
+  for (const row of excess) {
+    const key = encodeSyncKey(row.key);
+    const prior = state.waiting.get(key);
+    if (prior) {
+      if (
+        prior.data!.subtype === 'popup' ||
+        (missing(key) && prior.data!.modifiedBy !== plan.waiting.get(key)?.data?.modifiedBy) ||
+        state.unresolved.has(key) !== missing(key)
+      )
+        changed.add(key);
+      else stable.add(key);
+    } else if (state.records.has(key) || document.cameWithFile(key) || !missing(key)) {
+      changed.add(key);
+    }
+  }
+  // Follow the old links through the replies that would be restored. An
+  // old target edited elsewhere in the batch can release an entire thread.
+  const affected = new Set<string>();
+  for (const key of stable) {
+    for (const parent of syncLinksOf(state.waiting.get(key)!.data!)) {
+      if (!stable.has(parent) && (plan.accepted.has(parent) || plan.waiting.has(parent)))
+        affected.add(key);
+    }
+  }
+  for (const key of affected) {
+    changed.add(key);
+    for (const child of state.waitingByLink.get(key) ?? [])
+      if (stable.has(child)) affected.add(child);
+  }
+  for (const key of changed) {
+    const children = plan.waitingByLink.get(key) ?? state.waitingByLink.get(key);
+    if (children) for (const child of children) changed.add(child);
+  }
+  const roots = excess.filter(
+    (row) => !row.data || !syncLinksOf(row.data).some((link) => changed.has(link)),
+  );
+  return roots.length ? roots : excess;
 }
 
 /** A record that can't be shown yet. */
@@ -206,8 +332,6 @@ export class SyncPlanner {
   private readonly waiting = new Map<string, SyncRecord | null>();
   private readonly unconfirmed = new Map<string, readonly SyncUnconfirmedRecord[]>();
   readonly overlay: DocumentOverlay;
-  private waitingBytes: number;
-  private waitingCount: number;
   private readonly writes: SyncWrite[] = [];
   /** By link target, the waiting records that link to it. */
   private readonly waiters = new Map<string, Set<string>>();
@@ -221,17 +345,13 @@ export class SyncPlanner {
   private readonly received = new Set<SyncRecord>();
   private readonly stamped = new Map<SyncRecord, SyncRecord>();
   private readonly dropped: SyncDrop[] = [];
-  private readonly bytes = new WeakMap<SyncRecord, number>();
 
   constructor(
     private readonly state: SyncState,
     readonly document: SyncDocumentView,
-    private readonly limits: BundleLimits,
     readonly order: SyncOrder = orderFor(state.server),
   ) {
     this.overlay = new DocumentOverlay(document);
-    this.waitingBytes = state.waitingBytes;
-    this.waitingCount = state.waitingCount;
   }
 
   private unconfirmedOf(key: string): readonly SyncUnconfirmedRecord[] | undefined {
@@ -282,7 +402,11 @@ export class SyncPlanner {
   }
 
   /** An incoming record: dropped, kept aside, superseded, held for its author, or accepted. */
-  receive(record: SyncRecord, author: SyncAuthorContext | undefined): void {
+  receive(
+    record: SyncRecord,
+    author: SyncAuthorContext | undefined,
+    refused?: ReadonlySet<string>,
+  ): void {
     this.received.add(record);
     const problem = problemOf(record, this.document);
     if (problem) {
@@ -290,21 +414,35 @@ export class SyncPlanner {
       return;
     }
     const key = encodeSyncKey(record.key);
-    this.consider(key, record, author);
+    this.consider(key, record, author, refused?.has(key));
   }
 
-  private consider(key: string, record: SyncRecord, author?: SyncAuthorContext): void {
+  private consider(
+    key: string,
+    record: SyncRecord,
+    author?: SyncAuthorContext,
+    full = false,
+  ): void {
     const effective = this.order.receive(key, record, this.standingOf(key), () =>
-      author ? this.check(key, record, author) : record,
+      author ? this.check(key, record, author, full) : record,
     );
-    if (effective) this.accept(key, effective, record);
+    if (effective) this.accept(key, effective);
   }
 
   /** `record` as its author may write it, or `null` when it is dropped or waits for its annotation. */
-  private check(key: string, record: SyncRecord, author: SyncAuthorContext): SyncRecord | null {
+  private check(
+    key: string,
+    record: SyncRecord,
+    author: SyncAuthorContext,
+    full: boolean,
+  ): SyncRecord | null {
     const verdict = checkSyncRecord(record, this.existingOf(key), author);
-    if (verdict.status === 'refused') {
-      this.dropped.push({ record, reason: verdict.reason });
+    // A newer row may have superseded this revision before its first check.
+    if (verdict.status === 'refused' || full) {
+      this.dropped.push({
+        record,
+        reason: verdict.status === 'refused' ? verdict.reason : 'waiting-full',
+      });
       return null;
     }
     if (verdict.status === 'unconfirmed') {
@@ -317,10 +455,11 @@ export class SyncPlanner {
 
   /**
    * Make `record` what stands for `key`, whatever stood before: shown
-   * when it can be, waiting otherwise. Only a new incoming record may
-   * be dropped at capacity. Recovery of a file row uses revision zero.
+   * when it can be, waiting otherwise. Only checked inputs compete for
+   * room. Confirmed rows and children hidden by a delete already belong
+   * to the document, even when they arrive before their parent.
    */
-  accept(key: string, record: SyncRecord, submitted?: SyncRecord): void {
+  accept(key: string, record: SyncRecord): void {
     const shown = this.overlay.isShown(key);
     const data = record.data;
     if (data === null) {
@@ -333,10 +472,6 @@ export class SyncPlanner {
     }
     const placement = this.placementOf(key, data);
     if (placement === WAITS) {
-      if (submitted && !this.hasRoomToWait(key, record)) {
-        this.dropped.push({ record: submitted, reason: 'waiting-full' });
-        return;
-      }
       this.accepted.set(key, record);
       if (shown) this.remove(key);
       this.wait(key, record);
@@ -474,42 +609,21 @@ export class SyncPlanner {
   private closureOf(key: string): string[] {
     const members: string[] = [];
     const seen = new Set<string>();
-    const visit = (member: string): void => {
-      if (seen.has(member)) return;
+    const stack = [key];
+    while (stack.length) {
+      const member = stack.pop()!;
+      if (seen.has(member)) continue;
       seen.add(member);
       members.push(member);
-      for (const child of this.overlay.linkedTo(member)) visit(child);
-    };
-    visit(key);
+      for (const child of this.overlay.linkedTo(member).reverse()) stack.push(child);
+    }
     return members;
   }
 
-  /** Whether one more record, or this one in place of the key's, stays within the limits. */
-  hasRoomToWait(key: string, record: SyncRecord): boolean {
-    const replacing = this.waitingOf(key);
-    const count = this.waitingCount + (replacing ? 0 : 1);
-    const bytes =
-      this.waitingBytes - (replacing ? this.bytesOf(replacing) : 0) + this.bytesOf(record);
-    return count <= this.limits.items && bytes <= this.limits.manifestBytes;
-  }
-
   wait(key: string, record: SyncRecord): void {
-    // An incoming record can be refused before acceptance. Once it stands,
-    // a delete that cannot retain it must fail as a whole.
-    if (!this.hasRoomToWait(key, record)) {
-      throw new EngineError(
-        EngineErrorCode.PayloadTooLarge,
-        'sync: no room to retain a removed annotation',
-        {
-          details: { reason: 'waiting-full' },
-        },
-      );
-    }
     this.unwait(key);
     if (!this.recordOf(key)) this.accepted.set(key, record);
     this.waiting.set(key, record);
-    this.waitingCount += 1;
-    this.waitingBytes += this.bytesOf(record);
     for (const link of syncLinksOf(record.data!)) this.waitersOf(link).add(key);
     this.enqueue(key);
   }
@@ -519,8 +633,6 @@ export class SyncPlanner {
     if (!record) return;
     this.waiting.set(key, null);
     for (const link of syncLinksOf(record.data!)) this.waitersOf(link).delete(key);
-    this.waitingCount -= 1;
-    this.waitingBytes -= this.bytesOf(record);
   }
 
   /** Copy only the link set that this transaction changes. */
@@ -540,16 +652,7 @@ export class SyncPlanner {
     ) {
       return;
     }
-    if (
-      this.waitingCount + 1 > this.limits.items ||
-      this.waitingBytes + this.bytesOf(record) > this.limits.manifestBytes
-    ) {
-      this.dropped.push({ record, reason: 'waiting-full' });
-      return;
-    }
     this.unconfirmed.set(key, [...held, { record, author }]);
-    this.waitingCount += 1;
-    this.waitingBytes += this.bytesOf(record);
   }
 
   enqueue(key: string): void {
@@ -557,19 +660,19 @@ export class SyncPlanner {
   }
 
   /**
-   * Show every waiting record that can now be shown, and check every
-   * unconfirmed record whose annotation is now there, until nothing more
-   * changes.
+   * Show ready replies and check held records until nothing more changes.
+   * During a transfer, collect the ownership checks for the end of the batch.
    */
-  release(): void {
-    while (this.queue.size > 0) {
-      const [key] = this.queue as Set<string>;
-      this.queue.delete(key!);
-      this.checkUnconfirmed(key!);
-      const waiters = this.waiters.get(key!) ?? this.state.waitingByLink.get(key!);
+  release(deferredChecks?: Set<string>): void {
+    // A Set iterator also visits keys enqueued while releasing their parents.
+    for (const key of this.queue) {
+      this.queue.delete(key);
+      if (!deferredChecks) this.checkUnconfirmed(key);
+      else if (this.unconfirmedOf(key)?.length) deferredChecks.add(key);
+      const waiters = this.waiters.get(key) ?? this.state.waitingByLink.get(key);
       for (const waiter of [...(waiters ?? [])].sort()) {
         const record = this.waitingOf(waiter);
-        if (!record || !syncLinksOf(record.data!).includes(key!)) continue;
+        if (!record || !syncLinksOf(record.data!).includes(key)) continue;
         const placement = this.placementOf(waiter, record.data!);
         if (placement === WAITS) continue;
         this.unwait(waiter);
@@ -582,10 +685,6 @@ export class SyncPlanner {
     const held = this.unconfirmedOf(key);
     if (!held?.length || !this.existingOf(key)) return;
     this.unconfirmed.set(key, []);
-    for (const { record } of held) {
-      this.waitingCount -= 1;
-      this.waitingBytes -= this.bytesOf(record);
-    }
     const ordered = [...held].sort((left, right) =>
       isLaterRevision(left.record.rev, right.record.rev) ? 1 : -1,
     );
@@ -595,28 +694,17 @@ export class SyncPlanner {
     }
   }
 
-  private bytesOf(record: SyncRecord): number {
-    let size = this.bytes.get(record);
-    if (size === undefined) this.bytes.set(record, (size = manifestBytesOf(record)));
-    return size;
-  }
-
   /** Show what can now be shown, and return the writes, the state and what became of each record. */
   finish(): SyncPlan {
     this.release();
     const server = this.order.finish();
-    const pending = {
-      waitingCount: this.waitingCount,
-      ...(server ? { server } : {}),
-      waitingBytes: this.waitingBytes,
-    };
     return {
       writes: this.writes,
       accepted: this.accepted,
       waiting: this.waiting,
       unconfirmed: this.unconfirmed,
       waitingByLink: this.waiters,
-      pending,
+      pending: server ? { server } : {},
       result: this.resultOf(),
     };
   }

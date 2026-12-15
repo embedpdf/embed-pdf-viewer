@@ -1,6 +1,6 @@
 // Run after building the engine with Node 22. Uses the workspace's browser test dependency.
 // CHROMIUM_PATH=/path/to/chromium node test/sync-storage-browser.mjs
-// Add EPDF_RECOVERY_BENCH=queue, shared, history or large to time one IndexedDB reopen.
+// Add EPDF_RECOVERY_BENCH=queue, shared, history, waiting or large to time one IndexedDB reopen.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -169,6 +169,14 @@ try {
   );
   // Losing a tab must release its lock without an explicit document close.
   await a.close();
+  // Chromium can report the tab closed before it releases the only lock on this origin.
+  await b.evaluate(async () => {
+    const deadline = AbortSignal.timeout(5000);
+    while ((await navigator.locks.query()).held.length) {
+      deadline.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  });
   assert.equal(await b.evaluate(() => openDoc(storage, ['doc.open'])), 'Forbidden');
   assert.equal(await b.evaluate((base) => storage.inspect(base), first.base), first.generation);
   assert.equal(await b.evaluate(() => openDoc()), 'active');
@@ -347,7 +355,7 @@ try {
 
   if (scenario) {
     const result = await b.evaluate(async (scenario) => {
-      const { populate } = await import('/workload.js');
+      const { populate, verifyWaiting } = await import('/workload.js');
       const seed = await openCopy('seed');
       const first = await openCopy('editor', storage);
       const start = performance.now();
@@ -378,6 +386,7 @@ try {
       const pendingMs = performance.now() - reading;
       const page = (await restored.pages.list()).pages[0].ref;
       const visible = (await restored.page(page).annotations.list()).annotations.length;
+      if (scenario === 'waiting') await verifyWaiting(restored);
       await restored.close();
       await seed.close();
       return {

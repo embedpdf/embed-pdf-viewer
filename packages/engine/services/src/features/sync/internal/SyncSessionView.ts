@@ -11,6 +11,7 @@ import {
   type BundleLimits,
   type DocumentEventInit,
   type PdfCoordinates,
+  type ResourceId,
   type SyncDocumentView,
   type SyncKey,
   type SyncRecord,
@@ -68,10 +69,18 @@ export class SyncSessionView implements SyncDocumentView {
     private readonly fonts: FontRegistrar | undefined,
     private readonly table: SyncKeyTable,
     private readonly signal: AbortSignal,
+    private readonly retained: ReadonlyMap<ResourceId, ArrayBuffer>,
     private singleRead = false,
   ) {
     this.boxOf = visibleBoxReader(runtime, session);
     this.resources = new AnnotationResourceCollector(runtime, session, UNLIMITED);
+  }
+
+  resourceBytesOf(id: ResourceId): number {
+    const bytes = this.retained.get(id) ?? this.resources.byId[id];
+    if (!bytes)
+      throw new EngineError(EngineErrorCode.Unknown, `sync: missing retained resource ${id}`);
+    return bytes.byteLength;
   }
 
   /** Use final values from simple writes and known parents from the prior store. */

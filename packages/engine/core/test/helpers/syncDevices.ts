@@ -44,6 +44,7 @@ import type {
   SyncRecord,
   SyncRevision,
 } from '../../src/sync/types';
+import type { BundleLimits } from '../../src/transfer/bundleLimits';
 
 /** A seeded source of numbers, so a failing run can be run again. */
 export class Random {
@@ -292,6 +293,9 @@ export function deviceTables(): SyncTables {
     waiting: new Map(),
     waitingByLink: new Map(),
     unconfirmed: new Map(),
+    unresolved: new Map(),
+    waitingUsage: new Map(),
+    waitingReferences: new Map(),
   };
 }
 
@@ -425,12 +429,17 @@ export class SimDevice {
   // --- records from elsewhere
 
   /** Apply records another device sent, checked as `author`'s writes when one is given. */
-  receive(records: readonly SyncRecord[], author?: SyncAuthorContext): SyncApplyResult {
+  receive(
+    records: readonly SyncRecord[],
+    author?: SyncAuthorContext,
+    limits?: BundleLimits,
+  ): SyncApplyResult {
     const plan = planSyncApply({
       state: this.state,
       records,
       document: this.view,
       ...(author ? { author } : {}),
+      ...(limits ? { limits } : {}),
     });
     this.carryOut(plan);
     return plan.result;
@@ -549,10 +558,6 @@ export class SimDevice {
 
   /** What an engine keeps true: links reach shown annotations, one popup each, a note's open shared. */
   private checkDocument(): void {
-    let waiting = this.state.waiting.size;
-    for (const held of this.state.unconfirmed.values()) waiting += held.length;
-    if (waiting !== this.state.waitingCount)
-      throw new Error(`${this.session}: wrong waiting count`);
     for (const [link, keys] of this.state.waitingByLink) {
       for (const key of keys) {
         const waiting = this.state.waiting.get(key);

@@ -15,12 +15,12 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync/SyncTracker';
 import { LocalEngine, type LocalDocumentHandle } from '../src/index';
-import { InlineTransport } from '../src/transport/InlineTransport';
 import { checkpointStorage } from './helpers/checkpointStorage';
 import { pdf } from './helpers/miniPdf';
-import { syncWorkerTransport } from './helpers/syncWorkerTransport';
 import { refuse, serverSync } from './helpers/syncHandles';
 import { annotationsByKey, listed, sortedSnapshot, syncFile } from './helpers/syncNetwork';
+import { syncWorkerTransport } from './helpers/syncWorkerTransport';
+import { InlineTransport } from '../src/transport/InlineTransport';
 
 const fixture = async (name = 'hello_world.pdf') =>
   new Uint8Array(await readFile(new URL('./fixtures/' + name, import.meta.url)));
@@ -476,7 +476,7 @@ describe.each(['wasm', 'native'] as const)('restoring at open (%s)', (prefer) =>
     }
   });
 
-  test.each(['single', 'batch'] as const)(
+  test.each(['single', 'batch', 'reverse top pair'] as const)(
     'a refused %s deletion restores the stack of overlapping confirmed squares',
     async (kind) => {
       const { engine, open, save } = await device(prefer);
@@ -495,7 +495,7 @@ describe.each(['wasm', 'native'] as const)('restoring at open (%s)', (prefer) =>
           rect: { ...rect, x: 42 },
           interiorColor: '#00ff00',
         });
-        await annotations.create({
+        const top = await annotations.create({
           subtype: 'square',
           rect: { ...rect, x: 59 },
           interiorColor: '#0000ff',
@@ -507,7 +507,10 @@ describe.each(['wasm', 'native'] as const)('restoring at open (%s)', (prefer) =>
         else
           await doc.apply({
             ops: [
-              { type: 'annotations.delete', ref: bottom.annotation.ref },
+              {
+                type: 'annotations.delete',
+                ref: kind === 'batch' ? bottom.annotation.ref : top.annotation.ref,
+              },
               { type: 'annotations.delete', ref: middle.annotation.ref },
             ],
           });

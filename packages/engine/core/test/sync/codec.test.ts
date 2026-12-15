@@ -8,6 +8,7 @@ import {
   parseSyncAnswer,
   parseSyncChange,
   parseSyncSnapshot,
+  splitSyncSnapshot,
   stringifySyncAnswer,
   stringifySyncChange,
   stringifySyncSnapshot,
@@ -19,7 +20,7 @@ import {
   type SyncRecord,
 } from '../../src/sync/types';
 import { resourceIdOf, type ResourceId } from '../../src/transfer/bundle';
-import { DEFAULT_BUNDLE_LIMITS } from '../../src/transfer/bundleLimits';
+import { DEFAULT_BUNDLE_LIMITS, manifestBytesOf } from '../../src/transfer/bundleLimits';
 
 const page = toPageRef(3);
 const drawing = new Uint8Array([1, 2, 3, 4, 5]);
@@ -66,6 +67,19 @@ const tooLarge = (limit: string) =>
   });
 
 describe('assertSyncInput', () => {
+  it('bounds a trusted transfer while leaving individual record decisions to the planner', async () => {
+    const input = await change();
+    const invalidRow = { ...input.records[0]!, type: 'unknown' } as never;
+    expect(() => assertSyncInput({ ...input, records: [invalidRow] }, 'envelope')).not.toThrow();
+    const chunk = new Uint8Array(1024 * 1024);
+    const resources = Object.fromEntries(
+      Array.from({ length: 51 }, (_, n) => ['sha256-' + n.toString(16).padStart(64, '0'), chunk]),
+    );
+    expect(() => assertSyncInput({ ...input, resources }, 'envelope')).toThrow(
+      tooLarge('bundleBytes'),
+    );
+  });
+
   it('identifies an unsupported version before checking version-specific fields', async () => {
     const future = { format: 'embedpdf/sync', version: 2, extra: true };
     const error = expect.objectContaining({
@@ -189,6 +203,75 @@ describe('stringifySyncChange and parseSyncChange', () => {
     ).toThrow(tooLarge('items'));
     expect(() => stringifySyncChange({ ...original, resources: {} })).toThrow(invalid);
   });
+});
+
+describe('splitSyncSnapshot', () => {
+  it('keeps an empty snapshot and validates the whole input', async () => {
+    const { base, records, resources } = await change();
+    const empty = { base, records: [], resources: {} };
+    expect(splitSyncSnapshot(empty)).toEqual([empty]);
+    expect(() => splitSyncSnapshot({ ...empty, resources })).toThrow(invalid);
+    expect(() => splitSyncSnapshot({ ...empty, records })).toThrow(invalid);
+    expect(() => splitSyncSnapshot({ ...empty, opId: 'wrong' } as never)).toThrow(invalid);
+  });
+
+  it('packs exactly to the UTF-8 limit including commas and counts a shared file once per part', async () => {
+    const { base, records, resources } = await change();
+    const stamp = records[0]!;
+    const rows = ['π', '雪', '🌍'].map((name) => ({
+      ...stamp,
+      key: { kind: 'named' as const, page, name },
+      data: { ...stamp.data!, nm: name },
+    }));
+    const first = rows.slice(0, 2);
+    const size = manifestBytesOf({ records: first, none: [] });
+    const input = { base, records: rows, resources };
+    for (const bound of [
+      { items: 2 },
+      { manifestBytes: size },
+      { bundleBytes: size + drawing.length },
+    ]) {
+      const options = { limits: { ...DEFAULT_BUNDLE_LIMITS, ...bound } };
+      const parts = splitSyncSnapshot(input, options);
+      expect(parts.map((part) => part.records)).toEqual([first, rows.slice(2)]);
+      for (const part of parts) {
+        expect(part.base).toEqual(base);
+        expect(Object.values(part.resources)[0]).toBe(drawing);
+        await expect(
+          parseSyncSnapshot(stringifySyncSnapshot(part, options), options),
+        ).resolves.toEqual(part);
+      }
+    }
+    const limits = { ...DEFAULT_BUNDLE_LIMITS, manifestBytes: size - 1 };
+    expect(splitSyncSnapshot(input, { limits })).toHaveLength(3);
+  });
+
+  it('restarts the resource set at each boundary and omits unused files', async () => {
+    const { base, records, resources } = await change();
+    const other = new Uint8Array([9]);
+    const id = await resourceIdOf(other);
+    const next = { ...records[0]!, resources: { appearance: id } };
+    const limits = { ...DEFAULT_BUNDLE_LIMITS, resources: 1 };
+    const parts = splitSyncSnapshot(
+      { base, records: [...records, next], resources: { ...resources, [id]: other } },
+      { limits },
+    );
+    expect(parts).toEqual([
+      { base, records, resources },
+      { base, records: [next], resources: { [id]: other } },
+    ]);
+  });
+
+  it.each(['items', 'resources', 'manifestBytes', 'resourceBytes', 'bundleBytes'] as const)(
+    'fails before returning parts when a row alone exceeds %s',
+    async (limit) => {
+      const { base, records, resources } = await change();
+      const limits = { ...DEFAULT_BUNDLE_LIMITS, [limit]: 0 };
+      expect(() =>
+        splitSyncSnapshot({ base, records: [...records].reverse(), resources }, { limits }),
+      ).toThrow(tooLarge(limit));
+    },
+  );
 });
 
 describe('stringifySyncSnapshot and parseSyncSnapshot', () => {

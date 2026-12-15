@@ -26,6 +26,7 @@ import { ChangeApplier, FILE_SPACE, type ChangeRecord } from '../../services/src
 import { exportDict } from '../../services/src/features/changes/internal/captures';
 import { DocumentSaver } from '../../services/src/features/save/DocumentSaver';
 import { SyncTracker, syncTrackerOf } from '../../services/src/features/sync';
+import { SyncSubmissions } from '../../services/src/features/sync/internal/SyncSubmissions';
 import { transferableResources } from '../src/document/bundleResources';
 
 const page = toPageRef(3);
@@ -217,15 +218,105 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
     const key = encodeSyncKey(edit.keys[0]!);
     const original = doc.tracker.originalOf(key);
     expect(original).toBeDefined();
-    const limits = { ...DEFAULT_BUNDLE_LIMITS, bundleBytes: 1 };
-    expect(() => doc.job(() => doc.tracker.apply([], {}, limits, signal))).toThrow(
-      expect.objectContaining({ details: expect.objectContaining({ reason: 'pending-full' }) }),
-    );
+    // The submissions alone fit exactly. The pending file original tips the edit over.
+    const full = vi
+      .spyOn(SyncSubmissions.prototype, 'retain')
+      .mockReturnValueOnce(DEFAULT_BUNDLE_LIMITS.bundleBytes);
+    try {
+      expect(() => doc.write([update(before[0]!.ref, 'two')])).toThrow(
+        expect.objectContaining({ details: expect.objectContaining({ reason: 'pending-full' }) }),
+      );
+    } finally {
+      full.mockRestore();
+    }
+    expect(doc.list()[0]?.contents).toBe('one');
+    expect(doc.pending()).toHaveLength(1);
     expect(doc.tracker.originalOf(key)).toBe(original);
     edit.refuse();
     expect(doc.list()).toEqual(before);
     expect(doc.tracker.originalOf(key)).toBeUndefined();
   });
+
+  test.each(['confirmed', 'file'])(
+    'a server delete keeps %s attachments outside the pending budget',
+    (source) => {
+      const bytes = fixture();
+      const seed = open(bytes);
+      const parent = seed.list()[0]!.ref;
+      for (const byte of [1, 2]) {
+        const child = seed.write([
+          {
+            type: 'annotations.create',
+            page,
+            data: {
+              subtype: 'file-attachment',
+              rect: { left: 10, bottom: 40, right: 30, top: 60 },
+              file: { name: byte + '.bin' },
+              reply: { to: parent },
+            },
+            resources: { file: new Uint8Array(9 * 1024).fill(byte).buffer },
+          },
+        ]);
+        seed.settle(child.answer(child.sent.records));
+      }
+      const doc = source === 'file' ? open(bytes, seed.save()) : seed;
+      const before = doc.list();
+      const attachments = before.slice(2).map((a) => a.ref);
+      expect(attachments).toHaveLength(2);
+      const keys = attachments.map((ref) => encodeSyncKey(doc.tracker.keyOf(ref, signal)!));
+      const edit = doc.write([update(before[0]!.ref, 'restored')]);
+      const root = edit.sent.records[0]!;
+      edit.refuse();
+      const limits = { ...DEFAULT_BUNDLE_LIMITS, bundleBytes: 16 * 1024, resources: 1 };
+      const apply = (record: SyncRecord) =>
+        doc.job(() => doc.tracker.apply([record], {}, limits, signal));
+      const snapshot = doc.tracker.snapshot(signal);
+      expect(doc.pending()).toEqual([]);
+      // Roll back after the native removals and their captures, then retry
+      // the identical confirmed revision against the restored layer.
+      expect(() =>
+        doc.job(() => {
+          doc.tracker.apply([{ ...root, data: null }], {}, limits, signal);
+          for (const key of keys) expect(doc.tracker.originalOf(key)?.removed).toBeDefined();
+          throw new Error('after capture');
+        }),
+      ).toThrow('after capture');
+      expect(doc.list()).toEqual(before);
+      for (const key of keys) expect(doc.tracker.originalOf(key)).toBeUndefined();
+      expect(doc.tracker.snapshot(signal)).toEqual(snapshot);
+      apply({ ...root, data: null });
+      expect(doc.list()).toHaveLength(1);
+      expect(doc.pending()).toEqual([]);
+      for (const key of keys) expect(doc.tracker.originalOf(key)?.removed).toBeDefined();
+      const positions = doc.tracker.originalOf(keys[0]!)!.removed!.positions;
+      expect(doc.tracker.originalOf(keys[1]!)!.removed!.positions).toBe(positions);
+      // Only the two children wait. The server already confirmed the parent delete.
+      expect(doc.tracker.originalOf(encodeSyncKey(root.key))).toBeUndefined();
+      expect(doc.tracker.snapshot(signal).resources).toEqual(snapshot.resources);
+
+      // Leave room for the edit and its original, but not the hidden files.
+      const almostFull = vi
+        .spyOn(SyncSubmissions.prototype, 'retain')
+        .mockReturnValueOnce(DEFAULT_BUNDLE_LIMITS.bundleBytes - 4096);
+      try {
+        doc.write([update(before[1]!.ref, 'unrelated')]);
+      } finally {
+        almostFull.mockRestore();
+      }
+      expect(doc.pending()).toHaveLength(1);
+      apply({ ...root, rev: { ...root.rev, n: root.rev.n + 1 } });
+      for (const key of keys) expect(doc.tracker.originalOf(key)).toBeUndefined();
+      const restoredParent = doc.tracker.refOf(root.key, signal);
+      expect(restoredParent).not.toBeNull();
+      expect(doc.list().slice(2)).toEqual(
+        before.slice(2).map((child) => ({
+          ...child,
+          reply: { type: 'reply', to: restoredParent },
+        })),
+      );
+      expect(doc.tracker.snapshot(signal).resources).toEqual(snapshot.resources);
+    },
+  );
 
   test('dropping a local edit discards its capture with the PDF write', () => {
     const doc = open(fixture());
@@ -382,8 +473,13 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
     const before = doc.list();
     const edit = doc.write([update(before[1]!.ref, 'pending')]);
     const deletion = doc.write([remove(before[0]!.ref)]);
+    const key = encodeSyncKey(edit.keys[0]!);
+    const capture = doc.tracker.originalOf(key)!.removed;
+    expect(capture).toBeDefined();
     expect(edit.refuse()).toEqual([]);
+    expect(doc.tracker.originalOf(key)!.removed).toBe(capture);
     deletion.refuse();
+    expect(doc.tracker.originalOf(key)).toBeUndefined();
     expect(doc.list()).toEqual(before);
     expect(latin1(doc.raw(5))).toContain('/MyApp(child)');
     expect(open(bytes, doc.save()).list()).toEqual(before);

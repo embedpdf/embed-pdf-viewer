@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -170,6 +171,46 @@ describe('server checkpoint', () => {
     }));
     const checked = readSyncCheckpoint({ ...copy, effective }, context);
     expect(planSyncCheckpoint(checked, document).accepted.size).toBe(effective.length);
+  });
+
+  it('restores children saved before their parent even when temporary waits exceed a transfer', () => {
+    const children = Array.from({ length: DEFAULT_BUNDLE_LIMITS.items + 1 }, (_, i) => ({
+      ...row,
+      key: { kind: 'named' as const, page: row.data!.page, name: 'child-' + i },
+      data: { ...row.data!, reply: { type: 'reply' as const, to: row.key } },
+    }));
+    const checked = readSyncCheckpoint(
+      { ...saved(), effective: [...children, row], pending: [], keptAside: [] },
+      context,
+    );
+    const plan = planSyncCheckpoint(checked, document);
+    expect(plan.writes).toHaveLength(children.length + 1);
+    expect([...plan.waiting.values()].every((row) => row === null)).toBe(true);
+    expect([...plan.waitingByLink.values()].every((keys) => keys.size === 0)).toBe(true);
+  });
+
+  it('releases each saved reply before moving to the next independent thread', () => {
+    const named = (name: string) => ({ kind: 'named' as const, page: row.data!.page, name });
+    const effective = [1, 2, 3].flatMap((i) => {
+      const parent = { ...row, key: named('parent-' + i) };
+      return [
+        {
+          ...row,
+          key: named('reply-' + i),
+          data: { ...row.data!, reply: { type: 'reply' as const, to: parent.key } },
+        },
+        parent,
+      ];
+    });
+    const checked = readSyncCheckpoint(
+      { ...saved(), effective, pending: [], keptAside: [] },
+      context,
+    );
+    const plan = planSyncCheckpoint(checked, document);
+    expect(plan.writes.map((w) => w.type === 'create' && w.record.key)).toEqual(
+      [1, 2, 3].flatMap((i) => [named('parent-' + i), named('reply-' + i)]),
+    );
+    expect([...plan.accepted.keys()]).toEqual(effective.map((r) => encodeSyncKey(r.key)));
   });
 
   it('counts shared bytes once for pending writes and allows a larger confirmed history', () => {

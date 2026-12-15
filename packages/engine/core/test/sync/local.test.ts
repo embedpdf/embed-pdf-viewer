@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { EngineErrorCode } from '../../src/errors/EngineErrorCode';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
 import { planLocalChange } from '../../src/sync/local';
 import { commitSyncPlan } from '../../src/sync/plan';
@@ -74,15 +73,14 @@ describe('planLocalChange', () => {
     expect(state.records.get(NOTE)?.data).toBeNull();
   });
 
-  it('preserves an explicit child delete and refuses to lose an accepted child at capacity', () => {
+  it('keeps an accepted child at capacity unless the child was explicitly deleted', () => {
     const edited = reply('file-reply', NOTE);
     const tombstone = { ...edited, data: null, resources: {} };
     const state = commitSyncPlan(deviceTables(), batch([tombstone, deleted], [edited], 0));
     expect(state.waiting.size).toBe(0);
     expect(state.records.get(REPLY)).toMatchObject({ data: null, rev: tombstone.rev });
-    expect(() => batch([edited, deleted], [edited], 0)).toThrow(
-      expect.objectContaining({ code: EngineErrorCode.PayloadTooLarge }),
-    );
+    const kept = commitSyncPlan(deviceTables(), batch([edited, deleted], [edited], 0));
+    expect(kept.waiting.get(REPLY)).toEqual(edited);
   });
 
   it('lets what a delete took with it wait for it, as it stands', () => {

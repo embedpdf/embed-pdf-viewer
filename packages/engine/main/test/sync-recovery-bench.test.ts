@@ -1,16 +1,17 @@
 /**
  * Run one case per process in packages/engine/main after building the engine.
  * NODE_OPTIONS=--expose-gc EPDF_RECOVERY_BENCH=queue pnpm exec vitest run test/sync-recovery-bench.test.ts
- * Select queue, shared, history or large. Set EPDF_RUNTIME=native for the native runtime.
+ * Select queue, shared, history, waiting or large. Set EPDF_RUNTIME=native for the native runtime.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { serialize } from 'node:v8';
+
 import { test } from 'vitest';
 
 import { createLocalEngine, type SyncStorage } from '../src/index';
-import { populate } from './helpers/recoveryWorkload';
 import { CheckpointRows } from './helpers/CheckpointRows';
+import { populate, verifyWaiting } from './helpers/recoveryWorkload';
 import { serverSync } from './helpers/syncHandles';
 
 const scenario = process.env.EPDF_RECOVERY_BENCH;
@@ -66,6 +67,55 @@ function measuredStorage() {
   return { storage, rows, writes, stats: () => ({ resourceBytes, loadMs }) };
 }
 
+test.skipIf(scenario !== 'waiting')(
+  'one unrelated write while 100 checked writers have 10,000 early replies',
+  async () => {
+    const bytes = new Uint8Array(
+      await readFile(new URL('./fixtures/hello_world.pdf', import.meta.url)),
+    );
+    const engine = createLocalEngine({ runtime: { prefer } });
+    const options = { identity: { userId: 'ann' }, scope: ['*'] };
+    try {
+      const seed = await engine.open(
+        { kind: 'bytes', id: 'seed', bytes: bytes.slice() },
+        {
+          ...options,
+          sync: 'server',
+        },
+      );
+      const doc = await engine.open(
+        { kind: 'bytes', id: 'editor', bytes },
+        {
+          ...options,
+          sync: 'client',
+        },
+      );
+      const baseline = memory();
+      const started = now();
+      await populate('waiting', doc, seed);
+      const applyMs = now() - started;
+      const loaded = memory();
+      const page = (await doc.pages.list()).pages[0]!.ref;
+      const annotations = doc.page(page).annotations;
+      const edit = now();
+      await annotations.create({
+        subtype: 'square',
+        rect: { x: 10, y: 30, width: 40, height: 50 },
+      });
+      const editMs = now() - edit;
+      assert.equal((await annotations.list()).annotations.length, 1);
+      await verifyWaiting(doc, 1);
+      console.log(
+        'waiting',
+        JSON.stringify({ prefer, applyMs, editMs, baseline, loaded, gc: Boolean(global.gc) }),
+      );
+    } finally {
+      await engine.destroy();
+    }
+  },
+  180_000,
+);
+
 test.skipIf(!scenario)(
   'offline recovery at scale',
   async () => {
@@ -91,6 +141,7 @@ test.skipIf(!scenario)(
       const start = now();
       const expected = await populate(scenario!, doc, seed);
       const writeMs = now() - start;
+      const loaded = memory();
       assert.equal(rows.pending.size, expected.pending);
       assert.equal(stats().resourceBytes, expected.resourceBytes);
       const ids = [...rows.pending.keys()];
@@ -117,6 +168,7 @@ test.skipIf(!scenario)(
       const { annotations } = await notes.list();
       const listMs = now() - listing;
       assert.equal(annotations.length, expected.visible);
+      if (scenario === 'waiting') await verifyWaiting(restored);
       if (scenario === 'queue') {
         assert.equal(annotations[0]!.contents, '999');
         await assert.rejects(notes.update(annotations[0]!.ref, { contents: 'overflow' }), {
@@ -145,6 +197,7 @@ test.skipIf(!scenario)(
           ...statsBeforeEdit,
           singleEdit: scenario === 'history' ? writes.at(-1) : undefined,
           baseline,
+          loaded,
           closed,
           opened,
           gc: Boolean(global.gc),

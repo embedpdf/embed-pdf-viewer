@@ -41,6 +41,9 @@ export class SyncRecordStore {
       waiting: new JournaledMap(journal),
       waitingByLink: new JournaledMap(journal),
       unconfirmed: new JournaledMap(journal),
+      unresolved: new JournaledMap(journal),
+      waitingUsage: new JournaledMap(journal),
+      waitingReferences: new JournaledMap(journal),
     };
     this.references = new JournaledMap(journal);
     this.state = { ...emptySyncState(order), ...this.tables };
