@@ -529,7 +529,9 @@ export class EmbedPdfViewerElement extends ElementBase {
     this.#follows = follows;
     this.#props = {
       engine,
-      initialDocuments: documents && initialDocumentsOf(documents, sourceOf),
+      initialDocuments:
+        documents &&
+        initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
       fetch: this.#fetch,
       theme,
       themeTarget: this.#wrapper,

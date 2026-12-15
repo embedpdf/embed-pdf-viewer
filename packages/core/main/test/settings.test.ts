@@ -175,6 +175,8 @@ describe('viewerSettingsOf', () => {
     ).toEqual({
       identity,
       scope: ['annotations:read'],
+      sync: null,
+      annotationNamePrefix: null,
       accent: '#ff0000',
       page: { background: VIEWER_DEFAULTS.page.background, shadow: 'none' },
     });

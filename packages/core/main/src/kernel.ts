@@ -30,7 +30,13 @@ import {
 } from './settings';
 import { planPlugins } from './order';
 import { createScope, CancelledError, isCancelled, type Scope } from './scope';
-import { connectSync, syncConnectionOf, syncOrderOf, tracksSync } from './sync-connection';
+import {
+  connectSync,
+  syncConnectionOf,
+  syncOrderOf,
+  tracksSync,
+  type ViewerSync,
+} from './sync-connection';
 import {
   DocumentsToken,
   type AnyPlugin,
@@ -338,6 +344,12 @@ interface DocumentSession extends SessionRef {
   /** The grant the source opened (`{ kind: 'grant' }`), once a function source gave it. */
   grantInput: OpenInputGrant | null;
   openOptions: OpenDocumentOptions | undefined;
+  /**
+   * The `sync` this open decided on: the document's own, else the viewer's at that moment.
+   * The engine opened with its order, so the same one connects the document once it is up,
+   * after an unlock too.
+   */
+  sync: ViewerSync | undefined;
   phase: SessionPhase;
   /** In-flight open/unlock — close() cancels, then joins this before disposing,
    *  so "close resolved" means "no producer is still acquiring resources". */
@@ -555,6 +567,7 @@ export function createKernel(config: {
       source: null,
       grantInput: null,
       openOptions: undefined,
+      sync: undefined,
       phase: 'opening',
       handle: null,
       stagedMeta: null,
@@ -1463,7 +1476,7 @@ export function createKernel(config: {
 
     // The app's sync connection starts before any plugin exists, so before any write, and
     // ends after every plugin is torn down and before the engine's document closes.
-    const connection = syncConnectionOf(session.openOptions?.sync);
+    const connection = syncConnectionOf(session.sync);
     const connected =
       connection &&
       connectSync({ connection, doc: session.handle!, documentId: session.id, report });
@@ -1536,19 +1549,38 @@ export function createKernel(config: {
   }
 
   /**
-   * The engine's open options for a document: its own, and the viewer's `scope` and
-   * `identity` where it has none. A document's own replace the viewer's, never merge. Of
-   * `sync` the engine gets the order; the connection is the kernel's to make.
+   * The `sync` a document opens with: its own, else the viewer's. A document's `null` is its
+   * own answer (no sync), so only a `sync` left out takes the viewer's. Undefined when neither
+   * names one.
+   */
+  function syncOf(options: OpenDocumentOptions | undefined): ViewerSync | undefined {
+    if (options?.sync !== undefined) return options.sync;
+    return viewerSettings.api.getSettings().sync ?? undefined;
+  }
+
+  /**
+   * The engine's open options for a document: its own, and the viewer's `scope`, `identity`,
+   * `annotationNamePrefix` and `sync` where it has none. A document's own replace the viewer's,
+   * never merge. Of `sync` the engine gets the order; the connection is the kernel's to make.
    */
   function engineOptionsOf(options: OpenDocumentOptions | undefined) {
-    const { activate: _activate, name: _name, signal: _signal, sync, ...own } = options ?? {};
+    const {
+      activate: _activate,
+      name: _name,
+      signal: _signal,
+      sync: _sync,
+      ...own
+    } = options ?? {};
     const viewer = viewerSettings.api.getSettings();
     const scope = own.scope ?? viewer.scope ?? undefined;
     const identity = own.identity ?? viewer.identity ?? undefined;
-    const syncOrder = syncOrderOf(sync);
+    const annotationNamePrefix =
+      own.annotationNamePrefix ?? viewer.annotationNamePrefix ?? undefined;
+    const sync = syncOf(options);
     return {
       ...own,
-      ...(syncOrder !== undefined ? { sync: syncOrder } : {}),
+      ...(sync !== undefined ? { sync: syncOrderOf(sync) } : {}),
+      ...(annotationNamePrefix !== undefined ? { annotationNamePrefix } : {}),
       ...(scope !== undefined ? { scope } : {}),
       ...(identity !== undefined ? { identity } : {}),
     };
@@ -1578,6 +1610,7 @@ export function createKernel(config: {
     const session = createSession(requestedId, options?.name);
     session.source = input;
     session.openOptions = options;
+    session.sync = syncOf(options);
     sessions.set(session.id, session);
     publishPendingSlot(session, options?.activate ?? true);
 

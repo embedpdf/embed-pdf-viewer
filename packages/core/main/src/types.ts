@@ -757,8 +757,10 @@ export type OpenDocumentOptions = Omit<OpenOptions, 'sync'> & {
   /**
    * Track annotation changes as records, to exchange with other devices or a server: the
    * engine's order alone (`'client'`, `'server'`), or the order with how the app connects each
-   * open document (`clientSync()`, `serverSync()`). Left out or `null` for none. The local
-   * engine only. A document opened with it finishes the edits already made before it closes.
+   * open document (`clientSync()`, `serverSync()`). Left out, the document takes the viewer's
+   * `sync` (`kernel.getSettings().sync`); `null` for none, even when the viewer has one. The
+   * local engine only. A document opened with it finishes the edits already made before it
+   * closes.
    */
   readonly sync?: ViewerSync;
   /** Make it the active document; true unless given. */

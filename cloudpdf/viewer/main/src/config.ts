@@ -33,8 +33,16 @@ export type DocumentSrc =
   | { readonly id: string; readonly token?: TokenSource }
   | { readonly grant: string; readonly passphrase?: string; readonly restart?: boolean };
 
-/** One of the documents `documents` opens, each in a tab of its own. */
-export type DocumentEntry = ViewerDocumentEntry<DocumentSrc>;
+/**
+ * One of the documents `documents` opens, each in a tab of its own, with its `name`, its
+ * `password`, and an `identity` of its own. CloudPDF names the document and its token says what
+ * the user may do, so an entry has no `id` or `scope`; annotation sync and the annotation name
+ * prefix are the local engine's.
+ */
+export type DocumentEntry = Omit<
+  ViewerDocumentEntry<DocumentSrc>,
+  'id' | 'scope' | 'sync' | 'syncStorage' | 'annotationNamePrefix'
+>;
 
 /**
  * The cloud viewer's config: every key of the viewer's but `scope`, and `fetch`, which downloads
@@ -45,9 +53,12 @@ export type DocumentEntry = ViewerDocumentEntry<DocumentSrc>;
  */
 export interface ViewerConfig<AppState = any> extends Omit<
   ViewerConfigBase<DocumentSrc, AppState>,
-  'scope' | 'fetch'
+  'scope' | 'fetch' | 'documents'
 > {
   engine?: CloudEngineOptions | Engine | EngineFactory;
+  /** Several documents, each in a tab, with their names, passwords and the one
+   *  that shows first. With these, `src` is ignored. Read once. */
+  documents?: readonly DocumentEntry[];
 }
 
 export interface InitOptions extends ViewerConfig, MountTarget {}

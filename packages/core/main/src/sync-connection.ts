@@ -75,7 +75,7 @@ export function syncConnectionOf(
 }
 
 /** The engine's `sync` open option for the viewer's: the order alone. */
-export function syncOrderOf(sync: ViewerSync | undefined): 'client' | 'server' | null | undefined {
+export function syncOrderOf(sync: ViewerSync): 'client' | 'server' | null {
   if (typeof sync !== 'object') return sync;
   return sync === null ? null : sync.order;
 }

@@ -1,13 +1,16 @@
 /**
  * The viewer's own settings: what every document it opens gets unless the document says
- * otherwise (who the user is, what they may do), and what every plugin's colors fall back to
- * (the accent, the page). The kernel keeps one store of them (`kernel.getSettings()`), so every
- * framework adapter reads and changes the same values: React's `<Viewer>` from its props.
+ * otherwise (who the user is, what they may do, how its annotations sync), and what every
+ * plugin's colors fall back to (the accent, the page). The kernel keeps one store of them
+ * (`kernel.getSettings()`), so every framework adapter reads and changes the same values:
+ * React's `<Viewer>` from its props.
  *
  * The colors are the last step of the lookup `@embedpdf/web`'s `paint()` builds: a part's CSS
  * variable, the variables of what it follows, then its setting, and the viewer's accent last.
  */
 import type { Identity } from '@embedpdf/engine-core/runtime';
+
+import type { ViewerSync } from './sync-connection';
 
 /** How each page looks before its picture arrives, and around it. */
 export interface ViewerPageSettings {
@@ -30,6 +33,19 @@ export interface ViewerSettings {
    * own. Null for everything. The local engine only; the cloud reads it from the token.
    */
   readonly scope: readonly string[] | null;
+  /**
+   * How annotation changes are tracked as records, in every document opened without a `sync`
+   * of its own: an order (`'client'`, `'server'`), or the order with how the app connects each
+   * open document (`clientSync()`, `serverSync()`). Null for none. A document's own `null`
+   * opens it without sync. The local engine only.
+   */
+  readonly sync: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Null for none.
+   * The local engine only.
+   */
+  readonly annotationNamePrefix: string | null;
   /** The color every part without a color of its own follows. */
   readonly accent: string;
   readonly page: ViewerPageSettings;
@@ -39,17 +55,24 @@ export interface ViewerSettings {
 export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
   identity: null,
   scope: null,
+  sync: null,
+  annotationNamePrefix: null,
   accent: '#3858e9',
   page: Object.freeze({ background: '#ffffff', shadow: '0 6px 18px rgb(0 0 0 / 0.18)' }),
 });
 
-/** An identity is one person: a new one replaces the last instead of merging into it. */
-export const VIEWER_WHOLE_SETTINGS = ['identity'] as const;
+/**
+ * An identity is one person, and a sync is one order with one way to connect: a new one
+ * replaces the last instead of merging into it.
+ */
+export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync'] as const;
 
 /** The viewer settings a framework's viewer takes as its props or config; each one is optional. */
 export interface ViewerSettingsInput {
   readonly identity?: Identity | null;
   readonly scope?: readonly string[] | null;
+  readonly sync?: ViewerSync;
+  readonly annotationNamePrefix?: string | null;
   readonly accent?: string;
   readonly page?: Partial<ViewerPageSettings>;
 }
@@ -62,12 +85,16 @@ export interface ViewerSettingsInput {
 export function viewerSettingsOf({
   identity,
   scope,
+  sync,
+  annotationNamePrefix,
   accent,
   page,
 }: ViewerSettingsInput): ViewerSettings {
   return {
     identity: identity ?? null,
     scope: scope ?? null,
+    sync: sync ?? null,
+    annotationNamePrefix: annotationNamePrefix ?? null,
     accent: accent ?? VIEWER_DEFAULTS.accent,
     page: { ...VIEWER_DEFAULTS.page, ...page },
   };
