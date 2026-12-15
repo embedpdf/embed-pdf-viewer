@@ -95,6 +95,28 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       { author },
     );
 
+  test('loads a trusted client snapshot larger than the encoded manifest limit', async () => {
+    const doc = await open('Reader');
+    const contents = 'x'.repeat(DEFAULT_BUNDLE_LIMITS.manifestBytes / 2);
+    const records = ['Ana:one', 'Ana:two'].map((name) => {
+      const reply = row(name, 'Ana:missing');
+      return { ...reply, data: { ...reply.data!, contents } };
+    });
+    const snapshot = { base: source.base, records, resources: {} };
+    const error = { code: 'PayloadTooLarge', details: { limit: 'manifestBytes' } };
+    await expect(doc.sync.apply(snapshot, { author: reviewer('Ana') })).rejects.toMatchObject(
+      error,
+    );
+    const server = await engine.open(
+      { kind: 'bytes', bytes: file.bytes.slice() },
+      { sync: 'server', scope: ['*'] },
+    );
+    opened.push(server);
+    await expect(server.sync.apply(snapshot)).rejects.toMatchObject(error);
+    expect((await doc.sync.apply(snapshot)).waiting).toHaveLength(2);
+    expect((await doc.sync.snapshot()).records).toHaveLength(2);
+  });
+
   test('two full writers, different drops and authenticated replay converge through delete and undo', async () => {
     const ben = reviewer('Ben');
     const ana = reviewer('Ana');

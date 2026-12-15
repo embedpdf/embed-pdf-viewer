@@ -310,6 +310,7 @@ export {
   parseSyncAnswer,
   parseSyncChange,
   parseSyncSnapshot,
+  splitSyncSnapshot,
   stringifySyncAnswer,
   stringifySyncChange,
   stringifySyncSnapshot,
