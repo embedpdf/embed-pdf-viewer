@@ -97,6 +97,19 @@ Check the result even when `apply()` succeeds. One call can accept some rows and
 | `dropped` with `waiting-full` | The engine left this row out and kept any earlier revision. Save the message and retry after a dependency arrives or space opens up for that writer. |
 | Other `dropped` reasons | Check the record and the writer's permissions. Repeated delivery cannot fix an invalid record. |
 
+The engine sends one final revision per annotation in each change. If a checked batch
+contains several revisions of the same key and the newest eligible revision can't fit,
+the engine keeps the revision from before the call. Earlier eligible revisions from that
+batch also get `waiting-full`. Invalid or unauthorized records keep their own reasons,
+and revisions already covered by the document remain `superseded`.
+
+When several refusals depend on each other, the engine can reach its planning limit.
+In that case `apply()` rejects the whole call with `PayloadTooLarge` and
+`details.reason === 'sync-too-complex'`. Nothing was applied. If you combined changes,
+deliver the original changes separately. For a checked snapshot, send smaller groups in
+order with their resources and the same authenticated author. Keep revisions of a key
+together. Retrying an identical batch can hit the same limit again.
+
 If you track a position in a stream, save the accepted changes and anything you need to
 replay before advancing it. Let later messages through once you've saved that work. The
 missing parent may be in the next message. If the call fails, keep your previous position.
