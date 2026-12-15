@@ -272,10 +272,26 @@ describe.each(['wasm', 'native'] as const)('server refusals on %s', (prefer) => 
         doc.job(() => doc.tracker.apply([record], {}, limits, signal));
       const snapshot = doc.tracker.snapshot(signal);
       expect(doc.pending()).toEqual([]);
+      // Roll back after the native removals and their captures, then retry
+      // the identical confirmed revision against the restored layer.
+      expect(() =>
+        doc.job(() => {
+          doc.tracker.apply([{ ...root, data: null }], {}, limits, signal);
+          for (const key of keys) expect(doc.tracker.originalOf(key)?.removed).toBeDefined();
+          throw new Error('after capture');
+        }),
+      ).toThrow('after capture');
+      expect(doc.list()).toEqual(before);
+      for (const key of keys) expect(doc.tracker.originalOf(key)).toBeUndefined();
+      expect(doc.tracker.snapshot(signal)).toEqual(snapshot);
       apply({ ...root, data: null });
       expect(doc.list()).toHaveLength(1);
       expect(doc.pending()).toEqual([]);
       for (const key of keys) expect(doc.tracker.originalOf(key)?.removed).toBeDefined();
+      const positions = doc.tracker.originalOf(keys[0]!)!.removed!.positions;
+      expect(doc.tracker.originalOf(keys[1]!)!.removed!.positions).toBe(positions);
+      // Only the two children wait. The server already confirmed the parent delete.
+      expect(doc.tracker.originalOf(encodeSyncKey(root.key))).toBeUndefined();
       expect(doc.tracker.snapshot(signal).resources).toEqual(snapshot.resources);
 
       // Leave room for the edit and its original, but not the hidden files.

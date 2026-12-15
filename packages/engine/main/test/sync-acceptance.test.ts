@@ -351,12 +351,19 @@ describe('transferring resources that wait for a parent', () => {
         });
         expect((await to.sync.snapshot()).records).toHaveLength(0);
         expect(Object.keys(resources)).toHaveLength(1);
-        expect((await to.sync.apply({ ...snap, records: children })).waiting).toHaveLength(2);
+        const sync = clientSync(to);
+        const writers = ['Ana', 'Carol'].map((userId) => ({ identity: { userId }, scope: ['*'] }));
+        for (const [i, child] of children.entries()) {
+          const result = await sync.apply({ ...snap, records: [child] }, { author: writers[i]! });
+          expect(result.waiting).toEqual([child]);
+        }
         for (let i = 0; i < 2; i++) {
           const saved = await to.sync.snapshot();
           expect(saved.resources).toEqual(resources);
           for (const [id, bytes] of Object.entries(saved.resources)) {
             expect('sha256-' + createHash('sha256').update(bytes).digest('hex')).toBe(id);
+            structuredClone(bytes, { transfer: [bytes.buffer as ArrayBuffer] });
+            expect(bytes.byteLength).toBe(0);
           }
         }
         const remove = (record: SyncRecord) => ({
@@ -365,7 +372,14 @@ describe('transferring resources that wait for a parent', () => {
           data: null,
           resources: {},
         });
-        await to.sync.apply({ ...snap, records: [remove(children[0]!)], resources: {} });
+        const removal = remove(children[0]!);
+        const deleted = await sync.apply(
+          { ...snap, records: [removal], resources: {} },
+          {
+            author: writers[0]!,
+          },
+        );
+        expect(deleted.applied).toEqual([removal]);
         expect((await to.sync.snapshot()).resources).toEqual(resources);
         await to.sync.apply({ ...snap, records: [note], resources: {} });
         expect((await listed(to, pageRef)).filter((a) => a.subtype === subtype)).toHaveLength(1);

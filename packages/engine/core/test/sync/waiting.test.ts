@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { permissionFlagsOf } from '../../src/auth/scope';
 import { decodeSyncKey, encodeSyncKey } from '../../src/sync/key';
+import { commitSyncPlan, planSyncApply } from '../../src/sync/plan';
 import { syncLinksOf } from '../../src/sync/recordChecks';
 import { checkSyncRecord, type SyncAuthorContext } from '../../src/sync/rights';
 import type { SyncAnnotation, SyncRecord } from '../../src/sync/types';
@@ -11,7 +12,7 @@ import {
   manifestBytesOf,
   type BundleLimits,
 } from '../../src/transfer/bundleLimits';
-import { PAGE_A, SimDevice, SimFile, withSeed } from '../helpers/syncDevices';
+import { deviceTables, PAGE_A, SimDevice, SimFile, withSeed } from '../helpers/syncDevices';
 
 const key = (name: string) => decodeSyncKey('named:3:' + name)!;
 const row = (name: string, parent?: string, n = 1): SyncRecord => ({
@@ -56,6 +57,38 @@ function receiver(overrides: Partial<BundleLimits> = { items: 2 }) {
 }
 
 describe('admitting a checked wait', () => {
+  it.skipIf(!process.env.EPDF_SYNC_BENCH_LIMITS)(
+    'releases a full chain and leaves its usage unchanged on an unrelated write',
+    () => {
+      const { device } = receiver();
+      const tables = deviceTables();
+      const plan = (author: SyncAuthorContext, records: SyncRecord[]) =>
+        planSyncApply({ state: device.state, document: device.view, records, author });
+      const count = DEFAULT_BUNDLE_LIMITS.items;
+      const chain = (prefix: string) =>
+        Array.from({ length: count }, (_, i) => row(prefix + i, i ? prefix + (i - 1) : 'parent'));
+      const first = plan(ana, chain('a'));
+      expect(first.result.waiting).toHaveLength(count);
+      device.state = commitSyncPlan(tables, first);
+      const overflow = plan(ana, chain('b'));
+      expect(overflow.result.dropped).toHaveLength(count);
+      expect(overflow.result.dropped.every((drop) => drop.reason === 'waiting-full')).toBe(true);
+      device.state = commitSyncPlan(tables, overflow);
+      const other = plan(carol, [row('reply', 'parent')]);
+      device.state = commitSyncPlan(tables, other);
+      expect(device.state.waiting.size).toBe(count + 1);
+      const unrelated = plan(ben, [row('independent')]);
+      expect(unrelated.capacity?.usage.size ?? 0).toBe(0);
+      const released = plan(ben, [row('parent')]);
+      expect(released.writes).toHaveLength(count + 2);
+      device.state = commitSyncPlan(tables, released);
+      expect(device.state.waiting.size).toBe(0);
+      expect(device.state.waitingUsage.size).toBe(0);
+      expect(device.state.unresolved.size).toBe(0);
+    },
+    30_000,
+  );
+
   it('lets two writers fill their own allowance and a third reply early, hide and return', () => {
     const { device, send } = receiver();
     for (const author of [ana, ben]) {
