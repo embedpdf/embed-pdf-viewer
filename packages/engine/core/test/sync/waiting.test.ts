@@ -106,6 +106,108 @@ describe('admitting a checked wait', () => {
     },
   );
 
+  it.each(['flat', 'chain', 'two revisions per link', 'two keys', 'ten keys'] as const)(
+    "settles a writer's repeated edits at capacity in two passes (%s)",
+    (shape) => {
+      const { send, standing } = receiver({ manifestBytes: 1 });
+      const names = Array.from({ length: 256 }, (_, i) => 'reply-' + i);
+      send(ana, row('gone'), ...names.map((name) => row(name, 'gone')));
+      send(ana, deleted('gone'));
+      const message = names.map((_, i) => {
+        const width = shape === 'two keys' ? 2 : shape === 'ten keys' ? 10 : names.length;
+        const index = shape === 'two revisions per link' ? Math.floor(i / 2) : i % width;
+        const chain = shape === 'chain' || shape === 'two revisions per link';
+        const edit = row(names[index]!, chain && index ? names[index - 1] : 'gone', i + 2);
+        return { ...edit, data: { ...edit.data!, contents: 'larger' } };
+      });
+      const finish = vi.spyOn(SyncPlanner.prototype, 'finish');
+      try {
+        const result = send(ana, ...message);
+        expect(finish).toHaveBeenCalledTimes(2);
+        expect(result.dropped).toEqual(message.flatMap(full));
+        expect(result.applied).toEqual([]);
+        expect(standing(names[0]!)?.rev.n).toBe(1);
+      } finally {
+        finish.mockRestore();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'preserves invalid, denied and stale outcomes for a refused key (reverse %s)',
+    (reverse) => {
+      const { send, standing } = receiver({ items: 5 });
+      const author = writer('Ana', 'a:');
+      const reviewer = {
+        ...author,
+        author: { ...author.author, scope: ['annotations:create:self', 'annotations:update:self'] },
+      };
+      const prior = row('a:note');
+      send(ana, prior);
+      send(ana, ...Array.from({ length: 5 }, (_, i) => row('held-' + i, 'later')));
+      const invalid = row('a:note', undefined, 0);
+      const denied = deleted('a:note', 2);
+      const move = row('a:note', 'absent', 3);
+      const child = row('a:reply', 'a:note');
+      const records = [prior, invalid, denied, move, child];
+      const result = send(reviewer, ...(reverse ? records.reverse() : records));
+      expect(result.dropped).toHaveLength(3);
+      expect(result.dropped).toEqual(
+        expect.arrayContaining([
+          { record: invalid, reason: 'invalid-revision' },
+          { record: denied, reason: 'permission-denied' },
+          ...full(move),
+        ]),
+      );
+      expect(result.superseded).toEqual([prior]);
+      expect(result.applied).toEqual([child]);
+      expect(standing('a:note')?.rev.n).toBe(1);
+    },
+  );
+
+  it('rechecks held ownership only when the owner survives the refusal', () => {
+    const { send, device } = receiver({ items: 3 });
+    const edit = row('b:note', undefined, 2);
+    const editor = writer('Ana', 'a:');
+    const restricted = {
+      ...editor,
+      author: { ...editor.author, scope: ['annotations:update:self'] },
+    };
+    expect(send(restricted, edit).waiting).toEqual([edit]);
+    send(ben, row('one', 'missing'), row('two', 'missing'), row('three', 'missing'));
+    const move = row('b:note', 'missing');
+    const early = send(ben, move);
+    expect(early.dropped).toEqual(full(move));
+    expect(device.state.unconfirmed.size).toBe(1);
+    expect(send(ben, row('b:note')).dropped).toEqual([
+      { record: edit, reason: 'permission-denied' },
+    ]);
+    expect(device.state.unconfirmed.size).toBe(0);
+  });
+
+  it('settles seven dependent refusals and commits nothing when an eighth needs another pass', () => {
+    const { send, device } = receiver({ items: 9 });
+    const names = Array.from({ length: 8 }, (_, i) => 'note-' + i);
+    send(ana, deleted('gone'), ...names.map((name) => deleted(name)));
+    send(ana, ...Array.from({ length: 9 }, (_, i) => row('wait-' + i, 'missing')));
+    const chain = names.map((name, i) => row(name, i ? names[i - 1] : 'gone', 3));
+    const visible = row('independent');
+    const before = structuredClone(device.state);
+    expect(() => send(ana, visible, ...chain)).toThrow(
+      expect.objectContaining({
+        code: 'PayloadTooLarge',
+        details: { reason: 'sync-too-complex', limit: 'planningPasses', max: 8, value: 9 },
+      }),
+    );
+    expect(device.state).toEqual(before);
+    expect(device.shownKeys()).toEqual([]);
+    const shorter = chain.slice(0, 7);
+    expect(send(ana, visible, ...shorter)).toMatchObject({
+      applied: [visible],
+      dropped: shorter.flatMap(full),
+    });
+  });
+
   it('does not substitute a smaller revision from the same transfer', () => {
     const small = row('one', 'missing');
     const stamped = checkSyncRecord(small, null, ana);
@@ -422,22 +524,39 @@ describe('admitting a checked wait', () => {
   });
 
   it('rebuilds the same counts from current records after moves, deletions and mixed deliveries', () => {
-    for (const seed of [17, 81, 247])
+    const limited = writer('Dave', 'd:');
+    const reviewer = {
+      ...limited,
+      author: {
+        ...limited.author,
+        scope: ['annotations:create:self', 'annotations:update:self', 'annotations:delete:self'],
+      },
+    };
+    const authors = [writer('Ana', 'a:'), writer('Ben', 'b:'), carol, reviewer, undefined];
+    const nameOf = (i: number) => ['a:', 'b:', 'd:', 'other:'][i % 4] + i;
+    for (const seed of [17, 81, 247, 288, 457, 816])
       withSeed(seed, (random) => {
         const { send, device } = receiver({ items: 4, resources: 1 });
         for (let n = 1; n <= 120; n++) {
-          const batch = Array.from({ length: 1 + random.int(3) }, () => {
+          const batch = Array.from({ length: 1 + random.int(4) }, () => {
             const index = random.int(12);
-            const name = String(index);
-            if (random.chance(0.2)) return deleted(name, n);
+            const name = nameOf(index);
+            const rev = n * 4 + random.int(4);
+            if (random.chance(0.2)) return deleted(name, rev);
             const parent = random.chance(0.75)
-              ? String((index + 1 + random.int(14)) % 15)
+              ? nameOf((index + 1 + random.int(14)) % 15)
               : undefined;
-            const next = row(name, parent, n);
+            const next = row(name, parent, rev);
             if (random.chance(0.5)) return next;
             return { ...next, resources: { file: random.pick([first, second]) } };
           });
-          send(random.pick([ana, ben, carol, undefined]), ...batch);
+          const before = new Map(device.state.records);
+          const result = send(random.pick(authors), ...batch);
+          for (const { record, reason } of result.dropped) {
+            if (reason !== 'waiting-full') continue;
+            const key = encodeSyncKey(record.key);
+            expect(device.state.records.get(key)).toEqual(before.get(key));
+          }
           const state = device.state;
           // Deliberately walk each path from scratch, independent of the reverse index.
           const missing = (key: string, id: string, path: string[]): boolean => {
@@ -460,10 +579,23 @@ describe('admitting a checked wait', () => {
               groups.set(group + id, [...(groups.get(group + id) ?? []), r]);
             }
           }
+          const grants = new Map<string, number>();
+          for (const held of state.unconfirmed.values()) {
+            for (const { record, author } of held) {
+              for (const group of ['all:', 'missing:']) {
+                const name = group + author.author.identity.userId;
+                groups.set(name, [...(groups.get(name) ?? []), record]);
+                grants.set(name, (grants.get(name) ?? 0) + manifestBytesOf(author));
+              }
+            }
+          }
           expect(state.waitingUsage.size).toBe(groups.size);
           for (const [group, rows] of groups) {
             const resources = new Set(rows.flatMap((r) => Object.values(r.resources)));
-            const manifestBytes = rows.reduce((total, r) => total + manifestBytesOf(r), 0);
+            const manifestBytes = rows.reduce(
+              (total, r) => total + manifestBytesOf(r),
+              grants.get(group) ?? 0,
+            );
             const bundleBytes =
               manifestBytes +
               (resources.has(first) ? 1000 : 0) +

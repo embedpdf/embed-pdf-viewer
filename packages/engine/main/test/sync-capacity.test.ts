@@ -29,6 +29,7 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
   let file: Awaited<ReturnType<typeof syncFile>>;
   let source: SyncSnapshot;
   const opened: LocalDocumentHandle[] = [];
+  const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 2 };
 
   async function open(userId: string) {
     const doc = await engine.open(
@@ -42,7 +43,6 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
   beforeAll(async () => {
     const runtime = await createPdfRuntime({ prefer });
     expect(runtime.kind).toBe(prefer);
-    const limits = { ...DEFAULT_BUNDLE_LIMITS, items: 2 };
     engine = LocalEngine.fromTransport({
       transport: await syncWorkerTransport(runtime, undefined, limits),
     });
@@ -63,6 +63,7 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
     opened.pop();
   });
   afterEach(async () => {
+    limits.items = 2;
     vi.restoreAllMocks();
     for (const doc of opened.splice(0)) await doc.close();
   });
@@ -94,6 +95,45 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       },
       { author },
     );
+
+  test('a complex checked transfer fails atomically and can be delivered in smaller batches', async () => {
+    limits.items = 9;
+    const doc = await open('Reader');
+    const ana = reviewer('Ana');
+    const names = Array.from({ length: 8 }, (_, i) => 'Ana:note-' + i);
+    const deleted = ['Ana:gone', ...names].map((name) => ({ ...row(name), data: null }));
+    expect((await send(doc, ana, ...deleted)).applied).toHaveLength(9);
+    const held = Array.from({ length: 9 }, (_, i) => row('Ana:wait-' + i, 'Ana:missing'));
+    expect((await send(doc, ana, ...held)).waiting).toHaveLength(9);
+    const chain = names.map((name, i) => {
+      const next = row(name, i ? names[i - 1] : 'Ana:gone');
+      return { ...next, rev: { ...next.rev, n: next.rev.n + 1 } };
+    });
+    const visible = row('Ana:visible', undefined, true);
+    const before = await doc.sync.snapshot();
+    const shown = await annotationsByKey(doc, file.page);
+    await turn();
+    const events = vi.fn();
+    doc.events.subscribe(events);
+    await expect(send(doc, ana, visible, ...chain)).rejects.toMatchObject({
+      code: 'PayloadTooLarge',
+      details: { reason: 'sync-too-complex', limit: 'planningPasses' },
+    });
+    await turn();
+    expect(events).not.toHaveBeenCalled();
+    expect(await doc.sync.snapshot()).toEqual(before);
+    expect(await doc.sync.refOf(visible.key)).toBeNull();
+    expect(await annotationsByKey(doc, file.page)).toEqual(shown);
+
+    const first = await send(doc, ana, visible, ...chain.slice(0, 4));
+    const second = await send(doc, ana, ...chain.slice(4));
+    expect(first.applied).toEqual([visible]);
+    expect([...first.dropped, ...second.dropped]).toEqual(
+      chain.map((record) => ({ record, reason: 'waiting-full' })),
+    );
+    expect(await doc.sync.refOf(visible.key)).not.toBeNull();
+    expect((await doc.sync.snapshot()).resources).toEqual(source.resources);
+  });
 
   test('loads a trusted client snapshot larger than the encoded manifest limit', async () => {
     const doc = await open('Reader');
