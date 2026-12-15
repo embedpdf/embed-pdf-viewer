@@ -189,6 +189,30 @@ describe('server checkpoint', () => {
     expect(plan.pending.waitingBytes).toBe(0);
   });
 
+  it('releases each saved reply before moving to the next independent thread', () => {
+    const named = (name: string) => ({ kind: 'named' as const, page: row.data!.page, name });
+    const effective = [1, 2, 3].flatMap((i) => {
+      const parent = { ...row, key: named('parent-' + i) };
+      return [
+        {
+          ...row,
+          key: named('reply-' + i),
+          data: { ...row.data!, reply: { type: 'reply' as const, to: parent.key } },
+        },
+        parent,
+      ];
+    });
+    const checked = readSyncCheckpoint(
+      { ...saved(), effective, pending: [], keptAside: [] },
+      context,
+    );
+    const plan = planSyncCheckpoint(checked, document);
+    expect(plan.writes.map((w) => w.type === 'create' && w.record.key)).toEqual(
+      [1, 2, 3].flatMap((i) => [named('parent-' + i), named('reply-' + i)]),
+    );
+    expect([...plan.accepted.keys()]).toEqual(effective.map((r) => encodeSyncKey(r.key)));
+  });
+
   it('counts shared bytes once for pending writes and allows a larger confirmed history', () => {
     const blobs = [new Uint8Array(26 * 1024 * 1024), new Uint8Array(26 * 1024 * 1024)];
     blobs[1]![0] = 1;

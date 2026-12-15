@@ -250,7 +250,12 @@ export function planSyncCheckpoint(
   document: SyncDocumentView,
 ): SyncPlan {
   const planner = new SyncPlanner(emptySyncState('server'), document);
-  for (const row of checked.effective) planner.accept(encodeSyncKey(row.key), row);
+  for (const row of checked.effective) {
+    planner.accept(encodeSyncKey(row.key), row);
+    // A reply saved before its parent takes its place as soon as the
+    // parent is available, before later independent annotations.
+    planner.release();
+  }
   const plan = planner.finish();
   return { ...plan, pending: { ...plan.pending, server: checked.server } };
 }

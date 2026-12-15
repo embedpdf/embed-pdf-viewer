@@ -21,6 +21,7 @@ import {
   planSyncApply,
   planSyncAnswer,
   recordsOf,
+  syncLinksOf,
   type Annotation,
   type AnnotationRef,
   type BundleLimits,
@@ -65,7 +66,12 @@ import { JournaledMap, MapJournal } from '../../shared/journaledMap';
 import { AnnotationResourceCollector } from '../annotations/AnnotationExporter';
 import { watchAnnotationWrites } from '../annotations/internal/identity/annotationWriteWatch';
 import { resolveAnnotIndexRaw } from '../annotations/internal/identity/resolveAnnotIndexRaw';
-import { applyReorder, planReorder, readPageStack } from '../annotations/internal/stackingOrder';
+import {
+  applyReorder,
+  familyOrder,
+  planReorder,
+  readPageStack,
+} from '../annotations/internal/stackingOrder';
 import type { FontRegistrar } from '../fonts/FontRegistrar';
 import { visibleBoxReader } from '../pages/PagesReader';
 import { SignatureReader } from '../signature';
@@ -878,6 +884,7 @@ export class SyncTracker implements SyncKeyTable {
       options.toValidate ?? (keptAside.length ? [...waiting, ...keptAside] : waiting);
     let written: SyncWritten[] = [];
     if (plan.writes.length > 0 || toValidate.length > 0) {
+      const recreated = new Map<string, AnnotationRef>();
       written = writeSyncPlan({
         runtime: this.runtime,
         session: this.session,
@@ -892,9 +899,19 @@ export class SyncTracker implements SyncKeyTable {
         },
         bytesOf: (id) => this.bytes.get(id) ?? view.resources.byId[id] ?? null,
         assign: (assignments) => this.assign(assignments),
-        placeCreated: (key, ref) => this.placeRecreated(key, ref),
+        placeCreated: (key, ref) => {
+          if (!this.checkpoints || this.fileKeys.has(key)) return;
+          const state = this.store.state;
+          const waiting = state.waiting.get(key);
+          if (
+            state.server!.unanswered.has(key) ||
+            (waiting?.data && syncLinksOf(waiting.data).some((link) => recreated.has(link)))
+          )
+            recreated.set(key, ref);
+        },
         signal,
       });
+      if (recreated.size) this.placeRecreated(recreated, plan);
     }
     this.store.commit(plan);
     this.retainResources(view, options.limits ?? DEFAULT_BUNDLE_LIMITS, options.newSubmission);
@@ -902,27 +919,58 @@ export class SyncTracker implements SyncKeyTable {
     return written;
   }
 
-  /** A refused delete can recreate a confirmed annotation absent from the clean PDF.
-   * File annotations and in-session removals already have native position captures. */
-  private placeRecreated(key: string, ref: AnnotationRef): void {
-    if (
-      !this.checkpoints ||
-      this.fileKeys.has(key) ||
-      !this.store.state.server?.unanswered.has(key)
-    )
-      return;
-    // Place each object before the next creation so a refused batch also keeps its order.
-    for (const other of this.checkpoints.following(key)) {
-      const before = this.keyRefs.get(other);
-      if (!before || before.page.objectNumber !== ref.page.objectNumber || this.fileKeys.has(other))
-        continue;
-      const stack = readPageStack(this.runtime, this.session, ref.page);
-      applyReorder(
-        this.runtime,
-        this.session,
-        planReorder(stack, 'annotations', [ref], { before }),
-      );
-      break;
+  /** After a restart a refused delete can bring back a whole thread without
+   * native captures. A child stored early appears when its last link does.
+   * Ties keep creation order, with the parent before its replies. */
+  private placeRecreated(created: ReadonlyMap<string, AnnotationRef>, plan: SyncPlan): void {
+    const positions = this.checkpoints!.positions();
+    const pages = new Map<number, { ref: AnnotationRef; at: number }[]>();
+    for (const [key, ref] of created) {
+      const row = plan.accepted.get(key) ?? this.store.get(key);
+      if (!row?.data || !this.keyRefs.has(key)) continue;
+      let at = positions.get(key) ?? positions.size;
+      for (const link of syncLinksOf(row.data)) at = Math.max(at, positions.get(link) ?? -1);
+      positions.set(key, at);
+      const page = ref.page.objectNumber;
+      let group = pages.get(page);
+      if (!group) pages.set(page, (group = []));
+      group.push({ ref, at });
+    }
+    for (const group of pages.values()) {
+      group.sort((a, b) => a.at - b.at);
+      const page = group[0]!.ref.page;
+      let stack = readPageStack(this.runtime, this.session, page);
+      let next = 0;
+      // The next stored row can itself be an early reply. Find the first
+      // successor in the actual page stack, and move adjacent rows together.
+      for (const before of familyOrder(stack, 'annotations')) {
+        const key = this.keyOfRef(before);
+        if (!key) continue;
+        const text = encodeSyncKey(key);
+        if (created.has(text) || this.fileKeys.has(text)) continue;
+        const at = positions.get(text);
+        if (at === undefined) continue;
+        const start = next;
+        while (next < group.length && group[next]!.at < at) next++;
+        if (start === next) continue;
+        const refs = group.slice(start, next).map(({ ref }) => ref);
+        applyReorder(
+          this.runtime,
+          this.session,
+          planReorder(stack, 'annotations', refs, { before }),
+        );
+        if (next === group.length) break;
+        stack = readPageStack(this.runtime, this.session, page);
+      }
+      // There is no successor for a deletion at the top. A reversed batch
+      // can still have created the last two objects in the wrong order.
+      if (next < group.length) {
+        const refs = group.slice(next).map(({ ref }) => ref);
+        const tail = familyOrder(stack, 'annotations').slice(-refs.length);
+        if (refs.some((ref, i) => annotationKey(ref) !== annotationKey(tail[i]!))) {
+          applyReorder(this.runtime, this.session, planReorder(stack, 'annotations', refs, 'end'));
+        }
+      }
     }
   }
 

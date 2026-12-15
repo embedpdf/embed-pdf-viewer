@@ -56,13 +56,11 @@ export class SyncCheckpointWriter {
     );
   }
 
-  /** A pending delete keeps its place even when there is no PDF object to capture at open. */
-  *following(key: string): Iterable<string> {
-    let found = false;
-    for (const other of this.order) {
-      if (found) yield other;
-      else if (other === key) found = true;
-    }
+  /** Include pending deletes, even when there was no PDF object to capture at open. */
+  positions(): Map<string, number> {
+    const positions = new Map<string, number>();
+    for (const key of this.order) positions.set(key, positions.size);
+    return positions;
   }
 
   committed(changes: SyncCheckpointChanges): void {

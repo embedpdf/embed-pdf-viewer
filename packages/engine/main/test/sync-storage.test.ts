@@ -1,19 +1,24 @@
 import { readFile } from 'node:fs/promises';
 
 import { iconRect } from '@embedpdf/engine-core/conformance';
-import { type SyncStorage, type SyncSubmission } from '@embedpdf/engine-core/runtime';
+import {
+  encodeSyncKey,
+  type SyncRecord,
+  type SyncStorage,
+  type SyncSubmission,
+} from '@embedpdf/engine-core/runtime';
 import { createPdfRuntime } from '@embedpdf/engine-runtime';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { DocumentSession } from '../../services/src/document-session/DocumentSession';
 import { LocalEngine } from '../src/LocalEngine';
 import { ScopeGuard } from '../src/scope';
-import { BrowserWorkerTransport } from '../src/transport/BrowserWorkerTransport';
-import { InlineTransport } from '../src/transport/InlineTransport';
-import { type CheckpointBatch, type StorageDecision } from '../src/worker/CheckpointWriter';
 import { CheckpointRows } from './helpers/CheckpointRows';
 import { refuse, serverSync } from './helpers/syncHandles';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
+import { BrowserWorkerTransport } from '../src/transport/BrowserWorkerTransport';
+import { InlineTransport } from '../src/transport/InlineTransport';
+import { type CheckpointBatch, type StorageDecision } from '../src/worker/CheckpointWriter';
 
 const bytes = new Uint8Array(
   await readFile(new URL('./fixtures/hello_world.pdf', import.meta.url)),
@@ -148,6 +153,105 @@ async function device(
 afterEach(() => vi.restoreAllMocks());
 
 describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (prefer) => {
+  test('three child-first transfers retain files, stack and outstanding decisions across reopen', async () => {
+    const { engine, doc, sync, store, reopen, open, page } = await device(prefer, true);
+    try {
+      const seed = await open('seed');
+      const source = seed.page(page).annotations;
+      await source.create(square);
+      await source.create(
+        {
+          subtype: 'file-attachment',
+          rect: iconRect(20, 40),
+          file: { name: 'early.bin' },
+        },
+        { resources: { file: new Uint8Array([6, 8, 10]) } },
+      );
+      const [parent, child] = await serverSync(seed).pending();
+      const { base } = parent!.change;
+      const { resources } = child!.change;
+      const key = (name: string) => ({ kind: 'named' as const, page, name });
+      const pair = (n: number): [SyncRecord, SyncRecord] => {
+        const note = parent!.change.records[0]!;
+        const file = child!.change.records[0]!;
+        const name = 'parent-' + n;
+        const reply = 'reply-' + n;
+        return [
+          {
+            ...file,
+            key: key(reply),
+            data: { ...file.data!, nm: reply, reply: { to: key(name), type: 'reply' } },
+          },
+          { ...note, key: key(name), data: { ...note.data!, nm: name } },
+        ];
+      };
+      for (let i = 0; i < 3; i++) {
+        const [file, note] = pair(i);
+        expect((await sync.apply({ base, records: [file], resources })).waiting).toEqual([file]);
+        await sync.apply({ base, records: [note], resources: {} });
+      }
+      const order = async (target: typeof doc) =>
+        (await target.page(page).annotations.list()).annotations.map((a) => a.nm);
+      const before = await order(doc);
+      const confirmed = await sync.snapshot();
+      expect(before).toEqual(['parent-0', 'reply-0', 'parent-1', 'reply-1', 'parent-2', 'reply-2']);
+      const single = await open('one-transfer');
+      await single.sync.apply(confirmed);
+      expect(await order(single)).toEqual(before);
+      await single.close();
+      expect([...store.rows.effective.keys()]).toEqual(
+        confirmed.records.map((r) => encodeSyncKey(r.key)),
+      );
+      const original = store.generation;
+      await doc.close();
+      const again = await reopen();
+      expect(store.generation).not.toBe(original);
+      expect(await again.sync.snapshot()).toEqual(confirmed);
+      expect(await order(again)).toEqual(before);
+      const notes = again.page(page).annotations;
+      const live = serverSync(again);
+      await notes.delete((await live.refOf(key('parent-1')))!);
+      await notes.update((await live.refOf(key('parent-0')))!, { contents: 'pending' });
+      const queue = await live.pending();
+      const [deletion, edit] = queue;
+      const [file, note] = pair(3);
+      const incoming = pair(0)[1];
+      const newer = {
+        ...incoming,
+        rev: { session: 'server', n: 9 },
+        data: { ...incoming.data!, contents: 'server' },
+      };
+      const mixed = await live.apply({ base, records: [newer, file], resources });
+      expect(mixed.keptAside).toEqual([newer]);
+      expect(mixed.waiting).toEqual([file]);
+      expect(Object.keys(store.rows.resources)).toHaveLength(1);
+      const partial = await live.snapshot();
+      await again.close();
+      const last = await reopen();
+      const recovered = serverSync(last);
+      expect(await recovered.pending()).toEqual(queue);
+      expect(await recovered.snapshot()).toEqual(partial);
+      expect(await recovered.refOf(key('reply-1'))).toBeNull();
+      expect(await recovered.answer(accept(edit!))).toBe('settled');
+      expect(await recovered.answer(refuse(deletion!))).toBe('settled');
+      const settled = store.generation;
+      expect(await recovered.answer(refuse(deletion!))).toBe('ignored');
+      expect(store.generation).toBe(settled);
+      expect(await order(last)).toEqual(before);
+      await recovered.apply({ base, records: [note], resources: {} });
+      expect(await recovered.pending()).toEqual([]);
+      expect((await recovered.snapshot()).resources).toEqual(resources);
+      const shown = (await last.page(page).annotations.list()).annotations;
+      expect(shown.find((a) => a.nm === 'parent-0')?.contents).toBe('server');
+      for (let i = 0; i < 4; i++) {
+        const reply = shown.find((a) => a.nm === 'reply-' + i);
+        expect(reply?.reply?.to).toEqual(await recovered.refOf(key('parent-' + i)));
+      }
+    } finally {
+      await engine.destroy();
+    }
+  });
+
   test.each([false, true])(
     'shared views and senders wait, a second document renders and writes (messages %s)',
     async (worker) => {

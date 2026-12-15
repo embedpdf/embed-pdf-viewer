@@ -167,6 +167,9 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
     const planner = new SyncPlanner(input.state, input.document);
     for (const record of input.records) {
       if (!refused.has(record)) planner.receive(record, input.author);
+      // Checkpoint replay sees the same confirmed sequence without transfer
+      // boundaries. Give ready replies their place at the same point here.
+      if (input.state.server) planner.release();
     }
     const { plan, excess } = accountForWaiting(
       input.state,
