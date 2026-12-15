@@ -161,12 +161,16 @@ export function planSyncApply(input: SyncApplyInput): SyncPlan {
   const checked = input.author && new Set(input.records);
   for (;;) {
     const planner = new SyncPlanner(input.state, input.document);
+    const deferredChecks = new Set<string>();
     for (const record of input.records) {
-      if (!refused.has(record)) planner.receive(record, input.author);
-      // Checkpoint replay sees the same confirmed sequence without transfer
-      // boundaries. Give ready replies their place at the same point here.
-      if (input.state.server) planner.release();
+      if (refused.has(record)) continue;
+      planner.receive(record, input.author);
+      // A reply takes its place as soon as its parent appears, even when
+      // the same rows arrive in one transfer or during checkpoint replay.
+      planner.release(deferredChecks);
     }
+    // A held edit still needs the final owner, not a transient revision.
+    for (const key of deferredChecks) planner.enqueue(key);
     const { plan, excess, alternatives } = accountForWaiting(
       input.state,
       input.document,
@@ -681,15 +685,15 @@ export class SyncPlanner {
   }
 
   /**
-   * Show every waiting record that can now be shown, and check every
-   * unconfirmed record whose annotation is now there, until nothing more
-   * changes.
+   * Show ready replies and check held records until nothing more changes.
+   * During a transfer, collect the ownership checks for the end of the batch.
    */
-  release(): void {
+  release(deferredChecks?: Set<string>): void {
     // A Set iterator also visits keys enqueued while releasing their parents.
     for (const key of this.queue) {
       this.queue.delete(key);
-      this.checkUnconfirmed(key);
+      if (!deferredChecks) this.checkUnconfirmed(key);
+      else if (this.unconfirmedOf(key)?.length) deferredChecks.add(key);
       const waiters = this.waiters.get(key) ?? this.state.waitingByLink.get(key);
       for (const waiter of [...(waiters ?? [])].sort()) {
         const record = this.waitingOf(waiter);

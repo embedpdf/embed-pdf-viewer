@@ -163,6 +163,26 @@ describe('planSyncApply', () => {
     },
   );
 
+  it('places each checked early reply directly after its parent within a transfer', () => {
+    const on = device();
+    const author = {
+      author: { identity: { userId: 'Ann' }, scope: ['*'] },
+      permissionFlags: permissionFlagsOf(null),
+      protection: null,
+    };
+    const records = ['a', 'b'].flatMap((name) => [
+      record('named:3:' + name + '-reply', [1, 's'], replyTo('named:3:' + name)),
+      record('named:3:' + name, [1, 's']),
+    ]);
+    expect(on.receive(records, author).applied).toEqual(records);
+    expect(lastWrites(on)).toEqual([
+      ['create', 'named:3:a'],
+      ['create', 'named:3:a-reply'],
+      ['create', 'named:3:b'],
+      ['create', 'named:3:b-reply'],
+    ]);
+  });
+
   it('drops a checked input that exceeds the waiting limits as waiting-full', () => {
     const on = device();
     const author = {

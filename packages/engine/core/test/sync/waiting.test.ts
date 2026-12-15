@@ -317,6 +317,20 @@ describe('admitting a checked wait', () => {
     expect(device.state.waiting.size).toBe(2);
   });
 
+  it('checks a held edit against the final owner in a batch', () => {
+    const { send, standing } = receiver();
+    const candidate = row('b:note', undefined, 3);
+    const editor = writer('Ana', 'a:');
+    expect(send(editor, candidate).waiting).toEqual([candidate]);
+    const owned = (userId: string, rev: number) => {
+      const note = row('b:note', undefined, rev);
+      return { ...note, data: { ...note.data!, userId, createdBy: userId } };
+    };
+    send(undefined, owned('Ana', 1), owned('Ben', 2));
+    expect(standing('b:note')?.data).toMatchObject({ userId: 'Ben', modifiedBy: 'Ana' });
+    expect(standing('b:note')?.rev.n).toBe(3);
+  });
+
   it('holds a candidate once, checks it against its real owner and moves its charge once', () => {
     const { send, standing, device } = receiver({ items: 1 });
     const editor = writer('Ana', 'a:');

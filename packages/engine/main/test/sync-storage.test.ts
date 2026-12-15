@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { iconRect } from '@embedpdf/engine-core/conformance';
 import {
   encodeSyncKey,
+  type LocalDocumentHandle,
   type SyncRecord,
   type SyncStorage,
   type SyncSubmission,
@@ -190,7 +191,7 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
         expect((await sync.apply({ base, records: [file], resources })).waiting).toEqual([file]);
         await sync.apply({ base, records: [note], resources: {} });
       }
-      const order = async (target: typeof doc) =>
+      const order = async (target: LocalDocumentHandle) =>
         (await target.page(page).annotations.list()).annotations.map((a) => a.nm);
       const before = await order(doc);
       const confirmed = await sync.snapshot();
@@ -199,6 +200,13 @@ describe.each(['wasm', 'native'] as const)('publishing a checkpoint (%s)', (pref
       await single.sync.apply(confirmed);
       expect(await order(single)).toEqual(before);
       await single.close();
+      const client = await engine.open(
+        { kind: 'bytes', bytes: bytes.slice(), id: 'one-client-transfer' },
+        { sync: 'client', scope: ['*'] },
+      );
+      await client.sync.apply(confirmed);
+      expect(await order(client)).toEqual(before);
+      await client.close();
       expect([...store.rows.effective.keys()]).toEqual(
         confirmed.records.map((r) => encodeSyncKey(r.key)),
       );

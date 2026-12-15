@@ -8,4 +8,4 @@ Each authenticated writer now has a separate allowance for replies that need to 
 
 Use `splitSyncSnapshot` to divide a large snapshot into ordered transfers. Each part includes the resources its rows use. Trusted client snapshots passed directly to `apply` can still exceed the JSON manifest limit.
 
-Server broadcasts and offline reopen now place early replies as soon as their parent appears. Sending the same rows in smaller batches keeps consecutive threads together in the page stack.
+Client and server transfers and offline recovery now place early replies as soon as their parent appears. Sending the same rows in smaller batches keeps consecutive threads together in the page stack.
