@@ -16,6 +16,7 @@ export * from './shared';
 export type {
   SyncCheckpoint,
   SyncCheckpointChanges,
+  SyncCheckpointHeader,
   SyncCheckpointScope,
   StoredSyncSubmission,
 } from './sync/checkpoint';
