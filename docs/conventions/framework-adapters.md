@@ -218,6 +218,9 @@ proving it as an app would read it: "Vue and Svelte: finishing and proving
 
 React is the reference, so it has no mapping to follow.
 
+- Publish the viewer's settings and callbacks together in a layout effect. Calling
+  the sync follower during render would give the displayed viewer a connection
+  from a render that can still suspend or be discarded.
 - A feature is `src/<plugin>.tsx` (or `.ts` without components).
 - `src/runtime.tsx` binds the kernel: `useKernelValue`, `useCapability`,
   `useSelector`, `useOptionalSelector` (a fallback without a document) and

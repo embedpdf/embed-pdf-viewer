@@ -34,6 +34,7 @@ import {
 } from 'react';
 import {
   DocumentsToken,
+  VIEWER_DEFAULTS,
   createKernel,
   createSyncFollower,
   documentState,
@@ -513,21 +514,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   // changed engine/plugins identity cannot mean "rebuild the workspace" —
   // that would silently drop every open document. Capture once, warn in dev.
   const initial = useRef({ engine, plugins, initialDocuments });
-  // The viewer's settings follow the props. The first ones go to the kernel when it's
-  // created, so the initial documents open with them; later ones as they change.
-  // A `sync` written inline is a new connection at each render: the setting keeps one, whose
-  // `connect` is the latest one given.
   const [followSync] = useState(createSyncFollower);
-  const settings = viewerSettingsOf({
-    identity,
-    scope,
-    sync: followSync(sync),
-    annotationNamePrefix,
-    accent,
-    page,
-  });
-  const latestSettings = useRef(settings);
-  latestSettings.current = settings;
+  const latestSettings = useRef(VIEWER_DEFAULTS);
   const warned = useRef(false);
   if (isDev() && !warned.current) {
     if (initial.current.engine !== engine || initial.current.plugins !== plugins) {
@@ -542,10 +530,23 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
 
   const [boot, setBoot] = useState<BootState>({ phase: 'booting', kernel: null });
   const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  // Each download calls the latest `fetch`: an inline one is a new function every render.
   const fetchRef = useRef(ownFetch);
-  fetchRef.current = ownFetch;
+  // A render can suspend or be discarded. Only publish its callbacks at commit, together
+  // with the identity they belong to. This runs before boot and children's passive effects.
+  const liveKernel = boot.phase === 'error' ? null : boot.kernel;
+  useBrowserLayoutEffect(() => {
+    onReadyRef.current = onReady;
+    fetchRef.current = ownFetch;
+    latestSettings.current = viewerSettingsOf({
+      identity,
+      scope,
+      sync: followSync(sync),
+      annotationNamePrefix,
+      accent,
+      page,
+    });
+    liveKernel?.updateSettings(latestSettings.current);
+  });
   // The ref is the started kernel (null before boot and after an error).
   useImperativeHandle<Kernel | null, Kernel | null>(
     ref,
@@ -610,15 +611,6 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // After every render: props compare by value (an inline `page={{ shadow: 'none' }}` is a new
-  // object each time), and settings that didn't change change nothing. A layout effect, so the
-  // kernel has them before any effect of this render runs: a child that opens a document in
-  // an effect opens it with the settings its render gave.
-  const liveKernel = boot.phase === 'error' ? null : boot.kernel;
-  useBrowserLayoutEffect(() => {
-    liveKernel?.updateSettings(latestSettings.current);
-  });
 
   if (boot.phase === 'error') {
     return <>{renderError ? renderError(boot.error) : null}</>;

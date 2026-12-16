@@ -283,11 +283,9 @@ describe('the Viewer’s own settings', () => {
     expect(engine.open.mock.calls[0][1]).toEqual({ identity: { userId: 'u2' } });
   });
 
-  it('take a sync written inline: the same setting at every render, and the latest connect for a document', async () => {
-    let kernel: Kernel | null = null;
-    const connected: string[] = [];
+  function syncEngine() {
     // A local engine's documents, which track records in client order.
-    const engine = {
+    return {
       open: vi.fn((input: { id: string }, _options?: object) =>
         Promise.resolve({
           id: input.id,
@@ -305,6 +303,12 @@ describe('the Viewer’s own settings', () => {
       ),
       destroy: () => Promise.resolve(),
     };
+  }
+
+  it('take a sync written inline: the same setting at every render, and the latest connect for a document', async () => {
+    let kernel: Kernel | null = null;
+    const connected: string[] = [];
+    const engine = syncEngine();
     const viewer = (room: string | null) => (
       <Viewer
         engine={engine as unknown as Engine}
@@ -340,5 +344,67 @@ describe('the Viewer’s own settings', () => {
     rerender(viewer(null));
     await waitFor(() => expect(kernel!.getSettings().sync).toBeNull());
     expect(kernel!.getSettings().annotationNamePrefix).toBeNull();
+  });
+
+  it('keeps the displayed user’s connection and fetch while a change of user suspends', async () => {
+    const engine = syncEngine();
+    const connected: string[] = [];
+    const downloads: string[] = [];
+    let kernel!: Kernel;
+    let switchUser!: (user: string) => void;
+    let resume!: () => void;
+    let waiting = true;
+    const pending = new Promise<void>((resolve) => {
+      resume = () => {
+        waiting = false;
+        resolve();
+      };
+    });
+    const attempted = vi.fn();
+    function Account({ user }: { user: string }) {
+      if (user === 'bob' && waiting) {
+        attempted();
+        throw pending;
+      }
+      return <span>{user}</span>;
+    }
+    function App() {
+      const [user, setUser] = React.useState('alice');
+      switchUser = setUser;
+      return (
+        <React.Suspense fallback="Loading">
+          <Viewer
+            engine={engine as unknown as Engine}
+            plugins={plugins}
+            onReady={(ready) => (kernel = ready)}
+            identity={{ userId: user }}
+            sync={clientSync(({ id }) => void connected.push(user + ':' + id))}
+            fetch={async (url) => {
+              downloads.push(user + ':' + url);
+              return new Response('%PDF');
+            }}
+          >
+            <Account user={user} />
+          </Viewer>
+        </React.Suspense>
+      );
+    }
+    const { getByText } = render(<App />);
+    await waitFor(() => getByText('alice'));
+    await act(async () => React.startTransition(() => switchUser('bob')));
+    expect(attempted).toHaveBeenCalled();
+    getByText('alice');
+    const open = (id: string) => act(() => kernel.documents.open({ kind: 'url', id, url: id }));
+    await open('during');
+    await act(async () => resume());
+    await waitFor(() => getByText('bob'));
+    await open('after');
+
+    expect(engine.open.mock.calls.map(([, options]) => options)).toEqual([
+      { identity: { userId: 'alice' }, sync: 'client' },
+      { identity: { userId: 'bob' }, sync: 'client' },
+    ]);
+    expect(connected).toEqual(['alice:during', 'bob:after']);
+    expect(downloads).toEqual(connected);
   });
 });
