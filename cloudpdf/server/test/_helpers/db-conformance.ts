@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { type Kysely } from 'kysely';
+import { RevokedJtisGuard } from '../../src/auth/RevokedJtisGuard';
 import { DocumentsRepo } from '../../src/db/repos/documents.repo';
 import { TenantUsageRepo } from '../../src/db/repos/tenant_usage.repo';
 import { TenantsRepo } from '../../src/db/repos/tenants.repo';
@@ -75,6 +76,40 @@ export function runDbConformance(fx: DialectFixture): void {
             },
           }),
         ).rejects.toThrow(/renamed/);
+      } finally {
+        await fx.destroyDb(db);
+      }
+    });
+  });
+
+  describe(`RevokedJtisGuard [${dialect}]`, () => {
+    test('each tenant retains its longest revocation through cleanup and concurrent writes', async () => {
+      const db = await fx.makeDb();
+      try {
+        const guard = new RevokedJtisGuard({ db });
+        const now = Date.now();
+        const jti = 'shared';
+        const block = (tenantId: string, durationMs: number) =>
+          guard.revoke({ tenantId, jti, expiresAt: now + durationMs });
+
+        await block('one', 120_000);
+        await block('two', 60_000);
+        expect(await block('one', 30_000)).toBe(now + 120_000);
+        await Promise.all([block('one', 240_000), block('one', 180_000)]);
+        expect(
+          await db
+            .selectFrom('revoked_jtis')
+            .select(['tenant_id', 'expires_at'])
+            .orderBy('tenant_id')
+            .execute(),
+        ).toEqual([
+          { tenant_id: 'one', expires_at: now + 240_000 },
+          { tenant_id: 'two', expires_at: now + 60_000 },
+        ]);
+        expect(await guard.gcExpired(now + 90_000)).toBe(1);
+        guard.clearCache();
+        expect(await guard.isRevoked(jti, 'one')).toBe(true);
+        expect(await guard.isRevoked(jti, 'two')).toBe(false);
       } finally {
         await fx.destroyDb(db);
       }

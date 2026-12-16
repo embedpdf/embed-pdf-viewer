@@ -1,6 +1,6 @@
+import { checkCapability, type DocCapability } from '@embedpdf/engine-core/runtime';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
-import { checkCapability, type DocCapability } from '@embedpdf/engine-core/runtime';
 
 import { VERSION_HEADER } from '../app/api-version';
 import type { DrainCoordinator } from '../app/drain';
@@ -233,8 +233,8 @@ export async function registerEventsRoutes(
     // revoked (consistent with the verifier) — their lifetime is bounded
     // by `exp` like any bearer credential.
     const unsubscribeRevocation = myJti
-      ? opts.realtimeBus.subscribeRevocation((revokedJti) => {
-          if (revokedJti === myJti) closeRevoked();
+      ? opts.realtimeBus.subscribeRevocation(({ tenantId, jti }) => {
+          if (tenantId === ctx.tenantId && jti === myJti) closeRevoked();
         })
       : () => undefined;
 
@@ -247,7 +247,7 @@ export async function registerEventsRoutes(
       // worst case becomes one heartbeat interval, not token expiry.
       if (myJti && opts.revocation) {
         void opts.revocation
-          .isRevoked(myJti)
+          .isRevoked(myJti, ctx.tenantId)
           .then((revoked) => {
             if (revoked) closeRevoked();
           })

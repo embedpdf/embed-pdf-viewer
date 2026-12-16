@@ -1,5 +1,14 @@
 import type { AuditDocKey } from '../db/repos/audit_log.repo';
 
+/** A committed tenant revocation with its effective expiry in epoch milliseconds. */
+export interface RevocationEvent {
+  readonly tenantId: string;
+  readonly jti: string;
+  readonly expiresAt: number;
+}
+
+export type RevocationListener = (event: RevocationEvent) => void;
+
 /**
  * Cross-replica mutation signaling — a doorbell, never a data channel.
  *
@@ -38,14 +47,14 @@ export interface RealtimeBus {
   /**
    * Revocation channel — global, unlike the per-doc mutation channel: a
    * revoked `jti` may hold SSE streams on any document, on any replica.
-   * Two consumers: open SSE handlers close their stream when their jti
-   * matches, and `RevokedJtisGuard` instances fill their LRU so the
+   * Open SSE handlers close their stream when tenant and jti both
+   * match, and `RevokedJtisGuard` instances fill their LRU so the
    * request path stops accepting the token immediately too (instead of
    * after the 60s negative-cache TTL). `expiresAt` (token exp, epoch ms)
    * lets caches self-prune.
    */
-  publishRevocation(jti: string, expiresAt: number): Promise<void>;
-  subscribeRevocation(listener: (jti: string, expiresAt: number) => void): () => void;
+  publishRevocation(event: RevocationEvent): Promise<void>;
+  subscribeRevocation(listener: RevocationListener): () => void;
   close(): Promise<void>;
 }
 
@@ -56,7 +65,7 @@ export const docChannelKey = (key: AuditDocKey): string => `${key.tenantId}::${k
  *  `PostgresRealtimeBus` or replicas will not see each other's mutations. */
 export class InProcessRealtimeBus implements RealtimeBus {
   private readonly listeners = new Map<string, Set<() => void>>();
-  private readonly revocationListeners = new Set<(jti: string, expiresAt: number) => void>();
+  private readonly revocationListeners = new Set<RevocationListener>();
 
   async publishMutation(key: AuditDocKey): Promise<void> {
     const set = this.listeners.get(docChannelKey(key));
@@ -78,11 +87,11 @@ export class InProcessRealtimeBus implements RealtimeBus {
     };
   }
 
-  async publishRevocation(jti: string, expiresAt: number): Promise<void> {
-    for (const listener of [...this.revocationListeners]) listener(jti, expiresAt);
+  async publishRevocation(event: RevocationEvent): Promise<void> {
+    for (const listener of [...this.revocationListeners]) listener(event);
   }
 
-  subscribeRevocation(listener: (jti: string, expiresAt: number) => void): () => void {
+  subscribeRevocation(listener: RevocationListener): () => void {
     this.revocationListeners.add(listener);
     return () => {
       this.revocationListeners.delete(listener);

@@ -53,16 +53,15 @@ describe('Hs256Verifier', () => {
     await expect(v.verify(tok)).rejects.toThrow(/jwt expired/);
   });
 
-  test('honours revocation hook on jti', async () => {
-    const revoked = new Set<string>();
+  test('passes the verified tenant and token id to the revocation hook', async () => {
     const guard: RevocationCheck = {
-      isRevoked: async (jti) => revoked.has(jti),
+      isRevoked: async (jti, tenantId) => tenantId === TENANT && jti === 'jti-1',
     };
     const v = new Hs256Verifier({ secret, revocation: guard });
 
     const tok = signDevToken(secret, { sub: 'alice', tenant_id: TENANT, jti: 'jti-1' });
-    await expect(v.verify(tok)).resolves.toBeDefined();
-    revoked.add('jti-1');
+    const other = signDevToken(secret, { sub: 'alice', tenant_id: 'another-tenant', jti: 'jti-1' });
+    await expect(v.verify(other)).resolves.toBeDefined();
     await expect(v.verify(tok)).rejects.toThrow(/revoked/);
   });
 

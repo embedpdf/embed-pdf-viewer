@@ -12,6 +12,7 @@ import type { Database as Schema } from '../src/db/schema';
 import { StaticKmsKeyring } from '../src/security/kms/adapters/StaticKmsKeyring';
 import { checkDocumentNamesMigration } from './_helpers/document-names-migration';
 import { checkGrantsMigration } from './_helpers/grants-migration';
+import { checkTenantRevocationsMigration } from './_helpers/tenant-revocations-migration';
 import { checkUsageDaysMigration } from './_helpers/usage-days-migration';
 import { checkVersionsByLayerMigration } from './_helpers/versions-by-layer-migration';
 
@@ -127,6 +128,15 @@ describe('migrateDown [sqlite]', () => {
     const db = createSqliteDb({ path: ':memory:' });
     try {
       await checkUsageDaysMigration(db, sqliteMigrations);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  test('migration 055 preserves revocations through upgrade and rollback', async () => {
+    const db = createSqliteDb({ path: ':memory:' });
+    try {
+      await checkTenantRevocationsMigration(db, sqliteMigrations);
     } finally {
       await db.destroy();
     }
@@ -455,6 +465,15 @@ describe.runIf(RUN_PG)('migrateDown [postgres]', () => {
 
       await migrate(db, { source });
       expect((await sessions.findActive(binding, now))?.pdfPermissionsBits).toBe(0xfffffffc);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  test('migration 055 preserves revocations through upgrade and rollback', async () => {
+    const db = await makeDb();
+    try {
+      await checkTenantRevocationsMigration(db, postgresMigrations);
     } finally {
       await db.destroy();
     }

@@ -1,7 +1,9 @@
-import type { Kysely } from 'kysely';
+import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
+import { sql, type Kysely } from 'kysely';
+
+import type { RevocationCheck } from './JwtVerifier';
 import type { Database as Schema } from '../db/schema';
 import type { RealtimeBus } from '../realtime/RealtimeBus';
-import type { RevocationCheck } from './JwtVerifier';
 
 export interface RevokedJtisGuardOptions {
   db: Kysely<Schema>;
@@ -30,21 +32,16 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+function revocationKey(tenantId: string, jti: string): string {
+  if (!tenantId) throw new EngineError(EngineErrorCode.InvalidArg, 'tenantId is required');
+  return JSON.stringify([tenantId, jti]);
+}
+
 /**
  * In-memory LRU front for the `revoked_jtis` table.
  *
- * Hot path: ~99% of tokens are not revoked. We cache the negative
- * answer for `negativeTtlMs` so subsequent requests with the same
- * token (or any token whose jti was recently checked) skip the DB.
- *
- * Cold path: on a cache miss, we ask the DB. If we find the jti in
- * `revoked_jtis`, we cache a positive answer until the token would
- * have expired anyway (so we never re-check a known-revoked jti).
- *
- * Revocation propagates across replicas via the DB (every replica's
- * cache miss eventually hits the table). Set `negativeTtlMs` to a
- * value the security team is comfortable with — a stolen-token
- * window of <= 60s is the industry default.
+ * The database is authoritative. A missed push delays enforcement by
+ * at most the remaining negative cache lifetime on that replica.
  */
 export class RevokedJtisGuard implements RevocationCheck {
   private readonly db: Kysely<Schema>;
@@ -64,79 +61,89 @@ export class RevokedJtisGuard implements RevocationCheck {
     this.realtime = opts.realtime;
     // Remote revocations land in the LRU as positive entries, so the
     // request path on this replica rejects the jti without a DB read.
-    this.realtime?.subscribeRevocation((jti, expiresAt) => {
-      this.put(jti, { revoked: true, expiresAt: Math.max(Date.now() + 1_000, expiresAt) });
+    this.realtime?.subscribeRevocation(({ tenantId, jti, expiresAt }) => {
+      this.cacheRevocation(revocationKey(tenantId, jti), expiresAt);
     });
   }
 
-  async isRevoked(jti: string): Promise<boolean> {
+  async isRevoked(jti: string, tenantId: string): Promise<boolean> {
+    const key = revocationKey(tenantId, jti);
     const now = Date.now();
-    const hit = this.cache.get(jti);
+    const hit = this.cache.get(key);
     if (hit && hit.expiresAt > now) {
       // LRU touch.
-      this.cache.delete(jti);
-      this.cache.set(jti, hit);
+      this.cache.delete(key);
+      this.cache.set(key, hit);
       return hit.revoked;
     }
 
-    // Cold path: ask the DB.
+    // Migration 055 reserves the empty tenant for system blocks with no
+    // recorded owner. These stay effective but tenant writes cannot alter them.
     const row = await this.db
       .selectFrom('revoked_jtis')
-      .select(['jti', 'expires_at'])
+      .select('expires_at')
+      .where('tenant_id', 'in', [tenantId, ''])
       .where('jti', '=', jti)
+      .orderBy('expires_at', 'desc')
+      .limit(1)
       .executeTakeFirst();
     if (row) {
-      // Cache the positive answer until the token's own exp; after
-      // that the token wouldn't pass signature/exp anyway, so the
-      // cache entry becomes irrelevant.
-      this.put(jti, { revoked: true, expiresAt: Math.max(now + 1_000, row.expires_at) });
+      this.cacheRevocation(key, row.expires_at);
       return true;
     }
-    this.put(jti, { revoked: false, expiresAt: now + this.negativeTtlMs });
+    // A revocation may have arrived while the database read was in flight.
+    const current = this.cache.get(key);
+    if (current?.revoked && current.expiresAt > Date.now()) return true;
+    this.put(key, { revoked: false, expiresAt: now + this.negativeTtlMs });
     return false;
   }
 
   /**
-   * Add a `jti` to the denylist. `expiresAt` should be the token's
-   * own `exp` (epoch ms) so the GC sweeper can prune the row once
-   * the token would have expired anyway.
+   * Revoke a tenant's token through its expiry (epoch ms). Returns the
+   * effective expiry, which can only move forward on repeated calls.
    */
   async revoke(input: {
     jti: string;
-    tenantId: string | null;
+    tenantId: string;
     reason?: string;
     expiresAt: number;
-  }): Promise<void> {
+  }): Promise<number> {
     const now = Date.now();
-    await this.db
+    const { tenantId, jti } = input;
+    const key = revocationKey(tenantId, jti);
+    if (!Number.isSafeInteger(input.expiresAt) || input.expiresAt <= now) {
+      throw new EngineError(EngineErrorCode.InvalidArg, 'expiresAt must be in the future');
+    }
+    const row = await this.db
       .insertInto('revoked_jtis')
       .values({
-        jti: input.jti,
-        tenant_id: input.tenantId,
+        jti,
+        tenant_id: tenantId,
         reason: input.reason ?? null,
         revoked_at: now,
         expires_at: input.expiresAt,
       })
       .onConflict((oc) =>
-        oc.column('jti').doUpdateSet({
+        oc.columns(['tenant_id', 'jti']).doUpdateSet({
           revoked_at: now,
           reason: input.reason ?? null,
-          expires_at: input.expiresAt,
+          expires_at: sql<number>`CASE WHEN excluded.expires_at > revoked_jtis.expires_at
+            THEN excluded.expires_at ELSE revoked_jtis.expires_at END`,
         }),
       )
-      .execute();
-    this.put(input.jti, { revoked: true, expiresAt: input.expiresAt });
+      .returning('expires_at')
+      .executeTakeFirstOrThrow();
+    const expiresAt = row.expires_at;
+    this.cacheRevocation(key, expiresAt);
     // After the DB write, never before: a subscriber reacting to the push
     // (an SSE close, a sibling replica's cache fill) must find the row.
     if (this.realtime) {
-      await this.realtime.publishRevocation(input.jti, input.expiresAt).catch(() => undefined);
+      await this.realtime.publishRevocation({ tenantId, jti, expiresAt }).catch(() => undefined);
     }
+    return expiresAt;
   }
 
-  /**
-   * GC: delete rows whose `expires_at` is in the past. Run from the
-   * same background sweeper that handles stale-pending docs.
-   */
+  /** Delete rows whose retention deadline has passed. */
   async gcExpired(now: number = Date.now()): Promise<number> {
     const res = await this.db.deleteFrom('revoked_jtis').where('expires_at', '<', now).execute();
     return Number(res[0]?.numDeletedRows ?? 0);
@@ -147,12 +154,22 @@ export class RevokedJtisGuard implements RevocationCheck {
     this.cache.clear();
   }
 
-  private put(jti: string, entry: CacheEntry): void {
+  private cacheRevocation(key: string, expiresAt: number): void {
+    // Database replies and cross-replica notifications can arrive out of order.
+    const current = this.cache.get(key);
+    this.put(key, {
+      revoked: true,
+      expiresAt: Math.max(Date.now() + 1_000, expiresAt, current?.revoked ? current.expiresAt : 0),
+    });
+  }
+
+  private put(key: string, entry: CacheEntry): void {
+    this.cache.delete(key);
     if (this.cache.size >= this.lruSize) {
       // Evict oldest insertion.
       const oldest = this.cache.keys().next().value as string | undefined;
       if (oldest !== undefined) this.cache.delete(oldest);
     }
-    this.cache.set(jti, entry);
+    this.cache.set(key, entry);
   }
 }
