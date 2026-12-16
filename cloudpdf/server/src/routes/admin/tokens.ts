@@ -17,15 +17,15 @@ import {
   type TenantAccessContext,
 } from '../../app/jwt-plugin';
 import type { SignDevTokenInput } from '../../auth/JwtVerifier';
-import type { RevokedJtisGuard } from '../../auth/RevokedJtisGuard';
 import type { PermissionRegistry } from '../../auth/permission-registry';
+import type { RevokedJtisGuard } from '../../auth/RevokedJtisGuard';
 import { validateTenantScope } from '../../auth/tenant-scope';
 import { isVisitorLayerName, VISITOR_LAYER_PREFIX } from '../../auth/visitor-handle';
 import type { DocumentsRepo } from '../../db/repos/documents.repo';
 import type { FoldersRepo } from '../../db/repos/folders.repo';
 import type { SecurityEventsRepo } from '../../db/repos/security-events.repo';
-import { errorBody } from '../_helpers';
 import { isoTime } from '../../time';
+import { errorBody } from '../_helpers';
 
 export interface AdminTokensRoutesDeps {
   /** Present only when revocation is enabled — gates the revoke route. */
@@ -207,7 +207,7 @@ export async function registerAdminTokensRoutes(
             ? Date.parse(parsed.data.expiresAt)
             : Date.now() + 30 * 24 * 60 * 60 * 1000;
 
-        await guard.revoke({
+        const effectiveExpiry = await guard.revoke({
           jti,
           tenantId: ctx.tenantId,
           reason: parsed.data.reason,
@@ -221,7 +221,7 @@ export async function registerAdminTokensRoutes(
           actor: ctx.sub,
           via: ctx.via,
           ...(parsed.data.reason ? { reason: parsed.data.reason } : {}),
-          expiresAt,
+          expiresAt: effectiveExpiry,
         });
         return reply.code(204).send();
       },

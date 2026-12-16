@@ -212,7 +212,7 @@ export type DocScope = string;
 export type JwtClaimsExtras = Record<string, unknown>;
 
 /**
- * Optional revocation hook: the verifier asks `isRevoked(jti)` after
+ * Optional revocation hook: the verifier asks `isRevoked(jti, tenantId)` after
  * signature verification. Returning `true` causes the verifier to
  * throw — the JWT plugin then turns that into a 401.
  *
@@ -220,7 +220,7 @@ export type JwtClaimsExtras = Record<string, unknown>;
  * with a DB query. Tests pass a sync wrapper.
  */
 export interface RevocationCheck {
-  isRevoked(jti: string): Promise<boolean>;
+  isRevoked(jti: string, tenantId: string): Promise<boolean>;
 }
 
 /**
@@ -553,7 +553,7 @@ async function checkRevocation(
   revocation: RevocationCheck | undefined,
 ): Promise<void> {
   if (!revocation || !claims.jti) return;
-  if (await revocation.isRevoked(claims.jti)) {
+  if (await revocation.isRevoked(claims.jti, claims.tenant_id)) {
     throw new Error('token revoked');
   }
 }

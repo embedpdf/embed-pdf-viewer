@@ -1,10 +1,16 @@
 import { Client } from 'pg';
 
-import { docChannelKey, type RealtimeBus } from './RealtimeBus';
+import {
+  docChannelKey,
+  type RealtimeBus,
+  type RevocationEvent,
+  type RevocationListener,
+} from './RealtimeBus';
 import type { AuditDocKey } from '../db/repos/audit_log.repo';
 
 const CHANNEL = 'cloudpdf_audit_v1';
-const REVOKE_CHANNEL = 'cloudpdf_revoked_v1';
+// Replicas that only understand global ids must never consume a tenant-scoped push.
+const REVOKE_CHANNEL = 'cloudpdf_revoked_v2';
 
 /**
  * Cross-replica doorbell over Postgres LISTEN/NOTIFY — the rendezvous is the
@@ -32,7 +38,7 @@ const REVOKE_CHANNEL = 'cloudpdf_revoked_v1';
  */
 export class PostgresRealtimeBus implements RealtimeBus {
   private readonly listeners = new Map<string, Set<() => void>>();
-  private readonly revocationListeners = new Set<(jti: string, expiresAt: number) => void>();
+  private readonly revocationListeners = new Set<RevocationListener>();
   private client: Client | null = null;
   private closed = false;
   private connecting: Promise<void> | null = null;
@@ -78,11 +84,11 @@ export class PostgresRealtimeBus implements RealtimeBus {
     }
   }
 
-  async publishRevocation(jti: string, expiresAt: number): Promise<void> {
-    await this.notify(REVOKE_CHANNEL, JSON.stringify({ jti, expiresAt }));
+  async publishRevocation(event: RevocationEvent): Promise<void> {
+    await this.notify(REVOKE_CHANNEL, JSON.stringify(event));
   }
 
-  subscribeRevocation(listener: (jti: string, expiresAt: number) => void): () => void {
+  subscribeRevocation(listener: RevocationListener): () => void {
     this.revocationListeners.add(listener);
     return () => {
       this.revocationListeners.delete(listener);
@@ -133,10 +139,11 @@ export class PostgresRealtimeBus implements RealtimeBus {
           if (typeof parsed.tenantId !== 'string' || typeof parsed.docId !== 'string') return;
           this.ring(docChannelKey({ tenantId: parsed.tenantId, docId: parsed.docId }));
         } else if (msg.channel === REVOKE_CHANNEL) {
-          const parsed = JSON.parse(msg.payload) as { jti?: string; expiresAt?: number };
-          if (typeof parsed.jti !== 'string') return;
+          const { tenantId, jti, expiresAt } = JSON.parse(msg.payload) as Partial<RevocationEvent>;
+          if (typeof tenantId !== 'string' || !tenantId || typeof jti !== 'string' || !jti) return;
+          if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt)) return;
           for (const listener of [...this.revocationListeners]) {
-            listener(parsed.jti, typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0);
+            listener({ tenantId, jti, expiresAt });
           }
         }
       } catch (err) {

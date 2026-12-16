@@ -4,6 +4,7 @@ import { sql } from 'kysely';
 import { createPostgresDb } from '../src/db/drivers/postgres';
 import { migrate } from '../src/db/migrator/runner';
 import { postgresMigrations } from '../src/db/migrations/postgres/index';
+import { PostgresRealtimeBus } from '../src/realtime/PostgresRealtimeBus';
 import { runDbConformance } from './_helpers/db-conformance';
 
 /**
@@ -95,6 +96,32 @@ describe.runIf(RUN_PG)('postgres conformance', () => {
 });
 
 describe.runIf(RUN_PG)('postgres driver', () => {
+  test('revocation pushes carry the tenant between replicas and ignore unscoped messages', async () => {
+    const publisher = new PostgresRealtimeBus(connectionString);
+    const receiver = new PostgresRealtimeBus(connectionString);
+    const db = createPostgresDb({ connectionString });
+    const event = {
+      tenantId: 'tenant-push',
+      jti: `push-${process.pid}`,
+      expiresAt: Date.now() + 60_000,
+    };
+    const received = vi.fn();
+    try {
+      // Publishing waits for the receiver's LISTEN connection to be ready.
+      await receiver.publishMutation({ tenantId: event.tenantId, docId: 'ready' }, 1);
+      receiver.subscribeRevocation((message) => {
+        if (message.jti === event.jti) received(message);
+      });
+      const unscoped = JSON.stringify({ jti: event.jti, expiresAt: event.expiresAt });
+      await sql`SELECT pg_notify('cloudpdf_revoked_v2', ${unscoped})`.execute(db);
+      await publisher.publishRevocation(event);
+      await vi.waitFor(() => expect(received).toHaveBeenCalledWith(event));
+      expect(received).toHaveBeenCalledTimes(1);
+    } finally {
+      await Promise.all([db.destroy(), publisher.close(), receiver.close()]);
+    }
+  });
+
   // A database restart, a failover or `pg_terminate_backend` ends an idle
   // pooled connection with error 57P01. The pool re-emits that on itself,
   // and with no listener there it is an uncaught exception: it crashes a

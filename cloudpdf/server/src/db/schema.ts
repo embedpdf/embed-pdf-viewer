@@ -487,11 +487,6 @@ export interface SchemaMigrationsTable {
 }
 
 /**
- * Per-token denylist consulted on every authenticated
- * request. Fronted by `RevokedJtisGuard`'s in-memory LRU so the DB
- * round-trip happens only on cache misses.
- */
-/**
  * An upload token's uses (migration 048): how many documents it has
  * started. Init takes one atomically before it makes the document, so
  * concurrent inits can't start more than the token's `max_files`.
@@ -506,16 +501,17 @@ export interface UploadTokenUsesTable {
   expires_at: number;
 }
 
+/** Tenant-scoped denylist consulted on a cache miss by `RevokedJtisGuard`. */
 export interface RevokedJtisTable {
-  /** Opaque token id; PK. */
+  /** Opaque token id, unique within the tenant. */
   jti: string;
-  /** Tenant context for audit; nullable for system-issued tokens. */
-  tenant_id: string | null;
+  /** Part of the primary key. Only migrated system revocations have an empty tenant. */
+  tenant_id: string;
   /** Short reason: `manual`, `password-rotation`, `compromise`, ... */
   reason: string | null;
   /** Unix epoch ms. */
   revoked_at: number;
-  /** Unix epoch ms — same as the token's `exp`, used by GC sweeper. */
+  /** Latest requested retention deadline in epoch milliseconds. */
   expires_at: number;
 }
 

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { toPageRef } from '@embedpdf/engine-core/runtime';
 import { API_VERSION } from '@embedpdf/engine-core/wire';
 import type { FastifyInstance } from 'fastify';
@@ -13,12 +13,14 @@ import {
   migrate,
   sqliteMigrations,
   FsObjectStore,
+  RevokedJtisGuard,
   signDevToken,
   StorageKeys,
   type AppBundle,
   type DbSchema,
 } from '../src/index';
 import { buildAppForTesting } from '../src/app/buildApp';
+import { nameKeyOf } from '../src/db/names';
 import { InProcessRealtimeBus } from '../src/realtime/RealtimeBus';
 import { createValidTestLicenseGate } from '../src/licensing/testing';
 import { appliedResult, postChange } from './_helpers/changes';
@@ -380,7 +382,11 @@ describe('GET /events — the SSE half of the document event stream', () => {
     await sse.open(`${fx.baseUrl}/v1/docs/${docId}/layers/${layerName}/events`, token);
 
     // Revocation pushed on the bus (any replica) → the open stream closes.
-    await fx.bus.publishRevocation('jti-revoke-me', Date.now() + 60_000);
+    await fx.bus.publishRevocation({
+      tenantId,
+      jti: 'jti-revoke-me',
+      expiresAt: Date.now() + 60_000,
+    });
 
     await sse.waitFor(1);
     expect(sse.events[0].event).toBe('auth-revoked');
@@ -389,10 +395,50 @@ describe('GET /events — the SSE half of the document event stream', () => {
     await sse.close();
   });
 
-  test('revoking a DIFFERENT jti leaves the stream open (events keep flowing)', async () => {
+  test.each([
+    ['tenant-sse', 'jti-someone-else'],
+    ['another-tenant', 'jti-innocent'],
+  ])(
+    'a revocation outside the stream’s tenant and token pair (%s, %s) leaves it open',
+    async (revokedTenant, revokedId) => {
+      const tenantId = 'tenant-sse';
+      const docId = 'docsse006';
+      const layerName = 'alice';
+      await seedDocument(fx, tenantId, docId, { pageCount: 3 });
+      const token = signDevToken(SECRET, {
+        sub: 'user-1',
+        tenant_id: tenantId,
+        doc_id: docId,
+        layer_name: layerName,
+        scope: ['*'],
+        jti: 'jti-innocent',
+      });
+
+      const sse = new SseCollector();
+      await sse.open(`${fx.baseUrl}/v1/docs/${docId}/layers/${layerName}/events`, token);
+      await fx.bus.publishRevocation({
+        tenantId: revokedTenant,
+        jti: revokedId,
+        expiresAt: Date.now() + 60_000,
+      });
+
+      // The stream must still deliver mutations afterwards.
+      appliedResult(
+        await postChange({ baseUrl: fx.baseUrl, docId, layerName, token }, [
+          { type: 'pages.rotate', pages: [1].map(toPageRef), rotation: 90 },
+        ]),
+      );
+      await sse.waitFor(1);
+      expect(sse.events[0].event).toBe('mutation');
+      await sse.close();
+    },
+  );
+
+  test('a heartbeat after a missed push closes only the revoked tenant’s stream', async () => {
     const tenantId = 'tenant-sse';
-    const docId = 'docsse006';
+    const docId = 'docsse-heartbeat';
     const layerName = 'alice';
+    const jti = 'heartbeat-id';
     await seedDocument(fx, tenantId, docId, { pageCount: 3 });
     const token = signDevToken(SECRET, {
       sub: 'user-1',
@@ -400,22 +446,38 @@ describe('GET /events — the SSE half of the document event stream', () => {
       doc_id: docId,
       layer_name: layerName,
       scope: ['*'],
-      jti: 'jti-innocent',
+      jti,
     });
-
     const sse = new SseCollector();
-    await sse.open(`${fx.baseUrl}/v1/docs/${docId}/layers/${layerName}/events`, token);
-    await fx.bus.publishRevocation('jti-someone-else', Date.now() + 60_000);
+    // A replica sharing the database but without a working push channel.
+    const remote = new RevokedJtisGuard({ db: fx.db });
+    const heartbeat = async () => {
+      fx.bundle.revokedJtisGuard!.clearCache();
+      await vi.advanceTimersByTimeAsync(25_000);
+    };
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await sse.open(`${fx.baseUrl}/v1/docs/${docId}/layers/${layerName}/events`, token);
+      const expiresAt = Date.now() + 120_000;
+      await remote.revoke({ tenantId: 'other-tenant', jti, expiresAt });
+      await heartbeat();
+      appliedResult(
+        await postChange({ baseUrl: fx.baseUrl, docId, layerName, token }, [
+          { type: 'pages.rotate', pages: [1].map(toPageRef), rotation: 90 },
+        ]),
+      );
+      await sse.waitFor(1);
+      expect(sse.events[0].event).toBe('mutation');
 
-    // The stream must still deliver mutations afterwards.
-    appliedResult(
-      await postChange({ baseUrl: fx.baseUrl, docId, layerName, token }, [
-        { type: 'pages.rotate', pages: [1].map(toPageRef), rotation: 90 },
-      ]),
-    );
-    await sse.waitFor(1);
-    expect(sse.events[0].event).toBe('mutation');
-    await sse.close();
+      await remote.revoke({ tenantId, jti, expiresAt });
+      await heartbeat();
+      await sse.waitFor(2);
+      expect(sse.events[1].event).toBe('auth-revoked');
+      await sse.waitForEnd();
+    } finally {
+      vi.useRealTimers();
+      await sse.close();
+    }
   });
 
   test('the manifest publishes auditHead — the gapless subscribe cursor', async () => {
@@ -566,6 +628,7 @@ async function buildFixture(): Promise<Fixture> {
     cacheRoot,
     cacheMaxBytes: 1024 * 1024,
     realtimeBus: bus,
+    enableRevocation: true,
   });
   const addr = await bundle.app.listen({ host: '127.0.0.1', port: 0 });
   const baseUrl = typeof addr === 'string' ? addr : `http://127.0.0.1:${addr}`;
@@ -621,6 +684,9 @@ async function seedDocument(
     .values({
       id: docId,
       tenant_id: tenantId,
+      name: docId,
+      name_key: nameKeyOf(docId),
+      encryption_state: 'unknown',
       state: 'ready',
       base_sha: sha,
       storage_size_bytes: bytes.byteLength,
