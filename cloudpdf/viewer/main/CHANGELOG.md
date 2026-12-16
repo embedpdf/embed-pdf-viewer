@@ -1,5 +1,11 @@
 # @cloudpdf/viewer
 
+## 3.8.0
+
+### Minor Changes
+
+- [#1254](https://github.com/embedpdf/embed-pdf-viewer/pull/1254) by [@bobsingor](https://github.com/bobsingor) – Give a `documents` entry an `identity` of its own: it replaces the viewer's `identity` for that document, and a grant takes it as the visitor's answers.
+
 ## 3.7.0
 
 ## 3.6.0
