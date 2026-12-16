@@ -83,8 +83,10 @@ export interface ClientDocumentSync extends SyncView {
    * called. A write asked for before, still running, is not sent to it:
    * `snapshot()` covers it. A write still running when it stops is sent to
    * it, so a call can come after the stop, and `close()` resolves after the
-   * last call. Like `snapshot()`, needs `doc.annotate.read` and
-   * `doc.download` for the bytes in the records.
+   * last call. The stop function ends this call's listening alone: called
+   * again it does nothing, also when the same function listens again by
+   * then. Like `snapshot()`, needs `doc.annotate.read` and `doc.download`
+   * for the bytes in the records.
    */
   onChange(handler: SyncChangeHandler): () => void;
   /**

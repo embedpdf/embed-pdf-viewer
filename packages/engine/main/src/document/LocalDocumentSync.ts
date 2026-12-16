@@ -75,6 +75,8 @@ export class LocalSyncTable {
    * stops, so a job keeps the handlers that listened as it was asked for.
    */
   private listeners: readonly SyncChangeHandler[] = [];
+  /** One entry for each `onChange` call still listening. */
+  private listenings: readonly { readonly handler: SyncChangeHandler }[] = [];
   /** The local writes answered and not sent yet, by `opId`, in the order they were answered. */
   private readonly unsent = new Map<string, AnsweredWrite>();
   private readonly stopListening: () => void;
@@ -90,12 +92,21 @@ export class LocalSyncTable {
     this.stopListening = hub.subscribe((event) => this.published(event));
   }
 
-  /** `handler` gets the records of each write asked for from now until it stops. */
+  /**
+   * `handler` gets the records of each write asked for from now until it stops. The stop
+   * function ends this call's listening alone: the same function may be listening again by
+   * then, from another call, and keeps listening.
+   */
   onChange(handler: SyncChangeHandler): () => void {
-    if (!this.listeners.includes(handler)) this.listeners = [...this.listeners, handler];
-    return () => {
-      this.listeners = this.listeners.filter((listener) => listener !== handler);
-    };
+    const listening = { handler };
+    this.listen([...this.listenings, listening]);
+    return () => this.listen(this.listenings.filter((other) => other !== listening));
+  }
+
+  /** A function that listens more than once is called once for a write. */
+  private listen(listenings: readonly { readonly handler: SyncChangeHandler }[]): void {
+    this.listenings = listenings;
+    this.listeners = [...new Set(listenings.map(({ handler }) => handler))];
   }
 
   /** Register before checking for existing work so a commit cannot fall between. */
@@ -203,7 +214,7 @@ export class LocalSyncTable {
     this.senders.clear();
     for (const write of this.unsent.values()) this.deliver(write);
     this.unsent.clear();
-    this.listeners = [];
+    this.listen([]);
   }
 
   /**

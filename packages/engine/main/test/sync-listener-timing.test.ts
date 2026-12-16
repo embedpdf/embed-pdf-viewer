@@ -409,6 +409,39 @@ describe.each(['wasm', 'native'] as const)('doc.sync on %s: where a handler ends
     await Promise.all(running);
   });
 
+  test('a second close() resolves after the write is handed over, as the first does', async () => {
+    const doc = await openCopy('closing-twice', own);
+    const got: SyncChange[] = [];
+    clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const running = doc.page(pageRef).annotations.create(circle('asked before both'));
+    const first = doc.close();
+    await doc.close();
+    expect(contentsOf(got)).toEqual([['asked before both']]);
+    await first;
+    await running;
+  });
+
+  test('a close() no longer waited for still closes, and hands the running write over', async () => {
+    const doc = await openCopy('closing-cancelled', own);
+    const got: SyncChange[] = [];
+    clientSync(doc).onChange((change) => {
+      got.push(change);
+    });
+    const running = doc.page(pageRef).annotations.create(circle('asked before the cancel'));
+    const closing = doc.close();
+    closing.abort(new Error('stopped waiting'));
+    await expect(closing).rejects.toThrow('stopped waiting');
+    await expect(running).resolves.toMatchObject({
+      annotation: { contents: 'asked before the cancel' },
+    });
+    // The close went on: a later call joins it, and resolves after the handler has the write.
+    await doc.close();
+    expect(contentsOf(got)).toEqual([['asked before the cancel']]);
+    await expect(doc.pages.list()).rejects.toMatchObject({ code: 'DocNotOpen' });
+  });
+
   test('close() does not wait for what a handler returns', async () => {
     const doc = await openCopy('slow-handler', own);
     let finish!: () => void;
@@ -426,6 +459,44 @@ describe.each(['wasm', 'native'] as const)('doc.sync on %s: where a handler ends
     finish();
     await settled();
     expect(sent).toBe(true);
+  });
+
+  test('a stop called again leaves the same function listening, when it was added again', async () => {
+    const doc = await openCopy('stop-again', own);
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    const got: SyncChange[] = [];
+    const handler = (change: SyncChange) => {
+      got.push(change);
+    };
+    const stop = clientSync(doc).onChange(handler);
+    stop();
+    clientSync(doc).onChange(handler);
+    stop();
+    await page.annotations.update(square, { contents: 'after both stops' });
+    await settled();
+    expect(contentsOf(got)).toEqual([['after both stops']]);
+    await doc.close();
+  });
+
+  test('a function added twice gets a write once, and listens until both have stopped', async () => {
+    const doc = await openCopy('added-twice', own);
+    const page = doc.page(pageRef);
+    const square = await refAt(doc, SQUARE);
+    const got: SyncChange[] = [];
+    const handler = (change: SyncChange) => {
+      got.push(change);
+    };
+    const stopFirst = clientSync(doc).onChange(handler);
+    const stopSecond = clientSync(doc).onChange(handler);
+    await page.annotations.update(square, { contents: 'both listen' });
+    stopFirst();
+    await page.annotations.update(square, { contents: 'one listens' });
+    stopSecond();
+    await page.annotations.update(square, { contents: 'none listens' });
+    await settled();
+    expect(contentsOf(got)).toEqual([['both listen'], ['one listens']]);
+    await doc.close();
   });
 
   test('stopping twice, or after the document closed, does nothing', async () => {
