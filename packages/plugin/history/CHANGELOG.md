@@ -1,5 +1,7 @@
 # @embedpdf/plugin-history
 
+## 3.8.0
+
 ## 3.7.0
 
 ### Patch Changes

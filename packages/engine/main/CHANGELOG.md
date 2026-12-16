@@ -1,5 +1,21 @@
 # @embedpdf/engine
 
+## 3.8.0
+
+### Minor Changes
+
+- [#1253](https://github.com/embedpdf/embed-pdf-viewer/pull/1253) by [@bobsingor](https://github.com/bobsingor) – Import `SyncAuthor` directly from `@embedpdf/engine` when passing a writer to `sync.apply()`. The package also exports `ResourceId`, `AnnotationResourceRole`, `AnnotationReplyType`, `BundleLimits`, `SyncCheckpointHeader` and `BaseVersionInfo`.
+
+- [#1251](https://github.com/embedpdf/embed-pdf-viewer/pull/1251) by [@bobsingor](https://github.com/bobsingor) – Use `splitSyncSnapshot` to split large annotation snapshots before encoding or applying them. Each part preserves record order and includes the files and images it needs. Trusted client snapshot objects passed directly to `sync.apply` now have a limit of 2,000 distinct resources and 50 MiB of resource bytes per call.
+
+### Patch Changes
+
+- [#1254](https://github.com/embedpdf/embed-pdf-viewer/pull/1254) by [@bobsingor](https://github.com/bobsingor) – Send an annotation change to its `sync.onChange` handler when the handler stops, or the document closes, while the change is still running. A handler now gets every change asked for while it listened, and `close()` resolves after the last one is handed over.
+
+  A handler can be called after its stop function, for a change asked for before. Each call still comes before the change's own promise resolves.
+
+  Every `close()` of a document now shares one close: a second call resolves when the first does, and a caller that stops waiting leaves the close running, so the changes asked for before it are still handed over. The stop function `onChange` returns ends its own call alone: called again it does nothing, also when the same function listens again by then.
+
 ## 3.7.0
 
 ### Minor Changes

@@ -1,5 +1,19 @@
 # @cloudpdf/server
 
+## 3.8.0
+
+### Patch Changes
+
+- [#1257](https://github.com/embedpdf/embed-pdf-viewer/pull/1257) by [@bobsingor](https://github.com/bobsingor) – Fix HTTP 500 errors when opening password-protected PDFs on PostgreSQL with a correct password. Run `cloudpdf-server migrate up` to apply migration 054, which lets password sessions store the full 32-bit PDF permission mask.
+
+- [#1258](https://github.com/embedpdf/embed-pdf-viewer/pull/1258) by [@bobsingor](https://github.com/bobsingor) – Scope JWT revocations and live stream closures to the token's tenant. The server
+  rejects past expiry times and preserves the longest expiry on repeated revocations.
+
+  Stop older replicas before applying migration 055 with `cloudpdf-server migrate up`,
+  then start the updated server. Direct guard callers must pass
+  `isRevoked(jti, tenantId)`. Custom realtime buses now carry
+  `{ tenantId, jti, expiresAt }` on revocation.
+
 ## 3.7.0
 
 ### Patch Changes

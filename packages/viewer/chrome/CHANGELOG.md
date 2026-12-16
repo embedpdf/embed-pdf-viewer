@@ -1,5 +1,11 @@
 # @embedpdf/viewer-chrome
 
+## 3.8.0
+
+### Minor Changes
+
+- [#1254](https://github.com/embedpdf/embed-pdf-viewer/pull/1254) by [@bobsingor](https://github.com/bobsingor) – `ViewerCustomization` gains `sync` and `annotationNamePrefix`, which `FullViewer` gives every document it opens, and the package exports `clientSync`, `serverSync` and the types of a sync connection.
+
 ## 3.7.0
 
 ## 3.6.0

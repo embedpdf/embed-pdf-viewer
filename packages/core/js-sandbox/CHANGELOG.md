@@ -1,5 +1,7 @@
 # @embedpdf/core-js-sandbox
 
+## 3.8.0
+
 ## 3.7.0
 
 ## 3.6.0
