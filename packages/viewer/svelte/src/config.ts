@@ -13,6 +13,7 @@ const LIVE_KEYS: Readonly<Record<LiveConfigKey, true>> = {
   disable: true,
   readOnly: true,
   fetch: true,
+  sync: true,
   appState: true,
 };
 
@@ -29,6 +30,7 @@ export function liveConfigOf(config: Partial<Record<LiveConfigKey, unknown>>) {
     disable: config.disable,
     readOnly: config.readOnly,
     fetch: config.fetch,
+    sync: config.sync,
   };
 }
 

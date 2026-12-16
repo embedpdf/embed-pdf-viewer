@@ -34,6 +34,19 @@ creates the kernel in the browser when it mounts, never on the server, starts
 it, and destroys it when it goes away. The engine and the plugins are read
 once.
 
+The viewer's own settings (`identity`, `scope`, `sync`, `annotationNamePrefix`,
+`accent`, `page`) follow its props through `viewerSettingsOf()`: a prop left out
+is its default, and a value that is the same changes nothing. They reach the
+kernel before the effects of the update that brought them, so a child that opens
+a document in an effect opens it with them. A prop that is a
+function is read when it is called, so one written inline is no change: each
+download calls the latest `fetch`, and `createSyncFollower()` keeps one `sync`
+connection per order, whose `connect` is the latest one given. A document keeps
+the `connect` it read as it started to open, as it keeps its `identity` and
+`scope`: what the app gives while it opens is for the documents opened later. On
+Angular the config is read once, and `EpdfViewer.updateSettings()` changes the
+settings later.
+
 ### One change stream, read through the framework
 
 The kernel has one change stream. Each adapter turns it into what its framework
@@ -205,6 +218,9 @@ proving it as an app would read it: "Vue and Svelte: finishing and proving
 
 React is the reference, so it has no mapping to follow.
 
+- Publish the viewer's settings and callbacks together in a layout effect. Calling
+  the sync follower during render would give the displayed viewer a connection
+  from a render that can still suspend or be discarded.
 - A feature is `src/<plugin>.tsx` (or `.ts` without components).
 - `src/runtime.tsx` binds the kernel: `useKernelValue`, `useCapability`,
   `useSelector`, `useOptionalSelector` (a fallback without a document) and

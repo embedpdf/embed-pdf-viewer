@@ -16,6 +16,7 @@ import type { PageMirror, PageMirrorSpec } from './page-mirror';
 import type { SerialQueue } from './serial-queue';
 import type { NoSettings, Settings, SettingsDeclaration } from './settings';
 import type { PluginErrorInfo } from './errors';
+import type { ViewerSync } from './sync-connection';
 import type {
   DocumentHandle,
   Engine,
@@ -550,9 +551,10 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
   /**
    * Register what this plugin holds back from the engine, such as text typed a moment ago or
    * the writes in its write queue (`() => queue.idle()`). Before anything reads the whole
-   * document (`documents.download()`, `downloadLayer()`), the kernel calls every plugin's `flush` and
-   * waits for it: send what's held back, and resolve once the engine has it. Document-scoped
-   * plugins only; unregistered when the instance closes. The rules are in
+   * document (`documents.download()`, `downloadLayer()`), and before a document that tracks
+   * annotation records closes, the kernel calls every plugin's `flush` and waits for it: send
+   * what's held back, and resolve once the engine has it. Document-scoped plugins only;
+   * unregistered when the instance closes. The rules are in
    * `docs/conventions/state-and-sync.md`.
    */
   onSettle(flush: (signal: AbortSignal) => Promise<void> | void): void;
@@ -746,8 +748,21 @@ export type HostFetch = (
   arrayBuffer(): Promise<ArrayBuffer>;
 }>;
 
-/** Options for opening a document: the tab (`name`, `activate`), the engine's `OpenOptions`, and a `signal`. */
-export type OpenDocumentOptions = OpenOptions & {
+/**
+ * Options for opening a document: the tab (`name`, `activate`), the engine's `OpenOptions`, and
+ * a `signal`. `sync` also takes a connection (`clientSync()`, `serverSync()`): the engine gets
+ * its order, and the viewer connects the document as it opens.
+ */
+export type OpenDocumentOptions = Omit<OpenOptions, 'sync'> & {
+  /**
+   * Track annotation changes as records, to exchange with other devices or a server: the
+   * engine's order alone (`'client'`, `'server'`), or the order with how the app connects each
+   * open document (`clientSync()`, `serverSync()`). Left out, the document takes the viewer's
+   * `sync` (`kernel.getSettings().sync`); `null` for none, even when the viewer has one. The
+   * local engine only. A document opened with it finishes the edits already made before it
+   * closes.
+   */
+  readonly sync?: ViewerSync;
   /** Make it the active document; true unless given. */
   readonly activate?: boolean;
   /** The name its tab shows. */

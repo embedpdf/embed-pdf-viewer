@@ -34,6 +34,16 @@ export type {
 } from './plugin-settings';
 // The prop types a delivery needs to speak FullViewer's contract.
 export type { Engine, EngineFactory, Identity, InitialDocument } from '@embedpdf/react/runtime';
+// Annotation sync: what the `sync` config takes, and what its `connect` gets and returns.
+export { clientSync, serverSync } from '@embedpdf/react/runtime';
+export type {
+  ClientSyncConnection,
+  ServerSyncConnection,
+  SyncCleanup,
+  SyncConnect,
+  SyncDocument,
+  ViewerSync,
+} from '@embedpdf/react/runtime';
 
 // ── the viewer in code + the public capability tokens ────────────────────────
 // `get(name)` and `get(Token)` return each plugin's public lens verbatim —

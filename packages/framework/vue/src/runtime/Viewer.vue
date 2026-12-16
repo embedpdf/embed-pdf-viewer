@@ -2,12 +2,13 @@
   <Viewer>: owns the kernel. It creates and starts the kernel when it mounts
   (never on the server) and destroys it when it unmounts; the components inside
   read it through composables. `engine`, `plugins` and `initialDocuments` are
-  read once; `identity`, `scope`, `accent` and `page` are the viewer's settings
-  and follow the props, and each download calls the latest `fetch`.
+  read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `accent` and
+  `page` are the viewer's settings and follow the props, and each download calls
+  the latest `fetch`.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, toRaw, watch } from 'vue';
-import { createKernel, isLocalEngine, viewerSettingsOf } from '@embedpdf/core';
+import { createKernel, createSyncFollower, isLocalEngine, viewerSettingsOf } from '@embedpdf/core';
 import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import type {
   AnyPlugin,
@@ -19,6 +20,7 @@ import type {
   Kernel,
   ViewerPageSettings,
   ViewerSettings,
+  ViewerSync,
 } from '@embedpdf/core';
 import { devWarn } from '../dev';
 import { provideViewer } from './kernel';
@@ -50,6 +52,21 @@ const props = defineProps<{
    * documents opened after them, as `identity`.
    */
   scope?: readonly string[] | null;
+  /**
+   * Annotation sync for every document opened without a `sync` of its own (which replaces
+   * this one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)`
+   * or `serverSync(connect)` to connect each document to your transport as it opens. A new
+   * connection at every render is fine: each document is connected by the `connect` given as
+   * it started to open, and open documents keep their connection. Changing the order reaches
+   * the documents opened after it. Left out or `null`: no sync.
+   */
+  sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Left out or
+   * `null`: no prefix.
+   */
+  annotationNamePrefix?: string | null;
   /** The color every part without a color of its own follows. CSS `--epdf-accent` wins over it. */
   accent?: string;
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
@@ -80,6 +97,9 @@ defineSlots<{
   error?(props: { error: unknown }): unknown;
 }>();
 
+// A new `sync` connection at each render: the setting keeps one, whose `connect` is the latest.
+const followSync = createSyncFollower();
+
 /**
  * The viewer's settings as the props give them: a prop left out is its
  * default. Values reach the kernel raw: a reactive copy would be another object
@@ -89,6 +109,8 @@ const settingsOf = (): ViewerSettings =>
   viewerSettingsOf({
     identity: toRaw(props.identity),
     scope: toRaw(props.scope),
+    sync: followSync(toRaw(props.sync)),
+    annotationNamePrefix: props.annotationNamePrefix,
     accent: props.accent,
     page: toRaw(props.page),
   });
@@ -209,6 +231,8 @@ onUnmounted(() => teardown?.());
 
 // Props compare by value: an inline `:page="{ shadow: 'none' }"` is a new
 // object on every render, and settings that didn't change change nothing.
+// A watcher of this component runs before its children's, so a child that opens a document as
+// its own props change opens it with the settings that came with them.
 watch(settingsOf, (settings) => kernel.value?.updateSettings(settings));
 
 defineExpose({

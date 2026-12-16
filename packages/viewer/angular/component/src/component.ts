@@ -15,8 +15,8 @@
  * inside the next one. On the server it renders the empty element, and the viewer starts in the
  * browser: nothing here, or in the viewer it imports, touches the DOM when imported.
  *
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `fetch` and `appState` follow their inputs: the element
- * changes them in place. Every other key is read once, when the viewer starts; a later change is ignored
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `fetch`, `sync` and `appState` follow their inputs:
+ * the element changes them in place. Every other key is read once, when the viewer starts; a later change is ignored
  * (development warns once), and a new `@if` branch mounts a new viewer with it.
  */
 import { isPlatformBrowser, NgTemplateOutlet } from '@angular/common';
@@ -72,6 +72,7 @@ const LIVE_KEYS: readonly LiveConfigKey[] = [
   'disable',
   'readOnly',
   'fetch',
+  'sync',
   'appState',
 ];
 
@@ -310,6 +311,7 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
     element.disable = config.disable;
     element.readOnly = config.readOnly;
     element.fetch = config.fetch;
+    element.sync = config.sync;
     element.appState = config.appState;
     if (this.warned || !isDevMode()) return;
     const key = changedReadOnceKey(this.started.config, config);

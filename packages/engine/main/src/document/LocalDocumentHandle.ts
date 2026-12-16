@@ -220,7 +220,7 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
       close: () => {
         closed = true;
         engineFontListeners?.delete(engineFontsChanged);
-        sync?.close();
+        sync?.closing();
       },
       withFacts: new Map(),
     };
@@ -445,16 +445,14 @@ export class LocalDocumentHandle implements LocalDocumentHandleContract {
     const submission = this.queue.enqueue<WorkerResultPayload>({
       buildPack: (jobId: JobId) => wirePack({ kind: 'close', effect: 'close', jobId, docId }),
     });
-    if (writer) {
-      // Cancelling one caller must not cancel the shared close or turn a failed flush into success.
-      const done = (this.doc.closing = submission.then(() => undefined));
-      return AbortablePromise.run(() => done);
-    }
-    return AbortablePromise.run<void>(async (signal) => {
-      const onAbort = () => submission.abort(signal.reason);
-      if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
-      await submission;
-    });
+    // The worker answers the writes asked for before the close first: what
+    // they sent is handed to the sync's handlers before the close resolves.
+    // Every caller shares this one close. A caller that stops waiting leaves it
+    // running, so no write is left without its handlers and a flush that failed
+    // stays a failure; a second call resolves when the first does.
+    const done = (this.doc.closing = submission
+      .finally(() => this.doc.sync?.close())
+      .then(() => undefined));
+    return AbortablePromise.run(() => done);
   }
 }

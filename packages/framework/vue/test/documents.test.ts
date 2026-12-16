@@ -1,7 +1,9 @@
-import { h, nextTick, ref } from 'vue';
+import { defineComponent, h, nextTick, ref, watch } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, mount } from '@vue/test-utils';
+import { clientSync } from '@embedpdf/core';
 import type { DocumentHandle, DocumentInfo, Engine, Kernel } from '@embedpdf/core';
+import { LOCAL_ENGINE_BRAND } from '@embedpdf/core/testing';
 import {
   DocumentGate,
   DocumentScope,
@@ -247,6 +249,118 @@ describe('the Viewer’s own settings', () => {
     await settle();
     expect(latest(accents)).toBe('#3858e9');
     expect(kernel!.getSettings().scope).toBeNull();
+  });
+
+  it('reach the kernel before the watchers of the update that brought them', async () => {
+    const engine = {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+    // Opens the document its prop names, from a watcher.
+    const Opener = defineComponent({
+      props: { id: String },
+      setup(props) {
+        const documents = useDocuments();
+        watch(
+          () => props.id,
+          (id) => {
+            if (id !== undefined) void documents.open(bytesInput(id));
+          },
+        );
+        return () => h('span', { 'data-testid': 'probe' });
+      },
+    });
+    const userId = ref<string | null>(null);
+    const id = ref<string>();
+    const App = defineComponent(
+      () => () =>
+        h(
+          Viewer,
+          {
+            engine: engine as unknown as Engine,
+            plugins,
+            identity: userId.value === null ? null : { userId: userId.value },
+          },
+          { default: () => h(Opener, { id: id.value }) },
+        ),
+    );
+    const wrapper = mount(App);
+    await until(() => wrapper.find('[data-testid="probe"]').exists());
+
+    // Who the user is and which document they open, in one update.
+    userId.value = 'u2';
+    id.value = 'a';
+    await until(() => engine.open.mock.calls.length > 0);
+    expect(engine.open.mock.calls[0][1]).toEqual({ identity: { userId: 'u2' } });
+  });
+
+  it('take a new sync connection at every render: the same setting, and the latest connect for a document', async () => {
+    let kernel: Kernel | null = null;
+    const connected: string[] = [];
+    // A local engine's documents, which track records in client order.
+    const engine = {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          [LOCAL_ENGINE_BRAND]: true,
+          sync: { order: 'client', onChange: () => () => {} },
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+    const syncFor = (room: string) => clientSync(({ id }) => void connected.push(`${room}: ${id}`));
+    const wrapper = mount(Viewer, {
+      props: {
+        engine: engine as unknown as Engine,
+        plugins,
+        sync: syncFor('first'),
+        annotationNamePrefix: 'dana:',
+        onReady: (ready: Kernel) => {
+          kernel = ready;
+        },
+      },
+      slots: { default: () => h('span', { 'data-testid': 'probe' }) },
+    });
+    await until(() => wrapper.find('[data-testid="probe"]').exists());
+    const sync = kernel!.getSettings().sync;
+    const changes = vi.fn();
+    kernel!.onSettingsChanged(changes);
+
+    await wrapper.setProps({ sync: syncFor('second') });
+    await wrapper.setProps({ sync: syncFor('third') });
+    await settle();
+    expect(changes).not.toHaveBeenCalled();
+    expect(kernel!.getSettings().sync).toBe(sync);
+
+    await kernel!.documents.open(bytesInput('a'));
+    expect(connected).toEqual(['third: a']);
+    expect(engine.open.mock.calls[0][1]).toEqual({ sync: 'client', annotationNamePrefix: 'dana:' });
+
+    // The props left out are their defaults: no sync, no prefix.
+    await wrapper.setProps({ sync: undefined, annotationNamePrefix: undefined });
+    await settle();
+    expect(kernel!.getSettings().sync).toBeNull();
+    expect(kernel!.getSettings().annotationNamePrefix).toBeNull();
   });
 
   it('gives a ref for every setting without a selector', async () => {

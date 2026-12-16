@@ -27,13 +27,16 @@ import {
   useContext,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 import {
   DocumentsToken,
+  VIEWER_DEFAULTS,
   createKernel,
+  createSyncFollower,
   documentState,
   documentsState,
   isLocalEngine,
@@ -59,6 +62,7 @@ import type {
   PageInfo,
   ViewerPageSettings,
   ViewerSettings,
+  ViewerSync,
 } from '@embedpdf/core';
 // Pure coordinate math from the geometry base — not from stage-core. The
 // PageContext seam stays stage-agnostic (it must also serve standalone PageView).
@@ -360,8 +364,8 @@ export function usePageList(): readonly PageInfo[] {
 }
 
 /**
- * The viewer's own settings (`<Viewer identity scope accent page>`), or the
- * value `select` picks from them: the accent every part without a color of its
+ * The viewer's own settings (`<Viewer identity scope sync annotationNamePrefix accent page>`),
+ * or the value `select` picks from them: the accent every part without a color of its
  * own follows, and how pages look. What paints a page or an accent reads it
  * here, through `paint()` from `@embedpdf/web`, so a CSS variable still wins.
  */
@@ -423,6 +427,21 @@ export interface ViewerProps {
    * everything. Changes reach the documents opened after them, as `identity`.
    */
   scope?: readonly string[] | null;
+  /**
+   * Annotation sync for every document opened without a `sync` of its own (which replaces
+   * this one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)`
+   * or `serverSync(connect)` to connect each document to your transport as it opens. Written
+   * inline it is fine: each document is connected by the `connect` given as it started to
+   * open, and open documents keep their connection. Changing the order reaches the documents
+   * opened after it. Left out or `null`: no sync.
+   */
+  sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Left out or
+   * `null`: no prefix.
+   */
+  annotationNamePrefix?: string | null;
   /** The color every part without a color of its own follows. CSS `--epdf-accent` wins over it. */
   accent?: string;
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
@@ -435,6 +454,9 @@ export interface ViewerProps {
   fetch?: HostFetch;
   children?: React.ReactNode;
 }
+
+/** Layout effects in the browser; on the server, where effects never run, the plain kind. */
+const useBrowserLayoutEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 
 type BootState =
   | { phase: 'booting'; kernel: Kernel | null }
@@ -479,6 +501,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     onReady,
     identity,
     scope,
+    sync,
+    annotationNamePrefix,
     accent,
     page,
     fetch: ownFetch,
@@ -490,11 +514,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   // changed engine/plugins identity cannot mean "rebuild the workspace" —
   // that would silently drop every open document. Capture once, warn in dev.
   const initial = useRef({ engine, plugins, initialDocuments });
-  // The viewer's settings follow the props. The first ones go to the kernel when it's
-  // created, so the initial documents open with them; later ones as they change.
-  const settings = viewerSettingsOf({ identity, scope, accent, page });
-  const latestSettings = useRef(settings);
-  latestSettings.current = settings;
+  const [followSync] = useState(createSyncFollower);
+  const latestSettings = useRef(VIEWER_DEFAULTS);
   const warned = useRef(false);
   if (isDev() && !warned.current) {
     if (initial.current.engine !== engine || initial.current.plugins !== plugins) {
@@ -509,10 +530,23 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
 
   const [boot, setBoot] = useState<BootState>({ phase: 'booting', kernel: null });
   const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  // Each download calls the latest `fetch`: an inline one is a new function every render.
   const fetchRef = useRef(ownFetch);
-  fetchRef.current = ownFetch;
+  // A render can suspend or be discarded. Only publish its callbacks at commit, together
+  // with the identity they belong to. This runs before boot and children's passive effects.
+  const liveKernel = boot.phase === 'error' ? null : boot.kernel;
+  useBrowserLayoutEffect(() => {
+    onReadyRef.current = onReady;
+    fetchRef.current = ownFetch;
+    latestSettings.current = viewerSettingsOf({
+      identity,
+      scope,
+      sync: followSync(sync),
+      annotationNamePrefix,
+      accent,
+      page,
+    });
+    liveKernel?.updateSettings(latestSettings.current);
+  });
   // The ref is the started kernel (null before boot and after an error).
   useImperativeHandle<Kernel | null, Kernel | null>(
     ref,
@@ -577,13 +611,6 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // After every render: props compare by value (an inline `page={{ shadow: 'none' }}` is a new
-  // object each time), and settings that didn't change change nothing.
-  const liveKernel = boot.phase === 'error' ? null : boot.kernel;
-  useEffect(() => {
-    liveKernel?.updateSettings(latestSettings.current);
-  });
 
   if (boot.phase === 'error') {
     return <>{renderError ? renderError(boot.error) : null}</>;

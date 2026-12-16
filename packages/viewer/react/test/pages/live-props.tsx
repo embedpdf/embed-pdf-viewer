@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { PDFViewer } from '@embedpdf/viewer-react';
+import { PDFViewer, clientSync } from '@embedpdf/viewer-react';
 import type { DocumentSrc, ThemePreference, Viewer } from '@embedpdf/viewer-react';
 
 import { checkRecord } from './check';
@@ -27,6 +27,8 @@ export interface LivePropsRecord {
   firstKernel: unknown;
   /** What `onPanelResize` heard, as `<tag> <id> <width>`: the tag of the render it came from. */
   readonly resized: string[];
+  /** What `sync` connected, as `<tag> <document id>`: the tag of the render it came from. */
+  readonly connected: string[];
   set(next: Partial<LiveProps>): void;
   /** Render again with an `onPanelResize` that says `tag`. */
   setTag(tag: string): void;
@@ -37,6 +39,7 @@ const record = checkRecord<LivePropsRecord>({
   viewers: [],
   firstKernel: null,
   resized: [],
+  connected: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},
@@ -60,6 +63,8 @@ function App() {
   return (
     <PDFViewer
       {...props}
+      // A new connection on every render: each document that opens is connected by the latest.
+      sync={clientSync(({ id }) => void record.connected.push(`${tag} ${id}`))}
       // A new array on every render: read once, so its change is ignored, with a warning.
       commands={[
         { id: 'acme:hello', label: 'Hello', run: () => {} },

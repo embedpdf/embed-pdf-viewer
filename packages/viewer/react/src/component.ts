@@ -114,6 +114,7 @@ const LIVE_PROPS: Readonly<Record<LiveConfigKey, true>> = {
   disable: true,
   readOnly: true,
   fetch: true,
+  sync: true,
   appState: true,
 };
 
@@ -201,7 +202,8 @@ export function PDFViewer({
   }, []);
 
   // The live props, after every render: the element compares them by value, so an unchanged
-  // one (an inline `features={{ forms: false }}` too) changes nothing.
+  // one (an inline `features={{ forms: false }}` too) changes nothing, and a `sync` written
+  // inline stays the same connection to the viewer.
   useBrowserLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -212,6 +214,7 @@ export function PDFViewer({
     element.disable = config.disable;
     element.readOnly = config.readOnly;
     element.fetch = config.fetch;
+    element.sync = config.sync;
     element.appState = config.appState;
   });
 

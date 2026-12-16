@@ -12,7 +12,12 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { createKernel, isLocalEngine, viewerSettingsOf } from '@embedpdf/core';
+  import {
+    createKernel,
+    createSyncFollower,
+    isLocalEngine,
+    viewerSettingsOf,
+  } from '@embedpdf/core';
   import type { Engine, EngineFactory, Kernel, ViewerSettings } from '@embedpdf/core';
   import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
   import { KernelBinding, setKernelHolder } from './binding.svelte';
@@ -26,6 +31,8 @@
     onReady,
     identity,
     scope,
+    sync,
+    annotationNamePrefix,
     accent,
     page,
     fetch: ownFetch,
@@ -46,8 +53,21 @@
     },
   });
 
+  // A `sync` written inline is a new connection whenever what it reads changes: the setting
+  // keeps one, whose `connect` is the latest one given.
+  const followSync = createSyncFollower();
+
   // The viewer's settings as the props give them: a prop left out is its default.
-  const settings = $derived<ViewerSettings>(viewerSettingsOf({ identity, scope, accent, page }));
+  const settings = $derived<ViewerSettings>(
+    viewerSettingsOf({
+      identity,
+      scope,
+      sync: followSync(sync),
+      annotationNamePrefix,
+      accent,
+      page,
+    }),
+  );
 
   // One kernel per mount. Everything is read untracked, so nothing a prop does later runs this
   // again: `engine`, `plugins` and `initialDocuments` are read once.
@@ -107,7 +127,9 @@
   );
 
   // Later settings reach the kernel as they change; settings that didn't change change nothing.
-  $effect(() => {
+  // Before the effects of the update that brought them, so a child that opens a document in an
+  // effect opens it with the settings its update gave.
+  $effect.pre(() => {
     const next = settings;
     if (boot.phase !== 'error') boot.binding?.kernel.updateSettings(next);
   });

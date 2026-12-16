@@ -43,18 +43,24 @@ import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
 import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
 
-/** The job's place in the queue and whether it has a listener. */
+/** Who listens as a job is asked for. */
 export interface SyncAsk {
-  /** The job's number: jobs are numbered in the order they are asked for. */
-  readonly number: number;
+  /** The `onChange` handlers listening then: what the job writes is theirs, also after they stop. */
+  readonly listeners: readonly SyncChangeHandler[];
   /** No `onChange` handler listened. */
   readonly sendsNothing: boolean;
 }
 
+/** A local write the worker answered: its records, and whose they are. */
+interface AnsweredWrite {
+  readonly facts: SyncWriteFacts;
+  readonly listeners: readonly SyncChangeHandler[];
+}
+
 /**
  * What every handle of one open document shares of its sync: the
- * change or pending handlers, and the facts of each local write until its events
- * are published.
+ * change or pending handlers, and each local write the worker answered until
+ * its records are sent.
  *
  * The worker keeps the sync itself (keys, revisions, waiting records),
  * beside the document: each write's records are worked out in its own job,
@@ -64,12 +70,15 @@ export interface SyncAsk {
  * install this table and its observers.
  */
 export class LocalSyncTable {
-  /** Each handler, with the number of the first job asked for after it was added. */
-  private readonly handlers = new Map<SyncChangeHandler, number>();
-  /** The records of local writes whose events are not all published yet, by `opId`, with the write's number. */
-  private readonly unpublished = new Map<string, { facts: SyncWriteFacts; number: number }>();
-  /** How many jobs were asked for: the number of the next one. */
-  private asked = 0;
+  /**
+   * The handlers listening now. A new list replaces it when one joins or
+   * stops, so a job keeps the handlers that listened as it was asked for.
+   */
+  private listeners: readonly SyncChangeHandler[] = [];
+  /** One entry for each `onChange` call still listening. */
+  private listenings: readonly { readonly handler: SyncChangeHandler }[] = [];
+  /** The local writes answered and not sent yet, by `opId`, in the order they were answered. */
+  private readonly unsent = new Map<string, AnsweredWrite>();
   private readonly stopListening: () => void;
 
   private readonly senders = new Set<() => void>();
@@ -83,12 +92,21 @@ export class LocalSyncTable {
     this.stopListening = hub.subscribe((event) => this.published(event));
   }
 
-  /** `handler` gets the records of each write asked for from now on. */
+  /**
+   * `handler` gets the records of each write asked for from now until it stops. The stop
+   * function ends this call's listening alone: the same function may be listening again by
+   * then, from another call, and keeps listening.
+   */
   onChange(handler: SyncChangeHandler): () => void {
-    if (!this.handlers.has(handler)) this.handlers.set(handler, this.asked);
-    return () => {
-      this.handlers.delete(handler);
-    };
+    const listening = { handler };
+    this.listen([...this.listenings, listening]);
+    return () => this.listen(this.listenings.filter((other) => other !== listening));
+  }
+
+  /** A function that listens more than once is called once for a write. */
+  private listen(listenings: readonly { readonly handler: SyncChangeHandler }[]): void {
+    this.listenings = listenings;
+    this.listeners = [...new Set(listenings.map(({ handler }) => handler))];
   }
 
   /** Register before checking for existing work so a commit cannot fall between. */
@@ -123,16 +141,13 @@ export class LocalSyncTable {
     }
   }
 
-  /** A job is asked for: its number, and where the sync stands. */
+  /** A job is asked for: who listens now. */
   ask(): SyncAsk {
-    return {
-      number: this.asked++,
-      sendsNothing: this.handlers.size === 0,
-    };
+    return { listeners: this.listeners, sendsNothing: this.listeners.length === 0 };
   }
 
-  /** What the answer of job `number` says of the sync: what a local write sent. */
-  notice(payload: WorkerResultPayload, number: number, abandoned = false): void {
+  /** What a job's answer says of the sync: what a local write sent, for those of its `ask`. */
+  notice(payload: WorkerResultPayload, ask: SyncAsk, abandoned = false): void {
     if (payload.tag === 'sync.answer') {
       this.hasPending = payload.hasPending;
       // Only a committed response reaches this observer. It has no local write to publish.
@@ -141,13 +156,14 @@ export class LocalSyncTable {
     }
     if (!('sync' in payload) || !payload.sync) return;
     const facts = payload.sync;
+    const write: AnsweredWrite = { facts, listeners: ask.listeners };
     // A worker that committed before cancellation still owes the server a
     // submission. The cancelled caller will never publish its local events.
     if (abandoned) {
-      if (facts.enqueued) this.send(facts, number);
+      if (facts.enqueued) this.send(write);
       return;
     }
-    this.unpublished.set(facts.opId, { facts, number });
+    this.unsent.set(facts.opId, write);
   }
 
   /**
@@ -180,18 +196,31 @@ export class LocalSyncTable {
     });
   }
 
-  /** The document closed: nothing more is sent. */
+  /**
+   * The document is closing. `pending()` refuses from now on, so no hint of
+   * pending work is sent. The writes asked for before still send their records.
+   */
+  closing(): void {
+    this.senders.clear();
+  }
+
+  /**
+   * The close was answered, after every write asked for before it. The
+   * records of one not sent yet go out now, in the order the writes were
+   * answered. Nothing more is sent.
+   */
   close(): void {
     this.stopListening();
     this.senders.clear();
-    this.handlers.clear();
-    this.unpublished.clear();
+    for (const write of this.unsent.values()) this.deliver(write);
+    this.unsent.clear();
+    this.listen([]);
   }
 
   /**
    * A local write's records go out once its last event is published: after
    * every listener saw that event, so the change reaches a handler after
-   * the state its events built.
+   * the state its events built, and before the caller's promise resolves.
    */
   private published(event: DocumentEvent): void {
     if (!('origin' in event)) return;
@@ -199,14 +228,19 @@ export class LocalSyncTable {
     if (origin.kind !== 'local' || !origin.transaction) return;
     const { id, index, count } = origin.transaction;
     if (index !== count - 1) return;
-    const write = this.unpublished.get(id);
-    if (!write) return;
-    this.unpublished.delete(id);
-    queueMicrotask(() => this.send(write.facts, write.number));
+    if (!this.unsent.has(id)) return;
+    queueMicrotask(() => {
+      const write = this.unsent.get(id);
+      // Gone: the close sent it first.
+      if (!write) return;
+      this.unsent.delete(id);
+      this.send(write);
+    });
   }
 
-  /** Send what write `number` sent to each handler added before it was asked for. */
-  private send(facts: SyncWriteFacts, number: number): void {
+  /** What a published write sent: what it brought back is shown, and its records go out. */
+  private send(write: AnsweredWrite): void {
+    const { facts } = write;
     // What waited for an annotation the write brought back is shown now,
     // as the sessions' that wrote it.
     if (facts.settled.length > 0) this.publishRemote(generateUuid(), facts.settled);
@@ -215,9 +249,17 @@ export class LocalSyncTable {
       this.wakeSenders();
       return;
     }
+    this.deliver(write);
+  }
+
+  /**
+   * Hand a write's records to each handler that listened as it was asked
+   * for: one that stopped since still gets them.
+   */
+  private deliver({ facts, listeners }: AnsweredWrite): void {
     // No base: no handler listened as the write was asked for.
     const { base } = facts;
-    if (facts.records.length === 0 || !base) return;
+    if (facts.enqueued || facts.records.length === 0 || !base) return;
     const change: SyncChange = {
       format: SYNC_CHANGE_FORMAT,
       version: SYNC_CHANGE_VERSION,
@@ -226,9 +268,7 @@ export class LocalSyncTable {
       records: facts.records,
       resources: bytesOf(facts.resources),
     };
-    for (const [handler, since] of [...this.handlers]) {
-      // A write asked for before the handler was added is not its to get.
-      if (number < since) continue;
+    for (const handler of listeners) {
       // The write stands: a handler that fails is reported, as a throwing
       // event listener is, and the others still get the change.
       try {
@@ -527,7 +567,7 @@ export function noticingSyncChanges(
       const submission = queue.enqueue<R>({
         ...spec,
         ...(table.order === 'server' && {
-          onAbandoned: (payload: WorkerResultPayload) => table.notice(payload, ask.number, true),
+          onAbandoned: (payload: WorkerResultPayload) => table.notice(payload, ask, true),
         }),
         buildPack: (jobId: JobId) => {
           const built = spec.buildPack(jobId);
@@ -539,7 +579,7 @@ export function noticingSyncChanges(
       // Heard here, before the caller that is handed the promise below. A
       // job that was refused says nothing of the sync.
       submission.then(
-        (payload) => table.notice(payload, ask.number),
+        (payload) => table.notice(payload, ask),
         () => undefined,
       );
       return submission;

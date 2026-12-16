@@ -1,6 +1,7 @@
 /**
- * Settling a document: before something reads the whole file (a download), everything its
- * plugins hold back from the engine is sent, and the engine has answered. Each plugin registers
+ * Settling a document: before something reads the whole file (a download), and before a
+ * document that tracks annotation records closes, everything its plugins hold back from the
+ * engine is sent, and the engine has answered. Each plugin registers
  * a flush with `ctx.onSettle()` for what it holds back: text typed a moment ago, a drawing waiting
  * for its next stroke, the writes on their way in its write queue. The rules are in
  * `docs/conventions/state-and-sync.md`.
@@ -16,12 +17,13 @@ export type SettleFlush = (signal: AbortSignal) => Promise<void> | void;
 /**
  * Run every flush and wait for all of them. Rejects with `operation-cancelled` as soon as one of
  * `signals` aborts, such as the caller's or the document's own (it aborts when the document
- * closes).
+ * closes). At close, `finish` waits for any writes the flushes started under the same deadline.
  */
 export async function settle(
   flushes: ReadonlySet<SettleFlush>,
   signals: readonly (AbortSignal | undefined)[],
   report: (error: unknown) => void,
+  finish?: () => Promise<void>,
 ): Promise<void> {
   const stop = new AbortController();
   const listening = signals.filter((signal): signal is AbortSignal => signal !== undefined);
@@ -36,6 +38,7 @@ export async function settle(
       for (const outcome of await Promise.allSettled(running)) {
         if (outcome.status === 'rejected') report(outcome.reason);
       }
+      if (finish && !stop.signal.aborted) await finish();
     })();
     await whileNotAborted(work, stop.signal);
   } finally {

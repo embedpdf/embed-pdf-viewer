@@ -19,10 +19,22 @@ import type {
 /** One document for `src`: a URL, a `File` (or any `Blob`), or the PDF's bytes. */
 export type DocumentSrc = string | Blob | ArrayBuffer | Uint8Array;
 
-/** One of the documents `documents` opens, each in a tab of its own. */
-export interface DocumentEntry<Src = DocumentSrc> {
+/**
+ * One of the documents `documents` opens, each in a tab of its own. It takes every option a
+ * document opens with (`identity`, `scope`, `sync`, …): one it gives replaces the viewer's for
+ * this document, and one it leaves out is the viewer's.
+ */
+export interface DocumentEntry<Src = DocumentSrc> extends Omit<InitialDocument, 'source'> {
   /** The document: a URL, a `File`, or bytes. */
   readonly src: Src;
+  /**
+   * An id of your own for a document the viewer reads itself: a URL, a `File` or bytes. Every
+   * event names the document by it, and so does what you keep per document, such as a sync
+   * room. Left out, the id is the URL or the file's name, and a signed URL is another one each
+   * time. The viewer never changes an id you give: the second document under one fails to open,
+   * with a `conflict` error.
+   */
+  readonly id?: string;
   /** What its tab shows; the file's name when left out. */
   readonly name?: string;
   /** Its password, if it has one: nobody is asked for it. */
@@ -85,6 +97,7 @@ export type LiveConfigKey =
   | 'disable'
   | 'readOnly'
   | 'fetch'
+  | 'sync'
   | 'appState';
 
 const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
@@ -95,6 +108,7 @@ const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
   'disable',
   'readOnly',
   'fetch',
+  'sync',
   'appState',
 ]);
 
@@ -235,32 +249,71 @@ export function documentFromSrc(
   };
 }
 
+/** An object's keys that have a value: one left out and one set to `undefined` are the same. */
+const givenOf = <Options extends object>(options: Options): Partial<Options> =>
+  Object.fromEntries(
+    Object.entries(options).filter(([, value]) => value !== undefined),
+  ) as Partial<Options>;
+
 /**
- * The `documents` entries as the documents to open, in order: each under an id of its own (the
- * second of one URL gets `#2` after it), named as given or after its file, with its password,
- * and the first one marked `active` showing first. Each `src` is first what the door makes of it
- * (`sourceOf`), and an open input opens as it is.
+ * The `documents` entries as the documents to open, in order: each under an id of its own, named
+ * as given or after its file, with the open options it gives, and the first one marked `active`
+ * showing first. Each `src` is first what the door makes of it (`sourceOf`), and an open input
+ * opens as it is, under the id it names or the engine gives it.
+ *
+ * An id the entry gives is kept as it is, since what the app keeps per document follows it: the
+ * second document under one fails to open, as a `conflict` in its tab. An id the viewer makes
+ * (the URL, the file's name) goes around the ones given and the ones before it: the second of
+ * one URL gets `#2` after it. `warn` hears of both mistakes: an id given twice, and an `id` given
+ * to an open input, which is not used.
  */
 export function initialDocumentsOf(
   entries: readonly DocumentEntry<ElementSrc>[],
   sourceOf: SourceOf = (src) => src,
+  warn: (message: string) => void = () => {},
 ): InitialDocument[] {
-  const taken = new Set<string>();
+  const sources = entries.map(({ src }) => sourceOf(src));
+  // The ids the entries give, for the documents the viewer reads itself.
+  const ownIds = entries.map(({ id }, index) => {
+    if (id === undefined || !isOpenInput(sources[index]!)) return id;
+    warn(`documents[${index}]: "id" is not used, because its src names the document itself`);
+    return undefined;
+  });
+  const taken = new Set(ownIds.filter((id) => id !== undefined));
+  const opened = new Set<string>();
   const freeId = (wanted: string): string => {
     let id = wanted;
     for (let index = 2; taken.has(id); index++) id = `${wanted}#${index}`;
     taken.add(id);
     return id;
   };
-  return entries.map(({ src: given, name, password, active }) => {
-    const src = sourceOf(given);
+  const documentAt = (index: number): InitialDocument => {
+    const src = sources[index]!;
+    if (isOpenInput(src)) return { source: src };
+    const id = ownIds[index];
+    if (id === undefined) return documentFromSrc(src, freeId(idOfSrc(src)));
+    const document = documentFromSrc(src, id);
+    if (!opened.has(id)) {
+      opened.add(id);
+      return document;
+    }
+    warn(`documents[${index}]: another document has the id "${id}", so this one does not open`);
     return {
-      ...(isOpenInput(src) ? { source: src } : documentFromSrc(src, freeId(idOfSrc(src)))),
-      ...(name !== undefined ? { name } : {}),
-      ...(password !== undefined ? { password } : {}),
-      ...(active ? { active } : {}),
+      ...document,
+      source: async () => {
+        throw new PluginError(
+          'conflict',
+          'documents',
+          `two documents have the id "${id}": each needs its own`,
+        );
+      },
     };
-  });
+  };
+  return entries.map(({ src: _src, id: _id, active, ...options }, index) => ({
+    ...documentAt(index),
+    ...givenOf(options),
+    ...(active ? { active } : {}),
+  }));
 }
 
 /**

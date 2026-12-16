@@ -14,6 +14,7 @@ import type {
   Kernel,
   LockedDocumentInfo,
   ViewerPageSettings,
+  ViewerSync,
 } from '@embedpdf/core';
 
 export interface ViewerProps {
@@ -46,6 +47,21 @@ export interface ViewerProps {
    * Left out or `null`, they may do everything. Changes reach the documents opened after them.
    */
   scope?: readonly string[] | null;
+  /**
+   * Annotation sync for every document opened without a `sync` of its own (which replaces this
+   * one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)` or
+   * `serverSync(connect)` to connect each document to your transport as it opens. Written inline
+   * it is fine: each document is connected by the `connect` given as it started to open, and
+   * open documents keep their connection. Changing the order reaches the documents opened after
+   * it. Left out or `null`: no sync.
+   */
+  sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Left out or
+   * `null`: no prefix.
+   */
+  annotationNamePrefix?: string | null;
   /** The color every part without a color of its own follows. CSS `--epdf-accent` wins over it. */
   accent?: string;
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */

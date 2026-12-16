@@ -1,6 +1,6 @@
 <!-- The viewer with live props the test changes through the page's record. -->
 <script lang="ts">
-  import { PDFViewer, type PanelResizeEvent } from '@embedpdf/viewer-svelte';
+  import { PDFViewer, clientSync, type PanelResizeEvent } from '@embedpdf/viewer-svelte';
   import type { LiveConfig, LivePropsRecord } from './live-props';
 
   let { record }: { record: LivePropsRecord } = $props();
@@ -26,12 +26,17 @@
   /** A new function for each tag: the viewer calls the latest one. */
   const resizedAs = (said: string) => (event: PanelResizeEvent) =>
     record.resized.push(`${said} ${event.id} ${event.width}`);
+
+  /** A new connection for each tag: each document that opens is connected by the latest one. */
+  const syncAs = (said: string) =>
+    clientSync(({ id }) => void record.connected.push(`${said} ${id}`));
 </script>
 
 <!-- A new `commands` array whenever `label` changes: read once, so its change is ignored, with a
      warning. -->
 <PDFViewer
   {...live}
+  sync={syncAs(tag)}
   commands={[
     { id: 'acme:hello', label, run: () => {} },
     {

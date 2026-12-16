@@ -72,6 +72,13 @@ const PAGES = {
       { src: '/encrypted.pdf' },
     ],
   }`),
+  '/ids.html': page(`{
+    documents: [
+      { src: '/sample.pdf', id: 'contract-42', name: 'Contract' },
+      { src: '/sample.pdf', name: 'Copy' },
+      { src: '/encrypted.pdf', id: 'contract-42', name: 'Clash', password: '1234' },
+    ],
+  }`),
   '/failing.html': page(`{
     documents: [
       { src: '/sample.pdf', name: 'Report' },
@@ -256,6 +263,21 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('documents', () => {
     // Two entries of one URL are two documents.
     expect(new Set(tabs.map(({ id }) => id)).size).toBe(5);
     expect(active).toBe('Signed scan');
+    await tab.close();
+  });
+
+  it('opens an entry under the id it gives, and never a second document under that id', async () => {
+    const tab = await open('/ids.html');
+    await waitForSettled(tab, 3);
+    const { tabs } = await documentsOf(tab);
+    expect(tabs.map(({ name, status, error }) => ({ name, status, error }))).toEqual([
+      { name: 'Contract', status: 'ready', error: null },
+      { name: 'Copy', status: 'ready', error: null },
+      { name: 'Clash', status: 'error', error: 'conflict' },
+    ]);
+    // The id given is the document's; the one the viewer makes is the URL.
+    expect(tabs.slice(0, 2).map(({ id }) => id)).toEqual(['contract-42', '/sample.pdf']);
+    expect(tabs[2]!.id).not.toBe('contract-42');
     await tab.close();
   });
 
@@ -447,7 +469,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('documents', () => {
     await tab.close();
   });
 
-  it("keeps the document open when the door says a new src is the same one", async () => {
+  it('keeps the document open when the door says a new src is the same one', async () => {
     const tab = await open('/follows.html');
     await waitForSettled(tab, 1);
     await tab.evaluate(() => {

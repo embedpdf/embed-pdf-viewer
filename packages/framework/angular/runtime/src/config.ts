@@ -12,6 +12,7 @@ import type {
   InitialDocument,
   Kernel,
   ViewerPageSettings,
+  ViewerSync,
 } from '@embedpdf/core';
 
 /**
@@ -47,6 +48,20 @@ export interface EmbedPdfConfig {
    * own. Left out or `null`, they may do everything.
    */
   readonly scope?: readonly string[] | null;
+  /**
+   * Annotation sync for every document opened without a `sync` of its own: `'client'` or
+   * `'server'` for the engine's order alone, or `clientSync(connect)` or `serverSync(connect)`
+   * to connect each document to your transport as it opens. Change it later with
+   * `inject(EpdfViewer).updateSettings({ sync })`: the documents opened after it use the new
+   * one, and open documents keep their connection. Left out or `null`: no sync.
+   */
+  readonly sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Left out or
+   * `null`: no prefix.
+   */
+  readonly annotationNamePrefix?: string | null;
   /** The color every part without a color of its own follows. CSS `--epdf-accent` wins over it. */
   readonly accent?: string;
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */

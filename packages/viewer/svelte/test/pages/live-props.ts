@@ -31,6 +31,8 @@ export interface LivePropsRecord {
   firstKernel: unknown;
   /** What `onpanelresize` heard, as `<tag> <id> <width>`: the tag of the function it came from. */
   readonly resized: string[];
+  /** What `sync` connected, as `<tag> <document id>`: the tag of the connection it came from. */
+  readonly connected: string[];
   set(next: Partial<LiveConfig>): void;
   /** Give the viewer an `onpanelresize` that says `tag`. */
   setTag(tag: string): void;
@@ -43,6 +45,7 @@ const record = checkRecord<LivePropsRecord>({
   viewers: [],
   firstKernel: null,
   resized: [],
+  connected: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

@@ -1,8 +1,9 @@
 /**
  * `<PDFViewer>`'s live props (`pages/live-props.tsx`): `theme`, `locale`, `features`, `disable`,
  * `readOnly`, `appState` and `src` change the running viewer in place, the same viewer and kernel
- * throughout; `onPanelResize` calls the latest function given; and a changed read-once prop is
- * ignored with one warning naming it.
+ * throughout; `onPanelResize` calls the latest function given; a `sync` written inline connects
+ * each document that opens with the latest connection; and a changed read-once prop is ignored
+ * with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -166,6 +167,46 @@ describe('<PDFViewer> live props', () => {
     expect(
       await page.evaluate(() => [...(window.__viewerCheck as LivePropsRecord).resized]),
     ).toEqual(['second thumbnails 304']);
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('connects each document that opens with the latest sync, without mounting again', async () => {
+    const tags = () =>
+      page.evaluate(() =>
+        (window.__viewerCheck as LivePropsRecord).connected.map((entry) => entry.split(' ')[0]),
+      );
+    // The URL and the picked file opened while the connection said "first".
+    expect(await tags()).toEqual(['first', 'first']);
+
+    const bytes = await page.evaluate(async () =>
+      Array.from(new Uint8Array(await (await fetch('/sample.pdf')).arrayBuffer())),
+    );
+    await page.evaluate(
+      (data) =>
+        (window.__viewerCheck as LivePropsRecord).set({
+          src: new File([new Uint8Array(data)], 'synced.pdf'),
+        }),
+      bytes,
+    );
+    await until(page, () => (window.__viewerCheck as LivePropsRecord).connected.length === 3);
+    expect(await tags()).toEqual(['first', 'first', 'second']);
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('opens a new `src` with the `sync` given in the same render', async () => {
+    const bytes = await page.evaluate(async () =>
+      Array.from(new Uint8Array(await (await fetch('/sample.pdf')).arrayBuffer())),
+    );
+    await page.evaluate((data) => {
+      const check = window.__viewerCheck as LivePropsRecord;
+      check.setTag('third');
+      check.set({ src: new File([new Uint8Array(data)], 'together.pdf') });
+    }, bytes);
+    await until(page, () => (window.__viewerCheck as LivePropsRecord).connected.length === 4);
+    const connected = await page.evaluate(
+      () => (window.__viewerCheck as LivePropsRecord).connected,
+    );
+    expect(connected[3]!.split(' ')[0]).toBe('third');
     expect(await sameViewer()).toBe(true);
   });
 

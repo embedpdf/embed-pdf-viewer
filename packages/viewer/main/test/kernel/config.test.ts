@@ -68,10 +68,28 @@ describe('changedConfigKeys', () => {
 
 describe('isLiveConfigKey', () => {
   it('is true for the keys a running viewer follows, and nothing else', () => {
-    for (const key of ['src', 'theme', 'locale', 'features', 'disable', 'readOnly', 'fetch']) {
+    for (const key of [
+      'src',
+      'theme',
+      'locale',
+      'features',
+      'disable',
+      'readOnly',
+      'fetch',
+      'sync',
+      'appState',
+    ]) {
       expect(isLiveConfigKey(key)).toBe(true);
     }
-    for (const key of ['documents', 'commands', 'scope', 'identity', 'notAllowed', 'engine']) {
+    for (const key of [
+      'documents',
+      'commands',
+      'scope',
+      'identity',
+      'annotationNamePrefix',
+      'notAllowed',
+      'engine',
+    ]) {
       expect(isLiveConfigKey(key)).toBe(false);
     }
   });
@@ -205,6 +223,111 @@ describe('documents entries', () => {
       ),
     );
     expect(ids).toEqual(['/a.pdf', '/a.pdf#2', '/a.pdf#3']);
+  });
+});
+
+describe("a documents entry's id and open options", () => {
+  /** The id each entry's document opens under, or the error its source fails with. */
+  const idsOf = (documents: ReturnType<typeof initialDocumentsOf>) =>
+    Promise.all(
+      documents.map(async ({ source }) => {
+        if (typeof source !== 'function') return 'id' in source ? source.id : null;
+        try {
+          const given = await source(new AbortController().signal);
+          return 'id' in given ? given.id : null;
+        } catch (error) {
+          return error;
+        }
+      }),
+    );
+  const pdf = new TextEncoder().encode('%PDF-1.7');
+
+  it('opens a URL, a file and bytes under the id the entry gives', async () => {
+    const ids = await idsOf(
+      initialDocumentsOf([
+        { src: '/files/contract.pdf?signature=abc', id: 'contract-42' },
+        { src: new File([pdf], 'payroll.pdf'), id: 'payroll-2026' },
+        { src: pdf, id: 'bytes-1' },
+      ]),
+    );
+    expect(ids).toEqual(['contract-42', 'payroll-2026', 'bytes-1']);
+  });
+
+  it('never renames an id the entry gives: the ids the viewer makes go around it', async () => {
+    const ids = await idsOf(
+      initialDocumentsOf([{ src: '/a.pdf' }, { src: '/b.pdf', id: '/a.pdf' }, { src: '/a.pdf' }]),
+    );
+    expect(ids).toEqual(['/a.pdf#2', '/a.pdf', '/a.pdf#3']);
+  });
+
+  it('opens the first document under an id, and fails the second with the reason', async () => {
+    const warned: string[] = [];
+    const documents = initialDocumentsOf(
+      [
+        { src: '/a.pdf', id: 'room-1' },
+        { src: '/b.pdf', id: 'room-1', name: 'Second' },
+      ],
+      undefined,
+      (message) => void warned.push(message),
+    );
+    expect(warned).toEqual([
+      'documents[1]: another document has the id "room-1", so this one does not open',
+    ]);
+    const [first, second] = await idsOf(documents);
+    expect(first).toBe('room-1');
+    expect(second).toMatchObject({
+      code: 'conflict',
+      message: 'two documents have the id "room-1": each needs its own',
+    });
+    // Its tab is still there, under its name, to say so.
+    expect(documents[1]!.name).toBe('Second');
+  });
+
+  it('passes on every open option an entry gives, and no key for one left out', () => {
+    const connect = () => {};
+    const sync = { order: 'client' as const, connect };
+    const identity = { userId: 'dana', displayName: 'Dana' };
+    const [given, plain] = initialDocumentsOf([
+      {
+        src: '/a.pdf',
+        identity,
+        scope: ['annotations:read'],
+        sync,
+        annotationNamePrefix: 'dana:',
+      },
+      { src: '/b.pdf', name: undefined, sync: undefined, password: undefined },
+    ]);
+    expect(given).toMatchObject({
+      identity,
+      scope: ['annotations:read'],
+      sync,
+      annotationNamePrefix: 'dana:',
+    });
+    expect(given!.sync).toBe(sync);
+    expect(Object.keys(plain!).sort()).toEqual(['name', 'source']);
+    expect(plain!.name).toBe('b');
+  });
+
+  it('passes on `sync: null`, which opens that document without the viewer’s sync', () => {
+    const [document] = initialDocumentsOf([{ src: '/a.pdf', sync: null }]);
+    expect(document).toHaveProperty('sync', null);
+  });
+
+  it("leaves an open input as it is, and says its entry's id is not used", () => {
+    const warned: string[] = [];
+    const [document] = initialDocumentsOf(
+      [
+        { src: { kind: 'id', id: 'doc_42' }, id: 'mine' },
+        { src: '/a.pdf', id: 'mine' },
+      ],
+      undefined,
+      (message) => void warned.push(message),
+    );
+    expect(document!.source).toEqual({ kind: 'id', id: 'doc_42' });
+    expect(document).not.toHaveProperty('id');
+    expect(warned).toEqual([
+      'documents[0]: "id" is not used, because its src names the document itself',
+    ]);
   });
 });
 

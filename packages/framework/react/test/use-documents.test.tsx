@@ -2,7 +2,9 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { clientSync } from '@embedpdf/core';
 import type { DocumentHandle, DocumentInfo, Engine, Kernel } from '@embedpdf/core';
+import { LOCAL_ENGINE_BRAND } from '@embedpdf/core/testing';
 import {
   DocumentGate,
   DocumentScope,
@@ -236,5 +238,173 @@ describe('the Viewer’s own settings', () => {
     rerender(viewer({}));
     await waitFor(() => expect(latest(accents)).toBe('#3858e9'));
     expect(kernel!.getSettings().scope).toBeNull();
+  });
+
+  it('reach the kernel before the effects of the render that brought them', async () => {
+    const engine = {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+    // Opens the document its prop names, in an effect: a child's effect runs before its parent's.
+    function Opener({ id }: { id: string | null }) {
+      const documents = useDocuments();
+      React.useEffect(() => {
+        if (id !== null) void documents.open(bytesInput(id));
+      }, [id, documents]);
+      return <span data-testid="probe" />;
+    }
+    const viewer = (userId: string | null, id: string | null) => (
+      <Viewer
+        engine={engine as unknown as Engine}
+        plugins={plugins}
+        identity={userId === null ? null : { userId }}
+      >
+        <Opener id={id} />
+      </Viewer>
+    );
+    const { rerender, getByTestId } = render(viewer(null, null));
+    await waitFor(() => getByTestId('probe'));
+
+    // Who the user is and which document they open, in one render.
+    rerender(viewer('u2', 'a'));
+    await waitFor(() => expect(engine.open).toHaveBeenCalled());
+    expect(engine.open.mock.calls[0][1]).toEqual({ identity: { userId: 'u2' } });
+  });
+
+  function syncEngine() {
+    // A local engine's documents, which track records in client order.
+    return {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          [LOCAL_ENGINE_BRAND]: true,
+          sync: { order: 'client', onChange: () => () => {} },
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+  }
+
+  it('take a sync written inline: the same setting at every render, and the latest connect for a document', async () => {
+    let kernel: Kernel | null = null;
+    const connected: string[] = [];
+    const engine = syncEngine();
+    const viewer = (room: string | null) => (
+      <Viewer
+        engine={engine as unknown as Engine}
+        plugins={plugins}
+        onReady={(ready) => (kernel = ready)}
+        {...(room === null
+          ? {}
+          : {
+              sync: clientSync(({ id }) => void connected.push(`${room}: ${id}`)),
+              annotationNamePrefix: 'dana:',
+            })}
+      >
+        <span data-testid="probe" />
+      </Viewer>
+    );
+    const { rerender, getByTestId } = render(viewer('first'));
+    await waitFor(() => getByTestId('probe'));
+    const sync = kernel!.getSettings().sync;
+    const changes = vi.fn();
+    kernel!.onSettingsChanged(changes);
+
+    // Each render writes a new connection: the setting stays the one it was.
+    rerender(viewer('second'));
+    rerender(viewer('third'));
+    expect(changes).not.toHaveBeenCalled();
+    expect(kernel!.getSettings().sync).toBe(sync);
+
+    await act(() => kernel!.documents.open(bytesInput('a')));
+    expect(connected).toEqual(['third: a']);
+    expect(engine.open.mock.calls[0][1]).toEqual({ sync: 'client', annotationNamePrefix: 'dana:' });
+
+    // The props left out are their defaults: no sync, no prefix.
+    rerender(viewer(null));
+    await waitFor(() => expect(kernel!.getSettings().sync).toBeNull());
+    expect(kernel!.getSettings().annotationNamePrefix).toBeNull();
+  });
+
+  it('keeps the displayed user’s connection and fetch while a change of user suspends', async () => {
+    const engine = syncEngine();
+    const connected: string[] = [];
+    const downloads: string[] = [];
+    let kernel!: Kernel;
+    let switchUser!: (user: string) => void;
+    let resume!: () => void;
+    let waiting = true;
+    const pending = new Promise<void>((resolve) => {
+      resume = () => {
+        waiting = false;
+        resolve();
+      };
+    });
+    const attempted = vi.fn();
+    function Account({ user }: { user: string }) {
+      if (user === 'bob' && waiting) {
+        attempted();
+        throw pending;
+      }
+      return <span>{user}</span>;
+    }
+    function App() {
+      const [user, setUser] = React.useState('alice');
+      switchUser = setUser;
+      return (
+        <React.Suspense fallback="Loading">
+          <Viewer
+            engine={engine as unknown as Engine}
+            plugins={plugins}
+            onReady={(ready) => (kernel = ready)}
+            identity={{ userId: user }}
+            sync={clientSync(({ id }) => void connected.push(user + ':' + id))}
+            fetch={async (url) => {
+              downloads.push(user + ':' + url);
+              return new Response('%PDF');
+            }}
+          >
+            <Account user={user} />
+          </Viewer>
+        </React.Suspense>
+      );
+    }
+    const { getByText } = render(<App />);
+    await waitFor(() => getByText('alice'));
+    await act(async () => React.startTransition(() => switchUser('bob')));
+    expect(attempted).toHaveBeenCalled();
+    getByText('alice');
+    const open = (id: string) => act(() => kernel.documents.open({ kind: 'url', id, url: id }));
+    await open('during');
+    await act(async () => resume());
+    await waitFor(() => getByText('bob'));
+    await open('after');
+
+    expect(engine.open.mock.calls.map(([, options]) => options)).toEqual([
+      { identity: { userId: 'alice' }, sync: 'client' },
+      { identity: { userId: 'bob' }, sync: 'client' },
+    ]);
+    expect(connected).toEqual(['alice:during', 'bob:after']);
+    expect(downloads).toEqual(connected);
   });
 });

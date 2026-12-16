@@ -141,6 +141,8 @@ const CONFIG_PROPS = {
   readOnly: { type: [Boolean, Object], default: undefined },
   scope: null,
   identity: null,
+  sync: null,
+  annotationNamePrefix: null,
   notAllowed: null,
   layout: null,
   size: null,
@@ -192,6 +194,7 @@ const LIVE_PROPS: Readonly<Record<LiveConfigKey, true>> = {
   disable: true,
   readOnly: true,
   fetch: true,
+  sync: true,
   appState: true,
 };
 
@@ -273,6 +276,7 @@ export function setupPDFViewer(
       props.disable,
       props.readOnly,
       props.fetch,
+      props.sync,
       props.appState,
     ],
     () => {
@@ -285,6 +289,7 @@ export function setupPDFViewer(
       target.disable = toRaw(props.disable);
       target.readOnly = toRaw(props.readOnly);
       target.fetch = props.fetch;
+      target.sync = toRaw(props.sync);
       target.appState = toRaw(props.appState);
     },
   );

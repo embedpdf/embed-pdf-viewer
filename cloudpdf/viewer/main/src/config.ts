@@ -5,8 +5,9 @@
  * `@embedpdf/viewer` is the same viewer with the built-in engine. So the config is the viewer's,
  * in this engine's words: `engine` takes the cloud engine's settings (where your CloudPDF runs,
  * CloudPDF SaaS when you name none), and a document is one your CloudPDF holds, named by a token,
- * by its id or by a grant. The token says what the user may do, so there is no `scope`.
- * `identity` is who your page knows the user is: a document token decides for itself, and a
+ * by its id or by a grant. The token says what the user may do, so there is no `scope`; and
+ * annotation sync and the annotation name prefix are the local engine's, so there is no `sync`
+ * or `annotationNamePrefix`. `identity` is who your page knows the user is: a document token decides for itself, and a
  * grant takes it as the visitor's answers to what the link asks.
  */
 import type { CloudEngineOptions, OpenInput, TokenSource } from '@cloudpdf/engine';
@@ -33,21 +34,33 @@ export type DocumentSrc =
   | { readonly id: string; readonly token?: TokenSource }
   | { readonly grant: string; readonly passphrase?: string; readonly restart?: boolean };
 
-/** One of the documents `documents` opens, each in a tab of its own. */
-export type DocumentEntry = ViewerDocumentEntry<DocumentSrc>;
+/**
+ * One of the documents `documents` opens, each in a tab of its own, with its `name`, its
+ * `password`, and an `identity` of its own. CloudPDF names the document and its token says what
+ * the user may do, so an entry has no `id` or `scope`; annotation sync and the annotation name
+ * prefix are the local engine's.
+ */
+export type DocumentEntry = Omit<
+  ViewerDocumentEntry<DocumentSrc>,
+  'id' | 'scope' | 'sync' | 'syncStorage' | 'annotationNamePrefix'
+>;
 
 /**
- * The cloud viewer's config: every key of the viewer's but `scope`, and `fetch`, which downloads
- * documents at a URL, where these live on CloudPDF. Its documents are in the cloud's words
+ * The cloud viewer's config: every key of the viewer's but `scope`, `sync` and
+ * `annotationNamePrefix`, and `fetch`, which downloads documents at a URL, where these live on
+ * CloudPDF. Its documents are in the cloud's words
  * (`src: { token }`, `{ id }` or `{ grant }`), and `engine` takes the cloud engine's
  * settings: `baseUrl` (CloudPDF SaaS when left out), the engine's own `token`, and the `fetch` it
  * reaches CloudPDF with. An engine you made yourself, or a function that makes one, goes there too.
  */
 export interface ViewerConfig<AppState = any> extends Omit<
   ViewerConfigBase<DocumentSrc, AppState>,
-  'scope' | 'fetch'
+  'scope' | 'sync' | 'annotationNamePrefix' | 'fetch' | 'documents'
 > {
   engine?: CloudEngineOptions | Engine | EngineFactory;
+  /** Several documents, each in a tab, with their names, passwords and the one
+   *  that shows first. With these, `src` is ignored. Read once. */
+  documents?: readonly DocumentEntry[];
 }
 
 export interface InitOptions extends ViewerConfig, MountTarget {}

@@ -59,6 +59,20 @@ instance's state and mirror cells, aborts the instance lifetime (pending
 `ctx.doc` calls reject with `instance-closed`), runs every registered teardown
 in reverse order, and then fires `documents.onClosed`.
 
+A document that tracks annotation records (opened with `sync`) does two more
+things, so no edit already made is lost on its way to another device:
+
+- It asks plugins to finish their edits while the tab is still present, then
+  removes the tab immediately. The plugins keep their state and engine access
+  until the outstanding writes finish (see [Held-back writes](./state-and-sync.md#held-back-writes)).
+- After every plugin's teardown and before the engine's document closes, the
+  app's sync connection ends (`packages/core/main/src/sync-connection.ts`): its
+  handlers stop, what they returned is waited for, then its cleanup runs.
+
+The two waits share 10 seconds. What is still running then is reported, and
+the close goes on. `kernel.destroy()` finishes those edits before anything
+else.
+
 ## Four kinds of state
 
 | Kind           | What it is                                                                                  | Where it lives                                                                                  | How it changes                                                                                                                   | Examples                                                                                      |

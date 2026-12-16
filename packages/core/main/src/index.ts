@@ -42,6 +42,15 @@ export type { StateDeclaration } from './state';
 export type { CommandContext, CommandDefinition, CommandFamily, IconAccent } from './command-types';
 export { documentState, documentsState } from './documents-state';
 export type { DocumentsState } from './documents-state';
+export { clientSync, createSyncFollower, serverSync } from './sync-connection';
+export type {
+  ClientSyncConnection,
+  ServerSyncConnection,
+  SyncCleanup,
+  SyncConnect,
+  SyncDocument,
+  ViewerSync,
+} from './sync-connection';
 export { VIEWER_DEFAULTS, VIEWER_WHOLE_SETTINGS, viewerSettingsOf } from './viewer-settings';
 export type { ViewerPageSettings, ViewerSettings, ViewerSettingsInput } from './viewer-settings';
 export { isReadMember, returnsPromise, standInFor } from './capability-handle';
