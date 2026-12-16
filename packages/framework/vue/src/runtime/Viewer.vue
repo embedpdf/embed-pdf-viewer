@@ -56,9 +56,9 @@ const props = defineProps<{
    * Annotation sync for every document opened without a `sync` of its own (which replaces
    * this one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)`
    * or `serverSync(connect)` to connect each document to your transport as it opens. A new
-   * connection at every render is fine: each document that opens is connected by the latest
-   * `connect`, and open documents keep their connection. Changing the order reaches the
-   * documents opened after it. Left out or `null`: no sync.
+   * connection at every render is fine: each document is connected by the `connect` given as
+   * it started to open, and open documents keep their connection. Changing the order reaches
+   * the documents opened after it. Left out or `null`: no sync.
    */
   sync?: ViewerSync;
   /**
@@ -97,7 +97,7 @@ defineSlots<{
   error?(props: { error: unknown }): unknown;
 }>();
 
-// A new `sync` connection at each render: the setting keeps one, which calls the latest `connect`.
+// A new `sync` connection at each render: the setting keeps one, whose `connect` is the latest.
 const followSync = createSyncFollower();
 
 /**

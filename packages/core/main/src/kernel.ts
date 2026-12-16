@@ -32,6 +32,7 @@ import { planPlugins } from './order';
 import { createScope, CancelledError, isCancelled, type Scope } from './scope';
 import {
   connectSync,
+  syncAtOpen,
   syncConnectionOf,
   syncOrderOf,
   tracksSync,
@@ -345,9 +346,9 @@ interface DocumentSession extends SessionRef {
   grantInput: OpenInputGrant | null;
   openOptions: OpenDocumentOptions | undefined;
   /**
-   * The `sync` this open decided on: the document's own, else the viewer's at that moment.
-   * The engine opened with its order, so the same one connects the document once it is up,
-   * after an unlock too.
+   * The `sync` this open decided on: the document's own, else the viewer's at that moment,
+   * with the `connect` a connection had then. The engine opened with its order, so the same
+   * one connects the document once it is up, after an unlock too.
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;
@@ -1610,7 +1611,7 @@ export function createKernel(config: {
     const session = createSession(requestedId, options?.name);
     session.source = input;
     session.openOptions = options;
-    session.sync = syncOf(options);
+    session.sync = syncAtOpen(syncOf(options));
     sessions.set(session.id, session);
     publishPendingSlot(session, options?.activate ?? true);
 

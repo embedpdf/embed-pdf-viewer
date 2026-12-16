@@ -70,15 +70,26 @@ export function serverSync(connect: SyncConnect<ServerDocumentSync>): ServerSync
 /**
  * For a viewer whose `sync` is a prop it follows. A connection written inline is a new one at
  * every render, so the function made here answers with one connection per order for as long as
- * the viewer lives: the viewer's setting stays the same, and each document that opens is
- * connected by the latest `connect` given for its order. An order alone, `null` and a prop left
- * out pass through as they are.
+ * the viewer lives: the viewer's setting stays the same, and its `connect` is the latest one
+ * given for its order. A document keeps the `connect` it reads as it starts to open
+ * (`syncAtOpen()`), so what the app gives later is for the documents opened later. An order
+ * alone, `null` and a prop left out pass through as they are.
  */
 export function createSyncFollower(): (sync: ViewerSync | undefined) => ViewerSync | undefined {
   let latestClient: ClientSyncConnection | null = null;
   let latestServer: ServerSyncConnection | null = null;
-  const client = clientSync((document) => latestClient!.connect(document));
-  const server = serverSync((document) => latestServer!.connect(document));
+  const client: ClientSyncConnection = {
+    order: 'client',
+    get connect() {
+      return latestClient!.connect;
+    },
+  };
+  const server: ServerSyncConnection = {
+    order: 'server',
+    get connect() {
+      return latestServer!.connect;
+    },
+  };
   return (sync) => {
     const connection = syncConnectionOf(sync);
     if (!connection) return sync;
@@ -89,6 +100,20 @@ export function createSyncFollower(): (sync: ViewerSync | undefined) => ViewerSy
     latestServer = connection;
     return server;
   };
+}
+
+/**
+ * `sync` as a document keeps it from the moment it starts to open. A connection's `connect` is
+ * read here, once: the document is connected by it when it is open, after a download or a
+ * password too, whatever the app gives meanwhile. So who a document acts for and how it is
+ * connected are of one moment.
+ */
+export function syncAtOpen(sync: ViewerSync | undefined): ViewerSync | undefined {
+  const connection = syncConnectionOf(sync);
+  if (!connection) return sync;
+  return connection.order === 'client'
+    ? clientSync(connection.connect)
+    : serverSync(connection.connect);
 }
 
 /** The connection a `sync` option carries, or null for a plain order or none. */

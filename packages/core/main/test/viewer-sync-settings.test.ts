@@ -245,6 +245,71 @@ describe('a sync that follows a prop', () => {
     expect(follow(undefined)).toBeUndefined();
   });
 
+  it('connects a document with the connect given as it started to open, whatever came while it opened', async () => {
+    const document = syncedDocument('a');
+    let finishOpen!: () => void;
+    const opened = new Promise<void>((resolve) => (finishOpen = resolve));
+    const given: unknown[] = [];
+    const follow = createSyncFollower();
+    const started = vi.fn();
+    const later = vi.fn();
+    const settingsOf = (userId: string, connect: () => void) =>
+      viewerSettingsOf({ identity: { userId }, sync: follow(clientSync(connect)) });
+    const kernel = createKernel({
+      engine: {
+        canOpenFiles: true,
+        open: async (_input: object, options: object) => {
+          given.push(options);
+          await opened;
+          return document.handle;
+        },
+        destroy: async () => {},
+      } as unknown as Engine,
+      plugins: [],
+      settings: settingsOf('alice', started),
+    });
+
+    const opening = kernel.documents.open(bytesInput('a'));
+    kernel.updateSettings(settingsOf('bob', later));
+    finishOpen();
+    await opening;
+
+    // Who the document acts for and how it is connected are of one moment.
+    expect(given).toEqual([{ identity: { userId: 'alice' }, sync: 'client' }]);
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('connects a locked document with the connect given as it started to open', async () => {
+    const document = syncedDocument('d');
+    let unlocked = false;
+    Object.assign(document.handle, {
+      security: {
+        allows: () => true,
+        get passwordPrompt() {
+          return unlocked
+            ? { state: 'none' as const }
+            : { state: 'required' as const, hint: null, incorrect: false };
+        },
+        unlock: async () => {
+          unlocked = true;
+          return {};
+        },
+      },
+    });
+    const follow = createSyncFollower();
+    const started = vi.fn();
+    const later = vi.fn();
+    const { kernel } = boot({ sync: follow(clientSync(started)) }, { d: document.handle });
+
+    await kernel.documents.open(bytesInput('d'));
+    kernel.updateSettings({ sync: follow(clientSync(later)) });
+    await kernel.documents.unlock('d', { password: 'secret' });
+
+    expect(started).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
+  });
+
   it('connects a document with the latest connect given, and returns its cleanup', async () => {
     const document = syncedDocument('a');
     const follow = createSyncFollower();

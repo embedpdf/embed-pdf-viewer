@@ -164,8 +164,8 @@ export interface ViewerCustomization<AppState = any> {
    * Annotation sync for every document that names none of its own in `documents`: `'client'`
    * or `'server'` for the engine's order alone, or `clientSync(connect)` or
    * `serverSync(connect)` to connect each document to your transport as it opens. Follows its
-   * prop: each document that opens is connected by the latest `connect`, and open documents
-   * keep their connection. Left out or `null`: no sync.
+   * prop: each document is connected by the `connect` given as it started to open, and open
+   * documents keep their connection. Left out or `null`: no sync.
    */
   sync?: ViewerSync;
   /**

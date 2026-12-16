@@ -54,7 +54,7 @@
   });
 
   // A `sync` written inline is a new connection whenever what it reads changes: the setting
-  // keeps one, which calls the latest `connect`.
+  // keeps one, whose `connect` is the latest one given.
   const followSync = createSyncFollower();
 
   // The viewer's settings as the props give them: a prop left out is its default.

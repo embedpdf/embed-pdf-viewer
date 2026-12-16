@@ -430,9 +430,9 @@ export interface ViewerProps {
    * Annotation sync for every document opened without a `sync` of its own (which replaces
    * this one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)`
    * or `serverSync(connect)` to connect each document to your transport as it opens. Written
-   * inline it is fine: each document that opens is connected by the latest `connect`, and
-   * open documents keep their connection. Changing the order reaches the documents opened
-   * after it. Left out or `null`: no sync.
+   * inline it is fine: each document is connected by the `connect` given as it started to
+   * open, and open documents keep their connection. Changing the order reaches the documents
+   * opened after it. Left out or `null`: no sync.
    */
   sync?: ViewerSync;
   /**
@@ -515,8 +515,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   const initial = useRef({ engine, plugins, initialDocuments });
   // The viewer's settings follow the props. The first ones go to the kernel when it's
   // created, so the initial documents open with them; later ones as they change.
-  // A `sync` written inline is a new connection at each render: the setting keeps one, which
-  // calls the latest `connect`.
+  // A `sync` written inline is a new connection at each render: the setting keeps one, whose
+  // `connect` is the latest one given.
   const [followSync] = useState(createSyncFollower);
   const settings = viewerSettingsOf({
     identity,

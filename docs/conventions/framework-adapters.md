@@ -41,8 +41,11 @@ kernel before the effects of the update that brought them, so a child that opens
 a document in an effect opens it with them. A prop that is a
 function is read when it is called, so one written inline is no change: each
 download calls the latest `fetch`, and `createSyncFollower()` keeps one `sync`
-connection per order, which calls the latest `connect`. On Angular the config
-is read once, and `EpdfViewer.updateSettings()` changes the settings later.
+connection per order, whose `connect` is the latest one given. A document keeps
+the `connect` it read as it started to open, as it keeps its `identity` and
+`scope`: what the app gives while it opens is for the documents opened later. On
+Angular the config is read once, and `EpdfViewer.updateSettings()` changes the
+settings later.
 
 ### One change stream, read through the framework
 
