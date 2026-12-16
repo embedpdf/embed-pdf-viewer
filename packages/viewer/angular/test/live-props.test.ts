@@ -176,6 +176,23 @@ describe('<epdf-pdf-viewer> live inputs', () => {
     expect(await sameViewer()).toBe(true);
   });
 
+  it('opens a new `src` with the `sync` given in the same change', async () => {
+    const bytes = await page.evaluate(async () =>
+      Array.from(new Uint8Array(await (await fetch('/sample.pdf')).arrayBuffer())),
+    );
+    await page.evaluate((data) => {
+      const check = window.__viewerCheck as LivePropsRecord;
+      check.setTag('third');
+      check.set({ src: new File([new Uint8Array(data)], 'together.pdf') });
+    }, bytes);
+    await until(page, () => (window.__viewerCheck as LivePropsRecord).connected.length === 4);
+    const connected = await page.evaluate(
+      () => (window.__viewerCheck as LivePropsRecord).connected,
+    );
+    expect(connected[3]!.split(' ')[0]).toBe('third');
+    expect(await sameViewer()).toBe(true);
+  });
+
   it('ignores a changed read-once input, with one warning naming it', async () => {
     await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).newCommands());
     await page.waitForTimeout(100);

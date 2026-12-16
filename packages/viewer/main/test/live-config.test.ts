@@ -47,6 +47,21 @@ ${body}
 /** What the commands plugin has off while the app says nothing: the features that start off. */
 const START_OFF = ['forms.building', 'redaction', 'measurement', 'snapshots'];
 
+/** The sync pages' connections: each says what it does, under the label it was made with. */
+const SYNC_AS = `window.heard = [];
+    window.syncAs = (label) =>
+      window.clientSync(({ id, sync }) => {
+        window.heard.push(label + ' connects ' + id);
+        const stop = sync.onChange((change) => {
+          const names = change.records.map((record) => record.key.name ?? 'unnamed');
+          window.heard.push(label + ' hears ' + names.join(' '));
+        });
+        return () => {
+          stop();
+          window.heard.push(label + ' leaves ' + id);
+        };
+      });`;
+
 const PAGES = {
   '/init.html': shell(
     '<div id="viewer"></div>',
@@ -103,27 +118,26 @@ const PAGES = {
       identity: { displayName: 'Ada Lovelace' },
     });`,
   ),
-  // Each connection says what it does, under the label it was made with.
   '/sync.html': shell(
     '<div id="viewer"></div>',
-    `window.heard = [];
-    window.syncAs = (label) =>
-      window.clientSync(({ id, sync }) => {
-        window.heard.push(label + ' connects ' + id);
-        const stop = sync.onChange((change) => {
-          const names = change.records.map((record) => record.key.name ?? 'unnamed');
-          window.heard.push(label + ' hears ' + names.join(' '));
-        });
-        return () => {
-          stop();
-          window.heard.push(label + ' leaves ' + id);
-        };
-      });
+    `${SYNC_AS}
     window.element = EmbedPDF.init({
       target: '#viewer',
       documents: [{ src: '/sample.pdf', id: 'contract-42' }],
       sync: window.syncAs('first'),
       annotationNamePrefix: 'dana:',
+    });`,
+  ),
+  // The document is the config's `src`, which a running viewer follows as it follows `sync`.
+  '/sync-src.html': shell(
+    '<div id="viewer"></div>',
+    `${SYNC_AS}
+    window.pdfNamed = async (name) =>
+      new File([await (await fetch('/sample.pdf')).arrayBuffer()], name);
+    window.element = EmbedPDF.init({
+      target: '#viewer',
+      src: '/sample.pdf',
+      sync: window.syncAs('first'),
     });`,
   ),
 };
@@ -140,6 +154,7 @@ declare global {
     /** The sync page's connections: one that says what it does, and what they all said. */
     clientSync: unknown;
     syncAs(label: string): unknown;
+    pdfNamed(name: string): Promise<File>;
     heard: string[];
   }
 }
@@ -676,6 +691,52 @@ describe('sync from the config', () => {
     await tab.evaluate(() => window.element.viewer.documents.close('contract-42'));
     await waitForHeard(tab, 4);
     expect((await heard(tab))[3]).toBe('first leaves contract-42');
+    await tab.close();
+  });
+
+  it('opens a new src with the sync and the fetch set in the same task, whichever is set first', async () => {
+    const tab = await open(browser, `${host.origin}/sync-src.html`);
+    /** The connection that connected each document, in order. */
+    const connects = async () =>
+      (await heard(tab))
+        .filter((entry) => entry.includes(' connects '))
+        .map((entry) => entry.split(' ')[0]);
+    expect(await connects()).toEqual(['first']);
+
+    // `src` first, as a wrapper sets the element's keys one by one: the document opens with the
+    // connection that came with it.
+    await tab.evaluate(async () => {
+      const shared = await window.pdfNamed('shared.pdf');
+      window.element.src = shared;
+      window.element.sync = window.syncAs('second');
+    });
+    await waitForTabs(tab, ['shared:ready']);
+    expect(await connects()).toEqual(['first', 'second']);
+
+    // And without sync, when none came with it.
+    await tab.evaluate(async () => {
+      const own = await window.pdfNamed('private.pdf');
+      window.element.src = own;
+      window.element.sync = null;
+    });
+    await waitForTabs(tab, ['private:ready']);
+    expect(await connects()).toEqual(['first', 'second']);
+
+    // A download uses the `fetch` that came with its URL.
+    const asked = await tab.evaluate(async () => {
+      const urls: string[] = [];
+      window.element.src = '/sample.pdf?version=2';
+      window.element.fetch = (url: string, init?: RequestInit) => {
+        urls.push(new URL(url, location.href).search);
+        return fetch(url, init);
+      };
+      const { documents } = window.element.viewer;
+      while (!documents.list().some((document: { name: string }) => document.name === 'sample'))
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      return urls;
+    });
+    expect(asked).toEqual(['?version=2']);
+    expect(await sameViewer(tab)).toBe(true);
     await tab.close();
   });
 });

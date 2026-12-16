@@ -14,7 +14,9 @@
  * new document in place of the old one, `theme` swaps the token sheet and the
  * mode, `locale`, `features`, `disable` and `readOnly` reach their plugins, the
  * next download uses the new `fetch`, the next document that opens connects with
- * the new `sync`, and the commands read the new `appState`.
+ * the new `sync`, and the commands read the new `appState`. A new `src` opens
+ * after the other changes made in the same task, in whichever order they were
+ * made, so its document opens with the `sync` and the `fetch` set with it.
  * Changing any other key re-creates the viewer from scratch — documents and
  * all — which is the honest semantic for a workspace-owning embed.
  */
@@ -231,6 +233,8 @@ export class EmbedPdfViewerElement extends ElementBase {
   #follows: DoorEngine['follows'];
   #viewer: Viewer | null = null;
   #srcDocument: SrcDocument | null = null;
+  /** A changed `src` waits for the end of the task that changed it. */
+  #srcWaits = false;
   /** The ids of `src` documents still closing, which a new one must not take. */
   #closing = new Set<string>();
   /**
@@ -243,8 +247,9 @@ export class EmbedPdfViewerElement extends ElementBase {
     return download(url, init);
   };
   /**
-   * The `sync` the viewer gets for the config's: one connection per order, which calls the
-   * latest `connect`, so a connection written again at every render is no change to the viewer.
+   * The `sync` the viewer gets for the config's: one connection per order, whose `connect` is
+   * the latest one given, so a connection written again at every render is no change to the
+   * viewer.
    */
   #followSync = createSyncFollower();
 
@@ -411,11 +416,24 @@ export class EmbedPdfViewerElement extends ElementBase {
       this.#props = { ...this.#props!, theme, locale, features, disable, readOnly, sync, appState };
       this.#root.render(createElement(FullViewer, this.#props));
     }
-    if (changed.includes('src')) this.#showSrc();
+    if (changed.includes('src')) this.#showSrcSoon();
+  }
+
+  /**
+   * Show `src` once the changes made in this task are in. A wrapper sets the element's keys one
+   * by one, `src` among them, and its document opens with what was set with it.
+   */
+  #showSrcSoon(): void {
+    if (this.#srcWaits) return;
+    this.#srcWaits = true;
+    queueMicrotask(() => {
+      if (this.#srcWaits) this.#showSrc();
+    });
   }
 
   #unmount(): void {
     this.#viewer = null;
+    this.#srcWaits = false;
     this.#srcDocument = null;
     this.#closing.clear();
     this.#shown = null;
@@ -449,6 +467,7 @@ export class EmbedPdfViewerElement extends ElementBase {
    * closes. `documents` takes over from `src` when the config has them.
    */
   #showSrc(): void {
+    this.#srcWaits = false;
     const viewer = this.#viewer;
     const config = this.#shown;
     if (!viewer || !config || config.documents) return;
