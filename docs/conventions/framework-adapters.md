@@ -34,6 +34,16 @@ creates the kernel in the browser when it mounts, never on the server, starts
 it, and destroys it when it goes away. The engine and the plugins are read
 once.
 
+The viewer's own settings (`identity`, `scope`, `sync`, `annotationNamePrefix`,
+`accent`, `page`) follow its props through `viewerSettingsOf()`: a prop left out
+is its default, and a value that is the same changes nothing. They reach the
+kernel before the effects of the update that brought them, so a child that opens
+a document in an effect opens it with them. A prop that is a
+function is read when it is called, so one written inline is no change: each
+download calls the latest `fetch`, and `createSyncFollower()` keeps one `sync`
+connection per order, which calls the latest `connect`. On Angular the config
+is read once, and `EpdfViewer.updateSettings()` changes the settings later.
+
 ### One change stream, read through the framework
 
 The kernel has one change stream. Each adapter turns it into what its framework

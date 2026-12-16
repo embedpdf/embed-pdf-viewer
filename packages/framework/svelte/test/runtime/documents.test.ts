@@ -2,6 +2,7 @@ import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import type { DocumentHandle, Engine, Kernel } from '@embedpdf/core';
+import { LOCAL_ENGINE_BRAND } from '@embedpdf/core/testing';
 import {
   useDocument,
   useDocuments,
@@ -13,7 +14,9 @@ import type { CurrentValue } from '../../src/runtime';
 import { bytesInput, counterPlugin } from '../fixtures/counter-plugin';
 import GateHarness from '../fixtures/GateHarness.svelte';
 import Probes from '../fixtures/Probes.svelte';
+import OpeningViewer from '../fixtures/OpeningViewer.svelte';
 import SettingsViewer from '../fixtures/SettingsViewer.svelte';
+import SyncViewer from '../fixtures/SyncViewer.svelte';
 import { latest, viewerWith } from '../fixtures/viewer';
 
 /**
@@ -205,5 +208,92 @@ describe('the Viewer’s own settings', () => {
     await view.rerender({ accent: undefined, scope: undefined });
     await waitFor(() => expect(latest(accents)).toBe('#3858e9'));
     expect(kernel!.getSettings().scope).toBeNull();
+  });
+
+  it('reach the kernel before the effects of the update that brought them', async () => {
+    const engine = {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+    const props = (userId: string | null, id: string | null) => ({
+      engine: engine as unknown as Engine,
+      plugins,
+      userId,
+      id,
+    });
+    const view = render(OpeningViewer, { props: props(null, null) });
+    await waitFor(() => view.getByTestId('probe'));
+
+    // Who the user is and which document they open, in one update.
+    await view.rerender(props('u2', 'a'));
+    await waitFor(() => expect(engine.open).toHaveBeenCalled());
+    expect(engine.open.mock.calls[0]![1]).toEqual({ identity: { userId: 'u2' } });
+  });
+
+  it('take a sync written inline: the same setting for every new connection, and the latest connect for a document', async () => {
+    let kernel: Kernel | null = null;
+    const connected: string[] = [];
+    // A local engine's documents, which track records in client order.
+    const engine = {
+      open: vi.fn((input: { id: string }, _options?: object) =>
+        Promise.resolve({
+          id: input.id,
+          [LOCAL_ENGINE_BRAND]: true,
+          sync: { order: 'client', onChange: () => () => {} },
+          events: { subscribe: () => () => {}, lastServerSequence: () => null },
+          pages: { list: () => Promise.resolve({ pageCount: 0, labels: [], pages: [] }) },
+          security: { allows: () => true },
+          with() {
+            return this;
+          },
+          setWorkingSet: () => {},
+          close: () => Promise.resolve(),
+        } as unknown as DocumentHandle),
+      ),
+      destroy: () => Promise.resolve(),
+    };
+    const props = (room: string | null) => ({
+      engine: engine as unknown as Engine,
+      plugins,
+      room,
+      connected,
+      onReady: (ready: Kernel) => (kernel = ready),
+    });
+    const view = render(SyncViewer, { props: props('first') });
+    await waitFor(() => view.getByTestId('probe'));
+    const sync = kernel!.getSettings().sync;
+    const changes = vi.fn();
+    kernel!.onSettingsChanged(changes);
+
+    // Each room writes a new connection: the setting stays the one it was.
+    await view.rerender(props('second'));
+    await view.rerender(props('third'));
+    flushSync();
+    expect(changes).not.toHaveBeenCalled();
+    expect(kernel!.getSettings().sync).toBe(sync);
+
+    await kernel!.documents.open(bytesInput('a'));
+    expect(connected).toEqual(['third: a']);
+    expect(engine.open.mock.calls[0]![1]).toEqual({
+      sync: 'client',
+      annotationNamePrefix: 'dana:',
+    });
+
+    // The props left out are their defaults: no sync, no prefix.
+    await view.rerender(props(null));
+    await waitFor(() => expect(kernel!.getSettings().sync).toBeNull());
+    expect(kernel!.getSettings().annotationNamePrefix).toBeNull();
   });
 });

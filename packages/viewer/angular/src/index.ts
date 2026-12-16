@@ -88,6 +88,15 @@ export class EpdfPdfViewer extends EpdfPdfViewerBase {
   /** Who the user is, for comments and signatures. Read once. */
   readonly identity: InputSignal<ViewerConfig['identity'] | undefined> =
     input<ViewerConfig['identity']>();
+  /**
+   * Annotation sync for every document that names none of its own: an order, or a connection
+   * (`clientSync(connect)`, `serverSync(connect)`). Follows its input: the next document that
+   * opens uses the new one, and open documents keep their connection.
+   */
+  readonly sync: InputSignal<ViewerConfig['sync'] | undefined> = input<ViewerConfig['sync']>();
+  /** What the names of new annotations start with, one prefix per author. Read once. */
+  readonly annotationNamePrefix: InputSignal<ViewerConfig['annotationNamePrefix'] | undefined> =
+    input<ViewerConfig['annotationNamePrefix']>();
 
   protected readonly elementConfig: Signal<ElementConfig> = computed(() => ({
     ...this.config(),
@@ -98,6 +107,8 @@ export class EpdfPdfViewer extends EpdfPdfViewerBase {
       fetch: this.fetch(),
       scope: this.scope(),
       identity: this.identity(),
+      sync: this.sync(),
+      annotationNamePrefix: this.annotationNamePrefix(),
     }),
     ...this.sharedConfig(),
   }));

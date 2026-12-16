@@ -42,7 +42,7 @@ export type { StateDeclaration } from './state';
 export type { CommandContext, CommandDefinition, CommandFamily, IconAccent } from './command-types';
 export { documentState, documentsState } from './documents-state';
 export type { DocumentsState } from './documents-state';
-export { clientSync, serverSync } from './sync-connection';
+export { clientSync, createSyncFollower, serverSync } from './sync-connection';
 export type {
   ClientSyncConnection,
   ServerSyncConnection,

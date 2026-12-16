@@ -67,6 +67,30 @@ export function serverSync(connect: SyncConnect<ServerDocumentSync>): ServerSync
   return { order: 'server', connect };
 }
 
+/**
+ * For a viewer whose `sync` is a prop it follows. A connection written inline is a new one at
+ * every render, so the function made here answers with one connection per order for as long as
+ * the viewer lives: the viewer's setting stays the same, and each document that opens is
+ * connected by the latest `connect` given for its order. An order alone, `null` and a prop left
+ * out pass through as they are.
+ */
+export function createSyncFollower(): (sync: ViewerSync | undefined) => ViewerSync | undefined {
+  let latestClient: ClientSyncConnection | null = null;
+  let latestServer: ServerSyncConnection | null = null;
+  const client = clientSync((document) => latestClient!.connect(document));
+  const server = serverSync((document) => latestServer!.connect(document));
+  return (sync) => {
+    const connection = syncConnectionOf(sync);
+    if (!connection) return sync;
+    if (connection.order === 'client') {
+      latestClient = connection;
+      return client;
+    }
+    latestServer = connection;
+    return server;
+  };
+}
+
 /** The connection a `sync` option carries, or null for a plain order or none. */
 export function syncConnectionOf(
   sync: ViewerSync | undefined,

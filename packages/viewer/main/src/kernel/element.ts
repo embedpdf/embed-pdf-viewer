@@ -8,12 +8,13 @@
  * `footer`, `tabs`, `empty`); the viewer's own components among them
  * (`<epdf-button>`, `<epdf-menu>`) are drawn by the viewer (./components).
  *
- * Eight keys follow their value while the viewer runs, from `.config`, their
+ * Nine keys follow their value while the viewer runs, from `.config`, their
  * own properties (`.src`, `.theme`, `.locale`, `.features`, `.disable`,
- * `.readOnly`, `.fetch`, `.appState`) or the attributes: `src` opens the new
- * document in place of the old one, `theme` swaps the token sheet and the mode,
- * `locale`, `features`, `disable` and `readOnly` reach their plugins, the next
- * download uses the new `fetch`, and the commands read the new `appState`.
+ * `.readOnly`, `.fetch`, `.sync`, `.appState`) or the attributes: `src` opens the
+ * new document in place of the old one, `theme` swaps the token sheet and the
+ * mode, `locale`, `features`, `disable` and `readOnly` reach their plugins, the
+ * next download uses the new `fetch`, the next document that opens connects with
+ * the new `sync`, and the commands read the new `appState`.
  * Changing any other key re-creates the viewer from scratch — documents and
  * all — which is the honest semantic for a workspace-owning embed.
  */
@@ -28,7 +29,7 @@ import {
   type Viewer,
   type ViewerPluginsConfig,
 } from '@embedpdf/viewer-chrome';
-import type { HostFetch } from '@embedpdf/core';
+import { createSyncFollower, type HostFetch } from '@embedpdf/core';
 import type { Engine, EngineFactory } from '@embedpdf/engine-core/runtime';
 import {
   changedConfigKeys,
@@ -181,6 +182,7 @@ const PROPERTIES = [
   'disable',
   'readOnly',
   'fetch',
+  'sync',
   'appState',
 ] as const;
 
@@ -240,6 +242,11 @@ export class EmbedPdfViewerElement extends ElementBase {
     const download = this.#shown?.fetch ?? globalThis.fetch;
     return download(url, init);
   };
+  /**
+   * The `sync` the viewer gets for the config's: one connection per order, which calls the
+   * latest `connect`, so a connection written again at every render is no change to the viewer.
+   */
+  #followSync = createSyncFollower();
 
   /**
    * The config, over the declarative attributes. Set on a running viewer, the
@@ -315,6 +322,18 @@ export class EmbedPdfViewerElement extends ElementBase {
     return this.config.fetch;
   }
 
+  /**
+   * Annotation sync for every document that names none of its own: an order, a connection
+   * (`clientSync(connect)`, `serverSync(connect)`), or `null` for none. The next document that
+   * opens uses a new one; open documents keep their connection.
+   */
+  set sync(sync: ElementConfig['sync']) {
+    this.#change({ sync });
+  }
+  get sync(): ElementConfig['sync'] {
+    return this.config.sync;
+  }
+
   /** Your app's state, which your commands read: a new value, and every button asks again. */
   set appState(appState: ElementConfig['appState']) {
     this.#change({ appState });
@@ -382,10 +401,14 @@ export class EmbedPdfViewerElement extends ElementBase {
     }
     this.#shown = next;
     if (changed.includes('theme')) this.#adoptSheets(next.theme);
-    // `src` opens below, and `#fetch` reads the new `fetch` at the next download.
-    if (changed.some((key) => key !== 'src' && key !== 'fetch')) {
+    // `src` opens below, `#fetch` reads the new `fetch` at the next download, and a new
+    // connection of the same order is the same `sync` to the viewer.
+    const sync = this.#followSync(next.sync);
+    const shownAsItIs = (key: string) =>
+      key === 'src' || key === 'fetch' || (key === 'sync' && sync === this.#props!.sync);
+    if (!changed.every(shownAsItIs)) {
       const { theme, locale, features, disable, readOnly, appState } = next;
-      this.#props = { ...this.#props!, theme, locale, features, disable, readOnly, appState };
+      this.#props = { ...this.#props!, theme, locale, features, disable, readOnly, sync, appState };
       this.#root.render(createElement(FullViewer, this.#props));
     }
     if (changed.includes('src')) this.#showSrc();
@@ -520,6 +543,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       engine: _engine,
       theme,
       fetch: _fetch,
+      sync,
       ...customization
     } = config;
     this.#adoptSheets(theme);
@@ -533,6 +557,7 @@ export class EmbedPdfViewerElement extends ElementBase {
         documents &&
         initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
       fetch: this.#fetch,
+      sync: this.#followSync(sync),
       theme,
       themeTarget: this.#wrapper,
       // The viewer's own components among the children (`<epdf-button>`, `<epdf-menu>`).

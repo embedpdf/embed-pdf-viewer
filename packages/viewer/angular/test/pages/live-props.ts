@@ -6,8 +6,8 @@
  */
 import { boot } from './boot';
 
-import { Component, signal } from '@angular/core';
-import { EpdfPdfViewer } from '@embedpdf/viewer-angular';
+import { Component, computed, signal } from '@angular/core';
+import { clientSync, EpdfPdfViewer } from '@embedpdf/viewer-angular';
 import type {
   CommandDefinition,
   DocumentSrc,
@@ -34,6 +34,8 @@ export interface LivePropsRecord {
   firstKernel: unknown;
   /** What `(panelResize)` heard, as `<tag> <id> <width>`: the tag the template had then. */
   readonly resized: string[];
+  /** What `[sync]` connected, as `<tag> <document id>`: the tag of the connection it came from. */
+  readonly connected: string[];
   set(next: Partial<LiveProps>): void;
   /** Give `(panelResize)` another tag to say. */
   setTag(tag: string): void;
@@ -45,6 +47,7 @@ const record = checkRecord<LivePropsRecord>({
   viewers: [],
   firstKernel: null,
   resized: [],
+  connected: [],
   set: () => {},
   setTag: () => {},
   newCommands: () => {},
@@ -63,6 +66,7 @@ const hello = (): CommandDefinition[] => [{ id: 'acme:hello', label: 'Hello', ru
       [features]="props().features"
       [disable]="props().disable"
       [readOnly]="props().readOnly"
+      [sync]="sync()"
       [commands]="commands()"
       style="height: 100vh"
       (ready)="ready($event)"
@@ -81,6 +85,11 @@ export class App {
   });
   protected readonly commands = signal(hello());
   private readonly tag = signal('first');
+  /** A new connection for each tag: each document that opens is connected by the latest one. */
+  protected readonly sync = computed(() => {
+    const said = this.tag();
+    return clientSync(({ id }) => void record.connected.push(`${said} ${id}`));
+  });
 
   constructor() {
     record.set = (next) => this.props.update((current) => ({ ...current, ...next }));

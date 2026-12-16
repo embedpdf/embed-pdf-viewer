@@ -1,8 +1,9 @@
 /**
  * `<epdf-pdf-viewer>`'s live inputs (`pages/live-props.ts`): `theme`, `locale`, `features`, `disable`,
  * `readOnly` and `src` change the running viewer in place, the same viewer and kernel
- * throughout; `(panelResize)` runs the handler as the template has it now; and a changed
- * read-once input is ignored with one warning naming it.
+ * throughout; `(panelResize)` runs the handler as the template has it now; a new `[sync]`
+ * connects each document that opens with the latest connection; and a changed read-once input is
+ * ignored with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -149,6 +150,29 @@ describe('<epdf-pdf-viewer> live inputs', () => {
     expect(
       await page.evaluate(() => [...(window.__viewerCheck as LivePropsRecord).resized]),
     ).toEqual(['second thumbnails 304']);
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('connects each document that opens with the latest sync, without mounting again', async () => {
+    const tags = () =>
+      page.evaluate(() =>
+        (window.__viewerCheck as LivePropsRecord).connected.map((entry) => entry.split(' ')[0]),
+      );
+    // The URL and the picked file opened while the connection said "first".
+    expect(await tags()).toEqual(['first', 'first']);
+
+    const bytes = await page.evaluate(async () =>
+      Array.from(new Uint8Array(await (await fetch('/sample.pdf')).arrayBuffer())),
+    );
+    await page.evaluate(
+      (data) =>
+        (window.__viewerCheck as LivePropsRecord).set({
+          src: new File([new Uint8Array(data)], 'synced.pdf'),
+        }),
+      bytes,
+    );
+    await until(page, () => (window.__viewerCheck as LivePropsRecord).connected.length === 3);
+    expect(await tags()).toEqual(['first', 'first', 'second']);
     expect(await sameViewer()).toBe(true);
   });
 

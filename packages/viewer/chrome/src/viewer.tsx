@@ -29,6 +29,7 @@ import type {
   HostFetch,
   Identity,
   InitialDocument,
+  ViewerSync,
 } from '@embedpdf/react/runtime';
 import { stagePlugin } from '@embedpdf/react/stage';
 import { renderPlugin } from '@embedpdf/react/render';
@@ -159,6 +160,19 @@ export interface ViewerCustomization<AppState = any> {
   scope?: readonly string[] | null;
   /** Who the user is: the author of what they write. Left out or `null`: nobody. */
   identity?: Identity | null;
+  /**
+   * Annotation sync for every document that names none of its own in `documents`: `'client'`
+   * or `'server'` for the engine's order alone, or `clientSync(connect)` or
+   * `serverSync(connect)` to connect each document to your transport as it opens. Follows its
+   * prop: each document that opens is connected by the latest `connect`, and open documents
+   * keep their connection. Left out or `null`: no sync.
+   */
+  sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with: one prefix per author, such as `dana:`.
+   * Left out or `null`: no prefix. Read once.
+   */
+  annotationNamePrefix?: string | null;
   /** What the scope doesn't allow: `'hide'` it (default), or `'disable'` it with the reason. */
   notAllowed?: NotAllowedMode;
   /**
@@ -407,6 +421,8 @@ export function FullViewer({
   readOnly,
   scope,
   identity,
+  sync,
+  annotationNamePrefix,
   notAllowed,
   layout,
   size,
@@ -666,6 +682,8 @@ export function FullViewer({
         fetch={fetch}
         scope={scope}
         identity={identity}
+        sync={sync}
+        annotationNamePrefix={annotationNamePrefix}
         fallback={fallback ?? <Booting />}
         onReady={(kernel) => void resolved.slot.attach(kernel)}
       >

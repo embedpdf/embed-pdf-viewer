@@ -8,6 +8,7 @@ import { Component, inject, PLATFORM_ID, provideZonelessChangeDetection } from '
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_ENGINE_BRAND } from '@embedpdf/core/testing';
+import { clientSync } from '@embedpdf/core';
 import type { DocumentHandle, Engine } from '@embedpdf/core';
 import {
   EpdfDocument,
@@ -152,6 +153,46 @@ describe('EpdfViewer', () => {
 
     viewer.resetSettings();
     expect(viewer.settings().identity).toEqual({ userId: 'u1' });
+  });
+
+  it("connects each document it opens with the config's sync, until a change gives another", async () => {
+    const { engine, opened } = fakeEngine();
+    // A local engine's documents, which track records in client order.
+    const open = engine.open.bind(engine);
+    Object.assign(engine, {
+      open: async (...given: Parameters<Engine['open']>) =>
+        Object.assign(await open(...given), {
+          [LOCAL_ENGINE_BRAND]: true,
+          sync: { order: 'client', onChange: () => () => {} },
+        }),
+    });
+    const connected: string[] = [];
+    const fixture = await mount(
+      viewerHost({
+        template: '',
+        config: {
+          engine,
+          sync: clientSync(({ id }) => void connected.push(`first: ${id}`)),
+          annotationNamePrefix: 'dana:',
+        },
+      }),
+    );
+    const viewer = fixture.debugElement.injector.get(EpdfViewer);
+    const kernel = kernelOf(fixture);
+
+    await kernel.documents.open(bytesInput('a'));
+    expect(connected).toEqual(['first: a']);
+    expect(opened[0].options).toEqual({ sync: 'client', annotationNamePrefix: 'dana:' });
+
+    viewer.updateSettings({ sync: clientSync(({ id }) => void connected.push(`second: ${id}`)) });
+    await kernel.documents.open(bytesInput('b'));
+    expect(connected).toEqual(['first: a', 'second: b']);
+
+    viewer.updateSettings({ sync: null, annotationNamePrefix: null });
+    await kernel.documents.open(bytesInput('c'));
+    expect(connected).toEqual(['first: a', 'second: b']);
+    // No sync of the viewer's: the engine is told nothing.
+    expect(opened[2].options).toEqual({});
   });
 
   it('keeps the changes made before a lazily loaded engine arrives', async () => {

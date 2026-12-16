@@ -68,10 +68,28 @@ describe('changedConfigKeys', () => {
 
 describe('isLiveConfigKey', () => {
   it('is true for the keys a running viewer follows, and nothing else', () => {
-    for (const key of ['src', 'theme', 'locale', 'features', 'disable', 'readOnly', 'fetch']) {
+    for (const key of [
+      'src',
+      'theme',
+      'locale',
+      'features',
+      'disable',
+      'readOnly',
+      'fetch',
+      'sync',
+      'appState',
+    ]) {
       expect(isLiveConfigKey(key)).toBe(true);
     }
-    for (const key of ['documents', 'commands', 'scope', 'identity', 'notAllowed', 'engine']) {
+    for (const key of [
+      'documents',
+      'commands',
+      'scope',
+      'identity',
+      'annotationNamePrefix',
+      'notAllowed',
+      'engine',
+    ]) {
       expect(isLiveConfigKey(key)).toBe(false);
     }
   });

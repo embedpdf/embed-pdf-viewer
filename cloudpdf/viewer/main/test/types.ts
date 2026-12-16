@@ -32,6 +32,12 @@ export const options: InitOptions[] = [
   { target, baseUrl: 'https://pdf.example.com' },
   // @ts-expect-error The token says what the user may do.
   { target, scope: ['doc.open'] },
+  // @ts-expect-error Annotation sync is the local engine's.
+  { target, src: { token: 'eyJ…' }, sync: 'client' },
+  // @ts-expect-error Annotation sync is the local engine's.
+  { target, src: { token: 'eyJ…' }, sync: { order: 'client', connect: () => {} } },
+  // @ts-expect-error The annotation name prefix is the local engine's.
+  { target, src: { token: 'eyJ…' }, annotationNamePrefix: 'ada:' },
   // @ts-expect-error A grant's answers are the viewer's `identity`.
   { target, src: { grant: 'grt_…', visitor: { displayName: 'Ada' } } },
 ];

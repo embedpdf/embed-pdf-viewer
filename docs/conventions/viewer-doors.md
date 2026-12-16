@@ -37,7 +37,8 @@ Unqualified `kernel/`, `local/`, and `doors/` paths below are relative to
    opens with, and a door leaves out the ones its engine does not use. The
    cloud door's has no `id`, `scope`, `sync` or `annotationNamePrefix`, since
    CloudPDF names the document, its token says what the user may do, and
-   annotation sync is the local engine's.
+   annotation sync is the local engine's. Its config leaves out the viewer's
+   own `scope`, `sync` and `annotationNamePrefix` for the same reasons.
 
 4. **Doors never import doors.** Two deliveries that share a surface share a
    module, not each other — that is why `local/surface.ts` exists and the npm,

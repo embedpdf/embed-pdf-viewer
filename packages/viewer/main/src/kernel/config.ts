@@ -97,6 +97,7 @@ export type LiveConfigKey =
   | 'disable'
   | 'readOnly'
   | 'fetch'
+  | 'sync'
   | 'appState';
 
 const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
@@ -107,6 +108,7 @@ const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
   'disable',
   'readOnly',
   'fetch',
+  'sync',
   'appState',
 ]);
 

@@ -27,6 +27,7 @@ import {
   useContext,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -34,6 +35,7 @@ import {
 import {
   DocumentsToken,
   createKernel,
+  createSyncFollower,
   documentState,
   documentsState,
   isLocalEngine,
@@ -59,6 +61,7 @@ import type {
   PageInfo,
   ViewerPageSettings,
   ViewerSettings,
+  ViewerSync,
 } from '@embedpdf/core';
 // Pure coordinate math from the geometry base — not from stage-core. The
 // PageContext seam stays stage-agnostic (it must also serve standalone PageView).
@@ -360,8 +363,8 @@ export function usePageList(): readonly PageInfo[] {
 }
 
 /**
- * The viewer's own settings (`<Viewer identity scope accent page>`), or the
- * value `select` picks from them: the accent every part without a color of its
+ * The viewer's own settings (`<Viewer identity scope sync annotationNamePrefix accent page>`),
+ * or the value `select` picks from them: the accent every part without a color of its
  * own follows, and how pages look. What paints a page or an accent reads it
  * here, through `paint()` from `@embedpdf/web`, so a CSS variable still wins.
  */
@@ -423,6 +426,21 @@ export interface ViewerProps {
    * everything. Changes reach the documents opened after them, as `identity`.
    */
   scope?: readonly string[] | null;
+  /**
+   * Annotation sync for every document opened without a `sync` of its own (which replaces
+   * this one): `'client'` or `'server'` for the engine's order alone, or `clientSync(connect)`
+   * or `serverSync(connect)` to connect each document to your transport as it opens. Written
+   * inline it is fine: each document that opens is connected by the latest `connect`, and
+   * open documents keep their connection. Changing the order reaches the documents opened
+   * after it. Left out or `null`: no sync.
+   */
+  sync?: ViewerSync;
+  /**
+   * What the names of new annotations start with, in every document opened without an
+   * `annotationNamePrefix` of its own: one prefix per author, such as `dana:`. Left out or
+   * `null`: no prefix.
+   */
+  annotationNamePrefix?: string | null;
   /** The color every part without a color of its own follows. CSS `--epdf-accent` wins over it. */
   accent?: string;
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
@@ -435,6 +453,9 @@ export interface ViewerProps {
   fetch?: HostFetch;
   children?: React.ReactNode;
 }
+
+/** Layout effects in the browser; on the server, where effects never run, the plain kind. */
+const useBrowserLayoutEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect;
 
 type BootState =
   | { phase: 'booting'; kernel: Kernel | null }
@@ -479,6 +500,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     onReady,
     identity,
     scope,
+    sync,
+    annotationNamePrefix,
     accent,
     page,
     fetch: ownFetch,
@@ -492,7 +515,17 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   const initial = useRef({ engine, plugins, initialDocuments });
   // The viewer's settings follow the props. The first ones go to the kernel when it's
   // created, so the initial documents open with them; later ones as they change.
-  const settings = viewerSettingsOf({ identity, scope, accent, page });
+  // A `sync` written inline is a new connection at each render: the setting keeps one, which
+  // calls the latest `connect`.
+  const [followSync] = useState(createSyncFollower);
+  const settings = viewerSettingsOf({
+    identity,
+    scope,
+    sync: followSync(sync),
+    annotationNamePrefix,
+    accent,
+    page,
+  });
   const latestSettings = useRef(settings);
   latestSettings.current = settings;
   const warned = useRef(false);
@@ -579,9 +612,11 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   }, []);
 
   // After every render: props compare by value (an inline `page={{ shadow: 'none' }}` is a new
-  // object each time), and settings that didn't change change nothing.
+  // object each time), and settings that didn't change change nothing. A layout effect, so the
+  // kernel has them before any effect of this render runs: a child that opens a document in
+  // an effect opens it with the settings its render gave.
   const liveKernel = boot.phase === 'error' ? null : boot.kernel;
-  useEffect(() => {
+  useBrowserLayoutEffect(() => {
     liveKernel?.updateSettings(latestSettings.current);
   });
 

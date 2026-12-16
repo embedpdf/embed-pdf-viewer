@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { bytesInput, makeHandle } from './helpers';
 import { createKernel } from '../src/kernel';
 import type { DeepPartial } from '../src/settings';
-import { clientSync, serverSync } from '../src/sync-connection';
+import { clientSync, createSyncFollower, serverSync } from '../src/sync-connection';
 import { VIEWER_DEFAULTS, viewerSettingsOf, type ViewerSettings } from '../src/viewer-settings';
 
 /**
@@ -203,6 +203,99 @@ describe("the viewer's sync", () => {
     await kernel.documents.retry('a');
 
     expect(optionsOf()).toEqual([{ sync: 'client' }, { sync: 'server' }]);
+  });
+});
+
+describe('a connection', () => {
+  it('gives a client connection the client view, and a server connection the server view', () => {
+    // Checked by `pnpm typecheck`: each line marked must fail to compile.
+    clientSync(({ sync }) => {
+      void sync.onChange;
+      // @ts-expect-error Only the server order has writes waiting for an answer.
+      void sync.pending;
+    });
+    serverSync(({ sync }) => {
+      void sync.pending;
+      // @ts-expect-error Only the client order hears each change.
+      void sync.onChange;
+    });
+  });
+});
+
+describe('a sync that follows a prop', () => {
+  it('answers with one connection for every connection of an order', () => {
+    const follow = createSyncFollower();
+
+    const first = follow(clientSync(() => {}));
+    const second = follow(clientSync(() => {}));
+    const server = follow(serverSync(() => {}));
+
+    expect(second).toBe(first);
+    expect(first).toMatchObject({ order: 'client' });
+    expect(server).toMatchObject({ order: 'server' });
+    expect(follow(serverSync(() => {}))).toBe(server);
+  });
+
+  it('passes an order alone, null and a prop left out through', () => {
+    const follow = createSyncFollower();
+
+    expect(follow('client')).toBe('client');
+    expect(follow('server')).toBe('server');
+    expect(follow(null)).toBeNull();
+    expect(follow(undefined)).toBeUndefined();
+  });
+
+  it('connects a document with the latest connect given, and returns its cleanup', async () => {
+    const document = syncedDocument('a');
+    const follow = createSyncFollower();
+    const cleanup = vi.fn();
+    const older = vi.fn();
+    const latest = vi.fn((_document: { readonly id: string }) => cleanup);
+    const { kernel } = boot({ sync: follow(clientSync(older)) }, { a: document.handle });
+
+    // The next render gives a new connection: the same setting, so no change.
+    const changed = vi.fn();
+    kernel.onSettingsChanged(changed);
+    kernel.updateSettings({ sync: follow(clientSync(latest)) });
+    expect(changed).not.toHaveBeenCalled();
+
+    await kernel.documents.open(bytesInput('a'));
+    expect(older).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledTimes(1);
+    expect(latest.mock.calls[0]?.[0]).toMatchObject({ id: 'a' });
+
+    await kernel.documents.close('a');
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('changes the setting when the order changes, or the prop becomes an order or none', () => {
+    const follow = createSyncFollower();
+    const { kernel } = boot({ sync: follow(clientSync(() => {})) });
+    const changed = vi.fn();
+    kernel.onSettingsChanged(changed);
+
+    kernel.updateSettings({ sync: follow(serverSync(() => {})) });
+    kernel.updateSettings({ sync: follow('server') });
+    kernel.updateSettings({ sync: follow(null) });
+
+    expect(changed).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps each order's latest connect of its own", () => {
+    const follow = createSyncFollower();
+    const client = vi.fn();
+    const server = vi.fn();
+    const followedClient = follow(clientSync(client));
+    follow(serverSync(server));
+    const document = { id: 'a', sync: {} } as never;
+
+    // A document opened in client order connects with a client connection, whatever came after.
+    if (typeof followedClient !== 'object' || followedClient === null)
+      throw new Error('unexpected');
+    void followedClient.connect(document);
+
+    expect(client).toHaveBeenCalledTimes(1);
+    expect(server).not.toHaveBeenCalled();
   });
 });
 

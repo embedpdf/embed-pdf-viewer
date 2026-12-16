@@ -44,6 +44,18 @@ export {
   defaultLayout,
 } from '@embedpdf/viewer-chrome';
 
+// Annotation sync: what the `sync` config takes (`clientSync(connect)`, `serverSync(connect)`),
+// and what a `connect` gets and returns.
+export { clientSync, serverSync } from '@embedpdf/viewer-chrome';
+export type {
+  ClientSyncConnection,
+  ServerSyncConnection,
+  SyncCleanup,
+  SyncConnect,
+  SyncDocument,
+  ViewerSync,
+} from '@embedpdf/viewer-chrome';
+
 // The drive door: `el.viewer` speaks these tokens (the public capability
 // lenses). This re-export list is the CDN's public-API act — see the chrome's
 // index for the curation rule.
