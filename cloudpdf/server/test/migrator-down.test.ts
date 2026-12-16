@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { sql, type Kysely } from 'kysely';
 import { createSqliteDb } from '../src/db/drivers/sqlite';
@@ -6,7 +7,9 @@ import { createPostgresDb } from '../src/db/drivers/postgres';
 import { migrate, migrateDown, status, type MigrationSource } from '../src/db/migrator/runner';
 import { sqliteMigrations } from '../src/db/migrations/sqlite/index';
 import { postgresMigrations } from '../src/db/migrations/postgres/index';
+import { PdfPasswordSessionsRepo } from '../src/db/repos/pdf_password_sessions.repo';
 import type { Database as Schema } from '../src/db/schema';
+import { StaticKmsKeyring } from '../src/security/kms/adapters/StaticKmsKeyring';
 import { checkDocumentNamesMigration } from './_helpers/document-names-migration';
 import { checkGrantsMigration } from './_helpers/grants-migration';
 import { checkUsageDaysMigration } from './_helpers/usage-days-migration';
@@ -405,6 +408,53 @@ describe.runIf(RUN_PG)('migrateDown [postgres]', () => {
     const db = await makeDb();
     try {
       await checkUsageDaysMigration(db, postgresMigrations);
+    } finally {
+      await db.destroy();
+    }
+  });
+
+  test('migration 054 preserves all 32 permission bits in password sessions across rollback', async () => {
+    const db = await makeDb();
+    try {
+      const source = {
+        kind: 'inline' as const,
+        migrations: postgresMigrations.filter((migration) => migration.version <= '054'),
+      };
+      await migrate(db, { source });
+      const sessions = new PdfPasswordSessionsRepo(db, {
+        keyring: new StaticKmsKeyring({ keyId: 'test', kek: randomBytes(32) }),
+        serverSecrets: [{ id: 'test', secret: randomBytes(32) }],
+      });
+      const binding = {
+        tenantId: 'tenant-054',
+        docId: 'doc-054',
+        layerName: 'default',
+        sub: 'reader',
+        jwtJti: 'token-054',
+        baseSha: 'a'.repeat(64),
+        securityFingerprint: 'security-054',
+      };
+      const now = Date.now();
+      await sessions.upsertFromPassword({
+        binding,
+        password: 'document-passphrase',
+        unlockKey: randomBytes(32).toString('base64url'),
+        facts: {
+          openedAs: 'user',
+          pdfPermissionsBits: 0xfffffffc,
+          pdfPermissionsAllAllowed: true,
+          securityHandlerRevision: 6,
+        },
+        activeExpiresAt: now + 60_000,
+        renewableUntil: now + 120_000,
+      });
+      expect((await sessions.findActive(binding, now))?.pdfPermissionsBits).toBe(0xfffffffc);
+
+      await migrateDown(db, { source, to: '053' });
+      expect((await sessions.findActive(binding, now))?.pdfPermissionsBits).toBe(-4);
+
+      await migrate(db, { source });
+      expect((await sessions.findActive(binding, now))?.pdfPermissionsBits).toBe(0xfffffffc);
     } finally {
       await db.destroy();
     }
