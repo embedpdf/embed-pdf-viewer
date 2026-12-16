@@ -207,6 +207,7 @@ export function createPluginContext(
   const lanes = new Map<string, LatestLane>();
   let instanceSettings: Settings<object> | null = null;
   let changeQueue: ChangeQueue | null = null;
+  let runningFlushes = 0;
 
   // Mirrors hold their values in store cells of their own, revoked with the
   // instance; their first load waits until the plugin is connected.
@@ -390,7 +391,7 @@ export function createPluginContext(
           `[kernel] workspace plugin "${plugin.id}" has no document to change; ctx.changes is for document-scoped plugins.`,
         );
       }
-      return (changeQueue ??= session.changes.forPlugin(plugin.id));
+      return (changeQueue ??= session.changes.forPlugin(plugin.id, () => runningFlushes > 0));
     },
     // A document's close marks the session closing, hides the document, revokes the state lease
     // and only then aborts `lifetime`, telling the store's subscribers of each step as it happens:
@@ -407,9 +408,19 @@ export function createPluginContext(
           `[kernel] workspace plugin "${plugin.id}" has no document to settle; ctx.onSettle() is for document-scoped plugins.`,
         );
       }
-      session.settleFlushes.add(flush);
+      // Only a plugin still finishing its own edits may stage writes after the tab leaves.
+      const run: SettleFlush = async (signal) => {
+        runningFlushes++;
+        try {
+          const pending = flush(signal);
+          if (pending) await pending;
+        } finally {
+          runningFlushes--;
+        }
+      };
+      session.settleFlushes.add(run);
       scope.defer(() => {
-        session.settleFlushes.delete(flush);
+        session.settleFlushes.delete(run);
       });
     },
     aroundDownload(wrap) {

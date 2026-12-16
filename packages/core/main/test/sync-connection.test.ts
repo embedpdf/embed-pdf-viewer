@@ -1,4 +1,5 @@
 import type {
+  ChangeResult,
   DocumentHandle,
   SyncChange,
   SyncChangeHandler,
@@ -348,6 +349,80 @@ describe('a document opened with a sync connection', () => {
 });
 
 describe('closing a document with annotation sync', () => {
+  it.each(['close', 'destroy'] as const)(
+    'withdraws the tab during %s while finishing earlier edits',
+    async (how) => {
+      const document = syncedDocument('d');
+      const flush = deferred();
+      const answer = deferred<ChangeResult>();
+      const apply = vi.fn(async () => {
+        document.write();
+        return {} as ChangeResult;
+      });
+      Object.assign(document.handle, { apply });
+      let plugin!: PluginContext<unknown>;
+      let other!: PluginContext<unknown>['changes'];
+      const { kernel, reported } = boot({ d: document.handle }, [
+        {
+          id: 'editor',
+          scope: 'document',
+          token: createCapabilityToken('editor'),
+          create: (ctx: PluginContext<unknown>) => {
+            other = ctx.changes;
+            ctx.onSettle(() => {});
+            return { api: {} };
+          },
+        },
+        {
+          id: 'holder',
+          scope: 'document',
+          token: holderToken,
+          create: (ctx: PluginContext<unknown>) => {
+            plugin = ctx;
+            ctx.onSettle(async () => {
+              await flush.promise;
+              // A write queue finishes the edit it already had.
+              ctx.changes.stage({ label: { key: 'finish' }, send: () => answer.promise });
+            });
+            return { api: { created: true } satisfies HolderApi };
+          },
+        },
+      ]);
+      const handler = vi.fn();
+      await kernel.documents.open(bytesInput('d'), {
+        sync: clientSync(({ sync }) => void sync.onChange(handler)),
+      });
+      const label = { key: 'typing' };
+      const changes = plugin.changes;
+      const held = changes.hold(label);
+      held.set([{ type: 'metadata.update', patch: { title: 'before' } }]);
+      const empty = changes.hold(label);
+      const closing = how === 'close' ? kernel.documents.close('d') : kernel.destroy();
+
+      expect(kernel.documents.list()).toEqual([]);
+      expect(kernel.tryCapability(holderToken, 'd')).toBeNull();
+      expect(plugin.isOpen()).toBe(false);
+      expect(empty.open).toBe(false);
+      const closed = expect.objectContaining({ code: 'instance-closed' });
+      expect(() => changes.hold(label)).toThrow(closed);
+      expect(() => changes.group(label, () => {})).toThrow(closed);
+      expect(() => other.stage({ label, send: () => answer.promise })).toThrow(closed);
+      await held.change!.result;
+      expect(apply).toHaveBeenCalledTimes(1);
+      expect(handler).toHaveBeenCalledTimes(1);
+
+      flush.resolve();
+      await tick();
+      expect(document.close).not.toHaveBeenCalled();
+      expect(changes.hasPending()).toBe(true);
+      expect(() => changes.stage({ label, send: () => answer.promise })).toThrow(closed);
+      answer.resolve({} as ChangeResult);
+      await closing;
+      expect(document.close).toHaveBeenCalledTimes(1);
+      expect(reported).toEqual([]);
+    },
+  );
+
   it('finishes the edits its plugins hold while the document is still there, then closes', async () => {
     const log: string[] = [];
     const document = syncedDocument('d');
@@ -495,7 +570,8 @@ describe('closing a document with annotation sync', () => {
 
     const closing = kernel.documents.close('d');
     await tick();
-    expect(kernel.documents.list().length).toBe(1);
+    expect(kernel.documents.list()).toEqual([]);
+    expect(document.close).not.toHaveBeenCalled();
 
     clock.advance(10_000);
     await closing;
@@ -585,6 +661,27 @@ describe('closing a document with annotation sync', () => {
 
     expect(document.close).toHaveBeenCalledTimes(1);
     expect(linesOf(reported)).toEqual(['operation-failed: the sync cleanup of "d" failed']);
+  });
+
+  it('shares the close with a listener that closes the document as its tab leaves', async () => {
+    const document = syncedDocument('d');
+    const flush = deferred();
+    const { kernel } = boot({ d: document.handle }, [holderPlugin([], () => flush.promise)]);
+    await kernel.documents.open(bytesInput('d'), { sync: 'client' });
+    const closed = vi.fn();
+    kernel.documents.onClosed(closed);
+    let again: Promise<void> | undefined;
+    kernel.documents.onActiveChanged(() => {
+      again = kernel.documents.close('d');
+    });
+
+    const closing = kernel.documents.close('d');
+    expect(again).toBeDefined();
+    expect(closed).not.toHaveBeenCalled();
+    flush.resolve();
+    await Promise.all([closing, again]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(document.close).toHaveBeenCalledTimes(1);
   });
 
   it('cleans up once when the document is closed twice', async () => {

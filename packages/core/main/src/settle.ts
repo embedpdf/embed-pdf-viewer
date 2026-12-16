@@ -17,12 +17,13 @@ export type SettleFlush = (signal: AbortSignal) => Promise<void> | void;
 /**
  * Run every flush and wait for all of them. Rejects with `operation-cancelled` as soon as one of
  * `signals` aborts, such as the caller's or the document's own (it aborts when the document
- * closes).
+ * closes). At close, `finish` waits for any writes the flushes started under the same deadline.
  */
 export async function settle(
   flushes: ReadonlySet<SettleFlush>,
   signals: readonly (AbortSignal | undefined)[],
   report: (error: unknown) => void,
+  finish?: () => Promise<void>,
 ): Promise<void> {
   const stop = new AbortController();
   const listening = signals.filter((signal): signal is AbortSignal => signal !== undefined);
@@ -37,6 +38,7 @@ export async function settle(
       for (const outcome of await Promise.allSettled(running)) {
         if (outcome.status === 'rejected') report(outcome.reason);
       }
+      if (finish && !stop.signal.aborted) await finish();
     })();
     await whileNotAborted(work, stop.signal);
   } finally {

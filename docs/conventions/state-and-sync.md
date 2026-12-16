@@ -613,8 +613,12 @@ file has everything the user sees.
   `operation-cancelled`.
 - A document that tracks annotation records (opened with `sync`) is settled
   once more before it closes, so what a plugin holds back still reaches the
-  document's sync handlers. That wait ends after 10 seconds, and is reported
-  when it does. Any other document closes without it.
+  document's sync handlers. Start any holds or groups in the synchronous part
+  of the flush. The tab leaves before the kernel waits, and new holds and
+  groups then fail with `instance-closed`. A plugin's write queue can still
+  stage the effects of earlier edits until its flush resolves. The kernel waits
+  for those answers too. The whole close shares a 10-second deadline and
+  reports a timeout. Any other document closes without settling.
 
 ## Resources
 

@@ -62,9 +62,9 @@ in reverse order, and then fires `documents.onClosed`.
 A document that tracks annotation records (opened with `sync`) does two more
 things, so no edit already made is lost on its way to another device:
 
-- Before its tab is removed, it finishes the edits already made, as a download
-  does (see [Held-back writes](./state-and-sync.md#held-back-writes)). The
-  document is whole meanwhile.
+- It asks plugins to finish their edits while the tab is still present, then
+  removes the tab immediately. The plugins keep their state and engine access
+  until the outstanding writes finish (see [Held-back writes](./state-and-sync.md#held-back-writes)).
 - After every plugin's teardown and before the engine's document closes, the
   app's sync connection ends (`packages/core/main/src/sync-connection.ts`): its
   handlers stop, what they returned is waited for, then its cleanup runs.

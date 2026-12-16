@@ -252,9 +252,13 @@ export interface ChangeViews {
 /** The kernel's side of a document's queue. */
 export interface DocumentChanges extends ChangeViews {
   /** The queue as one plugin uses it: its refusals name that plugin. */
-  forPlugin(capability: string): ChangeQueue;
+  forPlugin(capability: string, flushing?: () => boolean): ChangeQueue;
   /** Send every open hold, then wait for every answer: what a download waits for. */
   settle(): Promise<void>;
+  /** The tab has gone. No new typing or groups while the plugins finish their queued writes. */
+  stopInput(): void;
+  /** The plugins finished. Wait for the last writes they sent and accept no more. */
+  finish(): Promise<void>;
   /** The document closed: every change still waiting rejects `instance-closed`. */
   close(): void;
 }
@@ -303,7 +307,8 @@ export function createDocumentChanges(options: {
   let version = 0;
   let nextSeq = 0;
   let grouping: Grouping | null = null;
-  let closed = false;
+  // During a flush, a plugin's write queue can still stage the effects of earlier input.
+  let phase: 'open' | 'flushing' | 'waiting' | 'closed' = 'open';
   const staged = createEventHook<PendingChange>(options.report);
   const settled = createEventHook<SettledChange>(options.report);
 
@@ -313,8 +318,9 @@ export function createDocumentChanges(options: {
     return handle;
   };
 
-  const assertOpen = (capability: string): void => {
-    if (closed) throw new PluginError('instance-closed', capability, 'the document closed');
+  const assertOpen = (capability: string, allowFlush = false): void => {
+    if (phase === 'open' || (allowFlush && phase === 'flushing')) return;
+    throw new PluginError('instance-closed', capability, 'the document closed');
   };
 
   const changed = (): void => {
@@ -473,9 +479,9 @@ export function createDocumentChanges(options: {
     return entry;
   };
 
-  const forPlugin = (capability: string): ChangeQueue => ({
+  const forPlugin = (capability: string, flushing?: () => boolean): ChangeQueue => ({
     stage(change) {
-      assertOpen(capability);
+      assertOpen(capability, flushing?.());
       if ('undoOf' in change) {
         if (grouping) throw invalid(capability, 'an undo can not join a group');
       } else if ('send' in change) {
@@ -543,7 +549,7 @@ export function createDocumentChanges(options: {
       let entry: Entry | null = null;
       let cancelled = false;
       const open = (): boolean =>
-        !closed && !cancelled && (entry === null || (entry.held && !entry.answered));
+        !cancelled && (entry === null ? phase === 'open' : entry.held && !entry.answered);
       return {
         get open() {
           return open();
@@ -635,9 +641,17 @@ export function createDocumentChanges(options: {
       sendHolds();
       return whenSettled();
     },
+    stopInput() {
+      phase = 'flushing';
+    },
+    finish() {
+      phase = 'waiting';
+      sendHolds();
+      return whenSettled();
+    },
     close() {
-      if (closed) return;
-      closed = true;
+      if (phase === 'closed') return;
+      phase = 'closed';
       const open = entries;
       entries = [];
       version += 1;

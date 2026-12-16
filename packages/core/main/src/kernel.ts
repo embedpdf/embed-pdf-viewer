@@ -615,14 +615,16 @@ export function createKernel(config: {
   /**
    * A document that tracks annotation records finishes the edits already made before it
    * closes, as a download does: what its plugins hold back is sent and the engine's answers
-   * are awaited, so each edit reaches the document's sync handlers. The document is whole
-   * meanwhile, its tab included. Null for any other document, and for one that never became
-   * ready: those close at once.
+   * are awaited, so each edit reaches the document's sync handlers. Start the flushes while
+   * the tab is still there, then take it away before yielding to the caller. The plugins
+   * keep their leases until their queues and the writes those queues sent have finished.
    */
   function finishEdits(session: DocumentSession): Promise<void> | null {
     if (session.finishing) return session.finishing;
     if (session.phase !== 'ready' || !session.handle || !tracksSync(session.handle)) return null;
-    session.finishing = settle(session.settleFlushes, [closeWaitOf(session)], report).catch(() => {
+    session.finishing = settle(session.settleFlushes, [closeWaitOf(session)], report, () =>
+      session.changes.finish(),
+    ).catch(() => {
       report(
         new PluginError(
           'operation-failed',
@@ -631,6 +633,10 @@ export function createKernel(config: {
         ),
       );
     });
+    session.changes.stopInput();
+    session.stagedMeta = store.getCore().documents[session.id] ?? session.stagedMeta;
+    session.phase = 'closing';
+    unpublishSlot(session.id);
     return session.finishing;
   }
 
@@ -674,30 +680,37 @@ export function createKernel(config: {
   function closeSession(session: DocumentSession): Promise<void> {
     const inFlight = closingSessions.get(session);
     if (inFlight) return inFlight;
-    const closing = (async () => {
-      // Only a document that tracks annotation records waits here; any other is still in the
-      // call that closed it when its tab disappears.
-      const finishing = finishEdits(session);
-      if (finishing) await finishing;
-      session.phase = 'closing';
-      unpublishSlot(session.id); // synchronous: the tab disappears now
-      for (const lease of session.leases.values()) lease.revoke(); // write authority ends now
-      // Cancel, join the producer, then drain its resources — in that order.
-      // After the join, no known producer can register more resources; the
-      // scope's late-defer rule covers anything unknowable.
-      const reason = new CancelledError(`closed while opening: ${session.id}`);
-      session.cancel.abort(reason);
-      session.engineOp?.abort(reason);
-      await session.operation?.catch((error) => {
-        if (!isCancelled(error) && !isAbortLike(error)) report(error);
-      });
-      await session.scope.destroy();
-      if (sessions.get(session.id) === session) sessions.delete(session.id);
-      session.views.clear();
-      closed.emit({ documentId: session.id });
-    })();
+    // Taking the tab away can itself ask for a close. Publish the shared wait first.
+    let join!: (work: Promise<void>) => void;
+    const closing = new Promise<void>((resolve) => {
+      join = resolve;
+    });
     closingSessions.set(session, closing);
+    join(disposeSession(session));
     return closing;
+  }
+
+  async function disposeSession(session: DocumentSession): Promise<void> {
+    const finishing = finishEdits(session);
+    if (finishing) await finishing;
+    else {
+      session.phase = 'closing';
+      unpublishSlot(session.id);
+    }
+    for (const lease of session.leases.values()) lease.revoke(); // write authority ends now
+    // Cancel, join the producer, then drain its resources — in that order.
+    // After the join, no known producer can register more resources; the
+    // scope's late-defer rule covers anything unknowable.
+    const reason = new CancelledError(`closed while opening: ${session.id}`);
+    session.cancel.abort(reason);
+    session.engineOp?.abort(reason);
+    await session.operation?.catch((error) => {
+      if (!isCancelled(error) && !isAbortLike(error)) report(error);
+    });
+    await session.scope.destroy();
+    if (sessions.get(session.id) === session) sessions.delete(session.id);
+    session.views.clear();
+    closed.emit({ documentId: session.id });
   }
 
   // ── store projection (publish/unpublish) ─────────────────────────────────────
