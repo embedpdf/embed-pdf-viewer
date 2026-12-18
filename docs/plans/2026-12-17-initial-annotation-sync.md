@@ -1,25 +1,22 @@
 # Open a document with its current annotations
 
-Investigation and implementation plan · 17 December 2026 · EmbedPDF 3.8.0 (`c86259b4e`)
+Revised 18 December 2026 · Baseline EmbedPDF 3.8.0 (`c86259b4e`)
 
-A reader opens a review in which someone created a comment, moved it twice
-and deleted it. **That comment must never appear.** A surviving comment
-must be in its current place on the first visible page. A genuinely new
-comment arriving after catch-up should still appear live.
+A reader opening a review should never watch a deleted comment appear,
+move and disappear. Show the current state when history has been applied.
+Subsequent edits should appear live.
 
-Build this in two independently testable parts.
+1. **12A.** Wait for initial synchronization before creating document plugins.
+2. **12B.** Read the annotation being updated instead of repeatedly listing
+   the entire page. Keep the existing checks and events.
+3. **12C.** Profile deletes and investigate reducing redundant native writes
+   in one existing `apply()` call, including reconnects.
+4. **12D.** Measure real reviews before deciding on a multi-author batch API.
 
-1. **Viewer first.** Let the app say when it has applied the initial history.
-   Keep the document loading until then. Reveal the mounted page and its
-   annotations together. This must work with today's repeated `sync.apply()`.
-2. **Engine second.** Reduce the cost of applying a checked history. Preserve
-   each sender's permissions, every revision decision and the results the app
-   uses for retries. Prove equivalence before exposing a new method.
+First paint is a separate rendering decision. Only 12A and 12B are in scope
+for this implementation.
 
-The first part fixes what the reader sees. The second reduces how long they
-wait. A faster replay alone still exposes intermediate states.
-
-## What happens today
+## Baseline measurements
 
 On both runtimes, a blocked async `clientSync` callback produced
 `connect → opened → status ready → history applied → cleanup`. Returning
@@ -72,9 +69,9 @@ this annotation, both ordered calls and a combined call kept the original
 text and reported `permission-denied`. Sending only the update let it pass
 as a new creation on both runtimes.
 
-## 1. Viewer opening and first paint
+## 12A. Let the application finish the initial sync
 
-### Proposed developer experience
+### Developer experience
 
 Use the existing `sync` option in both full and headless viewers. Add a
 synchronous return shape to `clientSync` and `serverSync`. A developer who
@@ -120,16 +117,15 @@ rows, pending submissions and answers.
 - Provide an `AbortSignal` for the open instance. Rejecting `ready` should
   fail that open through the existing error and retry path. Show an error
   instead of exposing a partial review. Allow cancellation immediately and
-  bound the initial wait separately from close. Start with a configurable
-  120 s deadline for explicit waits (proposed, to measure on long reviews)
-  and test it with a fake clock. An app
-  can choose a shorter network timeout or resolve with a known local state.
+  let the app set network timeouts or choose a valid offline state. The
+  viewer sets no deadline for this wait. The separate close deadline still
+  applies. Only startup waits. Reconnecting after open stays live.
 - Keep plain orders, disabled sync, existing connections and unsupported
   engines on their current paths. No new plugin, room protocol or duplicate
   per-framework configuration. A re-render or active-tab change never
   reconnects an already open document.
 
-### 1A. Complete initial data before publishing the document
+### Opening the document
 
 1. Extend [the connection contract](../../packages/core/main/src/sync-connection.ts)
    and its public exports. Return the optional initial wait separately from
@@ -140,80 +136,59 @@ rows, pending submissions and answers.
    promise before creating document plugins, on both open and unlock. Check
    the session after every await. Keep capabilities inaccessible to callers
    throughout the wait.
-3. Pair [the first and last event listeners](../../packages/core/main/src/bursts.ts)
-   while history is being applied. Today the first listener is installed
-   before connect and the last after plugins. Install a temporary last
-   listener before connect, then replace it synchronously around plugin
-   setup. A multi-event apply must release its store hold even while the next
-   network read is blocked. Preserve unsaved-change and page bookkeeping.
-4. Start plugins synchronously under the existing short store hold. Once it
-   is released and the permanent last listener is in place, wait only for
-   the [annotation records mirror](../../packages/plugin/annotation/src/sync/records.ts)
-   when present. Let that plugin designate its initial read through a narrow
-   internal registration in [context](../../packages/core/main/src/context.ts).
-   Keep the kernel independent of the plugin. Share the in-flight load,
-   fold events that arrive during it and check [mirror status](../../packages/core/main/src/mirror.ts).
-   `settled()` alone also resolves on failure. Honor forbidden reads without
-   exposing records. A failed required read gets an error and retry.
+3. While only the kernel listens, keep page and unsaved-change bookkeeping
+   active. Start [holding notifications for event bursts](../../packages/core/main/src/bursts.ts)
+   only when plugins can observe events. No document may hold the workspace
+   store while another message is on its way.
+4. Construct plugins under the usual short store hold. The annotation
+   mirror reads the resulting document on its ordinary schedule.
 5. Call `commitReady` and emit `onOpened` once. Closing, retrying or
    destroying during startup cancels the wait, releases the connection once
    and invalidates late callbacks by instance, even after reopening the same
    id. Never await plugin APIs, `onOpened`, a DOM mount or pixels inside
    `ready`. An inactive tab may have no mounted page.
 
-### 1B. Reveal the first visible pages together
-
-[DocumentGate](../../packages/viewer/chrome/src/Shell.tsx) mounts the stage
-after the kernel publishes readiness. Waiting for paint before that step
-would leave the viewer waiting for a page that cannot mount.
-
-- For an opening that opted in, mount and lay out the document surface
-  beneath a loading state. Keep it visually hidden, inert and out of the
-  accessibility tree until reveal. Leave tab switching, cancel and retry
-  usable. Apply the same rule to the first activation of a background tab.
-- Track the visible page regions per mounted surface in
-  [shared web code](../../packages/framework/web/src/page-layers.ts).
-  A layer declaring that it paints annotations only tells the renderer
-  what to omit. Separately collect the visible base tiles and the visible
-  annotation appearances required for this view. Seal the list after layout
-  so an initially empty registration set cannot trigger an early reveal.
-- Use [tile paint acknowledgements](../../packages/framework/web/src/painted-image.ts)
-  and signal when [annotation images](../../packages/framework/react/src/annotation.tsx)
-  have actually loaded into the displayed layer. A URL, records read or
-  scheduled render is insufficient. Include vector appearances when their
-  DOM is committed. A page rendered with annotations baked into its base
-  needs only that base. No marks, hidden replies, deleted records and
-  offscreen pages add no waits.
-- Key completions by open instance, surface, page, render generation and
-  appearance identity. Recompute pending requirements on replacement, zoom,
-  rotation and viewport changes. Ignore obsolete completions. A new live
-  edit must not indefinitely extend startup. Let a replacement satisfy
-  the original requirement and release it on deletion.
-- Reveal once when the initial visible area is complete. Do not cover it
-  again for live edits. Handle actual render failures and a stalled paint
-  with a visible retry state. Never substitute a sleep, an event count or
-  an arbitrary number of animation frames for a completion signal.
-- Use the same rule in the built-in React, Vue, Svelte and Angular page
-  layers. The full viewer consumes the ordinary framework behavior. Custom
-  headless painters control their own presentation. Document the distinction
-  between data readiness and visible pixels.
-
-**Acceptance test.** Extend the [browser harness](../../packages/viewer/main/test/helpers/viewer-host.ts)
-with independent controls for the history, records read, base tiles and
-individual images. At each blocked step assert that the document remains loading or the
-mounted surface is hidden. Inspect actual screenshots before and after releasing each step.
-The first visible PDF must contain all surviving marks in the initial
-viewport, with no deleted mark in any captured frame or comments panel.
-Then deliver a live move and assert it appears exactly once without a new
-loading state. Repeat with reversed completion order, empty reviews, two
-pages, a missing annotation layer, errors and a background tab.
+**Acceptance.** Delay a create, move and deletion. No plugin should see
+any intermediate revision. Once the app resolves `ready`, the plugin should
+start with the surviving records and handle subsequent live changes once.
 
 Also test open, password unlock, close mid-wait, retry with the same id,
 a never-resolving app promise, and a second document remaining interactive
 during a multi-event replay. Check client and server order, listener
 draining, no duplicate sends and unchanged behavior without opt-in.
 
-## 2. Bounded replay with an author per change
+## 12B. Read an individual annotation on remote updates
+
+A second benchmark used 200 squares on one page, 200 moves, 200 text edits
+and 40 deletes. Each of the 400 updates read all 200 annotations through
+[SyncSessionView](../../packages/engine/services/src/features/sync/internal/SyncSessionView.ts).
+In a local experiment, using the existing single-annotation reader on the
+first lookup and again after writes reduced individual replay from 11.2 s
+to 1.9 s on WASM and from 7.8 s to 1.4 s on native. One transfer took
+9.5 s and 5.4 s respectively before the change, then 1.4 s and 0.7 s.
+These are sample times. Both lists and snapshots matched, with 640 events.
+
+- Use targeted reads for ordinary updates, including after each write
+  invalidates the page in a combined transfer. Keep a shared page read
+  when planning needs multiple annotations or discovering links.
+- Assert read counts, event delivery and resulting records on both runtimes.
+  Preserve popups, replies, undo, attribution and per-writer checks.
+  A timing threshold would depend on the machine running the test.
+
+## 12C. Profile deletes and redundant writes
+
+The 40 deletes accounted for most of the remaining time in the individual
+replay. Measure discovery of linked children and native mutation separately.
+Investigate reducing redundant updates inside the existing transfer before
+adding public API. Keep message boundaries when comparing to individual calls.
+
+Test actual stacking and rendered pixels. With two overlapping squares A
+and B, creating A then B, deleting A and undoing that delete put A on top
+for ordered replay on both runtimes. Keeping only the last row per key
+put B on top. Grouping messages by author can reorder creations too.
+Check reconnect with an already visible document separately from opening.
+
+## 12D. Decide whether to add ordered multi-author replay
 
 ### Proposed API, conditional on the prototype
 
@@ -236,7 +211,7 @@ its tail. A relay that cannot establish the latest authorized state must
 provide the individual checked changes. Never send an unverified history
 through the trusted path to save time.
 
-### 2A. Establish the reference behavior
+### Establish the reference behavior
 
 1. Use repeated checked `apply` on a fresh document as the oracle. Compare
    per-input outcomes including dropped reasons, waiting entries and rows
@@ -275,7 +250,7 @@ through the trusted path to save time.
    Check observers, mirrors and existing local undo against the resulting
    event sequence, including indirect changes to linked annotations.
 
-### 2B. Reduce PDF writes where the evidence supports it
+### Reduce PDF writes where the evidence supports it
 
 [The planner](../../packages/engine/core/src/sync/plan.ts) returns both final
 accepted records and ordered writes.
@@ -307,19 +282,15 @@ a later outcome, keep that path ordered. If the safe path has little
 benefit, deliver the viewer improvement alone and record the bottleneck
 before proposing any runtime changes.
 
-## Delivery order
+## Separate rendering investigation
 
-1. Add failing viewer lifecycle and browser tests and the opt-in connection
-   contract. Implement 1A, then 1B in separate commits. Review both together
-   against the first-frame test with ordinary `apply`.
-2. Build the engine oracle and benchmark as a separate experiment. Prototype
-   2A, then 2B. Decide on `applyMany` from the measured results. Keep this
-   independent of the viewer fix.
-3. For each implementation PR, update type and API snapshots, the relevant
-   viewer, headless and [engine sync guide](../content/engine/annotations/sync.mdx)
-   examples and changesets per affected package. Run the package suites,
-   framework browser tests, worker size check, type and architecture checks,
-   docs sync and docs checks. Keep the CloudPDF contract unchanged.
+In three Chrome captures of a plain PDF with a saved annotation and no
+sync, two showed the page alone for 17 ms. A consistent first paint would
+need a viewer-wide policy for visible tiles, overlays, failed images and
+inactive tabs. [DocumentGate](../../packages/viewer/chrome/src/Shell.tsx)
+mounts the stage after open, so awaiting paint during open would deadlock.
+Evaluate this independently of sync. No pixel tracking or additional mirror
+wait is part of this change.
 
 ## Reproduce the baseline
 
