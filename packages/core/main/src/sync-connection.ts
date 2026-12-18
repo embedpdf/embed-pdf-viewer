@@ -36,8 +36,10 @@ export interface SyncDocument<Sync> {
 
 /**
  * Connects the app's transport before the viewer creates document plugins. The document
- * stays loading until the callback returns or its promise resolves. Throwing or rejecting
- * fails the open. The viewer runs any returned cleanup once when the connection ends.
+ * stays loading until the callback returns or its promise resolves, so wait only for the
+ * initial setup. A promise that waits for a message loop to end, or for the document to open
+ * (`documents.onOpened`, a document plugin), never resolves. Throwing or rejecting fails the
+ * open. The viewer runs any returned cleanup once when the connection ends.
  */
 export type SyncConnect<Sync> = (
   document: SyncDocument<Sync>,
