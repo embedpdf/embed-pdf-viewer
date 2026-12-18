@@ -85,10 +85,7 @@ async function probe(prefer) {
     assert.equal(writes.length, 4);
     await source.close();
 
-    let release, done;
-    const blocked = new Promise((r) => {
-      release = r;
-    });
+    let done;
     const applied = new Promise((r) => {
       done = r;
     });
@@ -96,8 +93,6 @@ async function probe(prefer) {
     const kernel = createKernel({ plugins: [], engine });
     await kernel.start();
     kernel.documents.onOpened(() => flow.push('opened'));
-    // Release even if a future version starts awaiting an ordinary async callback.
-    const timer = setTimeout(() => release(), 3000);
     try {
       await kernel.documents.open(
         { ...file(), id: 'A' },
@@ -105,7 +100,7 @@ async function probe(prefer) {
           ...reader,
           sync: clientSync(async ({ sync }) => {
             flow.push('connect');
-            await blocked;
+            await new Promise((resolve) => setImmediate(resolve));
             await sync.apply(writes[3], { author });
             flow.push('applied');
             done();
@@ -116,15 +111,17 @@ async function probe(prefer) {
         },
       );
       flow.push(kernel.documents.get('A').status);
-      release();
       await applied;
       await kernel.documents.close('A');
     } finally {
-      clearTimeout(timer);
-      release();
       await kernel.destroy();
     }
-    assert.deepEqual(flow, ['connect', 'opened', 'ready', 'applied', 'cleanup']);
+    assert.deepEqual(
+      flow,
+      process.argv.includes('--baseline')
+        ? ['connect', 'opened', 'ready', 'applied', 'cleanup']
+        : ['connect', 'applied', 'opened', 'ready', 'cleanup'],
+    );
     console.log(prefer, 'async connect', flow.join(' → '));
 
     async function run(rows, who = author) {

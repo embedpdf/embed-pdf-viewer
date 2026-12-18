@@ -673,6 +673,7 @@ describe('sync from the config', () => {
               if (viewer.tryGet('annotation'))
                 throw new Error('Annotation tools exposed during replay');
             }
+            sync.onChange(() => void window.heard.push('copy sends'));
           }),
         },
       );
@@ -689,6 +690,15 @@ describe('sync from the config', () => {
         .map((item: { contents: string }) => item.contents),
     );
     expect(shown).toEqual(['kept']);
+    const sends = await tab.evaluate(async () => {
+      await window.element.viewer.get('annotation').create(0, {
+        subtype: 'square',
+        rect: { x: 50, y: 50, width: 40, height: 40 },
+        contents: 'first local edit',
+      });
+      return window.heard.filter((event) => event === 'copy sends');
+    });
+    expect(sends).toHaveLength(1);
     await tab.close();
   });
 

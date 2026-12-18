@@ -171,6 +171,56 @@ describe('initial annotation sync', () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['client', 'server'] as const)(
+    'delivers the first edit to a %s handler registered after an await',
+    async (order) => {
+      const document = syncedDocument('a', order);
+      const { kernel } = boot({ a: document.handle });
+      const joined = deferred();
+      const send = vi.fn();
+      const edit = order === 'client' ? document.write : document.hint;
+      kernel.documents.onOpened(edit);
+      const connection =
+        order === 'client'
+          ? clientSync(async ({ sync }) => {
+              await joined.promise;
+              return sync.onChange(send);
+            })
+          : serverSync(async ({ sync }) => {
+              await joined.promise;
+              return sync.onPending(send);
+            });
+
+      const opening = kernel.documents.open(bytesInput('a'), { sync: connection });
+      await tick();
+      expect(kernel.documents.get('a')?.status).toBe('loading');
+      expect(document.listening()).toBe(0);
+      joined.resolve();
+      await opening;
+      expect(send).toHaveBeenCalledTimes(1);
+      edit();
+      expect(send).toHaveBeenCalledTimes(2);
+      await kernel.destroy();
+      expect(document.listening()).toBe(0);
+    },
+  );
+
+  it('rejects an invalid JavaScript callback result during open', async () => {
+    const document = syncedDocument('a');
+    const { kernel, reported } = boot({ a: document.handle });
+    const opening = kernel.documents.open(bytesInput('a'), {
+      // @ts-expect-error A connection can return only a cleanup function or nothing.
+      sync: clientSync(async () => ({ ready: Promise.resolve(), cleanup: vi.fn() })),
+    });
+    await expect(opening).rejects.toMatchObject({
+      code: 'operation-failed',
+      cause: expect.objectContaining({ message: expect.stringContaining('cleanup function') }),
+    });
+    expect(kernel.documents.get('a')?.status).toBe('error');
+    await kernel.destroy();
+    expect(reported).toEqual([]);
+  });
+
   it('keeps the other tab responsive while a server connection waits after a burst', async () => {
     const document = syncedDocument('a', 'server');
     const { kernel } = boot({ a: document.handle });
@@ -235,6 +285,66 @@ describe('initial annotation sync', () => {
     await kernel.destroy();
     expect(signals[1].aborted).toBe(true);
     expect(cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels a server connection even if setup finishes while close is in progress', async () => {
+    const document = syncedDocument('a', 'server');
+    const { kernel, reported } = boot({ a: document.handle });
+    const joined = deferred();
+    const release = vi.fn();
+    const started = vi.fn();
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: serverSync(async ({ sync, signal }) => {
+        sync.onPending(
+          () =>
+            new Promise<void>((resolve) => {
+              started();
+              signal.addEventListener('abort', () => resolve(), { once: true });
+            }),
+        );
+        await joined.promise;
+        return release;
+      }),
+    });
+    const cancelled = expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
+    await tick();
+    document.hint();
+    expect(started).toHaveBeenCalledTimes(1);
+    const closing = kernel.documents.close('a');
+    joined.resolve();
+    await closing;
+    await cancelled;
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(document.listening()).toBe(0);
+    expect(reported).toEqual([]);
+    await kernel.destroy();
+  });
+
+  it('ignores a late setup failure after a new document takes the same id', async () => {
+    const document = syncedDocument('a');
+    const { kernel, reported } = boot({ a: document.handle });
+    const joined = deferred();
+    const failed = vi.fn();
+    kernel.documents.onOpenFailed(failed);
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: clientSync(async ({ sync }) => {
+        await joined.promise;
+        sync.onChange(() => {});
+        throw new Error('stale connection');
+      }),
+    });
+    const cancelled = expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
+    await tick();
+    await kernel.documents.close('a');
+    await cancelled;
+    await kernel.documents.open(bytesInput('a'));
+    joined.resolve();
+    await tick();
+    expect(document.listening()).toBe(0);
+    expect(kernel.documents.get('a')?.status).toBe('ready');
+    expect(failed).not.toHaveBeenCalled();
+    expect(reported).toEqual([]);
+    await kernel.destroy();
   });
 
   it('does not restore an error tab if close wins during cleanup of a failed sync', async () => {
@@ -616,10 +726,12 @@ describe('closing a document with annotation sync', () => {
     const { kernel } = boot({ d: document.handle }, [holderPlugin(log, () => document.write())]);
     const sent = deferred();
     await kernel.documents.open(bytesInput('d'), {
-      sync: clientSync(({ sync }) => {
+      sync: clientSync(({ sync, signal }) => {
+        signal.addEventListener('abort', () => log.push('abort'));
         sync.onChange(async () => {
           log.push('send starts');
           await sent.promise;
+          sync.onChange(() => {});
           log.push('send done');
         });
         return () => void log.push('cleanup');
@@ -634,7 +746,9 @@ describe('closing a document with annotation sync', () => {
 
     sent.resolve();
     await closing;
-    expect(log.slice(3)).toEqual(['send done', 'cleanup', 'engine closes']);
+    expect(log.slice(3)).toEqual(['send done', 'abort', 'cleanup', 'engine closes']);
+    expect(document.listening()).toBe(0);
+    await kernel.destroy();
   });
 
   it('lets the cleanup read the document a last time', async () => {
@@ -672,8 +786,12 @@ describe('closing a document with annotation sync', () => {
     const { kernel } = boot({ d: document.handle }, [holderPlugin(log, () => document.hint())]);
     const sent = deferred();
     await kernel.documents.open(bytesInput('d'), {
-      sync: serverSync(({ sync }) => {
-        sync.onPending(() => sent.promise);
+      sync: serverSync(({ sync, signal }) => {
+        signal.addEventListener('abort', () => log.push('abort'));
+        sync.onPending(async () => {
+          await sent.promise;
+          log.push('sent');
+        });
       }),
     });
 
@@ -685,6 +803,8 @@ describe('closing a document with annotation sync', () => {
     sent.resolve();
     await closing;
     expect(closed).toBe(true);
+    expect(log.slice(-2)).toEqual(['sent', 'abort']);
+    await kernel.destroy();
   });
 
   it('stops waiting for a handler after 10 seconds, reports it, and still cleans up', async () => {
@@ -694,7 +814,8 @@ describe('closing a document with annotation sync', () => {
       holderPlugin(log, () => document.write()),
     ]);
     await kernel.documents.open(bytesInput('d'), {
-      sync: clientSync(({ sync }) => {
+      sync: clientSync(({ sync, signal }) => {
+        signal.addEventListener('abort', () => log.push('abort'));
         sync.onChange(() => new Promise<void>(() => {}));
         return () => void log.push('cleanup');
       }),
@@ -707,9 +828,10 @@ describe('closing a document with annotation sync', () => {
     await tick();
     expect(closed).toBe(false);
 
+    expect(log).not.toContain('abort');
     clock.advance(1);
     await closing;
-    expect(log.at(-1)).toBe('cleanup');
+    expect(log.slice(-2)).toEqual(['abort', 'cleanup']);
     expect(document.close).toHaveBeenCalledTimes(1);
     expect(linesOf(reported)).toEqual([
       'operation-failed: "d" closed while a sync handler was still running',

@@ -130,6 +130,12 @@ try {
       return { events: window.events, seen };
     }, frames);
     console.log(mode, frames.length, JSON.stringify(out));
+    if (
+      !process.argv.includes('--baseline') &&
+      out.seen.some(([state]) => state.includes('old@'))
+    ) {
+      throw new Error('A frame showed the deleted annotation while opening.');
+    }
     if (!out.seen.some(([state]) => state === 'pdf - kept')) {
       throw new Error('No frame with the surviving annotation. Inspect the viewer output.');
     }
