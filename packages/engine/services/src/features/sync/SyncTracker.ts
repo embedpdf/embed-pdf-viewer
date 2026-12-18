@@ -801,7 +801,8 @@ export class SyncTracker implements SyncKeyTable {
       assertSyncInput({ base: this.base(), records, resources: buffers });
     }
     this.receiveResources(resources, !!author || !!this.store.submissions, signal);
-    const view = this.view(signal);
+    // A single update needs only its target. Deletes also look for linked annotations.
+    const view = this.view(signal, records.length === 1 && records[0]!.data !== null);
     const plan = planSyncApply({
       state: this.store.state,
       records,
