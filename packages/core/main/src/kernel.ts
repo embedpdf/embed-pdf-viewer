@@ -1499,7 +1499,9 @@ export function createKernel(config: {
       connection &&
       connectSync({ connection, doc: session.handle!, documentId: session.id, report });
     if (connected) {
-      session.scope.defer(() => connected.end(closeWaitOf(session)));
+      // Setup may resolve after cancellation wins the race. Only a published document
+      // enters finishEdits and needs its last sends to finish before the connection ends.
+      session.scope.defer(() => connected.end(closeWaitOf(session), session.finishing !== null));
       if (connected.ready) {
         // Unlock leaves the password prompt in the slot until the document opens.
         if (store.getCore().pending[session.id]?.status === 'locked')

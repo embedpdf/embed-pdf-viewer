@@ -22,7 +22,10 @@ export type SyncCleanup = () => void | Promise<void>;
 export interface SyncDocument<Sync> {
   /** The document's id, as `documents.list()` gives it. */
   readonly id: string;
-  /** Aborted when this connection ends, including if opening fails or the tab closes during sync. */
+  /**
+   * Aborts when setup fails or is cancelled. On a normal close, the viewer lets outgoing
+   * handlers finish first, up to the close deadline, then aborts before running cleanup.
+   */
   readonly signal: AbortSignal;
   /**
    * The engine's `doc.sync` of this document: the same members, the same answers and the same
@@ -148,10 +151,10 @@ export interface OpenSyncConnection {
   /** The initial changes to await before creating plugins, or null to open immediately. */
   readonly ready: Promise<void> | null;
   /**
-   * End the connection: stop the handlers, wait for what they returned, then run the cleanup.
-   * The waits end when `deadline` aborts; the cleanup runs either way.
+   * Only an open document finishes sends. Cancelling setup releases the transport even
+   * if a handler is waiting for the connection. Cleanup runs even after the deadline.
    */
-  end(deadline: AbortSignal): Promise<void>;
+  end(deadline: AbortSignal, finishSends: boolean): Promise<void>;
 }
 
 /** An app function whose failures are reported and whose returned promise is waited for. */
@@ -215,13 +218,15 @@ export function connectSync(options: {
 
   /** The subscriptions the app has not stopped itself. */
   const stops = new Set<() => void>();
-  const listening = (stopEngine: () => void): (() => void) => {
+  let stopped = false;
+  const listen = (subscribe: () => () => void): (() => void) => {
+    if (stopped) return () => {};
+    const stopEngine = subscribe();
     const stop = (): void => {
       stops.delete(stop);
       stopEngine();
     };
-    if (signal.aborted) stop();
-    else stops.add(stop);
+    stops.add(stop);
     return stop;
   };
 
@@ -231,7 +236,7 @@ export function connectSync(options: {
     keyOf: (ref) => engine.keyOf(ref),
     refOf: (key) => engine.refOf(key),
     apply: (change, applyOptions) => engine.apply(change, applyOptions),
-    onChange: (handler) => listening(engine.onChange(watched(handler))),
+    onChange: (handler) => listen(() => engine.onChange(watched(handler))),
   });
   const serverView = (engine: ServerDocumentSync): ServerDocumentSync => ({
     order: 'server',
@@ -242,7 +247,7 @@ export function connectSync(options: {
     keyOf: (ref) => engine.keyOf(ref),
     refOf: (key) => engine.refOf(key),
     apply: (change, applyOptions) => engine.apply(change, applyOptions),
-    onPending: (handler) => listening(engine.onPending(watched(handler))),
+    onPending: (handler) => listen(() => engine.onPending(watched(handler))),
     pending: () => engine.pending(),
     answer: (answer) => engine.answer(answer),
   });
@@ -277,35 +282,42 @@ export function connectSync(options: {
     ready = Promise.reject(error);
   }
 
+  const finishHandlers = async () => {
+    while (running.size > 0) await Promise.all(running);
+  };
+  const runCleanup = async () => {
+    try {
+      await cleanup?.();
+    } catch (error) {
+      failed('the sync cleanup')(error);
+    }
+  };
+
   let ending: Promise<void> | null = null;
   return {
     ready,
-    end(deadline) {
+    end(deadline, finishSends) {
       return (ending ??= (async () => {
         // Nothing new is listened for. The engine still hands over a write asked for before.
+        stopped = true;
         for (const stop of [...stops]) stop();
-        lifetime.abort();
+        if (!connected) {
+          // Setup can ignore cancellation. Release anything it eventually returns without
+          // holding the tab open. The open already owns any rejection.
+          lifetime.abort();
+          void ready?.then(runCleanup, () => {});
+          return;
+        }
 
-        const handlersDone = (async () => {
-          while (running.size > 0) await Promise.all(running);
-        })();
-        if (running.size > 0 && !(await before(deadline, handlersDone))) {
+        if (finishSends && running.size > 0 && !(await before(deadline, finishHandlers()))) {
           closedWhile('a sync handler was still running');
         }
 
-        // The cleanup always runs, also one `connect` gives after the close; only waiting
-        // for it has an end.
-        const cleaned = (ready ?? Promise.resolve())
-          .then(
-            () => cleanup?.(),
-            () => {},
-          )
-          .catch(failed('the sync cleanup'));
-        if (deadline.aborted) return;
-        if (!(await before(deadline, cleaned))) {
-          closedWhile(
-            connected ? 'its sync cleanup was still running' : 'its sync was still connecting',
-          );
+        // An app may close the transport on abort. Keep it alive for the last sends.
+        lifetime.abort();
+        const cleaned = runCleanup();
+        if (!deadline.aborted && !(await before(deadline, cleaned))) {
+          closedWhile('its sync cleanup was still running');
         }
       })());
     },

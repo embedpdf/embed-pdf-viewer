@@ -768,7 +768,7 @@ describe('closing a document with annotation sync', () => {
   it('runs a cleanup that connect returns after the close', async () => {
     const log: string[] = [];
     const document = syncedDocument('d');
-    const { kernel, reported, clock } = boot({ d: document.handle });
+    const { kernel, reported } = boot({ d: document.handle });
     const joined = deferred<() => void>();
     const opening = kernel.documents.open(bytesInput('d'), {
       sync: clientSync(() => joined.promise),
@@ -777,17 +777,14 @@ describe('closing a document with annotation sync', () => {
     await tick();
     const closing = kernel.documents.close('d');
     await cancelled;
-    await tick();
-    clock.advance(10_000);
     await closing;
     expect(log).toEqual([]);
-    expect(linesOf(reported)).toEqual([
-      'operation-failed: "d" closed while its sync was still connecting',
-    ]);
+    expect(reported).toEqual([]);
 
     joined.resolve(() => void log.push('cleanup'));
     await tick();
     expect(log).toEqual(['cleanup']);
+    await kernel.destroy();
   });
 
   it('stops waiting for a cleanup after 10 seconds, reports it, and closes', async () => {
