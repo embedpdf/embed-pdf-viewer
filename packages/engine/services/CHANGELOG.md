@@ -1,5 +1,11 @@
 # @embedpdf/engine-services
 
+## 3.9.0
+
+### Patch Changes
+
+- [#1261](https://github.com/embedpdf/embed-pdf-viewer/pull/1261) by [@bobsingor](https://github.com/bobsingor) – Speed up remote annotation updates on pages with many comments. Individual edits and edits applied together can read the annotation being updated without repeatedly reading the whole page.
+
 ## 3.8.0
 
 ### Patch Changes
