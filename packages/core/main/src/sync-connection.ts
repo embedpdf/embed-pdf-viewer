@@ -22,6 +22,8 @@ export type SyncCleanup = () => void | Promise<void>;
 export interface SyncDocument<Sync> {
   /** The document's id, as `documents.list()` gives it. */
   readonly id: string;
+  /** Aborted when this connection ends, including if opening fails or the tab closes during sync. */
+  readonly signal: AbortSignal;
   /**
    * The engine's `doc.sync` of this document: the same members, the same answers and the same
    * errors. What a handler given to it returns is waited for when the document closes, and a
@@ -33,11 +35,20 @@ export interface SyncDocument<Sync> {
 /**
  * Connects one open document to the app's transport. Called once per open, before the
  * document's plugins are created, so a handler it subscribes before its first `await` misses
- * no write. It may return a cleanup, which runs once as the document closes.
+ * no write. A cleanup runs once when the connection ends.
+ *
+ * Return `{ ready, cleanup }` synchronously to keep the document loading until the initial
+ * changes have been applied. Rejecting `ready` fails the open. Closing cancels the wait.
+ * A promise returned directly provides cleanup asynchronously and never delays opening.
  */
-export type SyncConnect<Sync> = (
-  document: SyncDocument<Sync>,
-) => SyncCleanup | void | Promise<SyncCleanup | void>;
+export type SyncConnect<Sync> = (document: SyncDocument<Sync>) =>
+  | SyncCleanup
+  | void
+  | Promise<SyncCleanup | void>
+  | {
+      readonly ready: Promise<void>;
+      readonly cleanup?: SyncCleanup;
+    };
 
 /** A document opened with `sync: 'client'`, and how the app connects it. */
 export interface ClientSyncConnection {
@@ -143,6 +154,8 @@ export function tracksSync(doc: DocumentHandle): boolean {
 
 /** One open document's connection, from `connect` to the end of its close. */
 export interface OpenSyncConnection {
+  /** The initial changes to await before creating plugins, or null to open immediately. */
+  readonly ready: Promise<void> | null;
   /**
    * End the connection: stop the handlers, wait for what they returned, then run the cleanup.
    * The waits end when `deadline` aborts; the cleanup runs either way.
@@ -168,6 +181,8 @@ export function connectSync(options: {
 }): OpenSyncConnection | null {
   const { connection, doc, documentId, report } = options;
   const sync = isLocalDocument(doc) ? doc.sync : null;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
 
   const failed = (what: string) => (cause: unknown) =>
     report(
@@ -214,7 +229,8 @@ export function connectSync(options: {
       stops.delete(stop);
       stopEngine();
     };
-    stops.add(stop);
+    if (signal.aborted) stop();
+    else stops.add(stop);
     return stop;
   };
 
@@ -243,10 +259,10 @@ export function connectSync(options: {
   let connect: () => ReturnType<SyncConnect<never>>;
   if (connection.order === 'client') {
     if (!hasClientOrder(sync)) return null;
-    connect = () => connection.connect({ id: documentId, sync: clientView(sync) });
+    connect = () => connection.connect({ id: documentId, signal, sync: clientView(sync) });
   } else {
     if (!hasServerOrder(sync)) return null;
-    connect = () => connection.connect({ id: documentId, sync: serverView(sync) });
+    connect = () => connection.connect({ id: documentId, signal, sync: serverView(sync) });
   }
 
   // Called now, not a tick later: what `connect` subscribes before its first await is
@@ -256,6 +272,11 @@ export function connectSync(options: {
     returned = connect();
   } catch (error) {
     failed('connecting the sync')(error);
+  }
+  let ready: Promise<void> | null = null;
+  if (returned && typeof returned === 'object' && 'ready' in returned) {
+    ready = returned.ready;
+    returned = returned.cleanup;
   }
   /** The cleanup `connect` gave, whenever it gives it; null for none, or when it failed. */
   let connecting = true;
@@ -273,10 +294,12 @@ export function connectSync(options: {
 
   let ending: Promise<void> | null = null;
   return {
+    ready,
     end(deadline) {
       return (ending ??= (async () => {
         // Nothing new is listened for. The engine still hands over a write asked for before.
         for (const stop of [...stops]) stop();
+        lifetime.abort();
 
         const handlersDone = (async () => {
           while (running.size > 0) await Promise.all(running);

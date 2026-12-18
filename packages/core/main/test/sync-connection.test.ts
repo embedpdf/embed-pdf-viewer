@@ -135,6 +135,170 @@ const linesOf = (reported: unknown[]) =>
     isPluginError(error) ? `${error.code}: ${error.message}` : String(error),
   );
 
+describe('initial annotation sync', () => {
+  it('keeps the tab loading and its plugins unavailable until the initial changes arrive', async () => {
+    const log: string[] = [];
+    const document = syncedDocument('a');
+    const { kernel, clock } = boot({ a: document.handle }, [holderPlugin(log)]);
+    const ready = deferred();
+    const cleanup = vi.fn();
+    const opened = vi.fn();
+    kernel.documents.onOpened(opened);
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: clientSync(({ sync }) => {
+        sync.onChange(() => void log.push('write'));
+        return { ready: ready.promise, cleanup };
+      }),
+    });
+    await tick();
+    clock.advance(180_000);
+    expect(kernel.documents.get('a')?.status).toBe('loading');
+    expect(kernel.tryCapability(holderToken, 'a')).toBeNull();
+    expect(() => kernel.capability(holderToken, 'a')).toThrow('loading');
+    expect(document.listening()).toBe(1);
+    expect(opened).not.toHaveBeenCalled();
+    expect(log).toEqual([]);
+
+    ready.resolve();
+    await opening;
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(kernel.documents.get('a')?.status).toBe('ready');
+    document.write();
+    expect(log).toEqual(['plugin created', 'write']);
+    expect(cleanup).not.toHaveBeenCalled();
+    await kernel.destroy();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the other tab responsive while a server connection waits after a burst', async () => {
+    const document = syncedDocument('a', 'server');
+    const { kernel } = boot({ a: document.handle });
+    const ready = deferred();
+    const pending = vi.fn();
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: serverSync(({ sync }) => {
+        sync.onPending(pending);
+        return { ready: ready.promise };
+      }),
+    });
+    await tick();
+    document.hint();
+    expect(pending).toHaveBeenCalledTimes(1);
+    const { emit } = document.handle.events as unknown as { emit(event: unknown): void };
+    for (const index of [0, 1]) {
+      emit({
+        type: 'annotations.created',
+        origin: { kind: 'remote', transaction: { id: 'batch', count: 2, index } },
+      });
+    }
+    const listener = vi.fn();
+    kernel.subscribe(listener);
+    await kernel.documents.open(bytesInput('b'));
+    expect(listener).toHaveBeenCalled();
+    expect(kernel.documents.get('a')?.status).toBe('loading');
+    ready.resolve();
+    await opening;
+    expect(kernel.documents.get('a')?.hasUnsavedChanges).toBe(true);
+    expect(kernel.documents.getActive()?.id).toBe('b');
+    await kernel.destroy();
+  });
+
+  it('rolls back an initial sync failure and starts a fresh connection on retry', async () => {
+    const document = syncedDocument('a');
+    const { kernel } = boot({ a: document.handle });
+    const signals: AbortSignal[] = [];
+    const cleanup = vi.fn();
+    const failed = vi.fn();
+    kernel.documents.onOpenFailed(failed);
+    // An app's network timeout may look like cancellation even when the tab is still open.
+    const cause = Object.assign(new Error('fetch failed'), { name: 'AbortError' });
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: clientSync(({ sync, signal }) => {
+        signals.push(signal);
+        sync.onChange(() => {});
+        return { ready: signals.length === 1 ? Promise.reject(cause) : Promise.resolve(), cleanup };
+      }),
+    });
+    await expect(opening).rejects.toMatchObject({ code: 'operation-failed', cause });
+    expect(kernel.documents.get('a')?.status).toBe('error');
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(signals[0].aborted).toBe(true);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(document.close).toHaveBeenCalledTimes(1);
+    expect(document.listening()).toBe(0);
+
+    await kernel.documents.retry('a');
+    expect(kernel.documents.get('a')?.status).toBe('ready');
+    expect(signals[1].aborted).toBe(false);
+    await kernel.destroy();
+    expect(signals[1].aborted).toBe(true);
+    expect(cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not restore an error tab if close wins during cleanup of a failed sync', async () => {
+    const document = syncedDocument('a');
+    const { kernel } = boot({ a: document.handle });
+    const cleaning = deferred();
+    const finish = deferred();
+    const failed = vi.fn();
+    kernel.documents.onOpenFailed(failed);
+    const opening = kernel.documents.open(bytesInput('a'), {
+      sync: clientSync(() => ({
+        ready: Promise.reject(new Error('unavailable')),
+        cleanup: () => {
+          cleaning.resolve();
+          return finish.promise;
+        },
+      })),
+    });
+    await cleaning.promise;
+    const closing = kernel.documents.close('a');
+    finish.resolve();
+    await expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
+    await closing;
+    expect(kernel.documents.get('a')).toBeNull();
+    expect(failed).not.toHaveBeenCalled();
+    await kernel.destroy();
+  });
+
+  it.each(['close', 'destroy', 'abort'])('cancels a stalled initial sync on %s', async (action) => {
+    const document = syncedDocument('a');
+    const { kernel, reported } = boot({ a: document.handle });
+    const request = new AbortController();
+    const ready = deferred();
+    const cleanup = vi.fn();
+    const aborted = vi.fn();
+    const opened = vi.fn();
+    kernel.documents.onOpened(opened);
+    const opening = kernel.documents.open(bytesInput('a'), {
+      signal: request.signal,
+      sync: clientSync(({ signal }) => {
+        signal.addEventListener('abort', aborted);
+        return { ready: ready.promise, cleanup };
+      }),
+    });
+    const cancelled = expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
+    await tick();
+    if (action === 'abort') request.abort();
+    if (action === 'destroy') await kernel.destroy();
+    else await kernel.documents.close('a');
+    await cancelled;
+    expect(aborted).toHaveBeenCalledTimes(1);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(document.close).toHaveBeenCalledTimes(1);
+    expect(opened).not.toHaveBeenCalled();
+    if (action !== 'destroy') await kernel.documents.open(bytesInput('a'));
+    ready.reject(new Error('late'));
+    await tick();
+    expect(reported).toEqual([]);
+    if (action !== 'destroy') {
+      expect(kernel.documents.get('a')?.status).toBe('ready');
+      expect(opened).toHaveBeenCalledTimes(1);
+      await kernel.destroy();
+    }
+  });
+});
+
 describe('a document opened with a sync connection', () => {
   it('connects once, with its id and its doc.sync, before its plugins are created', async () => {
     const log: string[] = [];
@@ -228,13 +392,18 @@ describe('a document opened with a sync connection', () => {
       },
     });
     const { kernel } = boot({ d: document.handle });
-    const connect = vi.fn();
-
+    const ready = deferred();
+    const connect = vi.fn(() => ({ ready: ready.promise }));
     await kernel.documents.open(bytesInput('d'), { sync: clientSync(connect) });
     expect(connect).not.toHaveBeenCalled();
-    await kernel.documents.unlock('d', { password: 'secret' });
-
+    const unlocking = kernel.documents.unlock('d', { password: 'secret' });
+    await tick();
     expect(connect).toHaveBeenCalledTimes(1);
+    expect(kernel.documents.get('d')?.status).toBe('loading');
+    ready.resolve();
+    await unlocking;
+    expect(kernel.documents.get('d')?.status).toBe('ready');
+    await kernel.destroy();
   });
 
   it('keeps the document open when connect throws, and reports it', async () => {

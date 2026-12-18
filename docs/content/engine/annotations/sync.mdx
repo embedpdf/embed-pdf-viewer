@@ -49,6 +49,48 @@ if (doc.sync.order === 'server') await doc.sync.pending();
 A method of the other mode fails with `Conflict` and reason `wrong-sync-order`. With sync off,
 every method fails with reason `sync-disabled`.
 
+## Open a viewer with the current comments
+
+The full viewer and headless viewer both accept a `sync` option. Use `clientSync` or
+`serverSync` to connect once per open document. Return **`{ ready, cleanup }` immediately**
+to keep that document loading while you apply its initial changes. This keeps the reader
+from seeing a deleted comment appear, move and disappear.
+
+```ts
+import { clientSync } from '@embedpdf/viewer';
+
+const sync = clientSync(({ id, sync, signal }) => {
+  const room = rooms.join(id);
+  sync.onChange((change) => room.send(change));
+
+  async function start() {
+    await room.follow(signal, async ({ change, sender }) => {
+      const author = await room.requireAuthor(sender);
+      const result = await sync.apply(change, { author });
+      await room.recordResult(change, result);
+    });
+  }
+
+  return { ready: start(), cleanup: () => room.leave() };
+});
+```
+
+Pass `sync` to the viewer or to `viewer.documents.open(source, { sync })`. The room
+methods belong to your app. In this example `follow` subscribes before fetching history,
+applies messages in order and resolves once it has processed everything through the
+initial position. It keeps listening for new messages. Resolve immediately for an empty
+review. In server mode apply confirmed rows and use `onPending` for submissions.
+
+The viewer creates the document's plugins and fires `onOpened` after `ready` resolves.
+Waiting for either of those inside `ready` would stall the open. Your app chooses a
+timeout or an offline starting point. Reject `ready` to fail the open and allow retry.
+Closing cancels the wait. Use `signal` to stop incoming work when the connection ends.
+The optional `cleanup` runs once, including on failure.
+
+Returning a cleanup function directly or through an async callback lets the document
+open immediately. The initial wait applies only when opening. Later reconnects and the
+time it takes to paint the page are independent.
+
 ## Client mode
 
 ```ts
