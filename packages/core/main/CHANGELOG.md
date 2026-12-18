@@ -1,5 +1,13 @@
 # @embedpdf/core
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1261](https://github.com/embedpdf/embed-pdf-viewer/pull/1261) by [@bobsingor](https://github.com/bobsingor) – The viewer now waits for promises returned by `clientSync` and `serverSync` before opening a document, and a thrown or rejected setup error fails the open with the option to retry.
+
+  Each callback receives a `signal` that aborts on setup failure or cancellation. On normal close, the viewer waits for outstanding sends up to the shared close deadline, then aborts the signal and runs any returned cleanup. A cleanup that arrives after cancellation still runs once.
+
 ## 3.8.0
 
 ### Minor Changes
