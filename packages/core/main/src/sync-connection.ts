@@ -1,9 +1,8 @@
 /**
  * Annotation sync for an open document: how an app connects the engine's `doc.sync` to its own
  * transport, once per open document. `clientSync()` and `serverSync()` build the `sync` open
- * option. The kernel calls `connect` as the document opens, and ends the connection as it
- * closes: the handlers stop, what they returned is waited for, then the cleanup runs, all
- * before the engine's document closes.
+ * option. The kernel waits for setup before creating document plugins. On close, it stops
+ * subscriptions, waits for outstanding sends, aborts the connection and runs cleanup.
  */
 import type {
   ClientDocumentSync,
@@ -23,6 +22,11 @@ export interface SyncDocument<Sync> {
   /** The document's id, as `documents.list()` gives it. */
   readonly id: string;
   /**
+   * Aborts when setup fails or is cancelled. On a normal close, the viewer lets outgoing
+   * handlers finish first, up to the close deadline, then aborts before running cleanup.
+   */
+  readonly signal: AbortSignal;
+  /**
    * The engine's `doc.sync` of this document: the same members, the same answers and the same
    * errors. What a handler given to it returns is waited for when the document closes, and a
    * handler that fails is reported to the kernel's `report`.
@@ -31,9 +35,11 @@ export interface SyncDocument<Sync> {
 }
 
 /**
- * Connects one open document to the app's transport. Called once per open, before the
- * document's plugins are created, so a handler it subscribes before its first `await` misses
- * no write. It may return a cleanup, which runs once as the document closes.
+ * Connects the app's transport before the viewer creates document plugins. The document
+ * stays loading until the callback returns or its promise resolves, so wait only for the
+ * initial setup. A promise that waits for a message loop to end, or for the document to open
+ * (`documents.onOpened`, a document plugin), never resolves. Throwing or rejecting fails the
+ * open. The viewer runs any returned cleanup once when the connection ends.
  */
 export type SyncConnect<Sync> = (
   document: SyncDocument<Sync>,
@@ -143,11 +149,13 @@ export function tracksSync(doc: DocumentHandle): boolean {
 
 /** One open document's connection, from `connect` to the end of its close. */
 export interface OpenSyncConnection {
+  /** The initial changes to await before creating plugins, or null to open immediately. */
+  readonly ready: Promise<void> | null;
   /**
-   * End the connection: stop the handlers, wait for what they returned, then run the cleanup.
-   * The waits end when `deadline` aborts; the cleanup runs either way.
+   * Only an open document finishes sends. Cancelling setup releases the transport even
+   * if a handler is waiting for the connection. Cleanup runs even after the deadline.
    */
-  end(deadline: AbortSignal): Promise<void>;
+  end(deadline: AbortSignal, finishSends: boolean): Promise<void>;
 }
 
 /** An app function whose failures are reported and whose returned promise is waited for. */
@@ -168,6 +176,8 @@ export function connectSync(options: {
 }): OpenSyncConnection | null {
   const { connection, doc, documentId, report } = options;
   const sync = isLocalDocument(doc) ? doc.sync : null;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
 
   const failed = (what: string) => (cause: unknown) =>
     report(
@@ -209,7 +219,10 @@ export function connectSync(options: {
 
   /** The subscriptions the app has not stopped itself. */
   const stops = new Set<() => void>();
-  const listening = (stopEngine: () => void): (() => void) => {
+  let stopped = false;
+  const listen = (subscribe: () => () => void): (() => void) => {
+    if (stopped) return () => {};
+    const stopEngine = subscribe();
     const stop = (): void => {
       stops.delete(stop);
       stopEngine();
@@ -224,7 +237,7 @@ export function connectSync(options: {
     keyOf: (ref) => engine.keyOf(ref),
     refOf: (key) => engine.refOf(key),
     apply: (change, applyOptions) => engine.apply(change, applyOptions),
-    onChange: (handler) => listening(engine.onChange(watched(handler))),
+    onChange: (handler) => listen(() => engine.onChange(watched(handler))),
   });
   const serverView = (engine: ServerDocumentSync): ServerDocumentSync => ({
     order: 'server',
@@ -235,7 +248,7 @@ export function connectSync(options: {
     keyOf: (ref) => engine.keyOf(ref),
     refOf: (key) => engine.refOf(key),
     apply: (change, applyOptions) => engine.apply(change, applyOptions),
-    onPending: (handler) => listening(engine.onPending(watched(handler))),
+    onPending: (handler) => listen(() => engine.onPending(watched(handler))),
     pending: () => engine.pending(),
     answer: (answer) => engine.answer(answer),
   });
@@ -243,56 +256,69 @@ export function connectSync(options: {
   let connect: () => ReturnType<SyncConnect<never>>;
   if (connection.order === 'client') {
     if (!hasClientOrder(sync)) return null;
-    connect = () => connection.connect({ id: documentId, sync: clientView(sync) });
+    connect = () => connection.connect({ id: documentId, signal, sync: clientView(sync) });
   } else {
     if (!hasServerOrder(sync)) return null;
-    connect = () => connection.connect({ id: documentId, sync: serverView(sync) });
+    connect = () => connection.connect({ id: documentId, signal, sync: serverView(sync) });
   }
 
-  // Called now, not a tick later: what `connect` subscribes before its first await is
-  // listening before the document's first write.
-  let returned: ReturnType<SyncConnect<never>> = undefined;
+  let cleanup: SyncCleanup | null = null;
+  let connected = false;
+  const accept = (result: SyncCleanup | void) => {
+    if (result !== undefined && typeof result !== 'function') {
+      throw new TypeError('A sync connection must return a cleanup function or nothing');
+    }
+    cleanup = typeof result === 'function' ? result : null;
+    connected = true;
+  };
+
+  // Keep synchronous setup in the opening call. Both kinds of failure go through the
+  // kernel's open rollback, which owns the connection even when setup throws.
+  let ready: Promise<void> | null = null;
   try {
-    returned = connect();
+    const result = connect();
+    if (isPromiseLike(result)) ready = Promise.resolve(result).then(accept);
+    else accept(result);
   } catch (error) {
-    failed('connecting the sync')(error);
+    ready = Promise.reject(error);
   }
-  /** The cleanup `connect` gave, whenever it gives it; null for none, or when it failed. */
-  let connecting = true;
-  const cleanup: Promise<SyncCleanup | null> = Promise.resolve(returned)
-    .then(
-      (given) => given ?? null,
-      (error: unknown) => {
-        failed('connecting the sync')(error);
-        return null;
-      },
-    )
-    .finally(() => {
-      connecting = false;
-    });
+
+  const finishHandlers = async () => {
+    while (running.size > 0) await Promise.all(running);
+  };
+  const runCleanup = async () => {
+    try {
+      await cleanup?.();
+    } catch (error) {
+      failed('the sync cleanup')(error);
+    }
+  };
 
   let ending: Promise<void> | null = null;
   return {
-    end(deadline) {
+    ready,
+    end(deadline, finishSends) {
       return (ending ??= (async () => {
         // Nothing new is listened for. The engine still hands over a write asked for before.
+        stopped = true;
         for (const stop of [...stops]) stop();
+        if (!connected) {
+          // Setup can ignore cancellation. Release anything it eventually returns without
+          // holding the tab open. The open already owns any rejection.
+          lifetime.abort();
+          void ready?.then(runCleanup, () => {});
+          return;
+        }
 
-        const handlersDone = (async () => {
-          while (running.size > 0) await Promise.all(running);
-        })();
-        if (running.size > 0 && !(await before(deadline, handlersDone))) {
+        if (finishSends && running.size > 0 && !(await before(deadline, finishHandlers()))) {
           closedWhile('a sync handler was still running');
         }
 
-        // The cleanup always runs, also one `connect` gives after the close; only waiting
-        // for it has an end.
-        const cleaned = cleanup.then((run) => run?.()).catch(failed('the sync cleanup'));
-        if (deadline.aborted) return;
-        if (!(await before(deadline, cleaned))) {
-          closedWhile(
-            connecting ? 'its sync was still connecting' : 'its sync cleanup was still running',
-          );
+        // An app may close the transport on abort. Keep it alive for the last sends.
+        lifetime.abort();
+        const cleaned = runCleanup();
+        if (!deadline.aborted && !(await before(deadline, cleaned))) {
+          closedWhile('its sync cleanup was still running');
         }
       })());
     },

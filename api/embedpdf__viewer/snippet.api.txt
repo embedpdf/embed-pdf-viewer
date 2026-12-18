@@ -96,7 +96,7 @@ StampToken [VariableDeclaration] (from packages/plugin/stamp/src/token.ts): Stam
 StringsLoader [TypeAliasDeclaration] (from packages/viewer/chrome/src/locales/index.ts): export type StringsLoader = () => Promise< TranslationDictionary |{ readonly default: TranslationDictionary} >;
 SyncCleanup [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncCleanup = () => void | Promise<void>;
 SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = ( document: SyncDocument<Sync>, ) => SyncCleanup | void | Promise<SyncCleanup | void>;
-SyncDocument [InterfaceDeclaration] (from packages/core/main/src/sync-connection.ts): export interface SyncDocument<Sync>{ readonly id: string; readonly sync: Sync; }
+SyncDocument [InterfaceDeclaration] (from packages/core/main/src/sync-connection.ts): export interface SyncDocument<Sync>{ readonly id: string; readonly signal: AbortSignal; readonly sync: Sync; }
 TabsVisibility [TypeAliasDeclaration] (from packages/core/ui/src/layout.ts): export type TabsVisibility = 'always' | 'multiple' | 'never';
 ThemeConfig [InterfaceDeclaration] (from packages/viewer/chrome/src/ui/theme.tsx): export interface ThemeConfig{ preference?: ThemePreference; accent?: string; tokens?: ThemeTokens; light?: ThemeTokens; dark?: ThemeTokens; }
 ThemeMode [TypeAliasDeclaration] (from packages/viewer/chrome/src/ui/theme.tsx): export type ThemeMode = 'light' | 'dark';

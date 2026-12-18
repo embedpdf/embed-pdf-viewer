@@ -49,10 +49,12 @@ const START_OFF = ['forms.building', 'redaction', 'measurement', 'snapshots'];
 
 /** The sync pages' connections: each says what it does, under the label it was made with. */
 const SYNC_AS = `window.heard = [];
+    window.initialChanges = [];
     window.syncAs = (label) =>
       window.clientSync(({ id, sync }) => {
         window.heard.push(label + ' connects ' + id);
         const stop = sync.onChange((change) => {
+          window.initialChanges.push(change);
           const names = change.records.map((record) => record.key.name ?? 'unnamed');
           window.heard.push(label + ' hears ' + names.join(' '));
         });
@@ -152,7 +154,8 @@ declare global {
     review(done: string[], status?: string): unknown;
     approved: number;
     /** The sync page's connections: one that says what it does, and what they all said. */
-    clientSync: unknown;
+    clientSync: typeof import('@embedpdf/core').clientSync;
+    initialChanges: import('@embedpdf/engine-core/runtime').SyncChange[];
     syncAs(label: string): unknown;
     pdfNamed(name: string): Promise<File>;
     heard: string[];
@@ -640,6 +643,64 @@ describe('sync from the config', () => {
   const heard = (tab: Page) => tab.evaluate(() => window.heard);
   const waitForHeard = (tab: Page, count: number) =>
     tab.waitForFunction((want) => window.heard.length >= want, count, { timeout: 30_000 });
+
+  it('opens a copy only after applying the initial history, including a deleted comment', async () => {
+    const tab = await open(browser, `${host.origin}/sync.html`);
+    const states = await tab.evaluate(async () => {
+      const viewer = window.element.viewer;
+      const annotation = viewer.get('annotation');
+      const rect = { x: 120, y: 160, width: 160, height: 100 };
+      const { annotation: old } = await annotation.create(0, {
+        subtype: 'square',
+        rect,
+        contents: 'old',
+      });
+      await annotation.update(old.ref, { rect: { ...rect, x: 250 } });
+      await annotation.delete(old.ref);
+      await annotation.create(0, { subtype: 'square', rect, contents: 'kept' });
+
+      const bytes = new Uint8Array(await (await fetch('/sample.pdf')).arrayBuffer());
+      const states: string[] = [];
+      await viewer.documents.open(
+        { kind: 'bytes', id: 'copy', bytes },
+        {
+          sync: window.clientSync(async ({ sync }) => {
+            for (const change of window.initialChanges) {
+              const result = await sync.apply(change);
+              if (result.dropped.length) throw new Error('History refused');
+              await new Promise(requestAnimationFrame);
+              states.push(viewer.documents.get('copy').status);
+              if (viewer.tryGet('annotation'))
+                throw new Error('Annotation tools exposed during replay');
+            }
+            sync.onChange(() => void window.heard.push('copy sends'));
+          }),
+        },
+      );
+      return states;
+    });
+    expect(states).toEqual(['loading', 'loading', 'loading', 'loading']);
+    await tab.waitForFunction(
+      () => window.element.viewer.get('annotation').getStatus() === 'ready',
+    );
+    const shown = await tab.evaluate(() =>
+      window.element.viewer
+        .get('annotation')
+        .list()
+        .map((item: { contents: string }) => item.contents),
+    );
+    expect(shown).toEqual(['kept']);
+    const sends = await tab.evaluate(async () => {
+      await window.element.viewer.get('annotation').create(0, {
+        subtype: 'square',
+        rect: { x: 50, y: 50, width: 40, height: 40 },
+        contents: 'first local edit',
+      });
+      return window.heard.filter((event) => event === 'copy sends');
+    });
+    expect(sends).toHaveLength(1);
+    await tab.close();
+  });
 
   it('connects each document as it opens, with the latest connection, in the same viewer', async () => {
     const tab = await open(browser, `${host.origin}/sync.html`);

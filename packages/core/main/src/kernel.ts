@@ -331,9 +331,9 @@ const idOfInput = (input: OpenInput | UrlSource): string | null =>
  * The session is the document's lifecycle; the store's `documents`/`pending`
  * entries are its UI projection.
  *
- *   opening — slot reserved; source resolving / engine opening
+ *   opening — resolving the source, opening the engine document or connecting sync
  *   locked  — parked on a password; the scope already owns handle.close
- *   bringup — post-security: slices, construction, connection; not yet published
+ *   bringup — creating document state and connecting plugins before publication
  *   ready   — committed; the only phase adapters resolve capabilities in
  *   error   — open failed after the slot was reserved; resources disposed
  *   closing — close() won; unpublished, joining the operation, disposing
@@ -348,7 +348,7 @@ interface DocumentSession extends SessionRef {
   /**
    * The `sync` this open decided on: the document's own, else the viewer's at that moment,
    * with the `connect` a connection had then. The engine opened with its order, so the same
-   * one connects the document once it is up, after an unlock too.
+   * one connects before plugins are created, including after an unlock.
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;
@@ -1405,7 +1405,9 @@ export function createKernel(config: {
       labels: DocumentMeta['pageLabels'];
     },
   ): Promise<void> {
-    session.phase = 'bringup';
+    // A connection can spend time fetching history. Even strict capability lookups
+    // must wait until the document's plugins can safely be constructed.
+    session.phase = 'opening';
     // The render policy is a document fact (Pattern A, like the page
     // registry): async on the engine contract, materialized once here —
     // pre-publish — so every consumer reads it synchronously off the meta
@@ -1469,7 +1471,9 @@ export function createKernel(config: {
       );
     };
     const unsubscribeEvents = session.handle!.events.subscribe((event) => {
-      bursts.first(event);
+      // Until plugins subscribe, only the staged document changes. A burst must never
+      // hold notifications for other tabs while the app waits for its next message.
+      if (session.phase !== 'opening') bursts.first(event);
       if (changesDocument(event)) {
         session.changesSeen += 1;
         if (tracksChanges) {
@@ -1494,7 +1498,30 @@ export function createKernel(config: {
     const connected =
       connection &&
       connectSync({ connection, doc: session.handle!, documentId: session.id, report });
-    if (connected) session.scope.defer(() => connected.end(closeWaitOf(session)));
+    if (connected) {
+      // Setup may resolve after cancellation wins the race. Only a published document
+      // enters finishEdits and needs its last sends to finish before the connection ends.
+      session.scope.defer(() => connected.end(closeWaitOf(session), session.finishing !== null));
+      if (connected.ready) {
+        // Unlock leaves the password prompt in the slot until the document opens.
+        if (store.getCore().pending[session.id]?.status === 'locked')
+          publishPendingSlot(session, false);
+        try {
+          await engineCall(session, connected.ready);
+        } catch (cause) {
+          // Only the session can cancel the open. An app's own AbortError fails it.
+          checkpoint(session);
+          throw new PluginError(
+            'operation-failed',
+            'documents',
+            `initial sync of "${session.id}" failed`,
+            { cause },
+          );
+        }
+      }
+      checkpoint(session);
+    }
+    session.phase = 'bringup';
 
     for (const plugin of documentScopedPlugins) {
       // The lease is the write authority for this instance's slice. Revoking it
@@ -1667,6 +1694,7 @@ export function createKernel(config: {
         const snapshot = await engineCall(session, handle.pages.list());
         checkpoint(session);
         await bringUp(session, snapshot);
+        checkpoint(session);
         commitReady(session);
         return session;
       } catch (error) {
@@ -1680,6 +1708,7 @@ export function createKernel(config: {
         //    however far we got), then park the tab as `error` — closable, and
         //    reopenable after close. The document was never `ready`.
         await session.scope.destroy();
+        checkpoint(session);
         session.phase = 'error';
         publishError(session, error);
         throw error;
@@ -1719,6 +1748,7 @@ export function createKernel(config: {
         const snapshot = await engineCall(session, handle.pages.list());
         checkpoint(session);
         await bringUp(session, snapshot);
+        checkpoint(session);
         commitReady(session);
       } catch (error) {
         if (isCancelled(error)) throw error;
@@ -1726,6 +1756,7 @@ export function createKernel(config: {
           throw new CancelledError(`closed while opening: ${session.id}`);
         }
         await session.scope.destroy();
+        checkpoint(session);
         session.phase = 'error';
         publishError(session, error);
         throw error;

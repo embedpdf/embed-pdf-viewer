@@ -156,8 +156,7 @@ export class SyncSessionView implements SyncDocumentView {
     if (written) return written;
     let pageAnnotations: Annotation[];
     try {
-      // A capture or answer usually needs one annotation. If it also needs
-      // linked rows, fall back to one shared page read for the rest.
+      // Read one target directly. Further lookups before the next write share a page read.
       if (this.singleRead && !this.pages.has(ref.page.objectNumber)) {
         this.singleRead = false;
         const row = new RawAnnotationReader(this.runtime, this.session, this.fonts).readOne(
@@ -217,6 +216,9 @@ export class SyncSessionView implements SyncDocumentView {
     this.writtenByRef.clear();
     this.pages.delete(page);
     this.shown.clear();
+    // A batch compares each update against the PDF left by the previous write.
+    // Give that comparison a fresh single read instead of listing the page again.
+    this.singleRead = true;
   }
 
   private pageOf(page: number): Annotation[] {
