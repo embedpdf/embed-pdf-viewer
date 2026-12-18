@@ -1,9 +1,8 @@
 /**
  * Annotation sync for an open document: how an app connects the engine's `doc.sync` to its own
  * transport, once per open document. `clientSync()` and `serverSync()` build the `sync` open
- * option. The kernel calls `connect` as the document opens, and ends the connection as it
- * closes: the handlers stop, what they returned is waited for, then the cleanup runs, all
- * before the engine's document closes.
+ * option. The kernel waits for setup before creating document plugins. On close, it stops
+ * subscriptions, waits for outstanding sends, aborts the connection and runs cleanup.
  */
 import type {
   ClientDocumentSync,

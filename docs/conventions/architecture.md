@@ -43,8 +43,12 @@ kernel) or `scope: 'document'` (one instance per open document).
 - **Workspace plugins** are created by `createKernel`, in dependency order.
   Their `connect` runs in `kernel.start()`.
 - **Document plugins** are created when a document opens. After the engine has
-  opened the document and listed its pages, the kernel gives every document
-  plugin a fresh state cell, then, in dependency order, runs each plugin's
+  opened the document and listed its pages, the kernel calls the app's
+  `clientSync` or `serverSync` callback if configured and waits for any
+  promise it returns. A throw or rejection fails the open. Closing during
+  setup aborts the connection without waiting for the callback. After
+  successful setup, the kernel gives every document plugin a fresh state
+  cell, then, in dependency order, runs each plugin's
   `create`, then its `connect`, then starts the first load of the mirrors that
   plugin created.
 
@@ -66,8 +70,9 @@ things, so no edit already made is lost on its way to another device:
   removes the tab immediately. The plugins keep their state and engine access
   until the outstanding writes finish (see [Held-back writes](./state-and-sync.md#held-back-writes)).
 - After every plugin's teardown and before the engine's document closes, the
-  app's sync connection ends (`packages/core/main/src/sync-connection.ts`): its
-  handlers stop, what they returned is waited for, then its cleanup runs.
+  kernel stops sync subscriptions and waits for outstanding handler promises.
+  It then aborts the connection signal and runs the returned cleanup once
+  (see `packages/core/main/src/sync-connection.ts`).
 
 The two waits share 10 seconds. What is still running then is reported, and
 the close goes on. `kernel.destroy()` finishes those edits before anything

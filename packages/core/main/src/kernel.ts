@@ -331,9 +331,9 @@ const idOfInput = (input: OpenInput | UrlSource): string | null =>
  * The session is the document's lifecycle; the store's `documents`/`pending`
  * entries are its UI projection.
  *
- *   opening — slot reserved; source resolving / engine opening
+ *   opening — resolving the source, opening the engine document or connecting sync
  *   locked  — parked on a password; the scope already owns handle.close
- *   bringup — post-security: slices, construction, connection; not yet published
+ *   bringup — creating document state and connecting plugins before publication
  *   ready   — committed; the only phase adapters resolve capabilities in
  *   error   — open failed after the slot was reserved; resources disposed
  *   closing — close() won; unpublished, joining the operation, disposing
@@ -348,7 +348,7 @@ interface DocumentSession extends SessionRef {
   /**
    * The `sync` this open decided on: the document's own, else the viewer's at that moment,
    * with the `connect` a connection had then. The engine opened with its order, so the same
-   * one connects the document once it is up, after an unlock too.
+   * one connects before plugins are created, including after an unlock.
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;

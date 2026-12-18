@@ -18,10 +18,11 @@ for this implementation.
 
 ## Baseline measurements
 
-On both runtimes, a blocked async `clientSync` callback produced
-`connect → opened → status ready → history applied → cleanup`. Returning
-a promise currently acquires cleanup asynchronously. Existing connections
-can wait for `onOpened`, so awaiting that promise during open could deadlock.
+On 3.8.0, an async `clientSync` callback produced
+`connect → opened → status ready → history applied → cleanup` on both
+runtimes. A handler registered after an await could miss the first edit.
+With the opening change, both runtimes produced
+`connect → history applied → opened → status ready → cleanup`.
 
 ### What Chrome actually displayed
 
@@ -73,25 +74,21 @@ as a new creation on both runtimes.
 
 ### Developer experience
 
-Use the existing `sync` option in both full and headless viewers. Add a
-synchronous return shape to `clientSync` and `serverSync`. A developer who
-already has a replay loop can use it unchanged.
+Use the existing `sync` option in both full and headless viewers. The same
+rule applies to `clientSync` and `serverSync`. Finish setup synchronously
+to open right away, or return a promise to hold the open through catch-up.
+Both forms can return a cleanup function.
 
 ```ts
-// Proposed. joinReview is app code, shared by every viewer framework.
-const sync = clientSync(({ id, sync, signal }) => {
-  let review: ReturnType<typeof joinReview> | undefined;
-  async function start() {
-    const room = joinReview(id, signal);
-    review = room;
-    sync.onChange((change) => room.send(change));
-    await room.follow(async ({ change, sender }) => {
-      const author = await room.requireAuthor(sender);
-      const result = await sync.apply(change, { author });
-      await room.recordResult(change, result);
-    });
-  }
-  return { ready: start(), cleanup: () => review?.leave() };
+const sync = clientSync(async ({ id, sync, signal }) => {
+  const room = joinReview(id);
+  signal.addEventListener('abort', () => room.leave(), { once: true });
+  sync.onChange((change) => room.send(change));
+  await room.follow(signal, async ({ change, sender }) => {
+    const author = await room.requireAuthor(sender);
+    const result = await sync.apply(change, { author });
+    await room.recordResult(change, result);
+  });
 });
 ```
 
@@ -109,47 +106,42 @@ A missing identity must fail the lookup. Omitting `author` requests trusted
 input. Server order uses the same opening signal with its existing confirmed
 rows, pending submissions and answers.
 
-- Add `{ ready: Promise<void>, cleanup?: SyncCleanup }` alongside existing
-  synchronous return values. An ordinary async callback retains its current
-  behavior. Document that the outer callback must return this object
-  immediately. Keep startup inside the async function so throws reject the ready promise.
-  A throw before the object is returned still follows legacy connection error reporting.
-- Provide an `AbortSignal` for the open instance. Rejecting `ready` should
-  fail that open through the existing error and retry path. Show an error
-  instead of exposing a partial review. Allow cancellation immediately and
-  let the app set network timeouts or choose a valid offline state. The
-  viewer sets no deadline for this wait. The separate close deadline still
-  applies. Only startup waits. Reconnecting after open stays live.
-- Keep plain orders, disabled sync, existing connections and unsupported
-  engines on their current paths. No new plugin, room protocol or duplicate
-  per-framework configuration. A re-render or active-tab change never
-  reconnects an already open document.
+- Keep the 3.8.0 callback return type. A promise now delays opening until
+  it resolves. Throwing or rejecting fails that open through the existing
+  error and retry path. Move any continuous receive loop or work that
+  depends on `onOpened` outside this promise.
+- Give each connection an `AbortSignal`. On failure or cancellation during
+  setup, abort without waiting for setup to finish. Run a late cleanup once.
+  If a room arrives asynchronously, check whether the signal has already
+  fired before subscribing. After a successful open, finish outgoing sends
+  before aborting and running cleanup, within the shared close deadline.
+- Let the app choose a network timeout or valid offline state. The viewer
+  sets no deadline for setup. Reconnecting after open stays live.
+- Keep plain orders, disabled sync and unsupported engines on their existing
+  paths. A re-render or active-tab change never reconnects an open document.
 
 ### Opening the document
 
-1. Extend [the connection contract](../../packages/core/main/src/sync-connection.ts)
-   and its public exports. Return the optional initial wait separately from
-   cleanup. Keep subscription setup synchronous and preserve the final
-   in-flight send on close.
+1. Invoke [the app's connection](../../packages/core/main/src/sync-connection.ts)
+   before document plugins exist. Keep the returned cleanup for close.
 2. In [kernel bringUp](../../packages/core/main/src/kernel.ts), register
-   teardown before awaiting anything the app returns. Wait for the explicit
-   promise before creating document plugins, on both open and unlock. Check
-   the session after every await. Keep capabilities inaccessible to callers
-   throughout the wait.
+   teardown before awaiting the callback's promise on both open and unlock.
+   Check the session after every await. Keep capabilities inaccessible
+   to callers throughout the wait.
 3. While only the kernel listens, keep page and unsaved-change bookkeeping
    active. Start [holding notifications for event bursts](../../packages/core/main/src/bursts.ts)
    only when plugins can observe events. No document may hold the workspace
    store while another message is on its way.
 4. Construct plugins under the usual short store hold. The annotation
    mirror reads the resulting document on its ordinary schedule.
-5. Call `commitReady` and emit `onOpened` once. Closing, retrying or
-   destroying during startup cancels the wait, releases the connection once
-   and invalidates late callbacks by instance, even after reopening the same
-   id. Never await plugin APIs, `onOpened`, a DOM mount or pixels inside
-   `ready`. An inactive tab may have no mounted page.
+5. Call `commitReady` and emit `onOpened` once. Closing a tab or destroying
+   the viewer during startup cancels the wait. Retrying a failed open gets
+   a fresh connection. Late results belong to the original instance, even
+   after reopening the same id. Never await plugin APIs, `onOpened`, a DOM
+   mount or pixels inside the callback. An inactive tab may have no mounted page.
 
 **Acceptance.** Delay a create, move and deletion. No plugin should see
-any intermediate revision. Once the app resolves `ready`, the plugin should
+any intermediate revision. When the callback finishes, the plugin should
 start with the surviving records and handle subsequent live changes once.
 
 Also test open, password unlock, close mid-wait, retry with the same id,
@@ -284,6 +276,12 @@ before proposing any runtime changes.
 
 ## Separate rendering investigation
 
+With async setup in the built viewer, neither individual nor combined
+replay showed the deleted square in Chrome. One capture showed the page
+alone for 17 ms before the surviving square appeared. Waiting for setup
+prevents history from playing back, but page and overlay painting still
+run independently.
+
 In three Chrome captures of a plain PDF with a saved annotation and no
 sync, two showed the page alone for 17 ms. A consistent first paint would
 need a viewer-wide policy for visible tiles, overlays, failed images and
@@ -292,7 +290,7 @@ mounts the stage after open, so awaiting paint during open would deadlock.
 Evaluate this independently of sync. No pixel tracking or additional mirror
 wait is part of this change.
 
-## Reproduce the baseline
+## Verify the change and reproduce the baseline
 
 With the workspace installed and the engine, core and viewer built, run
 from the repository root with Node 24 and local Chrome. Use a fresh
@@ -305,12 +303,16 @@ node "$probe/measure.mjs"
 node "$probe/frames.mjs"
 ```
 
-[measure.mjs](spikes/initial-annotation-sync/measure.mjs) runs both runtimes
-and writes the synthetic fixture when `FIXTURE` is set. The measurements
-above used the published 3.8.0 engine and React runtime exports via
-`ENGINE_ENTRY` and `CORE_ENTRY`. [frames.mjs](spikes/initial-annotation-sync/frames.mjs)
-serves that fixture and the built viewer on loopback and reports transitions
-in captured Chrome frames. It runs the two unmodified cases. The temporary
-experiments with delayed reads, delayed images and a cover are described
-above so they can be replaced by deterministic source-level tests. No
-instrumented bundle or production change is part of this plan.
+[measure.mjs](spikes/initial-annotation-sync/measure.mjs) checks the order
+on WASM and native and writes the synthetic fixture when `FIXTURE` is set.
+[frames.mjs](spikes/initial-annotation-sync/frames.mjs) serves that fixture
+and the built viewer on loopback. It checks individual and combined replay
+and fails if any captured frame shows the deleted square.
+
+To reproduce the baseline, pass `--baseline` to each script with the 3.8.0
+builds. The measurements above used the published 3.8.0 engine and React
+runtime exports via `ENGINE_ENTRY` and `CORE_ENTRY`. Set `VIEWER` to the
+matching viewer directory containing the built viewer and Playwright.
+
+The temporary experiments with delayed reads, delayed images and a cover
+are described above. Neither script needs an instrumented bundle.
