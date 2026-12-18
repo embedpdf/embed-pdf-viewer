@@ -266,7 +266,7 @@ export function connectSync(options: {
     if (result !== undefined && typeof result !== 'function') {
       throw new TypeError('A sync connection must return a cleanup function or nothing');
     }
-    cleanup = result ?? null;
+    cleanup = typeof result === 'function' ? result : null;
     connected = true;
   };
 
