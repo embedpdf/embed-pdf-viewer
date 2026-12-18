@@ -71,6 +71,21 @@ describe('bindCommandShortcuts', () => {
     for (const event of [copy, typed, edited]) expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
+  it('leaves Space and Enter to the button or control they are pressed on', () => {
+    const target = fakeTarget();
+    const commands = commandsWith({ ' ': true, Enter: true, ArrowRight: true });
+    bindCommandShortcuts(commands, { isMac: true, target });
+    const button = { tagName: 'BUTTON', closest: () => ({}) } as unknown as Partial<HTMLElement>;
+    const page = { tagName: 'DIV', closest: () => null } as unknown as Partial<HTMLElement>;
+    const onButton = [target.press(' ', button), target.press('Enter', button)];
+    expect(commands.execute).not.toHaveBeenCalled();
+    for (const event of onButton) expect(event.preventDefault).not.toHaveBeenCalled();
+    // Any other key on the button, and Space anywhere else, run their commands.
+    target.press('ArrowRight', button);
+    target.press(' ', page);
+    expect(commands.execute.mock.calls).toEqual([['ArrowRight'], [' ']]);
+  });
+
   it('runs a command that says it runs from text fields when its key is typed in one', () => {
     const target = fakeTarget();
     const commands = commandsWith({ f: true, ArrowRight: true }, {}, ['f']);

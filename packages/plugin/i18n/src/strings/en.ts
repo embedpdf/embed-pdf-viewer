@@ -7,6 +7,8 @@ export const en = {
       previous: 'Previous page',
       first: 'First page',
       last: 'Last page',
+      screenDown: 'Next screen',
+      screenUp: 'Previous screen',
     },
     view: {
       rotateClockwise: 'Rotate clockwise',

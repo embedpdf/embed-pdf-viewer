@@ -184,6 +184,8 @@ export const ar: Locale = {
         previous: 'الصفحة السابقة',
         first: 'الصفحة الأولى',
         last: 'الصفحة الأخيرة',
+        screenDown: 'الشاشة التالية',
+        screenUp: 'الشاشة السابقة',
         goTo: 'الانتقال إلى الصفحة',
       },
       find: 'بحث',

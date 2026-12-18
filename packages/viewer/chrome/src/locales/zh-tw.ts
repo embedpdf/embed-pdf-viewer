@@ -178,6 +178,8 @@ export const zhTW: Locale = {
         previous: '上一頁',
         first: '第一頁',
         last: '最後一頁',
+        screenDown: '下一屏',
+        screenUp: '上一屏',
         goTo: '移至頁面',
       },
       find: '尋找',

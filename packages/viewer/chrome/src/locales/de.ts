@@ -176,6 +176,8 @@ export const de: Locale = {
         previous: 'Vorherige Seite',
         first: 'Erste Seite',
         last: 'Letzte Seite',
+        screenDown: 'Bildschirm weiter',
+        screenUp: 'Bildschirm zurück',
         goTo: 'Gehe zu Seite',
       },
       find: 'Suchen',

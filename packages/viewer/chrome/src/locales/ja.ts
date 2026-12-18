@@ -176,6 +176,8 @@ export const ja: Locale = {
         previous: '前のページ',
         first: '最初のページ',
         last: '最後のページ',
+        screenDown: '次の画面',
+        screenUp: '前の画面',
         goTo: 'ページへ移動',
       },
       find: '検索',

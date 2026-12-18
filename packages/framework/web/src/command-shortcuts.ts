@@ -5,7 +5,7 @@
  * the default action a shortcut replaces. Structurally typed, so it needs no EmbedPDF
  * package (the commands host capability satisfies {@link ShortcutCommands}).
  */
-import { isFromTextField } from './text-field-event';
+import { isFromTextField, isPressOfControl } from './text-field-event';
 
 /** Why a matched command won't run whatever the moment, as the commands plugin says it. */
 export interface ShortcutRefusal {
@@ -45,7 +45,8 @@ export const isMacPlatform = (): boolean =>
 /**
  * Run a command when its shortcut is pressed, and return the function that stops listening.
  * Keys typed into a text field are left alone, except a command's that says it runs from text
- * fields (`shortcutInTextFields`, as Find does). A command that's turned off or not allowed
+ * fields (`shortcutInTextFields`, as Find does); so are Space and Enter on a button or another
+ * control, which the control acts on. A command that's turned off or not allowed
  * still takes its key, so the browser doesn't do something else with it (Cmd+P printing the
  * page), and `onRefused` says why. A key whose command only can't run right now keeps its
  * browser default.
@@ -58,7 +59,7 @@ export function bindCommandShortcuts(
   const target = options.target ?? window;
   const onKeyDown = (event: Event) => {
     const stroke = event as KeyboardEvent;
-    if (stroke.defaultPrevented) return;
+    if (stroke.defaultPrevented || isPressOfControl(stroke)) return;
     const match = commands.matchStroke(stroke, { isMac, inTextField: isFromTextField(stroke) });
     if (!match) return;
     if (match.refusal) {

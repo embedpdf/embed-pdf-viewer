@@ -180,6 +180,8 @@ export const es: Locale = {
         previous: 'Página anterior',
         first: 'Primera página',
         last: 'Última página',
+        screenDown: 'Pantalla siguiente',
+        screenUp: 'Pantalla anterior',
         goTo: 'Ir a la página',
       },
       find: 'Buscar',
