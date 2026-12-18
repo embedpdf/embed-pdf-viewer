@@ -234,6 +234,23 @@ describe('wireSelectionClipboard with an element as target', () => {
     expect(copy.setData.mock.calls).toEqual([['text/plain', 'other text']]);
   });
 
+  it('settles a key whose copy the browser dispatched too, as Firefox does, when it refuses the async write', async () => {
+    const { byId, writeText } = page();
+    writeText.mockRejectedValue(
+      new DOMException('Clipboard write is not allowed.', 'NotAllowedError'),
+    );
+    const { selection, commit } = committedSelection();
+    wireSelectionClipboard(selection, { target: byId('viewer') });
+    await commit();
+
+    byId('viewer').focus();
+    pressCopy(byId('pages'));
+    const copy = copyFrom(byId('pages'));
+    await settle();
+    expect(copy.setData).toHaveBeenCalledWith('text/plain', 'selected text');
+    expect(writeText).toHaveBeenCalledWith('selected text');
+  });
+
   it('leaves a key or a copy in a text field inside it to the field', async () => {
     const { byId, writeText } = page();
     const { selection, commit } = committedSelection();

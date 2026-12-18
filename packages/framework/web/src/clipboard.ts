@@ -52,9 +52,9 @@ const PREFETCH_DEBOUNCE_MS = 150;
  *   - the native `copy` event (menu Edit→Copy, or ctrl/cmd+C while the page
  *     has a DOM selection): answered synchronously from the cache;
  *   - ctrl/cmd+C with no DOM selection (canvas-rendered viewers usually
- *     have none, and browsers don't dispatch `copy` then): a keydown
- *     fallback writes via the async Clipboard API inside the keystroke's
- *     user-activation window.
+ *     have none): a keydown fallback writes via the async Clipboard API
+ *     inside the keystroke's user-activation window. Chrome dispatches no
+ *     `copy` for such a key; Firefox does, and the first path answers it.
  *
  * A selection the user may not copy is never copied by either path, nor by
  * the browser: the key and the copy are prevented, and `onRefused` says so.
@@ -77,6 +77,8 @@ export function wireSelectionClipboard(
   let cached: string | null = null;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Whether `onCopy` has answered a `copy` since the keydown fallback last wrote.
+  let answeredCopy = false;
 
   const refresh = (): void => {
     cached = null;
@@ -119,6 +121,7 @@ export function wireSelectionClipboard(
     if (cached == null || cached === '' || !selection.hasSelection()) return;
     event.clipboardData?.setData('text/plain', cached);
     event.preventDefault();
+    answeredCopy = true;
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -141,7 +144,13 @@ export function wireSelectionClipboard(
     // our synchronous handler answers — don't double-write.
     const dom = domSelectionOf(target);
     if (dom && !dom.isCollapsed) return;
-    void copySelection(selection); // instant when prefetched; still inside user activation
+    answeredCopy = false;
+    // Instant when prefetched, so still inside user activation. Once `onCopy` has answered the
+    // key's `copy`, Firefox refuses this write with `NotAllowedError`; the text is on the
+    // clipboard already, so that refusal is no failure.
+    void copySelection(selection).catch((error: unknown) => {
+      if (!answeredCopy) throw error;
+    });
   };
 
   doc.addEventListener('copy', onCopy);
