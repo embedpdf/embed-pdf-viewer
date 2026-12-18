@@ -664,18 +664,15 @@ describe('sync from the config', () => {
       await viewer.documents.open(
         { kind: 'bytes', id: 'copy', bytes },
         {
-          sync: window.clientSync(({ sync }) => {
-            async function replay() {
-              for (const change of window.initialChanges) {
-                const result = await sync.apply(change);
-                if (result.dropped.length) throw new Error('History refused');
-                await new Promise(requestAnimationFrame);
-                states.push(viewer.documents.get('copy').status);
-                if (viewer.tryGet('annotation'))
-                  throw new Error('Annotation tools exposed during replay');
-              }
+          sync: window.clientSync(async ({ sync }) => {
+            for (const change of window.initialChanges) {
+              const result = await sync.apply(change);
+              if (result.dropped.length) throw new Error('History refused');
+              await new Promise(requestAnimationFrame);
+              states.push(viewer.documents.get('copy').status);
+              if (viewer.tryGet('annotation'))
+                throw new Error('Annotation tools exposed during replay');
             }
-            return { ready: replay() };
           }),
         },
       );

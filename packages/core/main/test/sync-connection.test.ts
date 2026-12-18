@@ -145,9 +145,10 @@ describe('initial annotation sync', () => {
     const opened = vi.fn();
     kernel.documents.onOpened(opened);
     const opening = kernel.documents.open(bytesInput('a'), {
-      sync: clientSync(({ sync }) => {
+      sync: clientSync(async ({ sync }) => {
         sync.onChange(() => void log.push('write'));
-        return { ready: ready.promise, cleanup };
+        await ready.promise;
+        return cleanup;
       }),
     });
     await tick();
@@ -178,7 +179,7 @@ describe('initial annotation sync', () => {
     const opening = kernel.documents.open(bytesInput('a'), {
       sync: serverSync(({ sync }) => {
         sync.onPending(pending);
-        return { ready: ready.promise };
+        return ready.promise;
       }),
     });
     await tick();
@@ -216,7 +217,8 @@ describe('initial annotation sync', () => {
       sync: clientSync(({ sync, signal }) => {
         signals.push(signal);
         sync.onChange(() => {});
-        return { ready: signals.length === 1 ? Promise.reject(cause) : Promise.resolve(), cleanup };
+        signal.addEventListener('abort', cleanup);
+        if (signals.length === 1) return Promise.reject(cause);
       }),
     });
     await expect(opening).rejects.toMatchObject({ code: 'operation-failed', cause });
@@ -242,14 +244,12 @@ describe('initial annotation sync', () => {
     const finish = deferred();
     const failed = vi.fn();
     kernel.documents.onOpenFailed(failed);
+    document.close.mockImplementation(() => {
+      cleaning.resolve();
+      return finish.promise;
+    });
     const opening = kernel.documents.open(bytesInput('a'), {
-      sync: clientSync(() => ({
-        ready: Promise.reject(new Error('unavailable')),
-        cleanup: () => {
-          cleaning.resolve();
-          return finish.promise;
-        },
-      })),
+      sync: clientSync(() => Promise.reject(new Error('unavailable'))),
     });
     await cleaning.promise;
     const closing = kernel.documents.close('a');
@@ -265,17 +265,20 @@ describe('initial annotation sync', () => {
     const document = syncedDocument('a');
     const { kernel, reported } = boot({ a: document.handle });
     const request = new AbortController();
-    const ready = deferred();
-    const cleanup = vi.fn();
     const aborted = vi.fn();
     const opened = vi.fn();
     kernel.documents.onOpened(opened);
     const opening = kernel.documents.open(bytesInput('a'), {
       signal: request.signal,
-      sync: clientSync(({ signal }) => {
-        signal.addEventListener('abort', aborted);
-        return { ready: ready.promise, cleanup };
-      }),
+      sync: clientSync(
+        ({ signal }) =>
+          new Promise<void>((_, reject) => {
+            signal.addEventListener('abort', () => {
+              aborted();
+              reject(new Error('cancelled'));
+            });
+          }),
+      ),
     });
     const cancelled = expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
     await tick();
@@ -284,11 +287,9 @@ describe('initial annotation sync', () => {
     else await kernel.documents.close('a');
     await cancelled;
     expect(aborted).toHaveBeenCalledTimes(1);
-    expect(cleanup).toHaveBeenCalledTimes(1);
     expect(document.close).toHaveBeenCalledTimes(1);
     expect(opened).not.toHaveBeenCalled();
     if (action !== 'destroy') await kernel.documents.open(bytesInput('a'));
-    ready.reject(new Error('late'));
     await tick();
     expect(reported).toEqual([]);
     if (action !== 'destroy') {
@@ -393,7 +394,7 @@ describe('a document opened with a sync connection', () => {
     });
     const { kernel } = boot({ d: document.handle });
     const ready = deferred();
-    const connect = vi.fn(() => ({ ready: ready.promise }));
+    const connect = vi.fn(() => ready.promise);
     await kernel.documents.open(bytesInput('d'), { sync: clientSync(connect) });
     expect(connect).not.toHaveBeenCalled();
     const unlocking = kernel.documents.unlock('d', { password: 'secret' });
@@ -406,35 +407,21 @@ describe('a document opened with a sync connection', () => {
     await kernel.destroy();
   });
 
-  it('keeps the document open when connect throws, and reports it', async () => {
+  it.each(['throws', 'rejects'])('fails the open once when connect %s', async (failure) => {
     const document = syncedDocument('d');
     const { kernel, reported } = boot({ d: document.handle });
     const cause = new Error('no room');
-
-    await kernel.documents.open(bytesInput('d'), {
+    const opening = kernel.documents.open(bytesInput('d'), {
       sync: clientSync(() => {
-        throw cause;
+        if (failure === 'throws') throw cause;
+        return Promise.reject(cause);
       }),
     });
 
-    expect(kernel.documents.list().map((info) => [info.id, info.status])).toEqual([['d', 'ready']]);
-    expect(linesOf(reported)).toEqual(['operation-failed: connecting the sync of "d" failed']);
-    expect((reported[0] as { cause?: unknown }).cause).toBe(cause);
-  });
-
-  it('keeps the document open when connect rejects, and reports it', async () => {
-    const document = syncedDocument('d');
-    const { kernel, reported } = boot({ d: document.handle });
-
-    await kernel.documents.open(bytesInput('d'), {
-      sync: clientSync(async () => {
-        throw new Error('no room');
-      }),
-    });
-    await tick();
-
-    expect(kernel.documents.list().map((info) => info.status)).toEqual(['ready']);
-    expect(linesOf(reported)).toEqual(['operation-failed: connecting the sync of "d" failed']);
+    await expect(opening).rejects.toMatchObject({ code: 'operation-failed', cause });
+    expect(kernel.documents.get('d')?.status).toBe('error');
+    expect(reported).toEqual([]);
+    await kernel.destroy();
   });
 
   it('reports a handler that throws or rejects, with the document, and tells the engine nothing', async () => {
@@ -783,9 +770,13 @@ describe('closing a document with annotation sync', () => {
     const document = syncedDocument('d');
     const { kernel, reported, clock } = boot({ d: document.handle });
     const joined = deferred<() => void>();
-    await kernel.documents.open(bytesInput('d'), { sync: clientSync(() => joined.promise) });
-
+    const opening = kernel.documents.open(bytesInput('d'), {
+      sync: clientSync(() => joined.promise),
+    });
+    const cancelled = expect(opening).rejects.toMatchObject({ code: 'operation-cancelled' });
+    await tick();
     const closing = kernel.documents.close('d');
+    await cancelled;
     await tick();
     clock.advance(10_000);
     await closing;

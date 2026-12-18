@@ -176,7 +176,7 @@ StateDeclaration [InterfaceDeclaration] (from packages/core/main/src/state.ts): 
 StateReader [InterfaceDeclaration] (from packages/framework/svelte/src/runtime/state.svelte.ts): export interface StateReader<State extends object>{ (): Readonly<State>; <Selected>(select: (state: State) => Selected): CurrentValue<Selected>; }
 Subscribable [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Subscribable<T> = | ((listener: (event: T) => void) => Unsubscribe) |{ subscribe(listener: (event: T) => void): Unsubscribe} ;
 SyncCleanup [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncCleanup = () => void | Promise<void>;
-SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = (document: SyncDocument<Sync>) => | SyncCleanup | void | Promise<SyncCleanup | void> |{ readonly ready: Promise<void>; readonly cleanup?: SyncCleanup; } ;
+SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = ( document: SyncDocument<Sync>, ) => SyncCleanup | void | Promise<SyncCleanup | void>;
 SyncDocument [InterfaceDeclaration] (from packages/core/main/src/sync-connection.ts): export interface SyncDocument<Sync>{ readonly id: string; readonly signal: AbortSignal; readonly sync: Sync; }
 UnlockOptions [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface UnlockOptions extends OperationOptions{ readonly password: string; }
 Unsubscribe [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Unsubscribe = () => void;

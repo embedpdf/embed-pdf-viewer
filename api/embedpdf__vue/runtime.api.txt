@@ -170,7 +170,7 @@ StateChange [InterfaceDeclaration] (from packages/core/main/src/types.ts): expor
 StateDeclaration [InterfaceDeclaration] (from packages/core/main/src/state.ts): export interface StateDeclaration<Capability, State extends object>{ readonly token: CapabilityToken<Capability>; readonly read: (capability: Capability) => State; readonly empty: State; readonly ensure?: (capability: Capability) => Promise<void>; }
 Subscribable [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Subscribable<T> = | ((listener: (event: T) => void) => Unsubscribe) |{ subscribe(listener: (event: T) => void): Unsubscribe} ;
 SyncCleanup [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncCleanup = () => void | Promise<void>;
-SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = (document: SyncDocument<Sync>) => | SyncCleanup | void | Promise<SyncCleanup | void> |{ readonly ready: Promise<void>; readonly cleanup?: SyncCleanup; } ;
+SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = ( document: SyncDocument<Sync>, ) => SyncCleanup | void | Promise<SyncCleanup | void>;
 SyncDocument [InterfaceDeclaration] (from packages/core/main/src/sync-connection.ts): export interface SyncDocument<Sync>{ readonly id: string; readonly signal: AbortSignal; readonly sync: Sync; }
 UnlockOptions [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface UnlockOptions extends OperationOptions{ readonly password: string; }
 Unsubscribe [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Unsubscribe = () => void;

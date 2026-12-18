@@ -33,22 +33,13 @@ export interface SyncDocument<Sync> {
 }
 
 /**
- * Connects one open document to the app's transport. Called once per open, before the
- * document's plugins are created, so a handler it subscribes before its first `await` misses
- * no write. A cleanup runs once when the connection ends.
- *
- * Return `{ ready, cleanup }` synchronously to keep the document loading until the initial
- * changes have been applied. Rejecting `ready` fails the open. Closing cancels the wait.
- * A promise returned directly provides cleanup asynchronously and never delays opening.
+ * Connects the app's transport before the viewer creates document plugins. The document
+ * stays loading until the callback returns or its promise resolves. Throwing or rejecting
+ * fails the open. The viewer runs any returned cleanup once when the connection ends.
  */
-export type SyncConnect<Sync> = (document: SyncDocument<Sync>) =>
-  | SyncCleanup
-  | void
-  | Promise<SyncCleanup | void>
-  | {
-      readonly ready: Promise<void>;
-      readonly cleanup?: SyncCleanup;
-    };
+export type SyncConnect<Sync> = (
+  document: SyncDocument<Sync>,
+) => SyncCleanup | void | Promise<SyncCleanup | void>;
 
 /** A document opened with `sync: 'client'`, and how the app connects it. */
 export interface ClientSyncConnection {
@@ -265,32 +256,26 @@ export function connectSync(options: {
     connect = () => connection.connect({ id: documentId, signal, sync: serverView(sync) });
   }
 
-  // Called now, not a tick later: what `connect` subscribes before its first await is
-  // listening before the document's first write.
-  let returned: ReturnType<SyncConnect<never>> = undefined;
-  try {
-    returned = connect();
-  } catch (error) {
-    failed('connecting the sync')(error);
-  }
+  let cleanup: SyncCleanup | null = null;
+  let connected = false;
+  const accept = (result: SyncCleanup | void) => {
+    if (result !== undefined && typeof result !== 'function') {
+      throw new TypeError('A sync connection must return a cleanup function or nothing');
+    }
+    cleanup = result ?? null;
+    connected = true;
+  };
+
+  // Keep synchronous setup in the opening call. Both kinds of failure go through the
+  // kernel's open rollback, which owns the connection even when setup throws.
   let ready: Promise<void> | null = null;
-  if (returned && typeof returned === 'object' && 'ready' in returned) {
-    ready = returned.ready;
-    returned = returned.cleanup;
+  try {
+    const result = connect();
+    if (isPromiseLike(result)) ready = Promise.resolve(result).then(accept);
+    else accept(result);
+  } catch (error) {
+    ready = Promise.reject(error);
   }
-  /** The cleanup `connect` gave, whenever it gives it; null for none, or when it failed. */
-  let connecting = true;
-  const cleanup: Promise<SyncCleanup | null> = Promise.resolve(returned)
-    .then(
-      (given) => given ?? null,
-      (error: unknown) => {
-        failed('connecting the sync')(error);
-        return null;
-      },
-    )
-    .finally(() => {
-      connecting = false;
-    });
 
   let ending: Promise<void> | null = null;
   return {
@@ -310,11 +295,16 @@ export function connectSync(options: {
 
         // The cleanup always runs, also one `connect` gives after the close; only waiting
         // for it has an end.
-        const cleaned = cleanup.then((run) => run?.()).catch(failed('the sync cleanup'));
+        const cleaned = (ready ?? Promise.resolve())
+          .then(
+            () => cleanup?.(),
+            () => {},
+          )
+          .catch(failed('the sync cleanup'));
         if (deadline.aborted) return;
         if (!(await before(deadline, cleaned))) {
           closedWhile(
-            connecting ? 'its sync was still connecting' : 'its sync cleanup was still running',
+            connected ? 'its sync cleanup was still running' : 'its sync was still connecting',
           );
         }
       })());

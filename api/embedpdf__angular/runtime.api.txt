@@ -197,7 +197,7 @@ StateDeclaration [InterfaceDeclaration] (from packages/core/main/src/state.ts): 
 StreamName [TypeAliasDeclaration] (from packages/framework/angular/runtime/src/service.ts): export type StreamName<Event> = Event extends `on${ infer Name} ` ? `${ Uncapitalize<Name>} $` : never;
 Subscribable [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Subscribable<T> = | ((listener: (event: T) => void) => Unsubscribe) |{ subscribe(listener: (event: T) => void): Unsubscribe} ;
 SyncCleanup [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncCleanup = () => void | Promise<void>;
-SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = (document: SyncDocument<Sync>) => | SyncCleanup | void | Promise<SyncCleanup | void> |{ readonly ready: Promise<void>; readonly cleanup?: SyncCleanup; } ;
+SyncConnect [TypeAliasDeclaration] (from packages/core/main/src/sync-connection.ts): export type SyncConnect<Sync> = ( document: SyncDocument<Sync>, ) => SyncCleanup | void | Promise<SyncCleanup | void>;
 SyncDocument [InterfaceDeclaration] (from packages/core/main/src/sync-connection.ts): export interface SyncDocument<Sync>{ readonly id: string; readonly signal: AbortSignal; readonly sync: Sync; }
 UnlockOptions [InterfaceDeclaration] (from packages/core/main/src/types.ts): export interface UnlockOptions extends OperationOptions{ readonly password: string; }
 Unsubscribe [TypeAliasDeclaration] (from packages/core/main/src/types.ts): export type Unsubscribe = () => void;
