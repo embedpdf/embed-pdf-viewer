@@ -9,7 +9,12 @@ import {
   type Engine,
   type PageLayout,
 } from '@embedpdf/core';
-import { AbortablePromise, EngineError, PermissionDenied } from '@embedpdf/engine-core/runtime';
+import {
+  AbortablePromise,
+  EngineError,
+  EngineErrorCode,
+  PermissionDenied,
+} from '@embedpdf/engine-core/runtime';
 import type { SearchRequest, SearchSlice } from '@embedpdf/engine-core/runtime';
 import { StageToken } from '@embedpdf/plugin-stage/contract';
 import {
@@ -25,7 +30,7 @@ import { pageSpaceBoxesOf } from '@embedpdf/engine-core/runtime';
  * The search plugin through the real kernel: a newest-wins lane for the
  * session, an awaitable `search` with typed events, `cancel` versus `clear`,
  * cancelling through a signal, the permission fallback and refusal, page
- * arguments, live settings, and a session-free `findAll`.
+ * arguments, the per-slice limit, live settings, and a session-free `findAll`.
  */
 
 const box = { left: 10, bottom: 20, right: 210, top: 320 } as const;
@@ -66,10 +71,11 @@ const match = (pageObjectNumber: number, start: number) => ({
   ],
 });
 
-type Answer = SearchSlice | Error | 'hold';
+type Answer = SearchSlice | Error | 'hold' | ((request: SearchRequest) => SearchSlice);
 
 /**
- * A document whose search answers slices from a script; `'hold'` parks a request until released.
+ * A document whose search answers slices from a script; `'hold'` parks a request until released,
+ * and a function answers from the request it is given.
  * The session may search and copy unless `allows` says otherwise.
  */
 function fakeDocument(
@@ -117,6 +123,7 @@ function fakeDocument(
             });
             held.push(entry);
           } else if (answer instanceof Error) reject(answer);
+          else if (typeof answer === 'function') resolve(answer(request));
           else if (answer) resolve(answer);
           else reject(new Error('script exhausted'));
         });
@@ -143,6 +150,25 @@ const slice = (
   pagesSearched: number,
   pageCount = 2,
 ): SearchSlice => ({ matches, nextCursor: next, pagesSearched, pageCount }) as SearchSlice;
+
+/**
+ * Answers as the engine does: a slice ends once it searched `limit.pages` pages or holds
+ * `limit.matches` matches, counted between pages, and without a limit it searches every page.
+ * The cursor is the index of the next page.
+ */
+const scan =
+  (pages: ReturnType<typeof match>[][]) =>
+  (request: SearchRequest): SearchSlice => {
+    const first = request.cursor === undefined ? 0 : Number(request.cursor);
+    const maxPages = request.limit?.pages ?? pages.length;
+    const maxMatches = request.limit?.matches ?? Infinity;
+    const found: ReturnType<typeof match>[] = [];
+    let next = first;
+    while (next < pages.length && next - first < maxPages && found.length < maxMatches) {
+      found.push(...pages[next++]);
+    }
+    return slice(found, next < pages.length ? String(next) : null, next, pages.length);
+  };
 
 /** A stage that records where search reveals hits, standing in for the real one. */
 function fakeStage() {
@@ -447,6 +473,79 @@ describe('search session', () => {
     api.goToHit(0); // the active hit is already 0, and progress doesn't move
     api.clear();
     expect(events).toEqual(['0/0:0', 'started', '2/2:1', '0/0:0']);
+    await kernel.destroy();
+  });
+});
+
+describe('slice limit', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('publishes the matches of a bounded slice while the rest of the document is still searched', async () => {
+    const pages = [[match(5, 0)], [match(7, 2)]];
+    const { kernel, api, requests, held } = await boot([scan(pages), 'hold']);
+    const progress: string[] = [];
+    api.onProgressChanged((event) =>
+      progress.push(`${event.pagesSearched}/${event.pageCount}:${event.hitCount}`),
+    );
+
+    const pending = api.search({ text: 'x' }, { slice: { matches: 1 } });
+    await tick();
+    // The first page's match is usable while the second page's slice is still out.
+    expect(api.getStatus()).toBe('searching');
+    expect(api.listHits().map((hit) => hit.page.objectNumber)).toEqual([5]);
+    expect(api.getActiveHit()?.page.objectNumber).toBe(5);
+    expect(progress).toEqual(['1/2:1']);
+
+    held[0].resolve(scan(pages)(requests[1]));
+    await expect(pending).resolves.toEqual({ status: 'complete', hitCount: 2 });
+    expect(progress).toEqual(['1/2:1', '2/2:2']);
+    expect(requests.map((request) => request.limit)).toEqual([{ matches: 1 }, { matches: 1 }]);
+    await kernel.destroy();
+  });
+
+  it('bounds every slice, the ones after a stale cursor restarts the scan too', async () => {
+    const { kernel, api, requests } = await boot([
+      slice([match(5, 0)], 'c1', 1),
+      new EngineError(EngineErrorCode.InvalidArg, 'stale search cursor'),
+      slice([match(5, 0)], 'c2', 1),
+      slice([match(7, 2)], null, 2),
+    ]);
+    await expect(api.search({ text: 'x' }, { slice: { pages: 1 } })).resolves.toEqual({
+      status: 'complete',
+      hitCount: 2,
+    });
+    expect(requests.map((request) => request.cursor)).toEqual([undefined, 'c1', undefined, 'c2']);
+    expect(requests.map((request) => request.limit)).toEqual(Array(4).fill({ pages: 1 }));
+    await kernel.destroy();
+  });
+
+  it('keeps the limit when the query re-runs after a document mutation, and for refresh()', async () => {
+    vi.useFakeTimers();
+    const { kernel, api, requests, emit } = await boot([
+      slice([], null, 2),
+      slice([], null, 2),
+      slice([], null, 2),
+      slice([], null, 2),
+      slice([], null, 2),
+    ]);
+    await api.search({ text: 'x' }, { slice: { pages: 8 } });
+    emit({ type: 'annotations.created' });
+    await vi.advanceTimersByTimeAsync(300);
+    await api.refresh();
+    expect(requests.map((request) => request.limit)).toEqual(Array(3).fill({ pages: 8 }));
+
+    // The limit belongs to the search that set it: the next search starts without one.
+    await api.search({ text: 'y' });
+    await api.refresh();
+    expect(requests.slice(3).map((request) => 'limit' in request)).toEqual([false, false]);
+    await kernel.destroy();
+  });
+
+  it('leaves the limit to the engine when a search sets none, and for findAll', async () => {
+    const { kernel, api, requests } = await boot([slice([], null, 2), slice([], null, 2)]);
+    await api.search({ text: 'x' });
+    await api.findAll({ text: 'x' });
+    expect(requests.map((request) => 'limit' in request)).toEqual([false, false]);
     await kernel.destroy();
   });
 });

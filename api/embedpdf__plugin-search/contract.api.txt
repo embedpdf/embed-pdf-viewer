@@ -11,7 +11,8 @@ SearchFailedEvent [InterfaceDeclaration]: export interface SearchFailedEvent{ re
 SearchFindAllOptions [InterfaceDeclaration]: export interface SearchFindAllOptions extends OperationOptions{ readonly snippets?: boolean; }
 SearchHit [InterfaceDeclaration]: export interface SearchHit{ readonly page: PageRef; readonly pageIndex: number; readonly start: number; readonly count: number; readonly segments: readonly TextSegment[]; readonly bounds?: Rect; readonly snippet?: SearchSnippet; }
 SearchHitFilter [InterfaceDeclaration]: export interface SearchHitFilter{ readonly page?: PageRef | number; }
-SearchOptions [InterfaceDeclaration]: export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; }
+SearchLimit [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchLimit{ matches?: number; pages?: number; }
+SearchOptions [InterfaceDeclaration]: export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; readonly slice?: SearchLimit; }
 SearchProgress [InterfaceDeclaration]: export interface SearchProgress{ readonly pagesSearched: number; readonly pageCount: number; }
 SearchProgressChangedEvent [InterfaceDeclaration]: export interface SearchProgressChangedEvent extends SearchProgress{ readonly hitCount: number; }
 SearchQuery [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchQuery{ text: string; regex?: boolean; matchCase?: boolean; wholeWord?: boolean; matchDiacritics?: boolean; ignoreWhitespace?: boolean; }

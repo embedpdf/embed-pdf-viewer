@@ -9,7 +9,7 @@ import {
 } from '@embedpdf/core';
 import { boundsOfRects } from '@embedpdf/core-geometry';
 import { StageToken } from '@embedpdf/plugin-stage/contract';
-import type { SearchQuery, SearchSlice } from '@embedpdf/engine-core/runtime';
+import type { SearchLimit, SearchQuery, SearchSlice } from '@embedpdf/engine-core/runtime';
 import type {
   SearchActiveHitChangedEvent,
   SearchCancelledEvent,
@@ -121,13 +121,14 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
   /**
    * One cursor loop over budgeted slices: snippets when the session may copy
    * text (unless pinned), falling back to none if the engine still denies them,
-   * restart-once on a stale cursor, projection per slice. Returns true on
+   * restart-once on a stale cursor, projection per slice. `slice` bounds every
+   * slice of the loop; without it the engine's own budget does. Returns true on
    * exhaustion, false when the signal aborted; throws on a real error (already
    * a PluginError: ctx.doc is guarded).
    */
   async function collect(
     query: SearchQuery,
-    options: { from?: PageRef; snippets?: boolean; signal?: AbortSignal },
+    options: { from?: PageRef; snippets?: boolean; slice?: SearchLimit; signal?: AbortSignal },
     sink: CollectSink,
   ): Promise<boolean> {
     const { signal } = options;
@@ -145,6 +146,7 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
       const request = {
         ...query,
         snippets,
+        ...(options.slice !== undefined ? { limit: options.slice } : {}),
         ...(cursor !== undefined
           ? { cursor }
           : options.from !== undefined
@@ -190,6 +192,9 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
 
   // ── the session ──────────────────────────────────────────────────────────
 
+  // The limit of the search that owns the session, so a re-run of its query is bounded the same.
+  let sessionSlice: SearchLimit | undefined;
+
   const viewportFirstPage = (): PageRef | undefined => {
     const stage = ctx.tryGet(StageToken);
     return stage?.getCurrentPage() ?? undefined;
@@ -205,16 +210,18 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
     }
     ctx.assertAllowed('doc.text.search', 'search');
     const from = options.from === undefined ? viewportFirstPage() : ctx.pageOf(options.from).ref;
+    const { slice } = options;
     let operationId = '';
     return session
       .run(async (run) => {
         operationId = run.id;
         const complete = await collect(
           query,
-          { from, signal: run.signal },
+          { from, ...(slice !== undefined ? { slice } : {}), signal: run.signal },
           {
             onStart: () =>
               run.commit(() => {
+                sessionSlice = slice;
                 ctx.state.update(startSession, query, run.id);
                 started.emit({ query });
               }),
@@ -303,7 +310,10 @@ export function createSearchController(ctx: PluginContext<SearchModel, SearchSet
     refresh: async (options) => {
       const { query, status } = state();
       if (!query || status === 'idle') return;
-      await search(query, options);
+      await search(query, {
+        ...options,
+        ...(sessionSlice !== undefined ? { slice: sessionSlice } : {}),
+      });
     },
     cancel: () => session.cancel('cancelled'),
     clear,
