@@ -18,12 +18,20 @@ type Summary = Verdict['summary'];
 
 /**
  * A verdict by what a save would write, and by what the loaded file says (the same by default),
- * with `invalidationPredicted` as `validateSignatures` fills it.
+ * with `invalidationPredicted` as `validateSignatures` fills it. Its signer is trusted when
+ * either summary is `valid`, and one the sources answered for otherwise.
  */
-const verdictOf = (summary: Summary, persistedSummary: Summary = summary): Verdict => ({
+const verdictOf = (
+  summary: Summary,
+  persistedSummary: Summary = summary,
+  trust: Verdict['trust'] = summary === 'valid' || persistedSummary === 'valid'
+    ? 'trusted'
+    : 'untrusted',
+): Verdict => ({
   summary,
   persistedSummary,
   invalidationPredicted: summary === 'invalid' && persistedSummary !== 'invalid',
+  trust,
 });
 
 describe('headlineOf', () => {
@@ -72,10 +80,29 @@ describe('headlineOf', () => {
     }
   });
 
+  it('says signer not checked for a valid signature whose signer nothing could check', () => {
+    expect(headlineOf(verdictOf('valid-untrusted', 'valid-untrusted', 'unknown'))).toBe(
+      'valid-unchecked',
+    );
+    // The worse of the two summaries comes first: an undecided or invalid one says so.
+    expect(headlineOf(verdictOf('valid-untrusted', 'indeterminate', 'unknown'))).toBe(
+      'indeterminate',
+    );
+    expect(headlineOf(verdictOf('valid-untrusted', 'invalid', 'unknown'))).toBe('invalid');
+    expect(headlineOf(verdictOf('invalid', 'valid-untrusted', 'unknown'))).toBe(
+      'invalid-once-saved',
+    );
+    // A signer the sources answered for, and none vouches for, is not trusted.
+    expect(headlineOf(verdictOf('valid-untrusted', 'valid-untrusted', 'untrusted'))).toBe(
+      'valid-untrusted',
+    );
+  });
+
   it('has words and a color for every headline: red only for invalid, amber for a warning', () => {
     expect(HEADLINE_KEYS).toEqual({
       valid: 'demo.verdictValid',
       'valid-untrusted': 'demo.verdictValidUntrusted',
+      'valid-unchecked': 'demo.verdictValidUnchecked',
       invalid: 'demo.verdictInvalid',
       'invalid-once-saved': 'demo.verdictWillInvalidate',
       indeterminate: 'demo.verdictIndeterminate',
@@ -83,6 +110,7 @@ describe('headlineOf', () => {
     expect(HEADLINE_TONES).toEqual({
       valid: 'text-green-600',
       'valid-untrusted': 'text-amber-600',
+      'valid-unchecked': 'text-amber-600',
       invalid: 'text-red-600',
       'invalid-once-saved': 'text-amber-600',
       indeterminate: 'text-fg-muted',

@@ -17,7 +17,8 @@ import type {
   ProvenTime,
   RevocationVerdict,
 } from './long-term';
-import { pathRevocation, summarizeRevocation, type ValidationPool } from './revocation/pool';
+import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
+import { pathsRevocation, summarizeRevocation, type ValidationPool } from './revocation/pool';
 import { certificateCommonName } from './signers/self-signed';
 import {
   appliedValidationTime,
@@ -25,6 +26,8 @@ import {
   validateChainAmong,
   validateTimestampAuthority,
   type AppliedValidationTime,
+  type ChainJudgement,
+  type HeldPath,
   type TrustPort,
   type TrustStatus,
   type ValidationTime,
@@ -83,9 +86,14 @@ export async function judge(
     judgements.set(reading, {
       trust: timestamp?.trust ?? 'unknown',
       trustReason: timestamp?.trustReason ?? undefined,
+      trustProblem: timestamp ? timestamp.trustProblem : 'other',
+      trustedThrough: timestamp?.trustedThrough ?? null,
+      trustGaps: timestamp ? [...timestamp.trustGaps] : [],
       validationTime: at,
       path: token?.path ?? null,
+      held: token?.held ?? [],
       revocation: timestamp?.revocation ?? 'unknown',
+      revocationAnswered: timestamp?.revocationAnswered ?? false,
       revocationReason: timestamp?.revocationReason ?? undefined,
       timestamp,
       reliesOn: time,
@@ -95,6 +103,7 @@ export async function judge(
           ? 'untrusted'
           : 'no-timestamp',
       timestampPath: null,
+      timestampHeld: [],
       withoutIssuer: token?.withoutIssuer ? [token.withoutIssuer] : [],
     });
   }
@@ -130,29 +139,31 @@ export async function judge(
         ? timestampTime(reliesOn.genTime)
         : NOW
       : appliedValidationTime(requested as ValidationTime);
-    const chain = reading.internal
+    const chain: ChainJudgement = reading.internal
       ? await validateChainAmong(reading.internal, trust, at, pool.certificates)
-      : {
-          status: 'unknown' as const,
-          reason: undefined,
-          path: undefined,
-          withoutIssuer: undefined,
-        };
+      : // Nothing to judge: the signature's certificates can't be read.
+        { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
     const revocation =
-      chain.status === 'trusted' && chain.path
-        ? summarizeRevocation(await pathRevocation(pool, chain.path, timeOf(at)), nameOf(at))
-        : { status: 'unknown' as const, reason: NO_ISSUER };
+      chain.status === 'trusted'
+        ? revocationOf(await pathsRevocation(pool, chain.paths, timeOf(at)), at)
+        : { status: 'unknown' as const, answered: false, reason: NO_ISSUER };
     judgements.set(reading, {
       trust: chain.status,
       trustReason: chain.reason,
+      trustProblem: chain.problem,
+      trustedThrough: chain.trustedThrough,
+      trustGaps: chain.gaps,
       validationTime: at,
       path: chain.status === 'trusted' ? (chain.path ?? null) : null,
+      held: chain.paths,
       revocation: revocation.status,
+      revocationAnswered: revocation.answered,
       revocationReason: revocation.reason ?? undefined,
       timestamp,
       reliesOn,
       withoutTime: 'no-timestamp',
       timestampPath: (own ?? tokens[0])?.path ?? null,
+      timestampHeld: (own ?? tokens[0])?.held ?? [],
       withoutIssuer: [
         ...(chain.withoutIssuer ? [chain.withoutIssuer] : []),
         ...tokens.flatMap((token) => (token.withoutIssuer ? [token.withoutIssuer] : [])),
@@ -163,6 +174,31 @@ export async function judge(
 }
 
 const NO_ISSUER = 'the signer is not trusted, so there is no issuer to check an answer against';
+
+/**
+ * One answer about withdrawal for the paths that hold. A path nobody can be asked about is a
+ * certificate trusted as it is whose issuer isn't at hand: its answer is `unknown`, never
+ * `good`.
+ */
+function revocationOf(
+  result: Awaited<ReturnType<typeof pathsRevocation<HeldPath>>>,
+  at: AppliedValidationTime,
+): { status: RevocationVerdict; reason: string | null; answered: boolean } {
+  if (result.rows) {
+    return {
+      ...summarizeRevocation(result.rows, nameOf(at)),
+      answered: result.rows.some((row) => row.evidence !== null),
+    };
+  }
+  const name = result.path
+    ? (certificateCommonName(result.path.path[0]!) ?? 'a certificate without a name')
+    : 'a certificate without a name';
+  return {
+    status: 'unknown',
+    answered: false,
+    reason: `"${name}" is trusted as it is, and the certificate that issued it isn't at hand, so nobody was asked whether it was withdrawn`,
+  };
+}
 
 /**
  * What long-term validation is worked out from, for one reading: its judgement at the
@@ -181,7 +217,11 @@ export function longTermInputOf(
     subject: reading.cms ? certificateCommonName(reading.cms.signerCertificate) : null,
     reliesOn: atTimestamps.reliesOn,
     withoutTime: atTimestamps.withoutTime,
-    signer: { trusted: atTimestamps.trust === 'trusted', path: atTimestamps.path },
+    signer: {
+      trusted: atTimestamps.trust === 'trusted',
+      path: atTimestamps.path,
+      held: atTimestamps.held,
+    },
     documentTimestamps,
     pool,
     answersFrom,
@@ -212,10 +252,16 @@ export interface Reading {
 export interface Judgement {
   trust: TrustStatus;
   trustReason: string | undefined;
+  trustProblem: TrustProblem | null;
+  trustedThrough: TrustSource | null;
+  trustGaps: TrustSourceGap[];
   validationTime: AppliedValidationTime;
   /** The validated path, anchor last, when trusted: a signer's, or a document timestamp's authority's. */
   path: Uint8Array[] | null;
+  /** Every path that holds, `path` first: one for each anchor that vouches. */
+  held: HeldPath[];
   revocation: RevocationVerdict;
+  revocationAnswered: boolean;
   revocationReason: string | undefined;
   timestamp: TimestampVerdict | null;
   /** The timestamp that proves the time the signature is judged at; null when none does. */
@@ -224,6 +270,8 @@ export interface Judgement {
   withoutTime: 'no-timestamp' | 'untrusted';
   /** The path of the authority of a signature's own `timestamp`, when that authority is trusted. */
   timestampPath: Uint8Array[] | null;
+  /** Every path of that authority that holds. */
+  timestampHeld: HeldPath[];
   /**
    * DER of each certificate whose issuer was not found, which is why a path is not trusted:
    * the signer's, or a timestamp authority's.
@@ -235,15 +283,22 @@ export interface Judgement {
 export interface JudgedToken {
   verdict: TimestampVerdict;
   path: Uint8Array[] | null;
+  /** Every path of the authority that holds, `path` first. */
+  held: HeldPath[];
   /** DER of the certificate whose issuer was not found, when that is why the authority isn't trusted. */
   withoutIssuer: Uint8Array | null;
 }
 
 /** The time a judged token proves, when it is `valid`: it verifies and its authority is trusted. */
 function provenTimeOf(token: JudgedToken): ProvenTime | null {
-  const { verdict, path } = token;
+  const { verdict, path, held } = token;
   if (verdict.summary !== 'valid' || !path) return null;
-  return { genTime: verdict.stampedAt, path, authorityCertificate: verdict.authorityCertificate };
+  return {
+    genTime: verdict.stampedAt,
+    path,
+    held,
+    authorityCertificate: verdict.authorityCertificate,
+  };
 }
 
 /** Read one signature, and offer what its CMS carries to `pool`. */
@@ -370,35 +425,46 @@ export async function judgeToken(
 ): Promise<JudgedToken> {
   const genTime = check.info ? check.info.genTime.toISOString() : null;
   const authorityCertificate = check.token ? check.token.parsed.signerCertificate : null;
-  let status: TrustStatus = 'unknown';
-  let reason: string | null = check.detail;
-  let path: Uint8Array[] | null = null;
-  let withoutIssuer: Uint8Array | null = null;
+  // A token that can't be read far enough has no authority to judge.
+  let authority: ChainJudgement = {
+    status: 'unknown',
+    reason: check.detail ?? undefined,
+    problem: 'other',
+    trustedThrough: null,
+    gaps: [],
+    paths: [],
+  };
   if (check.token && check.info) {
-    const authority = await validateTimestampAuthority({
+    authority = await validateTimestampAuthority({
       token: check.token,
       certificates: [...certificates, ...pool.certificates],
       trust,
       at,
       genTime: check.info.genTime,
     });
-    status = authority.status;
-    reason = authority.reason ?? null;
-    path = authority.status === 'trusted' ? (authority.path ?? null) : null;
-    withoutIssuer = authority.withoutIssuer ?? null;
   }
+  const status = authority.status;
+  const path = status === 'trusted' ? (authority.path ?? null) : null;
+  const held = status === 'trusted' ? authority.paths : [];
+  const withoutIssuer = authority.withoutIssuer ?? null;
   const revocation = path
-    ? summarizeRevocation(await pathRevocation(pool, path, timeOf(at)), nameOf(at))
+    ? revocationOf(await pathsRevocation(pool, held, timeOf(at)), at)
     : {
         status: 'unknown' as const,
+        answered: false,
         reason: 'the authority is not trusted, so there is no issuer to check an answer against',
       };
   const facts: TimestampFacts = {
     cryptography: check.verdict,
     trust: status,
-    trustReason: reason,
+    trustReason: authority.reason ?? null,
+    trustProblem: authority.problem,
+    trustedThrough: authority.trustedThrough,
+    trustGaps: authority.gaps,
+    path,
     validationTime: at,
     revocation: revocation.status,
+    revocationAnswered: revocation.answered,
     revocationReason: revocation.reason,
     authorityName: authorityCertificate ? certificateCommonName(authorityCertificate) : null,
   };
@@ -413,6 +479,7 @@ export async function judgeToken(
         authorityCertificate,
       },
       path,
+      held,
       withoutIssuer,
     };
   }
@@ -424,6 +491,7 @@ export async function judgeToken(
       authorityCertificate,
     },
     path,
+    held,
     withoutIssuer,
   };
 }

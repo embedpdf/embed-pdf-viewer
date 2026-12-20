@@ -5,7 +5,13 @@
  */
 import { toHex } from './cms/engine';
 import { certificateFromDer } from './cms/parse';
-import { pathRevocation, type CertificateRevocation, type ValidationPool } from './revocation/pool';
+import {
+  pathsRevocation,
+  type AskedPath,
+  type CertificateRevocation,
+  type ValidationPool,
+} from './revocation/pool';
+import { certificateCommonName } from './signers/self-signed';
 
 /** Whether a certificate was withdrawn, at the time it is judged. */
 export type RevocationVerdict = 'good' | 'revoked' | 'unknown';
@@ -59,6 +65,8 @@ export interface ProvenTime {
   genTime: string;
   /** The authority's validated path, anchor last. */
   path: Uint8Array[];
+  /** Every path of the authority that holds, `path` first. */
+  held: readonly AskedPath[];
   /** DER of the authority's certificate. */
   authorityCertificate: Uint8Array;
 }
@@ -79,8 +87,11 @@ export interface LongTermInput {
   reliesOn: ProvenTime | null;
   /** Why there is no such timestamp, when there is none. */
   withoutTime: 'no-timestamp' | 'untrusted';
-  /** Whether the signer is trusted at that time, with the validated path. Unused for a timestamp. */
-  signer: { trusted: boolean; path: Uint8Array[] | null };
+  /**
+   * Whether the signer is trusted at that time, with the validated path and every path that
+   * holds. Unused for a timestamp.
+   */
+  signer: { trusted: boolean; path: Uint8Array[] | null; held: readonly AskedPath[] };
   /** Every trusted document timestamp of the file. */
   documentTimestamps: readonly ProvenDocumentTimestamp[];
   pool: ValidationPool;
@@ -98,10 +109,6 @@ export interface LongTermFindings {
   rows: CertificateRevocation[];
   /** `verdict.missing`, each with the DER of the certificate it is about when it is about one. */
   gaps: (LongTermGap & { der: Uint8Array | null })[];
-}
-
-export async function longTermVerdict(input: LongTermInput): Promise<LongTermVerdict> {
-  return (await longTermFindings(input)).verdict;
 }
 
 export async function longTermFindings(input: LongTermInput): Promise<LongTermFindings> {
@@ -142,13 +149,21 @@ export async function longTermFindings(input: LongTermInput): Promise<LongTermFi
   }
 
   // Each certificate at the time it signed: the signer's path at the proven time, the
-  // authority's path at the time of its own token, which is that same time.
+  // authority's path at the time of its own token, which is that same time. Of several paths
+  // that hold, the one whose answers count.
   const at = new Date(proven.genTime);
+  const unasked: LongTermFindings['gaps'] = [];
+  const answered = async (held: readonly AskedPath[]): Promise<CertificateRevocation[]> => {
+    const counted = await pathsRevocation(input.pool, held, at, input.answersFrom);
+    if (counted.rows) return counted.rows;
+    // Trusted as it is, its issuer not at hand: nobody was asked.
+    const der = counted.path?.path[0] ?? null;
+    if (der) unasked.push({ certificate: certificateCommonName(der), reason: 'no-answer', der });
+    return [];
+  };
   const all: CertificateRevocation[] = [
-    ...(input.kind === 'signature'
-      ? await pathRevocation(input.pool, input.signer.path!, at, input.answersFrom)
-      : []),
-    ...(await pathRevocation(input.pool, proven.path, at, input.answersFrom)),
+    ...(input.kind === 'signature' ? await answered(input.signer.held) : []),
+    ...(await answered(proven.held)),
   ];
   // A certificate on both paths is asked about once.
   const seen = new Set<string>();
@@ -158,13 +173,16 @@ export async function longTermFindings(input: LongTermInput): Promise<LongTermFi
     seen.add(key);
     return true;
   });
-  const gaps = rows
-    .filter((row) => row.status !== 'good')
-    .map((row) => ({
-      certificate: row.name,
-      reason: row.status === 'revoked' ? ('revoked' as const) : ('no-answer' as const),
-      der: row.certificate,
-    }));
+  const gaps = [
+    ...rows
+      .filter((row) => row.status !== 'good')
+      .map((row) => ({
+        certificate: row.name,
+        reason: row.status === 'revoked' ? ('revoked' as const) : ('no-answer' as const),
+        der: row.certificate,
+      })),
+    ...unasked,
+  ];
   if (gaps.length > 0) return without(proven.genTime, gaps, rows);
 
   const last = lastOf([proven, ...covering])!;

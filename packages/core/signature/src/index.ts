@@ -19,6 +19,19 @@ export {
   type CompletionRefusal,
 } from './gate';
 export {
+  combineTrust,
+  trustedCertificates,
+  type FromAList,
+  type TrustAnchor,
+  type TrustAnchors,
+  type TrustedCertificate,
+  type TrustProblem,
+  type TrustRequest,
+  type TrustSource,
+  type TrustSourceGap,
+  type TrustUse,
+} from './anchors';
+export {
   validateChain,
   type AppliedValidationTime,
   type TrustPort,

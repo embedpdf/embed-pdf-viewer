@@ -3,23 +3,21 @@
  * (unsaved edits count), so the verdict is the one the file a save produces
  * will get; its `persistedSummary` says what the loaded file says, and its
  * `invalidationPredicted` tells a signature the edits would invalidate from
- * one that was invalid before them. Verdicts are session state: a judgement
- * publishes its own, and `onValidated` fires where it does. Re-judging after
- * an edit waits for a pause: a pen stroke is many events, one analysis.
+ * one that was invalid before them.
  *
- * The document's close ends a judgement at once, whatever it waits for, and
- * it publishes nothing; one that published as the document closed fires no
- * `onValidated`. The plugin's own judgements (after a load or an edit) run on
- * a newest-wins lane: starting one cancels the one before, whose verdicts would
- * be out of date. The ones a caller asks for are the caller's: they run side by
- * side, only the caller's signal or the close ends them, and each publishes its
- * own verdicts.
+ * Closing the document cancels all checks and prevents further publication, including
+ * `onValidated` events. A new background check cancels its predecessor. Manual checks
+ * can run side by side and publish independently while their inputs are current.
+ *
+ * A document or trust change invalidates the verdicts immediately. Only the new check waits
+ * for edits to pause. A manual check still resolves for its caller if its inputs change,
+ * but its results cannot update the session or fire `onValidated`.
  */
 import { isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
-import { setVerdicts } from '../model';
+import { markValidationFailed, markVerdictsPending, setVerdicts } from '../model';
 import type { SignatureContext, SignatureServices } from '../services';
 
 const REVALIDATE_DELAY_MS = 300;
@@ -32,6 +30,10 @@ export function createValidation(
   const settings = ctx.settings();
   /** The plugin's own judgements. */
   const background = ctx.latest('validation');
+  /** Counts changes to the document and trust, including edits during the debounce interval. */
+  let inputVersion = 0;
+  /** Every judgement in progress, including those requested by a caller. */
+  let running = 0;
 
   /**
    * Wait for `task` until the caller cancels or the document closes, whatever it waits for: the
@@ -45,7 +47,8 @@ export function createValidation(
     options: SignatureValidateOptions,
   ): Promise<readonly SignatureVerdict[] | null> => {
     if (!ctx.doc.signatures) return null;
-    // The cryptography loads the first time a signature is checked.
+    const trust = settings.get().trust;
+    // Request the validator only when a signature needs checking.
     const { validateSignatures } = await whileWanted(
       options.signal,
       import('@embedpdf/core-signature'),
@@ -53,34 +56,53 @@ export function createValidation(
     return whileWanted(
       options.signal,
       validateSignatures(ctx.doc, {
-        trust: settings.get().trust,
+        trust,
         validationTime: options.validationTime,
         until: options.until ?? 'working-copy',
       }),
     );
   };
 
-  const publish = (verdicts: readonly SignatureVerdict[]): void => {
+  /** Publish only while the document and trust used for the check are current. */
+  const publish = (verdicts: readonly SignatureVerdict[], judgedUnder: number): void => {
+    if (judgedUnder !== inputVersion) return;
     ctx.state.update(setVerdicts, verdicts);
-    // A store subscriber can close the document as the verdicts land.
-    if (ctx.isOpen()) validated.emit({ verdicts });
+    // A subscriber can change the inputs or close the document as the verdicts land.
+    if (ctx.isOpen() && judgedUnder === inputVersion) validated.emit({ verdicts });
   };
 
-  const validate = async (
-    options: SignatureValidateOptions = {},
+  const cancelled = (error: unknown) =>
+    isPluginError(error, 'operation-cancelled') || isPluginError(error, 'instance-closed');
+
+  const check = async (
+    options: SignatureValidateOptions,
+    commit: (effect: () => void) => void,
   ): Promise<readonly SignatureVerdict[]> => {
-    const verdicts = await judge(options);
-    if (!verdicts) return [];
-    if (!ctx.isOpen()) {
-      throw new PluginError(
-        'instance-closed',
-        'signature',
-        'the document closed during validate()',
-      );
+    const judgedUnder = inputVersion;
+    running++;
+    try {
+      const verdicts = await judge(options);
+      if (!verdicts) return [];
+      if (!ctx.isOpen()) {
+        throw new PluginError(
+          'instance-closed',
+          'signature',
+          'the document closed during validate()',
+        );
+      }
+      commit(() => publish(verdicts, judgedUnder));
+      return verdicts;
+    } catch (error) {
+      if (!cancelled(error) && ctx.isOpen() && judgedUnder === inputVersion) {
+        commit(() => ctx.state.update(markValidationFailed));
+      }
+      throw error;
+    } finally {
+      running--;
     }
-    publish(verdicts);
-    return verdicts;
   };
+
+  const validate = (options: SignatureValidateOptions = {}) => check(options, (effect) => effect());
 
   let cancelRevalidate: (() => void) | null = null;
   const cancelScheduled = (): void => {
@@ -89,35 +111,53 @@ export function createValidation(
   };
   const validateInBackground = (): void => {
     void background
-      .run(async (run) => {
-        const verdicts = await judge({ signal: run.signal });
-        if (verdicts) run.commit(() => publish(verdicts));
-      })
+      .run((run) => check({ signal: run.signal }, run.commit))
       .catch((error: unknown) => {
-        // A newer judgement took over, or the document closed: neither is a failure.
-        if (
-          isPluginError(error, 'operation-cancelled') ||
-          isPluginError(error, 'instance-closed')
-        ) {
-          return;
-        }
+        if (cancelled(error)) return;
         globalThis.console?.error('[signature] validation failed:', error);
       });
+  };
+
+  /** A listener can close the document or start a replacement while the state changes. */
+  const invalidate = (): boolean => {
+    if (!ctx.isOpen()) return false;
+    const version = ++inputVersion;
+    cancelScheduled();
+    background.cancel();
+    ctx.state.update(markVerdictsPending);
+    return ctx.isOpen() && version === inputVersion;
+  };
+
+  const validateNow = (): void => {
+    cancelScheduled();
+    validateInBackground();
   };
 
   return {
     validate,
     /** Judge now; a scheduled re-judgement is superseded. */
-    validateNow: (): void => {
-      cancelScheduled();
-      validateInBackground();
-    },
-    /** Judge once the edits pause. */
+    validateNow,
+    /** Invalidate at the edit itself, before waiting for a pause to check again. */
     revalidateSoon: (): void => {
-      cancelScheduled();
+      if (!invalidate()) return;
       cancelRevalidate = ctx.clock.after(REVALIDATE_DELAY_MS, () => {
         cancelRevalidate = null;
         validateInBackground();
+      });
+    },
+    /** A trust change replaces a running check, a previous verdict or a failed first check. */
+    connect(): void {
+      ctx.listen(settings.api.onSettingsChanged, ({ changedKeys }) => {
+        if (!changedKeys.includes('trust')) return;
+        const state = ctx.state.get();
+        if (
+          state.verdicts === null &&
+          !state.validationFailed &&
+          !state.verdictsPending &&
+          running === 0
+        )
+          return;
+        if (invalidate()) validateInBackground();
       });
     },
   };

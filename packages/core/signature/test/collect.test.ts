@@ -36,6 +36,7 @@ import {
   type TestCertificateAuthority,
   type TestSigner,
   type TrustPort,
+  type TrustRequest,
 } from '../src/index';
 import {
   createOpenSslCertificateAuthority,
@@ -624,6 +625,38 @@ describe('collecting validation data', () => {
         );
         expect(error.details).toMatchObject({ reason: 'untrusted', certificate: 'Grace' });
         expect(await storedIn(doc)).toEqual(empty);
+      });
+    });
+
+    test('a list is asked again with the fetched issuer, and its anchor then holds', async () => {
+      const requests: TrustRequest[] = [];
+      const fromList = { kind: 'other', name: 'a list' } as const;
+      const list: TrustPort = {
+        anchors: async () => [],
+        timestampAnchors: async () => [],
+        trustAnchors: async (request) => {
+          requests.push(request);
+          return {
+            anchors: [
+              { certificate: der(root.certificate), uses: ['signatures'], source: fromList },
+              { certificate: authority.certificate, uses: ['timestamps'], source: fromList },
+            ],
+            missing: [],
+          };
+        },
+      };
+      const fetched = hex(der(intermediate.certificate));
+      await withDocument(async (doc) => {
+        await sign(doc, { field, key: leaf, timestampAuthority: stamping(authority, SIGNED) });
+        const [verdict] = await validateSignatures(doc, { trust: list, revocation: source });
+        expect(verdict).toMatchObject({
+          trust: 'trusted',
+          trustedThrough: fromList,
+          revocation: 'good',
+        });
+        const forSigner = requests.filter((request) => request.use === 'signatures');
+        expect(forSigner[0]!.candidates.map(hex)).not.toContain(fetched);
+        expect(forSigner.at(-1)!.candidates.map(hex)).toContain(fetched);
       });
     });
   });

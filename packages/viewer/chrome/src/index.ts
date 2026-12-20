@@ -88,10 +88,11 @@ export { RedactionToken } from '@embedpdf/react/redaction';
 // .importLibrary(companyStamps)` puts their own stamps in the stamps sidebar.
 export { StampToken } from '@embedpdf/react/stamp';
 // Signatures: the act (`viewer.get(SignatureToken).sign(…)`), and the
-// signer ports and timestamp authorities a config names — one import for the
-// whole feature.
+// signer ports, timestamp authorities and trusted certificates a config
+// names — one import for the whole feature.
 export { SignatureToken } from '@embedpdf/react/signature';
 export {
+  combineTrust,
   createTestCertificateAuthority,
   createTestSigner,
   createTestTimestampAuthority,
@@ -101,6 +102,7 @@ export {
   memoryKeyStore,
   personalSigner,
   remoteSigner,
+  trustedCertificates,
   webCryptoSigner,
 } from '@embedpdf/react/signature';
 export type {
@@ -108,6 +110,7 @@ export type {
   SignatureMode,
   SignerPort,
   SignFieldInput,
+  TrustedCertificate,
   TrustPort,
 } from '@embedpdf/react/signature';
 export { InteractionToken } from '@embedpdf/react/interaction';

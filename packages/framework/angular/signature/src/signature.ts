@@ -31,8 +31,9 @@ const NO_LIBRARIES: readonly StampLibrary[] = Object.freeze([]);
 const NO_ASSETS: readonly StampAsset[] = Object.freeze([]);
 
 /**
- * Signatures: `signatures()`, `protection()`, `target()`, `busy()`, `pending()` and `status()`
- * as signals; signing, filling and checking as methods (`sign()`, `placeMark()`,
+ * Signatures: `signatures()`, `protection()`, `target()`, `busy()`, `pending()`, `status()`,
+ * `verdictsPending()` and `validationFailed()` as signals. Signing, filling and checking
+ * as methods (`sign()`, `placeMark()`,
  * `fillField()`, `finish()`, `validate()`, …, the Signatures page's Methods table); the events
  * as streams (`signed$`, `invalidationPredicted$`, `targetChanged$`, …); and the settings.
  * Without a document, `signatures()` is empty and a method refuses with `not-ready`.
@@ -51,6 +52,8 @@ export class EpdfSignature extends pluginService({
     'getSignature',
     'listVerdicts',
     'getVerdict',
+    'hasPendingVerdicts',
+    'hasValidationFailed',
     'getProtection',
     'getPending',
     'isBusy',

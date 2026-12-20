@@ -69,7 +69,9 @@ describe('EpdfSignature', () => {
     const fixture = await mount(
       viewerHost({ template: '', features: [withInteraction(), withForm()] }),
     );
-    expect(() => fixture.debugElement.injector.get(EpdfSignature)).toThrow(/EPDF-102.*withSignature\(\)/);
+    expect(() => fixture.debugElement.injector.get(EpdfSignature)).toThrow(
+      /EPDF-102.*withSignature\(\)/,
+    );
   });
 
   it('has no signatures and no signer rows without a document or the stamp plugin', async () => {
@@ -80,6 +82,10 @@ describe('EpdfSignature', () => {
     expect(signature.signatures()).toEqual([]);
     expect(signature.target()).toBeNull();
     expect(signature.busy()).toBe(false);
+    expect(signature.verdictsPending()).toBe(false);
+    expect(signature.validationFailed()).toBe(false);
+    expect(() => signature.hasPendingVerdicts()).toThrow('no document is open');
+    expect(() => signature.hasValidationFailed()).toThrow('no document is open');
     expect(signature.signerRows()).toEqual([]);
   });
 
@@ -98,7 +104,11 @@ describe('EpdfSignature', () => {
       .capability(FakeStampToken)
       .add(
         [ada, library('approvals', 'Approvals', 'stamps')],
-        [asset('ada', 'signature', 'Signature'), asset('ada', 'initials', 'Initials'), asset('approvals', 'ok', 'OK')],
+        [
+          asset('ada', 'signature', 'Signature'),
+          asset('ada', 'initials', 'Initials'),
+          asset('approvals', 'ok', 'OK'),
+        ],
       );
 
     // A library of another kind is no person.

@@ -313,14 +313,25 @@ function DocumentSignatures() {
   const snapshot = useSelector(SignatureToken, (capability) => capability.getSnapshot());
   const signed = useSignatureState((state) => state.signatures);
   const target = useSignatureState((state) => state.target);
+  // Keep previous verdicts hidden after an edit or trust change, including on failure.
+  const pending = useSignatureState((state) => state.verdictsPending);
+  const failed = useSignatureState((state) => state.validationFailed);
   const [validating, setValidating] = useState(false);
   const fields = snapshot?.signatures ?? [];
   const verdictOf = (dto: Signature) =>
-    signed.find((entry) => entry.index === dto.index)?.verdict ?? null;
-  // What a signed row says: its verdict's headline, the same one the inspector leads with, and
-  // "Signed" until the signature is checked.
+    pending ? null : (signed.find((entry) => entry.index === dto.index)?.verdict ?? null);
+  // What a signed row says: its verdict's headline, the same one the inspector leads with,
+  // "Signed" before a check, "Validating…" while waiting, or a failure the user can retry.
   const verdictLabel = (verdict: SignatureVerdict | null): string =>
-    t(verdict ? HEADLINE_KEYS[headlineOf(verdict)] : 'demo.signaturesSigned');
+    t(
+      verdict
+        ? HEADLINE_KEYS[headlineOf(verdict)]
+        : failed && !validating
+          ? 'demo.signaturesValidationFailed'
+          : pending || validating
+            ? 'demo.signaturesValidating'
+            : 'demo.signaturesSigned',
+    );
   const verdictTone = (verdict: SignatureVerdict | null): string =>
     verdict ? HEADLINE_TONES[headlineOf(verdict)] : 'text-fg-muted';
   const isTarget = (dto: Signature) =>
@@ -330,7 +341,10 @@ function DocumentSignatures() {
       : target.objectNumber === (dto.field.kind === 'objectNumber' ? dto.field.objectNumber : -1));
   const validate = () => {
     setValidating(true);
-    void signature.validate().finally(() => setValidating(false));
+    void signature
+      .validate()
+      .catch((error: unknown) => console.error('[embedpdf] signature validation failed:', error))
+      .finally(() => setValidating(false));
   };
 
   return (
@@ -346,7 +360,13 @@ function DocumentSignatures() {
             onClick={validate}
             className="text-accent text-xs hover:underline disabled:opacity-60"
           >
-            {validating ? t('demo.signaturesValidating') : t('demo.signaturesValidate')}
+            {t(
+              validating
+                ? 'demo.signaturesValidating'
+                : failed
+                  ? 'demo.signaturesRetry'
+                  : 'demo.signaturesValidate',
+            )}
           </button>
         ) : null}
       </div>

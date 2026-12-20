@@ -19,6 +19,10 @@ import type { SignaturePending } from './contract';
 export interface SignatureModel {
   /** The last validation; null until one ran. */
   readonly verdicts: readonly SignatureVerdict[] | null;
+  /** A document or trust change still needs current verdicts, even if the first check failed. */
+  readonly verdictsPending: boolean;
+  /** A check failed before any verdicts for the current document and trust could be published. */
+  readonly validationFailed: boolean;
   /** The field the user chose to sign next ("select the field, then pick a mark"). */
   readonly target: FormFieldRef | null;
   /** A sign or fill call is in flight. */
@@ -27,6 +31,8 @@ export interface SignatureModel {
 
 export const initialSignatureModel = (): SignatureModel => ({
   verdicts: null,
+  verdictsPending: false,
+  validationFailed: false,
   target: null,
   busy: false,
 });
@@ -40,11 +46,28 @@ export const sameFieldRef = (left: FormFieldRef, right: FormFieldRef): boolean =
 
 // ── transitions ──
 
+/** Publishing current verdicts clears any pending or failed check. */
 export function setVerdicts(
   state: SignatureModel,
   verdicts: readonly SignatureVerdict[] | null,
 ): SignatureModel {
-  return state.verdicts === verdicts ? state : { ...state, verdicts };
+  return state.verdicts === verdicts && !state.verdictsPending && !state.validationFailed
+    ? state
+    : { ...state, verdicts, verdictsPending: false, validationFailed: false };
+}
+
+/** A change invalidates the previous check, including a failure with no saved verdicts. */
+export function markVerdictsPending(state: SignatureModel): SignatureModel {
+  return state.verdictsPending && !state.validationFailed
+    ? state
+    : { ...state, verdictsPending: true, validationFailed: false };
+}
+
+/** Keep stale results hidden. A concurrent successful check takes precedence over a failure. */
+export function markValidationFailed(state: SignatureModel): SignatureModel {
+  return state.validationFailed || (state.verdicts !== null && !state.verdictsPending)
+    ? state
+    : { ...state, validationFailed: true };
 }
 
 /** Name the sign-here target; the same field (by ref) changes nothing. */

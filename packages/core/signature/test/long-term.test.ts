@@ -517,6 +517,116 @@ describe('revocation and long-term validation, from the file', () => {
         });
       });
     });
+
+    describe('its own certificate trusted as it is', () => {
+      /**
+       * Signed with a token of the issued authority, which carries its own certificate and not
+       * the root's. With `issuerInFile`, the file holds the root's certificate.
+       */
+      async function signedAsItIs(doc: DocumentHandle, issuerInFile: boolean): Promise<void> {
+        await freshSigner();
+        port = {
+          anchors: async () => [ca.certificate],
+          timestampAnchors: async () => [under.certificate],
+        };
+        await sign(doc, { field, key: signer, timestampAuthority: stamping(under, SIGNED) });
+        await doc.signatures.addValidationInfo({
+          ocspResponses: [await answer('ocsp', after(MINUTE))],
+          ...(issuerInFile ? { certificates: [root.certificate] } : {}),
+        });
+      }
+
+      test('with its issuer at hand, the issuer is asked', async () => {
+        await withDocument(async (doc) => {
+          await signedAsItIs(doc, true);
+          const bare = (await both(doc, port)).then;
+          expect(bare.timestamp).toMatchObject({
+            summary: 'valid',
+            trust: 'trusted',
+            revocation: 'unknown',
+          });
+          expect(bare.timestamp!.path).toHaveLength(1);
+          expect(bare.timestamp!.revocationReason).toMatch(
+            /no answer about "the issued authority"/,
+          );
+          expect(bare.longTerm).toMatchObject({
+            enabled: false,
+            missing: [{ certificate: 'the issued authority', reason: 'no-answer' }],
+          });
+
+          await doc.signatures.addValidationInfo({ crls: [await list(null)] });
+          const answered = (await both(doc, port)).then;
+          expect(answered.timestamp).toMatchObject({
+            summary: 'valid',
+            revocation: 'good',
+            revocationAnswered: true,
+          });
+          expect(answered.longTerm).toMatchObject({ enabled: true, missing: [] });
+        });
+      });
+
+      test('a directly trusted authority can use an issuer supplied only by the app', async () => {
+        await withDocument(async (doc) => {
+          await signedAsItIs(doc, false);
+          await doc.signatures.addValidationInfo({ crls: [await list(after(-HOUR))] });
+          const trust = {
+            ...port,
+            timestampAnchors: async () => [under.certificate, root.certificate],
+          };
+          const { then } = await both(doc, trust);
+          expect(then.timestamp!.path).toHaveLength(1);
+          expect(then.timestamp).toMatchObject({
+            summary: 'invalid',
+            revocation: 'revoked',
+            revocationAnswered: true,
+          });
+          expect(then.longTerm.enabled).toBe(false);
+        });
+      });
+
+      test('a withdrawal its issuer shows reads revoked', async () => {
+        await withDocument(async (doc) => {
+          await signedAsItIs(doc, true);
+          await doc.signatures.addValidationInfo({ crls: [await list(after(2 * HOUR))] });
+          const { then } = await both(doc, port);
+          expect(then.timestamp).toMatchObject({
+            summary: 'invalid',
+            trust: 'trusted',
+            revocation: 'revoked',
+          });
+          expect(then.timestamp!.revocationReason).toMatch(/^"the issued authority" was withdrawn/);
+        });
+      });
+
+      test('with no issuer at hand, nobody was asked: unknown, never good', async () => {
+        await withDocument(async (doc) => {
+          await signedAsItIs(doc, false);
+          // The root's answer is in the file, and nothing to check it against is.
+          await doc.signatures.addValidationInfo({ crls: [await list(null)] });
+          const { now, then } = await both(doc, port);
+          for (const verdict of [now, then]) {
+            expect(verdict.timestamp).toMatchObject({
+              summary: 'valid',
+              trust: 'trusted',
+              revocation: 'unknown',
+              revocationReason:
+                '"the issued authority" is trusted as it is, and the certificate that issued ' +
+                "it isn't at hand, so nobody was asked whether it was withdrawn",
+            });
+          }
+          expect(then.longTerm).toMatchObject({
+            enabled: false,
+            missing: [{ certificate: 'the issued authority', reason: 'no-answer' }],
+          });
+
+          // Once the file holds the issuer, it is asked.
+          await doc.signatures.addValidationInfo({ certificates: [root.certificate] });
+          const found = (await both(doc, port)).then;
+          expect(found.timestamp).toMatchObject({ revocation: 'good' });
+          expect(found.longTerm).toMatchObject({ enabled: true, missing: [] });
+        });
+      });
+    });
   });
 
   test('a token on its own is judged from what it carries', async () => {

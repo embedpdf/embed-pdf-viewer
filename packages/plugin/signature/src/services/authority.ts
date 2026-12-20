@@ -33,10 +33,13 @@ export function createAuthority(ctx: SignatureContext, { form }: Pick<SignatureS
   const resolveTimestampAuthority = (override?: CmsSigner | null): CmsSigner | null =>
     override === undefined ? settings.get().timestampAuthority : override;
   /**
-   * Who may timestamp what this plugin seals: the `trust` setting, when there is one. An app
-   * that says who it trusts never seals a timestamp from someone else.
+   * Who may timestamp what this plugin seals: the `timestampTrust` setting, else `trust`, when
+   * there is one. An app that says who it trusts never seals a timestamp from someone else.
    */
-  const timestampTrust = (): TrustPort | undefined => settings.get().trust ?? undefined;
+  const timestampTrust = (): TrustPort | undefined => {
+    const { timestampTrust: own, trust } = settings.get();
+    return own ?? trust ?? undefined;
+  };
   /**
    * Whether the session may `action` this field; `false` for a field the form doesn't have, and
    * for one a signed signature locked: the field is passed whole, so the engine finds the lock.

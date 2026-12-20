@@ -13,7 +13,7 @@ import { judge, type EARLIEST, type Judgement, type Reading } from '../judgement
 import { timeOf, type TrustPort, type ValidationTime } from '../trust';
 import { revocationAddresses } from './addresses';
 import { checkRevocationAnswer } from './answer';
-import { pathRevocation, type CertificateRevocation, type ValidationPool } from './pool';
+import { pathsRevocation, type CertificateRevocation, type ValidationPool } from './pool';
 import { buildOcspRequest } from './request';
 import type { RevocationRequest, RevocationSource } from './source';
 
@@ -184,9 +184,9 @@ export async function fillPool(input: {
 }
 
 /**
- * The certificates a judgement asks about, each at the time it is judged at: the signer's
- * path, the path of its timestamp's authority, and for long-term validation the path of the
- * timestamp that proves the time, at that time.
+ * The certificates a judgement asks about, each at the time it is judged at: those of every
+ * path of the signer that holds, of its timestamp's authority, and for long-term validation of
+ * the timestamp that proves the time, at that time.
  */
 async function rowsToAnswer(
   reading: Reading,
@@ -196,20 +196,24 @@ async function rowsToAnswer(
 ): Promise<CertificateRevocation[]> {
   const rows: CertificateRevocation[] = [];
   if (judgement.path) {
-    rows.push(...(await pathRevocation(pool, judgement.path, timeOf(judgement.validationTime))));
+    rows.push(
+      ...(await pathsRevocation(pool, judgement.held, timeOf(judgement.validationTime))).all,
+    );
   }
   if (reading.kind === 'signature' && judgement.timestampPath && judgement.timestamp) {
     rows.push(
-      ...(await pathRevocation(
-        pool,
-        judgement.timestampPath,
-        timeOf(judgement.timestamp.validationTime),
-      )),
+      ...(
+        await pathsRevocation(
+          pool,
+          judgement.timestampHeld,
+          timeOf(judgement.timestamp.validationTime),
+        )
+      ).all,
     );
   }
   if (longTerm && judgement.reliesOn) {
     const proven = judgement.reliesOn;
-    rows.push(...(await pathRevocation(pool, proven.path, new Date(proven.genTime))));
+    rows.push(...(await pathsRevocation(pool, proven.held, new Date(proven.genTime))).all);
   }
   return rows;
 }
