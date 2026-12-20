@@ -1147,7 +1147,7 @@ time the signature is judged:
 | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
 | `'good'`    | Every certificate has an answer that checks out, and none was withdrawn.                                                                     |
 | `'revoked'` | An answer that checks out says one was withdrawn by then. `summary` is `'invalid'`, and `revocationReason` names the certificate.            |
-| `'unknown'` | Some certificate has no answer, or the signer isn't trusted, so there is no issuer to check an answer against. `summary` stays as it was.    |
+| `'unknown'` | Some certificate has no answer, or the signer doesn't lead to a certificate you trust for it, so there is no issuer to check an answer against. `summary` stays as it was. |
 
 The answers come from the file: what
 [`addValidationInfo()`](#keep-a-signature-checkable-for-years) stored, what the signature
@@ -1384,13 +1384,22 @@ A certificate that fails is `'untrusted'`, with the `trustProblem` `'not-for-sig
 certificate you list as it is included, and also when a source couldn't answer, since no source
 could change it. Without `trust` nothing is checked, and `trust` stays `'unknown'`.
 
+Its path to your anchor still holds, so whether it was withdrawn is still asked along that path,
+and [`revocation`](#revocation) says what was found. A withdrawal makes `summary` `'invalid'`, as
+for any signer; without one, `summary` is `'valid-untrusted'`.
+[Long-term validation](#long-term-validation) stays off, as for every signer that isn't
+trusted.
+
 A web server's certificate usually has `digitalSignature`, so it passes the first. Its extended
 key usage, server authentication, is what fails it.
 
-Acrobat reads the first and not the second. It refuses a signer whose key usage doesn't allow
-signing, as we do, and calls a signature from a web server's certificate valid under a root it
-trusts. We refuse that certificate, as we refuse any whose extended key usage names only other
-purposes, such as client authentication, code signing or timestamping.
+Acrobat shows a certificate's extended key usage, as "Intended usage", and doesn't hold it
+against a signer: under a root it trusts, it calls a signature from a web server's certificate
+valid. We refuse that certificate, as we refuse any whose extended key usage names only other
+purposes, such as client authentication, code signing or timestamping. For a key usage that
+doesn't allow signing, Acrobat says "Signature is INVALID". We say `'valid-untrusted'`: the
+signature itself is sound, only its signer isn't trusted, and `'invalid'` takes proof, such as a
+withdrawal.
 
 A [timestamp authority's](#the-timestamp) certificate has a rule of its own: made for
 timestamping and nothing else.
@@ -1427,7 +1436,7 @@ change even if your code stays the same.
 | An unreadable certificate | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`. |
 | An issuing authority and its root | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
 | A root before a closer issuer | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path. |
-| A certificate above a signer that isn't made for signing, such as a web server's, or that signer itself | That signer is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`. This holds for every source. [What counts](#only-a-certificate-made-for-signing). |
+| A certificate above a signer that isn't made for signing, such as a web server's, or that signer itself | That signer is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`. This holds for every source. A withdrawal proven along its path still makes the signature `'invalid'`. [What counts](#only-a-certificate-made-for-signing). |
 
 When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
 The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
