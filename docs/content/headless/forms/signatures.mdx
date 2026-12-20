@@ -515,6 +515,20 @@ plugin warns you the moment a change would do that, as Acrobat does:
 
 <Snippet name="forms/break-warning" />
 
+The event fires once, when the change is made. To say the same next to the signature for as long
+as the change stays, read its verdict:
+
+```ts
+const showWarning = verdict.invalidationPredicted;
+```
+
+It comes from the verdict's two answers: `summary` is what the downloaded file will say, and
+`persistedSummary` is what the file said when it was opened. When only `summary` is `'invalid'`,
+the signature still holds in the file, the changes made in the viewer would break it, and
+`invalidationPredicted` is `true`. A signature that is `'invalid'` in both was already invalid
+when the file was opened: no change is to blame, `invalidationPredicted` is `false`, and the
+event doesn't fire for it.
+
 `signature.getProtection()` tells you what the document's signatures allow, before anyone tries. A
 signer who wants to rule out more, such as comments, certifies the document to allow form filling
 only: the engine then refuses those changes instead of warning about them.
@@ -666,7 +680,8 @@ one the user may sign is still unsigned.
 
 The plugin checks the document as it is in the viewer, with changes that haven't been downloaded yet,
 so the verdict is the one the downloaded file will get. `validate({ until: 'persisted' })` checks the
-file as it was opened.
+file as it was opened. Either way, `verdict.persistedSummary` is the summary of the file as it was
+opened: see [Warn before an edit breaks a signature](#warn-before-an-edit-breaks-a-signature).
 
 ### The signed bytes
 

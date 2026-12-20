@@ -175,7 +175,10 @@ signed, whether the signature is valid, whether you trust the signer, and what c
 offers the signed revision as a download. For a signature with a timestamp, it shows the time the
 timestamp authority vouches for and the authority's name, beside the time the signer claims. The
 panel also says what a save would do: after an
-unsaved annotation, an approval signature reads "valid; unsaved changes will invalidate it", the
+unsaved change, a signature that is invalid in the file still reads as invalid, also when the
+change takes back what made it invalid: the panel never reads better than the file. A signature
+that holds in the file reads "Valid, invalid once saved" when it forbids the change, such as a
+new form field, the
 way Acrobat warns.
 
 Two more lines say how the signature will hold up:
