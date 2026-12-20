@@ -4,7 +4,6 @@ import {
   linkOf,
   type Model,
   type ModelAnnotation,
-  richDocOf,
   richTextLength,
   selectionProperties,
   textOf,
@@ -13,6 +12,7 @@ import {
 import type { AnnotationProperties } from '../contract';
 import {
   caretProps,
+  editorDocOf,
   RANGE_KEYS,
   rangeProps,
   type EditorSelection,
@@ -74,7 +74,7 @@ export function createPropertyReads(
    */
   const textPropsOf = (model: Model, record: ModelAnnotation): TextProps | null => {
     if (record.annotation.subtype !== 'free-text') return null;
-    const doc = richDocOf(record.annotation, fonts);
+    const doc = editorDocOf(record, fonts);
     const ts = editorSelection(model);
     if (ts?.id !== record.id) return rangeProps(doc, { start: 0, end: richTextLength(doc) }, fonts);
     if (ts.end > ts.start) return rangeProps(doc, ts, fonts);
