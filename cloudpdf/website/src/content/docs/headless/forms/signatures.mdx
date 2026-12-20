@@ -456,19 +456,27 @@ doesn't tell a certificate authority who is reading it.
 
 A signature has two names. `signer.name` is the name the file states: the signer wrote it, and
 nobody checks it. `verdict.signerName` is the name in the certificate that signed. Show the
-certificate's name, and say "signed by" only when the signature is valid:
+certificate's name, and say "signed by" only when the signature is valid. The plugin counts
+changes that haven't been downloaded yet, so its verdict has two answers, and the name needs
+both: `summary` for the file a download would give, and `persistedSummary` for the file as it
+was opened.
 
 ```ts
-const { summary, signerName } = verdict;
-const label = summary === 'valid' ? 'Signed by' : 'Certificate holder';
+const { summary, persistedSummary, signerName } = verdict;
+const valid =
+  summary === 'valid' && persistedSummary === 'valid';
+const label = valid ? 'Signed by' : 'Certificate holder';
 const who = `${label} ${signerName ?? 'unknown'}`;
 ```
 
 In every other case the name is only what the certificate says: the signer isn't one you trust,
-the document was changed after signing, or the certificate was withdrawn. Before the first check
-there is no verdict, and the file's name is the only one. Leave it out, or show it as the name
-the file states. [Who signed](/docs/engine/forms/signatures#who-signed) has more, such as the
-other parts of a certificate's name.
+the document was changed after signing, the certificate was withdrawn, or a change made in the
+viewer would break the signature. A change in the viewer never makes it "signed by" again: a
+file that was opened invalid stays the certificate holder's, also when the change takes back
+what made it invalid. Before the first check there is no verdict, and the file's name is the
+only one. Leave it out, or show it as the name the file states. [Who
+signed](/docs/engine/forms/signatures#who-signed) has more, such as the other parts of a
+certificate's name.
 
 ### Whether it can be checked for years
 
@@ -534,6 +542,20 @@ valid, as in Acrobat. Other changes break it once the file is saved, such as add
 plugin warns you the moment a change would do that, as Acrobat does:
 
 <Snippet name="forms/break-warning" />
+
+The event fires once, when the change is made. To say the same next to the signature for as long
+as the change stays, read its verdict:
+
+```ts
+const showWarning = verdict.invalidationPredicted;
+```
+
+It comes from the verdict's two answers: `summary` is what the downloaded file will say, and
+`persistedSummary` is what the file said when it was opened. When only `summary` is `'invalid'`,
+the signature still holds in the file, the changes made in the viewer would break it, and
+`invalidationPredicted` is `true`. A signature that is `'invalid'` in both was already invalid
+when the file was opened: no change is to blame, `invalidationPredicted` is `false`, and the
+event doesn't fire for it.
 
 `signature.getProtection()` tells you what the document's signatures allow, before anyone tries. A
 signer who wants to rule out more, such as comments, certifies the document to allow form filling
@@ -687,7 +709,8 @@ one the user may sign is still unsigned.
 
 The plugin checks the document as it is in the viewer, with changes that haven't been downloaded yet,
 so the verdict is the one the downloaded file will get. `validate({ until: 'persisted' })` checks the
-file as it was opened.
+file as it was opened. Either way, `verdict.persistedSummary` is the summary of the file as it was
+opened: see [Warn before an edit breaks a signature](#warn-before-an-edit-breaks-a-signature).
 
 ### The signed bytes
 

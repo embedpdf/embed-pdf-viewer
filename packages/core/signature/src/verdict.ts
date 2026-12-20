@@ -69,6 +69,10 @@ export type TimestampVerdict = TimestampFacts &
  * Four independent facts and a summary, never one boolean — the shape
  * Acrobat reports ("signature valid", "signer unknown", "document changed,
  * changes allowed") and the shape a UI can explain.
+ *
+ * `persistedSummary` and `invalidationPredicted` add no fact. The first is the summary again,
+ * for the loaded file alone. The second is derived from the two summaries and answers one
+ * question, whether a save would invalidate the signature. It is not the verdict as a boolean.
  */
 export interface SignatureVerdict {
   signature: Signature;
@@ -118,6 +122,21 @@ export interface SignatureVerdict {
   };
   /** `invalid` only on positive evidence; `indeterminate` whenever a fact could not be established. */
   summary: 'valid' | 'valid-untrusted' | 'invalid' | 'indeterminate';
+  /**
+   * `summary` for the loaded file alone, whatever `until` asked for. The two differ only when
+   * unsaved edits were judged (`modifications.basis` is `working-copy`) and they change the
+   * answer: a signature that holds in the file and that a save would break is `invalid` in
+   * `summary` and not here. One that is `invalid` in both was invalid before the edits, so
+   * the edits are not why.
+   */
+  persistedSummary: SignatureVerdict['summary'];
+  /**
+   * A save would invalidate this signature: unsaved edits are the only reason it reads
+   * invalid. Derived from the two summaries and nothing else: `true` when `summary` is
+   * `invalid` and `persistedSummary` isn't. So it is `false` for a signature that is invalid
+   * in the loaded file, whatever is unsaved, and whenever only the loaded file was judged.
+   */
+  invalidationPredicted: boolean;
   cms: ParsedCms | null;
   /**
    * The signature's timestamp: for a signature, the token it carries (the earliest one that is
@@ -158,6 +177,7 @@ export interface ValidateSignaturesOptions {
    * `persisted` (default): the loaded bytes — what a file on disk says.
    * `working-copy`: unsaved edits are judged too, as the revision a save would
    * write — what the file a save produces will say. A viewer shows this one.
+   * Either way, each verdict's `persistedSummary` says what the loaded bytes say.
    */
   until?: 'persisted' | 'working-copy';
 }
@@ -209,26 +229,34 @@ export async function validateSignatures(
       reading.signature,
       options.until ?? 'persisted',
     );
-    const revoked = judgement.trust === 'trusted' && judgement.revocation === 'revoked';
-    let summary: SignatureVerdict['summary'];
-    if (
-      reading.integrity === 'invalid' ||
-      reading.cryptography === 'invalid' ||
-      modifications.verdict === 'forbidden'
-    ) {
-      summary = 'invalid';
-    } else if (
-      reading.integrity === 'indeterminate' ||
-      reading.cryptography === 'unsupported' ||
-      modifications.verdict === 'indeterminate'
-    ) {
-      summary = 'indeterminate';
-    } else if (revoked) {
+    // Unsaved edits reach a verdict through `modifications` only: the sealed bytes, the
+    // certificate, the trust in it and its revocation are the loaded file's either way. So the
+    // loaded file's own summary takes one more analysis, and only when such edits were judged.
+    const persisted =
+      modifications.basis === 'working-copy'
+        ? await modificationsOf(doc, snapshot, reading.signature, 'persisted')
+        : modifications;
+    const summaryWith = (changes: ModificationsVerdict): SignatureVerdict['summary'] => {
+      if (
+        reading.integrity === 'invalid' ||
+        reading.cryptography === 'invalid' ||
+        changes === 'forbidden'
+      ) {
+        return 'invalid';
+      }
+      if (
+        reading.integrity === 'indeterminate' ||
+        reading.cryptography === 'unsupported' ||
+        changes === 'indeterminate'
+      ) {
+        return 'indeterminate';
+      }
       // Proof that the certificate was withdrawn by the time it is judged at.
-      summary = 'invalid';
-    } else {
-      summary = judgement.trust === 'trusted' ? 'valid' : 'valid-untrusted';
-    }
+      if (judgement.trust === 'trusted' && judgement.revocation === 'revoked') return 'invalid';
+      return judgement.trust === 'trusted' ? 'valid' : 'valid-untrusted';
+    };
+    const summary = summaryWith(modifications.verdict);
+    const persistedSummary = summaryWith(persisted.verdict);
     verdicts.push({
       signature: reading.signature,
       integrity: reading.integrity,
@@ -241,6 +269,8 @@ export async function validateSignatures(
       ...(judgement.revocationReason ? { revocationReason: judgement.revocationReason } : {}),
       modifications,
       summary,
+      persistedSummary,
+      invalidationPredicted: summary === 'invalid' && persistedSummary !== 'invalid',
       cms: reading.cms,
       timestamp: judgement.timestamp,
       longTerm: await longTermVerdict(

@@ -888,6 +888,8 @@ for (const result of results) {
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
+| `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
+| `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
 | `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read    |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one        |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)              |
@@ -901,7 +903,8 @@ Without `trust`, a good signature is `'valid-untrusted'` at best.
 withdrawn is a separate answer, in [`revocation`](#revocation).
 
 By default the check looks at the saved file. Pass `until: 'working-copy'` to include the changes
-you haven't saved yet: the answer is what the file will say once you save it. A viewer uses this
+you haven't saved yet: `summary` is then what the file will say once you save it, and
+`persistedSummary` what the saved file says now. [A viewer uses the two](#before-you-save)
 to warn before a change breaks a signature.
 
 ### Who signed
@@ -939,8 +942,21 @@ console.log(`${label}: ${result.signerName}`);
 Trust alone isn't enough: a file that was changed after it was signed still holds the
 certificate it was signed with, trusted as before.
 
-A document timestamp follows the same rule. Call the name its timestamp authority only when its
-`summary` is `'valid'`, which takes an authority [you trust to say what time it
+One answer is enough as long as you check the saved file, which is the default. When you count
+unsaved changes too, with [`until: 'working-copy'`](#before-you-save), a result has a second
+answer, and the name needs both. An unsaved change can take back what made the saved file
+invalid: `summary` is `'valid'` then, and the file is still the changed one.
+
+```ts
+const valid =
+  result.summary === 'valid' &&
+  result.persistedSummary === 'valid';
+
+const label = valid ? 'Signed by' : 'Certificate holder';
+```
+
+A document timestamp follows the same rule. Call the name its timestamp authority only when the
+timestamp is valid, which takes an authority [you trust to say what time it
 was](#the-timestamp).
 
 For more than one line, `certificateSubject()` reads the parts of a certificate's name:
@@ -1154,6 +1170,49 @@ when `enabled` is true and `documentTimestampedAt` is not `null`.
 A document timestamp added later also moves `expiresAt` to its own certificate's end date. That is
 all [renewing](#then-timestamp-the-document) is. A document timestamp has a `longTerm` of its
 own, for its authority's certificates.
+
+### Before you save
+
+A change you haven't saved can break a signature that holds in the file. With
+`until: 'working-copy'`, each result has two answers: one for the file as a save would write it,
+and one for the saved file as it is:
+
+```ts
+const [result] = await validateSignatures(doc, {
+  trust,
+  until: 'working-copy',
+});
+
+result.summary; // 'invalid': the file, once you save it
+result.persistedSummary; // 'valid': the saved file as it is now
+result.invalidationPredicted; // true: a save would break it
+```
+
+When `summary` is `'invalid'` and `persistedSummary` isn't, your unsaved changes are the only
+reason, and `invalidationPredicted` is `true`. Warn then, and offer to undo:
+
+```ts
+if (result.invalidationPredicted) {
+  // warn, and offer to undo the change
+}
+```
+
+A signature that is `'invalid'` in both was invalid before your changes: its signed bytes were
+changed, the file holds a change it forbids, or its certificate was withdrawn. Never call that
+one valid, whatever is unsaved. The two can differ the other way round as well: an unsaved change
+that takes a forbidden one back gives a `summary` of `'valid'` for a saved file that is still
+`'invalid'`. Show `'invalid'` then, as the viewer's panel does: it shows the worse of the two
+answers, so it never reads better than the saved file. For the same reason, [who
+signed](#who-signed) needs both answers to be `'valid'`.
+
+Only `modifications` reads your unsaved changes. The signed bytes, the certificate, the trust in
+it and its revocation are the same in both answers, so they are checked once.
+`modifications.basis` says which bytes `modifications` was read from: `'working-copy'` when there
+were unsaved changes, allowed or not, and `'persisted'` when there were none. It doesn't say why
+a signature is invalid.
+
+Without `until: 'working-copy'`, and when nothing is unsaved, `persistedSummary` equals
+`summary` and `invalidationPredicted` is `false`.
 
 ## What changed since a signature
 

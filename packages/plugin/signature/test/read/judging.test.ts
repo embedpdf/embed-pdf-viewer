@@ -42,6 +42,8 @@ const verdicts = (
 ): readonly SignatureVerdict[] => [
   {
     summary,
+    persistedSummary: summary,
+    invalidationPredicted: false,
     signature: { index, field: SIG },
     modifications: { verdict: 'unchanged', basis: 'persisted', detail: null },
   } as unknown as SignatureVerdict,

@@ -32,6 +32,7 @@ import {
 } from '@embedpdf/react/signature';
 import { useSignatureSettings } from '../config-context';
 import { Icon } from './icons';
+import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { lacksValidationInfo, validationInfoReason } from './signature-result';
 import { restoreStampLibrariesOnce } from './stamp-store';
 import { TooltipButton } from './tooltip';
@@ -63,13 +64,7 @@ export function SignaturesPanel() {
   useSignatureEvent(
     (signature) => signature.onValidated,
     (event) => {
-      if (
-        !event.verdicts.some(
-          (verdict) =>
-            verdict.summary === 'invalid' && verdict.modifications.basis === 'working-copy',
-        )
-      )
-        setInvalidating(null);
+      if (!event.verdicts.some((verdict) => verdict.invalidationPredicted)) setInvalidating(null);
     },
   );
 
@@ -322,30 +317,12 @@ function DocumentSignatures() {
   const fields = snapshot?.signatures ?? [];
   const verdictOf = (dto: Signature) =>
     signed.find((entry) => entry.index === dto.index)?.verdict ?? null;
-  // Three honest states: valid; valid on disk but unsaved edits would
-  // invalidate it (the verdict judged the working copy); invalid on disk.
+  // What a signed row says: its verdict's headline, the same one the inspector leads with, and
+  // "Signed" until the signature is checked.
   const verdictLabel = (verdict: SignatureVerdict | null): string =>
-    !verdict
-      ? t('demo.signaturesSigned')
-      : verdict.summary === 'valid'
-        ? t('demo.verdictValid')
-        : verdict.summary === 'valid-untrusted'
-          ? t('demo.verdictValidUntrusted')
-          : verdict.summary === 'indeterminate'
-            ? t('demo.verdictIndeterminate')
-            : verdict.modifications.basis === 'working-copy'
-              ? t('demo.verdictWillInvalidate')
-              : t('demo.verdictInvalid');
+    t(verdict ? HEADLINE_KEYS[headlineOf(verdict)] : 'demo.signaturesSigned');
   const verdictTone = (verdict: SignatureVerdict | null): string =>
-    !verdict || verdict.summary === 'indeterminate'
-      ? 'text-fg-muted'
-      : verdict.summary === 'invalid'
-        ? verdict.modifications.basis === 'working-copy'
-          ? 'text-amber-600'
-          : 'text-red-600'
-        : verdict.summary === 'valid-untrusted'
-          ? 'text-amber-600'
-          : 'text-green-600';
+    verdict ? HEADLINE_TONES[headlineOf(verdict)] : 'text-fg-muted';
   const isTarget = (dto: Signature) =>
     !!target &&
     (target.kind === 'fqn'
@@ -400,6 +377,9 @@ function DocumentSignatures() {
                   <span className="text-fg min-w-0 flex-1 truncate">{dto.fieldName}</span>
                   <span
                     className={`shrink-0 text-end text-xs ${dto.signed ? verdictTone(verdict) : 'text-fg-muted'}`}
+                    {...(dto.signed && verdict
+                      ? { 'data-epdf-signature-headline': headlineOf(verdict) }
+                      : {})}
                   >
                     {dto.signed ? verdictLabel(verdict) : t('demo.signaturesUnsigned')}
                   </span>

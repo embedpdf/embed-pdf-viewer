@@ -1,9 +1,11 @@
 /**
  * Judging the signatures. The viewer judges the working copy by default
  * (unsaved edits count), so the verdict is the one the file a save produces
- * will get. Verdicts are session state: a judgement publishes its own, and
- * `onValidated` fires where it does. Re-judging after an edit waits for a
- * pause: a pen stroke is many events, one analysis.
+ * will get; its `persistedSummary` says what the loaded file says, and its
+ * `invalidationPredicted` tells a signature the edits would invalidate from
+ * one that was invalid before them. Verdicts are session state: a judgement
+ * publishes its own, and `onValidated` fires where it does. Re-judging after
+ * an edit waits for a pause: a pen stroke is many events, one analysis.
  *
  * The document's close ends a judgement at once, whatever it waits for, and
  * it publishes nothing; one that published as the document closed fires no
