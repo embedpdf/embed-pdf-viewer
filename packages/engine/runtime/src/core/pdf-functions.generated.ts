@@ -708,6 +708,7 @@ export interface PdfFunctions {
   FPDF_RenderPageBitmapWithMatrix: (arg0: Ptr, arg1: Ptr, arg2: Ptr, arg3: Ptr, arg4: number) => void;
   FPDF_SaveAsCopy: (arg0: Ptr, arg1: Ptr, arg2: number) => boolean;
   FPDF_SaveWithVersion: (arg0: Ptr, arg1: Ptr, arg2: number, arg3: number) => boolean;
+  FPDF_SetEntropySource: (arg0: Ptr) => void;
   FPDF_SetFormFieldHighlightAlpha: (arg0: Ptr, arg1: number) => void;
   FPDF_SetFormFieldHighlightColor: (arg0: Ptr, arg1: number, arg2: number) => void;
   FPDF_SetSandBoxPolicy: (arg0: number, arg1: boolean) => void;
@@ -1813,6 +1814,7 @@ FPDF_RenderPageBitmapWithColorScheme_Start 3 1 1 3 3 3 3 3 3 1 1
 FPDF_RenderPageBitmapWithMatrix - 1 1 1 1 3
 FPDF_SaveAsCopy 0 1 1 3
 FPDF_SaveWithVersion 0 1 1 3 3
+FPDF_SetEntropySource - 4
 FPDF_SetFormFieldHighlightAlpha - 1 3
 FPDF_SetFormFieldHighlightColor - 1 3 3
 FPDF_SetSandBoxPolicy - 3 0
