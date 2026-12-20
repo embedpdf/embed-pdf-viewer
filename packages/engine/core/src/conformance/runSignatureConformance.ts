@@ -905,6 +905,74 @@ function runSigningTests(
     }
   });
 
+  test('sign: a file that ends at "%%EOF" with no line ending is signed', async () => {
+    if (!supported()) return;
+    const engine = engineOf();
+    // Many files end right after "%%EOF". The update a signature appends
+    // starts on a line of its own, so the file keeps its revisions and the
+    // signature seals the last one.
+    const source = withoutLastLineEnding(await fx().bytes());
+    const doc = await openLocal(engine, opts, {
+      ...fx(),
+      id: `${fx().id}-bare-eof`,
+      bytes: () => source,
+    });
+    let reopened: DocumentHandle | null = null;
+    try {
+      const prepared = await doc.signatures.prepare({ field: sigRef() });
+      const result = await doc.signatures.complete({
+        signingId: prepared.signingId,
+        cms: FAKE_CMS,
+        expectedVersion: prepared.expectedVersion,
+      });
+      expect(result.signature.coverage).toBe('whole-revision');
+      expect(result.signature.revisionIndex).toBe(1);
+
+      const bytes = await doc.download();
+      expect(bytesEqual(bytes.subarray(0, source.byteLength), source)).toBe(true);
+      expect(isLineEnding(bytes[source.byteLength])).toBe(true);
+      reopened = await reopen(engine, opts, `${fx().id}-bare-eof-signed`, bytes);
+      const fresh = await reopened.signatures.list();
+      expect(fresh.revisions).toHaveLength(2);
+      expect(fresh.signatures[0].coverage).toBe('whole-revision');
+    } finally {
+      if (reopened) await reopened.close();
+      await doc.close();
+    }
+  });
+
+  test('sign: a saved edit of such a file keeps its revisions, and is signed after', async () => {
+    if (!supported()) return;
+    const engine = engineOf();
+    const source = withoutLastLineEnding(await fx().bytes());
+    const doc = await openLocal(engine, opts, {
+      ...fx(),
+      id: `${fx().id}-bare-eof-edit`,
+      bytes: () => source,
+    });
+    let reopened: DocumentHandle | null = null;
+    try {
+      await doc.forms.setValue(textRef(), { value: 'saved' });
+      const saved = await doc.download();
+      expect(bytesEqual(saved.subarray(0, source.byteLength), source)).toBe(true);
+      expect(isLineEnding(saved[source.byteLength])).toBe(true);
+
+      reopened = await reopen(engine, opts, `${fx().id}-bare-eof-saved`, saved);
+      expect((await reopened.signatures.list()).revisions).toHaveLength(2);
+      const prepared = await reopened.signatures.prepare({ field: sigRef() });
+      const result = await reopened.signatures.complete({
+        signingId: prepared.signingId,
+        cms: FAKE_CMS,
+        expectedVersion: prepared.expectedVersion,
+      });
+      expect(result.signature.coverage).toBe('whole-revision');
+      expect(result.signature.revisionIndex).toBe(2);
+    } finally {
+      if (reopened) await reopened.close();
+      await doc.close();
+    }
+  });
+
   test('sign: a certification protects the document from the moment it completes', async () => {
     if (!supported()) return;
     const doc = await openLocal(engineOf(), opts, fx());
@@ -1554,6 +1622,21 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a, 0);
   out.set(b, a.byteLength);
   return out;
+}
+
+function isLineEnding(byte: number | undefined): boolean {
+  return byte === 0x0a || byte === 0x0d;
+}
+
+/** `bytes` up to and including its last "%%EOF": the fixture without the line ending that closes it. */
+function withoutLastLineEnding(bytes: Uint8Array): Uint8Array {
+  let end = bytes.byteLength;
+  while (end > 0 && isLineEnding(bytes[end - 1])) end--;
+  const marker = [0x25, 0x25, 0x45, 0x4f, 0x46];
+  if (end === bytes.byteLength || !marker.every((byte, i) => bytes[end - 5 + i] === byte)) {
+    throw new Error('the fixture must end in "%%EOF" and a line ending');
+  }
+  return bytes.slice(0, end);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
