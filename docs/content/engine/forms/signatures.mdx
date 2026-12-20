@@ -1355,7 +1355,8 @@ const trust = trustedCertificates([
 Listing the seal's own certificate, without its issuer, doesn't work. With nobody above it,
 nobody could be asked whether it was withdrawn. It reads `'untrusted'`, and `trustReason` says
 to list the issuer with this certificate as its signer. A certificate that signed itself is
-different: nobody issued it, so nobody can withdraw it, and you list it as it is.
+different: nobody issued it, so nobody can withdraw it, and you list it as it is. It is trusted
+without a path, so it needn't be a certificate authority.
 
 ### Several sources
 
