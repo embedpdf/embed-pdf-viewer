@@ -1,10 +1,12 @@
 import { standardPaintFont } from '@embedpdf/core-text';
 import { isReadout, measurementReadout } from '@embedpdf/engine-core/runtime';
 import type { Annotation } from '@embedpdf/engine-core/runtime';
+
 import { endingNodes, endingPieces, endingPoints } from './endings';
-import { DISTANCE_CAPTION_SIZE as CAPTION_SIZE, distanceCaptionWidth } from './measurement-font';
 import { geomRotation, selectionQuad } from './geometry';
 import { dashOf } from './kinds/styles';
+import { DISTANCE_CAPTION_SIZE as CAPTION_SIZE, distanceCaptionWidth } from './measurement-font';
+import type { ShapeMeasurementAppearance } from './measurement-shape';
 import { bodyPieces, type PaintedPiece } from './painted';
 import { rotatePoint, unionRect } from './rect';
 import { drawnLineOf, strokedOutlineOf } from './shapes/points';
@@ -20,7 +22,6 @@ import type {
   Style,
   Point,
 } from './types';
-import type { ShapeMeasurementAppearance } from './measurement-shape';
 
 export type MeasurementAppearance = DistanceAppearance | ShapeMeasurementAppearance;
 
@@ -235,7 +236,6 @@ function dimensionSegments(
   normal: Point,
   length: number,
   caption: DistanceCaptionLayout | null,
-  position: DistanceAppearance['captionPosition'],
   outside: boolean,
   strokeWidth: number,
 ): DistanceSegment[] {
@@ -247,7 +247,7 @@ function dimensionSegments(
     ];
   }
 
-  if (!caption || position === 'top') {
+  if (!caption) {
     return [{ from: start, to: end }];
   }
 
@@ -281,17 +281,19 @@ export function distanceLayout(
     return null;
   }
 
-  const { start: a, end: b } = drawnLineOf(geometry);
-  const { along, normal, length } = lineAxes(a, b);
+  const { start: measuredStart, end: measuredEnd } = drawnLineOf(geometry);
+  const { along, normal, length } = lineAxes(measuredStart, measuredEnd);
   const leaderLength = appearance.leader?.length ?? 0;
-  const dimensionStart = offsetPoint(a, normal, leaderLength);
-  const dimensionEnd = offsetPoint(b, normal, leaderLength);
+  const dimensionStart = offsetPoint(measuredStart, normal, leaderLength);
+  const dimensionEnd = offsetPoint(measuredEnd, normal, leaderLength);
   const midpoint = offsetPoint(dimensionStart, along, length / 2);
   const text = distanceLabel(geometry, appearance);
   const width = distanceCaptionWidth(text);
   const hasCaption = !!appearance.captionEnabled && text.length > 0;
-  // A documented fit policy, constrained by the Acrobat 1.75 m / 2.01 m cases.
-  const outside = hasCaption && width + 2 * CAPTION_PADDING + ARROW_RESERVE * strokeWidth > length;
+  const arrowReserve = ARROW_RESERVE * strokeWidth;
+  const outside = hasCaption && arrowReserve > length;
+  const lifted =
+    appearance.captionPosition === 'top' || width + 2 * CAPTION_PADDING + arrowReserve > length;
 
   let caption: DistanceCaptionLayout | null = null;
   if (hasCaption) {
@@ -302,7 +304,7 @@ export function distanceLayout(
     let center = offsetPoint(midpoint, along, offset?.along ?? 0);
     center = offsetPoint(center, normal, offset?.perpendicular ?? 0);
 
-    if (appearance.captionPosition === 'top' || outside) {
+    if (lifted) {
       const side = outside && leaderLength < 0 ? -1 : 1;
       const padding = outside ? OUTSIDE_CAPTION_PADDING : CAPTION_PADDING;
       // The anchor follows the directed line when it rotates. Only the glyph
@@ -327,7 +329,7 @@ export function distanceLayout(
     const leaderOffset = side * (appearance.leader?.offset ?? 0);
     const leaderEnd = leaderLength + side * (appearance.leader?.extension ?? 0);
 
-    for (const endpoint of [a, b]) {
+    for (const endpoint of [measuredStart, measuredEnd]) {
       leaderSegments.push({
         from: offsetPoint(endpoint, normal, leaderOffset),
         to: offsetPoint(endpoint, normal, leaderEnd),
@@ -341,8 +343,7 @@ export function distanceLayout(
     along,
     normal,
     length,
-    caption,
-    appearance.captionPosition,
+    lifted ? null : caption,
     outside,
     strokeWidth,
   );
@@ -358,8 +359,8 @@ export function distanceLayout(
     ...endingNodes(dimensionEnd, endAngle, geometry.lineEndings?.end, strokeWidth),
   ];
   const boundsPoints = [
-    a,
-    b,
+    measuredStart,
+    measuredEnd,
     ...segments.flatMap((segment) => [segment.from, segment.to]),
     ...leaderSegments.flatMap((segment) => [segment.from, segment.to]),
     ...connector.flatMap((segment) => [segment.from, segment.to]),
@@ -372,8 +373,8 @@ export function distanceLayout(
     along,
     normal,
     length,
-    measuredStart: a,
-    measuredEnd: b,
+    measuredStart,
+    measuredEnd,
     dimensionStart,
     dimensionEnd,
     dimensionSegments: segments,
