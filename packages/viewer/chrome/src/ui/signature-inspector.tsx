@@ -24,20 +24,11 @@ import {
   type SignatureVerdict,
 } from '@embedpdf/react/signature';
 import { useFormatLocale } from '../format-locale';
+import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { Icon } from './icons';
 
 const verdictKey = (verdict: SignatureVerdict | null): string =>
-  !verdict
-    ? 'demo.verdictIndeterminate'
-    : verdict.summary === 'valid'
-      ? 'demo.verdictValid'
-      : verdict.summary === 'valid-untrusted'
-        ? 'demo.verdictValidUntrusted'
-        : verdict.summary === 'invalid'
-          ? verdict.modifications.basis === 'working-copy'
-            ? 'demo.verdictWillInvalidate'
-            : 'demo.verdictInvalid'
-          : 'demo.verdictIndeterminate';
+  verdict ? HEADLINE_KEYS[headlineOf(verdict)] : 'demo.verdictIndeterminate';
 
 /** A day as the viewer's format language writes it; the text itself if it isn't one. */
 const day = (iso: string, locale: string | undefined): string => {
@@ -138,7 +129,7 @@ export function SignatureInspector() {
       })
       .finally(() => setAdding(false));
   };
-  const summary = verdict?.summary ?? null;
+  const headline = verdict ? headlineOf(verdict) : null;
   const modifications = verdict?.modifications.verdict ?? null;
   // The time an authority vouches for, beside the one the signer claims: toned by whether the
   // token holds and its authority is trusted.
@@ -163,7 +154,10 @@ export function SignatureInspector() {
           <Icon name="x" size={14} />
         </button>
       </div>
-      <p className={`mt-1 text-sm font-medium ${tone(summary)}`}>
+      <p
+        className={`mt-1 text-sm font-medium ${headline ? HEADLINE_TONES[headline] : 'text-fg-muted'}`}
+        {...(headline && !validating ? { 'data-epdf-signature-headline': headline } : {})}
+      >
         {validating ? t('demo.signaturesValidating') : t(verdictKey(verdict))}
       </p>
       <div className="mt-2 flex flex-col gap-1">
