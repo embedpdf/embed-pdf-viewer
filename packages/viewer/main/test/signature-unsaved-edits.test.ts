@@ -5,6 +5,10 @@
  * red, with or without unsaved edits: a changed signed byte, a forbidden change already saved in
  * the file, a withdrawn certificate. The inspector and the signatures panel say the same.
  *
+ * The inspector's first name row follows both answers too. It reads "Signed by" only while the
+ * signature is valid in the opened file and in the file a save would write, and "Certificate
+ * holder" in every other case, so it never says more than the headline above it.
+ *
  * Runs against the built snippet (`pnpm build` first).
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -269,6 +273,22 @@ const headlines = async (tab: Page): Promise<{ inspector: Headline; panel: Headl
 const viewerText = (tab: Page): Promise<string> =>
   tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
 
+/**
+ * The inspector's first name row, as its kind, its label and the name: whose certificate
+ * signed. Read it after {@link headlines}, which opens the inspector.
+ */
+const nameRow = (tab: Page): Promise<string[] | null> =>
+  tab.evaluate(() => {
+    const row = window.element.shadowRoot!.querySelector('[data-signature-name]');
+    if (!row) return null;
+    const cells = [...row.children].map((cell) => cell.textContent ?? '');
+    return [row.getAttribute('data-signature-name')!, ...cells];
+  });
+
+/** The first name row when the signature vouches for the certificate's name, and when it doesn't. */
+const SIGNED_BY = ['signed-by', 'Signed by', 'Test signer'];
+const CERTIFICATE_HOLDER = ['certificate-holder', 'Certificate holder', 'Test signer'];
+
 /** Each headline as both panels show it. */
 const SHOWN = {
   valid: { kind: 'valid', text: 'Valid', tone: 'text-green-600' },
@@ -319,6 +339,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       const tab = await open();
       await sign(tab);
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
+      expect(await nameRow(tab)).toEqual(SIGNED_BY);
 
       // A comment is allowed: the signature stays valid.
       await addComment(tab);
@@ -329,6 +350,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'working-copy',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
+      expect(await nameRow(tab)).toEqual(SIGNED_BY);
 
       await addField(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -340,6 +362,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'working-copy',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalidOnceSaved));
+      // The file a save would write is not valid: the name is the certificate holder's again.
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
       // The panel says which signature the edit breaks, as Acrobat warns.
       expect(await viewerText(tab)).toContain(BREAK_NOTICE);
       await tab.close();
@@ -349,6 +373,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       const tab = await open('?trust=none');
       await sign(tab);
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.validUntrusted));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addField(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -357,6 +382,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         invalidationPredicted: true,
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalidOnceSaved));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
       expect(await viewerText(tab)).toContain(BREAK_NOTICE);
       await tab.close();
     });
@@ -373,6 +399,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'persisted',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addComment(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -413,6 +440,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'persisted',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addComment(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -427,12 +455,13 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await tab.close();
     });
 
-    it('a forbidden change saved in the file, taken back and not saved: still invalid', async () => {
+    it('a forbidden change saved in the file, taken back and not saved: still invalid, and not "Signed by"', async () => {
       const tab = await open();
       await sign(tab);
       await addField(tab);
       await reopen(tab);
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       // A save would write a file whose signature holds again. The file on disk doesn't, and
       // the panels never read better than it.
@@ -445,6 +474,9 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'working-copy',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      // `summary` alone is `valid` here. The name needs the loaded file's answer as well, or it
+      // would read "Signed by" under an "Invalid" headline.
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
       expect(await viewerText(tab)).not.toContain(BREAK_NOTICE);
       await tab.close();
     });
@@ -461,6 +493,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'persisted',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addComment(tab);
       expect(await factsOf(tab)).toMatchObject({

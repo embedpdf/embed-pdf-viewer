@@ -2,8 +2,10 @@
  * The name rows of the signature inspector: the certificate's name first, called the signer's
  * only when the signature is valid, and the certificate holder's in every other case; the name
  * the file states under it, when it differs; that name alone when no certificate can be read;
- * and for a document timestamp, its authority's by the same rule. The name under the time of a
- * signature's own timestamp follows that rule too: it is said only when that timestamp is valid.
+ * and for a document timestamp, its authority's by the same rule. Valid means both answers of
+ * the verdict: what a save would write (`summary`) and what the loaded file says
+ * (`persistedSummary`). The name under the time of a signature's own timestamp follows the rule
+ * with the one answer it has: it is said only when that timestamp is valid.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -19,11 +21,16 @@ const stating = (name: string | null, kind: Signature['kind'] = 'signature'): Si
   signer: { name, reason: null, location: null, contactInfo: null, signedAt: null },
 });
 
-/** A verdict whose certificate is named `signerName`: of a valid signature unless said otherwise. */
-const verdictOf = (signerName: string | null, summary: Verdict['summary'] = 'valid'): Verdict => ({
-  signerName,
-  summary,
-});
+/**
+ * A verdict whose certificate is named `signerName`: of a valid signature unless said otherwise.
+ * `summary` is what a save would write, and `persistedSummary` what the loaded file says (the
+ * same unless said otherwise).
+ */
+const verdictOf = (
+  signerName: string | null,
+  summary: Verdict['summary'] = 'valid',
+  persistedSummary: Verdict['summary'] = summary,
+): Verdict => ({ signerName, summary, persistedSummary });
 
 /** A timestamp whose authority's certificate is named `authorityName`: valid unless said otherwise. */
 const stampedBy = (
@@ -74,18 +81,41 @@ describe('nameRowsOf', () => {
     // A signer the app trusts, whose signature matches the certificate: trust alone never
     // makes the name who signed. Each verdict is what the engine says of one such signature.
     const trusted = { signerName: 'Acme Ltd', trust: 'trusted', cryptography: 'valid' } as const;
+    const invalid = { summary: 'invalid', persistedSummary: 'invalid' } as const;
+    const undecided = { summary: 'indeterminate', persistedSummary: 'indeterminate' } as const;
     const verdicts = [
       // A signed byte changed.
-      { ...trusted, integrity: 'invalid', summary: 'invalid' },
+      { ...trusted, integrity: 'invalid', ...invalid },
       // The certificate was withdrawn.
-      { ...trusted, revocation: 'revoked', summary: 'invalid' },
+      { ...trusted, revocation: 'revoked', ...invalid },
       // The signed bytes could not be established.
-      { ...trusted, integrity: 'indeterminate', summary: 'indeterminate' },
+      { ...trusted, integrity: 'indeterminate', ...undecided },
       // The document changed in a way the signature forbids.
-      { ...trusted, modifications: { verdict: 'forbidden' }, summary: 'invalid' },
+      { ...trusted, modifications: { verdict: 'forbidden' }, ...invalid },
     ] as const;
     for (const verdict of verdicts) {
       expect(nameRowsOf(stating('Ada Lovelace'), verdict)).toEqual([
+        { kind: 'certificate-holder', name: 'Acme Ltd' },
+        { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
+      ]);
+    }
+  });
+
+  it('calls it the certificate holder’s while an unsaved edit would invalidate the signature', () => {
+    // The loaded file is valid, and a save would write a file that is not.
+    expect(nameRowsOf(stating('Ada Lovelace'), verdictOf('Acme Ltd', 'invalid', 'valid'))).toEqual([
+      { kind: 'certificate-holder', name: 'Acme Ltd' },
+      { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
+    ]);
+  });
+
+  it('calls it the certificate holder’s when the loaded file is not valid, whatever a save would write', () => {
+    // An unsaved edit took back what made the file invalid, or what left it undecided or
+    // untrusted: a save would write a valid file, and the file that is there is not one.
+    for (const persisted of ['invalid', 'indeterminate', 'valid-untrusted'] as const) {
+      expect(
+        nameRowsOf(stating('Ada Lovelace'), verdictOf('Acme Ltd', 'valid', persisted)),
+      ).toEqual([
         { kind: 'certificate-holder', name: 'Acme Ltd' },
         { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
       ]);
@@ -130,6 +160,18 @@ describe('nameRowsOf', () => {
     it('names only the certificate holder when it fails its check, or could not be checked', () => {
       for (const summary of ['invalid', 'indeterminate'] as const) {
         expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', summary))).toEqual([
+          { kind: 'certificate-holder', name: 'Acme Timestamps' },
+        ]);
+      }
+    });
+
+    it('names only the certificate holder unless both answers are valid', () => {
+      for (const [summary, persisted] of [
+        ['invalid', 'valid'],
+        ['valid', 'invalid'],
+        ['valid', 'indeterminate'],
+      ] as const) {
+        expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', summary, persisted))).toEqual([
           { kind: 'certificate-holder', name: 'Acme Timestamps' },
         ]);
       }

@@ -25,8 +25,8 @@ import {
   type SignatureVerdict,
 } from '@embedpdf/react/signature';
 import { useFormatLocale } from '../format-locale';
-import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { Icon } from './icons';
+import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { nameRowsOf, timestampAuthorityOf, type SignatureNameRow } from './signature-names';
 
 const verdictKey = (verdict: SignatureVerdict | null): string =>

@@ -7,6 +7,10 @@
  * authority's name under the time of a signature's own timestamp follows the rule too: it
  * shows only when that timestamp is valid, and the time shows in every case.
  *
+ * Valid means valid in the opened file and in the file a save would write. The two answers
+ * are the same in these cases; the cases where unsaved edits make them differ are in
+ * `signature-unsaved-edits.test.ts`.
+ *
  * Runs against the built snippet (`pnpm build` first).
  */
 import { existsSync, readFileSync } from 'node:fs';
