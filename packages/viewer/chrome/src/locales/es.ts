@@ -751,6 +751,8 @@ export const es: Locale = {
       signaturesNone: 'Este documento no tiene campos de firma.',
       signaturesValidate: 'Validar',
       signaturesValidating: 'Validando…',
+      signaturesValidationFailed: 'Error de validación',
+      signaturesRetry: 'Reintentar',
       signaturesSigned: 'Firmado',
       signaturesUnsigned: 'Sin firmar',
       signaturesRename: 'Renombrar',

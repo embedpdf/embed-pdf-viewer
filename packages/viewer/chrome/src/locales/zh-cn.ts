@@ -718,6 +718,8 @@ export const zhCN: Locale = {
       signaturesNone: '此文档没有签名字段。',
       signaturesValidate: '验证',
       signaturesValidating: '正在验证…',
+      signaturesValidationFailed: '验证失败',
+      signaturesRetry: '重试',
       signaturesSigned: '已签名',
       signaturesUnsigned: '未签名',
       signaturesRename: '重命名',

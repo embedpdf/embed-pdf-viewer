@@ -732,6 +732,8 @@ export const de: Locale = {
       signaturesNone: 'Dieses Dokument enthält keine Unterschriftsfelder.',
       signaturesValidate: 'Überprüfen',
       signaturesValidating: 'Wird überprüft…',
+      signaturesValidationFailed: 'Prüfung fehlgeschlagen',
+      signaturesRetry: 'Erneut versuchen',
       signaturesSigned: 'Unterschrieben',
       signaturesUnsigned: 'Nicht unterschrieben',
       signaturesRename: 'Umbenennen',

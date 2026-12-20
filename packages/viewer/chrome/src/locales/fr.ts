@@ -756,6 +756,8 @@ export const fr: Locale = {
       signaturesNone: 'Ce document ne contient aucun champ de signature.',
       signaturesValidate: 'Valider',
       signaturesValidating: 'Validation…',
+      signaturesValidationFailed: 'Échec de la validation',
+      signaturesRetry: 'Réessayer',
       signaturesSigned: 'Signé',
       signaturesUnsigned: 'Non signé',
       signaturesRename: 'Renommer',

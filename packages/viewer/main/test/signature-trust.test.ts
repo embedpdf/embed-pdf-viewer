@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import type { TrustPort } from '../src/kernel';
 import {
   dist,
   frames,
@@ -66,7 +67,10 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
   const bytes = (base64) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
   const query = new URLSearchParams(location.search);
   const authority = await createTestCertificateAuthority({ commonName: 'Acme Test Root' });
-  const issued = await authority.issueSigner({ commonName: 'Test signer' });
+  const issued = await authority.issueSigner({
+    commonName: 'Test signer',
+    ...(query.has('unrevocable') ? { unrevocable: 'no-rev-avail' } : {}),
+  });
   const own = await createTestSigner({ commonName: 'A seal of its own' });
   const stranger = await createTestCertificateAuthority({
     commonName: 'A stranger',
@@ -299,6 +303,17 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await tab.close();
     });
 
+    it('hides the revocation row when an issued signer needs no answer', async () => {
+      const tab = await open('?trust=named&unrevocable');
+      try {
+        const shown = await inspect(tab);
+        expect(shown.headline).toBe('valid');
+        expect(shown.rows).not.toHaveProperty('Revocation');
+      } finally {
+        await tab.close();
+      }
+    });
+
     it('a certificate trusted as it is, which signed itself: nobody was asked, so no "Not revoked"', async () => {
       const tab = await open('?trust=itself');
       const shown = await inspect(tab);
@@ -361,6 +376,65 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         certificates: false,
       });
       await tab.close();
+    });
+
+    it('keeps stale results hidden after validation fails and lets the user retry', async () => {
+      const tab = await open('?trust=other');
+      try {
+        expect((await inspect(tab)).headline).toBe('valid-untrusted');
+        await panelRow(tab);
+        await tab.evaluate(() => {
+          const signature = window.element.viewer.get('signature');
+          const named = window.trusts.named as TrustPort;
+          let fail = true;
+          window.release = () => {
+            fail = false;
+          };
+          // A source that rejects is an ordinary gap. Fail inside the check itself.
+          const trust: TrustPort = {
+            anchors: async () => [],
+            trustAnchors: async (request) => {
+              const answer = await named.trustAnchors!(request);
+              if (!fail) return answer;
+              return {
+                ...answer,
+                anchors: answer.anchors.map((anchor) => ({
+                  ...anchor,
+                  get uses(): never {
+                    throw new Error('validation interrupted');
+                  },
+                })),
+              };
+            },
+          };
+          signature.updateSettings({ trust });
+        });
+        await tab.waitForFunction(() =>
+          window.element.viewer.get('signature').hasValidationFailed(),
+        );
+        expect(await inspect(tab)).toMatchObject({
+          headline: null,
+          headlineText: 'Validation failed',
+          source: null,
+          rows: { Signer: '—' },
+        });
+        expect(await panelRow(tab)).toEqual({ kind: null, text: 'Validation failed' });
+        await tab.evaluate(() => {
+          window.release();
+          const root = window.element.shadowRoot!;
+          const card = root.querySelector('[data-signature-trust]')!.parentElement!.parentElement!;
+          [...card.querySelectorAll('button')]
+            .find((button) => button.textContent === 'Try again')!
+            .click();
+        });
+        await tab.waitForFunction(
+          () => !window.element.viewer.get('signature').hasPendingVerdicts(),
+        );
+        expect(await inspect(tab)).toMatchObject({ headline: 'valid', source: 'Acme seal' });
+        expect(await panelRow(tab)).toEqual({ kind: 'valid', text: 'Valid' });
+      } finally {
+        await tab.close();
+      }
     });
 
     it('a change of trust checks again, and shows nothing of the old answer until the new one is in', async () => {

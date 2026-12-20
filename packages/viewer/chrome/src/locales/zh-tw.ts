@@ -720,6 +720,8 @@ export const zhTW: Locale = {
       signaturesNone: '此文件沒有簽名欄位。',
       signaturesValidate: '驗證',
       signaturesValidating: '正在驗證…',
+      signaturesValidationFailed: '驗證失敗',
+      signaturesRetry: '再試一次',
       signaturesSigned: '已簽署',
       signaturesUnsigned: '未簽署',
       signaturesRename: '重新命名',

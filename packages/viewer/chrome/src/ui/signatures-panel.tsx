@@ -315,6 +315,7 @@ function DocumentSignatures() {
   const target = useSignatureState((state) => state.target);
   // After a change of `trust`, the verdicts at hand are the old one's: none is shown until the new.
   const pending = useSignatureState((state) => state.verdictsPending);
+  const failed = useSignatureState((state) => state.validationFailed);
   const [validating, setValidating] = useState(false);
   const fields = snapshot?.signatures ?? [];
   const verdictOf = (dto: Signature) =>
@@ -325,9 +326,11 @@ function DocumentSignatures() {
     t(
       verdict
         ? HEADLINE_KEYS[headlineOf(verdict)]
-        : pending
-          ? 'demo.signaturesValidating'
-          : 'demo.signaturesSigned',
+        : failed && !validating
+          ? 'demo.signaturesValidationFailed'
+          : pending || validating
+            ? 'demo.signaturesValidating'
+            : 'demo.signaturesSigned',
     );
   const verdictTone = (verdict: SignatureVerdict | null): string =>
     verdict ? HEADLINE_TONES[headlineOf(verdict)] : 'text-fg-muted';
@@ -338,7 +341,10 @@ function DocumentSignatures() {
       : target.objectNumber === (dto.field.kind === 'objectNumber' ? dto.field.objectNumber : -1));
   const validate = () => {
     setValidating(true);
-    void signature.validate().finally(() => setValidating(false));
+    void signature
+      .validate()
+      .catch((error: unknown) => console.error('[embedpdf] signature validation failed:', error))
+      .finally(() => setValidating(false));
   };
 
   return (
@@ -354,7 +360,13 @@ function DocumentSignatures() {
             onClick={validate}
             className="text-accent text-xs hover:underline disabled:opacity-60"
           >
-            {validating ? t('demo.signaturesValidating') : t('demo.signaturesValidate')}
+            {t(
+              validating
+                ? 'demo.signaturesValidating'
+                : failed
+                  ? 'demo.signaturesRetry'
+                  : 'demo.signaturesValidate',
+            )}
           </button>
         ) : null}
       </div>

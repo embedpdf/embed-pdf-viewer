@@ -742,6 +742,8 @@ export const en: Locale = {
       signaturesNone: 'This document has no signature fields.',
       signaturesValidate: 'Validate',
       signaturesValidating: 'Validating…',
+      signaturesValidationFailed: 'Validation failed',
+      signaturesRetry: 'Try again',
       signaturesSigned: 'Signed',
       signaturesUnsigned: 'Unsigned',
       signaturesRename: 'Rename',

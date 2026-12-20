@@ -89,14 +89,6 @@ const certificatesOf = (path: readonly Uint8Array[] | null): readonly Uint8Array
     (certificate, index) => index === 0 || !sameBytes(certificate, path![index - 1]!),
   );
 
-/**
- * Whether anybody was asked if the signer's certificate was withdrawn: only a path with a
- * certificate below the one trusted has an issuer to ask. A certificate trusted as it is, which
- * signed itself, has nobody, so its `good` says nothing.
- */
-const somebodyWasAsked = (path: readonly Uint8Array[] | null): boolean =>
-  certificatesOf(path).length > 1;
-
 /** The name a certificate's holder goes by, as a signer's name is: its common name, or its organization. */
 const holderName = (certificate: Uint8Array): string | null => {
   try {
@@ -149,6 +141,7 @@ export function SignatureInspector() {
   useSignatureState((state) => state.signatures);
   // After a change of `trust`, the verdict at hand is the old one's: none is shown until the new.
   const pending = useSignatureState((state) => state.verdictsPending);
+  const failed = useSignatureState((state) => state.validationFailed);
   const [validating, setValidating] = useState(false);
   const [certificatesShownFor, showCertificatesFor] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
@@ -163,20 +156,23 @@ export function SignatureInspector() {
   const rect = (widget && form?.getWidget(widget)?.rect) ?? null;
   const box = rect && rect.width > 0 && rect.height > 0 ? rect : null;
 
+  const revalidate = () => {
+    setValidating(true);
+    void signature
+      .validate()
+      .catch((error: unknown) => console.error('[embedpdf] signature validation failed:', error))
+      .finally(() => setValidating(false));
+  };
+
   // Open on a field never validated: judge it now.
   useEffect(() => {
     if (!surface.isOpen || !dto?.signed || signature.listVerdicts()) return;
-    setValidating(true);
-    void signature.validate().finally(() => setValidating(false));
+    revalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface.isOpen, dto?.index]);
 
   if (!surface.isOpen || !field || !dto || status !== 'ready') return null;
 
-  const revalidate = () => {
-    setValidating(true);
-    void signature.validate().finally(() => setValidating(false));
-  };
   const longTerm = verdict?.longTerm ?? null;
   const gap = longTerm?.missing[0] ?? null;
   const longTermDetail = !longTerm
@@ -202,7 +198,7 @@ export function SignatureInspector() {
       .finally(() => setAdding(false));
   };
   const headline = verdict ? headlineOf(verdict) : null;
-  const checking = validating || pending;
+  const checking = validating || (pending && !failed);
   const path = verdict?.trust === 'trusted' ? verdict.path : null;
   const showsCertificates = !!path && certificatesShownFor === dto.index;
   const answer = (keys: Record<string, string>, value: string | undefined): string => {
@@ -238,7 +234,13 @@ export function SignatureInspector() {
         className={`mt-1 text-sm font-medium ${headline ? HEADLINE_TONES[headline] : 'text-fg-muted'}`}
         {...(headline && !checking ? { 'data-epdf-signature-headline': headline } : {})}
       >
-        {checking ? t('demo.signaturesValidating') : t(verdictKey(verdict))}
+        {t(
+          checking
+            ? 'demo.signaturesValidating'
+            : failed
+              ? 'demo.signaturesValidationFailed'
+              : verdictKey(verdict),
+        )}
       </p>
       <div className="mt-2 flex flex-col gap-1">
         {nameRowsOf(dto, verdict).map(({ kind, name }) => (
@@ -322,7 +324,7 @@ export function SignatureInspector() {
             ) : null}
           </div>
         ) : null}
-        {verdict?.revocation === 'good' && somebodyWasAsked(verdict.path)
+        {verdict?.revocation === 'good' && verdict.revocationChecked
           ? row(t('demo.inspectRevocation'), t('demo.revocationGood'))
           : verdict?.revocation === 'revoked'
             ? row(t('demo.inspectRevocation'), t('demo.revocationRevoked'), 'text-red-600')
@@ -377,7 +379,7 @@ export function SignatureInspector() {
           onClick={revalidate}
           className="border-border text-fg hover:bg-hover rounded-md border px-2 py-1 text-xs disabled:opacity-60"
         >
-          {t('demo.signaturesValidate')}
+          {t(failed ? 'demo.signaturesRetry' : 'demo.signaturesValidate')}
         </button>
         <DownloadRevision field={field} />
       </div>

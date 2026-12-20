@@ -726,6 +726,8 @@ export const ja: Locale = {
       signaturesNone: 'この文書には署名フィールドがありません。',
       signaturesValidate: '検証',
       signaturesValidating: '検証中…',
+      signaturesValidationFailed: '検証に失敗しました',
+      signaturesRetry: '再試行',
       signaturesSigned: '署名済み',
       signaturesUnsigned: '未署名',
       signaturesRename: '名前を変更',

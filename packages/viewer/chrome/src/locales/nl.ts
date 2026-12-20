@@ -731,6 +731,8 @@ export const nl: Locale = {
       signaturesNone: 'Dit document heeft geen handtekeningvelden.',
       signaturesValidate: 'Valideren',
       signaturesValidating: 'Valideren…',
+      signaturesValidationFailed: 'Validatie mislukt',
+      signaturesRetry: 'Opnieuw proberen',
       signaturesSigned: 'Ondertekend',
       signaturesUnsigned: 'Niet ondertekend',
       signaturesRename: 'Naam wijzigen',

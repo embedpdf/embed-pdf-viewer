@@ -740,6 +740,8 @@ export const he: Locale = {
       signaturesNone: 'אין במסמך זה שדות חתימה.',
       signaturesValidate: 'אמת',
       signaturesValidating: 'מאמת…',
+      signaturesValidationFailed: 'אימות החתימה נכשל',
+      signaturesRetry: 'נסה שוב',
       signaturesSigned: 'חתום',
       signaturesUnsigned: 'לא חתום',
       signaturesRename: 'שנה שם',

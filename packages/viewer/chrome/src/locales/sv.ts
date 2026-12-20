@@ -730,6 +730,8 @@ export const sv: Locale = {
       signaturesNone: 'Det här dokumentet har inga signaturfält.',
       signaturesValidate: 'Validera',
       signaturesValidating: 'Validerar…',
+      signaturesValidationFailed: 'Valideringen misslyckades',
+      signaturesRetry: 'Försök igen',
       signaturesSigned: 'Signerad',
       signaturesUnsigned: 'Osignerad',
       signaturesRename: 'Byt namn',

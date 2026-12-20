@@ -748,6 +748,8 @@ export const it: Locale = {
       signaturesNone: 'Questo documento non contiene campi firma.',
       signaturesValidate: 'Convalida',
       signaturesValidating: 'Convalida in corso…',
+      signaturesValidationFailed: 'Convalida non riuscita',
+      signaturesRetry: 'Riprova',
       signaturesSigned: 'Firmato',
       signaturesUnsigned: 'Non firmato',
       signaturesRename: 'Rinomina',

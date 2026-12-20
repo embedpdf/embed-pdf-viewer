@@ -776,6 +776,8 @@ export const ar: Locale = {
       signaturesNone: 'لا يحتوي هذا المستند على حقول توقيع.',
       signaturesValidate: 'التحقق',
       signaturesValidating: 'جارٍ التحقق…',
+      signaturesValidationFailed: 'تعذّر التحقق من التوقيع',
+      signaturesRetry: 'إعادة المحاولة',
       signaturesSigned: 'موقّع',
       signaturesUnsigned: 'غير موقّع',
       signaturesRename: 'إعادة تسمية',

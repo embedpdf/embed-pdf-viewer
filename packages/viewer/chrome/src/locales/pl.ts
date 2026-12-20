@@ -764,6 +764,8 @@ export const pl: Locale = {
       signaturesNone: 'Ten dokument nie ma pól podpisu.',
       signaturesValidate: 'Zweryfikuj',
       signaturesValidating: 'Weryfikowanie…',
+      signaturesValidationFailed: 'Weryfikacja nie powiodła się',
+      signaturesRetry: 'Spróbuj ponownie',
       signaturesSigned: 'Podpisano',
       signaturesUnsigned: 'Nie podpisano',
       signaturesRename: 'Zmień nazwę',

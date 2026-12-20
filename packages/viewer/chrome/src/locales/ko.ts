@@ -724,6 +724,8 @@ export const ko: Locale = {
       signaturesNone: '이 문서에는 서명 필드가 없습니다.',
       signaturesValidate: '유효성 검사',
       signaturesValidating: '유효성 검사 중…',
+      signaturesValidationFailed: '검증 실패',
+      signaturesRetry: '다시 시도',
       signaturesSigned: '서명됨',
       signaturesUnsigned: '서명 안 됨',
       signaturesRename: '이름 바꾸기',
