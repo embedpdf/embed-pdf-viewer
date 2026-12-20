@@ -7,7 +7,7 @@
  * blocks writes, and completion is idempotent.
  */
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -24,6 +24,7 @@ import { cloudEngine } from '../src/index';
 import {
   buildDbSeededFixture,
   docScopedToken,
+  seedDocument,
   seedDocumentFromBytes,
   teardownDbSeededFixture,
   type DbSeededFixture,
@@ -484,6 +485,35 @@ describe('digital signatures (cloud SDK, real runtime)', () => {
     } finally {
       await erin.doc.close();
       await erin.engine.destroy();
+    }
+  });
+
+  test('an upload that ends at "%%EOF" with no line ending is signed', async () => {
+    const docId = 'cloud-signatures-doc-bare-eof';
+    // Many files end right after "%%EOF". The update a signature appends
+    // starts on a line of its own, so the signed file keeps its revisions.
+    const fixture = new Uint8Array(await readFile(fixturePath));
+    let end = fixture.byteLength;
+    while (fixture[end - 1] === 0x0a || fixture[end - 1] === 0x0d) end--;
+    const upload = fixture.slice(0, end);
+    expect(end).toBeLessThan(fixture.byteLength);
+    expect(new TextDecoder('latin1').decode(upload.subarray(end - 5))).toBe('%%EOF');
+    const seededBare = await seedDocument(fx!, TENANT_ID, docId, upload);
+
+    const gina = await openLayer('gina', docId);
+    try {
+      const signer = await createTestSigner({ commonName: 'Gina' });
+      const result = await sign(gina.doc, { field: { kind: 'fqn', name: 'sig' }, key: signer });
+      expect(result.status).toBe('completed');
+      expect(result.previous.baseSha256).toBe(seededBare.sha);
+      const signed = await gina.doc.signatures.list();
+      expect(signed.revisions).toHaveLength(2);
+      expect(signed.signatures.map((s) => [s.fieldName, s.signed, s.coverage])).toEqual([
+        ['sig', true, 'whole-revision'],
+      ]);
+    } finally {
+      await gina.doc.close();
+      await gina.engine.destroy();
     }
   });
 });
