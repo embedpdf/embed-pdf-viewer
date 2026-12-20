@@ -1999,6 +1999,7 @@ describe('judging what a save would write', () => {
         summary: 'invalid',
         modifications: { verdict: 'forbidden', basis: 'working-copy' },
       });
+      const warnedVerdict = signature.getVerdict(SIG);
       const warnings = events.filter((event) => event.type === 'invalidating');
       expect(warnings).toHaveLength(1);
       // The field ref is the durable one the snapshot carries (object number).
@@ -2014,6 +2015,86 @@ describe('judging what a save would write', () => {
       const persisted = await signature.validate({ until: 'persisted' });
       expect(persisted[0]!.summary).toBe('valid');
       expect(persisted[0]!.modifications.basis).toBe('persisted');
+      // The working-copy verdict says so itself, beside what a save would write.
+      expect(warnedVerdict).toMatchObject({
+        summary: 'invalid',
+        persistedSummary: 'valid',
+        invalidationPredicted: true,
+      });
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('does not warn about a signature that is invalid in the loaded file', async () => {
+    const signer = await createTestSigner({ commonName: 'Invalid as loaded' });
+    // A signed file with one signed byte changed, in the name the file states.
+    const signing = await openDoc();
+    let changed: Uint8Array;
+    try {
+      const { signature } = makeSignature(
+        signing,
+        { signingKey: signer },
+        { stamp: stampStub(artwork) },
+      );
+      await signature.refresh();
+      await signature.sign({
+        field: SIG,
+        mark: { assetId: 'people:signature' },
+        signer: { name: 'Ada Lovelace' },
+      });
+      changed = new Uint8Array(await signing.download());
+    } finally {
+      await signing.close();
+    }
+    const at = new TextDecoder('latin1').decode(changed).indexOf('Ada Lovelace');
+    expect(at).toBeGreaterThan(0);
+    changed[at] = 'B'.charCodeAt(0);
+
+    const doc = await engine.open(
+      { kind: 'bytes', id: `sig-plugin-${++openCount}`, bytes: changed },
+      { scope: ['*'] },
+    );
+    try {
+      // An edit made before anything judged the signature: the first verdict already counts
+      // unsaved edits, and has no earlier one to compare with.
+      const page = (await doc.pages.list()).pages[0]!;
+      await doc.page(page.ref).annotations.create({
+        subtype: 'ink',
+        inkList: [
+          [
+            { x: 20, y: 20 },
+            { x: 80, y: 60 },
+          ],
+        ],
+        color: '#000000',
+        strokeWidth: 2,
+      } as never);
+      const { signature } = makeSignature(doc, {
+        trust: { anchors: async () => [signer.certificate] },
+      });
+      const events: SignatureChange[] = [];
+      collectEvents(signature, events);
+      await signature.refresh();
+      await signature.validate();
+      expect(signature.getVerdict(SIG)).toMatchObject({
+        summary: 'invalid',
+        persistedSummary: 'invalid',
+        invalidationPredicted: false,
+        integrity: 'invalid',
+        modifications: { verdict: 'permitted', basis: 'working-copy' },
+      });
+
+      // Nor does an edit the signature forbids: the file was invalid before it.
+      await doc.forms.create({ kind: 'text', name: 'late_field' } as never);
+      await settle(700);
+      expect(signature.getVerdict(SIG)).toMatchObject({
+        summary: 'invalid',
+        persistedSummary: 'invalid',
+        invalidationPredicted: false,
+        modifications: { verdict: 'forbidden', basis: 'working-copy' },
+      });
+      expect(events.filter((event) => event.type === 'invalidating')).toHaveLength(0);
     } finally {
       await doc.close();
     }

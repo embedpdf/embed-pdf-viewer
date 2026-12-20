@@ -61,18 +61,17 @@ export function setBusy(state: SignatureModel, busy: boolean): SignatureModel {
 // ── projections ──
 
 /**
- * The verdicts that turned invalid because of unsaved edits: judged on the
- * working copy, invalid now, and not already invalid in the previous
- * validation (a signature that held, or was never judged).
+ * The verdicts that turned invalid because of unsaved edits: a save would
+ * invalidate them (`invalidationPredicted`), and they were not already
+ * invalid in the previous validation (a signature that held, or was never
+ * judged).
  */
 export function newlyInvalidated(
   previous: readonly SignatureVerdict[] | null,
   next: readonly SignatureVerdict[],
 ): SignatureVerdict[] {
   return next.filter((verdict) => {
-    if (verdict.modifications.basis !== 'working-copy' || verdict.summary !== 'invalid') {
-      return false;
-    }
+    if (!verdict.invalidationPredicted) return false;
     const before = previous?.find((earlier) => earlier.signature.index === verdict.signature.index);
     return !before || before.summary !== 'invalid';
   });

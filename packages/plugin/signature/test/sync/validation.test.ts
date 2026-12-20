@@ -35,6 +35,8 @@ vi.mock('@embedpdf/core-signature', async (importOriginal) => ({
 const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdict[] => [
   {
     summary,
+    persistedSummary: summary,
+    invalidationPredicted: false,
     signature: { index: 0, field: { kind: 'fqn', name: 'sig' } },
     modifications: { verdict: 'unchanged', basis: 'working-copy', detail: null },
   } as unknown as SignatureVerdict,
