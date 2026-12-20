@@ -118,6 +118,7 @@ export function createSignatureReads(
       listUnsignedFields: () => lists().unsigned,
       getSignature,
       listVerdicts: () => ctx.state.get().verdicts,
+      hasPendingVerdicts: () => ctx.state.get().verdictsPending,
       getVerdict,
       getProtection: () => snapshot()?.protection ?? null,
       getPending: () => signatures.get().pending,

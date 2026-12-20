@@ -19,6 +19,8 @@ import type { SignaturePending } from './contract';
 export interface SignatureModel {
   /** The last validation; null until one ran. */
   readonly verdicts: readonly SignatureVerdict[] | null;
+  /** `verdicts` were judged with a `trust` that has changed since, and the new check isn't in. */
+  readonly verdictsPending: boolean;
   /** The field the user chose to sign next ("select the field, then pick a mark"). */
   readonly target: FormFieldRef | null;
   /** A sign or fill call is in flight. */
@@ -27,6 +29,7 @@ export interface SignatureModel {
 
 export const initialSignatureModel = (): SignatureModel => ({
   verdicts: null,
+  verdictsPending: false,
   target: null,
   busy: false,
 });
@@ -40,11 +43,21 @@ export const sameFieldRef = (left: FormFieldRef, right: FormFieldRef): boolean =
 
 // ── transitions ──
 
+/** New verdicts: judged with the `trust` in force, so they are pending no more. */
 export function setVerdicts(
   state: SignatureModel,
   verdicts: readonly SignatureVerdict[] | null,
 ): SignatureModel {
-  return state.verdicts === verdicts ? state : { ...state, verdicts };
+  return state.verdicts === verdicts && !state.verdictsPending
+    ? state
+    : { ...state, verdicts, verdictsPending: false };
+}
+
+/** The verdicts at hand were judged with a `trust` that has changed since. */
+export function markVerdictsPending(state: SignatureModel): SignatureModel {
+  return state.verdictsPending || state.verdicts === null
+    ? state
+    : { ...state, verdictsPending: true };
 }
 
 /** Name the sign-here target; the same field (by ref) changes nothing. */

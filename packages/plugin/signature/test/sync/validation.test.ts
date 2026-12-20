@@ -3,7 +3,7 @@
  * replaced, so a test decides when each one ends and what it finds): the plugin's own, where a
  * newer one wins whatever order they end in, and the ones a caller asks for, which run side by
  * side and end only when their caller cancels or the document closes. Neither publishes once the
- * document closed.
+ * document closed, nor once `trust` changed after it started.
  */
 import { createTestContext, type TestContext } from '@embedpdf/core/testing';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
@@ -61,13 +61,17 @@ beforeEach(() => {
   ctx = createTestContext({
     id: 'signature',
     state: initialSignatureModel(),
-    settings: { defaults: SIGNATURE_DEFAULTS },
+    settings: {
+      defaults: SIGNATURE_DEFAULTS,
+      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
+    },
     doc: { signatures: {} as DocumentHandle['signatures'] },
   });
   events = createEvents(ctx);
   published = [];
   events.validated.on(({ verdicts: list }) => published.push(list));
   validation = createValidation(ctx, { events });
+  validation.connect();
 });
 afterEach(async () => {
   await ctx.destroy();
@@ -208,5 +212,98 @@ describe('the judgements a caller asks for', () => {
     judgements[0]!.resolve(verdicts('valid'));
     await expect(running).resolves.toEqual(verdicts('valid'));
     expect(published).toEqual([verdicts('valid')]);
+  });
+});
+
+describe('a change of trust', () => {
+  const another = { anchors: async () => [new Uint8Array([1])] };
+  const changeTrust = () => ctx.settings().api.updateSettings({ trust: another });
+  const pending = () => ctx.state.get().verdictsPending;
+
+  /** Verdicts published before the change, under the first `trust`. */
+  async function judged(): Promise<void> {
+    validation.validateNow();
+    await flush();
+    judgements.shift()!.resolve(verdicts('valid-untrusted'));
+    await flush();
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid-untrusted'));
+    published.length = 0;
+  }
+
+  it('marks the verdicts pending at once, and judges again', async () => {
+    await judged();
+    changeTrust();
+    expect(pending()).toBe(true);
+    await flush();
+    expect(judgements).toHaveLength(1);
+
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+    expect(pending()).toBe(false);
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('a check asked for by hand that ends late resolves, and publishes nothing', async () => {
+    await judged();
+    const asked = validation.validate();
+    await flush();
+    changeTrust();
+    await flush();
+    expect(judgements).toHaveLength(2);
+
+    judgements[0]!.resolve(verdicts('invalid'));
+    await expect(asked).resolves.toEqual(verdicts('invalid'));
+    // The old verdicts stay, still marked as pending.
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid-untrusted'));
+    expect(pending()).toBe(true);
+    expect(published).toEqual([]);
+
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    expect(ctx.state.get().verdicts).toEqual(verdicts('valid'));
+    expect(pending()).toBe(false);
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('replaces a first check that was running, with nothing old to mark', async () => {
+    validation.validateNow();
+    await flush();
+    changeTrust();
+    expect(pending()).toBe(false);
+    await flush();
+    expect(judgements).toHaveLength(2);
+
+    judgements[0]!.resolve(verdicts('invalid'));
+    await flush();
+    expect(ctx.state.get().verdicts).toBeNull();
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('with nothing judged and nothing running, judges nothing', async () => {
+    changeTrust();
+    await flush();
+    expect(judgements).toHaveLength(0);
+    expect(pending()).toBe(false);
+  });
+
+  it('another setting judges nothing again', async () => {
+    await judged();
+    ctx.settings().api.updateSettings({ timestampTrust: another, allowCertify: true });
+    await flush();
+    expect(judgements).toHaveLength(0);
+    expect(pending()).toBe(false);
+  });
+
+  it('a check under the new trust that fails leaves the verdicts pending', async () => {
+    await judged();
+    changeTrust();
+    await flush();
+    judgements[0]!.reject(new Error('the validator broke'));
+    await flush();
+    expect(pending()).toBe(true);
+    expect(logged).toHaveBeenCalledWith('[signature] validation failed:', expect.anything());
   });
 });

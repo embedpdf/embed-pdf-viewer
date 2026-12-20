@@ -73,6 +73,7 @@ export function createSignatureController(ctx: SignatureContext) {
   return {
     api,
     connect(): void {
+      validation.connect();
       signatures.connect();
       connectSiblings(ctx, api);
     },

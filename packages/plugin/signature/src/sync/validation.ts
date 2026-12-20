@@ -14,12 +14,17 @@
  * be out of date. The ones a caller asks for are the caller's: they run side by
  * side, only the caller's signal or the close ends them, and each publishes its
  * own verdicts.
+ *
+ * A change of `trust` judges again at once, and marks the verdicts at hand as
+ * pending until that judgement is in. A judgement that started under an older
+ * `trust` publishes nothing, one a caller asked for included: it still
+ * resolves with what it found.
  */
 import { isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
-import { setVerdicts } from '../model';
+import { markVerdictsPending, setVerdicts } from '../model';
 import type { SignatureContext, SignatureServices } from '../services';
 
 const REVALIDATE_DELAY_MS = 300;
@@ -32,6 +37,10 @@ export function createValidation(
   const settings = ctx.settings();
   /** The plugin's own judgements. */
   const background = ctx.latest('validation');
+  /** Which `trust` is in force: it counts the changes of the setting. */
+  let trustNumber = 0;
+  /** The plugin's own judgements that are running. */
+  let running = 0;
 
   /**
    * Wait for `task` until the caller cancels or the document closes, whatever it waits for: the
@@ -60,7 +69,9 @@ export function createValidation(
     );
   };
 
-  const publish = (verdicts: readonly SignatureVerdict[]): void => {
+  /** Publish verdicts judged under `judgedUnder`: nothing, when `trust` has changed since. */
+  const publish = (verdicts: readonly SignatureVerdict[], judgedUnder: number): void => {
+    if (judgedUnder !== trustNumber) return;
     ctx.state.update(setVerdicts, verdicts);
     // A store subscriber can close the document as the verdicts land.
     if (ctx.isOpen()) validated.emit({ verdicts });
@@ -69,6 +80,7 @@ export function createValidation(
   const validate = async (
     options: SignatureValidateOptions = {},
   ): Promise<readonly SignatureVerdict[]> => {
+    const judgedUnder = trustNumber;
     const verdicts = await judge(options);
     if (!verdicts) return [];
     if (!ctx.isOpen()) {
@@ -78,7 +90,7 @@ export function createValidation(
         'the document closed during validate()',
       );
     }
-    publish(verdicts);
+    publish(verdicts, judgedUnder);
     return verdicts;
   };
 
@@ -88,10 +100,15 @@ export function createValidation(
     cancelRevalidate = null;
   };
   const validateInBackground = (): void => {
+    running++;
     void background
       .run(async (run) => {
+        const judgedUnder = trustNumber;
         const verdicts = await judge({ signal: run.signal });
-        if (verdicts) run.commit(() => publish(verdicts));
+        if (verdicts) run.commit(() => publish(verdicts, judgedUnder));
+      })
+      .finally(() => {
+        running--;
       })
       .catch((error: unknown) => {
         // A newer judgement took over, or the document closed: neither is a failure.
@@ -105,19 +122,34 @@ export function createValidation(
       });
   };
 
+  const validateNow = (): void => {
+    cancelScheduled();
+    validateInBackground();
+  };
+
   return {
     validate,
     /** Judge now; a scheduled re-judgement is superseded. */
-    validateNow: (): void => {
-      cancelScheduled();
-      validateInBackground();
-    },
+    validateNow,
     /** Judge once the edits pause. */
     revalidateSoon: (): void => {
       cancelScheduled();
       cancelRevalidate = ctx.clock.after(REVALIDATE_DELAY_MS, () => {
         cancelRevalidate = null;
         validateInBackground();
+      });
+    },
+    /**
+     * Judge again when `trust` changes: when there are verdicts, which are pending until then,
+     * and when a judgement is running, which will publish nothing.
+     */
+    connect(): void {
+      ctx.listen(settings.api.onSettingsChanged, ({ changedKeys }) => {
+        if (!changedKeys.includes('trust')) return;
+        trustNumber++;
+        if (ctx.state.get().verdicts === null && running === 0) return;
+        ctx.state.update(markVerdictsPending);
+        validateNow();
       });
     },
   };

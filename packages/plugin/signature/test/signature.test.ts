@@ -23,6 +23,7 @@ import {
   personalSigner,
   profileFor,
   remoteSigner,
+  trustedCertificates,
   type CmsSigner,
   type TestSigner,
 } from '@embedpdf/core-signature';
@@ -157,7 +158,7 @@ function makeSignature(
     settings: {
       defaults: SIGNATURE_DEFAULTS,
       registered: config,
-      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust'],
+      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
     },
     documentId: 'doc-1',
     doc,
@@ -1309,6 +1310,60 @@ describe('timestamps', () => {
         const { signature } = makeSignature(
           doc,
           { signingKey: signer, ...config },
+          { stamp: stampStub(artwork) },
+        );
+        await signature.refresh();
+        await signature.sign({ field: SIG, mark });
+        expect(signature.getSignature(SIG)?.signed).toBe(true);
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
+  it('timestampTrust says which authorities may timestamp a seal, apart from trust', async () => {
+    const signer = await createTestSigner();
+    const ours = await createTestTimestampAuthority({ commonName: 'our clock' });
+    const listed = await createTestTimestampAuthority({ commonName: 'a listed clock' });
+    // A wide trust that vouches for both authorities, and one for sealing that names ours.
+    const trust = {
+      anchors: async () => [signer.certificate],
+      timestampAnchors: async () => [ours.certificate, listed.certificate],
+    };
+    const timestampTrust = trustedCertificates([
+      { certificate: ours.certificate, uses: ['timestamps'] },
+    ]);
+    const down = {
+      anchors: async (): Promise<Uint8Array[]> => {
+        throw new Error('the list did not load');
+      },
+    };
+
+    const refusing = await openDoc();
+    try {
+      const { signature } = makeSignature(
+        refusing,
+        { signingKey: signer, timestampAuthority: listed, trust, timestampTrust },
+        { stamp: stampStub(artwork) },
+      );
+      await signature.refresh();
+      await expect(signature.sign({ field: SIG, mark })).rejects.toMatchObject({
+        name: 'PluginError',
+        code: 'operation-failed',
+        details: { trust: 'untrusted' },
+      });
+      expect(signature.getSignature(SIG)?.signed).toBe(false);
+    } finally {
+      await refusing.close();
+    }
+
+    // Ours seals, also while the checking `trust` can't answer.
+    for (const checking of [trust, down]) {
+      const doc = await openDoc();
+      try {
+        const { signature } = makeSignature(
+          doc,
+          { signingKey: signer, timestampAuthority: ours, trust: checking, timestampTrust },
           { stamp: stampStub(artwork) },
         );
         await signature.refresh();

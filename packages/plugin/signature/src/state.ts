@@ -17,6 +17,11 @@ export interface SignatureState {
   readonly target: FormFieldRef | null;
   /** Whether a signing or a fill is running. */
   readonly busy: boolean;
+  /**
+   * Whether the verdicts are from before a change of `trust`, and no check under the new one
+   * has its verdicts yet.
+   */
+  readonly verdictsPending: boolean;
   /** A signature prepared in two steps and not completed, or `null`. */
   readonly pending: SignaturePending | null;
   /** Whether the signatures are read. */
@@ -31,6 +36,7 @@ export const signatureState = defineState(SignatureToken, {
     protection: signature.getProtection(),
     target: signature.getTarget(),
     busy: signature.isBusy(),
+    verdictsPending: signature.hasPendingVerdicts(),
     pending: signature.getPending(),
     status: signature.getStatus(),
   }),
@@ -39,6 +45,7 @@ export const signatureState = defineState(SignatureToken, {
     protection: null,
     target: null,
     busy: false,
+    verdictsPending: false,
     pending: null,
     status: 'idle',
   },
