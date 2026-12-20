@@ -13,6 +13,7 @@ import { longTermVerdict, type LongTermVerdict, type RevocationVerdict } from '.
 import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
+import { holderNameOf } from './signers/self-signed';
 import type { AppliedValidationTime, TrustPort, TrustStatus, ValidationTime } from './trust';
 
 export type IntegrityVerdict = 'valid' | 'invalid' | 'indeterminate';
@@ -78,6 +79,16 @@ export interface SignatureVerdict {
   /** The certificate chains to one of the caller's anchors. */
   trust: TrustStatus;
   trustReason?: string;
+  /**
+   * Who the certificate that signed belongs to: its common name, or its organization when it
+   * has no common name. `null` when it has neither, or when no certificate can be read. For a
+   * document timestamp it is the timestamp authority's.
+   *
+   * It is not `signature.signer.name`, which is what the file states and nobody checks.
+   * `trust` vouches for this name only, and until `trust` is `trusted` and `cryptography` is
+   * `valid` this name is a claim too: a certificate anybody made can carry any name.
+   */
+  signerName: string | null;
   /** When the signer's certificate was judged: now, or at the time a timestamp proves (`stampedAt`). */
   validationTime: AppliedValidationTime;
   /**
@@ -223,6 +234,7 @@ export async function validateSignatures(
       cryptography: reading.cryptography,
       trust: judgement.trust,
       trustReason: judgement.trustReason,
+      signerName: reading.cms ? holderNameOf(reading.cms.signerCertificate) : null,
       validationTime: judgement.validationTime,
       revocation: judgement.revocation,
       ...(judgement.revocationReason ? { revocationReason: judgement.revocationReason } : {}),

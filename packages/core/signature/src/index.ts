@@ -72,7 +72,12 @@ export {
   type PersonalKeyStore,
   type PersonalSigner,
 } from './signers/personal';
-export { certificateCommonName, selfSignedCertificate } from './signers/self-signed';
+export {
+  certificateCommonName,
+  certificateSubject,
+  selfSignedCertificate,
+  type CertificateSubject,
+} from './signers/self-signed';
 export {
   createTestCertificateAuthority,
   type TestCertificateAuthority,

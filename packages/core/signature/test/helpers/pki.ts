@@ -43,13 +43,32 @@ async function keysFor(key: TestKey = { name: 'RSA', bits: 2048 }): Promise<Cryp
   )) as CryptoKeyPair;
 }
 
+/** One attribute of a certificate's subject: its OID, its text, and how the text is encoded. */
+export interface SubjectPart {
+  type: string;
+  value: string;
+  /** Default UTF-8, as a common name is written. */
+  encoding?: 'utf8' | 'printable' | 'ia5';
+}
+
+function subjectValue(
+  part: SubjectPart,
+): asn1js.PrintableString | asn1js.IA5String | asn1js.Utf8String {
+  if (part.encoding === 'printable') return new asn1js.PrintableString({ value: part.value });
+  if (part.encoding === 'ia5') return new asn1js.IA5String({ value: part.value });
+  return new asn1js.Utf8String({ value: part.value });
+}
+
 /**
  * Make a certificate: self-signed, or issued by `issuer`. `ca` makes it a certificate authority
  * (key usage `digitalSignature | keyCertSign`); otherwise its key usage is `digitalSignature`
  * alone. `purposes` adds an extended key usage, critical unless `purposesCritical` is false.
  */
 export async function createIdentity(input: {
-  commonName: string;
+  /** The subject's common name. Leave it out for a subject without one. */
+  commonName?: string;
+  /** The subject's other parts, after the common name, in this order. */
+  subject?: readonly SubjectPart[];
   issuer?: TestIdentity;
   ca?: boolean;
   purposes?: string[];
@@ -69,12 +88,15 @@ export async function createIdentity(input: {
   const cert = new pkijs.Certificate();
   cert.version = 2;
   cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
-  cert.subject.typesAndValues.push(
-    new pkijs.AttributeTypeAndValue({
-      type: OID.commonName,
-      value: new asn1js.Utf8String({ value: input.commonName }),
-    }),
-  );
+  const parts: SubjectPart[] = [
+    ...(input.commonName === undefined ? [] : [{ type: OID.commonName, value: input.commonName }]),
+    ...(input.subject ?? []),
+  ];
+  for (const part of parts) {
+    cert.subject.typesAndValues.push(
+      new pkijs.AttributeTypeAndValue({ type: part.type, value: subjectValue(part) }),
+    );
+  }
   cert.issuer = input.issuer
     ? pkijs.Certificate.fromBER(toArrayBuffer(input.issuer.certificate)).subject
     : cert.subject;

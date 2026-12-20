@@ -6,6 +6,7 @@ import { createLocalEngine } from '@embedpdf/engine';
 import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
 
 import { timestampTokenAttribute } from '../src/cms/attach';
+import { OID } from '../src/cms/oids';
 import { parseCmsInternal } from '../src/cms/parse';
 import { addUnsignedAttribute } from '../src/cms/splice';
 import { signatureValueOf } from '../src/cms/verify-timestamp';
@@ -608,6 +609,108 @@ describe('a timestamp token over any digest', () => {
       stampedAt: null,
       authorityCertificate: null,
       trust: 'unknown',
+    });
+  });
+});
+
+describe('who signed', () => {
+  let engine: Engine;
+  let bytes: Uint8Array;
+  let opened = 0;
+
+  beforeAll(async () => {
+    engine = createLocalEngine({ runtime: { prefer: 'wasm' } });
+    bytes = new Uint8Array(await readFile(resolve(fixtures, 'unsigned_sigfield.pdf')));
+  });
+  afterAll(async () => {
+    await engine.destroy();
+  });
+
+  async function withDocument<T>(body: (doc: DocumentHandle) => Promise<T>): Promise<T> {
+    const doc = await engine.open({ kind: 'bytes', id: `who-signed-${opened++}`, bytes });
+    try {
+      return await body(doc);
+    } finally {
+      await doc.close();
+    }
+  }
+
+  test("`signerName` is the certificate's common name, whatever name the file states", async () => {
+    await withDocument(async (doc) => {
+      const service = await createIdentity({
+        commonName: 'Acme Ltd',
+        subject: [{ type: OID.organizationName, value: 'Acme Holdings' }],
+        ca: true,
+      });
+      await sign(doc, { field, key: service.signer, signer: { name: 'Ada Lovelace' } });
+
+      const [verdict] = await validateSignatures(doc, {
+        trust: { anchors: async () => [service.certificate] },
+      });
+      expect(verdict).toMatchObject({ trust: 'trusted', signerName: 'Acme Ltd' });
+      expect(verdict!.signature.signer.name).toBe('Ada Lovelace');
+
+      // The name is the certificate's, trusted or not: what it is worth is in `trust`.
+      const [untrusted] = await validateSignatures(doc);
+      expect(untrusted).toMatchObject({ trust: 'unknown', signerName: 'Acme Ltd' });
+    });
+  });
+
+  test('a certificate with no common name is named by its organization', async () => {
+    await withDocument(async (doc) => {
+      const company = await createIdentity({
+        subject: [
+          { type: OID.countryName, value: 'GB', encoding: 'printable' },
+          { type: OID.organizationName, value: 'Acme Ltd' },
+        ],
+      });
+      await sign(doc, { field, key: company.signer, signer: { name: 'Ada Lovelace' } });
+
+      const [verdict] = await validateSignatures(doc);
+      expect(verdict!.signerName).toBe('Acme Ltd');
+    });
+  });
+
+  test('a certificate with neither has no name', async () => {
+    await withDocument(async (doc) => {
+      const nameless = await createIdentity({
+        subject: [{ type: OID.countryName, value: 'GB', encoding: 'printable' }],
+      });
+      await sign(doc, { field, key: nameless.signer, signer: { name: 'Ada Lovelace' } });
+
+      const [verdict] = await validateSignatures(doc);
+      expect(verdict!.signerName).toBeNull();
+      expect(verdict!.cms).not.toBeNull();
+    });
+  });
+
+  test('a signature whose certificate cannot be read has no name, only what the file states', async () => {
+    await withDocument(async (doc) => {
+      const signer = await createTestSigner({ commonName: 'Acme Ltd' });
+      await sign(doc, { field, key: signer, signer: { name: 'Ada Lovelace' } });
+      // The same document, its signature's bytes replaced by ones that are no CMS.
+      const unreadable = {
+        signatures: {
+          list: () => doc.signatures.list(),
+          getContents: async () => new Uint8Array([0x30, 0x03, 0x02, 0x01, 0x05]),
+        },
+      } as unknown as DocumentHandle;
+
+      const [verdict] = await validateSignatures(unreadable);
+      expect(verdict).toMatchObject({ cms: null, signerName: null, trust: 'unknown' });
+      expect(verdict!.signature.signer.name).toBe('Ada Lovelace');
+    });
+  });
+
+  test("a document timestamp's `signerName` is its authority's name", async () => {
+    await withDocument(async (doc) => {
+      const stamper = await createTestTimestampAuthority({ commonName: 'Acme Timestamps' });
+      await sign(doc, { field, kind: 'timestamp', key: stamper });
+
+      const [verdict] = await validateSignatures(doc);
+      expect(verdict!.signature.kind).toBe('timestamp');
+      expect(verdict!.signerName).toBe('Acme Timestamps');
+      expect(verdict!.timestamp!.authorityName).toBe('Acme Timestamps');
     });
   });
 });
