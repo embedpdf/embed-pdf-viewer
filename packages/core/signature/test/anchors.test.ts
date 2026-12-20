@@ -826,6 +826,38 @@ describe('in a signed document', () => {
     });
   });
 
+  test("a signer not made for signing isn't trusted, and its timestamp is", async () => {
+    const authority = await createAuthorityRoot('a list root');
+    const server = await createIdentity({
+      commonName: 'a web server',
+      issuer: authority,
+      usage: ['digitalSignature', 'keyEncipherment'],
+      purposes: ['1.3.6.1.5.5.7.3.1'],
+      purposesCritical: false,
+    });
+    const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+    try {
+      await sign(doc, { field, key: server.signer, timestampAuthority: stamping });
+      const [verdict] = await validateSignatures(doc, {
+        trust: trustedCertificates([
+          { certificate: authority.certificate },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]),
+      });
+      expect(verdict).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'not-for-signing',
+        trustReason: expect.stringContaining('extended key usage'),
+        trustedThrough: null,
+        path: null,
+        summary: 'valid-untrusted',
+      });
+      expect(verdict!.timestamp).toMatchObject({ trust: 'trusted', trustProblem: null });
+    } finally {
+      await doc.close();
+    }
+  });
+
   test('a port that rejects: the check resolves, and every other fact stands', async () => {
     await sealed(async (doc) => {
       const [verdict] = await validateSignatures(doc, {

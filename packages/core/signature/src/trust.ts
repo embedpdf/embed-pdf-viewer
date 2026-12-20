@@ -1,3 +1,4 @@
+import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 
 import {
@@ -141,7 +142,8 @@ export interface ChainJudgement {
 /**
  * Build and validate the certificate path from the CMS's signer to one
  * of the port's anchors at `at`. No port or only empty bare certificate lists
- * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`.
+ * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`, and so does a
+ * signer whose certificate isn't made for signing documents, whatever the anchors say.
  */
 export async function validateChain(
   cms: Uint8Array | ParsedCmsInternal,
@@ -187,12 +189,17 @@ export async function validateChainAmong(
     }
     return refused('other', (error as Error).message, []);
   }
+  const signer = internal.signerCertificate;
   return judgeCertificate({
-    target: internal.signerCertificate,
+    target: signer,
     candidates: [...internal.certificates, ...known],
     trust,
     at: timeOf(at),
     use: 'signatures',
+    refusal: () => {
+      const purpose = signingPurposeProblem(signer);
+      return purpose ? { problem: 'not-for-signing', reason: purpose } : null;
+    },
   });
 }
 
@@ -282,6 +289,42 @@ function timestampingPurposeProblem(certificate: pkijs.Certificate): string | nu
   }
   if (!extension.critical) {
     return "the authority's certificate does not mark its timestamping purpose as critical";
+  }
+  return null;
+}
+
+/** The extended key usage purposes that fit signing a document. */
+const SIGNING_PURPOSES: readonly string[] = [
+  OID.documentSigning,
+  OID.adobeAuthenticDocuments,
+  OID.microsoftDocumentSigning,
+  OID.emailProtection,
+  OID.anyExtendedKeyUsage,
+];
+
+/**
+ * Why a certificate may not sign documents, or null when it may. Its key usage, when it has one,
+ * must allow `digitalSignature` or `nonRepudiation` (RFC 5280 §4.2.1.3). Its extended key usage,
+ * when it has one, must name a purpose that fits signing a document, among any others. A
+ * certificate without one of the two isn't limited by it.
+ */
+function signingPurposeProblem(certificate: pkijs.Certificate): string | null {
+  const usage = certificate.extensions?.find((extension) => extension.extnID === OID.keyUsage);
+  if (usage) {
+    const bits = (usage.parsedValue as asn1js.BitString | undefined)?.valueBlock.valueHexView;
+    // digitalSignature is the first bit and nonRepudiation the second.
+    if (bits === undefined || bits.length === 0 || (bits[0]! & 0xc0) === 0) {
+      return "the signer's certificate has a key usage that doesn't allow signing";
+    }
+  }
+  const extended = certificate.extensions?.find(
+    (extension) => extension.extnID === OID.extendedKeyUsage,
+  );
+  if (extended) {
+    const purposes = (extended.parsedValue as pkijs.ExtKeyUsage | undefined)?.keyPurposes ?? [];
+    if (!purposes.some((purpose) => SIGNING_PURPOSES.includes(purpose))) {
+      return "the signer's certificate has an extended key usage that doesn't include signing documents";
+    }
   }
   return null;
 }

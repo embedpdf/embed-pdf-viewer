@@ -59,10 +59,39 @@ function subjectValue(
   return new asn1js.Utf8String({ value: part.value });
 }
 
+/** A key usage bit, by its name in RFC 5280 §4.2.1.3. */
+export type KeyUsageName =
+  | 'digitalSignature'
+  | 'nonRepudiation'
+  | 'keyEncipherment'
+  | 'dataEncipherment'
+  | 'keyAgreement'
+  | 'keyCertSign'
+  | 'cRLSign';
+
+const KEY_USAGE_BIT: Record<KeyUsageName, number> = {
+  digitalSignature: 0x80,
+  nonRepudiation: 0x40,
+  keyEncipherment: 0x20,
+  dataEncipherment: 0x10,
+  keyAgreement: 0x08,
+  keyCertSign: 0x04,
+  cRLSign: 0x02,
+};
+
+/** A key usage with the bits named, without the unused bits after the last of them (DER). */
+function keyUsageOf(names: readonly KeyUsageName[]): asn1js.BitString {
+  const byte = names.reduce((bits, name) => bits | KEY_USAGE_BIT[name], 0);
+  let unusedBits = 0;
+  while (unusedBits < 7 && (byte & (1 << unusedBits)) === 0) unusedBits++;
+  return new asn1js.BitString({ valueHex: new Uint8Array([byte]).buffer, unusedBits });
+}
+
 /**
  * Make a certificate: self-signed, or issued by `issuer`. `ca` makes it a certificate authority
  * (key usage `digitalSignature | keyCertSign`); otherwise its key usage is `digitalSignature`
- * alone. `purposes` adds an extended key usage, critical unless `purposesCritical` is false.
+ * alone. `usage` names other key usage bits, or none at all. `purposes` adds an extended key
+ * usage, critical unless `purposesCritical` is false.
  */
 export async function createIdentity(input: {
   /** The subject's common name. Leave it out for a subject without one. */
@@ -71,6 +100,8 @@ export async function createIdentity(input: {
   subject?: readonly SubjectPart[];
   issuer?: TestIdentity;
   ca?: boolean;
+  /** The key usage bits; null for a certificate without a key usage. By default as `ca` says. */
+  usage?: readonly KeyUsageName[] | null;
   purposes?: string[];
   purposesCritical?: boolean;
   notBefore?: Date;
@@ -106,9 +137,12 @@ export async function createIdentity(input: {
   cert.notAfter = x509Time(input.notAfter ?? new Date(Date.now() + 365 * DAY));
 
   const basicConstraints = new pkijs.BasicConstraints({ cA: input.ca === true });
-  const keyUsage = input.ca
-    ? new asn1js.BitString({ valueHex: new Uint8Array([0x84]).buffer, unusedBits: 2 })
-    : new asn1js.BitString({ valueHex: new Uint8Array([0x80]).buffer, unusedBits: 7 });
+  const usage =
+    input.usage === undefined
+      ? input.ca
+        ? (['digitalSignature', 'keyCertSign'] as const)
+        : (['digitalSignature'] as const)
+      : input.usage;
   cert.extensions = [
     new pkijs.Extension({
       extnID: OID.basicConstraints,
@@ -116,8 +150,16 @@ export async function createIdentity(input: {
       extnValue: basicConstraints.toSchema().toBER(false),
       parsedValue: basicConstraints,
     }),
-    new pkijs.Extension({ extnID: OID.keyUsage, critical: true, extnValue: keyUsage.toBER(false) }),
   ];
+  if (usage !== null) {
+    cert.extensions.push(
+      new pkijs.Extension({
+        extnID: OID.keyUsage,
+        critical: true,
+        extnValue: keyUsageOf(usage).toBER(false),
+      }),
+    );
+  }
   if (input.padding) {
     cert.extensions.push(
       new pkijs.Extension({
