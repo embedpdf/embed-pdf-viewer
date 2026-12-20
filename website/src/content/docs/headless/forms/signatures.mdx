@@ -504,10 +504,6 @@ verdict.trustGaps; // the sources that couldn't answer
   or a source that might have vouched couldn't answer. Both give the summary
   `'valid-untrusted'`, so say "signer not trusted" for the first and "signer not checked" for
   the second.
-- **A certificate that isn't made for signing is never trusted.** A web server's certificate
-  under a root you trust is `'untrusted'`, with the `trustProblem` `'not-for-signing'`.
-  [Only a certificate made for signing](/docs/engine/forms/signatures#only-a-certificate-made-for-signing)
-  says what counts.
 - **A source that fails doesn't fail the check.** The verdicts still come, with the source in
   `trustGaps`, and the answer may change once it is back.
 - **Edits and changes to `trust` trigger a new check.** The plugin marks results pending

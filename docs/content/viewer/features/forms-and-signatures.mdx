@@ -207,11 +207,8 @@ A signing service signs with its own certificate. So a file it sealed for Ada Lo
 which timestamp authorities you trust is the `trust` setting.
 
 The headline says how far the check got. A valid signature from a signer your `trust` doesn't
-vouch for reads "Valid, signer not trusted". So does a signer whose certificate isn't
-[made for signing](/docs/engine/forms/signatures#only-a-certificate-made-for-signing)
-documents, such as a web server's, also under a root your `trust` lists. When the signer
-couldn't be checked at all, because there is no `trust` or a source of it didn't answer, it
-reads "Valid, signer not checked".
+vouch for reads "Valid, signer not trusted". When the signer couldn't be checked at all, because
+there is no `trust` or a source of it didn't answer, it reads "Valid, signer not checked".
 
 Under it, each fact has a line of its own, in the viewer's language:
 
