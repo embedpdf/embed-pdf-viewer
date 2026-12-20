@@ -245,6 +245,22 @@ nothing is signed. That catches a wrong address before any reader sees the resul
 `timestampTrust` judges a [document timestamp](#then-timestamp-the-document) the same way,
 where the key is the authority: `sign(doc, { kind: 'timestamp', key, timestampTrust: trust })`.
 
+It doesn't have to be the `trust` you check with. What you check with can be wide, such as
+every partner you accept signatures from. What may timestamp your own signatures is usually one
+authority, and a source that names only that one is the tightest:
+
+```ts
+import { trustedCertificates } from '@embedpdf/core-signature';
+
+const timestampTrust = trustedCertificates([
+  { certificate: authorityRoot, uses: ['timestamps'] },
+]);
+```
+
+Anything but `'trusted'` refuses the signing, so a source that
+[can't answer](#when-a-source-cant-answer) refuses it too. Keep `timestampTrust` to sources
+that are always there.
+
 ### When it fails
 
 Every error `httpTimestampAuthority()` raises carries the authority's address in
@@ -879,12 +895,18 @@ for (const result of results) {
 ```
 
 `anchors` returns the certificates you trust (DER bytes), for example your company's root.
+[Whom you trust](#whom-you-trust) has the other ways to say it: a certificate for signers or
+for timestamps only, an issuer for your own seal only, and several sources together.
 
 | Field                   | What it answers                                | Values                                                         |
 | :---------------------- | :--------------------------------------------- | :------------------------------------------------------------- |
 | `integrity`             | Are the signed bytes unchanged?                | `'valid'`, `'invalid'`, `'indeterminate'`                      |
 | `cryptography`          | Does the signature match its own certificate?  | `'valid'`, `'invalid'`, `'unsupported'`                        |
 | `trust`                 | Does the certificate lead to one you trust?    | `'trusted'`, `'untrusted'`, `'unknown'`                        |
+| `trustedThrough`        | Which of your sources vouches for it?          | See [Why, and why not](#why-and-why-not); `null` unless trusted |
+| `path`                  | Through which certificates?                    | See [Why, and why not](#why-and-why-not); `null` unless trusted |
+| `trustProblem`          | Why isn't it trusted?                          | See [Why, and why not](#why-and-why-not); `null` when trusted   |
+| `trustGaps`             | Which sources couldn't answer?                 | See [When a source can't answer](#when-a-source-cant-answer)   |
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
@@ -898,9 +920,24 @@ for (const result of results) {
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
 Without `trust`, a good signature is `'valid-untrusted'` at best.
 
-`'trusted'` means the certificate leads to one of your anchors and was within its dates
+`'trusted'` means the certificate leads to one of your anchors, within what you trust that
+anchor for, and was within its dates
 [at the time the signature is judged at](#the-time-a-signature-is-judged-at). Whether it was
 withdrawn is a separate answer, in [`revocation`](#revocation).
+
+`'valid-untrusted'` covers two cases, and a reader should hear which one it is. `trust` is
+`'untrusted'` when your sources answered and none vouches for the signer. It is `'unknown'`
+when nothing was checked: there is no `trust`, or a source that might have vouched couldn't
+answer. Say "signer not trusted" for the first, and "signer not checked" for the second:
+
+```ts
+const label =
+  result.summary !== 'valid-untrusted'
+    ? result.summary
+    : result.trust === 'unknown'
+      ? 'Valid, signer not checked'
+      : 'Valid, signer not trusted';
+```
 
 By default the check looks at the saved file. Pass `until: 'working-copy'` to include the changes
 you haven't saved yet: `summary` is then what the file will say once you save it, and
@@ -1027,6 +1064,10 @@ for (const result of results) {
 | `authorityCertificate` | The authority's certificate (DER), or `null` when it can't be found.                                    |
 | `cryptography`         | Whether the token checks out and stamps this signature.                                                 |
 | `trust`, `trustReason` | Whether the authority's certificate leads to one you trust and may issue timestamps, and why not.       |
+| `trustedThrough`       | The source that vouches for the authority, or `null`. See [Why, and why not](#why-and-why-not).         |
+| `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                             |
+| `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
+| `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
 | `validationTime`       | When the authority's certificate was judged.                                                            |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
@@ -1035,11 +1076,14 @@ for (const result of results) {
 `anchors`, the ones you trust to say who signed. Keep an authority's root out of `anchors`:
 there it would vouch for every signer certificate under that root. A `trust` without
 `timestampAnchors` uses `anchors` for both, which is right when one root of your own issues
-both.
+both. [`trustedCertificates()`](#say-what-a-certificate-is-for) says the same for each
+certificate, with `uses`.
 
 An authority's certificate must be made for timestamping and nothing else, or `trust` is
-`'untrusted'` and `trustReason` says why. A certificate that is itself one of your timestamp
-anchors is trusted as it is.
+`'untrusted'`, `trustProblem` is `'not-for-timestamping'` and `trustReason` says why. A
+certificate that is itself one of your timestamp anchors is trusted as it is: its `path` is
+that one certificate. Whether it was withdrawn is then a question for whoever issued it: see
+[Revocation](#revocation).
 
 A timestamp's verdict never changes the signature's `summary`. A valid signature with a broken
 timestamp is still valid: you know who signed, and only the time is the signer's word again.
@@ -1100,8 +1144,20 @@ The answers come from the file: what
 itself carries, and what Acrobat stored in files it signed. Nothing is asked over the network.
 Each answer is checked by its own signature, wherever in the file it sits.
 
-Only a certificate that has an issuer above it needs an answer. One you trust as it is, such as
-your own root, has nobody to withdraw it, so a signer you trust directly reads `'good'`.
+Only a certificate that somebody issued needs an answer. One that signed itself, such as your
+own root, has nobody to withdraw it, so a signer whose own self-signed certificate you trust
+reads `'good'`.
+
+A timestamp authority's certificate that you trust [as it is](#the-timestamp), and that
+somebody issued, still has an issuer who can withdraw it. That issuer is asked when its
+certificate is at hand: in the file, or fetched with a `revocation` source. It needs no trust
+of its own for this, because its key signed the certificate you listed. When its certificate
+isn't at hand, nobody could be asked, and `revocation` is `'unknown'`: a check that wasn't made
+never reads `'good'`. List the issuer instead, and the question is always asked.
+
+With [several sources](#several-sources), a signer can lead to more than one certificate you
+trust. `revocation` is `'revoked'` when any of those paths shows a withdrawal. Otherwise it is
+`'good'` when one of them is answered in full.
 
 A certificate that can't be withdrawn needs no answer either. Some signing services issue a
 certificate for one signature, valid for minutes, and run no revocation service for it. Such a
@@ -1213,6 +1269,241 @@ a signature is invalid.
 
 Without `until: 'working-copy'`, and when nothing is unsaved, `persistedSummary` equals
 `summary` and `invalidationPredicted` is `false`.
+
+## Whom you trust
+
+The engine trusts nobody by itself. It ships no list of certificates, and nothing is trusted
+until `trust` names a source. A source says who it vouches for, for what, and within which
+limits, and every verdict says which source vouched or why none did.
+
+The shortest `trust` is a list of certificates (DER bytes):
+
+```ts
+const trust = { anchors: async () => [companyRoot] };
+```
+
+Each one vouches for every signer under it and for every timestamp authority under it. With
+[`timestampAnchors`](#the-timestamp) next to it, `anchors` is for signers only. A certificate
+you list can be a root, or a certificate that a root issued: a path may end at either.
+
+### Say what a certificate is for
+
+`trustedCertificates()` takes one entry for each certificate, and an entry can say more:
+
+```ts
+import { trustedCertificates } from '@embedpdf/core-signature';
+
+const trust = trustedCertificates([
+  { certificate: companyRoot, uses: ['signatures'] },
+  {
+    certificate: timestampRoot,
+    uses: ['timestamps'],
+    name: 'Acme timestamps',
+  },
+]);
+```
+
+| Entry         | What it is                                                      | Left out               |
+| :------------ | :-------------------------------------------------------------- | :--------------------- |
+| `certificate` | The certificate you trust (DER).                                |                        |
+| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both. | Both                   |
+| `signers`     | The only certificates (DER) that may have signed under it.      | Any                    |
+| `name`        | What a verdict calls this source, in `trustedThrough`.          | The certificate's name |
+
+An entry whose `certificate` can't be read fails right there, with `InvalidArg`.
+
+### Only your own seal
+
+A company seal is a certificate that an authority issued to you, and the same authority issues
+one to each of its other customers. Trust that authority, and all of them read as trusted. So
+trust it for your seal alone:
+
+```ts
+const trust = trustedCertificates([
+  {
+    certificate: sealIssuer,
+    signers: [sealCertificate],
+    uses: ['signatures'],
+    name: 'Acme seal',
+  },
+]);
+```
+
+- **The issuer is what you trust.** The path to it is checked as always, and the issuer is
+  the one asked whether your seal [was withdrawn](#revocation).
+- **`signers` is the limit.** The certificate that signed must be one of them, byte for byte.
+  Every other certificate under that issuer is `'untrusted'`, with the `trustProblem`
+  `'outside-limits'`.
+- **A renewed seal is another certificate.** It has its own serial number, its own dates and
+  its own revocation status, so list it when you want it. `signers` takes several, for the
+  time an old seal and a new one overlap.
+
+Listing the seal's own certificate, without its issuer, doesn't work. With nobody above it,
+nobody could be asked whether it was withdrawn. It reads `'untrusted'`, and `trustReason` says
+to list the issuer with this certificate as its signer. A certificate that signed itself is
+different: nobody issued it, so nobody can withdraw it, and you list it as it is.
+
+### Several sources
+
+`combineTrust()` makes one `trust` out of several:
+
+```ts
+import { combineTrust } from '@embedpdf/core-signature';
+
+const trust = combineTrust(own, partners);
+```
+
+- **Nothing is merged.** Each certificate keeps its own source, uses and limits. The same
+  certificate from two sources is two statements, and a limit on one never loosens the other.
+- **The answer doesn't depend on the order.** A signer is `'trusted'` when a path holds to any
+  certificate you trust, within that one's limits. Every such path counts for
+  [`revocation`](#revocation) and for [long-term validation](#long-term-validation): a
+  withdrawal on any of them is a withdrawal, and without one the best answered path decides.
+  So adding a source never hides a withdrawal that another source shows.
+- **The order decides which source is named.** `trustedThrough` and `path` are those of the
+  first source whose path holds. Put your own first, and a signature made with your seal says
+  so, also when a wider source has the root above it.
+
+### Why, and why not
+
+A verdict says through which source a signer is trusted, and why one isn't:
+
+```ts
+const [result] = await validateSignatures(doc, { trust });
+
+result.trust; // 'trusted'
+result.trustedThrough; // { kind: 'app', name: 'Acme seal' }
+result.path; // certificates (DER), the signer's first
+result.trustProblem; // null
+```
+
+| Field            | What it is                                                                                                   |
+| :--------------- | :----------------------------------------------------------------------------------------------------------- |
+| `trustedThrough` | The source of the certificate the path ends at: its `kind` and its `name`. `null` unless trusted.            |
+| `path`           | The certificates that were checked (DER): the signer's first, the one you trust last. `null` unless trusted. |
+| `trustProblem`   | Why the signer isn't trusted, as a value to branch on. `null` when trusted.                                  |
+| `trustReason`    | The same in words, for a log.                                                                                |
+
+A signer's certificate that is itself one you trust, and signed itself, is in `path` twice in a
+row: as the signer's and as the one you trust. Show it once.
+
+A source you wrote with `anchors` or `trustedCertificates()` has the `kind` `'app'`. Its `name`
+is the one you gave it, or else the name in the certificate. Every source has a `name` you can
+show without knowing its kind, and a kind you don't know reads as `'other'`.
+
+`trustProblem` is one of:
+
+| Value                    | `trust`       | What happened                                                                                         |
+| :----------------------- | :------------ | :---------------------------------------------------------------------------------------------------- |
+| `'none-configured'`      | `'unknown'`   | There is no `trust`, or one written with `anchors` alone gives no certificate for this.               |
+| `'source-unavailable'`   | `'unknown'`   | Nothing vouches, and a source that might have [couldn't answer](#when-a-source-cant-answer).          |
+| `'source-out-of-date'`   | `'unknown'`   | Nothing vouches, and every source that couldn't answer is out of date.                                |
+| `'no-path'`              | `'untrusted'` | The certificate doesn't lead to one you trust.                                                        |
+| `'outside-dates'`        | `'untrusted'` | A certificate on the way was outside its dates at the time it is judged at.                           |
+| `'outside-limits'`       | `'untrusted'` | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`.      |
+| `'not-for-timestamping'` | `'untrusted'` | A timestamp authority's certificate isn't made for timestamping and nothing else.                     |
+| `'not-for-signing'`      | `'untrusted'` | The certificate isn't made for signing documents. No check reports it yet: a signer's purpose isn't read. |
+| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                   |
+
+A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds
+could matter, and the signer is `'untrusted'`, with `'no-path'`.
+
+Treat a value you don't know as `'other'`: a later version can name more reasons. A
+[timestamp's verdict](#the-timestamp) has the same fields, for its authority.
+
+### When a source can't answer
+
+A source can fail: a server of yours that is down, a list that didn't load. That never fails
+the check. `validateSignatures()` resolves, every other fact of every verdict stands, and
+`trustGaps` lists each source that couldn't answer:
+
+```ts
+for (const gap of result.trustGaps) {
+  console.warn(gap.source.name, gap.reason, gap.detail);
+}
+```
+
+| Field    | What it is                                                                           |
+| :------- | :----------------------------------------------------------------------------------- |
+| `source` | The source that couldn't answer: its `kind` and its `name`.                          |
+| `reason` | `'not-loaded'`, `'out-of-date'`, `'not-authentic'`, `'not-understood'` or `'other'`. |
+| `detail` | What went wrong, in words, for a log. `null` when there is nothing to add.           |
+
+- **A missing source never decides.** When nothing else vouches, `trust` is `'unknown'`, with
+  the `trustProblem` `'source-unavailable'` or `'source-out-of-date'`: the answer may change
+  once the source is back. A signer is never `'untrusted'` because a source was missing, and
+  never `'trusted'`.
+- **Another source can still vouch.** `trust` is then `'trusted'`, and `trustGaps` still lists
+  what was missing, so you can say that the picture is incomplete.
+- **A `trust` that throws is a gap too.** When `anchors`, `timestampAnchors` or `trustAnchors`
+  throws or rejects, the gap has the reason `'not-loaded'`, the error's message in `detail`,
+  and a source of the kind `'app'` that is named after the function, such as `anchors()`.
+
+The reasons a source of another kind gives: `'out-of-date'` for one that has run out,
+`'not-authentic'` for one that fails the check of who published it, and `'not-understood'` for
+an entry with a restriction this version doesn't know. Treat a reason you don't know as
+`'other'`.
+
+### A source of your own
+
+`trustedCertificates()` covers a fixed set of certificates. A source that looks its
+certificates up, in a database or a directory, writes `trustAnchors` itself:
+
+```ts
+import type { TrustPort } from '@embedpdf/core-signature';
+
+const trust: TrustPort = {
+  anchors: async () => [],
+  trustAnchors: async ({ use, at, certificate }) => ({
+    anchors: await directory.find(use, at, certificate),
+    missing: [],
+  }),
+};
+```
+
+When a `trust` has `trustAnchors`, that is the one asked, and `anchors` and `timestampAnchors`
+are not. Have `anchors` return nothing, as `trustedCertificates()` and `combineTrust()` do. It
+is all that code from before `trustAnchors` reads, and a bare certificate can't carry a limit:
+such code would read a certificate you trust for one signer as one you trust for everybody.
+
+`trustAnchors` gets one request for each signature and for each timestamp:
+
+| Request       | What it is                                                                                 |
+| :------------ | :----------------------------------------------------------------------------------------- |
+| `use`         | What is being judged: `'signatures'` or `'timestamps'`.                                    |
+| `at`          | The time it is judged at (ISO 8601).                                                       |
+| `certificate` | The certificate that signed (DER).                                                         |
+| `candidates`  | Every other certificate at hand (DER): the signature's, the file's, and any fetched since. |
+
+It answers with `anchors`, and with `missing`: the sources that
+[couldn't answer](#when-a-source-cant-answer). Each anchor says:
+
+| Anchor        | What it is                                                                    | Left out |
+| :------------ | :---------------------------------------------------------------------------- | :------- |
+| `certificate` | The certificate (DER).                                                        |          |
+| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both.               |          |
+| `source`      | Where it comes from: `{ kind: 'app', name }` for a source of yours.           |          |
+| `signers`     | The only certificates (DER) that may have signed under it.                    | Any      |
+| `policies`    | Only a certificate issued under one of these policies (OIDs) counts.          | Any      |
+| `policiesOn`  | Which certificates must name the policy: `'path'` or `'signer'`.              | `'path'` |
+| `periods`     | When it counted: `{ from, until }` (ISO 8601), with `until: null` for no end. | Always   |
+
+- **It can be asked again for the same signature.** With a `revocation` source, a missing
+  issuer is fetched and the path is tried again. So the certificate that connects a signer to
+  your anchor can arrive in a later request, among its `candidates`. Don't conclude from the
+  first request that you have nothing.
+- **Answer with everything, or with what could matter.** A source with a handful of anchors
+  can ignore the request. A large one uses it to answer with the few that could end this path.
+- **Your filtering isn't taken on trust.** Each anchor's `uses`, `signers`, `policies` and
+  `periods` are checked again, against the signature.
+- **Don't drop an anchor because it has expired today.** A signature is
+  [judged at its timestamp](#the-time-a-signature-is-judged-at), and an anchor that expired
+  since still counts for that time.
+- **`policies` is read from the certificates.** With `'signer'`, the certificate that signed
+  must name one of the policies. With `'path'`, every certificate between it and the anchor
+  must also name that policy, or "any policy" (`2.5.29.32.0`). Policy mappings aren't followed.
+- **A period ends before its `until`.** The time the signature is judged at must be at or after
+  a `from` and before its `until`.
 
 ## What changed since a signature
 

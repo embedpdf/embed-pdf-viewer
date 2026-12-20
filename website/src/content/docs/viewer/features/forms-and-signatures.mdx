@@ -161,6 +161,7 @@ What signing does depends on whether you give the viewer a key:
 | `revocation` | Where revocation answers come from: every signature the viewer seals gets its validation data right after. Needs `trust` | none |
 | `documentTimestamp` | Add a document timestamp after the validation data. Needs `timestampAuthority` | `false` |
 | `trust` | The certificates you trust: for checking signatures, and for the timestamps the viewer seals | none |
+| `timestampTrust` | Which timestamp authorities may timestamp what the viewer seals | `trust` |
 | `allowCertify` | Let the first signature be a certification, which sets what may still change: comments, form filling only, or nothing | `false` |
 | `kinds` | Which marks people keep: `'signature'`, `'initials'` | both |
 | `fonts` | Fonts for typed signatures | Allura, Great Vibes and Caveat |
@@ -207,10 +208,42 @@ A signing service signs with its own certificate. So a file it sealed for Ada Lo
 "Signed by Acme Ltd", with "Name stated in PDF: Ada Lovelace" under it. Which signers and
 which timestamp authorities you trust is the `trust` setting.
 
+The headline says how far the check got. A valid signature from a signer your `trust` doesn't
+vouch for reads "Valid, signer not trusted". When the signer couldn't be checked at all, because
+there is no `trust` or a source of it didn't answer, it reads "Valid, signer not checked".
+
+Under it, each fact has a line of its own, in the viewer's language:
+
+- **Document** says whether the signed bytes are unchanged, and **Signature** whether the
+  signature matches its certificate.
+- **Signer** says "Trusted", "Not trusted" or "Not checked". For a trusted signer, the line
+  under it names the source that vouches: the `name` you gave it in `trustedCertificates()`,
+  or the certificate's own name. A source that didn't answer gets a line that names it and
+  says the answer may change.
+- **Show certificates**, for a trusted signer, lists the certificates from the signer's to
+  the one you trust, one line each.
+
+```js
+const trust = trustedCertificates([
+  {
+    certificate: sealIssuer,
+    signers: [seal],
+    name: 'Acme seal',
+  },
+]);
+```
+
+[Whom you trust](/docs/engine/forms/signatures#whom-you-trust) has every way to write `trust`,
+and `combineTrust()` for several sources. Both come from your viewer package. When you change
+`trust` while the viewer runs, it checks every signature again, and shows "Validating…" until
+the new answers are in, never the old ones.
+
 Two more lines say how the signature will hold up:
 
 - **Revocation** says whether the signer's certificate was withdrawn, when the file holds an
-  answer: "Not revoked" or "Revoked".
+  answer: "Not revoked" or "Revoked". "Not revoked" needs someone to have answered: a
+  certificate you trust as it is, which signed itself, has nobody to ask, so the line isn't
+  shown.
 - **Long-term validation** says whether the file holds everything a reader needs to check the
   signature with no network: "Enabled", with the day that proof runs out, or "Not enabled", with
   what is missing. For a signature that isn't enabled, **Add verification information** asks for
@@ -241,6 +274,11 @@ request on: see
 A timestamp is never skipped: when the authority can't be reached, the sign dialog says so and
 nothing is signed. With `trust` set, the viewer also refuses a timestamp from an authority your
 `trust` doesn't cover; list the authority's root under `timestampAnchors`.
+
+`timestampTrust` says which authorities may timestamp what the viewer seals, apart from whom
+you trust when you check. Set it once `trust` holds more than your own certificates, to the
+one authority you use: otherwise every authority your `trust` vouches for could timestamp your
+signatures, and a source of it that doesn't answer would stop a signing.
 
 ### Signatures that last
 

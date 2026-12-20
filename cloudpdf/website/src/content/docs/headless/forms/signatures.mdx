@@ -346,6 +346,25 @@ signaturePlugin({
 });
 ```
 
+`timestampTrust` says it apart from `trust`: which authorities may timestamp what your app
+signs. Left out, it is `trust`. Set it once `trust` holds more than your own certificates.
+Every authority a wide source vouches for could otherwise timestamp your signatures, and a
+source that [can't answer](/docs/engine/forms/signatures#when-a-source-cant-answer) would
+refuse a signing:
+
+```ts
+signaturePlugin({
+  signingKey,
+  timestampAuthority,
+  trust: combineTrust(own, partners),
+  timestampTrust: trustedCertificates([
+    { certificate: authorityRoot, uses: ['timestamps'] },
+  ]),
+});
+```
+
+`trustedCertificates()` and `combineTrust()` come from the same place as the signers.
+
 ### Room for the signature
 
 The file reserves room for the signature before the key signs. A signature that turns out
@@ -439,7 +458,7 @@ A verdict's `summary` is:
 | Summary             | Means                                                               |
 | :------------------ | :------------------------------------------------------------------ |
 | `'valid'`           | Nothing changed since it was signed, and you trust the signer       |
-| `'valid-untrusted'` | Nothing changed, but the signer's certificate isn't one you trust   |
+| `'valid-untrusted'` | Nothing changed, but the signer isn't one you trust, or wasn't checked |
 | `'invalid'`         | The document changed in a way the signature doesn't allow           |
 | `'indeterminate'`   | It couldn't be checked, for example because a certificate is missing |
 
@@ -451,6 +470,53 @@ Whether it was withdrawn is in `verdict.revocation`: `'good'`, `'revoked'` or `'
 from the answers the file holds. Proof of a withdrawal makes the summary `'invalid'`, and
 `'unknown'` never changes it. The plugin asks nobody when it checks, so opening a document
 doesn't tell a certificate authority who is reading it.
+
+### Whom you trust
+
+Nothing is trusted until `trust` names your sources. The shortest one lists your certificates.
+`trustedCertificates()` says more about each: for signers only, for timestamps only, or an
+issuer for your own seal alone. `combineTrust()` puts several sources together.
+[Whom you trust](/docs/engine/forms/signatures#whom-you-trust) has all of it.
+
+```ts
+signaturePlugin({
+  trust: trustedCertificates([
+    {
+      certificate: sealIssuer,
+      signers: [sealCertificate],
+      name: 'Acme seal',
+    },
+  ]),
+});
+```
+
+A verdict says how it went:
+
+```ts
+verdict.trust; // 'trusted', 'untrusted' or 'unknown'
+verdict.trustedThrough?.name; // 'Acme seal'
+verdict.trustProblem; // why not, or null
+verdict.trustGaps; // the sources that couldn't answer
+```
+
+- **`'untrusted'` and `'unknown'` are two answers.** `'untrusted'` means your sources answered
+  and none vouches for the signer. `'unknown'` means nothing was checked: there is no `trust`,
+  or a source that might have vouched couldn't answer. Both give the summary
+  `'valid-untrusted'`, so say "signer not trusted" for the first and "signer not checked" for
+  the second.
+- **A source that fails doesn't fail the check.** The verdicts still come, with the source in
+  `trustGaps`, and the answer may change once it is back.
+- **A change of `trust` checks again.** From `updateSettings({ trust })` until a check under
+  the new `trust` has its verdicts, `hasPendingVerdicts()` is `true`: the verdicts at hand
+  were judged with the old `trust`, so don't show them as the answer. A check that started
+  under the old `trust` publishes nothing when it ends. That holds for one you asked for with
+  `validate()` too, which still resolves with the verdicts it found.
+
+```ts
+const shown = signature.hasPendingVerdicts()
+  ? 'Checking…'
+  : verdict.summary;
+```
 
 ### Who signed
 
@@ -476,7 +542,8 @@ file that was opened invalid stays the certificate holder's, also when the chang
 what made it invalid. Before the first check there is no verdict, and the file's name is the
 only one. Leave it out, or show it as the name the file states. [Who
 signed](/docs/engine/forms/signatures#who-signed) has more, such as the other parts of a
-certificate's name.
+certificate's name. `certificateSubject()` reads them from any certificate, such as each one in
+`verdict.path`, and comes from the same place as the signers.
 
 ### Whether it can be checked for years
 
@@ -620,6 +687,7 @@ Everything `useSignature()` gives you.
 | `validateField(field)`                                    | Checks one signed field and resolves its verdict                                                                                          |
 | `addValidationInfo(field?)`                               | Asks whether a signed field's certificates were good at its timestamp, stores the answers in the file, and adds a document timestamp when `documentTimestamp` is set. Without `field`, for every signature. Resolves `{ added, documentTimestamp }`. [Whether it can be checked for years](#whether-it-can-be-checked-for-years) |
 | `getVerdict(field)`, `listVerdicts()`                     | One signed field's verdict from the last check, or every verdict; `null` before the first check. [Check the signatures](#check-the-signatures) |
+| `hasPendingVerdicts()`                                    | Whether the verdicts are from before a change of `trust`, and no check under the new `trust` has its verdicts yet. [Whom you trust](#whom-you-trust) |
 | `getSignature(field)`                                     | One signature field's facts, signed or not, such as `fieldName`, `signed` and `signer`, or `null`                                         |
 | `listUnsignedFields()`                                    | The signature fields still to sign, in document order                                                                                     |
 | `analyzeChanges({ since })`                               | What changed after a signature (`{ signatureIndex }`) or a version of the file (`{ revisionIndex }`), rule by rule                         |
@@ -647,6 +715,7 @@ cancel it.
 | `protection` | What the document's signatures allow, or `null` before they're read                                     | `getProtection()`   |
 | `target`     | The field the next mark goes to, or `null`                                                              | `getTarget()`       |
 | `busy`       | Whether a signing or a fill is running                                                                  | `isBusy()`          |
+| `verdictsPending` | Whether the verdicts are from before a change of `trust`, and no check under the new one has its verdicts yet | `hasPendingVerdicts()` |
 | `pending`    | A signature prepared in two steps and not completed yet, as `{ signingId, field }`, or `null`. Until it's completed or cancelled, the document can't be changed. | `getPending()` |
 | `status`     | Whether the signatures are read: `'idle'`, `'loading'`, `'ready'`, `'forbidden'` or `'error'`             | `getStatus()`       |
 
@@ -664,6 +733,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `documentTimestamp` | Add a document timestamp after the validation data. Needs `timestampAuthority` | `false`           |
 | `mode`         | What a mark does in a field: `'sign'`, `'visual'`, `'finish'` or `'ask'` | `'sign'` with a key, else `'visual'` |
 | `trust`        | The certificates you trust: for checking signatures, and for the timestamps you seal | none              |
+| `timestampTrust` | Which timestamp authorities may timestamp what the plugin seals | `trust`                             |
 | `allowCertify` | Let a first signature be a certification, which sets what stays allowed | `false`                        |
 
 ## Events
