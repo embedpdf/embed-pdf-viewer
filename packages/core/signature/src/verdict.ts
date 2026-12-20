@@ -136,9 +136,10 @@ export interface SignatureVerdict {
   /**
    * Whether a certificate between the signer and your anchor was withdrawn by
    * `validationTime`, from the answers the file holds: its validation data, and what its
-   * signatures carry. `revoked` only on proof, and then `summary` is `invalid`. `unknown` when
-   * the signer isn't trusted, or when some certificate has no answer that speaks for that
-   * time; it never changes `summary`.
+   * signatures carry. `revoked` only on proof, and then `summary` is `invalid`, also for a
+   * signer not trusted because its certificate isn't made for signing. `unknown` when the
+   * signer doesn't lead to a certificate you trust for it, or when some certificate has no
+   * answer that speaks for that time; it never changes `summary`.
    */
   revocation: RevocationVerdict;
   /** Whether a revocation answer contributed to this result. False when no answer was needed. */
@@ -300,8 +301,9 @@ export async function validateWithPool(
       ) {
         return 'indeterminate';
       }
-      // Proof that the certificate was withdrawn by the time it is judged at.
-      if (judgement.trust === 'trusted' && judgement.revocation === 'revoked') return 'invalid';
+      // Proof that the certificate was withdrawn by the time it is judged at: an answer along a
+      // path that holds, whether or not that path vouches for the signer.
+      if (judgement.revocation === 'revoked') return 'invalid';
       return judgement.trust === 'trusted' ? 'valid' : 'valid-untrusted';
     };
     const summary = summaryWith(modifications.verdict);

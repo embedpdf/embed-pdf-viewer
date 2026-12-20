@@ -4,6 +4,10 @@ import * as pkijs from 'pkijs';
 import { ensureEngine, randomPositiveInteger, toArrayBuffer } from '../../src/cms/engine';
 import { OID } from '../../src/cms/oids';
 import { x509Time } from '../../src/cms/time';
+import {
+  revocationExtensionsOf,
+  type TestCertificateAddresses,
+} from '../../src/signers/test-authority';
 import { generateSigningKeyPair, webCryptoSigner, type RawSigner } from '../../src/index';
 
 /** A key pair and its certificate, for building the small hierarchies a trust test needs. */
@@ -59,12 +63,40 @@ function subjectValue(
   return new asn1js.Utf8String({ value: part.value });
 }
 
+/** A key usage bit, by its name in RFC 5280 §4.2.1.3. */
+export type KeyUsageName =
+  | 'digitalSignature'
+  | 'nonRepudiation'
+  | 'keyEncipherment'
+  | 'dataEncipherment'
+  | 'keyAgreement'
+  | 'keyCertSign'
+  | 'cRLSign';
+
+const KEY_USAGE_BIT: Record<KeyUsageName, number> = {
+  digitalSignature: 0x80,
+  nonRepudiation: 0x40,
+  keyEncipherment: 0x20,
+  dataEncipherment: 0x10,
+  keyAgreement: 0x08,
+  keyCertSign: 0x04,
+  cRLSign: 0x02,
+};
+
+/** A key usage with the bits named, without the unused bits after the last of them (DER). */
+function keyUsageOf(names: readonly KeyUsageName[]): asn1js.BitString {
+  const byte = names.reduce((bits, name) => bits | KEY_USAGE_BIT[name], 0);
+  let unusedBits = 0;
+  while (unusedBits < 7 && (byte & (1 << unusedBits)) === 0) unusedBits++;
+  return new asn1js.BitString({ valueHex: new Uint8Array([byte]).buffer, unusedBits });
+}
+
 /**
  * Make a certificate: self-signed, or issued by `issuer`. `ca` makes it a certificate authority
  * (key usage `digitalSignature | keyCertSign`); otherwise its key usage is `digitalSignature`
- * alone, and `ca: null` leaves its basic constraints out. `purposes` adds an extended key usage,
- * critical unless `purposesCritical` is false. `version: 1` makes a certificate with no
- * extensions at all, as X.509 version 1 has none.
+ * alone, and `ca: null` leaves its basic constraints out. `usage` names other key usage bits, or
+ * none at all. `purposes` adds an extended key usage, critical unless `purposesCritical` is
+ * false. `version: 1` makes a certificate with no extensions at all, as X.509 version 1 has none.
  */
 export async function createIdentity(input: {
   /** The subject's common name. Leave it out for a subject without one. */
@@ -74,8 +106,12 @@ export async function createIdentity(input: {
   issuer?: TestIdentity;
   /** Whether it is a certificate authority; null for a certificate without basic constraints. */
   ca?: boolean | null;
+  /** The key usage bits; null for a certificate without a key usage. By default as `ca` says. */
+  usage?: readonly KeyUsageName[] | null;
   purposes?: string[];
   purposesCritical?: boolean;
+  /** Where to ask for the issuer and its revocation answers. */
+  addresses?: TestCertificateAddresses;
   notBefore?: Date;
   notAfter?: Date;
   /** The identity's key. Default RSA 2048. */
@@ -111,9 +147,12 @@ export async function createIdentity(input: {
   cert.notAfter = x509Time(input.notAfter ?? new Date(Date.now() + 365 * DAY));
 
   const basicConstraints = new pkijs.BasicConstraints({ cA: input.ca === true });
-  const keyUsage = input.ca
-    ? new asn1js.BitString({ valueHex: new Uint8Array([0x84]).buffer, unusedBits: 2 })
-    : new asn1js.BitString({ valueHex: new Uint8Array([0x80]).buffer, unusedBits: 7 });
+  const usage =
+    input.usage === undefined
+      ? input.ca
+        ? (['digitalSignature', 'keyCertSign'] as const)
+        : (['digitalSignature'] as const)
+      : input.usage;
   cert.extensions = [
     ...(input.ca === null
       ? []
@@ -125,8 +164,16 @@ export async function createIdentity(input: {
             parsedValue: basicConstraints,
           }),
         ]),
-    new pkijs.Extension({ extnID: OID.keyUsage, critical: true, extnValue: keyUsage.toBER(false) }),
   ];
+  if (usage !== null) {
+    cert.extensions.push(
+      new pkijs.Extension({
+        extnID: OID.keyUsage,
+        critical: true,
+        extnValue: keyUsageOf(usage).toBER(false),
+      }),
+    );
+  }
   if (input.padding) {
     cert.extensions.push(
       new pkijs.Extension({
@@ -164,6 +211,7 @@ export async function createIdentity(input: {
       }),
     );
   }
+  cert.extensions.push(...revocationExtensionsOf(input.addresses));
   if (input.version === 1) delete cert.extensions;
   await cert.subjectPublicKeyInfo.importKey(keys.publicKey);
   await cert.sign(input.issuer?.keys.privateKey ?? keys.privateKey, 'SHA-256');

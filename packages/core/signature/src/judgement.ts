@@ -143,8 +143,9 @@ export async function judge(
       ? await validateChainAmong(reading.internal, trust, at, pool.certificates)
       : // Nothing to judge: the signature's certificates can't be read.
         { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
+    // Asked along every path that holds, also for a signer refused for its own certificate.
     const revocation =
-      chain.status === 'trusted'
+      chain.paths.length > 0
         ? revocationOf(await pathsRevocation(pool, chain.paths, timeOf(at)), at)
         : { status: 'unknown' as const, answered: false, reason: NO_ISSUER };
     judgements.set(reading, {

@@ -31,6 +31,7 @@ import {
   webCryptoSigner,
   type CmsSigner,
   type RawSigner,
+  type RevocationRequest,
   type TrustAnchor,
   type TrustPort,
   type TrustRequest,
@@ -761,6 +762,11 @@ describe('in a signed document', () => {
     };
   }
 
+  const issuerOf = (identity: TestIdentity): Issuer => ({
+    certificate: certificateFromDer(identity.certificate),
+    privateKey: identity.keys.privateKey,
+  });
+
   /** `issuer`'s list of withdrawn certificates, an hour after the signing. */
   const listOf = (issuer: Issuer, withdrawn: { of: Issuer; at: Date }[] = []) =>
     buildCrl({
@@ -886,6 +892,177 @@ describe('in a signed document', () => {
     } finally {
       await doc.close();
     }
+  });
+
+  test("a signer not made for signing isn't trusted, and its timestamp is", async () => {
+    const authority = await createAuthorityRoot('a list root');
+    const server = await createIdentity({
+      commonName: 'a web server',
+      issuer: authority,
+      usage: ['digitalSignature', 'keyEncipherment'],
+      purposes: ['1.3.6.1.5.5.7.3.1'],
+      purposesCritical: false,
+    });
+    const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+    try {
+      await sign(doc, { field, key: server.signer, timestampAuthority: stamping });
+      const [verdict] = await validateSignatures(doc, {
+        trust: trustedCertificates([
+          { certificate: authority.certificate },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]),
+      });
+      expect(verdict).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'not-for-signing',
+        trustReason: expect.stringContaining('extended key usage'),
+        trustedThrough: null,
+        path: null,
+        summary: 'valid-untrusted',
+      });
+      expect(verdict!.timestamp).toMatchObject({ trust: 'trusted', trustProblem: null });
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('a signer not made for signing is still asked about along its path: withdrawn is invalid', async () => {
+    const root = await createIdentity({
+      commonName: 'a list root',
+      ca: true,
+      usage: ['digitalSignature', 'keyCertSign', 'cRLSign'],
+      notBefore: daysAgo(30),
+    });
+    const server = await createIdentity({
+      commonName: 'a web server',
+      issuer: root,
+      usage: ['digitalSignature', 'keyEncipherment'],
+      purposes: ['1.3.6.1.5.5.7.3.1'],
+      purposesCritical: false,
+    });
+    const trust = trustedCertificates([
+      { certificate: root.certificate },
+      { certificate: clock.certificate, uses: ['timestamps'] },
+    ]);
+    for (const withdrawn of [false, true]) {
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+      try {
+        await sign(doc, { field, key: server.signer, timestampAuthority: stamping });
+        await doc.signatures.addValidationInfo({
+          crls: [
+            await listOf(
+              issuerOf(root),
+              withdrawn ? [{ of: issuerOf(server), at: after(-HOUR) }] : [],
+            ),
+          ],
+        });
+        const [verdict] = await validateSignatures(doc, { trust });
+        expect(verdict, `withdrawn: ${withdrawn}`).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'not-for-signing',
+          path: null,
+          revocation: withdrawn ? 'revoked' : 'good',
+          revocationAnswered: true,
+          summary: withdrawn ? 'invalid' : 'valid-untrusted',
+          longTerm: { enabled: false },
+        });
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
+  describe('checking a withdrawal through a revocation source', () => {
+    const addresses = {
+      issuer: 'https://issuer.example/authority.cer',
+      crl: 'https://issuer.example/withdrawn.crl',
+    };
+    const server = { purposes: ['1.3.6.1.5.5.7.3.1'], purposesCritical: false };
+    let anchor: TestIdentity;
+    let issuer: TestIdentity;
+
+    beforeAll(async () => {
+      anchor = await createAuthorityRoot('root', undefined, { notBefore: daysAgo(30) });
+      issuer = await createIdentity({
+        commonName: 'issuer',
+        issuer: anchor,
+        ca: true,
+        usage: ['digitalSignature', 'keyCertSign', 'cRLSign'],
+        notBefore: daysAgo(20),
+      });
+    });
+
+    test.each([
+      { name: 'a signing certificate', profile: {}, trusted: true },
+      { name: 'a server certificate', profile: server },
+      { name: 'an encryption certificate', profile: { usage: ['keyEncipherment'] as const } },
+      { name: 'a server with a missing issuer', profile: server, missingIssuer: true },
+      {
+        name: 'a server with a stored list and a missing issuer',
+        profile: server,
+        missingIssuer: true,
+        stored: true,
+      },
+    ])(
+      'a withdrawal makes $name invalid',
+      async ({ name, profile, trusted, missingIssuer, stored }) => {
+        const signer = await createIdentity({ commonName: name, issuer, addresses, ...profile });
+        const key = { ...signer.signer, certificateChain: [signer.certificate] };
+        const trust = trustedCertificates([
+          { certificate: missingIssuer ? anchor.certificate : issuer.certificate },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]);
+        const chain = await validateChain(await signatureBy(signer), trust);
+        expect(chain.withoutIssuer).toEqual(missingIssuer ? signer.certificate : undefined);
+        const list = await listOf(issuerOf(issuer), [{ of: issuerOf(signer), at: after(-HOUR) }]);
+        const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+        try {
+          await sign(doc, { field, key, timestampAuthority: stamping });
+          if (stored) await doc.signatures.addValidationInfo({ crls: [list] });
+          const asked: RevocationRequest[] = [];
+          const [verdict] = await validateSignatures(doc, {
+            trust,
+            revocation: {
+              async fetch(request) {
+                asked.push(request);
+                if (request.kind === 'issuer') return issuer.certificate;
+                if (request.kind === 'crl') return list;
+                throw new Error('unexpected OCSP request');
+              },
+            },
+          });
+          expect(asked).toEqual([
+            ...(missingIssuer ? [{ kind: 'issuer', url: addresses.issuer }] : []),
+            ...(stored ? [] : [{ kind: 'crl', url: addresses.crl }]),
+          ]);
+          expect(verdict).toMatchObject({
+            trust: trusted ? 'trusted' : 'untrusted',
+            trustProblem: trusted ? null : 'not-for-signing',
+            revocation: 'revoked',
+            revocationAnswered: true,
+            summary: 'invalid',
+            persistedSummary: 'invalid',
+            longTerm: { enabled: false },
+          });
+          if (!trusted) {
+            expect(verdict!.path).toBeNull();
+            expect(verdict!.trustedThrough).toBeNull();
+          }
+        } finally {
+          await doc.close();
+        }
+      },
+    );
+
+    test('a certificate refused for timestamping needs no issuer lookup', async () => {
+      const clock = await createIdentity({ commonName: 'clock', issuer, addresses, ...server });
+      const judgement = await authorityTrust(
+        { ...clock, signer: { ...clock.signer, certificateChain: [clock.certificate] } },
+        trustedCertificates([{ certificate: anchor.certificate }]),
+      );
+      expect(judgement.problem).toBe('not-for-timestamping');
+      expect(judgement.withoutIssuer).toBeUndefined();
+    });
   });
 
   test('a port that rejects: the check resolves, and every other fact stands', async () => {
