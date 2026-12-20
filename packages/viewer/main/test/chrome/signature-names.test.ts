@@ -2,14 +2,16 @@
  * The name rows of the signature inspector: the certificate's name first, called the signer's
  * only when the signature is valid, and the certificate holder's in every other case; the name
  * the file states under it, when it differs; that name alone when no certificate can be read;
- * and for a document timestamp, its authority's by the same rule.
+ * and for a document timestamp, its authority's by the same rule. The name under the time of a
+ * signature's own timestamp follows that rule too: it is said only when that timestamp is valid.
  */
 import { describe, expect, it } from 'vitest';
 
-import { nameRowsOf } from '../../../chrome/src/ui/signature-names';
+import { nameRowsOf, timestampAuthorityOf } from '../../../chrome/src/ui/signature-names';
 
 type Signature = Parameters<typeof nameRowsOf>[0];
 type Verdict = NonNullable<Parameters<typeof nameRowsOf>[1]>;
+type Timestamp = NonNullable<Parameters<typeof timestampAuthorityOf>[1]>;
 
 /** A signature whose file states `name` as its signer. */
 const stating = (name: string | null, kind: Signature['kind'] = 'signature'): Signature => ({
@@ -22,6 +24,12 @@ const verdictOf = (signerName: string | null, summary: Verdict['summary'] = 'val
   signerName,
   summary,
 });
+
+/** A timestamp whose authority's certificate is named `authorityName`: valid unless said otherwise. */
+const stampedBy = (
+  authorityName: string | null,
+  summary: Timestamp['summary'] = 'valid',
+): Timestamp => ({ authorityName, summary });
 
 describe('nameRowsOf', () => {
   it('names the signer of a valid signature by the certificate, as who signed', () => {
@@ -141,6 +149,51 @@ describe('nameRowsOf', () => {
     expect(nameRowsOf(stating('Acme Limited'), certificate)).toEqual([
       { kind: 'signed-by', name: 'ACME  Ltd' },
       { kind: 'stated-in-pdf', name: 'Acme Limited' },
+    ]);
+  });
+});
+
+describe('timestampAuthorityOf', () => {
+  const signature = stating('Ada Lovelace');
+
+  it('names the authority of a signature’s timestamp when that timestamp is valid', () => {
+    expect(timestampAuthorityOf(signature, stampedBy('Acme Timestamps'))).toBe('Acme Timestamps');
+  });
+
+  it('names nobody when the authority is not trusted', () => {
+    // Anyone can make a certificate that carries an authority's name.
+    const untrusted = stampedBy('Acme Timestamps', 'valid-untrusted');
+    expect(timestampAuthorityOf(signature, untrusted)).toBeNull();
+  });
+
+  it('names nobody when the timestamp fails its check, or could not be checked', () => {
+    for (const summary of ['invalid', 'indeterminate'] as const) {
+      expect(timestampAuthorityOf(signature, stampedBy('Acme Timestamps', summary))).toBeNull();
+    }
+  });
+
+  it('names nobody when a trusted authority’s certificate was withdrawn', () => {
+    // What the engine says of a trusted authority whose certificate was withdrawn.
+    const withdrawn = {
+      authorityName: 'Acme Timestamps',
+      trust: 'trusted',
+      cryptography: 'valid',
+      revocation: 'revoked',
+      summary: 'invalid',
+    } as const;
+    expect(timestampAuthorityOf(signature, withdrawn)).toBeNull();
+  });
+
+  it('names nobody without a timestamp, or when the authority’s certificate has no name', () => {
+    expect(timestampAuthorityOf(signature, null)).toBeNull();
+    expect(timestampAuthorityOf(signature, stampedBy(null))).toBeNull();
+  });
+
+  it('names nobody under a document timestamp’s time: its first row has the name', () => {
+    const timestamp = stating(null, 'timestamp');
+    expect(timestampAuthorityOf(timestamp, stampedBy('Acme Timestamps'))).toBeNull();
+    expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps'))).toEqual([
+      { kind: 'timestamp-authority', name: 'Acme Timestamps' },
     ]);
   });
 });

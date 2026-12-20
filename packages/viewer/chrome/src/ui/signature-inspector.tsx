@@ -26,7 +26,7 @@ import {
 } from '@embedpdf/react/signature';
 import { useFormatLocale } from '../format-locale';
 import { Icon } from './icons';
-import { nameRowsOf, type SignatureNameRow } from './signature-names';
+import { nameRowsOf, timestampAuthorityOf, type SignatureNameRow } from './signature-names';
 
 const verdictKey = (verdict: SignatureVerdict | null): string =>
   !verdict
@@ -151,8 +151,9 @@ export function SignatureInspector() {
   const summary = verdict?.summary ?? null;
   const modifications = verdict?.modifications.verdict ?? null;
   // The time an authority vouches for, beside the one the signer claims: toned by whether the
-  // token holds and its authority is trusted.
+  // token holds and its authority is trusted. The authority's name shows under it when both do.
   const timestamp = verdict?.timestamp ?? null;
+  const timestampAuthority = timestampAuthorityOf(dto, timestamp);
   const row = (label: string, value: string, className = 'text-fg') => (
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <span className="text-fg-muted">{label}</span>
@@ -199,9 +200,8 @@ export function SignatureInspector() {
               <span className={tone(timestamp.summary)}>
                 {timestamp.stampedAt ? dateTime(timestamp.stampedAt, locale) : '—'}
               </span>
-              {/* A document timestamp's first row has this name. */}
-              {timestamp.authorityName && dto.kind !== 'timestamp' ? (
-                <span className="text-fg-muted block">{timestamp.authorityName}</span>
+              {timestampAuthority ? (
+                <span className="text-fg-muted block">{timestampAuthority}</span>
               ) : null}
             </span>
           </div>

@@ -3,7 +3,9 @@
  * signed, as "Signed by" when the signature is valid and as "Certificate holder" in every other
  * case, such as a signer the app does not trust or a file changed after signing; the name the
  * file states shows under it when it differs; and a document timestamp is named by its
- * authority, once, by the same rule. Each label is in the language the viewer speaks.
+ * authority, once, by the same rule. Each label is in the language the viewer speaks. The
+ * authority's name under the time of a signature's own timestamp follows the rule too: it
+ * shows only when that timestamp is valid, and the time shows in every case.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -117,19 +119,38 @@ const stamped = async (tab: Page): Promise<void> => {
   await tab.evaluate(() => window.element.viewer.get('signature').validate());
 };
 
+/** One change to the signed file's bytes: the text to find, and the text to write over it. */
+interface Change {
+  readonly find: string;
+  readonly write: string;
+}
+
+/** A change to a signed byte: the first letter of the name the file states. */
+const STATED_NAME: Change = { find: 'Ada Lovelace', write: 'Bda Lovelace' };
+
 /**
- * Open the signed file beside itself with one signed byte changed, in the name the file states,
- * and check its signatures.
+ * A change to the signature's own timestamp token, which the signature does not cover: the last
+ * digit of the policy the test authority stamps under (1.3.6.1.4.1.57264.1.1), in the hex the
+ * file holds the token in. The token signs its policy, so the token fails its check and the
+ * signature still holds.
  */
-const openChanged = async (tab: Page): Promise<void> => {
-  await tab.evaluate(async () => {
+const TIMESTAMP_TOKEN: Change = {
+  find: '060a2b0601040183bf300101',
+  write: '060a2b0601040183bf300102',
+};
+
+/** Open the signed file beside itself with one change to its bytes, and check its signatures. */
+const openChanged = async (tab: Page, change: Change = STATED_NAME): Promise<void> => {
+  await tab.evaluate(async ({ find, write }) => {
     const { documents } = window.element.viewer;
     const bytes: Uint8Array = await documents.download();
-    const at = new TextDecoder('latin1').decode(bytes).indexOf('Ada Lovelace');
-    if (at < 0) throw new Error('the signed file does not state the name as text');
-    bytes[at] = 'B'.charCodeAt(0);
+    // Hex is the same text in either case.
+    const text = new TextDecoder('latin1').decode(bytes).toLowerCase();
+    const at = text.indexOf(find.toLowerCase());
+    if (at < 0) throw new Error(`the signed file does not hold "${find}"`);
+    bytes.set(new TextEncoder().encode(write), at);
     await documents.open({ kind: 'bytes', id: 'changed', bytes }, { name: 'Changed' });
-  });
+  }, change);
   await waitForDocument(tab);
   await frames(tab);
   await tab.evaluate(() => window.element.viewer.get('signature').validate());
@@ -163,6 +184,20 @@ const nameRows = (tab: Page): Promise<string[][]> =>
       ...[...row.children].map((cell) => cell.textContent ?? ''),
     ]),
   );
+
+/**
+ * The inspector's "Timestamp" row: the time it shows, then the name under it when it shows one.
+ * Null when the inspector has no such row.
+ */
+const timestampRow = (tab: Page): Promise<string[] | null> =>
+  tab.evaluate(() => {
+    const labels = [...window.element.shadowRoot!.querySelectorAll('span')];
+    const value = labels.find((label) => label.textContent === 'Timestamp')?.nextElementSibling;
+    return value ? [...value.children].map((line) => line.textContent ?? '') : null;
+  });
+
+/** A time as the inspector writes it, in the viewer's format language. */
+const shownTime = (iso: string): string => new Date(iso).toLocaleString('en-US');
 
 describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the viewer', () => {
   let host: ViewerHost;
@@ -266,6 +301,9 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the view
     ]);
     const text = await tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
     expect(text.split('Test Timestamp Authority')).toHaveLength(2);
+    // Its "Timestamp" row has the time alone: the first row has the name.
+    const { timestamp } = await verdictAt(tab, 1);
+    expect(await timestampRow(tab)).toEqual([shownTime(timestamp.stampedAt)]);
     await tab.close();
   });
 
@@ -308,5 +346,67 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the view
       ['certificate-holder', 'Certificate holder', 'Test Timestamp Authority'],
     ]);
     await tab.close();
+  });
+
+  describe('the authority under the time of a signature’s own timestamp', () => {
+    it('shows when the timestamp is valid', async () => {
+      const tab = await open();
+      await sign(tab);
+      const { timestamp } = await verdictAt(tab, 0);
+      expect(timestamp).toMatchObject({
+        summary: 'valid',
+        authorityName: 'Test Timestamp Authority',
+      });
+
+      await inspect(tab, 0, 'signed-by');
+      expect(await timestampRow(tab)).toEqual([
+        shownTime(timestamp.stampedAt),
+        'Test Timestamp Authority',
+      ]);
+      await tab.close();
+    });
+
+    it('does not show when the authority is not trusted: the time stands alone', async () => {
+      const tab = await open();
+      await sign(tab);
+      // The same timestamp, read by an app that does not trust its authority.
+      await tab.evaluate(async () => {
+        window.distrustTimestamps = true;
+        await window.element.viewer.get('signature').validate();
+      });
+      const verdict = await verdictAt(tab, 0);
+      expect(verdict.summary).toBe('valid');
+      expect(verdict.timestamp).toMatchObject({
+        summary: 'valid-untrusted',
+        authorityName: 'Test Timestamp Authority',
+      });
+
+      await inspect(tab, 0, 'signed-by');
+      expect(await timestampRow(tab)).toEqual([shownTime(verdict.timestamp.stampedAt)]);
+      const text = await tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
+      expect(text).not.toContain('Test Timestamp Authority');
+      await tab.close();
+    });
+
+    it('does not show when the timestamp fails its check: the time stands alone', async () => {
+      const tab = await open();
+      await sign(tab);
+      await openChanged(tab, TIMESTAMP_TOKEN);
+      const verdict = await verdictAt(tab, 0);
+      // The signature holds without its timestamp.
+      expect(verdict.summary).toBe('valid');
+      expect(verdict.timestamp).toMatchObject({
+        summary: 'invalid',
+        cryptography: 'invalid',
+        trust: 'trusted',
+        authorityName: 'Test Timestamp Authority',
+      });
+
+      await inspect(tab, 0, 'signed-by');
+      expect(await timestampRow(tab)).toEqual([shownTime(verdict.timestamp.stampedAt)]);
+      const text = await tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
+      expect(text).not.toContain('Test Timestamp Authority');
+      await tab.close();
+    });
   });
 });
