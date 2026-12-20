@@ -91,7 +91,7 @@ export class App {
   protected readonly hint = computed(() => {
     // Ada's signature, once she signs: the agreement already carries Lanternfield's.
     const signed = this.signature.signatures().find((each) => each.fieldName === 'approval');
-    if (signed) return `The field is signed by ${signed.signer.name}`;
+    if (signed) return 'The field is signed';
     if (this.stamp.armedAsset())
       return 'Click the empty field to sign it, or anywhere else to place it';
     if (this.mark()) return 'Arm the signature, then click where it goes';

@@ -18,6 +18,7 @@ import { withInteraction } from '@embedpdf/angular/interaction';
 import { EpdfAnnotation, EpdfAnnotationLayer, withAnnotation } from '@embedpdf/angular/annotation';
 import { EpdfForm, toFieldRef, withForm } from '@embedpdf/angular/form';
 import { EpdfSignature, withSignature } from '@embedpdf/angular/signature';
+import type { SignatureVerdict } from '@embedpdf/angular/signature';
 import { cloudEngine } from '@cloudpdf/engine';
 
 const engine = cloudEngine();
@@ -33,6 +34,13 @@ const agreement: OpenInput = { kind: 'grant', grant: 'shr_G5GcxJeEBa2IiwIs0DCNru
 
 // Lanternfield's signature field, signed before the agreement was sent.
 const PROVIDER = toFieldRef('provider');
+
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
 
 // Two edits after an approval signature: a comment keeps it valid, a new form field breaks it.
 @Component({
@@ -99,9 +107,7 @@ export class App {
   );
   protected readonly status = computed(() => {
     const signed = this.signed();
-    return signed
-      ? `Signed by ${signed.signer.name}: ${signed.verdict?.summary ?? 'checking…'}`
-      : 'Opening…';
+    return signed ? whoSigned(signed.verdict) : 'Opening…';
   });
   protected readonly warning = signal<string | null>(null);
   protected readonly made = signal({ comment: false, field: false });

@@ -19,6 +19,7 @@ import { withInteraction } from '@embedpdf/angular/interaction';
 import { EpdfForm, EpdfFormLayer, toFieldRef, withForm } from '@embedpdf/angular/form';
 import { EpdfStamp, withStamp } from '@embedpdf/angular/stamp';
 import { createTestSigner, EpdfSignature, withSignature } from '@embedpdf/angular/signature';
+import type { SignatureVerdict } from '@embedpdf/angular/signature';
 import { cloudEngine } from '@cloudpdf/engine';
 import { localEngine } from '@embedpdf/engine';
 
@@ -29,6 +30,13 @@ const assetEngine = localEngine();
 const signer = createTestSigner({ commonName: 'Ada Lovelace' });
 
 const agreement: OpenInput = { kind: 'grant', grant: 'shr_G5GcxJeEBa2IiwIs0DCNruCL' };
+
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
 
 // A mark's button: its picture once there is one, its label until then.
 @Component({
@@ -123,7 +131,7 @@ export class App {
     if (!this.person() || !this.field()) return 'Getting ready…';
     if (error) return error;
     if (this.signature.busy()) return 'Signing…';
-    if (signed) return `Signed by ${signed.signer.name}: ${signed.verdict?.summary ?? 'checking…'}`;
+    if (signed) return whoSigned(signed.verdict);
     if (this.signature.target()) return 'Now pick the signature';
     return 'Click the field, or pick the signature';
   });

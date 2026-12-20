@@ -6,6 +6,7 @@
   import { onMount } from 'svelte';
   import { useForm, useFormState, type FormField } from '@embedpdf/svelte/form';
   import { useSignature, useSignatureState } from '@embedpdf/svelte/signature';
+  import type { SignatureVerdict } from '@embedpdf/svelte/signature';
   import { keys, people, signers, type Signer } from './people';
 
   let { person, onHandOver }: { person: Signer; onHandOver: (() => void) | null } = $props();
@@ -21,6 +22,13 @@
 
   /** What a person reads a field as: its tooltip. */
   const nameOf = (field: FormField) => field.alternateName ?? field.name;
+
+  // Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+  const whoSigned = (verdict: SignatureVerdict | null) => {
+    if (!verdict) return 'Signed, checking…';
+    const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+    return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+  };
 
   // The signer starts: the app fills in what it knows, their name and today's date.
   onMount(() => {
@@ -62,9 +70,7 @@
   <!-- Nothing left for this person to sign: they finished, and their fields are final. -->
   <div class="toolbar">
     <output class="readout">
-      {signatureState.signatures
-        .map((each) => `${each.signer?.name}: ${each.verdict?.summary ?? 'checking…'}`)
-        .join(' · ')}
+      {signatureState.signatures.map((each) => whoSigned(each.verdict)).join(' · ')}
     </output>
     {#if onHandOver}
       <button type="button" class="button" onclick={onHandOver}>Hand over to Ada Lovelace</button>

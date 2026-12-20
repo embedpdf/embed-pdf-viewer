@@ -32,6 +32,14 @@ export const OID = {
   /** id-kp-timeStamping: the purpose a timestamp authority's certificate carries (RFC 3161 §2.3). */
   timeStamping: '1.3.6.1.5.5.7.3.8',
   commonName: '2.5.4.3',
+  /** A name's own `serialNumber` attribute (X.520), which is not a certificate's serial number. */
+  nameSerialNumber: '2.5.4.5',
+  countryName: '2.5.4.6',
+  localityName: '2.5.4.7',
+  organizationName: '2.5.4.10',
+  organizationalUnitName: '2.5.4.11',
+  /** `emailAddress` (PKCS #9): an email address inside a name. */
+  emailAddress: '1.2.840.113549.1.9.1',
   /** Where a certificate says its issuer answers about it: OCSP, and the issuer's own certificate. */
   authorityInfoAccess: '1.3.6.1.5.5.7.1.1',
   accessOcsp: '1.3.6.1.5.5.7.48.1',

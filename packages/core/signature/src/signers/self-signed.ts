@@ -92,14 +92,60 @@ async function buildSelfSignedCertificate(
   return new Uint8Array(cert.toSchema(true).toBER(false));
 }
 
+/**
+ * The parts of a certificate's subject: the name of its holder (RFC 5280 §4.1.2.6). A part is
+ * `null` when the subject has none, and the first one when the subject gives it more than once.
+ */
+export interface CertificateSubject {
+  readonly commonName: string | null;
+  readonly organization: string | null;
+  readonly organizationalUnit: string | null;
+  /** The two-letter country code. */
+  readonly country: string | null;
+  readonly locality: string | null;
+  /**
+   * The subject's own `emailAddress` attribute. An address the certificate carries only as an
+   * alternative name is not read.
+   */
+  readonly email: string | null;
+  /**
+   * The subject's `serialNumber` attribute, which tells apart two holders of one name: a
+   * company's registration number, for example. It is not the certificate's serial number.
+   */
+  readonly serialNumber: string | null;
+}
+
+/** The parts of a DER certificate's subject, by name. Throws when `der` is not a certificate. */
+export function certificateSubject(der: Uint8Array): CertificateSubject {
+  ensureEngine();
+  const { typesAndValues } = pkijs.Certificate.fromBER(toArrayBuffer(der)).subject;
+  const part = (type: string): string | null => {
+    const attribute = typesAndValues.find((entry) => entry.type === type);
+    const value = attribute?.value as { valueBlock?: { value?: unknown } } | undefined;
+    const text = value?.valueBlock?.value;
+    return typeof text === 'string' && text.length > 0 ? text : null;
+  };
+  return {
+    commonName: part(OID.commonName),
+    organization: part(OID.organizationName),
+    organizationalUnit: part(OID.organizationalUnitName),
+    country: part(OID.countryName),
+    locality: part(OID.localityName),
+    email: part(OID.emailAddress),
+    serialNumber: part(OID.nameSerialNumber),
+  };
+}
+
 /** The subject common name of a DER certificate, or null when it has none. */
 export function certificateCommonName(der: Uint8Array): string | null {
-  ensureEngine();
-  const copy = new Uint8Array(der.byteLength);
-  copy.set(der);
-  const cert = pkijs.Certificate.fromBER(copy.buffer);
-  const cn = cert.subject.typesAndValues.find((entry) => entry.type === OID.commonName);
-  const value = cn?.value as { valueBlock?: { value?: unknown } } | undefined;
-  const text = value?.valueBlock?.value;
-  return typeof text === 'string' && text.length > 0 ? text : null;
+  return certificateSubject(der).commonName;
+}
+
+/**
+ * The one name a DER certificate's holder goes by: the subject's common name, or its
+ * organization when it has no common name. Null when it has neither.
+ */
+export function holderNameOf(der: Uint8Array): string | null {
+  const subject = certificateSubject(der);
+  return subject.commonName ?? subject.organization;
 }

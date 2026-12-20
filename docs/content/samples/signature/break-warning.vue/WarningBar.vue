@@ -5,9 +5,17 @@ import { useStage } from '@embedpdf/vue/stage';
 import { useAnnotation } from '@embedpdf/vue/annotation';
 import { toFieldRef, useForm, useFormState } from '@embedpdf/vue/form';
 import { useSignature, useSignatureEvent, useSignatureState } from '@embedpdf/vue/signature';
+import type { SignatureVerdict } from '@embedpdf/vue/signature';
 
 // Lanternfield's signature field, signed before the agreement was sent.
 const PROVIDER = toFieldRef('provider');
+
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
 
 const annotation = useAnnotation();
 const form = useForm();
@@ -84,13 +92,7 @@ async function addField() {
     <button type="button" class="button" :disabled="!signed || made.field" @click="addField">
       Add a form field
     </button>
-    <output class="readout">
-      {{
-        signed
-          ? `Signed by ${signed.signer.name}: ${signed.verdict?.summary ?? 'checking…'}`
-          : 'Opening…'
-      }}
-    </output>
+    <output class="readout">{{ signed ? whoSigned(signed.verdict) : 'Opening…' }}</output>
     <output v-if="warning" class="warning">{{ warning }}</output>
   </div>
 </template>
