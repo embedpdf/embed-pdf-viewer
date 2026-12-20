@@ -15,7 +15,6 @@ import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import type { TrustPort } from '../src/kernel';
 import {
   dist,
   frames,
@@ -44,6 +43,7 @@ const MARK = readFileSync(
  * - `gap`: the stranger, and a list that couldn't load, "Partner list".
  * - `itself`: a certificate that signed itself, which also signs.
  * - `none`: no `trust`.
+ * - `switchable`: as `named`, with a validator failure while `window.breakCheck` is set.
  * - `held`: as `named`, once the test calls `window.release()`.
  *
  * `?locale=` is the viewer's language.
@@ -105,9 +105,28 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
     }),
     itself: trustedCertificates([{ certificate: own.certificate }]),
     none: null,
+    switchable: {
+      anchors: async () => [],
+      trustAnchors: async (request) => {
+        const answer = await named.trustAnchors(request);
+        if (!window.breakCheck) return answer;
+        // A rejected source is a gap. Interrupt the validator itself after the source answers.
+        return {
+          ...answer,
+          anchors: answer.anchors.map((anchor) => ({
+            ...anchor,
+            get uses() {
+              window.checkInterrupted = true;
+              throw new Error('validation interrupted');
+            },
+          })),
+        };
+      },
+    },
     held: {
       anchors: async () => [],
       trustAnchors: async (request) => {
+        window.newTrustRequested = true;
         await released;
         return named.trustAnchors(request);
       },
@@ -138,6 +157,9 @@ declare global {
     mark: { source: Uint8Array };
     trusts: Record<string, unknown>;
     release: () => void;
+    breakCheck?: boolean;
+    checkInterrupted?: boolean;
+    newTrustRequested?: boolean;
   }
 }
 
@@ -384,30 +406,10 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         expect((await inspect(tab)).headline).toBe('valid-untrusted');
         await panelRow(tab);
         await tab.evaluate(() => {
-          const signature = window.element.viewer.get('signature');
-          const named = window.trusts.named as TrustPort;
-          let fail = true;
-          window.release = () => {
-            fail = false;
-          };
-          // A source that rejects is an ordinary gap. Fail inside the check itself.
-          const trust: TrustPort = {
-            anchors: async () => [],
-            trustAnchors: async (request) => {
-              const answer = await named.trustAnchors!(request);
-              if (!fail) return answer;
-              return {
-                ...answer,
-                anchors: answer.anchors.map((anchor) => ({
-                  ...anchor,
-                  get uses(): never {
-                    throw new Error('validation interrupted');
-                  },
-                })),
-              };
-            },
-          };
-          signature.updateSettings({ trust });
+          window.breakCheck = true;
+          window.element.viewer
+            .get('signature')
+            .updateSettings({ trust: window.trusts.switchable });
         });
         await tab.waitForFunction(() =>
           window.element.viewer.get('signature').hasValidationFailed(),
@@ -420,7 +422,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         });
         expect(await panelRow(tab)).toEqual({ kind: null, text: 'Validation failed' });
         await tab.evaluate(() => {
-          window.release();
+          window.breakCheck = false;
           const root = window.element.shadowRoot!;
           const card = root.querySelector('[data-signature-trust]')!.parentElement!.parentElement!;
           [...card.querySelectorAll('button')]
@@ -432,6 +434,85 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         );
         expect(await inspect(tab)).toMatchObject({ headline: 'valid', source: 'Acme seal' });
         expect(await panelRow(tab)).toEqual({ kind: 'valid', text: 'Valid' });
+      } finally {
+        await tab.close();
+      }
+    });
+
+    it('shows validation in progress after the first check failed and trust changed', async () => {
+      const tab = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+      try {
+        await tab.goto(host.origin + '/trust.html?trust=switchable');
+        await waitForDocument(tab);
+        await frames(tab);
+        await tab.evaluate(() => {
+          window.breakCheck = true;
+        });
+        await expect(sign(tab)).rejects.toThrow(/validation interrupted/);
+        await tab.waitForFunction(() =>
+          window.element.viewer.get('signature').hasValidationFailed(),
+        );
+        await panelRow(tab);
+        await inspect(tab);
+        await tab.waitForFunction(() =>
+          window.element.shadowRoot!.textContent?.includes('Validation failed'),
+        );
+        await tab.evaluate(() =>
+          window.element.viewer.get('signature').updateSettings({ trust: window.trusts.held }),
+        );
+        await tab.waitForFunction(() => window.newTrustRequested);
+        expect.soft((await inspect(tab)).headlineText).toBe('Validating…');
+        expect.soft((await panelRow(tab)).text).toBe('Validating…');
+        await tab.evaluate(() => window.release());
+        await tab.waitForFunction(
+          () =>
+            window.element.viewer.get('signature').getVerdict({ kind: 'fqn', name: 'sig' })
+              ?.summary === 'valid',
+        );
+        expect((await inspect(tab)).headline).toBe('valid');
+      } finally {
+        await tab.close();
+      }
+    });
+
+    it('hides the previous verdict when validation after a forbidden edit fails', async () => {
+      const tab = await open('?trust=switchable');
+      try {
+        expect((await inspect(tab)).headline).toBe('valid');
+        await panelRow(tab);
+        await tab.evaluate(async () => {
+          const viewer = window.element.viewer;
+          window.breakCheck = true;
+          await viewer.get('form').create({
+            kind: 'text',
+            name: 'purchase_order',
+            widgets: [
+              {
+                page: viewer.documents.getPage(0).ref,
+                rect: { x: 40, y: 80, width: 120, height: 20 },
+              },
+            ],
+          });
+        });
+        await tab.waitForFunction(() => window.checkInterrupted);
+        await frames(tab);
+        expect
+          .soft(
+            await tab.evaluate(() => window.element.viewer.get('signature').hasValidationFailed()),
+          )
+          .toBe(true);
+        expect.soft((await inspect(tab)).headlineText).toBe('Validation failed');
+        expect.soft((await panelRow(tab)).text).toBe('Validation failed');
+        const retried = await tab.evaluate(async () => {
+          window.breakCheck = false;
+          const [result] = await window.element.viewer.get('signature').validate();
+          return {
+            summary: result.summary,
+            persisted: result.persistedSummary,
+            predicted: result.invalidationPredicted,
+          };
+        });
+        expect(retried).toEqual({ summary: 'invalid', persisted: 'valid', predicted: true });
       } finally {
         await tab.close();
       }

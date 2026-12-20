@@ -13,8 +13,8 @@
  *
  * Under the signer's answer: the source that vouches for a trusted signer,
  * each source that couldn't answer, and the certificates from the signer's
- * to the one trusted. While a change of `trust` is being checked, it shows
- * "Validating…" and nothing of the verdict judged before it.
+ * to the one trusted. After an edit or trust change, the popover shows "Validating…"
+ * until the result arrives, or offers a retry if the check fails.
  */
 import { useEffect, useState } from 'react';
 import { Anchored } from '@embedpdf/react/anchored';
@@ -139,7 +139,7 @@ export function SignatureInspector() {
   // Re-render when the signatures are read, and when one or its verdict changes.
   const status = useSignatureState((state) => state.status);
   useSignatureState((state) => state.signatures);
-  // After a change of `trust`, the verdict at hand is the old one's: none is shown until the new.
+  // Keep the previous verdict hidden after an edit or trust change, including on failure.
   const pending = useSignatureState((state) => state.verdictsPending);
   const failed = useSignatureState((state) => state.validationFailed);
   const [validating, setValidating] = useState(false);
@@ -166,7 +166,14 @@ export function SignatureInspector() {
 
   // Open on a field never validated: judge it now.
   useEffect(() => {
-    if (!surface.isOpen || !dto?.signed || signature.listVerdicts()) return;
+    if (
+      !surface.isOpen ||
+      !dto?.signed ||
+      signature.listVerdicts() ||
+      signature.hasPendingVerdicts() ||
+      signature.hasValidationFailed()
+    )
+      return;
     revalidate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface.isOpen, dto?.index]);
@@ -324,7 +331,7 @@ export function SignatureInspector() {
             ) : null}
           </div>
         ) : null}
-        {verdict?.revocation === 'good' && verdict.revocationChecked
+        {verdict?.revocation === 'good' && verdict.revocationAnswered
           ? row(t('demo.inspectRevocation'), t('demo.revocationGood'))
           : verdict?.revocation === 'revoked'
             ? row(t('demo.inspectRevocation'), t('demo.revocationRevoked'), 'text-red-600')

@@ -313,7 +313,7 @@ function DocumentSignatures() {
   const snapshot = useSelector(SignatureToken, (capability) => capability.getSnapshot());
   const signed = useSignatureState((state) => state.signatures);
   const target = useSignatureState((state) => state.target);
-  // After a change of `trust`, the verdicts at hand are the old one's: none is shown until the new.
+  // Keep previous verdicts hidden after an edit or trust change, including on failure.
   const pending = useSignatureState((state) => state.verdictsPending);
   const failed = useSignatureState((state) => state.validationFailed);
   const [validating, setValidating] = useState(false);
@@ -321,7 +321,7 @@ function DocumentSignatures() {
   const verdictOf = (dto: Signature) =>
     pending ? null : (signed.find((entry) => entry.index === dto.index)?.verdict ?? null);
   // What a signed row says: its verdict's headline, the same one the inspector leads with,
-  // "Signed" until the signature is checked, and "Validating…" while a change of `trust` is.
+  // "Signed" before a check, "Validating…" while waiting, or a failure the user can retry.
   const verdictLabel = (verdict: SignatureVerdict | null): string =>
     t(
       verdict
