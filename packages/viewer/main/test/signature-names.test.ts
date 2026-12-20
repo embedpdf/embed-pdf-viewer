@@ -303,8 +303,17 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the view
     expect(await nameRows(tab)).toEqual([
       ['timestamp-authority', 'Timestamp authority', 'Test Timestamp Authority'],
     ]);
-    const text = await tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
-    expect(text.split('Test Timestamp Authority')).toHaveLength(2);
+    const { text, source } = await tab.evaluate(() => {
+      const root = window.element.shadowRoot!;
+      return {
+        text: root.textContent ?? '',
+        source: root.querySelector('[data-signature-trust-source]')?.textContent ?? null,
+      };
+    });
+    // Named in the first row, and once more under "Signer" as the source that vouches for it:
+    // the app trusts the authority's own certificate, which has no other name.
+    expect(source).toBe('Test Timestamp Authority');
+    expect(text.split('Test Timestamp Authority')).toHaveLength(3);
     // Its "Timestamp" row has the time alone: the first row has the name.
     const { timestamp } = await verdictAt(tab, 1);
     expect(await timestampRow(tab)).toEqual([shownTime(timestamp.stampedAt)]);

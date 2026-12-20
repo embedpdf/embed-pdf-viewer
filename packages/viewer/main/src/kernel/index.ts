@@ -82,9 +82,12 @@ export {
 } from '@embedpdf/viewer-chrome';
 // Signatures: the signer ports `plugins.signature.key` names — the same one
 // import as the chrome (`personalSigner` keeps a self-signed identity in the
-// browser; `webCryptoSigner` / `remoteSigner` bring the embedder's key), and
-// the timestamp authority `plugins.signature.timestampAuthority` names.
+// browser; `webCryptoSigner` / `remoteSigner` bring the embedder's key), the
+// timestamp authority `plugins.signature.timestampAuthority` names, and the
+// certificates `plugins.signature.trust` names (`trustedCertificates`, and
+// `combineTrust` for several sources).
 export {
+  combineTrust,
   createTestCertificateAuthority,
   createTestSigner,
   createTestTimestampAuthority,
@@ -94,6 +97,7 @@ export {
   memoryKeyStore,
   personalSigner,
   remoteSigner,
+  trustedCertificates,
   webCryptoSigner,
 } from '@embedpdf/viewer-chrome';
 export type {
@@ -103,6 +107,7 @@ export type {
   SignerPort,
   SignFieldInput,
   StampLibraryFile,
+  TrustedCertificate,
   TrustPort,
   ViewerSignatureSettings,
   ViewerStampSettings,

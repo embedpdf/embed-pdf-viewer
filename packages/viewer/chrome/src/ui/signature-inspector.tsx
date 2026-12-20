@@ -10,6 +10,11 @@
  * anchored at the widget when its box is known, plus the signed revision as
  * a download (the exact bytes the signature covers). Mounted in the Stage
  * overlay so `<Anchored>` can project onto the page.
+ *
+ * Under the signer's answer: the source that vouches for a trusted signer,
+ * each source that couldn't answer, and the certificates from the signer's
+ * to the one trusted. While a change of `trust` is being checked, it shows
+ * "Validating…" and nothing of the verdict judged before it.
  */
 import { useEffect, useState } from 'react';
 import { Anchored } from '@embedpdf/react/anchored';
@@ -19,6 +24,7 @@ import { useSurface } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
 import { saveFile } from '@embedpdf/web';
 import {
+  certificateSubject,
   useSignature,
   useSignatureState,
   type FormFieldRef,
@@ -46,6 +52,59 @@ const NAME_KEYS: Record<SignatureNameRow['kind'], string> = {
   'certificate-holder': 'demo.inspectCertificateHolder',
   'timestamp-authority': 'demo.inspectTimestampAuthority',
   'stated-in-pdf': 'demo.inspectStatedName',
+};
+
+/** The words of each answer of the Document, Signature and Signer rows. */
+const INTEGRITY_KEYS: Record<SignatureVerdict['integrity'], string> = {
+  valid: 'demo.integrityValid',
+  invalid: 'demo.integrityInvalid',
+  indeterminate: 'demo.integrityIndeterminate',
+};
+const CRYPTOGRAPHY_KEYS: Record<SignatureVerdict['cryptography'], string> = {
+  valid: 'demo.cryptographyValid',
+  invalid: 'demo.cryptographyInvalid',
+  unsupported: 'demo.cryptographyUnsupported',
+};
+const TRUST_KEYS: Record<SignatureVerdict['trust'], string> = {
+  trusted: 'demo.trustTrusted',
+  untrusted: 'demo.trustUntrusted',
+  unknown: 'demo.trustUnknown',
+};
+
+/** The key of an answer, or `null` for one this viewer doesn't know. */
+const keyOf = (keys: Record<string, string>, answer: string | undefined): string | null =>
+  answer !== undefined && Object.prototype.hasOwnProperty.call(keys, answer)
+    ? (keys[answer] ?? null)
+    : null;
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+/**
+ * The certificates of a path, each once. A certificate that is itself the one trusted comes
+ * back from the check twice in a row: as the signer's, and as the trusted one.
+ */
+const certificatesOf = (path: readonly Uint8Array[] | null): readonly Uint8Array[] =>
+  (path ?? []).filter(
+    (certificate, index) => index === 0 || !sameBytes(certificate, path![index - 1]!),
+  );
+
+/**
+ * Whether anybody was asked if the signer's certificate was withdrawn: only a path with a
+ * certificate below the one trusted has an issuer to ask. A certificate trusted as it is, which
+ * signed itself, has nobody, so its `good` says nothing.
+ */
+const somebodyWasAsked = (path: readonly Uint8Array[] | null): boolean =>
+  certificatesOf(path).length > 1;
+
+/** The name a certificate's holder goes by, as a signer's name is: its common name, or its organization. */
+const holderName = (certificate: Uint8Array): string | null => {
+  try {
+    const subject = certificateSubject(certificate);
+    return subject.commonName ?? subject.organization;
+  } catch {
+    return null;
+  }
 };
 
 /** The words for what keeps a signature from being checkable with no network. */
@@ -88,12 +147,15 @@ export function SignatureInspector() {
   // Re-render when the signatures are read, and when one or its verdict changes.
   const status = useSignatureState((state) => state.status);
   useSignatureState((state) => state.signatures);
+  // After a change of `trust`, the verdict at hand is the old one's: none is shown until the new.
+  const pending = useSignatureState((state) => state.verdictsPending);
   const [validating, setValidating] = useState(false);
+  const [certificatesShownFor, showCertificatesFor] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const field = surface.props?.field as FormFieldRef | undefined;
   const dto = field ? signature.getSignature(field) : null;
-  const verdict = field ? signature.getVerdict(field) : null;
+  const verdict = field && !pending ? signature.getVerdict(field) : null;
   const widget = dto?.widget ?? null;
   // Where the signature shows is its widget's row in the form. A box of no size shows nowhere
   // (a document timestamp's, an invisible signature's), so there is nothing to anchor at.
@@ -140,6 +202,13 @@ export function SignatureInspector() {
       .finally(() => setAdding(false));
   };
   const headline = verdict ? headlineOf(verdict) : null;
+  const checking = validating || pending;
+  const path = verdict?.trust === 'trusted' ? verdict.path : null;
+  const showsCertificates = !!path && certificatesShownFor === dto.index;
+  const answer = (keys: Record<string, string>, value: string | undefined): string => {
+    const key = keyOf(keys, value);
+    return key ? t(key) : '—';
+  };
   const modifications = verdict?.modifications.verdict ?? null;
   // The time an authority vouches for, beside the one the signer claims: toned by whether the
   // token holds and its authority is trusted. The authority's name shows under it when both do.
@@ -167,9 +236,9 @@ export function SignatureInspector() {
       </div>
       <p
         className={`mt-1 text-sm font-medium ${headline ? HEADLINE_TONES[headline] : 'text-fg-muted'}`}
-        {...(headline && !validating ? { 'data-epdf-signature-headline': headline } : {})}
+        {...(headline && !checking ? { 'data-epdf-signature-headline': headline } : {})}
       >
-        {validating ? t('demo.signaturesValidating') : t(verdictKey(verdict))}
+        {checking ? t('demo.signaturesValidating') : t(verdictKey(verdict))}
       </p>
       <div className="mt-2 flex flex-col gap-1">
         {nameRowsOf(dto, verdict).map(({ kind, name }) => (
@@ -204,7 +273,7 @@ export function SignatureInspector() {
       <div className="border-border-subtle mt-2 flex flex-col gap-1 border-t pt-2">
         {row(
           t('demo.inspectIntegrity'),
-          verdict?.integrity ?? '—',
+          answer(INTEGRITY_KEYS, verdict?.integrity),
           tone(
             verdict?.integrity === 'valid'
               ? 'valid'
@@ -213,9 +282,47 @@ export function SignatureInspector() {
                 : null,
           ),
         )}
-        {row(t('demo.inspectCryptography'), verdict?.cryptography ?? '—')}
-        {row(t('demo.inspectTrust'), verdict?.trust ?? '—')}
-        {verdict?.revocation === 'good'
+        {row(t('demo.inspectCryptography'), answer(CRYPTOGRAPHY_KEYS, verdict?.cryptography))}
+        <div className="flex items-baseline justify-between gap-3 text-xs" data-signature-trust>
+          <span className="text-fg-muted shrink-0">{t('demo.inspectTrust')}</span>
+          <span className="min-w-0 text-end">
+            <span className="text-fg">{answer(TRUST_KEYS, verdict?.trust)}</span>
+            {verdict?.trust === 'trusted' && verdict.trustedThrough ? (
+              <span className="text-fg-muted wrap-anywhere block" data-signature-trust-source>
+                {verdict.trustedThrough.name}
+              </span>
+            ) : null}
+          </span>
+        </div>
+        {(verdict?.trustGaps ?? []).map((gap, index) => (
+          <p key={index} className="text-xs text-amber-600" data-signature-trust-gap>
+            {t('demo.trustGap', { params: { source: gap.source.name } })}
+          </p>
+        ))}
+        {path ? (
+          <div className="text-xs">
+            <button
+              type="button"
+              aria-expanded={showsCertificates}
+              onClick={() => showCertificatesFor(showsCertificates ? null : dto.index)}
+              className="text-accent hover:underline"
+            >
+              {t(
+                showsCertificates ? 'demo.inspectHideCertificates' : 'demo.inspectShowCertificates',
+              )}
+            </button>
+            {showsCertificates ? (
+              <ol className="mt-1 flex flex-col gap-0.5" data-signature-certificates>
+                {certificatesOf(path).map((certificate, index) => (
+                  <li key={index} className="text-fg wrap-anywhere">
+                    {holderName(certificate) ?? t('demo.longTermUnnamed')}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
+        ) : null}
+        {verdict?.revocation === 'good' && somebodyWasAsked(verdict.path)
           ? row(t('demo.inspectRevocation'), t('demo.revocationGood'))
           : verdict?.revocation === 'revoked'
             ? row(t('demo.inspectRevocation'), t('demo.revocationRevoked'), 'text-red-600')

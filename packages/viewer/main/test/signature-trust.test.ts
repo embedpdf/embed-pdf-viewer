@@ -1,0 +1,404 @@
+/**
+ * Whom the app trusts, as the signature inspector shows it on the real engine. The headline says
+ * how far the check got: a signer the sources answered for and none vouches for is "not
+ * trusted", one nothing could check is "not checked". Under "Signer", in the viewer's language:
+ * the answer, the source that vouches for a trusted signer, each source that couldn't answer,
+ * and, on request, the certificates from the signer's to the one trusted. "Not revoked" shows
+ * only when somebody was asked. A change of `trust` checks every signature again, and shows
+ * "Validating…" until the new answers are in, never the old ones.
+ *
+ * Runs against the built snippet (`pnpm build` first).
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import type { Browser, Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  dist,
+  frames,
+  launchChromium,
+  serveViewer,
+  waitForDocument,
+  type ViewerHost,
+} from './helpers/viewer-host';
+
+/** A one-page PDF with an empty signature field, `sig`. */
+const SIGNATURE_FIELD = readFileSync(
+  resolve(dist, '../../../engine/main/test/fixtures/unsigned_sigfield.pdf'),
+).toString('base64');
+/** A one-page PDF: the mark a signature is drawn with. */
+const MARK = readFileSync(
+  resolve(dist, '../../../engine/main/test/fixtures/signature_artwork.pdf'),
+).toString('base64');
+
+/**
+ * The viewer over the signature fixture. `?trust=` picks whom it trusts, from `window.trusts`:
+ *
+ * - `named`: the authority that issued "Test signer", under the name "Acme seal", and a
+ *   timestamp authority. Every signature it seals is timestamped and gets its revocation answer
+ *   right after: an answer speaks for the time a timestamp proves.
+ * - `other`: only a stranger, so the sources answer and none vouches for "Test signer".
+ * - `gap`: the stranger, and a list that couldn't load, "Partner list".
+ * - `itself`: a certificate that signed itself, which also signs.
+ * - `none`: no `trust`.
+ * - `held`: as `named`, once the test calls `window.release()`.
+ *
+ * `?locale=` is the viewer's language.
+ */
+const page = `<!doctype html><html><head><meta charset="utf-8">
+<title>whom the app trusts</title>
+<style>
+  body { margin: 0; }
+  #viewer { position: absolute; left: 0; top: 0; width: 1280px; height: 760px; display: block; }
+</style></head>
+<body>
+<div id="viewer"></div>
+<script type="module">
+  import EmbedPDF, {
+    combineTrust,
+    createTestCertificateAuthority,
+    createTestSigner,
+    createTestTimestampAuthority,
+    trustedCertificates,
+  } from '/embedpdf.js';
+  const bytes = (base64) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+  const query = new URLSearchParams(location.search);
+  const authority = await createTestCertificateAuthority({ commonName: 'Acme Test Root' });
+  const issued = await authority.issueSigner({ commonName: 'Test signer' });
+  const own = await createTestSigner({ commonName: 'A seal of its own' });
+  const stranger = await createTestCertificateAuthority({
+    commonName: 'A stranger',
+    url: 'http://stranger.example',
+  });
+  let release;
+  const released = new Promise((resolve) => {
+    release = resolve;
+  });
+  window.release = () => release();
+  const timestampAuthority = await createTestTimestampAuthority({ commonName: 'Acme clock' });
+  const named = trustedCertificates([
+    { certificate: authority.certificate, name: 'Acme seal' },
+    { certificate: timestampAuthority.certificate, uses: ['timestamps'] },
+  ]);
+  const strangerOnly = trustedCertificates([{ certificate: stranger.certificate }]);
+  window.trusts = {
+    named,
+    other: strangerOnly,
+    gap: combineTrust(strangerOnly, {
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: [],
+        missing: [
+          {
+            source: { kind: 'app', name: 'Partner list' },
+            reason: 'not-loaded',
+            detail: 'the list did not load',
+          },
+        ],
+      }),
+    }),
+    itself: trustedCertificates([{ certificate: own.certificate }]),
+    none: null,
+    held: {
+      anchors: async () => [],
+      trustAnchors: async (request) => {
+        await released;
+        return named.trustAnchors(request);
+      },
+    },
+  };
+  const trust = query.get('trust') ?? 'named';
+  window.mark = { source: bytes('${MARK}') };
+  window.element = EmbedPDF.init({
+    target: '#viewer',
+    src: bytes('${SIGNATURE_FIELD}'),
+    theme: 'light',
+    ...(query.get('locale') ? { locale: query.get('locale') } : {}),
+    plugins: {
+      signature: {
+        signingKey: trust === 'itself' ? own : issued,
+        ...(trust === 'named' ? { timestampAuthority, revocation: authority.revocation } : {}),
+        trust: window.trusts[trust],
+      },
+    },
+  });
+</script>
+</body></html>`;
+
+declare global {
+  interface Window {
+    // The same shape the other viewer tests give it.
+    element: HTMLElement & Record<string, unknown> & { viewer: any; config: any };
+    mark: { source: Uint8Array };
+    trusts: Record<string, unknown>;
+    release: () => void;
+  }
+}
+
+const FIELD = { kind: 'fqn', name: 'sig' } as const;
+
+/** Sign the field and check it. */
+const sign = (tab: Page): Promise<void> =>
+  tab.evaluate(async (field) => {
+    const signature = window.element.viewer.get('signature');
+    await signature.sign({ field, mark: window.mark });
+    await signature.validate();
+  }, FIELD);
+
+/** What the inspector shows of a signature: its headline, its facts, and what is under the signer. */
+interface Inspected {
+  /** The headline's kind, or `null` while it says "Validating…". */
+  headline: string | null;
+  headlineText: string;
+  /** Each fact row's label and answer: Document, Signature, Signer, Revocation, Changes since. */
+  rows: Record<string, string>;
+  source: string | null;
+  gaps: string[];
+  /** Whether "Show certificates" is offered. */
+  certificates: boolean;
+}
+
+/** Open the inspector on the field, and read it once it has drawn. */
+const inspect = async (tab: Page): Promise<Inspected> => {
+  await tab.evaluate((field) => {
+    const { viewer } = window.element;
+    if (!window.element.shadowRoot!.querySelector('[data-signature-trust]')) {
+      viewer.get('signature').requestInspection(field);
+    }
+  }, FIELD);
+  await tab.waitForFunction(
+    () => !!window.element.shadowRoot!.querySelector('[data-signature-trust]'),
+    undefined,
+    { timeout: 20_000 },
+  );
+  await frames(tab);
+  return tab.evaluate(() => {
+    const root = window.element.shadowRoot!;
+    const signer = root.querySelector('[data-signature-trust]')!;
+    const facts = signer.parentElement!;
+    const headline = facts.previousElementSibling?.previousElementSibling as HTMLElement;
+    const rows: Record<string, string> = {};
+    for (const row of facts.children) {
+      const [label, value] = row.children;
+      if (row.tagName !== 'DIV' || !label || !value) continue;
+      rows[label.textContent ?? ''] = (value.firstElementChild ?? value).textContent ?? '';
+    }
+    const certificates = !!facts.querySelector('button[aria-expanded]');
+    return {
+      headline: headline.getAttribute('data-epdf-signature-headline'),
+      headlineText: headline.textContent ?? '',
+      rows,
+      source: root.querySelector('[data-signature-trust-source]')?.textContent ?? null,
+      gaps: [...root.querySelectorAll('[data-signature-trust-gap]')].map(
+        (gap) => gap.textContent ?? '',
+      ),
+      certificates,
+    };
+  });
+};
+
+/** Press "Show certificates" and read the list, one name per certificate. */
+const showCertificates = async (tab: Page): Promise<string[]> => {
+  await tab.evaluate(() => {
+    const facts =
+      window.element.shadowRoot!.querySelector('[data-signature-trust]')!.parentElement!;
+    facts.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
+  });
+  await tab.waitForFunction(
+    () => !!window.element.shadowRoot!.querySelector('[data-signature-certificates]'),
+    undefined,
+    { timeout: 5_000 },
+  );
+  return tab.evaluate(() =>
+    [...window.element.shadowRoot!.querySelectorAll('[data-signature-certificates] li')].map(
+      (item) => item.textContent ?? '',
+    ),
+  );
+};
+
+/** The headline of the field's row in the signatures panel, as its kind and its words. */
+const panelRow = async (tab: Page): Promise<{ kind: string | null; text: string }> => {
+  await tab.evaluate(async () => {
+    const listed = [...window.element.shadowRoot!.querySelectorAll('li button')].some((button) =>
+      button.textContent?.startsWith('sig'),
+    );
+    if (!listed) await window.element.viewer.commands.execute('tool:signature');
+  });
+  await tab.waitForFunction(
+    () =>
+      [...window.element.shadowRoot!.querySelectorAll('li button')].some((button) =>
+        button.textContent?.startsWith('sig'),
+      ),
+    undefined,
+    { timeout: 20_000 },
+  );
+  await frames(tab);
+  return tab.evaluate(() => {
+    const button = [...window.element.shadowRoot!.querySelectorAll('li button')].find((each) =>
+      each.textContent?.startsWith('sig'),
+    )!;
+    const label = button.lastElementChild!;
+    return {
+      kind: label.getAttribute('data-epdf-signature-headline'),
+      text: label.textContent ?? '',
+    };
+  });
+};
+
+const revocationOf = (tab: Page): Promise<string> =>
+  tab.evaluate(
+    (field) => window.element.viewer.get('signature').getVerdict(field).revocation,
+    FIELD,
+  );
+
+describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
+  'whom the app trusts, in the viewer',
+  () => {
+    let host: ViewerHost;
+    let browser: Browser;
+
+    beforeAll(async () => {
+      host = await serveViewer({ '/trust.html': page });
+      browser = await launchChromium();
+    });
+
+    afterAll(async () => {
+      await browser?.close();
+      await host?.close();
+    });
+
+    const open = async (query: string): Promise<Page> => {
+      const tab = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+      await tab.goto(`${host.origin}/trust.html${query}`);
+      await waitForDocument(tab);
+      await frames(tab);
+      await sign(tab);
+      return tab;
+    };
+
+    it('a trusted signer: the source that vouches, the certificates, and who was asked', async () => {
+      const tab = await open('?trust=named');
+      const shown = await inspect(tab);
+      expect(shown).toMatchObject({
+        headline: 'valid',
+        headlineText: 'Valid',
+        rows: {
+          Document: 'Intact',
+          Signature: 'Valid',
+          Signer: 'Trusted',
+          Revocation: 'Not revoked',
+        },
+        source: 'Acme seal',
+        gaps: [],
+        certificates: true,
+      });
+      expect(await revocationOf(tab)).toBe('good');
+      expect(await showCertificates(tab)).toEqual(['Test signer', 'Acme Test Root']);
+      await tab.close();
+    });
+
+    it('a certificate trusted as it is, which signed itself: nobody was asked, so no "Not revoked"', async () => {
+      const tab = await open('?trust=itself');
+      const shown = await inspect(tab);
+      expect(shown).toMatchObject({
+        headline: 'valid',
+        rows: { Signer: 'Trusted' },
+        source: 'A seal of its own',
+        certificates: true,
+      });
+      // The verdict's answer is `good`: a path of one is never asked about.
+      expect(await revocationOf(tab)).toBe('good');
+      expect(shown.rows).not.toHaveProperty('Revocation');
+      expect(await showCertificates(tab)).toEqual(['A seal of its own']);
+      await tab.close();
+    });
+
+    it('a signer the sources answered for, and none vouches for: not trusted', async () => {
+      const tab = await open('?trust=other');
+      const shown = await inspect(tab);
+      expect(shown).toMatchObject({
+        headline: 'valid-untrusted',
+        headlineText: 'Valid, signer not trusted',
+        rows: { Document: 'Intact', Signature: 'Valid', Signer: 'Not trusted' },
+        source: null,
+        gaps: [],
+        certificates: false,
+      });
+      expect(shown.rows).not.toHaveProperty('Revocation');
+      expect(await panelRow(tab)).toEqual({
+        kind: 'valid-untrusted',
+        text: 'Valid, signer not trusted',
+      });
+      await tab.close();
+    });
+
+    it('a source that could not answer: not checked, and the source is named', async () => {
+      const tab = await open('?trust=gap');
+      expect(await inspect(tab)).toMatchObject({
+        headline: 'valid-unchecked',
+        headlineText: 'Valid, signer not checked',
+        rows: { Signer: 'Not checked' },
+        source: null,
+        gaps: ['Partner list could not be used. The answer may change.'],
+        certificates: false,
+      });
+      expect(await panelRow(tab)).toEqual({
+        kind: 'valid-unchecked',
+        text: 'Valid, signer not checked',
+      });
+      await tab.close();
+    });
+
+    it("no trust at all: not checked, in the viewer's language", async () => {
+      const tab = await open('?trust=none&locale=de');
+      expect(await inspect(tab)).toMatchObject({
+        headline: 'valid-unchecked',
+        headlineText: 'Gültig, Unterzeichner nicht geprüft',
+        rows: { Dokument: 'Unverändert', Unterschrift: 'Gültig', Unterzeichner: 'Nicht geprüft' },
+        gaps: [],
+        certificates: false,
+      });
+      await tab.close();
+    });
+
+    it('a change of trust checks again, and shows nothing of the old answer until the new one is in', async () => {
+      const tab = await open('?trust=other');
+      expect((await inspect(tab)).headline).toBe('valid-untrusted');
+      await panelRow(tab);
+
+      await tab.evaluate(() =>
+        window.element.viewer.get('signature').updateSettings({ trust: window.trusts.held }),
+      );
+      await frames(tab);
+      const checking = await inspect(tab);
+      expect(checking).toMatchObject({
+        headline: null,
+        headlineText: 'Validating…',
+        rows: { Signer: '—' },
+        source: null,
+        certificates: false,
+      });
+      expect(await panelRow(tab)).toEqual({ kind: null, text: 'Validating…' });
+      expect(
+        await tab.evaluate(() => window.element.viewer.get('signature').hasPendingVerdicts()),
+      ).toBe(true);
+
+      await tab.evaluate(() => window.release());
+      await tab.waitForFunction(
+        () => !window.element.viewer.get('signature').hasPendingVerdicts(),
+        undefined,
+        { timeout: 20_000 },
+      );
+      await frames(tab);
+      expect(await inspect(tab)).toMatchObject({
+        headline: 'valid',
+        rows: { Signer: 'Trusted' },
+        source: 'Acme seal',
+      });
+      expect(await panelRow(tab)).toEqual({ kind: 'valid', text: 'Valid' });
+      await tab.close();
+    });
+  },
+);

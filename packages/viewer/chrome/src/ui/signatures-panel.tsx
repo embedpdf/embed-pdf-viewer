@@ -313,14 +313,22 @@ function DocumentSignatures() {
   const snapshot = useSelector(SignatureToken, (capability) => capability.getSnapshot());
   const signed = useSignatureState((state) => state.signatures);
   const target = useSignatureState((state) => state.target);
+  // After a change of `trust`, the verdicts at hand are the old one's: none is shown until the new.
+  const pending = useSignatureState((state) => state.verdictsPending);
   const [validating, setValidating] = useState(false);
   const fields = snapshot?.signatures ?? [];
   const verdictOf = (dto: Signature) =>
-    signed.find((entry) => entry.index === dto.index)?.verdict ?? null;
-  // What a signed row says: its verdict's headline, the same one the inspector leads with, and
-  // "Signed" until the signature is checked.
+    pending ? null : (signed.find((entry) => entry.index === dto.index)?.verdict ?? null);
+  // What a signed row says: its verdict's headline, the same one the inspector leads with,
+  // "Signed" until the signature is checked, and "Validating…" while a change of `trust` is.
   const verdictLabel = (verdict: SignatureVerdict | null): string =>
-    t(verdict ? HEADLINE_KEYS[headlineOf(verdict)] : 'demo.signaturesSigned');
+    t(
+      verdict
+        ? HEADLINE_KEYS[headlineOf(verdict)]
+        : pending
+          ? 'demo.signaturesValidating'
+          : 'demo.signaturesSigned',
+    );
   const verdictTone = (verdict: SignatureVerdict | null): string =>
     verdict ? HEADLINE_TONES[headlineOf(verdict)] : 'text-fg-muted';
   const isTarget = (dto: Signature) =>

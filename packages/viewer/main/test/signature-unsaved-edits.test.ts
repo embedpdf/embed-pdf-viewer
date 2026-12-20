@@ -292,9 +292,9 @@ const CERTIFICATE_HOLDER = ['certificate-holder', 'Certificate holder', 'Test si
 /** Each headline as both panels show it. */
 const SHOWN = {
   valid: { kind: 'valid', text: 'Valid', tone: 'text-green-600' },
-  validUntrusted: {
-    kind: 'valid-untrusted',
-    text: 'Valid, signer not trusted',
+  validUnchecked: {
+    kind: 'valid-unchecked',
+    text: 'Valid, signer not checked',
     tone: 'text-amber-600',
   },
   invalid: { kind: 'invalid', text: 'Invalid — modified after signing', tone: 'text-red-600' },
@@ -369,10 +369,11 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await tab.close();
     });
 
-    it('a signer the app does not trust: the same headline once an unsaved edit breaks it', async () => {
+    it('a signer the app could not check: the same headline once an unsaved edit breaks it', async () => {
       const tab = await open('?trust=none');
       await sign(tab);
-      expect(await headlines(tab)).toEqual(inBoth(SHOWN.validUntrusted));
+      // With no `trust`, nothing checked the signer.
+      expect(await headlines(tab)).toEqual(inBoth(SHOWN.validUnchecked));
       expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addField(tab);
