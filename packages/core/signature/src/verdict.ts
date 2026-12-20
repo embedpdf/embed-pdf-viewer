@@ -85,8 +85,9 @@ export interface SignatureVerdict {
    * document timestamp it is the timestamp authority's.
    *
    * It is not `signature.signer.name`, which is what the file states and nobody checks.
-   * `trust` vouches for this name only, and until `trust` is `trusted` and `cryptography` is
-   * `valid` this name is a claim too: a certificate anybody made can carry any name.
+   * `trust` vouches for this name only, and it names who signed only when `summary` is
+   * `valid`. Until then it is a claim too: a certificate anybody made can carry any name, and
+   * a file changed after signing still holds the certificate it was signed with.
    */
   signerName: string | null;
   /** When the signer's certificate was judged: now, or at the time a timestamp proves (`stampedAt`). */

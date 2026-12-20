@@ -1,7 +1,8 @@
 /**
  * Who signed, in the viewer's signature inspector: the first row names the certificate that
- * signed, as "Signed by" for a signer the app trusts and as "Certificate holder" otherwise; the
- * name the file states shows under it when it differs; and a document timestamp is named by its
+ * signed, as "Signed by" when the signature is valid and as "Certificate holder" in every other
+ * case, such as a signer the app does not trust or a file changed after signing; the name the
+ * file states shows under it when it differs; and a document timestamp is named by its
  * authority, once. Each label is in the language the viewer speaks.
  *
  * Runs against the built snippet (`pnpm build` first).
@@ -146,14 +147,14 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the view
     return tab;
   };
 
-  it('a trusted signer is who signed, with the name the file states under it', async () => {
+  it('the signer of a valid signature is who signed, with the name the file states under it', async () => {
     const tab = await open();
     await sign(tab, 'Ada Lovelace');
     const verdict = await tab.evaluate(
       (field) => window.element.viewer.get('signature').getVerdict(field),
       FIELD,
     );
-    expect(verdict).toMatchObject({ trust: 'trusted', signerName: 'Test signer' });
+    expect(verdict).toMatchObject({ summary: 'valid', signerName: 'Test signer' });
     expect(verdict.signature.signer.name).toBe('Ada Lovelace');
 
     await inspect(tab, 0, 'signed-by');
@@ -190,6 +191,40 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('who signed, in the view
       ['stated-in-pdf', 'Naam vermeld in de PDF', 'Ada Lovelace'],
     ]);
     await dutch.close();
+  });
+
+  it('a file changed after signing names only the certificate holder, trusted as it is', async () => {
+    const tab = await open();
+    await sign(tab, 'Ada Lovelace');
+    // The signed file with one signed byte changed, in the name the file states, opened beside it.
+    await tab.evaluate(async () => {
+      const { documents } = window.element.viewer;
+      const bytes: Uint8Array = await documents.download();
+      const at = new TextDecoder('latin1').decode(bytes).indexOf('Ada Lovelace');
+      if (at < 0) throw new Error('the signed file does not state the name as text');
+      bytes[at] = 'B'.charCodeAt(0);
+      await documents.open({ kind: 'bytes', id: 'changed', bytes }, { name: 'Changed' });
+    });
+    await waitForDocument(tab);
+    await frames(tab);
+    const verdict = await tab.evaluate(async (field) => {
+      const signature = window.element.viewer.get('signature');
+      await signature.validate();
+      return signature.getVerdict(field);
+    }, FIELD);
+    expect(verdict).toMatchObject({
+      integrity: 'invalid',
+      trust: 'trusted',
+      summary: 'invalid',
+      signerName: 'Test signer',
+    });
+
+    await inspect(tab, 0, 'certificate-holder');
+    expect(await nameRows(tab)).toEqual([
+      ['certificate-holder', 'Certificate holder', 'Test signer'],
+      ['stated-in-pdf', 'Name stated in PDF', 'Bda Lovelace'],
+    ]);
+    await tab.close();
   });
 
   it('a document timestamp is named by its authority, once', async () => {

@@ -926,15 +926,18 @@ It is `null` when the certificate has neither, or can't be read. For a
 
 A certificate anybody made for themselves can carry any name, so until someone you trust
 vouches for it, the certificate's name is a claim too. Say "signed by" only when the signature
-matches the certificate and you trust that certificate:
+is valid. A `summary` of `'valid'` already means that you trust the certificate, that nothing
+changed that the signature forbids, and that the certificate wasn't withdrawn:
 
 ```ts
-const vouchedFor =
-  result.trust === 'trusted' && result.cryptography === 'valid';
-const label = vouchedFor ? 'Signed by' : 'Certificate holder';
+const label =
+  result.summary === 'valid' ? 'Signed by' : 'Certificate holder';
 
 console.log(`${label}: ${result.signerName}`);
 ```
+
+Trust alone isn't enough: a file that was changed after it was signed still holds the
+certificate it was signed with, trusted as before.
 
 For more than one line, `certificateSubject()` reads the parts of a certificate's name:
 

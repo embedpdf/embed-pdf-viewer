@@ -656,6 +656,42 @@ describe('who signed', () => {
     });
   });
 
+  test('a file changed after signing keeps its trusted certificate and its name: only `summary` says it is not valid', async () => {
+    await withDocument(async (doc) => {
+      const service = await createIdentity({ commonName: 'Acme Ltd', ca: true });
+      await sign(doc, { field, key: service.signer, signer: { name: 'Ada Lovelace' } });
+      const trust = { anchors: async () => [service.certificate] };
+      const [signed] = await validateSignatures(doc, { trust });
+      expect(signed).toMatchObject({ summary: 'valid', trust: 'trusted', signerName: 'Acme Ltd' });
+
+      // The signed file with one signed byte changed, in the name the file states.
+      const changed = await doc.download();
+      const at = new TextDecoder('latin1').decode(changed).indexOf('Ada Lovelace');
+      expect(at).toBeGreaterThan(0);
+      changed[at] = 'B'.charCodeAt(0);
+      const reopened = await engine.open({
+        kind: 'bytes',
+        id: `who-signed-${opened++}`,
+        bytes: changed,
+      });
+      try {
+        const [verdict] = await validateSignatures(reopened, { trust });
+        // The certificate is the one that signed, and it is trusted. It does not speak for
+        // this file, and `summary` is the one answer that says so.
+        expect(verdict).toMatchObject({
+          integrity: 'invalid',
+          cryptography: 'valid',
+          trust: 'trusted',
+          summary: 'invalid',
+          signerName: 'Acme Ltd',
+        });
+        expect(verdict!.signature.signer.name).toBe('Bda Lovelace');
+      } finally {
+        await reopened.close();
+      }
+    });
+  });
+
   test('a certificate with no common name is named by its organization', async () => {
     await withDocument(async (doc) => {
       const company = await createIdentity({

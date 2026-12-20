@@ -1,8 +1,8 @@
 /**
  * The name rows of the signature inspector: the certificate's name first, called the signer's
- * only when the signature matches the certificate and the certificate is trusted, and the
- * certificate holder's otherwise; the name the file states under it, when it differs; that
- * name alone when no certificate can be read; and for a document timestamp, its authority.
+ * only when the signature is valid, and the certificate holder's in every other case; the name
+ * the file states under it, when it differs; that name alone when no certificate can be read;
+ * and for a document timestamp, its authority.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -17,16 +17,14 @@ const stating = (name: string | null, kind: Signature['kind'] = 'signature'): Si
   signer: { name, reason: null, location: null, contactInfo: null, signedAt: null },
 });
 
-/** A verdict whose certificate is named `signerName`, trusted and matching unless said otherwise. */
-const verdictOf = (signerName: string | null, facts: Partial<Verdict> = {}): Verdict => ({
+/** A verdict whose certificate is named `signerName`: of a valid signature unless said otherwise. */
+const verdictOf = (signerName: string | null, summary: Verdict['summary'] = 'valid'): Verdict => ({
   signerName,
-  trust: 'trusted',
-  cryptography: 'valid',
-  ...facts,
+  summary,
 });
 
 describe('nameRowsOf', () => {
-  it('names a trusted signer by the certificate, as who signed', () => {
+  it('names the signer of a valid signature by the certificate, as who signed', () => {
     expect(nameRowsOf(stating('Acme Ltd'), verdictOf('Acme Ltd'))).toEqual([
       { kind: 'signed-by', name: 'Acme Ltd' },
     ]);
@@ -40,7 +38,7 @@ describe('nameRowsOf', () => {
   });
 
   it('calls the name the certificate holder’s when the signer is not trusted', () => {
-    const untrusted = verdictOf('Acme Ltd', { trust: 'untrusted' });
+    const untrusted = verdictOf('Acme Ltd', 'valid-untrusted');
     expect(nameRowsOf(stating('Acme Ltd'), untrusted)).toEqual([
       { kind: 'certificate-holder', name: 'Acme Ltd' },
     ]);
@@ -50,26 +48,44 @@ describe('nameRowsOf', () => {
     ]);
   });
 
-  it('calls it the certificate holder’s when trust could not be checked', () => {
-    expect(
-      nameRowsOf(stating('Ada Lovelace'), verdictOf('Acme Ltd', { trust: 'unknown' })),
-    ).toEqual([
+  it('calls it the certificate holder’s when the signature could not be checked', () => {
+    expect(nameRowsOf(stating('Ada Lovelace'), verdictOf('Acme Ltd', 'indeterminate'))).toEqual([
       { kind: 'certificate-holder', name: 'Acme Ltd' },
       { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
     ]);
   });
 
-  it('calls it the certificate holder’s when the signature does not match the certificate', () => {
-    // A trusted certificate anybody can copy into a signature its key never made.
-    for (const cryptography of ['invalid', 'unsupported'] as const) {
-      expect(nameRowsOf(stating(null), verdictOf('Acme Ltd', { cryptography }))).toEqual([
+  it('calls it the certificate holder’s when the signature is invalid', () => {
+    expect(nameRowsOf(stating('Ada Lovelace'), verdictOf('Acme Ltd', 'invalid'))).toEqual([
+      { kind: 'certificate-holder', name: 'Acme Ltd' },
+      { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
+    ]);
+  });
+
+  it('calls it the certificate holder’s when a trusted signer’s signature is not valid', () => {
+    // A signer the app trusts, whose signature matches the certificate: trust alone never
+    // makes the name who signed. Each verdict is what the engine says of one such signature.
+    const trusted = { signerName: 'Acme Ltd', trust: 'trusted', cryptography: 'valid' } as const;
+    const verdicts = [
+      // A signed byte changed.
+      { ...trusted, integrity: 'invalid', summary: 'invalid' },
+      // The certificate was withdrawn.
+      { ...trusted, revocation: 'revoked', summary: 'invalid' },
+      // The signed bytes could not be established.
+      { ...trusted, integrity: 'indeterminate', summary: 'indeterminate' },
+      // The document changed in a way the signature forbids.
+      { ...trusted, modifications: { verdict: 'forbidden' }, summary: 'invalid' },
+    ] as const;
+    for (const verdict of verdicts) {
+      expect(nameRowsOf(stating('Ada Lovelace'), verdict)).toEqual([
         { kind: 'certificate-holder', name: 'Acme Ltd' },
+        { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
       ]);
     }
   });
 
   it('shows only the name the file states when no certificate can be read', () => {
-    const unreadable = verdictOf(null, { trust: 'unknown', cryptography: 'unsupported' });
+    const unreadable = verdictOf(null, 'indeterminate');
     expect(nameRowsOf(stating('Ada Lovelace'), unreadable)).toEqual([
       { kind: 'stated-in-pdf', name: 'Ada Lovelace' },
     ]);
@@ -92,10 +108,12 @@ describe('nameRowsOf', () => {
     expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps'))).toEqual([
       { kind: 'timestamp-authority', name: 'Acme Timestamps' },
     ]);
-    // Trusted or not, it is the authority's name.
-    expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', { trust: 'unknown' }))).toEqual([
-      { kind: 'timestamp-authority', name: 'Acme Timestamps' },
-    ]);
+    // Whatever the verdict says, it is the authority's name.
+    for (const summary of ['valid-untrusted', 'invalid', 'indeterminate'] as const) {
+      expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', summary))).toEqual([
+        { kind: 'timestamp-authority', name: 'Acme Timestamps' },
+      ]);
+    }
     expect(nameRowsOf(timestamp, verdictOf(null))).toEqual([]);
     expect(nameRowsOf(timestamp, null)).toEqual([]);
   });

@@ -181,10 +181,16 @@ way Acrobat warns.
 The first line names who signed. The name comes from the signer's certificate, and its label
 says how far to believe it:
 
-- **Signed by**, when you trust the signer's certificate and the signature matches it.
-- **Certificate holder**, when the signer isn't trusted or couldn't be checked. Anyone can make
-  a certificate with any name in it, so the name is then only what the certificate claims.
+- **Signed by**, when the signature is valid: you trust the signer's certificate, the document
+  has no change the signature forbids, and the certificate wasn't withdrawn.
+- **Certificate holder**, in every other case: the signer isn't trusted or couldn't be checked,
+  the document was changed after signing, or the certificate was withdrawn. The name is then
+  only what the certificate says. Anyone can make a certificate with any name in it, and a
+  changed document isn't the one that was signed.
 - **Timestamp authority**, for a document timestamp: the name of the authority that made it.
+
+The label follows the verdict while you edit. After an unsaved change that will invalidate the
+signature, the line reads **Certificate holder**.
 
 The file can state a name for the signer too, and nobody checks that one. When it differs from
 the certificate's name, it shows on the next line as **Name stated in PDF**. It is the only name
