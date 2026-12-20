@@ -2,6 +2,7 @@ import * as pkijs from 'pkijs';
 
 import {
   anchorsFor,
+  certificateAnchorsFor,
   type TrustAnchor,
   type TrustAnchors,
   type TrustProblem,
@@ -13,6 +14,7 @@ import {
 import { bytesEqual, ensureEngine, toHex } from './cms/engine';
 import { OID } from './cms/oids';
 import { certDer, certificateFromDer, parseCmsInternal, type ParsedCmsInternal } from './cms/parse';
+import { derOrder } from './cms/splice';
 import { certificateCommonName } from './signers/self-signed';
 
 /**
@@ -138,8 +140,8 @@ export interface ChainJudgement {
 
 /**
  * Build and validate the certificate path from the CMS's signer to one
- * of the port's anchors at `at`. No port, or a port with no anchors, is
- * `unknown`: nothing was checked, and nothing was refused.
+ * of the port's anchors at `at`. No port or only empty bare certificate lists
+ * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`.
  */
 export async function validateChain(
   cms: Uint8Array | ParsedCmsInternal,
@@ -179,8 +181,9 @@ export async function validateChainAmong(
   } catch (error) {
     // No certificate to ask about. A port of the older kind that has no anchors still says so.
     if (!trust.trustAnchors) {
-      const anchors = await trust.anchors().catch(() => null);
-      if (anchors && anchors.length === 0) return unconfigured('no trust anchors configured');
+      const answer = await certificateAnchorsFor(trust, 'signatures');
+      if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
+      if (answer.missing.length) return unavailable(answer.missing);
     }
     return refused('other', (error as Error).message, []);
   }
@@ -348,18 +351,31 @@ async function judgeCertificate(input: {
     }
   }
 
-  // Only an anchor some certificate on the way up names as its issuer can end the path.
-  const reached = reachedFrom(target, others);
+  // An issuing anchor is also a candidate on the way to another anchor. Only the endpoint
+  // vouches for that path. Keep source order for display and a stable order for issuer lookup.
+  const supplied = anchors.map(({ certificate }) => certificate);
+  const reached = reachedFrom(target, [...others, ...supplied]);
+  const issuers = supplied
+    .filter((certificate) => reached.has(certificate))
+    .sort((a, b) => derOrder(certDer(a), certDer(b)));
+  const intermediates = othersThan(targetDer, [...others, ...issuers]);
   const attempts = new Map<string, Attempt>();
   const paths: HeldPath[] = [];
   const failures: Extract<Attempt, { held: false }>[] = [];
   for (const { anchor, certificate } of anchors) {
     const isTarget = bytesEqual(anchor.certificate, targetDer);
-    if (!isTarget && !reached.some((up) => up.issuer.isEqual(certificate.subject))) continue;
+    if (!isTarget && !reached.has(certificate)) continue;
     const key = toHex(anchor.certificate);
     let attempt = attempts.get(key);
     if (!attempt) {
-      attempt = await attemptPath({ target, targetDer, others, anchor: certificate, at, use });
+      attempt = await attemptPath({
+        target,
+        targetDer,
+        others: intermediates,
+        anchor: certificate,
+        at,
+        use,
+      });
       attempts.set(key, attempt);
     }
     if (!attempt.held) {
@@ -395,29 +411,16 @@ async function judgeCertificate(input: {
   );
   // An issuer that isn't at hand may be fetched, and then a path may hold.
   const orphan =
-    !worst || worst.problem === 'no-path'
-      ? firstWithoutIssuer(
-          target,
-          anchors.map((entry) => entry.certificate),
-          others,
-        )
-      : null;
+    !worst || worst.problem === 'no-path' ? firstWithoutIssuer(target, supplied, others) : null;
   const withoutIssuer = orphan ? { withoutIssuer: certDer(orphan) } : {};
-  if (missing.length > 0) {
-    const outOfDate = missing.every((gap) => gap.reason === 'out-of-date');
-    return {
-      status: 'unknown',
-      reason: `nothing that answered vouches for it, and ${missing.map(gapInWords).join('; ')}`,
-      problem: outOfDate ? 'source-out-of-date' : 'source-unavailable',
-      trustedThrough: null,
-      gaps: missing,
-      paths: [],
-      ...withoutIssuer,
-    };
-  }
-  const reason = orphan
-    ? `no certificate was found that issued "${nameOf(orphan)}"`
-    : (worst?.reason ?? 'the certificate does not lead to one you trust');
+  if (missing.length > 0) return { ...unavailable(missing), ...withoutIssuer };
+  const direct = attempts.get(toHex(targetDer));
+  const reason =
+    orphan && direct && !direct.held
+      ? direct.reason
+      : orphan
+        ? `no certificate was found that issued "${nameOf(orphan)}"`
+        : (worst?.reason ?? 'the certificate does not lead to one you trust');
   return {
     status: 'untrusted',
     reason,
@@ -426,6 +429,18 @@ async function judgeCertificate(input: {
     gaps: [],
     paths: [],
     ...withoutIssuer,
+  };
+}
+
+function unavailable(missing: TrustSourceGap[]): ChainJudgement {
+  const outOfDate = missing.every((gap) => gap.reason === 'out-of-date');
+  return {
+    status: 'unknown',
+    reason: `nothing that answered vouches for it, and ${missing.map(gapInWords).join('; ')}`,
+    problem: outOfDate ? 'source-out-of-date' : 'source-unavailable',
+    trustedThrough: null,
+    gaps: missing,
+    paths: [],
   };
 }
 
@@ -597,13 +612,14 @@ function within(period: { from: string; until: string | null }, at: Date): boole
 }
 
 /** `target` and every certificate among `others` reached from it by issuer name. */
-function reachedFrom(target: pkijs.Certificate, others: pkijs.Certificate[]): pkijs.Certificate[] {
-  const reached = [target];
-  for (let i = 0; i < reached.length; i++) {
-    const current = reached[i]!;
-    if (current.issuer.isEqual(current.subject)) continue;
+function reachedFrom(
+  target: pkijs.Certificate,
+  others: pkijs.Certificate[],
+): Set<pkijs.Certificate> {
+  const reached = new Set([target]);
+  for (const current of reached) {
     for (const other of others) {
-      if (!reached.includes(other) && other.subject.isEqual(current.issuer)) reached.push(other);
+      if (!reached.has(other) && other.subject.isEqual(current.issuer)) reached.add(other);
     }
   }
   return reached;

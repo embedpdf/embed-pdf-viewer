@@ -111,10 +111,6 @@ export interface LongTermFindings {
   gaps: (LongTermGap & { der: Uint8Array | null })[];
 }
 
-export async function longTermVerdict(input: LongTermInput): Promise<LongTermVerdict> {
-  return (await longTermFindings(input)).verdict;
-}
-
 export async function longTermFindings(input: LongTermInput): Promise<LongTermFindings> {
   const covering =
     input.revisionIndex === null

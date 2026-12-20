@@ -9,7 +9,12 @@ import type { ParsedCms } from './cms/parse';
 import type { CryptographyVerdict } from './cms/verify';
 import { checkTimestampToken } from './cms/verify-timestamp';
 import { EARLIEST, judge, judgeToken, longTermInputOf, NOW, read, type Reading } from './judgement';
-import { longTermVerdict, type LongTermVerdict, type RevocationVerdict } from './long-term';
+import {
+  longTermFindings,
+  type LongTermFindings,
+  type LongTermVerdict,
+  type RevocationVerdict,
+} from './long-term';
 import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
@@ -47,6 +52,8 @@ export interface TimestampFacts {
    * trusted, or when some certificate has no answer that speaks for that time.
    */
   readonly revocation: RevocationVerdict;
+  /** Whether a revocation answer contributed to this result. False when no answer was needed. */
+  readonly revocationChecked: boolean;
   /** Which certificate, and why, when `revocation` isn't `good`. */
   readonly revocationReason: string | null;
   /**
@@ -134,6 +141,8 @@ export interface SignatureVerdict {
    * time; it never changes `summary`.
    */
   revocation: RevocationVerdict;
+  /** Whether a revocation answer contributed to this result. False when no answer was needed. */
+  revocationChecked: boolean;
   /** Which certificate, and why, when `revocation` isn't `good`. */
   revocationReason?: string;
   /**
@@ -221,10 +230,20 @@ export async function validateSignatures(
   doc: DocumentHandle,
   options: ValidateSignaturesOptions = {},
 ): Promise<SignatureVerdict[]> {
+  return validateWithPool(doc, options);
+}
+
+/** Read the persisted signatures against the file's validation data or a proposed addition to it. */
+export async function validateWithPool(
+  doc: DocumentHandle,
+  options: ValidateSignaturesOptions,
+  proposed?: ValidationPool,
+  check?: (reading: Reading, findings: LongTermFindings) => void,
+): Promise<SignatureVerdict[]> {
   if (!doc.signatures) throw new Error('this engine does not implement signatures');
   const snapshot = await doc.signatures.list();
   const trust = options.trust ?? null;
-  const pool = await readValidationPool(doc);
+  const pool = proposed ?? (await readValidationPool(doc));
   const readings: Reading[] = [];
   for (const signature of snapshot.signatures) {
     if (signature.signed) readings.push(await read(doc, snapshot, signature, pool));
@@ -287,6 +306,11 @@ export async function validateSignatures(
     };
     const summary = summaryWith(modifications.verdict);
     const persistedSummary = summaryWith(persisted.verdict);
+    // What the file holds: an answer that was only asked for is not in it.
+    const findings = await longTermFindings(
+      longTermInputOf(reading, proof, atTimestamps.documentTimestamps, pool, 'file'),
+    );
+    check?.(reading, findings);
     verdicts.push({
       signature: reading.signature,
       integrity: reading.integrity,
@@ -300,6 +324,7 @@ export async function validateSignatures(
       signerName: reading.cms ? holderNameOf(reading.cms.signerCertificate) : null,
       validationTime: judgement.validationTime,
       revocation: judgement.revocation,
+      revocationChecked: judgement.revocationChecked,
       ...(judgement.revocationReason ? { revocationReason: judgement.revocationReason } : {}),
       modifications,
       summary,
@@ -307,10 +332,7 @@ export async function validateSignatures(
       invalidationPredicted: summary === 'invalid' && persistedSummary !== 'invalid',
       cms: reading.cms,
       timestamp: judgement.timestamp,
-      longTerm: await longTermVerdict(
-        // What the file holds: an answer that was only asked for is not in it.
-        longTermInputOf(reading, proof, atTimestamps.documentTimestamps, pool, 'file'),
-      ),
+      longTerm: findings.verdict,
     });
   }
   return verdicts;

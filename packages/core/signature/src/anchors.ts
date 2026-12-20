@@ -192,6 +192,10 @@ export function trustedCertificates(entries: readonly TrustedCertificate[]): Tru
   };
 }
 
+/** Only a combination of sources that each lack configuration can pass that fact through. */
+const unconfigured = Symbol('unconfigured');
+type CombinedAnswer = TrustAnchors & { [unconfigured]?: string };
+
 /**
  * One port for several. Every anchor keeps its own source, uses and limits: the same
  * certificate from two ports is two anchors, and a limit on one never loosens the other. The
@@ -204,8 +208,11 @@ export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
   return {
     anchors: async () => [],
     timestampAnchors: async () => [],
-    trustAnchors: async (request) => {
+    trustAnchors: async (request): Promise<CombinedAnswer> => {
       const answers = await Promise.all(ports.map((port) => anchorsFor(port, request)));
+      if (answers.length && answers.every((answer) => answer.unconfigured !== null)) {
+        return { anchors: [], missing: [], [unconfigured]: answers[0]!.unconfigured! };
+      }
       return {
         anchors: answers.flatMap((answer) => answer.anchors),
         missing: answers.flatMap((answer) => answer.missing),
@@ -232,16 +239,25 @@ export interface PortAnswer extends TrustAnchors {
 export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promise<PortAnswer> {
   if (trust.trustAnchors) {
     try {
-      const answer = await trust.trustAnchors(request);
-      return { anchors: answer?.anchors ?? [], missing: answer?.missing ?? [], unconfigured: null };
+      const answer: CombinedAnswer = await trust.trustAnchors(request);
+      return {
+        anchors: answer?.anchors ?? [],
+        missing: answer?.missing ?? [],
+        unconfigured: answer?.[unconfigured] ?? null,
+      };
     } catch (error) {
       return failed('trustAnchors()', error);
     }
   }
-  const separate = request.use === 'timestamps' && trust.timestampAnchors !== undefined;
+  return certificateAnchorsFor(trust, request.use);
+}
+
+/** A bare list can be requested even when there is no readable signer certificate. */
+export async function certificateAnchorsFor(trust: TrustPort, use: TrustUse): Promise<PortAnswer> {
+  const separate = use === 'timestamps' && trust.timestampAnchors !== undefined;
   const member = separate ? 'timestampAnchors()' : 'anchors()';
   // A port with timestamp anchors of their own keeps its two lists apart.
-  const uses: readonly TrustUse[] = trust.timestampAnchors ? [request.use] : BOTH;
+  const uses: readonly TrustUse[] = trust.timestampAnchors ? [use] : BOTH;
   let certificates: Uint8Array[];
   try {
     certificates = separate ? await trust.timestampAnchors!() : await trust.anchors();

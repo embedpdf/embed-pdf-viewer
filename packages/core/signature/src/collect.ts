@@ -20,7 +20,7 @@ import { DEFAULT_MAX_CRL_BYTES, fillPool, type AskingProblem } from './revocatio
 import { readValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
 import type { TrustPort } from './trust';
-import { validateSignatures, type SignatureVerdict } from './verdict';
+import { validateWithPool, type SignatureVerdict } from './verdict';
 
 export interface AddValidationInfoOptions {
   /** The certificates you trust, as for `validateSignatures()`: you preserve what you would accept. */
@@ -136,6 +136,19 @@ export async function addValidationInfo(
       }
     }
   }
+  // A reader sees the store before the CMS, and none of the unused answers or certificates
+  // we fetched. A port can offer different anchors once it sees the proposed certificates.
+  const proposed = await readValidationPool(doc);
+  for (const der of store.certificates.values()) proposed.addCertificate(der);
+  for (const der of store.ocspResponses.values()) proposed.addAnswer('ocsp', der);
+  for (const der of store.crls.values()) proposed.addAnswer('crl', der);
+  const selected = new Set([...wanted].map((reading) => reading.signature.index));
+  const verdicts = await validateWithPool(doc, { trust }, proposed, (reading, findings) => {
+    if (!options.partial && selected.has(reading.signature.index) && !findings.verdict.enabled) {
+      throw failureOf(reading, findings, problems);
+    }
+  });
+
   let added: ValidationInfoCounts = { certificates: 0, ocspResponses: 0, crls: 0 };
   if (store.certificates.size + store.ocspResponses.size + store.crls.size > 0) {
     const stored = await doc.signatures.addValidationInfo({
@@ -144,22 +157,6 @@ export async function addValidationInfo(
       crls: [...store.crls.values()],
     });
     added = stored.added;
-  }
-
-  // Read the result the way a reader would: success means the file reads complete.
-  const verdicts = await validateSignatures(doc, { trust });
-  if (!options.partial) {
-    for (const reading of readings) {
-      if (!wanted.has(reading)) continue;
-      const verdict = verdicts.find((entry) => entry.signature.index === reading.signature.index);
-      if (!verdict?.longTerm.enabled) {
-        throw new EngineError(
-          EngineErrorCode.Unknown,
-          `the validation data was stored, and the signature in "${reading.signature.fieldName}" still does not read as complete`,
-          { details: { field: reading.signature.fieldName, missing: verdict?.longTerm.missing } },
-        );
-      }
-    }
   }
   return { added, verdicts };
 }

@@ -556,8 +556,31 @@ describe('revocation and long-term validation, from the file', () => {
 
           await doc.signatures.addValidationInfo({ crls: [await list(null)] });
           const answered = (await both(doc, port)).then;
-          expect(answered.timestamp).toMatchObject({ summary: 'valid', revocation: 'good' });
+          expect(answered.timestamp).toMatchObject({
+            summary: 'valid',
+            revocation: 'good',
+            revocationChecked: true,
+          });
           expect(answered.longTerm).toMatchObject({ enabled: true, missing: [] });
+        });
+      });
+
+      test('a directly trusted authority can use an issuer supplied only by the app', async () => {
+        await withDocument(async (doc) => {
+          await signedAsItIs(doc, false);
+          await doc.signatures.addValidationInfo({ crls: [await list(after(-HOUR))] });
+          const trust = {
+            ...port,
+            timestampAnchors: async () => [under.certificate, root.certificate],
+          };
+          const { then } = await both(doc, trust);
+          expect(then.timestamp!.path).toHaveLength(1);
+          expect(then.timestamp).toMatchObject({
+            summary: 'invalid',
+            revocation: 'revoked',
+            revocationChecked: true,
+          });
+          expect(then.longTerm.enabled).toBe(false);
         });
       });
 
