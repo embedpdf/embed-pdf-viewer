@@ -929,15 +929,15 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
 Without `trust`, a good signature is `'valid-untrusted'` at best.
 
-`'trusted'` means the certificate leads to one of your anchors, within what you trust that
-anchor for, and was within its dates
+`'trusted'` means the certificate is made for signing, leads to one of your anchors, within
+what you trust that anchor for, and was within its dates
 [at the time the signature is judged at](#the-time-a-signature-is-judged-at). Whether it was
 withdrawn is a separate answer, in [`revocation`](#revocation).
 
 `'valid-untrusted'` covers two cases, and a reader should hear which one it is. `trust` is
-`'untrusted'` when your sources answered and none vouches for the signer. It is `'unknown'`
-when nothing was checked: there is no `trust`, or a source that might have vouched couldn't
-answer. Say "signer not trusted" for the first, and "signer not checked" for the second:
+`'untrusted'` when your sources answered and none vouches for the signer, or when the signer's
+certificate isn't made for signing. It is `'unknown'` when nothing was checked: there is no
+`trust`, or a source that might have vouched couldn't answer. Say "signer not trusted" for the first, and "signer not checked" for the second:
 
 ```ts
 const label =
@@ -1148,7 +1148,7 @@ time the signature is judged:
 | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
 | `'good'`    | Every certificate has an answer that checks out, and none was withdrawn.                                                                     |
 | `'revoked'` | An answer that checks out says one was withdrawn by then. `summary` is `'invalid'`, and `revocationReason` names the certificate.            |
-| `'unknown'` | Some certificate has no answer, or the signer isn't trusted, so there is no issuer to check an answer against. `summary` stays as it was.    |
+| `'unknown'` | Some certificate has no answer, or the signer doesn't lead to a certificate you trust for it, so there is no issuer to check an answer against. `summary` stays as it was. |
 
 The answers come from the file: what
 [`addValidationInfo()`](#keep-a-signature-checkable-for-years) stored, what the signature
@@ -1391,6 +1391,7 @@ change even if your code stays the same.
 | An unreadable certificate | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`. |
 | An issuing authority and its root | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
 | A root before a closer issuer | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path. |
+| A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`. |
 
 When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
 The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
@@ -1441,7 +1442,7 @@ show without knowing its kind, and a kind you don't know reads as `'other'`.
 | `'outside-dates'`        | `'untrusted'` | A certificate on the way was outside its dates at the time it is judged at.                           |
 | `'outside-limits'`       | `'untrusted'` | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`.      |
 | `'not-for-timestamping'` | `'untrusted'` | A timestamp authority's certificate isn't made for timestamping and nothing else.                     |
-| `'not-for-signing'`      | `'untrusted'` | The certificate isn't made for signing documents. No check reports it yet: a signer's purpose isn't read. |
+| `'not-for-signing'`      | `'untrusted'` | The signer's certificate isn't made for signing documents, such as a web server's.                    |
 | `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                   |
 
 A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds

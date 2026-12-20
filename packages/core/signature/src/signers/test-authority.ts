@@ -63,6 +63,12 @@ const NON_REPUDIATION = 1;
 const KEY_CERT_SIGN = 5;
 const CRL_SIGN = 6;
 
+export interface TestCertificateAddresses {
+  ocsp?: string;
+  crl?: string;
+  issuer?: string;
+}
+
 /**
  * Issue a certificate. `kind` sets what it is for:
  *
@@ -77,7 +83,7 @@ export async function issueCertificate(input: {
   /** Who issues it. Without one the certificate signs itself, with `privateKey`. */
   issuer?: Issuer;
   privateKey?: CryptoKey;
-  addresses?: { ocsp?: string; crl?: string; issuer?: string };
+  addresses?: TestCertificateAddresses;
   /** The extension by which the certificate says it can't be withdrawn (`cannotBeRevoked`). */
   unrevocable?: Unrevocable;
   notBefore?: Date;
@@ -140,7 +146,22 @@ export async function issueCertificate(input: {
       }),
     );
   }
-  const { ocsp, crl, issuer } = input.addresses ?? {};
+  certificate.extensions.push(...revocationExtensionsOf(input.addresses));
+  await certificate.subjectPublicKeyInfo.importKey(input.publicKey);
+  const signingKey = input.issuer?.privateKey ?? input.privateKey;
+  if (!signingKey) throw new Error('a self-signed certificate needs its own private key');
+  await certificate.sign(signingKey, 'SHA-256');
+  // Read it back, so it is the certificate a reader parses: extensions decoded, bytes fixed.
+  return pkijs.Certificate.fromBER(certificate.toSchema(true).toBER(false));
+}
+
+/** The extensions that name where to ask for the issuer and its revocation answers. */
+export function revocationExtensionsOf({
+  ocsp,
+  crl,
+  issuer,
+}: TestCertificateAddresses = {}): pkijs.Extension[] {
+  const extensions: pkijs.Extension[] = [];
   if (ocsp || issuer) {
     const uri = (value: string) => new pkijs.GeneralName({ type: 6, value });
     const access = new pkijs.InfoAccess({
@@ -163,7 +184,7 @@ export async function issueCertificate(input: {
           : []),
       ],
     });
-    certificate.extensions.push(
+    extensions.push(
       new pkijs.Extension({
         extnID: OID.authorityInfoAccess,
         critical: false,
@@ -180,7 +201,7 @@ export async function issueCertificate(input: {
         }),
       ],
     });
-    certificate.extensions.push(
+    extensions.push(
       new pkijs.Extension({
         extnID: OID.crlDistributionPoints,
         critical: false,
@@ -189,12 +210,7 @@ export async function issueCertificate(input: {
       }),
     );
   }
-  await certificate.subjectPublicKeyInfo.importKey(input.publicKey);
-  const signingKey = input.issuer?.privateKey ?? input.privateKey;
-  if (!signingKey) throw new Error('a self-signed certificate needs its own private key');
-  await certificate.sign(signingKey, 'SHA-256');
-  // Read it back, so it is the certificate a reader parses: extensions decoded, bytes fixed.
-  return pkijs.Certificate.fromBER(certificate.toSchema(true).toBER(false));
+  return extensions;
 }
 
 /** What an OCSP answer says about a certificate. */

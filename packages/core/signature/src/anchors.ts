@@ -122,7 +122,9 @@ export interface TrustSourceGap {
  * - `outside-dates`: a certificate on the way was outside its dates at the time it is judged.
  * - `outside-limits`: it leads to an anchor, but not within that anchor's `uses`, `signers`,
  *   `policies` or `periods`.
- * - `not-for-signing`: the certificate isn't made for signing documents.
+ * - `not-for-signing`: the signer's certificate isn't made for signing documents: its key
+ *   usage doesn't allow `digitalSignature` or `nonRepudiation`, or its extended key usage
+ *   names no purpose that fits signing a document. Whatever the anchors say.
  * - `not-for-timestamping`: a timestamp authority's certificate isn't made for timestamping
  *   and nothing else.
  * - `other`: anything else, such as a certificate that can't be read.

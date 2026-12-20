@@ -1,3 +1,4 @@
+import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 
 import {
@@ -95,8 +96,8 @@ export interface TrustVerdict {
   /** DER certificates of the validated path, anchor last, when trusted. */
   path?: Uint8Array[];
   /**
-   * DER of the certificate whose issuer was not found among the certificates offered, when
-   * that is why the path is not trusted.
+   * DER of the certificate whose issuer is missing when no path holds. The issuer may still
+   * establish a withdrawal even if the signer cannot be trusted for signing.
    */
   withoutIssuer?: Uint8Array;
   /** Why not, as a value to branch on, when not trusted. */
@@ -134,14 +135,18 @@ export interface ChainJudgement {
   problem: TrustProblem | null;
   trustedThrough: TrustSource | null;
   gaps: TrustSourceGap[];
-  /** Every path that holds, in the order of the sources: each anchor that vouches gives one. */
+  /**
+   * Every path that holds, in the order of the sources: each anchor that vouches gives one. A
+   * certificate refused for itself keeps the paths that would have vouched for it.
+   */
   paths: HeldPath[];
 }
 
 /**
  * Build and validate the certificate path from the CMS's signer to one
  * of the port's anchors at `at`. No port or only empty bare certificate lists
- * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`.
+ * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`, and so does a
+ * signer whose certificate isn't made for signing documents, whatever the anchors say.
  */
 export async function validateChain(
   cms: Uint8Array | ParsedCmsInternal,
@@ -153,7 +158,7 @@ export async function validateChain(
     status: judged.status,
     ...(judged.reason !== undefined ? { reason: judged.reason } : {}),
     ...(judged.path ? { path: judged.path } : {}),
-    ...(judged.withoutIssuer && judged.status !== 'trusted'
+    ...(judged.withoutIssuer && judged.paths.length === 0
       ? { withoutIssuer: judged.withoutIssuer }
       : {}),
     ...(judged.problem ? { problem: judged.problem } : {}),
@@ -187,12 +192,17 @@ export async function validateChainAmong(
     }
     return refused('other', (error as Error).message, []);
   }
+  const signer = internal.signerCertificate;
   return judgeCertificate({
-    target: internal.signerCertificate,
+    target: signer,
     candidates: [...internal.certificates, ...known],
     trust,
     at: timeOf(at),
     use: 'signatures',
+    refusal: () => {
+      const purpose = signingPurposeProblem(signer);
+      return purpose ? { problem: 'not-for-signing', reason: purpose } : null;
+    },
   });
 }
 
@@ -286,6 +296,42 @@ function timestampingPurposeProblem(certificate: pkijs.Certificate): string | nu
   return null;
 }
 
+/** The extended key usage purposes that fit signing a document. */
+const SIGNING_PURPOSES: readonly string[] = [
+  OID.documentSigning,
+  OID.adobeAuthenticDocuments,
+  OID.microsoftDocumentSigning,
+  OID.emailProtection,
+  OID.anyExtendedKeyUsage,
+];
+
+/**
+ * Why a certificate may not sign documents, or null when it may. Its key usage, when it has one,
+ * must allow `digitalSignature` or `nonRepudiation` (RFC 5280 §4.2.1.3). Its extended key usage,
+ * when it has one, must name a purpose that fits signing a document, among any others. A
+ * certificate without one of the two isn't limited by it.
+ */
+function signingPurposeProblem(certificate: pkijs.Certificate): string | null {
+  const usage = certificate.extensions?.find((extension) => extension.extnID === OID.keyUsage);
+  if (usage) {
+    const bits = (usage.parsedValue as asn1js.BitString | undefined)?.valueBlock.valueHexView;
+    // digitalSignature is the first bit and nonRepudiation the second.
+    if (bits === undefined || bits.length === 0 || (bits[0]! & 0xc0) === 0) {
+      return "the signer's certificate has a key usage that doesn't allow signing";
+    }
+  }
+  const extended = certificate.extensions?.find(
+    (extension) => extension.extnID === OID.extendedKeyUsage,
+  );
+  if (extended) {
+    const purposes = (extended.parsedValue as pkijs.ExtKeyUsage | undefined)?.keyPurposes ?? [];
+    if (!purposes.some((purpose) => SIGNING_PURPOSES.includes(purpose))) {
+      return "the signer's certificate has an extended key usage that doesn't include signing documents";
+    }
+  }
+  return null;
+}
+
 /** Why a path doesn't hold, from the worst-fitting answer to the most specific one. */
 const FAILURE_RANK: Record<TrustProblem, number> = {
   'none-configured': 0,
@@ -314,6 +360,10 @@ type Attempt =
  * path holds within its use and limits gives a path, in the order of the anchors; the first is
  * the one a verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
  * and every source answering is `untrusted`, with the most specific reason any anchor gave.
+ *
+ * A `refusal` makes it `untrusted` whatever the anchors say. The paths are still searched, so the
+ * judgement keeps the paths that hold, for whether a certificate on them was withdrawn, and the
+ * gaps of sources that couldn't be read.
  */
 async function judgeCertificate(input: {
   target: pkijs.Certificate;
@@ -335,8 +385,6 @@ async function judgeCertificate(input: {
   });
   if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
   const gaps = [...answer.missing];
-  const refusal = input.refusal?.();
-  if (refusal) return refused(refusal.problem, refusal.reason, gaps);
 
   const anchors: { anchor: TrustAnchor; certificate: pkijs.Certificate }[] = [];
   for (const anchor of answer.anchors) {
@@ -391,7 +439,9 @@ async function judgeCertificate(input: {
   }
 
   const missing = distinctGaps(gaps);
+  const refusal = input.refusal?.();
   if (paths.length > 0) {
+    if (refusal) return refused(refusal.problem, refusal.reason, missing, paths);
     const unasked = paths.some((held) => held.asked === null);
     return {
       status: 'trusted',
@@ -413,6 +463,14 @@ async function judgeCertificate(input: {
   const orphan =
     !worst || worst.problem === 'no-path' ? firstWithoutIssuer(target, supplied, others) : null;
   const withoutIssuer = orphan ? { withoutIssuer: certDer(orphan) } : {};
+  if (refusal) {
+    // A missing issuer can still prove a signer's withdrawal. A refused timestamp authority
+    // cannot establish a time, so there is no reason to fetch its issuer.
+    return {
+      ...refused(refusal.problem, refusal.reason, missing),
+      ...(use === 'signatures' ? withoutIssuer : {}),
+    };
+  }
   if (missing.length > 0) return { ...unavailable(missing), ...withoutIssuer };
   const direct = attempts.get(toHex(targetDer));
   const reason =
@@ -456,15 +514,23 @@ function unconfigured(reason: string): ChainJudgement {
   };
 }
 
-/** Not trusted, whatever the anchors: the certificate itself is why. */
-function refused(problem: TrustProblem, reason: string, gaps: TrustSourceGap[]): ChainJudgement {
+/**
+ * Not trusted, whatever the anchors: the certificate itself is why. `paths` are those that would
+ * have vouched for it.
+ */
+function refused(
+  problem: TrustProblem,
+  reason: string,
+  gaps: TrustSourceGap[],
+  paths: HeldPath[] = [],
+): ChainJudgement {
   return {
     status: 'untrusted',
     reason,
     problem,
     trustedThrough: null,
-    gaps: distinctGaps(gaps),
-    paths: [],
+    gaps,
+    paths,
   };
 }
 

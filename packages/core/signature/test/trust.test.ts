@@ -5,7 +5,9 @@ import { certificateFromDer } from '../src/cms/parse';
 import { checkTimestampToken } from '../src/cms/verify-timestamp';
 import {
   buildDetachedCms,
+  combineTrust,
   createTestTimestampAuthority,
+  trustedCertificates,
   validateChain,
   type RawSigner,
   type TrustPort,
@@ -293,6 +295,198 @@ describe("a timestamp authority's trust", () => {
       const then = await authorityTrust(authority, trust, { genTime, at: daysAgo(15) });
       expect(then.status).toBe('trusted');
     }
+  });
+});
+
+describe("a signer's certificate must be made for signing", () => {
+  const serverAuth = '1.3.6.1.5.5.7.3.1';
+  const clientAuth = '1.3.6.1.5.5.7.3.2';
+  const codeSigning = '1.3.6.1.5.5.7.3.3';
+  const KEY_USAGE = "a key usage that doesn't allow signing";
+  const EXTENDED = "an extended key usage that doesn't include signing documents";
+  const refused = (reason: string) => ({
+    status: 'untrusted',
+    problem: 'not-for-signing',
+    reason: expect.stringContaining(reason),
+  });
+  /**
+   * A web server's certificate: it may sign, but it is made for server authentication. Signed by
+   * itself, it is also its own authority, as a self-signed certificate usually is.
+   */
+  const webServer = (issuer?: TestIdentity) =>
+    createIdentity({
+      commonName: 'a web server',
+      issuer,
+      ca: !issuer,
+      usage: issuer
+        ? ['digitalSignature', 'keyEncipherment']
+        : ['digitalSignature', 'keyEncipherment', 'keyCertSign'],
+      purposes: [serverAuth],
+      purposesCritical: false,
+    });
+
+  test('key usage and extended key usage, each when present, and both', async () => {
+    const root = await createAuthorityRoot('a root');
+    const trust: TrustPort = { anchors: async () => [root.certificate] };
+    const cases: [Parameters<typeof createIdentity>[0], string | null][] = [
+      [{ commonName: 'no key usage', usage: null }, null],
+      [{ commonName: 'digitalSignature', usage: ['digitalSignature'] }, null],
+      [{ commonName: 'nonRepudiation', usage: ['nonRepudiation'] }, null],
+      [{ commonName: 'keyEncipherment', usage: ['keyEncipherment'] }, KEY_USAGE],
+      [{ commonName: 'a certificate authority', usage: ['keyCertSign', 'cRLSign'] }, KEY_USAGE],
+      [{ commonName: 'document signing', purposes: [OID.documentSigning] }, null],
+      [{ commonName: 'Adobe', purposes: [OID.adobeAuthenticDocuments] }, null],
+      [{ commonName: 'Microsoft', purposes: [OID.microsoftDocumentSigning] }, null],
+      [{ commonName: 'email protection', purposes: [OID.emailProtection] }, null],
+      [{ commonName: 'any purpose', purposes: [OID.anyExtendedKeyUsage] }, null],
+      [
+        { commonName: 'not critical', purposes: [OID.documentSigning], purposesCritical: false },
+        null,
+      ],
+      [{ commonName: 'server authentication', purposes: [serverAuth] }, EXTENDED],
+      [{ commonName: 'client authentication', purposes: [clientAuth] }, EXTENDED],
+      [{ commonName: 'code signing', purposes: [codeSigning] }, EXTENDED],
+      [{ commonName: 'timestamping', purposes: [OID.timeStamping] }, EXTENDED],
+      [{ commonName: 'server and email', purposes: [serverAuth, OID.emailProtection] }, null],
+      [
+        {
+          commonName: 'key usage fits, extended does not',
+          usage: ['digitalSignature', 'nonRepudiation'],
+          purposes: [serverAuth],
+        },
+        EXTENDED,
+      ],
+      [
+        {
+          commonName: 'extended fits, key usage does not',
+          usage: ['keyEncipherment'],
+          purposes: [OID.documentSigning],
+        },
+        KEY_USAGE,
+      ],
+    ];
+    for (const [input, reason] of cases) {
+      const signer = await createIdentity({ ...input, issuer: root });
+      const verdict = await validateChain(await signatureBy(signer), trust);
+      if (reason === null) {
+        expect(verdict.status, input.commonName).toBe('trusted');
+      } else {
+        expect(verdict, input.commonName).toMatchObject(refused(reason));
+        // The path is sound: purpose is a matter of trust, not of the path.
+        expect(verdict.path, input.commonName).toBeUndefined();
+      }
+    }
+  });
+
+  test('from every source, a certificate listed as it is included', async () => {
+    const root = await createAuthorityRoot('a root');
+    const issued = await webServer(root);
+    const own = await webServer();
+    const cases: [string, TestIdentity, TrustPort][] = [
+      ['a bare list', issued, { anchors: async () => [root.certificate] }],
+      [
+        'a source that answers per request',
+        issued,
+        {
+          anchors: async () => [],
+          trustAnchors: async () => ({
+            anchors: [
+              {
+                certificate: root.certificate,
+                uses: ['signatures'],
+                source: { kind: 'other', name: 'a list' },
+              },
+            ],
+            missing: [],
+          }),
+        },
+      ],
+      ['trustedCertificates()', issued, trustedCertificates([{ certificate: root.certificate }])],
+      [
+        'trustedCertificates() for that signer only',
+        issued,
+        trustedCertificates([{ certificate: root.certificate, signers: [issued.certificate] }]),
+      ],
+      [
+        'the signer listed itself',
+        issued,
+        trustedCertificates([{ certificate: issued.certificate }]),
+      ],
+      [
+        'combineTrust()',
+        issued,
+        combineTrust(
+          { anchors: async () => [] },
+          trustedCertificates([{ certificate: root.certificate }]),
+        ),
+      ],
+      ['a self-signed signer in a bare list', own, { anchors: async () => [own.certificate] }],
+      [
+        'a self-signed signer listed as it is',
+        own,
+        trustedCertificates([{ certificate: own.certificate, name: 'our server' }]),
+      ],
+    ];
+    for (const [name, signer, trust] of cases) {
+      expect(await validateChain(await signatureBy(signer), trust), name).toMatchObject(
+        refused(EXTENDED),
+      );
+    }
+
+    const seal = await createIdentity({ commonName: 'our seal', ca: true });
+    const listed = trustedCertificates([{ certificate: seal.certificate }]);
+    expect((await validateChain(await signatureBy(seal), listed)).status).toBe('trusted');
+  });
+
+  test('a source that could not answer or be read leaves it untrusted, with its gap', async () => {
+    const root = await createAuthorityRoot('a root');
+    const signature = await signatureBy(await webServer(root));
+    const offline: TrustPort = {
+      anchors: async () => {
+        throw new Error('offline');
+      },
+    };
+    const gap = [{ reason: 'not-loaded', detail: 'offline' }];
+    for (const trust of [
+      offline,
+      combineTrust(offline, trustedCertificates([{ certificate: root.certificate }])),
+    ]) {
+      expect(await validateChain(signature, trust)).toMatchObject({
+        ...refused(EXTENDED),
+        gaps: gap,
+      });
+    }
+    // An entry that isn't a certificate, beside the root that would have vouched.
+    const unreadable = { anchors: async () => [new Uint8Array([0]), root.certificate] };
+    expect(await validateChain(signature, unreadable)).toMatchObject({
+      ...refused(EXTENDED),
+      gaps: [{ reason: 'not-understood' }],
+    });
+  });
+
+  test('without trust, or with no anchors, it is not checked', async () => {
+    const root = await createAuthorityRoot('a root');
+    const signature = await signatureBy(await webServer(root));
+    expect(await validateChain(signature, null)).toMatchObject({
+      status: 'unknown',
+      problem: 'none-configured',
+    });
+    expect(await validateChain(signature, { anchors: async () => [] })).toMatchObject({
+      status: 'unknown',
+      problem: 'none-configured',
+    });
+  });
+
+  test("a timestamp authority's certificate keeps its own rule", async () => {
+    const authority = await createTimestampAuthorityIdentity('the clock');
+    const trust: TrustPort = {
+      anchors: async () => [authority.certificate],
+      timestampAnchors: async () => [authority.certificate],
+    };
+    expect(await validateChain(await signatureBy(authority), trust)).toMatchObject(
+      refused(EXTENDED),
+    );
+    expect((await authorityTrust(authority, trust)).status).toBe('trusted');
   });
 });
 
