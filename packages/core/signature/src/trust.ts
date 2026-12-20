@@ -535,10 +535,10 @@ function refused(
 }
 
 /**
- * Does a path lead from `target` to `anchor`, valid at `at`? A timestamp authority's
- * certificate that is the anchor itself is trusted as it is; a signer's must have signed
- * itself, since a certificate somebody issued, trusted with no issuer, has nobody to say
- * whether it was withdrawn.
+ * Does a path lead from `target` to `anchor`, valid at `at`? A certificate that is the anchor
+ * itself is trusted as it is, with no path to check: that is what listing it means, so it
+ * needn't be a certificate authority. A signer's must have signed itself, since a certificate
+ * somebody issued, trusted with no issuer, has nobody to say whether it was withdrawn.
  */
 async function attemptPath(input: {
   target: pkijs.Certificate;
@@ -549,34 +549,42 @@ async function attemptPath(input: {
   use: TrustUse;
 }): Promise<Attempt> {
   const { target, targetDer, others, at } = input;
-  const anchorDer = certDer(input.anchor);
-  if (bytesEqual(anchorDer, targetDer)) {
-    if (input.use === 'timestamps') {
-      if (!validAt(target, at)) {
-        return {
-          held: false,
-          problem: 'outside-dates',
-          reason: "the authority's certificate is not valid at the time it is judged",
-        };
-      }
-      return {
-        held: true,
-        path: [targetDer],
-        chain: [target],
-        asked: await askedAsItIs(target, targetDer, others),
-      };
-    }
-    if (!(await signedItself(target))) {
-      return {
-        held: false,
-        problem: 'no-path',
-        reason:
-          `"${nameOf(target)}" is trusted without the certificate that issued it, so nobody ` +
-          'could say whether it was withdrawn: trust its issuer, with this certificate as its signer',
-      };
-    }
+  if (!bytesEqual(certDer(input.anchor), targetDer)) {
+    return validatePath({ target, others, anchor: input.anchor, at });
   }
-  return validatePath({ target, others, anchor: input.anchor, at });
+  const signer = input.use === 'signatures';
+  if (signer && !(await signedItself(target))) {
+    return {
+      held: false,
+      problem: 'no-path',
+      reason:
+        `"${nameOf(target)}" is trusted without the certificate that issued it, so nobody ` +
+        'could say whether it was withdrawn: trust its issuer, with this certificate as its signer',
+    };
+  }
+  if (!validAt(target, at)) {
+    return {
+      held: false,
+      problem: 'outside-dates',
+      reason: `the ${signer ? "signer's" : "authority's"} certificate is not valid at the time it is judged`,
+    };
+  }
+  if (!signer) {
+    return {
+      held: true,
+      path: [targetDer],
+      chain: [target],
+      asked: await askedAsItIs(target, targetDer, others),
+    };
+  }
+  // A signer that signed itself is in its path twice: as the signer's and as the one trusted.
+  // Nobody issued it, so there is nobody to ask.
+  return {
+    held: true,
+    path: [targetDer, targetDer],
+    chain: [target, target],
+    asked: [targetDer, targetDer],
+  };
 }
 
 /**
@@ -744,13 +752,10 @@ async function validatePath(input: {
 }): Promise<Attempt> {
   const { target, others, anchor, at } = input;
   const targetDer = certDer(target);
-  const targetIsAnchor = bytesEqual(certDer(anchor), targetDer);
   try {
-    // A target that is itself the anchor is handed over as the trusted certificate alone. The
-    // path comes back with it twice in a row: as the signer's, and as the trusted one.
     const chainEngine = new pkijs.CertificateChainValidationEngine({
-      certs: targetIsAnchor ? [target] : [...others, target],
-      trustedCerts: [targetIsAnchor ? target : anchor],
+      certs: [...others, target],
+      trustedCerts: [anchor],
       checkDate: at,
       findIssuer: issuersTowardAnchors(target),
     });

@@ -262,6 +262,44 @@ describe('only our seal', () => {
       trustedThrough: { kind: 'app', name: 'a seal of its own' },
     });
   });
+
+  test("a certificate that signed itself needn't be a certificate authority", async () => {
+    // The shapes real self-signed signers have: a digital ID Acrobat made carries no basic
+    // constraints, and some services sign with a version 1 certificate, which has no extensions.
+    const shapes = [
+      await createIdentity({ commonName: 'no basic constraints', ca: null }),
+      await createIdentity({ commonName: 'not a certificate authority', ca: false }),
+      await createIdentity({ commonName: 'version 1', version: 1 }),
+    ];
+    for (const own of shapes) {
+      const cms = await signatureBy(own);
+      for (const trust of [
+        trustedCertificates([{ certificate: own.certificate }]),
+        { anchors: async () => [own.certificate] },
+      ]) {
+        const verdict = await validateChain(cms, trust);
+        expect(verdict.reason).toBeUndefined();
+        expect(verdict.status).toBe('trusted');
+        expect(hexes(verdict.path)).toEqual(hexes([own.certificate, own.certificate]));
+      }
+    }
+  });
+
+  test('a certificate that signed itself is trusted only within its own dates', async () => {
+    const own = await createIdentity({
+      commonName: 'an expired seal of its own',
+      ca: null,
+      notBefore: daysAgo(30),
+      notAfter: daysAgo(10),
+    });
+    const cms = await signatureBy(own);
+    const trust = trustedCertificates([{ certificate: own.certificate }]);
+    expect(await validateChain(cms, trust)).toMatchObject({
+      status: 'untrusted',
+      problem: 'outside-dates',
+    });
+    expect((await validateChain(cms, trust, at(daysAgo(20)))).status).toBe('trusted');
+  });
 });
 
 describe('paths', () => {
@@ -830,6 +868,30 @@ describe('in a signed document', () => {
         summary: 'valid-untrusted',
       });
     });
+  });
+
+  test("a seal that signed itself, and isn't a certificate authority: valid, and nobody to ask", async () => {
+    const own = await createIdentity({ commonName: 'a seal of its own', ca: null });
+    const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+    try {
+      await sign(doc, { field, key: own.signer, timestampAuthority: stamping });
+      const [verdict] = await validateSignatures(doc, {
+        trust: trustedCertificates([
+          { certificate: own.certificate, uses: ['signatures'] },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]),
+      });
+      expect(verdict).toMatchObject({
+        trust: 'trusted',
+        trustProblem: null,
+        trustedThrough: { kind: 'app', name: 'a seal of its own' },
+        revocation: 'good',
+        summary: 'valid',
+      });
+      expect(hexes(verdict!.path)).toEqual(hexes([own.certificate, own.certificate]));
+    } finally {
+      await doc.close();
+    }
   });
 
   test("a signer not made for signing isn't trusted, and its timestamp is", async () => {

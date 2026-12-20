@@ -94,8 +94,9 @@ function keyUsageOf(names: readonly KeyUsageName[]): asn1js.BitString {
 /**
  * Make a certificate: self-signed, or issued by `issuer`. `ca` makes it a certificate authority
  * (key usage `digitalSignature | keyCertSign`); otherwise its key usage is `digitalSignature`
- * alone. `usage` names other key usage bits, or none at all. `purposes` adds an extended key
- * usage, critical unless `purposesCritical` is false.
+ * alone, and `ca: null` leaves its basic constraints out. `usage` names other key usage bits, or
+ * none at all. `purposes` adds an extended key usage, critical unless `purposesCritical` is
+ * false. `version: 1` makes a certificate with no extensions at all, as X.509 version 1 has none.
  */
 export async function createIdentity(input: {
   /** The subject's common name. Leave it out for a subject without one. */
@@ -103,7 +104,8 @@ export async function createIdentity(input: {
   /** The subject's other parts, after the common name, in this order. */
   subject?: readonly SubjectPart[];
   issuer?: TestIdentity;
-  ca?: boolean;
+  /** Whether it is a certificate authority; null for a certificate without basic constraints. */
+  ca?: boolean | null;
   /** The key usage bits; null for a certificate without a key usage. By default as `ca` says. */
   usage?: readonly KeyUsageName[] | null;
   purposes?: string[];
@@ -121,11 +123,13 @@ export async function createIdentity(input: {
   padding?: number;
   /** The policies (OIDs) the certificate is issued under. None by default. */
   policies?: string[];
+  /** The X.509 version. Default 3. */
+  version?: 1 | 3;
 }): Promise<TestIdentity> {
   ensureEngine();
   const keys = await keysFor(input.key);
   const cert = new pkijs.Certificate();
-  cert.version = 2;
+  cert.version = (input.version ?? 3) - 1;
   cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
   const parts: SubjectPart[] = [
     ...(input.commonName === undefined ? [] : [{ type: OID.commonName, value: input.commonName }]),
@@ -150,12 +154,16 @@ export async function createIdentity(input: {
         : (['digitalSignature'] as const)
       : input.usage;
   cert.extensions = [
-    new pkijs.Extension({
-      extnID: OID.basicConstraints,
-      critical: true,
-      extnValue: basicConstraints.toSchema().toBER(false),
-      parsedValue: basicConstraints,
-    }),
+    ...(input.ca === null
+      ? []
+      : [
+          new pkijs.Extension({
+            extnID: OID.basicConstraints,
+            critical: true,
+            extnValue: basicConstraints.toSchema().toBER(false),
+            parsedValue: basicConstraints,
+          }),
+        ]),
   ];
   if (usage !== null) {
     cert.extensions.push(
@@ -204,6 +212,7 @@ export async function createIdentity(input: {
     );
   }
   cert.extensions.push(...revocationExtensionsOf(input.addresses));
+  if (input.version === 1) delete cert.extensions;
   await cert.subjectPublicKeyInfo.importKey(keys.publicKey);
   await cert.sign(input.issuer?.keys.privateKey ?? keys.privateKey, 'SHA-256');
   const certificate = new Uint8Array(cert.toSchema(true).toBER(false));
