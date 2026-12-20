@@ -2,8 +2,10 @@
 '@embedpdf/plugin-signature': minor
 ---
 
-Changing the `trust` setting now checks every signature again, and `hasPendingVerdicts()` says the verdicts at hand are from before the change. It is `true` from `updateSettings({ trust })` until a check under the new `trust` has its verdicts, and the state has the same as `verdictsPending`. A check that started under an older `trust` publishes nothing when it ends. That includes one you asked for with `validate()`, which still resolves with the verdicts it found, where before it published them.
+Changing `trust` checks signatures again, including when the first manual `validate()` is still running. A caller still receives the result it requested. Only results under the current trust can update the published verdicts or fire `onValidated`.
 
-The new `timestampTrust` setting says which timestamp authorities may timestamp what the plugin seals. Without it, `trust` does, as before. Set it once `trust` holds more than your own certificates, so a wide source can't timestamp your signatures and a source that can't answer doesn't stop a signing.
+`hasPendingVerdicts()` and `verdictsPending` flag results from the previous trust. If validation fails with no current results, `hasValidationFailed()` and `validationFailed` let the app offer `validate()` again while hiding the previous result. A successful check clears both flags. Include the new methods and state fields in complete test doubles.
+
+`timestampTrust` is optional, including on `SignatureSettings`. Omitting it or setting it to `null` uses `trust` when sealing a timestamp. Set a separate port to restrict the authorities allowed to timestamp your own seals.
 
 `trustedCertificates()`, `combineTrust()` and `certificateSubject()` are re-exported with the signers, and the trust types (`TrustAnchor`, `TrustedCertificate`, `TrustProblem`, `TrustSource`, `TrustSourceGap` and the rest) with the contract.

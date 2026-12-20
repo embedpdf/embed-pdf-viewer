@@ -22,6 +22,8 @@ export interface SignatureState {
    * has its verdicts yet.
    */
   readonly verdictsPending: boolean;
+  /** Whether validation failed with no current verdicts. Call `validate()` to retry. */
+  readonly validationFailed: boolean;
   /** A signature prepared in two steps and not completed, or `null`. */
   readonly pending: SignaturePending | null;
   /** Whether the signatures are read. */
@@ -37,6 +39,7 @@ export const signatureState = defineState(SignatureToken, {
     target: signature.getTarget(),
     busy: signature.isBusy(),
     verdictsPending: signature.hasPendingVerdicts(),
+    validationFailed: signature.hasValidationFailed(),
     pending: signature.getPending(),
     status: signature.getStatus(),
   }),
@@ -46,6 +49,7 @@ export const signatureState = defineState(SignatureToken, {
     target: null,
     busy: false,
     verdictsPending: false,
+    validationFailed: false,
     pending: null,
     status: 'idle',
   },

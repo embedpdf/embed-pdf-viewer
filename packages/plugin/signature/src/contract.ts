@@ -136,7 +136,7 @@ export interface SignatureSettings {
    * holds more than your own certificates: every authority a wide source vouches for could
    * otherwise timestamp your signatures, and a source that can't answer would refuse a signing.
    */
-  readonly timestampTrust: TrustPort | null;
+  readonly timestampTrust?: TrustPort | null;
   /** Let a first signature be a certification (still needs `doc.sign.certify`). */
   readonly allowCertify: boolean;
 }
@@ -437,6 +437,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * still to come in. They were judged with the old `trust`: don't show them as the answer.
    */
   hasPendingVerdicts(): boolean;
+  /** Whether validation failed with no current verdicts. Call `validate()` to retry. */
+  hasValidationFailed(): boolean;
   /** What the document's signatures allow, or `null` before they're read. */
   getProtection(): DocumentProtection | null;
   /** A signature prepared in two steps and not completed: the document can't be changed until it is, or is cancelled. */

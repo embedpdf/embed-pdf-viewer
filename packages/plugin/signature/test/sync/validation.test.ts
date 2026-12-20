@@ -78,6 +78,20 @@ afterEach(async () => {
   logged.mockRestore();
 });
 
+it('a complete settings object can omit the separate timestamp trust', () => {
+  const settings: SignatureSettings = {
+    signingKey: null,
+    mode: null,
+    timestampAuthority: null,
+    revocation: null,
+    documentTimestamp: false,
+    trust: null,
+    allowCertify: false,
+  };
+  ctx.settings().api.updateSettings(settings);
+  expect(ctx.settings().get().timestampTrust).toBeNull();
+});
+
 describe("the plugin's own judgements", () => {
   it('keep the newer verdicts when the older judgement ends last', async () => {
     validation.validateNow();
@@ -282,6 +296,39 @@ describe('a change of trust', () => {
     expect(published).toEqual([verdicts('valid')]);
   });
 
+  it('replaces a first manual check if trust changes while it runs', async () => {
+    const asked = validation.validate();
+    await flush();
+    changeTrust();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await asked;
+    expect(published).toEqual([]);
+    expect(judgements).toHaveLength(2);
+    judgements[1]!.resolve(verdicts('valid-untrusted'));
+    await flush();
+    expect(published).toEqual([verdicts('valid-untrusted')]);
+  });
+
+  it('does not emit an old verdict when a state listener changes trust as it lands', async () => {
+    let changed = false;
+    ctx.state.onChange(() => {
+      if (changed) return;
+      changed = true;
+      changeTrust();
+    });
+    validation.validateNow();
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await flush();
+    expect(pending()).toBe(true);
+    expect(published).toEqual([]);
+    judgements[1]!.resolve(verdicts('valid-untrusted'));
+    await flush();
+    expect(pending()).toBe(false);
+    expect(published).toEqual([verdicts('valid-untrusted')]);
+  });
+
   it('with nothing judged and nothing running, judges nothing', async () => {
     changeTrust();
     await flush();
@@ -297,13 +344,36 @@ describe('a change of trust', () => {
     expect(pending()).toBe(false);
   });
 
-  it('a check under the new trust that fails leaves the verdicts pending', async () => {
+  it('ignores a late failure under superseded trust', async () => {
+    await judged();
+    const asked = validation.validate();
+    await flush();
+    changeTrust();
+    await flush();
+    judgements[0]!.reject(new Error('failed'));
+    await expect(asked).rejects.toThrow('failed');
+    expect(ctx.state.get().validationFailed).toBe(false);
+    expect(pending()).toBe(true);
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('a failure leaves old verdicts pending until a successful retry', async () => {
     await judged();
     changeTrust();
     await flush();
     judgements[0]!.reject(new Error('the validator broke'));
     await flush();
     expect(pending()).toBe(true);
+    expect(ctx.state.get().validationFailed).toBe(true);
     expect(logged).toHaveBeenCalledWith('[signature] validation failed:', expect.anything());
+    const retry = validation.validate();
+    await flush();
+    judgements[1]!.resolve(verdicts('valid'));
+    await retry;
+    expect(ctx.state.get().validationFailed).toBe(false);
+    expect(pending()).toBe(false);
+    expect(published).toEqual([verdicts('valid')]);
   });
 });

@@ -21,6 +21,8 @@ export interface SignatureModel {
   readonly verdicts: readonly SignatureVerdict[] | null;
   /** `verdicts` were judged with a `trust` that has changed since, and the new check isn't in. */
   readonly verdictsPending: boolean;
+  /** A check failed before any verdicts for the current trust could be published. */
+  readonly validationFailed: boolean;
   /** The field the user chose to sign next ("select the field, then pick a mark"). */
   readonly target: FormFieldRef | null;
   /** A sign or fill call is in flight. */
@@ -30,6 +32,7 @@ export interface SignatureModel {
 export const initialSignatureModel = (): SignatureModel => ({
   verdicts: null,
   verdictsPending: false,
+  validationFailed: false,
   target: null,
   busy: false,
 });
@@ -48,16 +51,24 @@ export function setVerdicts(
   state: SignatureModel,
   verdicts: readonly SignatureVerdict[] | null,
 ): SignatureModel {
-  return state.verdicts === verdicts && !state.verdictsPending
+  return state.verdicts === verdicts && !state.verdictsPending && !state.validationFailed
     ? state
-    : { ...state, verdicts, verdictsPending: false };
+    : { ...state, verdicts, verdictsPending: false, validationFailed: false };
 }
 
 /** The verdicts at hand were judged with a `trust` that has changed since. */
 export function markVerdictsPending(state: SignatureModel): SignatureModel {
-  return state.verdictsPending || state.verdicts === null
+  const verdictsPending = state.verdicts !== null;
+  return state.verdictsPending === verdictsPending && !state.validationFailed
     ? state
-    : { ...state, verdictsPending: true };
+    : { ...state, verdictsPending, validationFailed: false };
+}
+
+/** Keep stale results hidden. A concurrent successful check takes precedence over a failure. */
+export function markValidationFailed(state: SignatureModel): SignatureModel {
+  return state.validationFailed || (state.verdicts !== null && !state.verdictsPending)
+    ? state
+    : { ...state, validationFailed: true };
 }
 
 /** Name the sign-here target; the same field (by ref) changes nothing. */

@@ -24,7 +24,7 @@ import { isPluginError, PluginError } from '@embedpdf/core';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
-import { markVerdictsPending, setVerdicts } from '../model';
+import { markValidationFailed, markVerdictsPending, setVerdicts } from '../model';
 import type { SignatureContext, SignatureServices } from '../services';
 
 const REVALIDATE_DELAY_MS = 300;
@@ -39,7 +39,7 @@ export function createValidation(
   const background = ctx.latest('validation');
   /** Which `trust` is in force: it counts the changes of the setting. */
   let trustNumber = 0;
-  /** The plugin's own judgements that are running. */
+  /** Every judgement in progress, including those requested by a caller. */
   let running = 0;
 
   /**
@@ -54,7 +54,8 @@ export function createValidation(
     options: SignatureValidateOptions,
   ): Promise<readonly SignatureVerdict[] | null> => {
     if (!ctx.doc.signatures) return null;
-    // The cryptography loads the first time a signature is checked.
+    const trust = settings.get().trust;
+    // Request the validator only when a signature needs checking.
     const { validateSignatures } = await whileWanted(
       options.signal,
       import('@embedpdf/core-signature'),
@@ -62,7 +63,7 @@ export function createValidation(
     return whileWanted(
       options.signal,
       validateSignatures(ctx.doc, {
-        trust: settings.get().trust,
+        trust,
         validationTime: options.validationTime,
         until: options.until ?? 'working-copy',
       }),
@@ -73,26 +74,42 @@ export function createValidation(
   const publish = (verdicts: readonly SignatureVerdict[], judgedUnder: number): void => {
     if (judgedUnder !== trustNumber) return;
     ctx.state.update(setVerdicts, verdicts);
-    // A store subscriber can close the document as the verdicts land.
-    if (ctx.isOpen()) validated.emit({ verdicts });
+    // A subscriber can change trust or close the document as the verdicts land.
+    if (ctx.isOpen() && judgedUnder === trustNumber) validated.emit({ verdicts });
   };
 
-  const validate = async (
-    options: SignatureValidateOptions = {},
+  const cancelled = (error: unknown) =>
+    isPluginError(error, 'operation-cancelled') || isPluginError(error, 'instance-closed');
+
+  const check = async (
+    options: SignatureValidateOptions,
+    commit: (effect: () => void) => void,
   ): Promise<readonly SignatureVerdict[]> => {
     const judgedUnder = trustNumber;
-    const verdicts = await judge(options);
-    if (!verdicts) return [];
-    if (!ctx.isOpen()) {
-      throw new PluginError(
-        'instance-closed',
-        'signature',
-        'the document closed during validate()',
-      );
+    running++;
+    try {
+      const verdicts = await judge(options);
+      if (!verdicts) return [];
+      if (!ctx.isOpen()) {
+        throw new PluginError(
+          'instance-closed',
+          'signature',
+          'the document closed during validate()',
+        );
+      }
+      commit(() => publish(verdicts, judgedUnder));
+      return verdicts;
+    } catch (error) {
+      if (!cancelled(error) && ctx.isOpen() && judgedUnder === trustNumber) {
+        commit(() => ctx.state.update(markValidationFailed));
+      }
+      throw error;
+    } finally {
+      running--;
     }
-    publish(verdicts, judgedUnder);
-    return verdicts;
   };
+
+  const validate = (options: SignatureValidateOptions = {}) => check(options, (effect) => effect());
 
   let cancelRevalidate: (() => void) | null = null;
   const cancelScheduled = (): void => {
@@ -100,24 +117,10 @@ export function createValidation(
     cancelRevalidate = null;
   };
   const validateInBackground = (): void => {
-    running++;
     void background
-      .run(async (run) => {
-        const judgedUnder = trustNumber;
-        const verdicts = await judge({ signal: run.signal });
-        if (verdicts) run.commit(() => publish(verdicts, judgedUnder));
-      })
-      .finally(() => {
-        running--;
-      })
+      .run((run) => check({ signal: run.signal }, run.commit))
       .catch((error: unknown) => {
-        // A newer judgement took over, or the document closed: neither is a failure.
-        if (
-          isPluginError(error, 'operation-cancelled') ||
-          isPluginError(error, 'instance-closed')
-        ) {
-          return;
-        }
+        if (cancelled(error)) return;
         globalThis.console?.error('[signature] validation failed:', error);
       });
   };
@@ -147,7 +150,8 @@ export function createValidation(
       ctx.listen(settings.api.onSettingsChanged, ({ changedKeys }) => {
         if (!changedKeys.includes('trust')) return;
         trustNumber++;
-        if (ctx.state.get().verdicts === null && running === 0) return;
+        const state = ctx.state.get();
+        if (state.verdicts === null && !state.validationFailed && running === 0) return;
         ctx.state.update(markVerdictsPending);
         validateNow();
       });
