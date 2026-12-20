@@ -890,11 +890,11 @@ for (const result of results) {
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
+| `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
+| `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
 | `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read    |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one        |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)              |
-| `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
-| `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
 
 `summary` is `'invalid'` only on proof: bytes that changed, a signature that doesn't match, a
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
@@ -944,8 +944,21 @@ console.log(`${label}: ${result.signerName}`);
 Trust alone isn't enough: a file that was changed after it was signed still holds the
 certificate it was signed with, trusted as before.
 
-A document timestamp follows the same rule. Call the name its timestamp authority only when its
-`summary` is `'valid'`, which takes an authority [you trust to say what time it
+One answer is enough as long as you check the saved file, which is the default. When you count
+unsaved changes too, with [`until: 'working-copy'`](#before-you-save), a result has a second
+answer, and the name needs both. An unsaved change can take back what made the saved file
+invalid: `summary` is `'valid'` then, and the file is still the changed one.
+
+```ts
+const valid =
+  result.summary === 'valid' &&
+  result.persistedSummary === 'valid';
+
+const label = valid ? 'Signed by' : 'Certificate holder';
+```
+
+A document timestamp follows the same rule. Call the name its timestamp authority only when the
+timestamp is valid, which takes an authority [you trust to say what time it
 was](#the-timestamp).
 
 For more than one line, `certificateSubject()` reads the parts of a certificate's name:
@@ -1191,7 +1204,8 @@ changed, the file holds a change it forbids, or its certificate was withdrawn. N
 one valid, whatever is unsaved. The two can differ the other way round as well: an unsaved change
 that takes a forbidden one back gives a `summary` of `'valid'` for a saved file that is still
 `'invalid'`. Show `'invalid'` then, as the viewer's panel does: it shows the worse of the two
-answers, so it never reads better than the saved file.
+answers, so it never reads better than the saved file. For the same reason, [who
+signed](#who-signed) needs both answers to be `'valid'`.
 
 Only `modifications` reads your unsaved changes. The signed bytes, the certificate, the trust in
 it and its revocation are the same in both answers, so they are checked once.

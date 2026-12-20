@@ -454,19 +454,27 @@ doesn't tell a certificate authority who is reading it.
 
 A signature has two names. `signer.name` is the name the file states: the signer wrote it, and
 nobody checks it. `verdict.signerName` is the name in the certificate that signed. Show the
-certificate's name, and say "signed by" only when the signature is valid:
+certificate's name, and say "signed by" only when the signature is valid. The plugin counts
+changes that haven't been downloaded yet, so its verdict has two answers, and the name needs
+both: `summary` for the file a download would give, and `persistedSummary` for the file as it
+was opened.
 
 ```ts
-const { summary, signerName } = verdict;
-const label = summary === 'valid' ? 'Signed by' : 'Certificate holder';
+const { summary, persistedSummary, signerName } = verdict;
+const valid =
+  summary === 'valid' && persistedSummary === 'valid';
+const label = valid ? 'Signed by' : 'Certificate holder';
 const who = `${label} ${signerName ?? 'unknown'}`;
 ```
 
 In every other case the name is only what the certificate says: the signer isn't one you trust,
-the document was changed after signing, or the certificate was withdrawn. Before the first check
-there is no verdict, and the file's name is the only one. Leave it out, or show it as the name
-the file states. [Who signed](/docs/engine/forms/signatures#who-signed) has more, such as the
-other parts of a certificate's name.
+the document was changed after signing, the certificate was withdrawn, or a change made in the
+viewer would break the signature. A change in the viewer never makes it "signed by" again: a
+file that was opened invalid stays the certificate holder's, also when the change takes back
+what made it invalid. Before the first check there is no verdict, and the file's name is the
+only one. Leave it out, or show it as the name the file states. [Who
+signed](/docs/engine/forms/signatures#who-signed) has more, such as the other parts of a
+certificate's name.
 
 ### Whether it can be checked for years
 

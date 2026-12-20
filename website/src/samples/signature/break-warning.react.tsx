@@ -43,10 +43,12 @@ const agreement = async (): Promise<OpenInput> => {
 // Lanternfield's signature field, signed before the agreement was sent.
 const PROVIDER = toFieldRef('provider');
 
-// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid
+// in the file as it was opened and in the file a download would give.
 const whoSigned = (verdict: SignatureVerdict | null) => {
   if (!verdict) return 'Signed, checking…';
-  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  const valid = verdict.summary === 'valid' && verdict.persistedSummary === 'valid';
+  const label = valid ? 'Signed by' : 'Certificate holder';
   return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
 };
 
