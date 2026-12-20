@@ -433,8 +433,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /** One signed field's verdict from the last check, or `null`. */
   getVerdict(field: SignatureFieldAddress): SignatureVerdict | null;
   /**
-   * Whether the verdicts are from before a change of `trust`, with the check under the new one
-   * still to come in. They were judged with the old `trust`: don't show them as the answer.
+   * Whether a document or trust change is awaiting current verdicts. Keep any previous
+   * verdicts hidden until a check succeeds, including when a retry is needed.
    */
   hasPendingVerdicts(): boolean;
   /** Whether validation failed with no current verdicts. Call `validate()` to retry. */
@@ -603,7 +603,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Check every signature again and resolve the verdicts. Unsaved changes
    * count, so the verdict is the one the downloaded file will get;
-   * `until: 'persisted'` checks the file as it was opened. Fires `onValidated`.
+   * `until: 'persisted'` checks the file as it was opened. The caller still receives
+   * its verdicts if the document or trust changes, but only a current check fires `onValidated`.
    */
   validate(options?: SignatureValidateOptions): Promise<readonly SignatureVerdict[]>;
   /** Check one signed field. Rejects `not-found` for an unsigned or unknown field. */

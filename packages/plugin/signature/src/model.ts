@@ -19,9 +19,9 @@ import type { SignaturePending } from './contract';
 export interface SignatureModel {
   /** The last validation; null until one ran. */
   readonly verdicts: readonly SignatureVerdict[] | null;
-  /** `verdicts` were judged with a `trust` that has changed since, and the new check isn't in. */
+  /** A document or trust change still needs current verdicts, even if the first check failed. */
   readonly verdictsPending: boolean;
-  /** A check failed before any verdicts for the current trust could be published. */
+  /** A check failed before any verdicts for the current document and trust could be published. */
   readonly validationFailed: boolean;
   /** The field the user chose to sign next ("select the field, then pick a mark"). */
   readonly target: FormFieldRef | null;
@@ -46,7 +46,7 @@ export const sameFieldRef = (left: FormFieldRef, right: FormFieldRef): boolean =
 
 // ── transitions ──
 
-/** New verdicts: judged with the `trust` in force, so they are pending no more. */
+/** Publishing current verdicts clears any pending or failed check. */
 export function setVerdicts(
   state: SignatureModel,
   verdicts: readonly SignatureVerdict[] | null,
@@ -56,12 +56,11 @@ export function setVerdicts(
     : { ...state, verdicts, verdictsPending: false, validationFailed: false };
 }
 
-/** The verdicts at hand were judged with a `trust` that has changed since. */
+/** A change invalidates the previous check, including a failure with no saved verdicts. */
 export function markVerdictsPending(state: SignatureModel): SignatureModel {
-  const verdictsPending = state.verdicts !== null;
-  return state.verdictsPending === verdictsPending && !state.validationFailed
+  return state.verdictsPending && !state.validationFailed
     ? state
-    : { ...state, verdictsPending, validationFailed: false };
+    : { ...state, verdictsPending: true, validationFailed: false };
 }
 
 /** Keep stale results hidden. A concurrent successful check takes precedence over a failure. */

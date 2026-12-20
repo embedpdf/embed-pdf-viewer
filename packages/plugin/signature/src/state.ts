@@ -17,10 +17,7 @@ export interface SignatureState {
   readonly target: FormFieldRef | null;
   /** Whether a signing or a fill is running. */
   readonly busy: boolean;
-  /**
-   * Whether the verdicts are from before a change of `trust`, and no check under the new one
-   * has its verdicts yet.
-   */
+  /** Whether a document or trust change is awaiting current verdicts. Hide previous results. */
   readonly verdictsPending: boolean;
   /** Whether validation failed with no current verdicts. Call `validate()` to retry. */
   readonly validationFailed: boolean;

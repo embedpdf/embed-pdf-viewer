@@ -15,7 +15,6 @@
  */
 import { isPluginError, PluginError, type Mirror } from '@embedpdf/core';
 import type {
-  DocumentEvent,
   DocumentHandle,
   DocumentProtection,
   SignatureCompleteInput,
@@ -31,19 +30,6 @@ import {
 } from '../model';
 import type { SignatureContext, SignatureServices } from '../services';
 import type { SignatureValidation } from './validation';
-
-/** Edits of the working copy: what a save would write changed, so a verdict may have too. */
-const WORKING_COPY_EDITS: ReadonlySet<DocumentEvent['type']> = new Set([
-  'annotations.created',
-  'annotations.updated',
-  'annotations.deleted',
-  'annotations.reordered',
-  'forms.valueSet',
-  'forms.updated',
-]);
-
-/** Changes to what the file holds about its signatures: a verdict's `longTerm` may have changed. */
-const VALIDATION_DATA_ADDED: DocumentEvent['type'] = 'signatures.validationInfoAdded';
 
 const sameProtection = (
   left: DocumentProtection | null,
@@ -131,9 +117,7 @@ export function createSignaturesMirror(
           origin: event.origin,
         });
       }
-      if (!ctx.isOpen() || !hasSignedField(next.snapshot)) return;
-      if (cause === 'load') validateNow();
-      else if (previous.snapshot !== next.snapshot) revalidateSoon();
+      if (cause === 'load' && ctx.isOpen() && hasSignedField(next.snapshot)) validateNow();
     },
   });
 
@@ -165,9 +149,11 @@ export function createSignaturesMirror(
     },
     connect(): void {
       ctx.listen(ctx.doc.events, (event) => {
-        const judgedAgain =
-          WORKING_COPY_EDITS.has(event.type) || event.type === VALIDATION_DATA_ADDED;
-        if (judgedAgain && hasSignedField(mirror.get().snapshot)) revalidateSoon();
+        // A parked signing leaves the document untouched. Every other change can affect
+        // the bytes a save would write or the evidence a reader sees. Invalidate before
+        // waiting for a field or version reload, including after a gap in the event stream.
+        if (event.type === 'signatures.prepared' || event.type === 'signatures.cancelled') return;
+        if (hasSignedField(mirror.get().snapshot)) revalidateSoon();
       });
     },
   };

@@ -3,9 +3,9 @@
  * replaced, so a test decides when each one ends and what it finds): the plugin's own, where a
  * newer one wins whatever order they end in, and the ones a caller asks for, which run side by
  * side and end only when their caller cancels or the document closes. Neither publishes once the
- * document closed, nor once `trust` changed after it started.
+ * document closed, nor once the document or `trust` changed after it started.
  */
-import { createTestContext, type TestContext } from '@embedpdf/core/testing';
+import { createTestContext, manualClock, type TestContext } from '@embedpdf/core/testing';
 import type { SignatureVerdict } from '@embedpdf/core-signature';
 import type { DocumentHandle } from '@embedpdf/engine-core/runtime';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +46,7 @@ const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdi
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 let ctx: TestContext<SignatureModel, SignatureSettings>;
+let time: ReturnType<typeof manualClock>;
 let events: ReturnType<typeof createEvents>;
 let validation: ReturnType<typeof createValidation>;
 let published: (readonly SignatureVerdict[])[];
@@ -58,7 +59,9 @@ beforeAll(async () => {
 beforeEach(() => {
   judgements.length = 0;
   logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  time = manualClock();
   ctx = createTestContext({
+    clock: time.clock,
     id: 'signature',
     state: initialSignatureModel(),
     settings: {
@@ -229,6 +232,71 @@ describe('the judgements a caller asks for', () => {
   });
 });
 
+it('a manual check started before an edit cannot replace the result after it', async () => {
+  const manual = validation.validate();
+  await flush();
+  validation.revalidateSoon();
+  time.advance(300);
+  await flush();
+  expect(judgements).toHaveLength(2);
+  judgements[1]!.resolve(verdicts('invalid'));
+  await flush();
+  expect(ctx.state.get().verdicts).toEqual(verdicts('invalid'));
+  judgements[0]!.resolve(verdicts('valid'));
+  await expect(manual).resolves.toEqual(verdicts('valid'));
+  expect.soft(ctx.state.get().verdicts).toEqual(verdicts('invalid'));
+  expect(published).toEqual([verdicts('invalid')]);
+});
+
+it('hides old verdicts and ignores an older check while edits are still arriving', async () => {
+  validation.validateNow();
+  await flush();
+  judgements[0]!.resolve(verdicts('valid'));
+  await flush();
+  const earlier = validation.validate();
+  await flush();
+  validation.revalidateSoon();
+  expect(ctx.state.get().verdictsPending).toBe(true);
+  time.advance(200);
+  validation.revalidateSoon();
+  judgements[1]!.resolve(verdicts('valid'));
+  await earlier;
+  time.advance(200);
+  await flush();
+  expect(judgements).toHaveLength(2);
+  expect(published).toHaveLength(1);
+  expect(ctx.state.get().verdictsPending).toBe(true);
+  time.advance(100);
+  await flush();
+  judgements[2]!.reject(new Error('check interrupted'));
+  await flush();
+  expect(ctx.state.get()).toMatchObject({ verdictsPending: true, validationFailed: true });
+  const retry = validation.validate();
+  await flush();
+  judgements[3]!.resolve(verdicts('invalid'));
+  await retry;
+  expect(ctx.state.get()).toMatchObject({ verdictsPending: false, validationFailed: false });
+  expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
+});
+
+it('a late failure from before an edit cannot mark a newer result as failed', async () => {
+  const earlier = validation.validate();
+  await flush();
+  validation.revalidateSoon();
+  time.advance(300);
+  await flush();
+  judgements[1]!.resolve(verdicts('invalid'));
+  await flush();
+  judgements[0]!.reject(new Error('earlier check failed'));
+  await expect(earlier).rejects.toThrow('earlier check failed');
+  expect(ctx.state.get()).toMatchObject({
+    verdicts: verdicts('invalid'),
+    verdictsPending: false,
+    validationFailed: false,
+  });
+  expect(published).toEqual([verdicts('invalid')]);
+});
+
 describe('a change of trust', () => {
   const another = { anchors: async () => [new Uint8Array([1])] };
   const changeTrust = () => ctx.settings().api.updateSettings({ trust: another });
@@ -243,6 +311,22 @@ describe('a change of trust', () => {
     expect(ctx.state.get().verdicts).toEqual(verdicts('valid-untrusted'));
     published.length = 0;
   }
+
+  it('does not schedule a second check when a pending edit triggers a change of trust', async () => {
+    await judged();
+    ctx.state.onChange(({ next }) => {
+      if (next.verdictsPending) changeTrust();
+    });
+    validation.revalidateSoon();
+    await flush();
+    expect(judgements).toHaveLength(1);
+    judgements[0]!.resolve(verdicts('invalid'));
+    await flush();
+    time.advance(300);
+    await flush();
+    expect(judgements).toHaveLength(1);
+    expect(published).toEqual([verdicts('invalid')]);
+  });
 
   it('marks the verdicts pending at once, and judges again', async () => {
     await judged();
@@ -280,11 +364,30 @@ describe('a change of trust', () => {
     expect(published).toEqual([verdicts('valid')]);
   });
 
-  it('replaces a first check that was running, with nothing old to mark', async () => {
+  it('marks a replacement pending even when the first check failed', async () => {
+    validation.validateNow();
+    await flush();
+    judgements[0]!.reject(new Error('interrupted'));
+    await flush();
+    expect(ctx.state.get()).toMatchObject({ verdicts: null, validationFailed: true });
+    changeTrust();
+    expect(ctx.state.get()).toMatchObject({
+      verdicts: null,
+      verdictsPending: true,
+      validationFailed: false,
+    });
+    await flush();
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    expect(pending()).toBe(false);
+    expect(published).toEqual([verdicts('valid')]);
+  });
+
+  it('marks a replacement pending when the first check is still running', async () => {
     validation.validateNow();
     await flush();
     changeTrust();
-    expect(pending()).toBe(false);
+    expect(pending()).toBe(true);
     await flush();
     expect(judgements).toHaveLength(2);
 
