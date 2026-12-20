@@ -390,7 +390,13 @@ describe("a signer's certificate must be made for signing", () => {
         {
           anchors: async () => [],
           trustAnchors: async () => ({
-            anchors: [{ certificate: root.certificate, source: { kind: 'other', name: 'a list' } }],
+            anchors: [
+              {
+                certificate: root.certificate,
+                uses: ['signatures'],
+                source: { kind: 'other', name: 'a list' },
+              },
+            ],
             missing: [],
           }),
         },
@@ -432,7 +438,7 @@ describe("a signer's certificate must be made for signing", () => {
     expect((await validateChain(await signatureBy(seal), listed)).status).toBe('trusted');
   });
 
-  test('a source that could not answer leaves it untrusted, and no source leaves it unknown', async () => {
+  test('a source that could not answer or be read leaves it untrusted, with its gap', async () => {
     const root = await createAuthorityRoot('a root');
     const signature = await signatureBy(await webServer(root));
     const offline: TrustPort = {
@@ -450,6 +456,17 @@ describe("a signer's certificate must be made for signing", () => {
         gaps: gap,
       });
     }
+    // An entry that isn't a certificate, beside the root that would have vouched.
+    const unreadable = { anchors: async () => [new Uint8Array([0]), root.certificate] };
+    expect(await validateChain(signature, unreadable)).toMatchObject({
+      ...refused(EXTENDED),
+      gaps: [{ reason: 'not-understood' }],
+    });
+  });
+
+  test('without trust, or with no anchors, it is not checked', async () => {
+    const root = await createAuthorityRoot('a root');
+    const signature = await signatureBy(await webServer(root));
     expect(await validateChain(signature, null)).toMatchObject({
       status: 'unknown',
       problem: 'none-configured',

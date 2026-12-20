@@ -135,7 +135,10 @@ export interface ChainJudgement {
   problem: TrustProblem | null;
   trustedThrough: TrustSource | null;
   gaps: TrustSourceGap[];
-  /** Every path that holds, in the order of the sources: each anchor that vouches gives one. */
+  /**
+   * Every path that holds, in the order of the sources: each anchor that vouches gives one. A
+   * certificate refused for itself keeps the paths that would have vouched for it.
+   */
   paths: HeldPath[];
 }
 
@@ -357,6 +360,10 @@ type Attempt =
  * path holds within its use and limits gives a path, in the order of the anchors; the first is
  * the one a verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
  * and every source answering is `untrusted`, with the most specific reason any anchor gave.
+ *
+ * A `refusal` makes it `untrusted` whatever the anchors say. The paths are still searched, so the
+ * judgement keeps the paths that hold, for whether a certificate on them was withdrawn, and the
+ * gaps of sources that couldn't be read.
  */
 async function judgeCertificate(input: {
   target: pkijs.Certificate;
@@ -378,8 +385,6 @@ async function judgeCertificate(input: {
   });
   if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
   const gaps = [...answer.missing];
-  const refusal = input.refusal?.();
-  if (refusal) return refused(refusal.problem, refusal.reason, gaps);
 
   const anchors: { anchor: TrustAnchor; certificate: pkijs.Certificate }[] = [];
   for (const anchor of answer.anchors) {
@@ -434,6 +439,8 @@ async function judgeCertificate(input: {
   }
 
   const missing = distinctGaps(gaps);
+  const refusal = input.refusal?.();
+  if (refusal) return refused(refusal.problem, refusal.reason, gaps, paths);
   if (paths.length > 0) {
     const unasked = paths.some((held) => held.asked === null);
     return {
@@ -499,15 +506,23 @@ function unconfigured(reason: string): ChainJudgement {
   };
 }
 
-/** Not trusted, whatever the anchors: the certificate itself is why. */
-function refused(problem: TrustProblem, reason: string, gaps: TrustSourceGap[]): ChainJudgement {
+/**
+ * Not trusted, whatever the anchors: the certificate itself is why. `paths` are those that would
+ * have vouched for it.
+ */
+function refused(
+  problem: TrustProblem,
+  reason: string,
+  gaps: TrustSourceGap[],
+  paths: HeldPath[] = [],
+): ChainJudgement {
   return {
     status: 'untrusted',
     reason,
     problem,
     trustedThrough: null,
     gaps: distinctGaps(gaps),
-    paths: [],
+    paths,
   };
 }
 

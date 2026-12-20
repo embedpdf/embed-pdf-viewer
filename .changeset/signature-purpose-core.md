@@ -6,4 +6,6 @@ A signer is trusted only when its certificate is made for signing documents. Its
 
 This changes results. A signer whose certificate isn't made for signing, such as a web server's, was `trusted` under a certificate you trust and is now `untrusted`, and a good signature reads `valid-untrusted` where it read `valid`. This holds for every source, a self-signed certificate listed as it is included, and also when a source couldn't answer.
 
-Acrobat checks key usage only, and calls a signature from a web server's certificate valid under a root it trusts. This package refuses it, as it refuses any certificate whose extended key usage names only other purposes. A timestamp authority's certificate keeps its own rule.
+Such a signer's path to the certificate you trust still holds, so whether it was withdrawn is still asked along that path: a withdrawal makes the signature `invalid`, as for any signer, and `revocation` says what was found. Long-term validation stays off for it.
+
+Acrobat doesn't hold a certificate's extended key usage against a signer, and calls a signature from a web server's certificate valid under a root it trusts. This package refuses it, as it refuses any certificate whose extended key usage names only other purposes. For a key usage that doesn't allow signing, Acrobat calls the signature invalid, while this package reads it `valid-untrusted`: `invalid` takes proof, such as a withdrawal. A timestamp authority's certificate keeps its own rule.

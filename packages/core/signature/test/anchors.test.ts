@@ -858,6 +858,56 @@ describe('in a signed document', () => {
     }
   });
 
+  test('a signer not made for signing is still asked about along its path: withdrawn is invalid', async () => {
+    const root = await createIdentity({
+      commonName: 'a list root',
+      ca: true,
+      usage: ['digitalSignature', 'keyCertSign', 'cRLSign'],
+      notBefore: daysAgo(30),
+    });
+    const server = await createIdentity({
+      commonName: 'a web server',
+      issuer: root,
+      usage: ['digitalSignature', 'keyEncipherment'],
+      purposes: ['1.3.6.1.5.5.7.3.1'],
+      purposesCritical: false,
+    });
+    const issuerOf = (identity: TestIdentity): Issuer => ({
+      certificate: certificateFromDer(identity.certificate),
+      privateKey: identity.keys.privateKey,
+    });
+    const trust = trustedCertificates([
+      { certificate: root.certificate },
+      { certificate: clock.certificate, uses: ['timestamps'] },
+    ]);
+    for (const withdrawn of [false, true]) {
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+      try {
+        await sign(doc, { field, key: server.signer, timestampAuthority: stamping });
+        await doc.signatures.addValidationInfo({
+          crls: [
+            await listOf(
+              issuerOf(root),
+              withdrawn ? [{ of: issuerOf(server), at: after(-HOUR) }] : [],
+            ),
+          ],
+        });
+        const [verdict] = await validateSignatures(doc, { trust });
+        expect(verdict, `withdrawn: ${withdrawn}`).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'not-for-signing',
+          path: null,
+          revocation: withdrawn ? 'revoked' : 'good',
+          revocationAnswered: true,
+          summary: withdrawn ? 'invalid' : 'valid-untrusted',
+          longTerm: { enabled: false },
+        });
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
   test('a port that rejects: the check resolves, and every other fact stands', async () => {
     await sealed(async (doc) => {
       const [verdict] = await validateSignatures(doc, {
