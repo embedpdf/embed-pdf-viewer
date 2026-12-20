@@ -559,7 +559,7 @@ describe('revocation and long-term validation, from the file', () => {
           expect(answered.timestamp).toMatchObject({
             summary: 'valid',
             revocation: 'good',
-            revocationChecked: true,
+            revocationAnswered: true,
           });
           expect(answered.longTerm).toMatchObject({ enabled: true, missing: [] });
         });
@@ -578,7 +578,7 @@ describe('revocation and long-term validation, from the file', () => {
           expect(then.timestamp).toMatchObject({
             summary: 'invalid',
             revocation: 'revoked',
-            revocationChecked: true,
+            revocationAnswered: true,
           });
           expect(then.longTerm.enabled).toBe(false);
         });

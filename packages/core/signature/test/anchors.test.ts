@@ -555,6 +555,27 @@ describe('sources that cannot answer', () => {
     });
   });
 
+  test('zero trust sources means none configured, even when nested', async () => {
+    const empty = { anchors: async () => [] };
+    for (const port of [
+      combineTrust(),
+      combineTrust(empty, combineTrust()),
+      combineTrust(combineTrust()),
+    ]) {
+      expect.soft(await validateChain(cms, port)).toMatchObject({
+        status: 'unknown',
+        problem: 'none-configured',
+        gaps: [],
+      });
+    }
+    expect(
+      await validateChain(cms, combineTrust(combineTrust(), trustedCertificates([]))),
+    ).toMatchObject({
+      status: 'untrusted',
+      problem: 'no-path',
+    });
+  });
+
   test('only empty bare lists give no configuration, even when combined again', async () => {
     const empty = { anchors: async () => [] };
     const combined = combineTrust(empty, combineTrust(empty, empty));
@@ -883,7 +904,7 @@ describe('in a signed document', () => {
         older(der(root), der(issuing)),
       ]) {
         const [verdict] = await validateSignatures(doc, { trust });
-        expect(verdict!.revocationChecked).toBe(true);
+        expect(verdict!.revocationAnswered).toBe(true);
         expect.soft(answerOf(verdict!)).toEqual({
           trust: 'trusted',
           revocation: 'revoked',

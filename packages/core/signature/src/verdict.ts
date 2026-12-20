@@ -53,7 +53,7 @@ export interface TimestampFacts {
    */
   readonly revocation: RevocationVerdict;
   /** Whether a revocation answer contributed to this result. False when no answer was needed. */
-  readonly revocationChecked: boolean;
+  readonly revocationAnswered: boolean;
   /** Which certificate, and why, when `revocation` isn't `good`. */
   readonly revocationReason: string | null;
   /**
@@ -142,7 +142,7 @@ export interface SignatureVerdict {
    */
   revocation: RevocationVerdict;
   /** Whether a revocation answer contributed to this result. False when no answer was needed. */
-  revocationChecked: boolean;
+  revocationAnswered: boolean;
   /** Which certificate, and why, when `revocation` isn't `good`. */
   revocationReason?: string;
   /**
@@ -324,7 +324,7 @@ export async function validateWithPool(
       signerName: reading.cms ? holderNameOf(reading.cms.signerCertificate) : null,
       validationTime: judgement.validationTime,
       revocation: judgement.revocation,
-      revocationChecked: judgement.revocationChecked,
+      revocationAnswered: judgement.revocationAnswered,
       ...(judgement.revocationReason ? { revocationReason: judgement.revocationReason } : {}),
       modifications,
       summary,

@@ -93,7 +93,7 @@ export async function judge(
       path: token?.path ?? null,
       held: token?.held ?? [],
       revocation: timestamp?.revocation ?? 'unknown',
-      revocationChecked: timestamp?.revocationChecked ?? false,
+      revocationAnswered: timestamp?.revocationAnswered ?? false,
       revocationReason: timestamp?.revocationReason ?? undefined,
       timestamp,
       reliesOn: time,
@@ -146,7 +146,7 @@ export async function judge(
     const revocation =
       chain.status === 'trusted'
         ? revocationOf(await pathsRevocation(pool, chain.paths, timeOf(at)), at)
-        : { status: 'unknown' as const, checked: false, reason: NO_ISSUER };
+        : { status: 'unknown' as const, answered: false, reason: NO_ISSUER };
     judgements.set(reading, {
       trust: chain.status,
       trustReason: chain.reason,
@@ -157,7 +157,7 @@ export async function judge(
       path: chain.status === 'trusted' ? (chain.path ?? null) : null,
       held: chain.paths,
       revocation: revocation.status,
-      revocationChecked: revocation.checked,
+      revocationAnswered: revocation.answered,
       revocationReason: revocation.reason ?? undefined,
       timestamp,
       reliesOn,
@@ -181,21 +181,21 @@ const NO_ISSUER = 'the signer is not trusted, so there is no issuer to check an 
  * `good`.
  */
 function revocationOf(
-  answered: Awaited<ReturnType<typeof pathsRevocation<HeldPath>>>,
+  result: Awaited<ReturnType<typeof pathsRevocation<HeldPath>>>,
   at: AppliedValidationTime,
-): { status: RevocationVerdict; reason: string | null; checked: boolean } {
-  if (answered.rows) {
+): { status: RevocationVerdict; reason: string | null; answered: boolean } {
+  if (result.rows) {
     return {
-      ...summarizeRevocation(answered.rows, nameOf(at)),
-      checked: answered.rows.some((row) => row.evidence !== null),
+      ...summarizeRevocation(result.rows, nameOf(at)),
+      answered: result.rows.some((row) => row.evidence !== null),
     };
   }
-  const name = answered.path
-    ? (certificateCommonName(answered.path.path[0]!) ?? 'a certificate without a name')
+  const name = result.path
+    ? (certificateCommonName(result.path.path[0]!) ?? 'a certificate without a name')
     : 'a certificate without a name';
   return {
     status: 'unknown',
-    checked: false,
+    answered: false,
     reason: `"${name}" is trusted as it is, and the certificate that issued it isn't at hand, so nobody was asked whether it was withdrawn`,
   };
 }
@@ -261,7 +261,7 @@ export interface Judgement {
   /** Every path that holds, `path` first: one for each anchor that vouches. */
   held: HeldPath[];
   revocation: RevocationVerdict;
-  revocationChecked: boolean;
+  revocationAnswered: boolean;
   revocationReason: string | undefined;
   timestamp: TimestampVerdict | null;
   /** The timestamp that proves the time the signature is judged at; null when none does. */
@@ -451,7 +451,7 @@ export async function judgeToken(
     ? revocationOf(await pathsRevocation(pool, held, timeOf(at)), at)
     : {
         status: 'unknown' as const,
-        checked: false,
+        answered: false,
         reason: 'the authority is not trusted, so there is no issuer to check an answer against',
       };
   const facts: TimestampFacts = {
@@ -464,7 +464,7 @@ export async function judgeToken(
     path,
     validationTime: at,
     revocation: revocation.status,
-    revocationChecked: revocation.checked,
+    revocationAnswered: revocation.answered,
     revocationReason: revocation.reason,
     authorityName: authorityCertificate ? certificateCommonName(authorityCertificate) : null,
   };

@@ -179,8 +179,8 @@ describe('a signature made with one', () => {
         expect(verdict).toMatchObject({
           summary: 'valid',
           revocation: 'good',
-          revocationChecked: false,
-          timestamp: { revocationChecked: false },
+          revocationAnswered: false,
+          timestamp: { revocationAnswered: false },
           longTerm: { enabled: true, missing: [] },
         });
         // Judged now, with a source to ask: still nothing to ask about.
@@ -214,7 +214,7 @@ describe('a signature made with one', () => {
       expect(verdict).toMatchObject({
         summary: 'valid',
         revocation: 'unknown',
-        revocationChecked: false,
+        revocationAnswered: false,
         longTerm: { enabled: false, missing: [{ certificate: 'Long lived', reason: 'no-answer' }] },
       });
     });

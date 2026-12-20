@@ -197,10 +197,11 @@ const unconfigured = Symbol('unconfigured');
 type CombinedAnswer = TrustAnchors & { [unconfigured]?: string };
 
 /**
- * One port for several. Every anchor keeps its own source, uses and limits: the same
- * certificate from two ports is two anchors, and a limit on one never loosens the other. The
- * answer doesn't depend on the order of the ports; the order decides only which source a
- * verdict names when several vouch. A port that fails is a gap, and the others still answer.
+ * One port for several. With no ports or only unconfigured ports, trust is unknown.
+ * Every anchor keeps its own source, uses and limits. The same certificate from two ports
+ * is two anchors, and a limit on one never loosens the other. The order decides only which
+ * source a verdict names when several vouch. A port that fails is a gap, and the others still
+ * answer.
  *
  * Its `anchors()` and `timestampAnchors()` return nothing, as {@link trustedCertificates}'s do.
  */
@@ -210,8 +211,12 @@ export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
     timestampAnchors: async () => [],
     trustAnchors: async (request): Promise<CombinedAnswer> => {
       const answers = await Promise.all(ports.map((port) => anchorsFor(port, request)));
-      if (answers.length && answers.every((answer) => answer.unconfigured !== null)) {
-        return { anchors: [], missing: [], [unconfigured]: answers[0]!.unconfigured! };
+      if (answers.every((answer) => answer.unconfigured !== null)) {
+        return {
+          anchors: [],
+          missing: [],
+          [unconfigured]: answers[0]?.unconfigured ?? 'no trust anchors configured',
+        };
       }
       return {
         anchors: answers.flatMap((answer) => answer.anchors),
