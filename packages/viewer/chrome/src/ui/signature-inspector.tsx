@@ -199,7 +199,7 @@ export function SignatureInspector() {
               <span className={tone(timestamp.summary)}>
                 {timestamp.stampedAt ? dateTime(timestamp.stampedAt, locale) : '—'}
               </span>
-              {/* A document timestamp names its authority in its first row. */}
+              {/* A document timestamp's first row has this name. */}
               {timestamp.authorityName && dto.kind !== 'timestamp' ? (
                 <span className="text-fg-muted block">{timestamp.authorityName}</span>
               ) : null}

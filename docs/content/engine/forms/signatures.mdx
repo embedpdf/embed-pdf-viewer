@@ -939,6 +939,10 @@ console.log(`${label}: ${result.signerName}`);
 Trust alone isn't enough: a file that was changed after it was signed still holds the
 certificate it was signed with, trusted as before.
 
+A document timestamp follows the same rule. Call the name its timestamp authority only when its
+`summary` is `'valid'`, which takes an authority [you trust to say what time it
+was](#the-timestamp).
+
 For more than one line, `certificateSubject()` reads the parts of a certificate's name:
 
 ```ts

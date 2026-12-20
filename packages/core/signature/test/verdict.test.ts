@@ -747,6 +747,12 @@ describe('who signed', () => {
       expect(verdict!.signature.kind).toBe('timestamp');
       expect(verdict!.signerName).toBe('Acme Timestamps');
       expect(verdict!.timestamp!.authorityName).toBe('Acme Timestamps');
+      // The name is the certificate's, trusted or not: `summary` says whether to believe it.
+      expect(verdict!.summary).toBe('valid-untrusted');
+      const [trusted] = await validateSignatures(doc, {
+        trust: { anchors: async () => [], timestampAnchors: async () => [stamper.certificate] },
+      });
+      expect(trusted).toMatchObject({ summary: 'valid', signerName: 'Acme Timestamps' });
     });
   });
 });

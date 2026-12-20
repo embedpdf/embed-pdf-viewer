@@ -183,11 +183,13 @@ says how far to believe it:
 
 - **Signed by**, when the signature is valid: you trust the signer's certificate, the document
   has no change the signature forbids, and the certificate wasn't withdrawn.
-- **Certificate holder**, in every other case: the signer isn't trusted or couldn't be checked,
-  the document was changed after signing, or the certificate was withdrawn. The name is then
-  only what the certificate says. Anyone can make a certificate with any name in it, and a
-  changed document isn't the one that was signed.
-- **Timestamp authority**, for a document timestamp: the name of the authority that made it.
+- **Timestamp authority**, for a document timestamp, by the same rule: only when the timestamp
+  is valid, which takes an authority you trust.
+- **Certificate holder**, in every other case, for a signature and a document timestamp alike:
+  the certificate isn't trusted or couldn't be checked, the document was changed after signing,
+  or the certificate was withdrawn. The name is then only what the certificate says. Anyone can
+  make a certificate with any name in it, an authority's name too, and a changed document isn't
+  the one that was signed.
 
 The label follows the verdict while you edit. After an unsaved change that will invalidate the
 signature, the line reads **Certificate holder**.
@@ -197,8 +199,8 @@ the certificate's name, it shows on the next line as **Name stated in PDF**. It 
 shown when the certificate can't be read.
 
 A signing service signs with its own certificate. So a file it sealed for Ada Lovelace reads
-"Signed by Acme Ltd", with "Name stated in PDF: Ada Lovelace" under it. Which signers you trust
-is the `trust` setting.
+"Signed by Acme Ltd", with "Name stated in PDF: Ada Lovelace" under it. Which signers and
+which timestamp authorities you trust is the `trust` setting.
 
 Two more lines say how the signature will hold up:
 

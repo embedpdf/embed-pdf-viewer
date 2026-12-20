@@ -2,7 +2,7 @@
  * The name rows of the signature inspector: the certificate's name first, called the signer's
  * only when the signature is valid, and the certificate holder's in every other case; the name
  * the file states under it, when it differs; that name alone when no certificate can be read;
- * and for a document timestamp, its authority.
+ * and for a document timestamp, its authority's by the same rule.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -103,19 +103,34 @@ describe('nameRowsOf', () => {
     ]);
   });
 
-  it('names a document timestamp by its authority, and nothing else', () => {
+  describe('a document timestamp', () => {
     const timestamp = stating('Ada Lovelace', 'timestamp');
-    expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps'))).toEqual([
-      { kind: 'timestamp-authority', name: 'Acme Timestamps' },
-    ]);
-    // Whatever the verdict says, it is the authority's name.
-    for (const summary of ['valid-untrusted', 'invalid', 'indeterminate'] as const) {
-      expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', summary))).toEqual([
+
+    it('is named by its authority when it is valid, and by nothing else', () => {
+      expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps'))).toEqual([
         { kind: 'timestamp-authority', name: 'Acme Timestamps' },
       ]);
-    }
-    expect(nameRowsOf(timestamp, verdictOf(null))).toEqual([]);
-    expect(nameRowsOf(timestamp, null)).toEqual([]);
+    });
+
+    it('names only the certificate holder when its authority is not trusted', () => {
+      // Anyone can make a certificate that carries an authority's name.
+      expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', 'valid-untrusted'))).toEqual([
+        { kind: 'certificate-holder', name: 'Acme Timestamps' },
+      ]);
+    });
+
+    it('names only the certificate holder when it fails its check, or could not be checked', () => {
+      for (const summary of ['invalid', 'indeterminate'] as const) {
+        expect(nameRowsOf(timestamp, verdictOf('Acme Timestamps', summary))).toEqual([
+          { kind: 'certificate-holder', name: 'Acme Timestamps' },
+        ]);
+      }
+    });
+
+    it('has no name row when its certificate has no name, or before the first check', () => {
+      expect(nameRowsOf(timestamp, verdictOf(null))).toEqual([]);
+      expect(nameRowsOf(timestamp, null)).toEqual([]);
+    });
   });
 
   it('reads two names as the same whatever their case, spacing and composition', () => {
