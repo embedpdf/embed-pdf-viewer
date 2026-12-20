@@ -1,5 +1,15 @@
 import * as pkijs from 'pkijs';
 
+import {
+  anchorsFor,
+  type TrustAnchor,
+  type TrustAnchors,
+  type TrustProblem,
+  type TrustRequest,
+  type TrustSource,
+  type TrustSourceGap,
+  type TrustUse,
+} from './anchors';
 import { bytesEqual, ensureEngine, toHex } from './cms/engine';
 import { OID } from './cms/oids';
 import { certDer, certificateFromDer, parseCmsInternal, type ParsedCmsInternal } from './cms/parse';
@@ -19,6 +29,19 @@ export interface TrustPort {
    * judges authorities against `anchors()`.
    */
   timestampAnchors?(): Promise<Uint8Array[]>;
+  /**
+   * The anchors that could end a path, each with what it may vouch for, where it comes from
+   * and within which limits, and the sources that couldn't answer. When a port has it, it is
+   * asked instead of `anchors()` and `timestampAnchors()`, and those two should return
+   * nothing: a bare certificate can't carry a limit, so code that knows only them would read a
+   * certificate trusted for one signer as one trusted for every signer under it.
+   *
+   * It is asked for each signature and each timestamp, and again for the same one when more
+   * certificates turn up, such as an issuer fetched since. The anchors are checked against
+   * their uses and limits whatever the port filtered. A port that throws or rejects is a
+   * source that couldn't answer.
+   */
+  trustAnchors?(request: TrustRequest): Promise<TrustAnchors>;
 }
 
 /**
@@ -74,6 +97,43 @@ export interface TrustVerdict {
    * that is why the path is not trusted.
    */
   withoutIssuer?: Uint8Array;
+  /** Why not, as a value to branch on, when not trusted. */
+  problem?: TrustProblem;
+  /** The source of the anchor `path` ends at, when trusted. */
+  trustedThrough?: TrustSource;
+  /** The sources that couldn't answer. Empty when every source answered. */
+  gaps?: TrustSourceGap[];
+}
+
+/** A path that holds to one anchor, within the anchor's use and limits. */
+export interface HeldPath {
+  /** The validated certificates (DER): the one judged first, the anchor last. */
+  path: Uint8Array[];
+  /**
+   * The certificates to ask whether one was withdrawn, the one judged first: the path itself,
+   * or, for a certificate trusted as it is, that certificate and its issuer. Null when nobody
+   * can be asked: a certificate trusted as it is whose issuer isn't at hand.
+   */
+  asked: Uint8Array[] | null;
+  source: TrustSource;
+}
+
+/** A certificate judged against every anchor that could end its path. */
+export interface ChainJudgement {
+  status: TrustStatus;
+  reason?: string;
+  /** The first path that holds, in the order of the sources. */
+  path?: Uint8Array[];
+  /**
+   * DER of a certificate whose issuer is not at hand: one on the way up whose issuer was not
+   * found, or a certificate trusted as it is whose issuer nobody could ask.
+   */
+  withoutIssuer?: Uint8Array;
+  problem: TrustProblem | null;
+  trustedThrough: TrustSource | null;
+  gaps: TrustSourceGap[];
+  /** Every path that holds, in the order of the sources: each anchor that vouches gives one. */
+  paths: HeldPath[];
 }
 
 /**
@@ -86,7 +146,18 @@ export async function validateChain(
   trust: TrustPort | null,
   at: ValidationTime = { kind: 'now' },
 ): Promise<TrustVerdict> {
-  return validateChainAmong(cms, trust, at, []);
+  const judged = await validateChainAmong(cms, trust, at, []);
+  return {
+    status: judged.status,
+    ...(judged.reason !== undefined ? { reason: judged.reason } : {}),
+    ...(judged.path ? { path: judged.path } : {}),
+    ...(judged.withoutIssuer && judged.status !== 'trusted'
+      ? { withoutIssuer: judged.withoutIssuer }
+      : {}),
+    ...(judged.problem ? { problem: judged.problem } : {}),
+    ...(judged.trustedThrough ? { trustedThrough: judged.trustedThrough } : {}),
+    gaps: judged.gaps,
+  };
 }
 
 /**
@@ -99,22 +170,26 @@ export async function validateChainAmong(
   trust: TrustPort | null,
   at: ValidationTime,
   known: readonly pkijs.Certificate[],
-): Promise<TrustVerdict> {
-  if (!trust) return { status: 'unknown', reason: 'no trust anchors configured' };
-  const anchors = await trust.anchors();
-  if (anchors.length === 0) return { status: 'unknown', reason: 'no trust anchors configured' };
+): Promise<ChainJudgement> {
+  if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
   let internal: ParsedCmsInternal;
   try {
     internal = cms instanceof Uint8Array ? parseCmsInternal(cms) : cms;
   } catch (error) {
-    return { status: 'untrusted', reason: (error as Error).message };
+    // No certificate to ask about. A port of the older kind that has no anchors still says so.
+    if (!trust.trustAnchors) {
+      const anchors = await trust.anchors().catch(() => null);
+      if (anchors && anchors.length === 0) return unconfigured('no trust anchors configured');
+    }
+    return refused('other', (error as Error).message, []);
   }
-  return validatePath({
+  return judgeCertificate({
     target: internal.signerCertificate,
     candidates: [...internal.certificates, ...known],
-    anchors,
+    trust,
     at: timeOf(at),
+    use: 'signatures',
   });
 }
 
@@ -126,7 +201,8 @@ export async function validateChainAmong(
  *
  * A certificate that is itself an anchor is trusted without a path: that is what listing it
  * means, and a self-signed authority has no other way to be trusted, since a certificate made
- * for timestamping can't also be a certificate authority.
+ * for timestamping can't also be a certificate authority. Whether it was withdrawn is asked of
+ * its issuer, when the issuer's certificate is at hand.
  */
 export async function validateTimestampAuthority(input: {
   /** The token with its authority's certificate. */
@@ -137,43 +213,28 @@ export async function validateTimestampAuthority(input: {
   at?: ValidationTime;
   /** The time the token asserts. */
   genTime: Date;
-}): Promise<TrustVerdict> {
+}): Promise<ChainJudgement> {
   const { token, trust, genTime } = input;
-  if (!trust) return { status: 'unknown', reason: 'no trust anchors configured' };
-  const anchors = trust.timestampAnchors ? await trust.timestampAnchors() : await trust.anchors();
-  if (anchors.length === 0) {
-    return {
-      status: 'unknown',
-      reason: trust.timestampAnchors
-        ? 'no timestamp anchors configured'
-        : 'no trust anchors configured',
-    };
-  }
+  if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
   const authority = token.signerCertificate;
-  const purpose = timestampingPurposeProblem(authority);
-  if (purpose) return { status: 'untrusted', reason: purpose };
-  if (!validAt(authority, genTime)) {
-    return {
-      status: 'untrusted',
-      reason: "the token is dated outside its authority certificate's validity",
-    };
-  }
-  const at = timeOf(input.at ?? { kind: 'now' });
-  const authorityDer = certDer(authority);
-  if (anchors.some((anchor) => bytesEqual(anchor, authorityDer))) {
-    return validAt(authority, at)
-      ? { status: 'trusted', path: [authorityDer] }
-      : {
-          status: 'untrusted',
-          reason: "the authority's certificate is not valid at the time it is judged",
-        };
-  }
-  return validatePath({
+  return judgeCertificate({
     target: authority,
     candidates: [...token.certificates, ...(input.certificates ?? [])],
-    anchors,
-    at,
+    trust,
+    at: timeOf(input.at ?? { kind: 'now' }),
+    use: 'timestamps',
+    refusal: () => {
+      const purpose = timestampingPurposeProblem(authority);
+      if (purpose) return { problem: 'not-for-timestamping', reason: purpose };
+      if (!validAt(authority, genTime)) {
+        return {
+          problem: 'outside-dates',
+          reason: "the token is dated outside its authority certificate's validity",
+        };
+      }
+      return null;
+    },
   });
 }
 
@@ -222,66 +283,412 @@ function timestampingPurposeProblem(certificate: pkijs.Certificate): string | nu
   return null;
 }
 
+/** Why a path doesn't hold, from the worst-fitting answer to the most specific one. */
+const FAILURE_RANK: Record<TrustProblem, number> = {
+  'none-configured': 0,
+  'source-unavailable': 0,
+  'source-out-of-date': 0,
+  'no-path': 1,
+  other: 2,
+  'not-for-signing': 2,
+  'not-for-timestamping': 2,
+  'outside-dates': 3,
+  'outside-limits': 4,
+};
+
+type Attempt =
+  | {
+      held: true;
+      path: Uint8Array[];
+      /** The same certificates, parsed. */
+      chain: pkijs.Certificate[];
+      asked: Uint8Array[] | null;
+    }
+  | { held: false; problem: TrustProblem; reason: string };
+
 /**
- * Does a path lead from `target` to one of `anchors`, valid at `at`? The path validated is the
- * target's own. PKI.js validates the last certificate it is handed, and drops a certificate it
- * is handed twice, so the target goes last and alone, and the path that comes back must begin
- * with it: another certificate in the same CMS reaching an anchor proves nothing about the one
- * that signed.
+ * Judge `target` against every anchor `trust` gives that could end its path. Each anchor whose
+ * path holds within its use and limits gives a path, in the order of the anchors; the first is
+ * the one a verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
+ * and every source answering is `untrusted`, with the most specific reason any anchor gave.
+ */
+async function judgeCertificate(input: {
+  target: pkijs.Certificate;
+  candidates: readonly pkijs.Certificate[];
+  trust: TrustPort;
+  at: Date;
+  use: TrustUse;
+  /** Why the certificate can't be trusted whatever the anchors say, or null. */
+  refusal?: () => { problem: TrustProblem; reason: string } | null;
+}): Promise<ChainJudgement> {
+  const { target, at, use } = input;
+  const targetDer = certDer(target);
+  const others = othersThan(targetDer, input.candidates);
+  const answer = await anchorsFor(input.trust, {
+    use,
+    at: at.toISOString(),
+    certificate: targetDer,
+    candidates: others.map(certDer),
+  });
+  if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
+  const gaps = [...answer.missing];
+  const refusal = input.refusal?.();
+  if (refusal) return refused(refusal.problem, refusal.reason, gaps);
+
+  const anchors: { anchor: TrustAnchor; certificate: pkijs.Certificate }[] = [];
+  for (const anchor of answer.anchors) {
+    try {
+      anchors.push({ anchor, certificate: certificateFromDer(anchor.certificate) });
+    } catch (error) {
+      gaps.push({
+        source: anchor.source,
+        reason: 'not-understood',
+        detail: `an anchor is not a certificate that can be read: ${(error as Error).message}`,
+      });
+    }
+  }
+
+  // Only an anchor some certificate on the way up names as its issuer can end the path.
+  const reached = reachedFrom(target, others);
+  const attempts = new Map<string, Attempt>();
+  const paths: HeldPath[] = [];
+  const failures: Extract<Attempt, { held: false }>[] = [];
+  for (const { anchor, certificate } of anchors) {
+    const isTarget = bytesEqual(anchor.certificate, targetDer);
+    if (!isTarget && !reached.some((up) => up.issuer.isEqual(certificate.subject))) continue;
+    const key = toHex(anchor.certificate);
+    let attempt = attempts.get(key);
+    if (!attempt) {
+      attempt = await attemptPath({ target, targetDer, others, anchor: certificate, at, use });
+      attempts.set(key, attempt);
+    }
+    if (!attempt.held) {
+      failures.push(attempt);
+      continue;
+    }
+    const outside = limitProblem(anchor, attempt.chain, use, at);
+    if (outside) {
+      failures.push({ held: false, problem: 'outside-limits', reason: outside });
+      continue;
+    }
+    paths.push({ path: attempt.path, asked: attempt.asked, source: anchor.source });
+  }
+
+  const missing = distinctGaps(gaps);
+  if (paths.length > 0) {
+    const unasked = paths.some((held) => held.asked === null);
+    return {
+      status: 'trusted',
+      path: paths[0]!.path,
+      problem: null,
+      trustedThrough: paths[0]!.source,
+      gaps: missing,
+      paths,
+      ...(unasked ? { withoutIssuer: targetDer } : {}),
+    };
+  }
+
+  const worst = failures.reduce<(typeof failures)[number] | null>(
+    (best, failure) =>
+      !best || FAILURE_RANK[failure.problem] > FAILURE_RANK[best.problem] ? failure : best,
+    null,
+  );
+  // An issuer that isn't at hand may be fetched, and then a path may hold.
+  const orphan =
+    !worst || worst.problem === 'no-path'
+      ? firstWithoutIssuer(
+          target,
+          anchors.map((entry) => entry.certificate),
+          others,
+        )
+      : null;
+  const withoutIssuer = orphan ? { withoutIssuer: certDer(orphan) } : {};
+  if (missing.length > 0) {
+    const outOfDate = missing.every((gap) => gap.reason === 'out-of-date');
+    return {
+      status: 'unknown',
+      reason: `nothing that answered vouches for it, and ${missing.map(gapInWords).join('; ')}`,
+      problem: outOfDate ? 'source-out-of-date' : 'source-unavailable',
+      trustedThrough: null,
+      gaps: missing,
+      paths: [],
+      ...withoutIssuer,
+    };
+  }
+  const reason = orphan
+    ? `no certificate was found that issued "${nameOf(orphan)}"`
+    : (worst?.reason ?? 'the certificate does not lead to one you trust');
+  return {
+    status: 'untrusted',
+    reason,
+    problem: worst?.problem ?? 'no-path',
+    trustedThrough: null,
+    gaps: [],
+    paths: [],
+    ...withoutIssuer,
+  };
+}
+
+/** Nothing to judge against: no port, or one of the older kind with no anchors for this. */
+function unconfigured(reason: string): ChainJudgement {
+  return {
+    status: 'unknown',
+    reason,
+    problem: 'none-configured',
+    trustedThrough: null,
+    gaps: [],
+    paths: [],
+  };
+}
+
+/** Not trusted, whatever the anchors: the certificate itself is why. */
+function refused(problem: TrustProblem, reason: string, gaps: TrustSourceGap[]): ChainJudgement {
+  return {
+    status: 'untrusted',
+    reason,
+    problem,
+    trustedThrough: null,
+    gaps: distinctGaps(gaps),
+    paths: [],
+  };
+}
+
+/**
+ * Does a path lead from `target` to `anchor`, valid at `at`? A timestamp authority's
+ * certificate that is the anchor itself is trusted as it is; a signer's must have signed
+ * itself, since a certificate somebody issued, trusted with no issuer, has nobody to say
+ * whether it was withdrawn.
+ */
+async function attemptPath(input: {
+  target: pkijs.Certificate;
+  targetDer: Uint8Array;
+  others: pkijs.Certificate[];
+  anchor: pkijs.Certificate;
+  at: Date;
+  use: TrustUse;
+}): Promise<Attempt> {
+  const { target, targetDer, others, at } = input;
+  const anchorDer = certDer(input.anchor);
+  if (bytesEqual(anchorDer, targetDer)) {
+    if (input.use === 'timestamps') {
+      if (!validAt(target, at)) {
+        return {
+          held: false,
+          problem: 'outside-dates',
+          reason: "the authority's certificate is not valid at the time it is judged",
+        };
+      }
+      return {
+        held: true,
+        path: [targetDer],
+        chain: [target],
+        asked: await askedAsItIs(target, targetDer, others),
+      };
+    }
+    if (!(await signedItself(target))) {
+      return {
+        held: false,
+        problem: 'no-path',
+        reason:
+          `"${nameOf(target)}" is trusted without the certificate that issued it, so nobody ` +
+          'could say whether it was withdrawn: trust its issuer, with this certificate as its signer',
+      };
+    }
+  }
+  return validatePath({ target, others, anchor: input.anchor, at });
+}
+
+/**
+ * What to ask about a certificate trusted as it is: nothing, when it signed itself; it and its
+ * issuer, when the issuer's certificate is at hand and its key signed this one; null when
+ * nobody can be asked.
+ */
+async function askedAsItIs(
+  target: pkijs.Certificate,
+  targetDer: Uint8Array,
+  others: pkijs.Certificate[],
+): Promise<Uint8Array[] | null> {
+  if (await signedItself(target)) return [targetDer];
+  for (const candidate of others) {
+    if (!candidate.subject.isEqual(target.issuer)) continue;
+    if (await verifiedBy(target, candidate)) return [targetDer, certDer(candidate)];
+  }
+  return null;
+}
+
+async function signedItself(certificate: pkijs.Certificate): Promise<boolean> {
+  return certificate.issuer.isEqual(certificate.subject) && verifiedBy(certificate);
+}
+
+async function verifiedBy(
+  certificate: pkijs.Certificate,
+  issuer?: pkijs.Certificate,
+): Promise<boolean> {
+  try {
+    return await certificate.verify(issuer);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why `anchor` doesn't vouch for the path `chain` (the one judged first, the anchor last) at
+ * `at`, or null when it does: its use, its signers, its policies, its periods.
+ */
+function limitProblem(
+  anchor: TrustAnchor,
+  chain: pkijs.Certificate[],
+  use: TrustUse,
+  at: Date,
+): string | null {
+  const source = `"${anchor.source.name}"`;
+  const signer = chain[0]!;
+  if (!anchor.uses.includes(use)) return `${source} is not trusted for ${use}`;
+  if (anchor.signers) {
+    const signerDer = certDer(signer);
+    if (!anchor.signers.some((pinned) => bytesEqual(pinned, signerDer))) {
+      return `${source} vouches only for the certificates it names, and "${nameOf(signer)}" is not one of them`;
+    }
+  }
+  if (anchor.policies && !policyHolds(anchor.policies, anchor.policiesOn ?? 'path', chain)) {
+    return `"${nameOf(signer)}" was not issued under a policy ${source} accepts`;
+  }
+  if (anchor.periods && !anchor.periods.some((period) => within(period, at))) {
+    return `${source} did not count at ${at.toISOString()}`;
+  }
+  return null;
+}
+
+const ANY_POLICY = '2.5.29.32.0';
+
+/**
+ * Does one of `policies` hold for `chain`? The certificate that signed must name it; with
+ * `'path'`, so must every certificate between it and the anchor, where "any policy" counts too.
+ */
+function policyHolds(
+  policies: readonly string[],
+  on: 'path' | 'signer',
+  chain: pkijs.Certificate[],
+): boolean {
+  const between = on === 'path' ? chain.slice(1, -1) : [];
+  return policies.some(
+    (policy) =>
+      policiesOf(chain[0]!).includes(policy) &&
+      between.every((certificate) => {
+        const named = policiesOf(certificate);
+        return named.includes(policy) || named.includes(ANY_POLICY);
+      }),
+  );
+}
+
+/** The policies (OIDs) a certificate is issued under. */
+function policiesOf(certificate: pkijs.Certificate): string[] {
+  const extension = certificate.extensions?.find(
+    (candidate) => candidate.extnID === OID.certificatePolicies,
+  );
+  const parsed = extension?.parsedValue as pkijs.CertificatePolicies | undefined;
+  return parsed?.certificatePolicies.map((policy) => policy.policyIdentifier) ?? [];
+}
+
+function within(period: { from: string; until: string | null }, at: Date): boolean {
+  const from = Date.parse(period.from);
+  const until = period.until === null ? Infinity : Date.parse(period.until);
+  return from <= at.getTime() && at.getTime() < until;
+}
+
+/** `target` and every certificate among `others` reached from it by issuer name. */
+function reachedFrom(target: pkijs.Certificate, others: pkijs.Certificate[]): pkijs.Certificate[] {
+  const reached = [target];
+  for (let i = 0; i < reached.length; i++) {
+    const current = reached[i]!;
+    if (current.issuer.isEqual(current.subject)) continue;
+    for (const other of others) {
+      if (!reached.includes(other) && other.subject.isEqual(current.issuer)) reached.push(other);
+    }
+  }
+  return reached;
+}
+
+/** The candidates, each once, without `target`: a certificate may be offered twice. */
+function othersThan(
+  targetDer: Uint8Array,
+  candidates: readonly pkijs.Certificate[],
+): pkijs.Certificate[] {
+  const offered = new Map<string, pkijs.Certificate>();
+  for (const candidate of candidates) {
+    const der = certDer(candidate);
+    const key = toHex(der);
+    if (!bytesEqual(der, targetDer) && !offered.has(key)) offered.set(key, candidate);
+  }
+  return [...offered.values()];
+}
+
+/** Each gap once: combined ports can repeat one. */
+function distinctGaps(gaps: readonly TrustSourceGap[]): TrustSourceGap[] {
+  const seen = new Set<string>();
+  return gaps.filter((gap) => {
+    const key = JSON.stringify([gap.source.kind, gap.source.name, gap.reason, gap.detail]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function gapInWords(gap: TrustSourceGap): string {
+  return `"${gap.source.name}" could not answer (${gap.reason}${gap.detail ? `: ${gap.detail}` : ''})`;
+}
+
+/** Why a path didn't hold, from PKI.js's result code. */
+function problemOfCode(code: number, message: string): TrustProblem {
+  if (code === 8) return 'outside-dates';
+  if (code === 9 || code === 10 || code === 60 || code === 97) return 'no-path';
+  if (message.includes('No valid certificate paths')) return 'no-path';
+  return 'other';
+}
+
+/**
+ * Does a path lead from `target` to `anchor`, valid at `at`? The path validated is the target's
+ * own. PKI.js validates the last certificate it is handed, and drops a certificate it is handed
+ * twice, so the target goes last and alone, and the path that comes back must begin with it:
+ * another certificate in the same CMS reaching an anchor proves nothing about the one that
+ * signed.
  */
 async function validatePath(input: {
   target: pkijs.Certificate;
-  /** Certificates a path may pass through; the target itself may be among them. */
-  candidates: pkijs.Certificate[];
-  anchors: Uint8Array[];
+  /** Certificates a path may pass through, the target left out. */
+  others: pkijs.Certificate[];
+  anchor: pkijs.Certificate;
   at: Date;
-}): Promise<TrustVerdict> {
-  const { target, at } = input;
+}): Promise<Attempt> {
+  const { target, others, anchor, at } = input;
   const targetDer = certDer(target);
-  const isTarget = (der: Uint8Array) => bytesEqual(der, targetDer);
-  // A certificate may be offered twice, by the CMS and by the document's validation data.
-  const offered = new Map<string, pkijs.Certificate>();
-  for (const candidate of input.candidates) {
-    const der = certDer(candidate);
-    const key = toHex(der);
-    if (!isTarget(der) && !offered.has(key)) offered.set(key, candidate);
-  }
-  const others = [...offered.values()];
-  const targetIsAnchor = input.anchors.some(isTarget);
+  const targetIsAnchor = bytesEqual(certDer(anchor), targetDer);
   try {
-    const otherAnchors = input.anchors
-      .filter((anchor) => !isTarget(anchor))
-      .map(certificateFromDer);
-    // A target that is itself an anchor is handed over as the last trusted certificate too: its
-    // second copy is the one dropped, which leaves the first one last.
-    const trustedCerts = targetIsAnchor ? [...otherAnchors, target] : otherAnchors;
+    // A target that is itself the anchor is handed over as the trusted certificate alone. The
+    // path comes back with it twice in a row: as the signer's, and as the trusted one.
     const chainEngine = new pkijs.CertificateChainValidationEngine({
       certs: targetIsAnchor ? [target] : [...others, target],
-      trustedCerts,
+      trustedCerts: [targetIsAnchor ? target : anchor],
       checkDate: at,
       findIssuer: issuersTowardAnchors(target),
     });
     const result = await chainEngine.verify();
     if (!result.result) {
-      const orphan = firstWithoutIssuer(target, trustedCerts, others);
-      return {
-        status: 'untrusted',
-        reason: orphan
-          ? `no certificate was found that issued "${nameOf(orphan)}"`
-          : result.resultMessage || `chain validation code ${result.resultCode}`,
-        ...(orphan ? { withoutIssuer: certDer(orphan) } : {}),
-      };
+      const message = result.resultMessage || `chain validation code ${result.resultCode}`;
+      return { held: false, problem: problemOfCode(result.resultCode, message), reason: message };
     }
-    const path = result.certificatePath ?? [];
-    if (path.length === 0 || !isTarget(certDer(path[0]!))) {
+    const chain = result.certificatePath ?? [];
+    if (chain.length === 0 || !bytesEqual(certDer(chain[0]!), targetDer)) {
       return {
-        status: 'untrusted',
+        held: false,
+        problem: 'other',
         reason: 'the validated path does not begin with the certificate that signed',
       };
     }
-    return { status: 'trusted', path: path.map(certDer) };
+    const path = chain.map(certDer);
+    return { held: true, path, chain, asked: path };
   } catch (error) {
-    return { status: 'untrusted', reason: (error as Error).message };
+    return { held: false, problem: 'other', reason: (error as Error).message };
   }
 }
 

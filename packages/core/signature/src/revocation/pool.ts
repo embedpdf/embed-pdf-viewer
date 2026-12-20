@@ -166,6 +166,55 @@ export async function pathRevocation(
   return rows;
 }
 
+/** A path that holds, as far as asking about it goes. */
+export interface AskedPath {
+  /** The validated certificates, the one judged first. */
+  path: readonly Uint8Array[];
+  /**
+   * The certificates to ask about, the one judged first; null when nobody can be asked: a
+   * certificate trusted as it is whose issuer isn't at hand.
+   */
+  asked: readonly Uint8Array[] | null;
+}
+
+/** What the answers say about the paths that hold, by the rule that picks the one reported. */
+export interface PathsRevocation<P extends AskedPath> {
+  /**
+   * The path whose answers count: the first that shows a withdrawal; else the first answered
+   * in full; else the first. Null when no path holds.
+   */
+  path: P | null;
+  /** Its rows, or null when nobody can be asked about it. */
+  rows: CertificateRevocation[] | null;
+  /** The rows of every path, for the code that fills in answers. */
+  all: CertificateRevocation[];
+}
+
+/**
+ * {@link pathRevocation} for every path that holds, and the one whose answers count. Adding a
+ * path can never hide a withdrawal another one shows, and never turns an answered check into
+ * an unanswered one.
+ */
+export async function pathsRevocation<P extends AskedPath>(
+  pool: ValidationPool,
+  paths: readonly P[],
+  at: Date,
+  from: 'anywhere' | 'file' = 'anywhere',
+): Promise<PathsRevocation<P>> {
+  const each: (CertificateRevocation[] | null)[] = [];
+  for (const held of paths) {
+    each.push(held.asked ? await pathRevocation(pool, held.asked, at, from) : null);
+  }
+  const revoked = each.findIndex((rows) => rows?.some((row) => row.status === 'revoked'));
+  const answered = each.findIndex((rows) => rows?.every((row) => row.status === 'good'));
+  const index = revoked >= 0 ? revoked : answered >= 0 ? answered : 0;
+  return {
+    path: paths[index] ?? null,
+    rows: each[index] ?? null,
+    all: each.flatMap((rows) => rows ?? []),
+  };
+}
+
 /**
  * One answer for a whole path: `revoked` when any certificate was withdrawn by then, `good`
  * when every one has an answer that says good, `unknown` otherwise. `reason` names the

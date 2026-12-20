@@ -29,6 +29,8 @@ export const OID = {
   keyUsage: '2.5.29.15',
   basicConstraints: '2.5.29.19',
   extendedKeyUsage: '2.5.29.37',
+  /** The policies a certificate is issued under (RFC 5280 §4.2.1.4). */
+  certificatePolicies: '2.5.29.32',
   /** id-kp-timeStamping: the purpose a timestamp authority's certificate carries (RFC 3161 §2.3). */
   timeStamping: '1.3.6.1.5.5.7.3.8',
   commonName: '2.5.4.3',

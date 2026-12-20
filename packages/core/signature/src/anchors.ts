@@ -1,0 +1,291 @@
+/**
+ * Whom an application trusts, and for what. An anchor is one statement: a certificate, what it
+ * may vouch for, where the statement comes from, and within which limits. A port answers with
+ * anchors; a port that knows only bare certificates is read as anchors here, and the code that
+ * judges a path checks every anchor's use and limits itself, whatever the port filtered.
+ */
+import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
+
+import { ensureEngine } from './cms/engine';
+import { certificateFromDer } from './cms/parse';
+import { holderNameOf } from './signers/self-signed';
+import type { TrustPort } from './trust';
+
+/** What an anchor may vouch for: who signed, or what time it was. */
+export type TrustUse = 'signatures' | 'timestamps';
+
+/** What a source that is a list says about the list it came from. */
+export interface FromAList {
+  /** Whether this code checked the publisher's signature on the list itself. */
+  publisherChecked: boolean;
+  /** When the list was issued (ISO 8601). */
+  issuedAt: string;
+  /** When it was last fetched and found current (ISO 8601). */
+  refreshedAt: string;
+}
+
+/**
+ * Where an anchor comes from, for a verdict and for a viewer. The code that judges a path never
+ * reads it. Every kind has a `name` that can be shown without knowing the kind, and a kind this
+ * version doesn't know reads as `other`.
+ *
+ * - `app`: the application's own certificates.
+ * - `eu-trusted-list`: a service on the trusted list of a member state of the European Union:
+ *   the `country` (two letters), the `provider`, the `service` and its `serviceType` (a URI).
+ * - `adobe-approved`: Adobe's Approved Trust List.
+ * - `adobe-eu`: Adobe's copy of the European Union's lists, with the `country` when the entry
+ *   names one.
+ * - `other`: any other source.
+ */
+export type TrustSource =
+  | { kind: 'app'; name: string }
+  | ({
+      kind: 'eu-trusted-list';
+      name: string;
+      country: string;
+      provider: string;
+      service: string;
+      serviceType: string;
+    } & FromAList)
+  | ({ kind: 'adobe-approved'; name: string } & FromAList)
+  | ({ kind: 'adobe-eu'; name: string; country: string | null } & FromAList)
+  | { kind: 'other'; name: string };
+
+/** A certificate trusted to end a path: for what, from where, and within which limits. */
+export interface TrustAnchor {
+  /** The certificate (DER). */
+  certificate: Uint8Array;
+  /** What it may vouch for. */
+  uses: readonly TrustUse[];
+  /** Where it comes from, for the verdict and for a viewer. */
+  source: TrustSource;
+  /** Only these certificates may have signed under it (DER, byte for byte). Absent: any. */
+  signers?: readonly Uint8Array[];
+  /** Only certificates issued under one of these policies (OIDs) count. Absent: any. */
+  policies?: readonly string[];
+  /**
+   * Which certificates must name one of `policies`: `'signer'`, the certificate that signed;
+   * `'path'` (the default), that one and every certificate between it and the anchor, where
+   * "any policy" (`2.5.29.32.0`) also counts. Policy mappings are not followed.
+   */
+  policiesOn?: 'path' | 'signer';
+  /**
+   * When it counted (ISO 8601): the time a certificate is judged at must be at or after a
+   * `from` and before its `until`. `until: null` has no end. Absent: always.
+   */
+  periods?: readonly { from: string; until: string | null }[];
+}
+
+/** What a port is asked, for one signature or one timestamp. */
+export interface TrustRequest {
+  /** What is being judged. */
+  use: TrustUse;
+  /** The time it is judged at (ISO 8601). */
+  at: string;
+  /** The certificate that signed (DER). */
+  certificate: Uint8Array;
+  /**
+   * Every other certificate at hand (DER): the signature's, the document's own, and any
+   * fetched since. A later request for the same signature can hold more.
+   */
+  candidates: readonly Uint8Array[];
+}
+
+/** A port's answer: the anchors that could end the path, and the sources that couldn't answer. */
+export interface TrustAnchors {
+  anchors: TrustAnchor[];
+  missing: TrustSourceGap[];
+}
+
+/**
+ * A source that couldn't answer: one that didn't load, has run out, fails the check of who
+ * published it, or holds an entry with a restriction this version doesn't know. Read a reason
+ * you don't know as `other`.
+ */
+export interface TrustSourceGap {
+  source: TrustSource;
+  reason: 'not-loaded' | 'out-of-date' | 'not-authentic' | 'not-understood' | 'other';
+  /** What went wrong, in words, for a log. */
+  detail: string | null;
+}
+
+/**
+ * Why a certificate isn't trusted, as a value to branch on. Read a value you don't know as
+ * `other`.
+ *
+ * - `none-configured`: there is no port, or one written with `anchors` (and
+ *   `timestampAnchors`) gives no certificate for this. Trust is `unknown`.
+ * - `source-unavailable`: nothing vouches, and a source that might have couldn't answer.
+ *   Trust is `unknown`.
+ * - `source-out-of-date`: the same, and every source that couldn't answer has run out.
+ * - `no-path`: the certificate doesn't lead to an anchor.
+ * - `outside-dates`: a certificate on the way was outside its dates at the time it is judged.
+ * - `outside-limits`: it leads to an anchor, but not within that anchor's `uses`, `signers`,
+ *   `policies` or `periods`.
+ * - `not-for-signing`: the certificate isn't made for signing documents.
+ * - `not-for-timestamping`: a timestamp authority's certificate isn't made for timestamping
+ *   and nothing else.
+ * - `other`: anything else, such as a certificate that can't be read.
+ */
+export type TrustProblem =
+  | 'none-configured'
+  | 'source-unavailable'
+  | 'source-out-of-date'
+  | 'no-path'
+  | 'outside-dates'
+  | 'outside-limits'
+  | 'not-for-signing'
+  | 'not-for-timestamping'
+  | 'other';
+
+/** One entry of {@link trustedCertificates}. */
+export interface TrustedCertificate {
+  /** The certificate you trust (DER): a root, or a certificate a root issued. */
+  certificate: Uint8Array;
+  /** What it may vouch for. Absent: both. */
+  uses?: readonly TrustUse[];
+  /** Only these certificates may have signed under it (DER, byte for byte). Absent: any. */
+  signers?: readonly Uint8Array[];
+  /** What a verdict calls this source. Absent: the name in the certificate. */
+  name?: string;
+}
+
+const BOTH: readonly TrustUse[] = ['signatures', 'timestamps'];
+
+/** The name a source of the app's own goes by when nothing names it. */
+const UNNAMED = 'a certificate without a name';
+
+/**
+ * A port of your own certificates, each with what it may vouch for and for which signers. An
+ * entry without `uses` vouches for signatures and timestamps; one without `name` is called by
+ * the name in its certificate. Throws `InvalidArg` for an entry whose `certificate` can't be
+ * read.
+ *
+ * Its `anchors()` and `timestampAnchors()` return nothing: code that knows only those would
+ * read a certificate trusted for one signer as one trusted for every signer under it.
+ */
+export function trustedCertificates(entries: readonly TrustedCertificate[]): TrustPort {
+  ensureEngine();
+  const anchors = entries.map((entry, index): TrustAnchor => {
+    let name: string | null;
+    try {
+      certificateFromDer(entry.certificate);
+      name = entry.name ?? holderNameOf(entry.certificate);
+    } catch (error) {
+      throw new EngineError(
+        EngineErrorCode.InvalidArg,
+        `trustedCertificates(): entry ${index} holds no certificate that can be read: ${messageOf(error)}`,
+        { details: { field: 'certificate', index }, cause: error },
+      );
+    }
+    return {
+      certificate: entry.certificate,
+      uses: entry.uses ?? BOTH,
+      source: { kind: 'app', name: name ?? UNNAMED },
+      ...(entry.signers ? { signers: entry.signers } : {}),
+    };
+  });
+  return {
+    anchors: async () => [],
+    timestampAnchors: async () => [],
+    trustAnchors: async () => ({ anchors: [...anchors], missing: [] }),
+  };
+}
+
+/**
+ * One port for several. Every anchor keeps its own source, uses and limits: the same
+ * certificate from two ports is two anchors, and a limit on one never loosens the other. The
+ * answer doesn't depend on the order of the ports; the order decides only which source a
+ * verdict names when several vouch. A port that fails is a gap, and the others still answer.
+ *
+ * Its `anchors()` and `timestampAnchors()` return nothing, as {@link trustedCertificates}'s do.
+ */
+export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
+  return {
+    anchors: async () => [],
+    timestampAnchors: async () => [],
+    trustAnchors: async (request) => {
+      const answers = await Promise.all(ports.map((port) => anchorsFor(port, request)));
+      return {
+        anchors: answers.flatMap((answer) => answer.anchors),
+        missing: answers.flatMap((answer) => answer.missing),
+      };
+    },
+  };
+}
+
+/** What a port answered for one request, read the same way whatever kind of port it is. */
+export interface PortAnswer extends TrustAnchors {
+  /**
+   * Why nothing is configured, in words, when the port is of the older kind and gave no
+   * certificate for this: such a port has said nothing. Null otherwise.
+   */
+  unconfigured: string | null;
+}
+
+/**
+ * Ask `trust` for the anchors that could end a path. `trustAnchors()` when the port has it;
+ * otherwise `anchors()`, or `timestampAnchors()` for a timestamp when the port has it, each
+ * certificate an anchor of the app's own. A port that throws or rejects is a gap, named after
+ * the member that failed. It never rejects.
+ */
+export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promise<PortAnswer> {
+  if (trust.trustAnchors) {
+    try {
+      const answer = await trust.trustAnchors(request);
+      return { anchors: answer?.anchors ?? [], missing: answer?.missing ?? [], unconfigured: null };
+    } catch (error) {
+      return failed('trustAnchors()', error);
+    }
+  }
+  const separate = request.use === 'timestamps' && trust.timestampAnchors !== undefined;
+  const member = separate ? 'timestampAnchors()' : 'anchors()';
+  // A port with timestamp anchors of their own keeps its two lists apart.
+  const uses: readonly TrustUse[] = trust.timestampAnchors ? [request.use] : BOTH;
+  let certificates: Uint8Array[];
+  try {
+    certificates = separate ? await trust.timestampAnchors!() : await trust.anchors();
+  } catch (error) {
+    return failed(member, error);
+  }
+  if (certificates.length === 0) {
+    return {
+      anchors: [],
+      missing: [],
+      unconfigured: separate ? 'no timestamp anchors configured' : 'no trust anchors configured',
+    };
+  }
+  return {
+    anchors: certificates.map((certificate) => ({
+      certificate,
+      uses,
+      source: { kind: 'app', name: nameOrUnnamed(certificate) },
+    })),
+    missing: [],
+    unconfigured: null,
+  };
+}
+
+/** A port member that threw: a gap of the app's own source, named after the member. */
+function failed(member: string, error: unknown): PortAnswer {
+  return {
+    anchors: [],
+    missing: [
+      { source: { kind: 'app', name: member }, reason: 'not-loaded', detail: messageOf(error) },
+    ],
+    unconfigured: null,
+  };
+}
+
+/** The name in a certificate, or words that say it has none or can't be read. */
+function nameOrUnnamed(certificate: Uint8Array): string {
+  try {
+    return holderNameOf(certificate) ?? UNNAMED;
+  } catch {
+    return UNNAMED;
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

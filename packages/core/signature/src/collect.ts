@@ -123,6 +123,10 @@ export async function addValidationInfo(
       for (const der of path ?? []) keep(store.certificates, der);
     }
     for (const row of findings.rows) {
+      // What a reader checks the answer with. The rows may be of another path than `path`,
+      // and the issuer of a certificate trusted as it is is on no path.
+      keep(store.certificates, row.certificate);
+      keep(store.certificates, row.issuer);
       if (row.evidence && !row.evidence.inFile) {
         keep(row.evidence.kind === 'ocsp' ? store.ocspResponses : store.crls, row.evidence.der);
       }

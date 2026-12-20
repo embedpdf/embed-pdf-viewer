@@ -82,6 +82,8 @@ export async function createIdentity(input: {
    * policies and statements take.
    */
   padding?: number;
+  /** The policies (OIDs) the certificate is issued under. None by default. */
+  policies?: string[];
 }): Promise<TestIdentity> {
   ensureEngine();
   const keys = await keysFor(input.key);
@@ -124,6 +126,21 @@ export async function createIdentity(input: {
         extnValue: new asn1js.OctetString({
           valueHex: new Uint8Array(input.padding).buffer,
         }).toBER(false),
+      }),
+    );
+  }
+  if (input.policies) {
+    const policies = new pkijs.CertificatePolicies({
+      certificatePolicies: input.policies.map(
+        (policyIdentifier) => new pkijs.PolicyInformation({ policyIdentifier }),
+      ),
+    });
+    cert.extensions.push(
+      new pkijs.Extension({
+        extnID: OID.certificatePolicies,
+        critical: false,
+        extnValue: policies.toSchema().toBER(false),
+        parsedValue: policies,
       }),
     );
   }

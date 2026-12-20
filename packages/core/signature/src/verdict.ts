@@ -14,6 +14,7 @@ import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
 import { holderNameOf } from './signers/self-signed';
+import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
 import type { AppliedValidationTime, TrustPort, TrustStatus, ValidationTime } from './trust';
 
 export type IntegrityVerdict = 'valid' | 'invalid' | 'indeterminate';
@@ -26,6 +27,18 @@ export interface TimestampFacts {
   /** The authority's certificate leads to one of your timestamp anchors and may issue timestamps. */
   readonly trust: TrustStatus;
   readonly trustReason: string | null;
+  /** Why the authority isn't trusted, as a value to branch on. `null` when it is. */
+  readonly trustProblem: TrustProblem | null;
+  /** The source of the anchor `path` ends at. `null` unless trusted. */
+  readonly trustedThrough: TrustSource | null;
+  /** The sources that couldn't answer. Empty when every source answered. */
+  readonly trustGaps: readonly TrustSourceGap[];
+  /**
+   * The validated certificates (DER), the authority's first, the anchor last. `null` unless
+   * trusted. An authority whose certificate is itself a timestamp anchor has a path of that one
+   * certificate.
+   */
+  readonly path: readonly Uint8Array[] | null;
   /** When the authority was judged: now, or at a later document timestamp (`earliest-timestamp`). */
   readonly validationTime: AppliedValidationTime;
   /**
@@ -83,6 +96,23 @@ export interface SignatureVerdict {
   /** The certificate chains to one of the caller's anchors. */
   trust: TrustStatus;
   trustReason?: string;
+  /**
+   * Why the signer isn't trusted, as a value to branch on; `trustReason` says it in words.
+   * `null` when it is trusted.
+   */
+  trustProblem: TrustProblem | null;
+  /**
+   * The source of the anchor `path` ends at: the first source, in the order you gave them,
+   * whose path holds. `null` unless trusted.
+   */
+  trustedThrough: TrustSource | null;
+  /**
+   * The sources that couldn't answer, also when another one vouched. Empty when every source
+   * answered.
+   */
+  trustGaps: TrustSourceGap[];
+  /** The validated certificates (DER), the signer's first, the anchor last. `null` unless trusted. */
+  path: Uint8Array[] | null;
   /**
    * Who the certificate that signed belongs to: its common name, or its organization when it
    * has no common name. `null` when it has neither, or when no certificate can be read. For a
@@ -263,6 +293,10 @@ export async function validateSignatures(
       cryptography: reading.cryptography,
       trust: judgement.trust,
       trustReason: judgement.trustReason,
+      trustProblem: judgement.trustProblem,
+      trustedThrough: judgement.trustedThrough,
+      trustGaps: judgement.trustGaps,
+      path: judgement.path,
       signerName: reading.cms ? holderNameOf(reading.cms.signerCertificate) : null,
       validationTime: judgement.validationTime,
       revocation: judgement.revocation,
