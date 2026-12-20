@@ -12,6 +12,7 @@ import {
   useSignatureEvent,
   useSignatureState,
 } from '@embedpdf/react/signature';
+import type { SignatureVerdict } from '@embedpdf/react/signature';
 import { localEngine } from '@embedpdf/engine';
 
 import './break-warning.css';
@@ -43,6 +44,13 @@ const agreement = async (): Promise<OpenInput> => {
 
 // Lanternfield's signature field, signed before the agreement was sent.
 const PROVIDER = toFieldRef('provider');
+
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
 
 // Two edits after an approval signature: a comment keeps it valid, a new form field breaks it.
 function WarningBar() {
@@ -119,11 +127,7 @@ function WarningBar() {
       >
         Add a form field
       </button>
-      <output className="readout">
-        {signed
-          ? `Signed by ${signed.signer.name}: ${signed.verdict?.summary ?? 'checking…'}`
-          : 'Opening…'}
-      </output>
+      <output className="readout">{signed ? whoSigned(signed.verdict) : 'Opening…'}</output>
       {warning && <output className="warning">{warning}</output>}
     </div>
   );

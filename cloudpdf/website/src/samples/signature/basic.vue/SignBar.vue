@@ -4,6 +4,7 @@ import { useStage } from '@embedpdf/vue/stage';
 import { toFieldRef, useForm, useFormState } from '@embedpdf/vue/form';
 import { useStamp } from '@embedpdf/vue/stamp';
 import { useSignature, useSignatureState, useSignerRows } from '@embedpdf/vue/signature';
+import type { SignatureVerdict } from '@embedpdf/vue/signature';
 import MarkButton from './MarkButton.vue';
 
 /**
@@ -66,13 +67,18 @@ function sign(assetId: string) {
     .catch((reason: Error) => (error.value = reason.message));
 }
 
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
+
 const status = computed(() => {
   if (!person.value || !field.value) return 'Getting ready…';
   if (error.value) return error.value;
   if (busy.value) return 'Signing…';
-  if (signed.value) {
-    return `Signed by ${signed.value.signer.name}: ${signed.value.verdict?.summary ?? 'checking…'}`;
-  }
+  if (signed.value) return whoSigned(signed.value.verdict);
   if (target.value) return 'Now pick the signature';
   return 'Click the field, or pick the signature';
 });

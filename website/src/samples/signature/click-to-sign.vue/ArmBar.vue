@@ -27,7 +27,12 @@ function useSetUp() {
           libraryId: library.id,
           name: 'signature',
           label: 'Signature',
-          mark: { kind: 'text', text: 'Ada Lovelace', fontFamily: 'times-italic', color: '#1d2b53' },
+          mark: {
+            kind: 'text',
+            text: 'Ada Lovelace',
+            fontFamily: 'times-italic',
+            color: '#1d2b53',
+          },
         });
         await stamp.armAsset(asset.id, { targetWidth: 160 });
       })();
@@ -46,7 +51,7 @@ const mark = computed(() => rows.value[0]?.signatures[0]);
 const hint = computed(() => {
   // Ada's signature, once she signs: the agreement already carries Lanternfield's.
   const signed = signatures.value.find((each) => each.fieldName === 'approval');
-  if (signed) return `The field is signed by ${signed.signer.name}`;
+  if (signed) return 'The field is signed';
   if (armedAsset.value) return 'Click the empty field to sign it, or anywhere else to place it';
   if (mark.value) return 'Arm the signature, then click where it goes';
   return 'Getting ready…';
