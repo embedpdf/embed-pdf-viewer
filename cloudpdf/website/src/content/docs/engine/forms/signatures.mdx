@@ -333,7 +333,13 @@ For every signature and timestamp in the document, it:
 3. asks `revocation` for the rest, at the addresses the certificates name;
 4. checks every answer: that it is about that certificate, that the certificate's issuer
    signed it, and what it says;
-5. stores what is new, with the certificates a reader needs to follow the same path.
+5. checks the proposed store with only the certificates and answers a reader will have, then
+   stores what is new.
+
+An issuer added to the store can lead a source to offer another anchor. If the longer path
+shows a withdrawal at the proven time, the default call fails with `SignatureRefused` and
+`details.reason` set to `'revoked'` before writing anything. Use `partial: true` to store the
+available evidence even when the check is incomplete.
 
 The signature needs a [timestamp](#timestamp-a-signature). An answer says a certificate was good
 at a certain time, and only a timestamp proves the signature existed by then.
@@ -911,6 +917,7 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 | `trustGaps`             | Which sources couldn't answer?                 | See [When a source can't answer](#when-a-source-cant-answer)   |
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
+| `revocationChecked`     | Did a revocation answer contribute?            | `true` or `false`                                              |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
 | `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
 | `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
@@ -1070,6 +1077,8 @@ for (const result of results) {
 | `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                             |
 | `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
 | `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
+| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                              |
+| `revocationChecked`    | Whether a revocation answer contributed to that result.                                                |
 | `validationTime`       | When the authority's certificate was judged.                                                            |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
@@ -1152,7 +1161,7 @@ reads `'good'`.
 
 A timestamp authority's certificate that you trust [as it is](#the-timestamp), and that
 somebody issued, still has an issuer who can withdraw it. That issuer is asked when its
-certificate is at hand: in the file, or fetched with a `revocation` source. It needs no trust
+certificate is in the file, supplied by a trust source or fetched through `revocation`. It needs no trust
 of its own for this, because its key signed the certificate you listed. When its certificate
 isn't at hand, nobody could be asked, and `revocation` is `'unknown'`: a check that wasn't made
 never reads `'good'`. List the issuer instead, and the question is always asked.
@@ -1169,6 +1178,11 @@ out: the signature reads `'good'` when the certificates above it do, and
 [long-term validation](#long-term-validation) needs nothing about it. The extension counts on
 the certificate of a signer or a timestamp authority, never on one that issues others, and
 `noRevAvail` doesn't count on a certificate that also names where to ask about it.
+
+`revocationChecked` says whether an answer contributed to the result for the path that
+decided revocation. That can differ from the displayed `path`. Show "Not revoked" only for
+`revocation === 'good'` with `revocationChecked === true`. An exempt certificate can read
+`'good'` without any answer.
 
 An answer speaks for a time. One stored when the document was signed says the certificate was
 good then, and says nothing about today. A signature is
@@ -1365,6 +1379,29 @@ const trust = combineTrust(own, partners);
 - **The order decides which source is named.** `trustedThrough` and `path` are those of the
   first source whose path holds. Put your own first, and a signature made with your seal says
   so, also when a wider source has the root above it.
+
+### Compatibility with certificate lists
+
+You can keep implementing `anchors()` and `timestampAnchors()`. The following results can
+change even if your code stays the same.
+
+| What your source supplies | What to expect |
+| :--- | :--- |
+| An issued signer and its issuer | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal). |
+| An unreadable certificate | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`. |
+| An issuing authority and its root | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
+| A root before a closer issuer | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path. |
+
+When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
+The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
+`trustGaps`. Combining only empty bare certificate lists preserves `'unknown'` with
+`'none-configured'`. An explicit empty `trustAnchors()` answer means the source checked and
+found no match.
+
+If you construct complete verdicts in tests or custom implementations, include `path`,
+`trustedThrough`, `trustProblem`, `trustGaps` and `revocationChecked` on signature and
+timestamp results. Use `null` for absent paths, sources and problems, `[]` for no gaps, and
+`false` when no revocation answer contributed.
 
 ### Why, and why not
 

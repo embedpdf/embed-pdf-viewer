@@ -504,16 +504,21 @@ verdict.trustGaps; // the sources that couldn't answer
   the second.
 - **A source that fails doesn't fail the check.** The verdicts still come, with the source in
   `trustGaps`, and the answer may change once it is back.
-- **A change of `trust` checks again.** From `updateSettings({ trust })` until a check under
-  the new `trust` has its verdicts, `hasPendingVerdicts()` is `true`: the verdicts at hand
-  were judged with the old `trust`, so don't show them as the answer. A check that started
-  under the old `trust` publishes nothing when it ends. That holds for one you asked for with
-  `validate()` too, which still resolves with the verdicts it found.
+- **A change of `trust` checks again.** This includes a manual `validate()` still running
+  when the setting changes. Its caller gets the result it requested. Only a check under the
+  current `trust` can publish verdicts or fire `onValidated`. While `hasPendingVerdicts()`
+  is true, the saved verdicts belong to the previous setting. Keep them hidden.
+- **Retry a failed check.** If the validator fails with no current verdicts,
+  `hasValidationFailed()` becomes true. Keep old results hidden and offer `validate()` again.
+  A successful check clears both flags. An unavailable trust source produces a gap and a
+  verdict, so it does not set the failure flag.
 
 ```ts
-const shown = signature.hasPendingVerdicts()
-  ? 'Checking…'
-  : verdict.summary;
+const shown = signature.hasValidationFailed()
+  ? 'Validation failed'
+  : signature.hasPendingVerdicts()
+    ? 'Checking…'
+    : verdict.summary;
 ```
 
 ### Who signed
@@ -686,6 +691,7 @@ Everything `useSignature()` gives you.
 | `addValidationInfo(field?)`                               | Asks whether a signed field's certificates were good at its timestamp, stores the answers in the file, and adds a document timestamp when `documentTimestamp` is set. Without `field`, for every signature. Resolves `{ added, documentTimestamp }`. [Whether it can be checked for years](#whether-it-can-be-checked-for-years) |
 | `getVerdict(field)`, `listVerdicts()`                     | One signed field's verdict from the last check, or every verdict; `null` before the first check. [Check the signatures](#check-the-signatures) |
 | `hasPendingVerdicts()`                                    | Whether the verdicts are from before a change of `trust`, and no check under the new `trust` has its verdicts yet. [Whom you trust](#whom-you-trust) |
+| `hasValidationFailed()`                                   | Whether a check failed with no current verdicts. Call `validate()` to retry. [Whom you trust](#whom-you-trust) |
 | `getSignature(field)`                                     | One signature field's facts, signed or not, such as `fieldName`, `signed` and `signer`, or `null`                                         |
 | `listUnsignedFields()`                                    | The signature fields still to sign, in document order                                                                                     |
 | `analyzeChanges({ since })`                               | What changed after a signature (`{ signatureIndex }`) or a version of the file (`{ revisionIndex }`), rule by rule                         |
@@ -714,6 +720,7 @@ cancel it.
 | `target`     | The field the next mark goes to, or `null`                                                              | `getTarget()`       |
 | `busy`       | Whether a signing or a fill is running                                                                  | `isBusy()`          |
 | `verdictsPending` | Whether the verdicts are from before a change of `trust`, and no check under the new one has its verdicts yet | `hasPendingVerdicts()` |
+| `validationFailed` | Whether a check failed with no current verdicts | `hasValidationFailed()` |
 | `pending`    | A signature prepared in two steps and not completed yet, as `{ signingId, field }`, or `null`. Until it's completed or cancelled, the document can't be changed. | `getPending()` |
 | `status`     | Whether the signatures are read: `'idle'`, `'loading'`, `'ready'`, `'forbidden'` or `'error'`             | `getStatus()`       |
 

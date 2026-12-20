@@ -233,15 +233,16 @@ const trust = trustedCertificates([
 
 [Whom you trust](/docs/engine/forms/signatures#whom-you-trust) has every way to write `trust`,
 and `combineTrust()` for several sources. Both come from your viewer package. When you change
-`trust` while the viewer runs, it checks every signature again, and shows "Validating…" until
-the new answers are in, never the old ones.
+`trust` while the viewer runs, it checks every signature again. The panels hide the old
+answers and show "Validating…". If validation fails, they show "Validation failed" and
+**Try again**. A source that could not answer appears as a gap in the result.
 
 Two more lines say how the signature will hold up:
 
-- **Revocation** says whether the signer's certificate was withdrawn, when the file holds an
-  answer: "Not revoked" or "Revoked". "Not revoked" needs someone to have answered: a
-  certificate you trust as it is, which signed itself, has nobody to ask, so the line isn't
-  shown.
+- **Revocation** shows "Revoked" when an answer proves a withdrawal on any trusted path.
+  "Not revoked" appears only when an answer contributed to a good result. The viewer omits
+  the line when no answer was needed, including for a self-signed certificate or an exempt
+  short-lived certificate.
 - **Long-term validation** says whether the file holds everything a reader needs to check the
   signature with no network: "Enabled", with the day that proof runs out, or "Not enabled", with
   what is missing. For a signature that isn't enabled, **Add verification information** asks for
