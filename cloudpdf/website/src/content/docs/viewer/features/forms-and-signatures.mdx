@@ -172,11 +172,36 @@ plugin's](/docs/headless/forms/signatures#settings).
 
 A click on a signed field shows its verdict: whether the document is unchanged since it was
 signed, whether the signature is valid, whether you trust the signer, and what changed since. It
-offers the signed revision as a download. For a signature with a timestamp, it shows the time the
-timestamp authority vouches for and the authority's name, beside the time the signer claims. The
+offers the signed revision as a download. For a signature with a timestamp, it shows the
+timestamp's time beside the time the signer claims. The timestamp authority's name shows under
+that time only when the timestamp is valid, which takes an authority you trust. The
 panel also says what a save would do: after an
 unsaved annotation, an approval signature reads "valid; unsaved changes will invalidate it", the
 way Acrobat warns.
+
+The first line names who signed. The name comes from the signer's certificate, and its label
+says how far to believe it:
+
+- **Signed by**, when the signature is valid: you trust the signer's certificate, the document
+  has no change the signature forbids, and the certificate wasn't withdrawn.
+- **Timestamp authority**, for a document timestamp, by the same rule: only when the timestamp
+  is valid, which takes an authority you trust.
+- **Certificate holder**, in every other case, for a signature and a document timestamp alike:
+  the certificate isn't trusted or couldn't be checked, the document was changed after signing,
+  or the certificate was withdrawn. The name is then only what the certificate says. Anyone can
+  make a certificate with any name in it, an authority's name too, and a changed document isn't
+  the one that was signed.
+
+The label follows the verdict while you edit. After an unsaved change that will invalidate the
+signature, the line reads **Certificate holder**.
+
+The file can state a name for the signer too, and nobody checks that one. When it differs from
+the certificate's name, it shows on the next line as **Name stated in PDF**. It is the only name
+shown when the certificate can't be read.
+
+A signing service signs with its own certificate. So a file it sealed for Ada Lovelace reads
+"Signed by Acme Ltd", with "Name stated in PDF: Ada Lovelace" under it. Which signers and
+which timestamp authorities you trust is the `trust` setting.
 
 Two more lines say how the signature will hold up:
 

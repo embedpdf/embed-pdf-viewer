@@ -1,7 +1,8 @@
 /**
  * The validation popover (`signature-inspector` surface): what a signed
  * field's signature says and whether it holds — the four independent facts
- * (integrity, cryptography, trust, changes since), the signer's claims and
+ * (integrity, cryptography, trust, changes since), whose certificate signed
+ * and the name the file states ({@link nameRowsOf}), the signer's claims and
  * the timestamp an authority vouches for, whether the signer's certificate
  * was withdrawn, and whether the file holds everything a reader needs to
  * check the signature with no network, with a button that adds what is
@@ -25,6 +26,7 @@ import {
 } from '@embedpdf/react/signature';
 import { useFormatLocale } from '../format-locale';
 import { Icon } from './icons';
+import { nameRowsOf, timestampAuthorityOf, type SignatureNameRow } from './signature-names';
 
 const verdictKey = (verdict: SignatureVerdict | null): string =>
   !verdict
@@ -45,6 +47,14 @@ const day = (iso: string, locale: string | undefined): string => {
   return Number.isNaN(date.getTime())
     ? iso
     : date.toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
+};
+
+/** The label of each name row. */
+const NAME_KEYS: Record<SignatureNameRow['kind'], string> = {
+  'signed-by': 'demo.inspectSigner',
+  'certificate-holder': 'demo.inspectCertificateHolder',
+  'timestamp-authority': 'demo.inspectTimestampAuthority',
+  'stated-in-pdf': 'demo.inspectStatedName',
 };
 
 /** The words for what keeps a signature from being checkable with no network. */
@@ -141,8 +151,9 @@ export function SignatureInspector() {
   const summary = verdict?.summary ?? null;
   const modifications = verdict?.modifications.verdict ?? null;
   // The time an authority vouches for, beside the one the signer claims: toned by whether the
-  // token holds and its authority is trusted.
+  // token holds and its authority is trusted. The authority's name shows under it when both do.
   const timestamp = verdict?.timestamp ?? null;
+  const timestampAuthority = timestampAuthorityOf(dto, timestamp);
   const row = (label: string, value: string, className = 'text-fg') => (
     <div className="flex items-baseline justify-between gap-3 text-xs">
       <span className="text-fg-muted">{label}</span>
@@ -167,7 +178,16 @@ export function SignatureInspector() {
         {validating ? t('demo.signaturesValidating') : t(verdictKey(verdict))}
       </p>
       <div className="mt-2 flex flex-col gap-1">
-        {row(t('demo.inspectSigner'), dto.signer.name ?? '—')}
+        {nameRowsOf(dto, verdict).map(({ kind, name }) => (
+          <div
+            key={kind}
+            className="flex items-baseline justify-between gap-3 text-xs"
+            data-signature-name={kind}
+          >
+            <span className="text-fg-muted">{t(NAME_KEYS[kind])}</span>
+            <span className="text-fg wrap-anywhere min-w-0 text-end">{name}</span>
+          </div>
+        ))}
         {dto.signer.reason ? row(t('demo.inspectReason'), dto.signer.reason) : null}
         {dto.signer.location ? row(t('demo.inspectLocation'), dto.signer.location) : null}
         {dto.signer.signedAt
@@ -180,8 +200,8 @@ export function SignatureInspector() {
               <span className={tone(timestamp.summary)}>
                 {timestamp.stampedAt ? dateTime(timestamp.stampedAt, locale) : '—'}
               </span>
-              {timestamp.authorityName ? (
-                <span className="text-fg-muted block">{timestamp.authorityName}</span>
+              {timestampAuthority ? (
+                <span className="text-fg-muted block">{timestampAuthority}</span>
               ) : null}
             </span>
           </div>

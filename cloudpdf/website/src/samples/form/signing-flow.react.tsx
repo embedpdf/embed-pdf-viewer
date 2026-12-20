@@ -25,6 +25,7 @@ import {
   useSignature,
   useSignatureState,
 } from '@embedpdf/react/signature';
+import type { SignatureVerdict } from '@embedpdf/react/signature';
 import { cloudEngine } from '@cloudpdf/engine';
 
 import './signing-flow.css';
@@ -206,6 +207,13 @@ function HandOver({ person }: { person: Person }) {
 /** What a person reads a field as: its tooltip. */
 const nameOf = (field: FormField) => field.alternateName ?? field.name;
 
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
+
 /**
  * The guide: how much is left, the way to the next field, and Finish. It is drawn from what
  * the plugins say: `validate()`, `focusNext()`, `canFinish()` and `finish()`.
@@ -248,9 +256,7 @@ function Guide({ person, onHandOver }: { person: Signer; onHandOver: (() => void
     return (
       <div className="toolbar">
         <output className="readout">
-          {signatures
-            .map((each) => `${each.signer?.name}: ${each.verdict?.summary ?? 'checking…'}`)
-            .join(' · ')}
+          {signatures.map((each) => whoSigned(each.verdict)).join(' · ')}
         </output>
         {onHandOver && (
           <button type="button" className="button" onClick={onHandOver}>

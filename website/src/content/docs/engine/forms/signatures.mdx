@@ -854,7 +854,8 @@ for (const signature of signatures) {
 
 The `signer` fields are claims, the same ones you pass when you sign: anyone can write any name.
 Who really signed is in the signature's certificate, which
-[`validateSignatures()`](#check-the-signatures) checks. `signedAt` is the signer's own clock.
+[`validateSignatures()`](#check-the-signatures) checks and names in
+[`signerName`](#who-signed). `signedAt` is the signer's own clock.
 
 `protection` says what the signatures allow from now on; see
 [Protection](#protection-what-signatures-allow).
@@ -889,6 +890,7 @@ for (const result of results) {
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
+| `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read    |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one        |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)              |
 
@@ -903,6 +905,78 @@ withdrawn is a separate answer, in [`revocation`](#revocation).
 By default the check looks at the saved file. Pass `until: 'working-copy'` to include the changes
 you haven't saved yet: the answer is what the file will say once you save it. A viewer uses this
 to warn before a change breaks a signature.
+
+### Who signed
+
+A signature names its signer twice. The file states a name, and the certificate that signed has
+a name of its own:
+
+```ts
+const [result] = await validateSignatures(doc, { trust });
+
+result.signerName; // 'Acme Ltd', from the certificate
+result.signature.signer.name; // 'Ada Lovelace', from the file
+```
+
+The two differ whenever a signing service seals a file for someone: the file names the person,
+and the certificate belongs to the service. `trust` vouches for the certificate's holder and
+nothing else. Nobody checks the name the file states.
+
+`signerName` is the certificate's common name, or its organization when it has no common name.
+It is `null` when the certificate has neither, or can't be read. For a
+[document timestamp](#document-timestamps) it is the name of the timestamp authority.
+
+A certificate anybody made for themselves can carry any name, so until someone you trust
+vouches for it, the certificate's name is a claim too. Say "signed by" only when the signature
+is valid. A `summary` of `'valid'` already means that you trust the certificate, that nothing
+changed that the signature forbids, and that the certificate wasn't withdrawn:
+
+```ts
+const label =
+  result.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+
+console.log(`${label}: ${result.signerName}`);
+```
+
+Trust alone isn't enough: a file that was changed after it was signed still holds the
+certificate it was signed with, trusted as before.
+
+A document timestamp follows the same rule. Call the name its timestamp authority only when its
+`summary` is `'valid'`, which takes an authority [you trust to say what time it
+was](#the-timestamp).
+
+For more than one line, `certificateSubject()` reads the parts of a certificate's name:
+
+```ts
+import { certificateSubject } from '@embedpdf/core-signature';
+
+const certificate = result.cms?.signerCertificate;
+if (certificate) {
+  const subject = certificateSubject(certificate);
+
+  subject.commonName; // 'Acme Ltd'
+  subject.organization; // 'Acme Ltd'
+  subject.country; // 'GB'
+}
+```
+
+| Part                 | What it is                                                     |
+| :------------------- | :------------------------------------------------------------- |
+| `commonName`         | The holder's name: a person, a company or a service.           |
+| `organization`       | The company or body the holder belongs to.                     |
+| `organizationalUnit` | The department inside it.                                      |
+| `country`            | The country, as a two-letter code.                             |
+| `locality`           | The city or town.                                              |
+| `email`              | The email address in the name.                                 |
+| `serialNumber`       | A number in the name, such as a company's registration number. |
+
+Each part is `null` when the name has none. When the name gives a part more than once, such as
+two units, you get the first. `serialNumber` is not the certificate's own serial number: it
+tells apart two holders of one name.
+
+`result.cms` is what the signature itself says, with the signer's certificate (DER) in
+`signerCertificate`. It is `null` when the signature can't be read. `certificateSubject()` takes
+any certificate in DER, so a timestamp's `authorityCertificate` works too.
 
 ### The timestamp
 

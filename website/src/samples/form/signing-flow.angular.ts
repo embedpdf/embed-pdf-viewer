@@ -27,6 +27,7 @@ import { EpdfAnchored } from '@embedpdf/angular/anchored';
 import { EpdfForm, EpdfFormLayer, withForm } from '@embedpdf/angular/form';
 import type { FormField, FormFieldDraft } from '@embedpdf/angular/form';
 import { createTestSigner, EpdfSignature, withSignature } from '@embedpdf/angular/signature';
+import type { SignatureVerdict } from '@embedpdf/angular/signature';
 import { localEngine } from '@embedpdf/engine';
 
 const engine = localEngine();
@@ -185,6 +186,13 @@ export class Prepare {
 /** What a person reads a field as: its tooltip. */
 const nameOf = (field: FormField) => field.alternateName ?? field.name;
 
+// Who signed is the name in the certificate. It is "Signed by" only when the signature is valid.
+const whoSigned = (verdict: SignatureVerdict | null) => {
+  if (!verdict) return 'Signed, checking…';
+  const label = verdict.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+};
+
 /**
  * The guide: how much is left, the way to the next field, and Finish. It is drawn from what
  * the plugins say: `validate()`, `focusNext()`, `canFinish()` and `finish()`.
@@ -271,7 +279,7 @@ export class Guide {
   protected readonly signed = computed(() =>
     this.signature
       .signatures()
-      .map((each) => `${each.signer?.name}: ${each.verdict?.summary ?? 'checking…'}`)
+      .map((each) => whoSigned(each.verdict))
       .join(' · '),
   );
 
