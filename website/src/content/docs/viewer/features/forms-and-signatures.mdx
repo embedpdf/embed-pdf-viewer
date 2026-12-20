@@ -234,10 +234,13 @@ const trust = trustedCertificates([
 ```
 
 [Whom you trust](/docs/engine/forms/signatures#whom-you-trust) has every way to write `trust`,
-and `combineTrust()` for several sources. Both come from your viewer package. When you change
-`trust` while the viewer runs, it checks every signature again. The panels hide the old
-answers and show "Validating…". If validation fails, they show "Validation failed" and
-**Try again**. A source that could not answer appears as a gap in the result.
+and `combineTrust()` for several sources. Both come from your viewer package.
+
+After an edit or a change to `trust`, both panels hide previous results and show
+"Validating…". Edits in quick succession share one check after a short pause. Changing
+`trust` starts a check immediately, even if the first check failed. If validation fails,
+the panels keep previous results hidden and show "Validation failed" and **Try again**.
+A source that could not answer appears as a gap in the result.
 
 Two more lines say how the signature will hold up:
 

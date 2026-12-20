@@ -504,10 +504,11 @@ verdict.trustGaps; // the sources that couldn't answer
   the second.
 - **A source that fails doesn't fail the check.** The verdicts still come, with the source in
   `trustGaps`, and the answer may change once it is back.
-- **A change of `trust` checks again.** This includes a manual `validate()` still running
-  when the setting changes. Its caller gets the result it requested. Only a check under the
-  current `trust` can publish verdicts or fire `onValidated`. While `hasPendingVerdicts()`
-  is true, the saved verdicts belong to the previous setting. Keep them hidden.
+- **Edits and changes to `trust` trigger a new check.** The plugin marks results pending
+  immediately, even when the first check failed. Rapid edits share one check after a short
+  pause. Changing `trust` checks again at once. A manual `validate()` still resolves for its
+  caller, but only a check of the current document and trust can publish verdicts or fire
+  `onValidated`. Keep previous verdicts hidden while `hasPendingVerdicts()` is true.
 - **Retry a failed check.** If the validator fails with no current verdicts,
   `hasValidationFailed()` becomes true. Keep old results hidden and offer `validate()` again.
   A successful check clears both flags. An unavailable trust source produces a gap and a
@@ -690,7 +691,7 @@ Everything `useSignature()` gives you.
 | `validateField(field)`                                    | Checks one signed field and resolves its verdict                                                                                          |
 | `addValidationInfo(field?)`                               | Asks whether a signed field's certificates were good at its timestamp, stores the answers in the file, and adds a document timestamp when `documentTimestamp` is set. Without `field`, for every signature. Resolves `{ added, documentTimestamp }`. [Whether it can be checked for years](#whether-it-can-be-checked-for-years) |
 | `getVerdict(field)`, `listVerdicts()`                     | One signed field's verdict from the last check, or every verdict; `null` before the first check. [Check the signatures](#check-the-signatures) |
-| `hasPendingVerdicts()`                                    | Whether the verdicts are from before a change of `trust`, and no check under the new `trust` has its verdicts yet. [Whom you trust](#whom-you-trust) |
+| `hasPendingVerdicts()`                                    | Whether the document or trust changed and a current result is still needed. [Whom you trust](#whom-you-trust) |
 | `hasValidationFailed()`                                   | Whether a check failed with no current verdicts. Call `validate()` to retry. [Whom you trust](#whom-you-trust) |
 | `getSignature(field)`                                     | One signature field's facts, signed or not, such as `fieldName`, `signed` and `signer`, or `null`                                         |
 | `listUnsignedFields()`                                    | The signature fields still to sign, in document order                                                                                     |
@@ -719,7 +720,7 @@ cancel it.
 | `protection` | What the document's signatures allow, or `null` before they're read                                     | `getProtection()`   |
 | `target`     | The field the next mark goes to, or `null`                                                              | `getTarget()`       |
 | `busy`       | Whether a signing or a fill is running                                                                  | `isBusy()`          |
-| `verdictsPending` | Whether the verdicts are from before a change of `trust`, and no check under the new one has its verdicts yet | `hasPendingVerdicts()` |
+| `verdictsPending` | Whether the document or trust changed and a current result is still needed | `hasPendingVerdicts()` |
 | `validationFailed` | Whether a check failed with no current verdicts | `hasValidationFailed()` |
 | `pending`    | A signature prepared in two steps and not completed yet, as `{ signingId, field }`, or `null`. Until it's completed or cancelled, the document can't be changed. | `getPending()` |
 | `status`     | Whether the signatures are read: `'idle'`, `'loading'`, `'ready'`, `'forbidden'` or `'error'`             | `getStatus()`       |
@@ -749,7 +750,7 @@ Set them when you register the plugin, and change them while the app runs with
 | :------------------------ | :--------------------------------------------------- | :-------------------------- |
 | `onSigned`                | A field was signed, whoever signed it                | `field`, `result`, `origin` |
 | `onFilled`, `onCleared`   | A mark was drawn into a field, or put into an image field; or removed | `field`                     |
-| `onValidated`             | The signatures were checked                          | `verdicts`                  |
+| `onValidated`             | Current signature verdicts were published             | `verdicts`                  |
 | `onProtectionChanged`     | What the signatures allow changed                    | `protection`                |
 | `onInvalidationPredicted` | A change would break a signature once saved          | `field`, `detail`           |
 | `onTargetChanged`         | A field became the target, or the target was cleared | `field` (`null` when cleared) |

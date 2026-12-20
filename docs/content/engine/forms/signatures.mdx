@@ -915,7 +915,7 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 | `trustGaps`             | Which sources couldn't answer?                 | See [When a source can't answer](#when-a-source-cant-answer)   |
 | `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
 | `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
-| `revocationChecked`     | Did a revocation answer contribute?            | `true` or `false`                                              |
+| `revocationAnswered`    | Did a revocation answer contribute?            | `true` or `false`                                              |
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
 | `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
 | `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
@@ -1076,7 +1076,7 @@ for (const result of results) {
 | `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
 | `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
 | `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                              |
-| `revocationChecked`    | Whether a revocation answer contributed to that result.                                                |
+| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                |
 | `validationTime`       | When the authority's certificate was judged.                                                            |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
@@ -1177,9 +1177,9 @@ out: the signature reads `'good'` when the certificates above it do, and
 the certificate of a signer or a timestamp authority, never on one that issues others, and
 `noRevAvail` doesn't count on a certificate that also names where to ask about it.
 
-`revocationChecked` says whether an answer contributed to the result for the path that
+`revocationAnswered` says whether an answer contributed to the result for the path that
 decided revocation. That can differ from the displayed `path`. Show "Not revoked" only for
-`revocation === 'good'` with `revocationChecked === true`. An exempt certificate can read
+`revocation === 'good'` with `revocationAnswered === true`. An exempt certificate can read
 `'good'` without any answer.
 
 An answer speaks for a time. One stored when the document was signed says the certificate was
@@ -1392,12 +1392,12 @@ change even if your code stays the same.
 
 When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
 The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
-`trustGaps`. Combining only empty bare certificate lists preserves `'unknown'` with
+`trustGaps`. Combining no sources or only empty bare certificate lists gives `'unknown'` with
 `'none-configured'`. An explicit empty `trustAnchors()` answer means the source checked and
 found no match.
 
 If you construct complete verdicts in tests or custom implementations, include `path`,
-`trustedThrough`, `trustProblem`, `trustGaps` and `revocationChecked` on signature and
+`trustedThrough`, `trustProblem`, `trustGaps` and `revocationAnswered` on signature and
 timestamp results. Use `null` for absent paths, sources and problems, `[]` for no gaps, and
 `false` when no revocation answer contributed.
 
