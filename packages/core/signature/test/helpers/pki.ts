@@ -4,6 +4,10 @@ import * as pkijs from 'pkijs';
 import { ensureEngine, randomPositiveInteger, toArrayBuffer } from '../../src/cms/engine';
 import { OID } from '../../src/cms/oids';
 import { x509Time } from '../../src/cms/time';
+import {
+  revocationExtensionsOf,
+  type TestCertificateAddresses,
+} from '../../src/signers/test-authority';
 import { generateSigningKeyPair, webCryptoSigner, type RawSigner } from '../../src/index';
 
 /** A key pair and its certificate, for building the small hierarchies a trust test needs. */
@@ -104,6 +108,8 @@ export async function createIdentity(input: {
   usage?: readonly KeyUsageName[] | null;
   purposes?: string[];
   purposesCritical?: boolean;
+  /** Where to ask for the issuer and its revocation answers. */
+  addresses?: TestCertificateAddresses;
   notBefore?: Date;
   notAfter?: Date;
   /** The identity's key. Default RSA 2048. */
@@ -197,6 +203,7 @@ export async function createIdentity(input: {
       }),
     );
   }
+  cert.extensions.push(...revocationExtensionsOf(input.addresses));
   await cert.subjectPublicKeyInfo.importKey(keys.publicKey);
   await cert.sign(input.issuer?.keys.privateKey ?? keys.privateKey, 'SHA-256');
   const certificate = new Uint8Array(cert.toSchema(true).toBER(false));

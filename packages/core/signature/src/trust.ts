@@ -96,8 +96,8 @@ export interface TrustVerdict {
   /** DER certificates of the validated path, anchor last, when trusted. */
   path?: Uint8Array[];
   /**
-   * DER of the certificate whose issuer was not found among the certificates offered, when
-   * that is why the path is not trusted.
+   * DER of the certificate whose issuer is missing when no path holds. The issuer may still
+   * establish a withdrawal even if the signer cannot be trusted for signing.
    */
   withoutIssuer?: Uint8Array;
   /** Why not, as a value to branch on, when not trusted. */
@@ -158,7 +158,7 @@ export async function validateChain(
     status: judged.status,
     ...(judged.reason !== undefined ? { reason: judged.reason } : {}),
     ...(judged.path ? { path: judged.path } : {}),
-    ...(judged.withoutIssuer && judged.status !== 'trusted'
+    ...(judged.withoutIssuer && judged.paths.length === 0
       ? { withoutIssuer: judged.withoutIssuer }
       : {}),
     ...(judged.problem ? { problem: judged.problem } : {}),
@@ -440,8 +440,8 @@ async function judgeCertificate(input: {
 
   const missing = distinctGaps(gaps);
   const refusal = input.refusal?.();
-  if (refusal) return refused(refusal.problem, refusal.reason, gaps, paths);
   if (paths.length > 0) {
+    if (refusal) return refused(refusal.problem, refusal.reason, missing, paths);
     const unasked = paths.some((held) => held.asked === null);
     return {
       status: 'trusted',
@@ -463,6 +463,14 @@ async function judgeCertificate(input: {
   const orphan =
     !worst || worst.problem === 'no-path' ? firstWithoutIssuer(target, supplied, others) : null;
   const withoutIssuer = orphan ? { withoutIssuer: certDer(orphan) } : {};
+  if (refusal) {
+    // A missing issuer can still prove a signer's withdrawal. A refused timestamp authority
+    // cannot establish a time, so there is no reason to fetch its issuer.
+    return {
+      ...refused(refusal.problem, refusal.reason, missing),
+      ...(use === 'signatures' ? withoutIssuer : {}),
+    };
+  }
   if (missing.length > 0) return { ...unavailable(missing), ...withoutIssuer };
   const direct = attempts.get(toHex(targetDer));
   const reason =
@@ -521,7 +529,7 @@ function refused(
     reason,
     problem,
     trustedThrough: null,
-    gaps: distinctGaps(gaps),
+    gaps,
     paths,
   };
 }

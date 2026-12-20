@@ -195,7 +195,9 @@ async function rowsToAnswer(
   longTerm: boolean,
 ): Promise<CertificateRevocation[]> {
   const rows: CertificateRevocation[] = [];
-  if (judgement.path) {
+  // A signer refused for its purpose has no public path, but its issuers can still
+  // confirm a withdrawal along any path that holds.
+  if (judgement.held.length > 0) {
     rows.push(
       ...(await pathsRevocation(pool, judgement.held, timeOf(judgement.validationTime))).all,
     );
