@@ -30,7 +30,13 @@ export class RasterStore {
   private tick = 0;
   private total = 0;
 
-  constructor(private readonly maxCost = 128 * 1024 * 1024) {}
+  constructor(private maxCost = 128 * 1024 * 1024) {}
+
+  /** Update the cost budget and evict oldest consumer-free entries until within it. */
+  setMaxCost(maxCost: number): void {
+    this.maxCost = maxCost;
+    this.evict();
+  }
 
   acquire(
     key: string,
