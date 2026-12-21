@@ -1942,6 +1942,7 @@ describe('document timestamp revisions', () => {
   function inspect(
     options: {
       ext?: string;
+      direct?: string;
       alias?: boolean;
       relocation?: boolean;
       catalog?: string;
@@ -2014,6 +2015,15 @@ describe('document timestamp revisions', () => {
           { new: [edge(3, 'Resources'), ...(options.alias ? [edge(9, 'Other')] : [])] },
         ),
       );
+    if (options.direct) {
+      changes.push(
+        change(
+          1,
+          { old: original, new: original.slice(0, -2) + '/Extensions ' + options.direct + '>>' },
+          { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+        ),
+      );
+    }
     if (ext) {
       changes.push(
         change(
@@ -2051,6 +2061,14 @@ describe('document timestamp revisions', () => {
         );
     return evaluateStep({ older: 1, newer: 2, before, after: newer, changes, unwritten }).verdict;
   }
+
+  test('existing inline extension declarations remain permitted', () => {
+    for (const name of ['ADBE', 'ESIC']) {
+      expect(inspect({ direct: '<</' + name + ' <</BaseVersion /1.7/ExtensionLevel 5>>>>' })).toBe(
+        'permitted',
+      );
+    }
+  });
 
   test('a private indirect ESIC declaration for a document timestamp', () => {
     expect(inspect({ ext: extensions })).toBe('permitted');

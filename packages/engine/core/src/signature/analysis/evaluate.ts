@@ -779,15 +779,11 @@ function ruleCatalog(ctx: StepContext): void {
   if (
     changed.has('Extensions') &&
     !dictEntries(c.value.old)?.Extensions &&
+    declaration?.t === 'ref' &&
     ctx.timestampFields.size
   ) {
-    const extension =
-      declaration?.t === 'ref' ? addedDictionary(ctx, declaration.num, root, 'Extensions') : null;
-    if (!isEsicDeclaration(extension?.value.new ?? declaration)) {
-      ctx.forbidden(c, 'catalog-housekeeping', 'unrecognized timestamp extension declaration');
-      return;
-    }
-    if (extension) {
+    const extension = addedDictionary(ctx, declaration.num, root, 'Extensions');
+    if (extension && isEsicDeclaration(extension.value.new ?? undefined)) {
       ctx.claimAll(extension, 'catalog-housekeeping');
       ctx.permitted(extension, 'catalog-housekeeping', 'ESIC document timestamp declaration');
     }
