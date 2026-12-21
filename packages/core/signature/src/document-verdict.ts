@@ -42,10 +42,8 @@ export interface DocumentCoverage {
    */
   readonly last: SignatureVerdict;
   /**
-   * Nothing follows `last`: it covers the whole file. When something does,
-   * `last.modifications.verdict` says whether it is a change `last` allows. Like
-   * `modifications`, this speaks for the bytes the verdicts were judged on: with unsaved edits
-   * judged, the file a save would write.
+   * True only when the check confirms that nothing follows the last signature or timestamp.
+   * Includes unsaved edits when checking the working copy. False if analysis failed.
    */
   readonly complete: boolean;
 }
@@ -146,7 +144,10 @@ export function documentVerdict(verdicts: readonly SignatureVerdict[]): Document
     decidedBy,
     coverage: {
       last,
-      complete: last.signature.revisionIndex !== null && !last.modifications.laterRevisions,
+      complete:
+        last.signature.revisionIndex !== null &&
+        last.modifications.verdict === 'unchanged' &&
+        !last.modifications.laterRevisions,
     },
     certification: verdicts.find((verdict) => verdict.signature.catalogCertification) ?? null,
   };

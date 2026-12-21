@@ -16,6 +16,7 @@ import { certificateFromDer } from '../src/cms/parse';
 import {
   createTestCertificateAuthority,
   createTestSigner,
+  documentVerdict,
   sign,
   validateSignatures,
   type TestSigner,
@@ -90,6 +91,31 @@ describe('unsaved edits and the loaded file', () => {
       await sign(doc, { field: FIELD, key: signer, signer: { name: STATED_NAME } });
       return new Uint8Array(await doc.download());
     });
+
+  test('a failed analysis cannot establish full coverage of the file or working copy', async () => {
+    const changed = await withDocument(await signedFile(), async (doc) => {
+      await addComment(doc);
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(changed, async (doc) => {
+      const before = documentVerdict(await validateSignatures(doc, { trust }))!;
+      expect(before.coverage.last.modifications.laterRevisions).toBe(1);
+      expect(before.coverage.complete).toBe(false);
+
+      const analyze = vi
+        .spyOn(doc.signatures!, 'analyze')
+        .mockRejectedValue(new Error('unavailable'));
+      try {
+        for (const until of ['persisted', 'working-copy'] as const) {
+          const verdict = documentVerdict(await validateSignatures(doc, { trust, until }))!;
+          expect(verdict.summary).toBe('indeterminate');
+          expect(verdict.coverage.complete).toBe(false);
+        }
+      } finally {
+        analyze.mockRestore();
+      }
+    });
+  });
 
   test('an edit the signature permits: valid in both', async () => {
     await withDocument(await signedFile(), async (doc) => {
