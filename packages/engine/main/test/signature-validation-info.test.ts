@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { validationInfoEntryProblem } from '@embedpdf/engine-core';
+import { EngineErrorCode, validationInfoEntryProblem } from '@embedpdf/engine-core';
 import { createLocalEngine, type DocumentHandle, type Engine } from '../src/index';
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/signature-long-term');
@@ -35,15 +35,18 @@ const NOTHING = { certificates: 0, ocspResponses: 0, crls: 0 };
 /** One DER object that no file holds. */
 const NEW_LIST = Uint8Array.from([0x30, 0x05, 0x04, 0x03, 0x6e, 0x65, 0x77]);
 
-/** A one-page PDF whose security store lists `certificates`, each a stream of its own. */
-function withStore(certificates: readonly Uint8Array[]): Uint8Array {
+/** A one-page PDF whose security store holds each entry in a stream of its own. */
+function withStore(
+  entries: readonly Uint8Array[],
+  key: 'Certs' | 'OCSPs' | 'CRLs' = 'Certs',
+): Uint8Array {
   const first = 4;
-  const references = certificates.map((_, i) => `${first + i} 0 R`).join(' ');
+  const references = entries.map((_, i) => `${first + i} 0 R`).join(' ');
   const bodies: (string | Uint8Array)[][] = [
-    [`<< /Type /Catalog /Pages 2 0 R /DSS << /Certs [${references}] >> >>`],
+    [`<< /Type /Catalog /Pages 2 0 R /DSS << /${key} [${references}] >> >>`],
     ['<< /Type /Pages /Kids [3 0 R] /Count 1 >>'],
     ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'],
-    ...certificates.map((data) => [`<< /Length ${data.length} >>\nstream\n`, data, '\nendstream']),
+    ...entries.map((data) => [`<< /Length ${data.length} >>\nstream\n`, data, '\nendstream']),
   ];
   const chunks: Uint8Array[] = [];
   const offsets: number[] = [];
@@ -96,8 +99,58 @@ describe('validation data in files Acrobat and pyHanko wrote', () => {
     };
   };
 
-  test('a store of thousands is read up to 2000 entries of a kind, each whole', async () => {
-    const count = 2005;
+  const entryAt = (index: number) =>
+    Uint8Array.from([0x30, 0x04, 0x04, 0x02, index >> 8, index & 0xff]);
+
+  test.each([
+    ['Certs', 'certificates'],
+    ['OCSPs', 'ocspResponses'],
+    ['CRLs', 'crls'],
+  ] as const)('a store past the limit for %s refuses reads and writes', async (key, kind) => {
+    const bytes = withStore(
+      Array.from({ length: 2001 }, (_, i) => entryAt(i)),
+      key,
+    );
+    await withDocument(bytes, async (doc) => {
+      const error = {
+        code: EngineErrorCode.PayloadTooLarge,
+        details: { limit: kind, max: 2000, value: 2001 },
+      };
+      await expect(doc.signatures.getValidationInfo()).rejects.toMatchObject(error);
+      await expect(
+        doc.signatures.addValidationInfo({ [kind]: [entryAt(2000)] }),
+      ).rejects.toMatchObject(error);
+    });
+  });
+
+  test('only new entries count toward the limit, and a refused batch writes nothing', async () => {
+    const bytes = withStore(
+      Array.from({ length: 1999 }, (_, i) => entryAt(i)),
+      'CRLs',
+    );
+    await withDocument(bytes, async (doc) => {
+      const last = entryAt(1999);
+      const extra = entryAt(2000);
+      const batch = { certificates: [entryAt(0)], crls: [last, extra] };
+      await expect(doc.signatures.addValidationInfo(batch)).rejects.toMatchObject({
+        code: EngineErrorCode.PayloadTooLarge,
+        details: { limit: 'crls', max: 2000, value: 2001 },
+      });
+      expect(await counts(doc)).toEqual({ ...NOTHING, crls: 1999 });
+      const add = () => doc.signatures.addValidationInfo({ crls: [last, last, entryAt(0)] });
+      expect((await add()).added).toEqual({ ...NOTHING, crls: 1 });
+      expect((await add()).added).toEqual(NOTHING);
+      await expect(doc.signatures.addValidationInfo({ crls: [extra] })).rejects.toMatchObject({
+        code: EngineErrorCode.PayloadTooLarge,
+      });
+      const store = await doc.signatures.getValidationInfo();
+      expect(store.crls).toHaveLength(2000);
+      expect(store.crls[1999]).toEqual(last);
+    });
+  });
+
+  test('a store of exactly 2000 entries is read whole', async () => {
+    const count = 2000;
     // The first is larger than the buffer a read starts with.
     const large = Uint8Array.from({ length: 100_000 }, (_, i) => i & 0xff);
     const entry = (i: number) =>

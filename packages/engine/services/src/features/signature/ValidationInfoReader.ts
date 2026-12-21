@@ -16,6 +16,6 @@ export class ValidationInfoReader {
   ) {}
 
   read(): ValidationInfo {
-    return readValidationStore(this.runtime, this.session.requireDocPtr());
+    return readValidationStore(this.runtime, this.session.requireDocPtr()).entries;
   }
 }

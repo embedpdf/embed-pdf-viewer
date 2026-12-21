@@ -2,4 +2,4 @@
 '@embedpdf/engine-services': patch
 ---
 
-Reading a document's security store reads each entry once and at most 2,000 entries of each kind, so a file holding thousands no longer stalls whoever opens it.
+Reading or writing a document's security store now fails with `PayloadTooLarge` if it holds or would hold more than 2,000 certificates, OCSP responses or CRLs of any one kind. Reads return no partial data. Writes count only new entries and refuse the whole batch before making changes if any kind would exceed the limit.

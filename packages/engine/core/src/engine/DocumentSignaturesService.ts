@@ -93,7 +93,8 @@ export interface DocumentSignaturesService {
    * The validation data the document holds (its security store, `/DSS`):
    * certificates, OCSP responses and CRLs, each entry as it is stored, once.
    * It reads the document as it is now, so entries added and not yet saved
-   * are among them. Empty lists when the document has no store.
+   * are among them. Empty lists when the document has no store. The read
+   * fails with `PayloadTooLarge` if any one kind has more than 2,000 entries.
    */
   getValidationInfo(): AbortablePromise<ValidationInfo>;
 
@@ -102,7 +103,9 @@ export interface DocumentSignaturesService {
    * holds, byte for byte, is not stored again; `added` counts the ones that
    * were new. Each entry must be one DER object no larger than
    * `VALIDATION_INFO_LIMITS.entryBytes` (`InvalidArg` otherwise, and nothing
-   * is stored); what an entry says is not checked.
+   * is stored); what an entry says is not checked. If the store has or would
+   * have more than 2,000 entries of any one kind after deduplication, the
+   * whole write fails with `PayloadTooLarge`.
    *
    * A change like any other write: it is in the file at the next save, as a
    * revision after the signatures, and a signature made after it seals it

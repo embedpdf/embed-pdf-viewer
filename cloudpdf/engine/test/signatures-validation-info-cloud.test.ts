@@ -76,6 +76,31 @@ async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_00
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
 describe('validation data (cloud SDK, real runtime)', () => {
+  test('an oversized batch names the limit across the wire and stores nothing', async () => {
+    const docId = 'cloud-validation-info-limit';
+    await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
+    const { engine, doc } = await open(docId);
+    try {
+      const answers = Array.from({ length: 2001 }, (_, i) =>
+        Uint8Array.from([0x30, 0x04, 0x04, 0x02, i >> 8, i & 0xff]),
+      );
+      await expect(
+        doc.signatures.addValidationInfo({ certificates: [answers[0]!], ocspResponses: answers }),
+      ).rejects.toMatchObject({
+        code: EngineErrorCode.PayloadTooLarge,
+        details: { limit: 'ocspResponses', max: 2000, value: 2001 },
+      });
+      expect(await doc.signatures.getValidationInfo()).toEqual({
+        certificates: [],
+        ocspResponses: [],
+        crls: [],
+      });
+    } finally {
+      await doc.close();
+      await engine.destroy();
+    }
+  });
+
   test('it is stored and read back, and another session on the layer hears of it', async () => {
     const docId = 'cloud-validation-info-events';
     await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
