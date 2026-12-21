@@ -515,7 +515,7 @@ describe('every entry a path passes, however the signature makes it', () => {
     expect(await verdictOf(await signedBy(itself), port)).toMatchObject({ trust: 'trusted' });
   });
 
-  test('answers at once however many certificates link the entries to one another', async () => {
+  test('returns each reachable entry once when hundreds of certificates link them', async () => {
     // The approved list's shape: entries without the root mark under one with it, and a
     // signature carrying hundreds of certificates that link them every way.
     const entries: TestAdobeTrustListEntry[] = [
@@ -547,42 +547,53 @@ describe('every entry a path passes, however the signature makes it', () => {
       keySeed: 9999,
     });
     const { port } = await portOver(entries);
-    await askFor(port, { certificate: target });
-    const started = performance.now();
     const answer = await askFor(port, { certificate: target, candidates: carried });
-    expect(performance.now() - started).toBeLessThan(100);
-    expect(answer.anchors).toHaveLength(1);
-    expect(answer.restrictions).toHaveLength(55);
     expect(answer.missing).toEqual([]);
+    expect(answer.anchors).toHaveLength(1);
+    const expected = hexes(entries.slice(1).map((entry) => entry.certificate)).sort();
+    expect(hexes(answer.candidates).sort()).toEqual(expected);
+    expect(hexes(answer.restrictions?.map((entry) => entry.certificate)).sort()).toEqual(expected);
   });
 
-  test('each issuer is looked up once, however many certificates name it', async () => {
-    const entries: TestAdobeTrustListEntry[] = [
-      { certificate: uncheckedCertificate({ commonName: 'Root', issuerName: 'Root', keySeed: 1 }) },
-    ];
-    for (let j = 0; j < 120; j++) {
-      entries.push({
-        certificate: uncheckedCertificate({
-          commonName: 'Shared',
-          issuerName: 'Root',
-          keySeed: 100 + j,
+  test.each(['issuer name', 'key'] as const)(
+    'looks up a shared %s once, however many certificates carry it',
+    async (shared) => {
+      // Repeating the same lookup would visit 500 × 120 entries, past the 50,000 work limit.
+      const byKey = shared === 'key';
+      const entries: TestAdobeTrustListEntry[] = [
+        {
+          certificate: uncheckedCertificate({ commonName: 'Root', issuerName: 'Root', keySeed: 1 }),
+        },
+      ];
+      for (let j = 0; j < 120; j++) {
+        entries.push({
+          certificate: uncheckedCertificate({
+            commonName: byKey ? `Listed ${j}` : 'Shared',
+            issuerName: 'Root',
+            keySeed: byKey ? 2 : 100 + j,
+          }),
+          root: false,
+        });
+      }
+      const carried = Array.from({ length: 500 }, (_, j) =>
+        uncheckedCertificate({
+          commonName: `Carried ${j}`,
+          issuerName: byKey ? 'Unlisted' : 'Shared',
+          keySeed: byKey ? 2 : 1000 + j,
         }),
-        root: false,
+      );
+      const target = uncheckedCertificate({
+        commonName: 'A signer',
+        issuerName: 'Unlisted',
+        keySeed: 9999,
       });
-    }
-    const carried = Array.from({ length: 500 }, (_, j) =>
-      uncheckedCertificate({ commonName: `Carried ${j}`, issuerName: 'Shared', keySeed: 1000 + j }),
-    );
-    const target = uncheckedCertificate({
-      commonName: 'A signer',
-      issuerName: 'Shared',
-      keySeed: 9999,
-    });
-    const { port } = await portOver(entries);
-    const answer = await askFor(port, { certificate: target, candidates: carried });
-    expect(answer.missing).toEqual([]);
-    expect(answer.restrictions).toHaveLength(120);
-  });
+      const { port } = await portOver(entries);
+      const answer = await askFor(port, { certificate: target, candidates: carried });
+      expect(answer.missing).toEqual([]);
+      expect(answer.anchors).toHaveLength(1);
+      expect(answer.restrictions).toHaveLength(120);
+    },
+  );
 
   test('a request past what this version looks up: the files vouch for nothing, and say so', async () => {
     const { port } = await portOver([{ certificate: root.certificate }]);
