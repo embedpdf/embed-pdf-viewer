@@ -410,7 +410,7 @@ describe('what the route keeps', () => {
       sequence: 3,
       issuedAt: estonia.issuedAt,
       pointers: [],
-      schemeInformationUris: [],
+      schemeInformationUris: estonia.schemeInformationUris,
     });
   });
 });

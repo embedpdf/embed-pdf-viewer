@@ -34,7 +34,7 @@ export interface RelayOptions extends PublicFetchOptions {
 
 /**
  * What the relay reads of a list it checked: how new it is, and, for the list of lists, where
- * the others are. Empty `pointers` and `schemeInformationUris` for any other list.
+ * the others are. Only a list of lists has `pointers`.
  */
 export type KeptFacts = Pick<
   TrustListRecord,
@@ -54,12 +54,11 @@ interface Held {
  * text the list was read from.
  */
 export function keptFactsOf(record: TrustListRecord): KeptFacts {
-  const listOfLists = record.list === LIST_OF_LISTS;
   return structuredClone({
     sequence: record.sequence,
     issuedAt: record.issuedAt,
-    pointers: listOfLists ? record.pointers : [],
-    schemeInformationUris: listOfLists ? record.schemeInformationUris : [],
+    pointers: record.pointers,
+    schemeInformationUris: record.schemeInformationUris,
   });
 }
 
