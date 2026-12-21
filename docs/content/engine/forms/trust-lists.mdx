@@ -234,8 +234,10 @@ A list names services, and each service has dated records: what it is, what it i
 status from a given time. Each record becomes one trusted certificate, for its own period:
 
 - **A service that issues qualified certificates** (`CA/QC`) vouches for signers in a record
-  whose status is granted and that says the service is for signatures or for seals. A record
-  that is only for website certificates vouches for nobody here.
+  whose status is granted and that says the service is for signatures or for seals. It vouches
+  for a [certified document](/docs/engine/forms/signatures#certify-a-document)'s certifier as
+  well: the lists don't tell the two apart. A record that is only for website certificates
+  vouches for nobody here.
 - **A record from before July 1 2016**, when that rule didn't exist yet, counts for signatures
   without saying what it is for, when its status is under supervision, in cessation of
   supervision, or accredited. Any other status, such as one that says supervision ended, or

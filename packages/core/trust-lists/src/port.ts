@@ -12,6 +12,7 @@ import type {
   TrustRequest,
   TrustSource,
   TrustSourceGap,
+  TrustUse,
 } from '@embedpdf/core-signature';
 
 import { fromBase64, sha256Of, toHex } from './bytes';
@@ -145,7 +146,7 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
     timestampAnchors: async () => [],
     trustAnchors: async (request: TrustRequest): Promise<TrustAnchors> => {
       const facts = await certificateFactsOf(request.certificate);
-      const country = request.use === 'signatures' ? facts.issuerCountry : facts.subjectCountry;
+      const country = request.use === 'timestamps' ? facts.subjectCountry : facts.issuerCountry;
       if (country === null) return { anchors: [], missing: [] };
       const territory = territoryOf(country);
 
@@ -235,6 +236,17 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
   };
 }
 
+/**
+ * What a record counted for signers vouches for. A list says nothing of certifying a document,
+ * and a qualified certificate is as good for a certification as for any other signature.
+ */
+const SIGNING_USES: readonly TrustUse[] = ['signatures', 'certification'];
+
+/** The use a list's records are counted for: a certification is a signature to a list. */
+function listedUseOf(use: TrustUse): TrustUse {
+  return use === 'timestamps' ? 'timestamps' : 'signatures';
+}
+
 /** The anchors of `list` that could end `request`'s path, and the services this version can't read. */
 async function anchorsFor(
   request: TrustRequest,
@@ -277,15 +289,16 @@ async function anchorsFor(
   const anchors: TrustAnchor[] = [];
   const unread: TrustSourceGap[] = [];
   const seenServices = new Set<TrustServiceRecord>();
+  const use = listedUseOf(request.use);
   for (const entry of selected) {
     for (const counting of countingRecords(entry.service)) {
-      if (counting.use !== request.use) continue;
+      if (counting.use !== use) continue;
       if (!certificatesOf(entry.service, counting.index, index).has(entry.base64)) continue;
       const periods = clip ? clipped(counting.periods, clip) : counting.periods;
       if (periods.length === 0) continue;
       anchors.push({
         certificate: sameHolder.has(entry) ? request.certificate : entry.der,
-        uses: [counting.use],
+        uses: counting.use === 'signatures' ? SIGNING_USES : [counting.use],
         source: serviceSource(list, entry.service, counting.record, publisherChecked),
         periods,
       });
@@ -293,7 +306,7 @@ async function anchorsFor(
     if (seenServices.has(entry.service)) continue;
     seenServices.add(entry.service);
     const misordered = misorderedRecord(entry.service);
-    if (misordered && couldVouchFor(entry.service, request.use)) {
+    if (misordered && couldVouchFor(entry.service, use)) {
       unread.push({
         source: serviceSource(list, entry.service, entry.service.records[0]!, publisherChecked),
         reason: 'not-understood',
@@ -301,7 +314,7 @@ async function anchorsFor(
       });
       continue;
     }
-    for (const record of unreadRecords(entry.service, request.use)) {
+    for (const record of unreadRecords(entry.service, use)) {
       unread.push({
         source: serviceSource(list, entry.service, record, publisherChecked),
         reason: 'not-understood',
@@ -310,7 +323,7 @@ async function anchorsFor(
     }
   }
   for (const service of index.unreadable) {
-    if (!couldVouchFor(service, request.use)) continue;
+    if (!couldVouchFor(service, use)) continue;
     unread.push({
       source: serviceSource(list, service, service.records[0]!, publisherChecked),
       reason: 'not-understood',

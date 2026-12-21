@@ -190,8 +190,20 @@ describe('what a list vouches for', () => {
     ]);
     for (const anchor of answer.anchors) {
       expect(Array.from(anchor.certificate)).toEqual(Array.from(estonian.certificate));
-      expect(anchor.uses).toEqual(['signatures']);
+      expect(anchor.uses).toEqual(['signatures', 'certification']);
     }
+  });
+
+  test("a certification is a signer's: the same list, the same anchors", async () => {
+    const { port, fetched } = await portOver([qualified(), qualified({ country: 'LV' })]);
+    const signature = await askFor(port, { certificate: signer.certificate });
+    const certification = await askFor(port, {
+      use: 'certification',
+      certificate: signer.certificate,
+    });
+    expect(certification).toEqual(signature);
+    expect(certification.anchors).toHaveLength(1);
+    expect(fetched).toEqual(['eu/list-of-lists', 'eu/EE']);
   });
 
   test('a service only for website certificates vouches for no signer', async () => {
@@ -367,6 +379,13 @@ describe('what a list vouches for', () => {
       ]);
     });
 
+    test('is a gap for a certification as for a signature', async () => {
+      const { port } = await portOver([unreadable('CA/QC')]);
+      expect(await askFor(port, { use: 'certification', certificate: signer.certificate })).toEqual(
+        await askFor(port, { certificate: signer.certificate }),
+      );
+    });
+
     test('beside a service that vouches, still a gap', async () => {
       const { port } = await portOver([qualified(), unreadable('CA/QC')]);
       const answer = await askFor(port, { certificate: signer.certificate });
@@ -379,6 +398,20 @@ describe('what a list vouches for', () => {
       const answer = await askFor(port, { certificate: signer.certificate });
       expect(answer.missing).toEqual([]);
     });
+  });
+
+  test('a service whose history is out of order is a gap for a certification too', async () => {
+    const { port } = await portOver([
+      qualified({ records: [{ from: '2020-01-01T00:00:00Z' }, { from: '2017-01-01T00:00:00Z' }] }),
+    ]);
+    const certification = await askFor(port, {
+      use: 'certification',
+      certificate: signer.certificate,
+    });
+    expect(certification.anchors).toEqual([]);
+    expect(certification.missing).toMatchObject([
+      { reason: 'not-understood', detail: expect.stringMatching(/history is out of order/) },
+    ]);
   });
 
   test('a service the signer has nothing to do with gives no anchor', async () => {
