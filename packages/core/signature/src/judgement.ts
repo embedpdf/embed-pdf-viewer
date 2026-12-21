@@ -144,8 +144,10 @@ export async function judge(
         ? timestampTime(reliesOn.genTime)
         : NOW
       : appliedValidationTime(requested as ValidationTime);
+    // A document's certification is judged for what a certifier is trusted for.
+    const use = reading.signature.catalogCertification ? 'certification' : 'signatures';
     const chain: ChainJudgement = reading.internal
-      ? await validateChainAmong(reading.internal, trust, at, pool.certificates, trustCheck)
+      ? await validateChainAmong(reading.internal, trust, at, pool.certificates, trustCheck, use)
       : // Nothing to judge: the signature's certificates can't be read.
         { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
     // Asked along every path that holds, also for a signer refused for its own certificate.

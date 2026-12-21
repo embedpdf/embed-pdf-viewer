@@ -104,7 +104,7 @@ const gapOf = (name: string, reason: TrustSourceGap['reason']): TrustSourceGap =
 });
 
 describe('trustedCertificates()', () => {
-  test('an entry vouches for both uses, named after its certificate, unless it says otherwise', async () => {
+  test('an entry vouches for every use, named after its certificate, unless it says otherwise', async () => {
     const root = await createAuthorityRoot('Acme root');
     const port = trustedCertificates([
       { certificate: root.certificate },
@@ -120,7 +120,10 @@ describe('trustedCertificates()', () => {
     });
     expect(answer.missing).toEqual([]);
     expect(answer.anchors.map(({ uses, source }) => ({ uses, source }))).toEqual([
-      { uses: ['signatures', 'timestamps'], source: { kind: 'app', name: 'Acme root' } },
+      {
+        uses: ['signatures', 'certification', 'timestamps'],
+        source: { kind: 'app', name: 'Acme root' },
+      },
       { uses: ['timestamps'], source: { kind: 'app', name: 'Acme time' } },
     ]);
   });
@@ -872,6 +875,80 @@ describe('in a signed document', () => {
     });
   });
 
+  describe('a certification', () => {
+    async function certified<T>(body: (doc: DocumentHandle) => Promise<T>): Promise<T> {
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+      try {
+        await sign(doc, {
+          field,
+          key: sealKey,
+          certify: { permission: 2 },
+          timestampAuthority: stamping,
+        });
+        return await body(doc);
+      } finally {
+        await doc.close();
+      }
+    }
+
+    test('is judged for certification, and nothing else vouches for it', async () => {
+      await certified(async (doc) => {
+        const signersOnly = list();
+        const [refused] = await validateSignatures(doc, { trust: signersOnly });
+        expect(refused).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'outside-limits',
+          trustReason: '"a list" is not trusted for certification',
+          summary: 'valid-untrusted',
+        });
+        expect(refused!.timestamp).toMatchObject({ trust: 'trusted' });
+        expect(signersOnly.requests.map((request) => request.use)).toContain('certification');
+        expect(signersOnly.requests.map((request) => request.use)).not.toContain('signatures');
+
+        const certifiers = listPort('a list', [
+          { certificate: der(root), uses: ['certification'] },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]);
+        const [trusted] = await validateSignatures(doc, { trust: certifiers });
+        expect(trusted).toMatchObject({ trust: 'trusted', summary: 'valid' });
+      });
+      // The same signer's approval signature is not a certification.
+      await sealed(async (doc) => {
+        const [approval] = await validateSignatures(doc, { trust: list() });
+        expect(approval).toMatchObject({ trust: 'trusted', summary: 'valid' });
+      });
+    });
+
+    test('an entry without uses, and a port of the older kind, vouch for it', async () => {
+      await certified(async (doc) => {
+        for (const trust of [
+          trustedCertificates([
+            { certificate: der(root) },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+          older(der(root), der(issuing)),
+          { anchors: async () => [der(root), clock.certificate] },
+        ]) {
+          const [verdict] = await validateSignatures(doc, { trust });
+          expect(verdict).toMatchObject({ trust: 'trusted', summary: 'valid' });
+        }
+      });
+    });
+
+    test('a certifier trusted as it is must have signed itself', async () => {
+      await certified(async (doc) => {
+        const [verdict] = await validateSignatures(doc, {
+          trust: trustedCertificates([
+            { certificate: der(seal), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdict).toMatchObject({ trust: 'untrusted', trustProblem: 'no-path' });
+        expect(verdict!.trustReason).toContain('trust its issuer');
+      });
+    });
+  });
+
   test("a seal that signed itself, and isn't a certificate authority: valid, and nobody to ask", async () => {
     const own = await createIdentity({ commonName: 'a seal of its own', ca: null });
     const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
@@ -1325,5 +1402,89 @@ describe('certificates that turn up later', () => {
     ]);
     expect(found).toMatchObject({ status: 'trusted', trustedThrough: { name: 'a list' } });
     expect(list.requests.map((request) => request.candidates.length)).toEqual([0, 1]);
+  });
+});
+
+describe('certificates a source names without trusting them', () => {
+  /** A source that answers with `anchors` and with `candidates`. */
+  const naming = (anchors: Uint8Array[], candidates: Uint8Array[]): TrustPort => ({
+    anchors: async () => [],
+    trustAnchors: async () => ({
+      anchors: anchors.map((certificate) => ({
+        certificate,
+        uses: ['signatures'],
+        source: { kind: 'other', name: 'a list' },
+      })),
+      missing: [],
+      candidates,
+    }),
+  });
+
+  test('one can be on the way to an anchor the signature does not reach alone', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    expect(await validateChain(cms, naming([root.certificate], []))).toMatchObject({
+      status: 'untrusted',
+      problem: 'no-path',
+    });
+    const verdict = await validateChain(
+      cms,
+      naming([root.certificate], [intermediate.certificate]),
+    );
+    expect(verdict).toMatchObject({ status: 'trusted', trustedThrough: { name: 'a list' } });
+    expect(hexes(verdict.path)).toEqual(
+      hexes([signer.certificate, intermediate.certificate, root.certificate]),
+    );
+  });
+
+  test('one ends no path, also when it signed itself', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer, [intermediate.certificate]);
+    expect(
+      await validateChain(cms, naming([], [intermediate.certificate, root.certificate])),
+    ).toMatchObject({ status: 'untrusted', problem: 'no-path' });
+  });
+
+  test('another source can name it, and one that cannot be read is left out', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    const trust = combineTrust(
+      naming([], [new Uint8Array([1, 2, 3]), intermediate.certificate]),
+      naming([root.certificate], []),
+    );
+    expect(await validateChain(cms, trust)).toMatchObject({ status: 'trusted' });
+    expect(
+      (
+        await trust.trustAnchors!({
+          use: 'signatures',
+          at: new Date().toISOString(),
+          atKind: 'now',
+          check: {},
+          certificate: signer.certificate,
+          candidates: [],
+        })
+      ).candidates,
+    ).toHaveLength(2);
+  });
+
+  test('the issuer of one that is not at hand can be fetched', async () => {
+    const root = await createAuthorityRoot('a root');
+    const middle = await createAuthorityRoot('a middle authority', root);
+    const intermediate = await createAuthorityRoot('an intermediate', middle);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const verdict = await validateChain(
+      await signatureBy(signer),
+      naming([root.certificate], [intermediate.certificate]),
+    );
+    expect(verdict).toMatchObject({ status: 'untrusted', problem: 'no-path' });
+    expect(hexes(verdict.withoutIssuer ? [verdict.withoutIssuer] : null)).toEqual(
+      hexes([intermediate.certificate]),
+    );
   });
 });

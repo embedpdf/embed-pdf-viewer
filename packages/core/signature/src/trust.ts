@@ -146,7 +146,9 @@ export interface ChainJudgement {
  * Build and validate the certificate path from the CMS's signer to one
  * of the port's anchors at `at`. No port or only empty bare certificate lists
  * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`, and so does a
- * signer whose certificate isn't made for signing documents, whatever the anchors say.
+ * signer whose certificate isn't made for signing documents, whatever the anchors say. The
+ * signer is judged for `signatures`; `validateSignatures()` judges a document's certification
+ * for `certification`.
  */
 export async function validateChain(
   cms: Uint8Array | ParsedCmsInternal,
@@ -172,7 +174,8 @@ export async function validateChain(
  * validation data holds, so a path can be built from the file when the CMS leaves an issuer
  * out. They are candidates and nothing more: a path still has to end at an anchor.
  * `trustCheck` is the object every request of this check carries to the port; without one,
- * the call is a check of its own.
+ * the call is a check of its own. `use` is `certification` for a document's certification, and
+ * `signatures` for any other signature.
  */
 export async function validateChainAmong(
   cms: Uint8Array | ParsedCmsInternal,
@@ -180,6 +183,7 @@ export async function validateChainAmong(
   at: ValidationTime,
   known: readonly pkijs.Certificate[],
   trustCheck: object = {},
+  use: Exclude<TrustUse, 'timestamps'> = 'signatures',
 ): Promise<ChainJudgement> {
   if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
@@ -189,7 +193,7 @@ export async function validateChainAmong(
   } catch (error) {
     // No certificate to ask about. A port of the older kind that has no anchors still says so.
     if (!trust.trustAnchors) {
-      const answer = await certificateAnchorsFor(trust, 'signatures');
+      const answer = await certificateAnchorsFor(trust, use);
       if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
       if (answer.missing.length) return unavailable(answer.missing);
     }
@@ -203,7 +207,7 @@ export async function validateChainAmong(
     trustCheck,
     at: timeOf(at),
     atKind: at.kind,
-    use: 'signatures',
+    use,
     refusal: () => {
       const purpose = signingPurposeProblem(signer);
       return purpose ? { problem: 'not-for-signing', reason: purpose } : null;
@@ -399,6 +403,8 @@ async function judgeCertificate(input: {
   });
   if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
   const gaps = [...answer.missing];
+  const listed = readable(answer.candidates ?? []);
+  const passable = othersThan(targetDer, [...others, ...listed]);
 
   const anchors: { anchor: TrustAnchor; certificate: pkijs.Certificate }[] = [];
   for (const anchor of answer.anchors) {
@@ -416,11 +422,11 @@ async function judgeCertificate(input: {
   // An issuing anchor is also a candidate on the way to another anchor. Only the endpoint
   // vouches for that path. Keep source order for display and a stable order for issuer lookup.
   const supplied = anchors.map(({ certificate }) => certificate);
-  const reached = reachedFrom(target, [...others, ...supplied]);
+  const reached = reachedFrom(target, [...passable, ...supplied]);
   const issuers = supplied
     .filter((certificate) => reached.has(certificate))
     .sort((a, b) => derOrder(certDer(a), certDer(b)));
-  const intermediates = othersThan(targetDer, [...others, ...issuers]);
+  const intermediates = othersThan(targetDer, [...passable, ...issuers]);
   const attempts = new Map<string, Attempt>();
   const paths: HeldPath[] = [];
   const failures: Extract<Attempt, { held: false }>[] = [];
@@ -475,14 +481,14 @@ async function judgeCertificate(input: {
   );
   // An issuer that isn't at hand may be fetched, and then a path may hold.
   const orphan =
-    !worst || worst.problem === 'no-path' ? firstWithoutIssuer(target, supplied, others) : null;
+    !worst || worst.problem === 'no-path' ? firstWithoutIssuer(target, supplied, passable) : null;
   const withoutIssuer = orphan ? { withoutIssuer: certDer(orphan) } : {};
   if (refusal) {
     // A missing issuer can still prove a signer's withdrawal. A refused timestamp authority
     // cannot establish a time, so there is no reason to fetch its issuer.
     return {
       ...refused(refusal.problem, refusal.reason, missing),
-      ...(use === 'signatures' ? withoutIssuer : {}),
+      ...(use !== 'timestamps' ? withoutIssuer : {}),
     };
   }
   if (missing.length > 0) return { ...unavailable(missing), ...withoutIssuer };
@@ -566,7 +572,7 @@ async function attemptPath(input: {
   if (!bytesEqual(certDer(input.anchor), targetDer)) {
     return validatePath({ target, others, anchor: input.anchor, at });
   }
-  const signer = input.use === 'signatures';
+  const signer = input.use !== 'timestamps';
   if (signer && !(await signedItself(target))) {
     return {
       held: false,
@@ -697,6 +703,19 @@ function within(period: { from: string; until: string | null }, at: Date): boole
   const from = Date.parse(period.from);
   const until = period.until === null ? Infinity : Date.parse(period.until);
   return from <= at.getTime() && at.getTime() < until;
+}
+
+/** The certificates among `ders` that can be read. */
+function readable(ders: readonly Uint8Array[]): pkijs.Certificate[] {
+  const certificates: pkijs.Certificate[] = [];
+  for (const der of ders) {
+    try {
+      certificates.push(certificateFromDer(der));
+    } catch {
+      // A certificate that can't be read can't be on a path.
+    }
+  }
+  return certificates;
 }
 
 /** `target` and every certificate among `others` reached from it by issuer name. */
