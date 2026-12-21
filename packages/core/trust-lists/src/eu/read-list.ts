@@ -108,7 +108,10 @@ export async function readList(
       : { kind: 'eu-trusted-list', name: `EU trusted list (${territory})`, country: territory },
     publisher: { name: certificateName(signer), sha256: await sha256Of(signer) },
     issuedAt,
-    nextUpdate: nextUpdateTime.length === 1 ? dateTime(nextUpdateTime[0]!) : null,
+    nextUpdate:
+      nextUpdateTime.length === 1
+        ? earlier(dateTime(nextUpdateTime[0]!), sixMonthsAfter(issuedAt))
+        : null,
     sequence,
     sha256: await sha256Of(bytes),
     refreshedAt,
@@ -118,6 +121,24 @@ export async function readList(
       : [],
     services: isListOfLists ? [] : servicesOf(root),
   };
+}
+
+/**
+ * The latest next update a list may give: six months after it was issued (ETSI TS 119 612
+ * §5.3.15), on the same day of the month, or the month's last day when it has no such day.
+ */
+export function sixMonthsAfter(time: string): string {
+  const date = new Date(time);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 6);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return date.toISOString();
+}
+
+function earlier(left: string, right: string): string {
+  return Date.parse(left) <= Date.parse(right) ? left : right;
 }
 
 function pointersOf(information: XmlElement): TrustListPointer[] {

@@ -445,6 +445,28 @@ describe('a list past its next update', () => {
     ]);
   });
 
+  test('is six months after it was issued at the latest, whatever it says', async () => {
+    const issued = Math.floor(Date.now() / 1000) * 1000 - 200 * 24 * 3600 * 1000;
+    const files = new Map([
+      ['eu/list-of-lists', await listOfLists(publisher, national, ['EE'])],
+      [
+        'eu/EE',
+        await writeTestList({
+          signer: national,
+          territory: 'EE',
+          issuedAt: iso(issued),
+          nextUpdate: '2099-01-01T00:00:00Z',
+          services: [qualified()],
+        }),
+      ],
+    ]);
+    const lists = await testTrustListOf(files, [publisher.certificate]);
+    const port = euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers });
+    const answer = await askFor(port, { certificate: signer.certificate });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
+  });
+
   test('is a gap by default, also for a time a timestamp proves before its next update', async () => {
     const answer = await askFor(await outOfDatePort(), {
       certificate: signer.certificate,

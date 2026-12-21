@@ -124,6 +124,17 @@ describe('the list of lists', () => {
     expect((await check(await listOfLists({ nextUpdate: null }))).nextUpdate).toBeNull();
   });
 
+  test.each([
+    ['2026-12-01T10:00:00Z', '2099-01-01T00:00:00Z', '2027-06-01T10:00:00.000Z'],
+    ['2026-08-31T10:00:00Z', '2099-01-01T00:00:00Z', '2027-02-28T10:00:00.000Z'],
+    ['2026-12-01T10:00:00Z', '2027-03-01T00:00:00Z', '2027-03-01T00:00:00.000Z'],
+  ])(
+    'issued %s with a next update of %s is due by %s at the latest',
+    async (issuedAt, nextUpdate, due) => {
+      expect((await check(await listOfLists({ issuedAt, nextUpdate }))).nextUpdate).toBe(due);
+    },
+  );
+
   test('the PDF copy it names beside each list is not a list of its own', async () => {
     // The real list of lists names each list twice: the XML, and a PDF to read.
     const record = await check(

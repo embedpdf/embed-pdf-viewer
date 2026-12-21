@@ -132,7 +132,8 @@ too, so a page that never checks a signature doesn't download it.
 ## Fresh lists
 
 A list says when it was issued and when it will be replaced at the latest: up to six months
-later. A newer one can come on any day before that. So there are two clocks:
+later, as the format allows, and a later date is read as six months. A newer one can come on any
+day before that. So there are two clocks:
 
 - **A kept list is checked for a newer one** every `refreshSeconds`, once a day by default. The
   `.sha256` file says whether it changed, so most of these fetch a few bytes. A check that
