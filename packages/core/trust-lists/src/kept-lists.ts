@@ -140,12 +140,7 @@ export function keptLists(options: KeptListsOptions): KeptLists {
         check,
       );
     } catch (error) {
-      state.failure =
-        error instanceof ListRefused
-          ? { list, reason: error.reason, detail: error.message }
-          : error instanceof ListNotLoaded
-            ? { list, reason: 'not-loaded', detail: error.message }
-            : { list, reason: 'other', detail: messageOf(error) };
+      state.failure = failureOf(list, error);
     }
   };
 
@@ -211,6 +206,13 @@ export function keptLists(options: KeptListsOptions): KeptLists {
       state.askedAt = 0;
     },
   };
+}
+
+/** Why `list` couldn't be had, from what a check threw. */
+export function failureOf(list: string, error: unknown): TrustListFailure {
+  if (error instanceof ListRefused) return { list, reason: error.reason, detail: error.message };
+  if (error instanceof ListNotLoaded) return { list, reason: 'not-loaded', detail: error.message };
+  return { list, reason: 'other', detail: messageOf(error) };
 }
 
 /** Why `fetched` is refused for `held`, in words. */

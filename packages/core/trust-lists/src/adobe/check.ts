@@ -14,12 +14,14 @@ import type { DocumentHandle, LocalEngine } from '@embedpdf/engine-core/runtime'
 
 import { bytesEqual, sha256Of } from '../bytes';
 import { certificateFactsOf, certificateName, certificateValidity } from '../certificates';
+import { messageOf } from '../freshness';
 import { ListNotLoaded } from '../kept-lists';
 import type { AdobeTrustListName } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { DEFAULT_LIMITS } from '../xml/parse';
 import { ListRefused } from '../xml/signature';
 import { readIdentities } from './identities';
+import { ADOBE_LIST_NAMES } from './port';
 
 /** The engine a file is opened with: one the app has, or a function that makes one. */
 export type AdobeTrustListEngine = LocalEngine | (() => LocalEngine | Promise<LocalEngine>);
@@ -27,12 +29,6 @@ export type AdobeTrustListEngine = LocalEngine | (() => LocalEngine | Promise<Lo
 /** The attachment that holds the list, and the largest one read. */
 const ATTACHMENT = 'SecuritySettings.xml';
 const MAX_ATTACHMENT_BYTES = DEFAULT_LIMITS.maxBytes;
-
-/** What a gap or a verdict calls each file. */
-export const ADOBE_LIST_NAMES: Readonly<Record<AdobeTrustListName, string>> = {
-  'adobe/approved': 'Adobe Approved Trust List',
-  'adobe/eu': 'Adobe EU Trusted Lists',
-};
 
 export interface CheckAdobeTrustListOptions {
   list: AdobeTrustListName;
@@ -204,8 +200,4 @@ async function attachedList(doc: DocumentHandle): Promise<Uint8Array> {
   }
   if (bytes.length > MAX_ATTACHMENT_BYTES) throw tooLarge();
   return bytes;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

@@ -2,8 +2,9 @@
  * What an app's bundle holds of this package, bundled the way an app's bundler splits it:
  *
  * - an app that names its own certificates holds none of it;
- * - an app that reads only the EU's lists holds nothing of the server entry;
- * - the XML reading and the list checks load on the first check, in a chunk of their own.
+ * - an app that reads only the EU's lists holds nothing of the server entry, nor of Adobe's;
+ * - the XML reading and the list checks load on the first check, in a chunk of their own, and
+ *   so does the code that reads Adobe's files.
  */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +31,8 @@ async function bundle(code: string): Promise<{ metafile: Metafile; entry: string
     logLevel: 'silent',
   });
   const { outputs } = result.metafile;
-  const entry = Object.keys(outputs).find((path) => outputs[path]!.entryPoint !== undefined)!;
+  // The app's own chunk: a chunk an import() splits off has an entry point too.
+  const entry = Object.keys(outputs).find((path) => outputs[path]!.entryPoint === '<stdin>')!;
   return { metafile: result.metafile, entry };
 }
 
@@ -80,6 +82,26 @@ describe("an app's bundle", () => {
     );
   }, 60_000);
 
+  test('reading the EU’s lists holds nothing of Adobe’s', async () => {
+    const { metafile } = await bundle(`
+      import { euTrustedLists } from './src/eu';
+      export const trust = euTrustedLists({ fetch: async () => new Uint8Array() });
+    `);
+    expect(allInputs(metafile).filter((input) => own(input) && /src\/adobe/.test(input))).toEqual(
+      [],
+    );
+  }, 60_000);
+
+  test('answering from the EU’s lists in snapshots loads nothing of Adobe’s', async () => {
+    const { metafile, entry } = await bundle(`
+      import { trustList } from './src';
+      export const trust = trustList(async (list) => (await fetch('/trust/' + list)).json());
+    `);
+    const eager = eagerInputs(metafile, entry).filter(own);
+    expect(eager.length).toBeGreaterThan(0);
+    expect(eager.filter((input) => /src\/adobe/.test(input))).toEqual([]);
+  }, 60_000);
+
   test('loads the XML reading and the checks of a list on the first check, not with the page', async () => {
     const { metafile, entry } = await bundle(`
       import { euTrustedLists } from './src/eu';
@@ -91,4 +113,22 @@ describe("an app's bundle", () => {
     expect(eager.filter((input) => late.test(input))).toEqual([]);
     expect(lazy.filter((input) => late.test(input)).length).toBeGreaterThanOrEqual(5);
   }, 60_000);
+
+  test('loads the code that reads Adobe’s files on the first check, not with the page', async () => {
+    const { metafile, entry } = await bundle(`
+      import { adobeTrustLists } from './src/adobe';
+      export const trust = adobeTrustLists({
+        fetch: async () => new Uint8Array(),
+        engine: () => import('@embedpdf/engine').then((module) => module.createLocalEngine()),
+      });
+    `);
+    const eager = eagerInputs(metafile, entry);
+    const late = /trust-lists\/src\/(xml\/|adobe\/(check|identities|client|publishers)\.ts)/;
+    expect(eager.filter((input) => late.test(input))).toEqual([]);
+    // The engine and its WebAssembly: what the signature package itself uses of the engine's
+    // types and helpers is the app's already.
+    expect(eager.filter((input) => /packages\/engine\/(main|runtime)\//.test(input))).toEqual([]);
+    const lazy = allInputs(metafile).filter((input) => !eager.includes(input));
+    expect(lazy.filter((input) => late.test(input)).length).toBeGreaterThanOrEqual(5);
+  }, 120_000);
 });

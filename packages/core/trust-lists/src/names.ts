@@ -12,6 +12,10 @@ export const ADOBE_LISTS = ['adobe/approved', 'adobe/eu'] as const;
 /** The name of one of Adobe's files. */
 export type AdobeTrustListName = (typeof ADOBE_LISTS)[number];
 
+export function isAdobeList(list: string): list is AdobeTrustListName {
+  return (ADOBE_LISTS as readonly string[]).includes(list);
+}
+
 /** The name of a territory's list, as the lists write the territory: `'eu/DE'`, `'eu/EL'`. */
 export function territoryList(territory: string): string {
   return `eu/${territory}`;

@@ -2,7 +2,7 @@
 
 # @embedpdf/core-trust-lists
 
-Trusted lists for EmbedPDF's signature checks: the European Union's own lists, read and checked from the source, and a relay for a browser that can't fetch them.
+Trusted lists for EmbedPDF's signature checks: the European Union's own lists and Adobe's, read and checked from the source, and a relay for a browser that can't fetch them.
 
 ## Trusted lists
 

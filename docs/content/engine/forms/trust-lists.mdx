@@ -630,10 +630,10 @@ A file that can't be used gives one gap, in `trustGaps`, the way a
 
 | `reason`           | What happened                                                                                                                                               |
 | :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'not-loaded'`     | The file couldn't be fetched, or `engine` couldn't open it.                                                                                                 |
+| `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                         |
 | `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                        |
 | `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, or it is older than the file kept. |
-| `'not-understood'` | Its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                    |
+| `'not-understood'` | It isn't a PDF, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.    |
 
 ### Adobe's files, checked on your server
 

@@ -2,7 +2,7 @@
   "name": "@embedpdf/core-trust-lists",
   "version": "3.8.0",
   "private": false,
-  "description": "Trusted lists for EmbedPDF's signature checks: the European Union's own lists, read and checked from the source, and a relay for a browser that can't fetch them.",
+  "description": "Trusted lists for EmbedPDF's signature checks: the European Union's own lists and Adobe's, read and checked from the source, and a relay for a browser that can't fetch them.",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -10,6 +10,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./eu": "./src/eu.ts",
+    "./adobe": "./src/adobe.ts",
     "./server": "./src/server.ts",
     "./package.json": "./package.json"
   },
@@ -25,6 +26,10 @@
       "./eu": {
         "import": "./dist/eu.js",
         "require": "./dist/eu.cjs"
+      },
+      "./adobe": {
+        "import": "./dist/adobe.js",
+        "require": "./dist/adobe.cjs"
       },
       "./server": {
         "import": "./dist/server.js",
