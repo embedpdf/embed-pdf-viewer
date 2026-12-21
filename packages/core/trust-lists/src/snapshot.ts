@@ -95,6 +95,7 @@ export interface TrustServiceStatusRecord {
   };
   /** What the service is for (URIs), such as `…/SvcInfoExt/ForeSignatures`. */
   additionalInformation: readonly string[];
+  /** Every qualification the record's extensions give, as far as this version reads it. */
   qualifications: readonly TrustServiceQualification[];
   /** Until when the service answers for certificates that have expired (ISO 8601). */
   expiredCertsRevocationInfo: string | null;
@@ -109,7 +110,13 @@ export interface TrustServiceStatusRecord {
 export interface TrustServiceQualification {
   /** URIs, such as `…/SvcInfoExt/QCWithQSCD`. */
   qualifiers: readonly string[];
-  criteria: TrustServiceCriteria;
+  /** Whether the extension that holds it is marked critical. */
+  critical: boolean;
+  /**
+   * Which certificates the qualifiers apply to. `null` when this version can't read the
+   * criteria; when `critical` too, the record names `Qualifications` in `notUnderstood`.
+   */
+  criteria: TrustServiceCriteria | null;
 }
 
 export interface TrustServiceCriteria {

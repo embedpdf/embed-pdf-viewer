@@ -219,9 +219,13 @@ function statusRecordOf(element: XmlElement): TrustServiceStatusRecord {
     if (content.localName === 'AdditionalServiceInformation') {
       additionalInformation.push(value(one(content, TSL, 'URI')).trim());
     } else if (content.localName === 'Qualifications') {
-      const read = qualificationsOf(content);
-      if (read === null) notUnderstood.push('Qualifications');
-      else qualifications.push(...read);
+      const read = qualificationsOf(content, critical);
+      qualifications.push(...read);
+      // Criteria this version can't read: in a critical extension the record vouches for
+      // nobody; in another one it is kept with its qualifiers, and changes nothing here.
+      if (critical && read.some((qualification) => qualification.criteria === null)) {
+        notUnderstood.push('Qualifications');
+      }
     } else if (content.localName === 'ExpiredCertsRevocationInfo') {
       expiredCertsRevocationInfo = dateTime(content);
     }
@@ -240,18 +244,15 @@ function statusRecordOf(element: XmlElement): TrustServiceStatusRecord {
   };
 }
 
-/** The qualifications, or null when one holds a criterion this reader doesn't know. */
-function qualificationsOf(element: XmlElement): TrustServiceQualification[] | null {
-  const read: TrustServiceQualification[] = [];
-  for (const qualification of childrenNamed(element, SIE, 'QualificationElement')) {
-    const qualifiers = childrenNamed(one(qualification, SIE, 'Qualifiers'), SIE, 'Qualifier').map(
+/** The qualifications, each with `criteria: null` when it holds a criterion this reader doesn't know. */
+function qualificationsOf(element: XmlElement, critical: boolean): TrustServiceQualification[] {
+  return childrenNamed(element, SIE, 'QualificationElement').map((qualification) => ({
+    qualifiers: childrenNamed(one(qualification, SIE, 'Qualifiers'), SIE, 'Qualifier').map(
       (qualifier) => required(attributeOf(qualifier, 'uri'), 'Qualifier uri').trim(),
-    );
-    const criteria = criteriaOf(one(qualification, SIE, 'CriteriaList'));
-    if (criteria === null) return null;
-    read.push({ qualifiers, criteria });
-  }
-  return read;
+    ),
+    critical,
+    criteria: criteriaOf(one(qualification, SIE, 'CriteriaList')),
+  }));
 }
 
 function criteriaOf(element: XmlElement): TrustServiceCriteria | null {

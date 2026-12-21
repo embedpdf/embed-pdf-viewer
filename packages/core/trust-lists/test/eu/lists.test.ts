@@ -360,6 +360,76 @@ describe('a national list', () => {
     expect(record.services[0]!.records[0]!.notUnderstood).toEqual(['Unknown']);
   });
 
+  const QC_WITH_QSCD = 'http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCWithQSCD';
+  /** A Qualifications extension with one qualifier, over `criterion`. */
+  const qualificationsXml = (critical: boolean, criterion: string) =>
+    `<tsl:Extension Critical="${critical}"><q:Qualifications xmlns:q="http://uri.etsi.org/TrstSvc/SvcInfoExt/eSigDir-1999-93-EC-TrustedList/#"><q:QualificationElement><q:Qualifiers><q:Qualifier uri="${QC_WITH_QSCD}"/></q:Qualifiers><q:CriteriaList assert="atLeastOne">${criterion}</q:CriteriaList></q:QualificationElement></q:Qualifications></tsl:Extension>`;
+  const KNOWN_CRITERION =
+    '<q:KeyUsage><q:KeyUsageBit name="nonRepudiation">true</q:KeyUsageBit></q:KeyUsage>';
+  const UNKNOWN_CRITERION = '<q:SomethingNew>1</q:SomethingNew>';
+  const recordWith = async (extensions: string) =>
+    (
+      await readList(
+        await writeTestList({
+          signer: national,
+          territory: 'AT',
+          services: [service()],
+          extensions,
+        }),
+        {
+          list: 'eu/AT',
+          type: NATIONAL_LIST_TYPE,
+          territory: 'AT',
+          signers: [national.certificate],
+        },
+        NOW,
+      )
+    ).services[0]!.records[0]!;
+
+  test('qualifications it reads keep their criteria, and whether they are critical', async () => {
+    const record = await recordWith(
+      qualificationsXml(false, KNOWN_CRITERION) + qualificationsXml(true, KNOWN_CRITERION),
+    );
+    expect(record.notUnderstood).toEqual([]);
+    expect(record.qualifications).toEqual(
+      [false, true].map((critical) => ({
+        qualifiers: [QC_WITH_QSCD],
+        critical,
+        criteria: {
+          assert: 'atLeastOne',
+          keyUsage: [[{ name: 'nonRepudiation', value: true }]],
+          policies: [],
+          subjectAttributes: [],
+          extendedKeyUsage: [],
+          nested: [],
+        },
+      })),
+    );
+  });
+
+  test.each([
+    { critical: true, notUnderstood: ['Qualifications'] },
+    { critical: false, notUnderstood: [] },
+  ])(
+    'qualifications it cannot read keep their qualifiers, and mark the record only when critical ($critical)',
+    async ({ critical, notUnderstood }) => {
+      const record = await recordWith(
+        qualificationsXml(critical, UNKNOWN_CRITERION) + qualificationsXml(false, KNOWN_CRITERION),
+      );
+      expect(record.notUnderstood).toEqual(notUnderstood);
+      expect(
+        record.qualifications.map(({ qualifiers, critical, criteria }) => ({
+          qualifiers,
+          critical,
+          read: criteria !== null,
+        })),
+      ).toEqual([
+        { qualifiers: [QC_WITH_QSCD], critical, read: false },
+        { qualifiers: [QC_WITH_QSCD], critical: false, read: true },
+      ]);
+    },
+  );
+
   test('a time written in another form than the lists use is not understood', async () => {
     const list = await writeTestList({
       signer: national,

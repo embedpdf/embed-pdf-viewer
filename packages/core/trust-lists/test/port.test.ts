@@ -323,6 +323,34 @@ describe('what a list vouches for', () => {
     expect((await askFor(port, { certificate: signer.certificate })).anchors).toEqual([]);
   });
 
+  test.each([
+    { critical: true, anchors: 0, gaps: ['not-understood'] },
+    { critical: false, anchors: 1, gaps: [] },
+  ])(
+    'qualifications whose criteria this version cannot read: a gap only when critical ($critical)',
+    async ({ critical, anchors, gaps }) => {
+      const publisher = await createTestListSigner('Test list of lists');
+      const national = await createTestListSigner('Test national list');
+      const files = new Map([
+        ['eu/list-of-lists', await listOfLists(publisher, national, ['EE'])],
+        [
+          'eu/EE',
+          await writeTestList({
+            signer: national,
+            territory: 'EE',
+            services: [qualified()],
+            extensions: `<tsl:Extension Critical="${critical}"><q:Qualifications xmlns:q="http://uri.etsi.org/TrstSvc/SvcInfoExt/eSigDir-1999-93-EC-TrustedList/#"><q:QualificationElement><q:Qualifiers><q:Qualifier uri="http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCWithQSCD"/></q:Qualifiers><q:CriteriaList assert="all"><q:SomethingNew>1</q:SomethingNew></q:CriteriaList></q:QualificationElement></q:Qualifications></tsl:Extension>`,
+          }),
+        ],
+      ]);
+      const test = await testTrustListOf(files, [publisher.certificate]);
+      const port = euTrustedLists({ fetch: test.fetch, publishers: test.publishers });
+      const answer = await askFor(port, { certificate: signer.certificate });
+      expect(answer.anchors).toHaveLength(anchors);
+      expect(answer.missing.map((gap) => gap.reason)).toEqual(gaps);
+    },
+  );
+
   test('a record with a restriction this version does not read is a gap, never an anchor', async () => {
     const lists = await createTestTrustList({ services: [qualified()] });
     const publisher = await createTestListSigner('Test list of lists');
