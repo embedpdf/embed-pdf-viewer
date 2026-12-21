@@ -8,6 +8,7 @@ import { fromBase64, sha256Of, toBase64 } from '../bytes';
 import { certificateFactsOf } from '../certificates';
 import { LIST_OF_LISTS, territoryList } from '../names';
 import { signEnveloped, type XmlSigner } from '../xml/sign';
+import { XADES } from '../xml/signature';
 import { PINNED_JOURNAL } from './publishers';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE, TSL } from './read-list';
 
@@ -20,6 +21,33 @@ const PURPOSES = {
   websites: `${SERVICE_INFORMATION}ForWebSiteAuthentication`,
 } as const;
 const ADDRESS = 'https://trusted-list.example/';
+const QUALIFICATIONS = 'http://uri.etsi.org/TrstSvc/SvcInfoExt/eSigDir-1999-93-EC-TrustedList/#';
+const ADDITIONAL_TYPES = 'http://uri.etsi.org/02231/v2/additionaltypes#';
+
+/** Which certificates a test qualification picks, as the lists write it (ETSI TS 119 612). */
+export interface TestCriteria {
+  /** How the criteria combine. Default `'all'`. */
+  assert?: 'all' | 'atLeastOne' | 'none';
+  /** Each a set of key usage bits a certificate must have as given, by name (`'nonRepudiation'`). */
+  keyUsage?: readonly (readonly { name: string; value: boolean }[])[];
+  /** Each a set of policies (OIDs) a certificate must all name. */
+  policies?: readonly (readonly string[])[];
+  /** Each a set of subject name attributes (OIDs) a certificate must all have. */
+  subjectAttributes?: readonly (readonly string[])[];
+  /** Each a set of extended key usages (OIDs) a certificate must all have. */
+  extendedKeyUsage?: readonly (readonly string[])[];
+  nested?: readonly TestCriteria[];
+}
+
+/** What a test record says about the certificates its criteria pick. */
+export interface TestQualification {
+  /** Each the last part of its URI (`'QCWithQSCD'`, `'NotQualified'`) or a whole URI. */
+  qualifiers: readonly string[];
+  /** Which certificates it picks. Default: every certificate. */
+  criteria?: TestCriteria;
+  /** Whether its extension is marked critical. Default `true`. */
+  critical?: boolean;
+}
 
 /** A dated record of a test service. */
 export interface TestTrustedServiceRecord {
@@ -29,6 +57,8 @@ export interface TestTrustedServiceRecord {
   status?: string;
   /** What the service is for, in this record. Default: signatures and seals, for `CA/QC`. */
   for?: readonly ('signatures' | 'seals' | 'websites')[];
+  /** What it says about the certificates it picks. Default: nothing. */
+  qualifications?: readonly TestQualification[];
 }
 
 /** A service on a test list. */
@@ -257,6 +287,7 @@ function serviceXml(service: TestTrustedService, extensions: string): string {
           `<tsl:Extension Critical="false"><tsl:AdditionalServiceInformation><tsl:URI xml:lang="en">${PURPOSES[purpose]}</tsl:URI></tsl:AdditionalServiceInformation></tsl:Extension>`,
       )
       .join('');
+    const qualifications = (record.qualifications ?? []).map(qualificationXml).join('');
     const identity = current
       ? `<tsl:DigitalId><tsl:X509Certificate>${certificate}</tsl:X509Certificate></tsl:DigitalId>`
       : `<tsl:DigitalId><tsl:X509SKI>${TEST_KEY_IDENTIFIER}</tsl:X509SKI></tsl:DigitalId>`;
@@ -266,8 +297,8 @@ function serviceXml(service: TestTrustedService, extensions: string): string {
       `<tsl:ServiceDigitalIdentity>${identity}</tsl:ServiceDigitalIdentity>`,
       `<tsl:ServiceStatus>${status.includes('://') ? status : `${STATUS}${status}`}</tsl:ServiceStatus>`,
       `<tsl:StatusStartingTime>${xmlTime(record.from)}</tsl:StatusStartingTime>`,
-      information || extensions
-        ? `<tsl:ServiceInformationExtensions>${information}${extensions}</tsl:ServiceInformationExtensions>`
+      information || qualifications || extensions
+        ? `<tsl:ServiceInformationExtensions>${information}${qualifications}${extensions}</tsl:ServiceInformationExtensions>`
         : '',
     ].join('');
   };
@@ -279,6 +310,68 @@ function serviceXml(service: TestTrustedService, extensions: string): string {
       ? `<tsl:ServiceHistory>${history.map((record) => `<tsl:ServiceHistoryInstance>${recordXml(record, false)}</tsl:ServiceHistoryInstance>`).join('')}</tsl:ServiceHistory>`
       : '',
     '</tsl:TSPService>',
+  ].join('');
+}
+
+/** A qualification as one extension of a record. */
+function qualificationXml(qualification: TestQualification): string {
+  const qualifiers = qualification.qualifiers
+    .map((qualifier) => {
+      const uri = qualifier.includes('://') ? qualifier : `${SERVICE_INFORMATION}${qualifier}`;
+      return `<ecc:Qualifier uri="${escape(uri)}"/>`;
+    })
+    .join('');
+  return [
+    `<tsl:Extension Critical="${qualification.critical === false ? 'false' : 'true'}">`,
+    `<ecc:Qualifications xmlns:ecc="${QUALIFICATIONS}"><ecc:QualificationElement>`,
+    `<ecc:Qualifiers>${qualifiers}</ecc:Qualifiers>`,
+    criteriaXml(qualification.criteria ?? {}),
+    '</ecc:QualificationElement></ecc:Qualifications></tsl:Extension>',
+  ].join('');
+}
+
+function criteriaXml(criteria: TestCriteria): string {
+  const identifier = (oid: string) =>
+    `<xades:Identifier xmlns:xades="${XADES}">urn:oid:${escape(oid)}</xades:Identifier>`;
+  const other = [
+    ...(criteria.subjectAttributes ?? []).map(
+      (set) =>
+        `<additionaltypes:CertSubjectDNAttribute xmlns:additionaltypes="${ADDITIONAL_TYPES}">${set
+          .map(
+            (oid) =>
+              `<additionaltypes:AttributeOID>${identifier(oid)}</additionaltypes:AttributeOID>`,
+          )
+          .join('')}</additionaltypes:CertSubjectDNAttribute>`,
+    ),
+    ...(criteria.extendedKeyUsage ?? []).map(
+      (set) =>
+        `<additionaltypes:ExtendedKeyUsage xmlns:additionaltypes="${ADDITIONAL_TYPES}">${set
+          .map(
+            (oid) =>
+              `<additionaltypes:KeyPurposeId>${identifier(oid)}</additionaltypes:KeyPurposeId>`,
+          )
+          .join('')}</additionaltypes:ExtendedKeyUsage>`,
+    ),
+  ].join('');
+  return [
+    `<ecc:CriteriaList assert="${criteria.assert ?? 'all'}">`,
+    ...(criteria.keyUsage ?? []).map(
+      (bits) =>
+        `<ecc:KeyUsage>${bits
+          .map(
+            (bit) => `<ecc:KeyUsageBit name="${escape(bit.name)}">${bit.value}</ecc:KeyUsageBit>`,
+          )
+          .join('')}</ecc:KeyUsage>`,
+    ),
+    ...(criteria.policies ?? []).map(
+      (set) =>
+        `<ecc:PolicySet>${set
+          .map((oid) => `<ecc:PolicyIdentifier>${identifier(oid)}</ecc:PolicyIdentifier>`)
+          .join('')}</ecc:PolicySet>`,
+    ),
+    ...(criteria.nested ?? []).map(criteriaXml),
+    other ? `<ecc:otherCriteriaList>${other}</ecc:otherCriteriaList>` : '',
+    '</ecc:CriteriaList>',
   ].join('');
 }
 
