@@ -6,6 +6,8 @@
  * list.
  */
 import type {
+  QualificationAnswer,
+  QualificationRequest,
   TrustAnchor,
   TrustAnchors,
   TrustPort,
@@ -70,14 +72,14 @@ export interface ListBook {
 }
 
 /** A certificate a list gives for a service. */
-interface ListedCertificate {
+export interface ListedCertificate {
   der: Uint8Array;
   base64: string;
   facts: CertificateFacts;
   service: TrustServiceRecord;
 }
 
-interface ListIndex {
+export interface ListIndex {
   bySubject: Map<string, ListedCertificate[]>;
   byKeyIdentifier: Map<string, ListedCertificate[]>;
   byBytes: Map<string, ListedCertificate[]>;
@@ -145,89 +147,83 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
     }
   };
 
+  /**
+   * The national list the EU's procedure picks for `request`: the issuer's country for a signer,
+   * the authority's own for a timestamp. `list` is null when there is none to use, and `missing`
+   * then says why, or is empty when no list could matter.
+   */
+  const listFor = async (request: TrustRequest): Promise<ListFor> => {
+    const facts = await certificateFactsOf(request.certificate);
+    const none = (missing: TrustSourceGap[]): ListFor => ({ facts, list: null, missing, clip: null });
+    const country = request.use === 'signatures' ? facts.issuerCountry : facts.subjectCountry;
+    if (country === null) return none([]);
+    const territory = territoryOf(country);
+
+    const held = await heldFor(request.check, LIST_OF_LISTS, () => book.listOfLists());
+    if (held.failure) return none([gapOf(held.failure)]);
+    const listOfLists = held.record;
+    if (isPast(listOfLists.nextUpdate)) return none([outOfDate(listOfLists)]);
+    // A list is used only while the certificate that signed it is valid, also one held since.
+    const listOfListsSigner = validityProblem(listOfLists.publisher);
+    if (listOfListsSigner) return none([signerGap(listOfLists, listOfListsSigner)]);
+    preload(listOfLists);
+    const [pointer, ...more] = territoryPointers(listOfLists, territory);
+    // No list for this country: nothing on the EU's lists could matter here.
+    if (!pointer) return none([]);
+    if (more.length > 0) {
+      return none([
+        {
+          source: listSource(pointer.list),
+          reason: 'not-understood',
+          detail: `the list of lists names two lists for ${territory}`,
+        },
+      ]);
+    }
+    if (allowedTerritories && !allowedTerritories.has(territory)) {
+      return none([
+        {
+          source: listSource(pointer.list),
+          reason: 'not-loaded',
+          detail: `${territory} is not among the countries loaded`,
+        },
+      ]);
+    }
+
+    const national = await heldFor(request.check, pointer.list, () =>
+      book.territory(territory, listOfLists),
+    );
+    if (national.failure) return none([gapOf(national.failure)]);
+    const list = national.record;
+    const signer = validityProblem(list.publisher);
+    if (signer) return none([signerGap(list, signer)]);
+    if (!(await signerNamed(listOfLists, list))) {
+      return none([
+        {
+          source: listSource(pointer.list),
+          reason: 'not-authentic',
+          detail: 'the list of lists no longer names the certificate that signed this list',
+        },
+      ]);
+    }
+    if (!isPast(list.nextUpdate)) return { facts, list, missing: [], clip: null };
+    // Past its next update, a national list counts only when the app allows it, and only for a
+    // time a trusted timestamp proves before that update: never the present time.
+    if (
+      !options.outOfDateAllowed ||
+      request.atKind !== 'timestamp' ||
+      Date.parse(request.at) >= Date.parse(list.nextUpdate!)
+    ) {
+      return none([outOfDate(list)]);
+    }
+    return { facts, list, missing: [outOfDate(list)], clip: list.nextUpdate };
+  };
+
   return {
     anchors: async () => [],
     timestampAnchors: async () => [],
     trustAnchors: async (request: TrustRequest): Promise<TrustAnchors> => {
-      const facts = await certificateFactsOf(request.certificate);
-      const country = request.use === 'signatures' ? facts.issuerCountry : facts.subjectCountry;
-      if (country === null) return { anchors: [], missing: [] };
-      const territory = territoryOf(country);
-
-      const held = await heldFor(request.check, LIST_OF_LISTS, () => book.listOfLists());
-      if (held.failure) return { anchors: [], missing: [gapOf(held.failure)] };
-      const listOfLists = held.record;
-      if (isPast(listOfLists.nextUpdate)) {
-        return { anchors: [], missing: [outOfDate(listOfLists)] };
-      }
-      // A list is used only while the certificate that signed it is valid, also one held since.
-      const listOfListsSigner = validityProblem(listOfLists.publisher);
-      if (listOfListsSigner) {
-        return { anchors: [], missing: [signerGap(listOfLists, listOfListsSigner)] };
-      }
-      preload(listOfLists);
-      const [pointer, ...more] = territoryPointers(listOfLists, territory);
-      // No list for this country: nothing on the EU's lists could matter here.
-      if (!pointer) return { anchors: [], missing: [] };
-      if (more.length > 0) {
-        return {
-          anchors: [],
-          missing: [
-            {
-              source: listSource(pointer.list),
-              reason: 'not-understood',
-              detail: `the list of lists names two lists for ${territory}`,
-            },
-          ],
-        };
-      }
-      if (allowedTerritories && !allowedTerritories.has(territory)) {
-        return {
-          anchors: [],
-          missing: [
-            {
-              source: listSource(pointer.list),
-              reason: 'not-loaded',
-              detail: `${territory} is not among the countries loaded`,
-            },
-          ],
-        };
-      }
-
-      const national = await heldFor(request.check, pointer.list, () =>
-        book.territory(territory, listOfLists),
-      );
-      if (national.failure) return { anchors: [], missing: [gapOf(national.failure)] };
-      const list = national.record;
-      const signer = validityProblem(list.publisher);
-      if (signer) return { anchors: [], missing: [signerGap(list, signer)] };
-      if (!(await signerNamed(listOfLists, list))) {
-        return {
-          anchors: [],
-          missing: [
-            {
-              source: listSource(pointer.list),
-              reason: 'not-authentic',
-              detail: 'the list of lists no longer names the certificate that signed this list',
-            },
-          ],
-        };
-      }
-      const missing: TrustSourceGap[] = [];
-      let clip: string | null = null;
-      if (isPast(list.nextUpdate)) {
-        // Past its next update, a national list counts only when the app allows it, and only
-        // for a time a trusted timestamp proves before that update: never the present time.
-        if (
-          !options.outOfDateAllowed ||
-          request.atKind !== 'timestamp' ||
-          Date.parse(request.at) >= Date.parse(list.nextUpdate!)
-        ) {
-          return { anchors: [], missing: [outOfDate(list)] };
-        }
-        missing.push(outOfDate(list));
-        clip = list.nextUpdate;
-      }
+      const { facts, list, missing, clip } = await listFor(request);
+      if (!list) return { anchors: [], missing };
       const { anchors, unread } = await anchorsFor(
         request,
         facts,
@@ -237,7 +233,24 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       );
       return { anchors, missing: [...missing, ...unread] };
     },
+    qualification: async (request: QualificationRequest): Promise<QualificationAnswer> => {
+      const found = await listFor(request);
+      // The procedure loads with the first question, not with the page.
+      const { qualify } = await import('./qualify');
+      return qualify({ request, found, publisherChecked: book.publisherChecked });
+    },
   };
+}
+
+/** The list a request needs, as {@link listPort} finds it. */
+export interface ListFor {
+  facts: CertificateFacts;
+  /** Null when there is no list to use. */
+  list: TrustListRecord | null;
+  /** The lists that couldn't be used, and a list kept past its next update. */
+  missing: TrustSourceGap[];
+  /** The next update of a list kept past it: nothing counts from then on. */
+  clip: string | null;
 }
 
 /** The anchors of `list` that could end `request`'s path, and the services this version can't read. */
@@ -249,35 +262,7 @@ async function anchorsFor(
   clip: string | null,
 ): Promise<{ anchors: TrustAnchor[]; unread: TrustSourceGap[] }> {
   const index = await indexOf(list);
-  const others = await Promise.all(
-    request.candidates.map((candidate) => certificateFactsOf(candidate).catch(() => null)),
-  );
-  const issuers = new Set<string>([facts.issuer]);
-  const authorityKeys = new Set<string>();
-  if (facts.authorityKeyIdentifier) authorityKeys.add(facts.authorityKeyIdentifier);
-  for (const other of others) {
-    if (!other) continue;
-    issuers.add(other.issuer);
-    if (other.authorityKeyIdentifier) authorityKeys.add(other.authorityKeyIdentifier);
-  }
-  const selected = new Set<ListedCertificate>();
-  for (const issuer of issuers)
-    for (const entry of index.bySubject.get(issuer) ?? []) selected.add(entry);
-  for (const key of authorityKeys)
-    for (const entry of index.byKeyIdentifier.get(key) ?? []) selected.add(entry);
-  for (const der of [request.certificate, ...request.candidates]) {
-    for (const entry of index.byBytes.get(toHex(der)) ?? []) selected.add(entry);
-  }
-  // The EU's procedure counts a listed certificate with the name and the key of the one judged
-  // as that certificate (a timestamp unit listed itself). That match is made here and nowhere
-  // else: the anchor is then the certificate judged, byte for byte.
-  const sameHolder = new Set<ListedCertificate>();
-  for (const entry of index.bySubject.get(facts.subject) ?? []) {
-    if (entry.facts.publicKey === facts.publicKey) {
-      selected.add(entry);
-      sameHolder.add(entry);
-    }
-  }
+  const { selected, sameHolder } = await candidatesOf(index, request, facts);
 
   const anchors: TrustAnchor[] = [];
   const unread: TrustSourceGap[] = [];
@@ -334,11 +319,54 @@ async function anchorsFor(
 }
 
 /**
+ * The listed certificates whose name or key could end `request`'s path: those whose subject is
+ * the issuer of the certificate or of a candidate, whose key identifier is one of their authority
+ * key identifiers, or whose bytes are theirs. `sameHolder` holds those with the name and the key
+ * of the certificate judged.
+ */
+export async function candidatesOf(
+  index: ListIndex,
+  request: TrustRequest,
+  facts: CertificateFacts,
+): Promise<{ selected: Set<ListedCertificate>; sameHolder: Set<ListedCertificate> }> {
+  const others = await Promise.all(
+    request.candidates.map((candidate) => certificateFactsOf(candidate).catch(() => null)),
+  );
+  const issuers = new Set<string>([facts.issuer]);
+  const authorityKeys = new Set<string>();
+  if (facts.authorityKeyIdentifier) authorityKeys.add(facts.authorityKeyIdentifier);
+  for (const other of others) {
+    if (!other) continue;
+    issuers.add(other.issuer);
+    if (other.authorityKeyIdentifier) authorityKeys.add(other.authorityKeyIdentifier);
+  }
+  const selected = new Set<ListedCertificate>();
+  for (const issuer of issuers)
+    for (const entry of index.bySubject.get(issuer) ?? []) selected.add(entry);
+  for (const key of authorityKeys)
+    for (const entry of index.byKeyIdentifier.get(key) ?? []) selected.add(entry);
+  for (const der of [request.certificate, ...request.candidates]) {
+    for (const entry of index.byBytes.get(toHex(der)) ?? []) selected.add(entry);
+  }
+  // The EU's procedure counts a listed certificate with the name and the key of the one judged
+  // as that certificate (a timestamp unit listed itself). That match is made here and nowhere
+  // else: the anchor is then the certificate judged, byte for byte.
+  const sameHolder = new Set<ListedCertificate>();
+  for (const entry of index.bySubject.get(facts.subject) ?? []) {
+    if (entry.facts.publicKey === facts.publicKey) {
+      selected.add(entry);
+      sameHolder.add(entry);
+    }
+  }
+  return { selected, sameHolder };
+}
+
+/**
  * The certificates a record of a service vouches for (base64). The current entry gives its own;
  * a history record names the service by key identifier, so it vouches for the current
  * certificates with that key, and for any it carries itself.
  */
-function certificatesOf(
+export function certificatesOf(
   service: TrustServiceRecord,
   index: number,
   listIndex: ListIndex,
@@ -357,7 +385,7 @@ function certificatesOf(
 }
 
 /** Every certificate `list` gives, by subject, key identifier and bytes. */
-function indexOf(list: TrustListRecord): Promise<ListIndex> {
+export function indexOf(list: TrustListRecord): Promise<ListIndex> {
   let index = indexes.get(list.services);
   if (!index) {
     index = buildIndex(list);
@@ -398,7 +426,7 @@ async function buildIndex(list: TrustListRecord): Promise<ListIndex> {
   return index;
 }
 
-function serviceSource(
+export function serviceSource(
   list: TrustListRecord,
   service: TrustServiceRecord,
   record: TrustServiceStatusRecord,
@@ -420,7 +448,7 @@ function serviceSource(
 }
 
 /** The English text, or the first when there is none in English. */
-function textIn(texts: readonly LocalizedText[]): string {
+export function textIn(texts: readonly LocalizedText[]): string {
   return (texts.find((text) => text.lang.toLowerCase() === 'en') ?? texts[0])?.value ?? '';
 }
 
