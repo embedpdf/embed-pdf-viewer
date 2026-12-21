@@ -444,6 +444,35 @@ describe('the route', () => {
   });
 });
 
+describe('the list of lists', () => {
+  test('is fetched again from where the last one that checked says it is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const MOVED = 'https://ec.europa.eu/tools/lotl/moved/eu-lotl.xml';
+    const moved = (sequence: number) =>
+      writeTestList({
+        signer: publisher,
+        territory: 'EU',
+        sequence,
+        pointers: [
+          {
+            territory: 'EU',
+            type: LIST_OF_LISTS_TYPE,
+            signers: [publisher.certificate],
+            address: MOVED,
+          },
+        ],
+      });
+    const network = publishers(new Map([[LOTL, await moved(1)]]));
+    const get = routeOver(network);
+    await get('eu/list-of-lists');
+    const next = await moved(2);
+    network.answers.set(MOVED, next);
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(new Uint8Array(await (await get('eu/list-of-lists')).arrayBuffer())).toEqual(next);
+    expect(network.asked).toEqual([LOTL, MOVED]);
+  });
+});
+
 describe('what the route keeps', () => {
   test('of a checked list, only the facts it reads beside the bytes', async () => {
     const now = new Date().toISOString();
@@ -511,6 +540,39 @@ describe('a newer set of publishers', () => {
     const served = await get('eu/pivot-401');
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(pivotFile);
     expect(network.asked).toEqual([LOTL, pivot(401)]);
+  });
+
+  test('once followed, is never given up for a list from an older set', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const newer = await createTestListSigner('Newer publisher');
+    const pivotFile = await writeTestList({
+      signer: publisher,
+      territory: 'EU',
+      sequence: 401,
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: [publisher.certificate, newer.certificate],
+        },
+      ],
+    });
+    const followed = await listOfLists({
+      signer: newer,
+      sequence: 2,
+      schemeInformationUris: [pivot(401), PINNED_JOURNAL],
+    });
+    const network = publishers(
+      new Map([
+        [LOTL, followed],
+        [pivot(401), pivotFile],
+      ]),
+    );
+    const get = routeOver(network);
+    expect((await get('eu/list-of-lists')).status).toBe(200);
+    network.answers.set(LOTL, await listOfLists({ sequence: 999 }));
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(new Uint8Array(await (await get('eu/list-of-lists')).arrayBuffer())).toEqual(followed);
   });
 
   test('a pivot file asked for on its own must carry the number its name gives', async () => {

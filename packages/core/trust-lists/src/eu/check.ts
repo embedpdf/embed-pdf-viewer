@@ -22,6 +22,23 @@ const PIVOT = /\/eu-lotl-pivot-([1-9]\d{0,8})\.xml$/;
 export type ListFetch = (list: string) => Promise<Uint8Array>;
 
 /**
+ * Where the publishers of the list of lists start, and who they are: the pinned notice and its
+ * certificates, until a list of lists that checked has led past it to a newer set. A set is
+ * only ever replaced by a newer one.
+ */
+export interface PublisherSet {
+  /** The scheme address the set starts at: a notice in the Official Journal, or a pivot file. */
+  uri: string;
+  /** The certificates allowed to sign the list of lists from there (DER). */
+  signers: readonly Uint8Array[];
+}
+
+/** The set the package pins, with the certificates an app adds. */
+export function pinnedPublisherSet(publishers: readonly Uint8Array[]): PublisherSet {
+  return { uri: PINNED_JOURNAL, signers: [...PINNED_PUBLISHERS.map(fromBase64), ...publishers] };
+}
+
+/**
  * Check `bytes` as the list of lists: signed by a pinned certificate or one of `publishers`, or
  * through the pivot files the list names before the pinned notice, and by a certificate it names
  * for itself. `fetch` gets a pivot file by its name. Rejects with {@link ListRefused}.
@@ -30,26 +47,50 @@ export async function checkListOfLists(
   bytes: Uint8Array,
   options: { publishers: readonly Uint8Array[]; fetch: ListFetch; refreshedAt: string },
 ): Promise<TrustListRecord> {
-  const pinned = [...PINNED_PUBLISHERS.map(fromBase64), ...options.publishers];
+  const { record } = await authenticateListOfLists(bytes, {
+    set: pinnedPublisherSet(options.publishers),
+    fetch: options.fetch,
+    refreshedAt: options.refreshedAt,
+  });
+  return record;
+}
+
+/**
+ * Check `bytes` as the list of lists from `set` (ETSI TS 119 615, clause 4.1.4), and give the
+ * set it leads to: the newest notice or pivot file it names before `set`'s own address, with the
+ * certificates that pivot file names, or `set` itself. A list that doesn't name `set`'s address
+ * goes back to an older set, and is refused (PRO-4.1.4-03); one that names pivot files before it
+ * is checked only through them (PRO-4.1.4-11): each is signed by the set the one before it
+ * names, and names its signer in its own set. Which files they are is read before the list is
+ * checked: each is checked itself before it counts.
+ */
+export async function authenticateListOfLists(
+  bytes: Uint8Array,
+  options: { set: PublisherSet; fetch: ListFetch; refreshedAt: string },
+): Promise<{ record: TrustListRecord; set: PublisherSet }> {
   const expected = (list: string, signers: readonly Uint8Array[]) => ({
     list,
     type: LIST_OF_LISTS_TYPE,
     territory: 'EU',
     signers,
   });
-  // A list signed by a set newer than the pinned one names the pivot files that lead there
-  // before the pinned notice, and is checked only through them (ETSI TS 119 615, PRO-4.1.4-11):
-  // each is signed by the set the one before it names, and names its signer in its own set.
-  // Which files they are is read before the list is checked: each is checked itself before it
-  // counts.
-  const pivots = newerPivots(bytes);
+  const uris = schemeInformationUris(bytes);
+  const start = uris.indexOf(options.set.uri);
+  if (start < 0) {
+    throw new ListRefused(
+      'not-authentic',
+      `the list of lists doesn't name ${options.set.uri}, where its publishers start`,
+    );
+  }
+  const pivots = pivotsBefore(uris, start);
   if (pivots.length > MAX_PIVOTS) {
     throw new ListRefused(
       'not-understood',
       `the list names ${pivots.length} newer sets of publishers`,
     );
   }
-  let signers: readonly Uint8Array[] = pinned;
+  let signers: readonly Uint8Array[] = options.set.signers;
+  const pivotSets = new Map<number, readonly Uint8Array[]>();
   for (const sequence of pivots) {
     const list = pivotList(sequence);
     let pivotBytes: Uint8Array;
@@ -66,10 +107,45 @@ export async function checkListOfLists(
       throw new ListRefused('not-authentic', `${list} says it is number ${pivot.sequence}`);
     }
     signers = (await ownSet(pivot, list)).map(fromBase64);
+    pivotSets.set(sequence, signers);
   }
   const record = await readList(bytes, expected(LIST_OF_LISTS, signers), options.refreshedAt);
   await ownSet(record, 'the list of lists');
-  return record;
+  return { record, set: setAfter(uris, start, options.set, pivotSets) };
+}
+
+/**
+ * The set a checked list of lists leads to (PRO-4.1.4-17): at the newest pivot file it names
+ * before `start`, with that file's certificates; at a newer notice, with the certificates of the
+ * pivot file after it, or the same ones when none comes before `start`; else the same set.
+ */
+function setAfter(
+  uris: readonly string[],
+  start: number,
+  set: PublisherSet,
+  pivotSets: ReadonlyMap<number, readonly Uint8Array[]>,
+): PublisherSet {
+  const pivotOf = (uri: string) => {
+    const match = PIVOT.exec(uri);
+    return match ? pivotSets.get(Number(match[1])) : undefined;
+  };
+  for (let i = 0; i < start; i++) {
+    const uri = uris[i]!;
+    const signers = pivotOf(uri);
+    if (signers) return { uri, signers };
+    if (isNotice(uri)) {
+      const following = uris.slice(i + 1, start).find((candidate) => pivotOf(candidate));
+      return { uri, signers: following ? pivotOf(following)! : set.signers };
+    }
+  }
+  return set;
+}
+
+/** A notice's address, as the procedure tells it from a file's: https, with a path not ending in .xml. */
+function isNotice(uri: string): boolean {
+  if (!URL.canParse(uri)) return false;
+  const url = new URL(uri);
+  return url.protocol === 'https:' && url.pathname.length > 1 && !url.pathname.endsWith('.xml');
 }
 
 /**
@@ -99,9 +175,13 @@ async function ownSet(record: TrustListRecord, what: string): Promise<readonly s
 export function newerPivots(bytes: Uint8Array): number[] {
   const uris = schemeInformationUris(bytes);
   const pinned = uris.indexOf(PINNED_JOURNAL);
-  if (pinned < 0) return [];
+  return pinned < 0 ? [] : pivotsBefore(uris, pinned);
+}
+
+/** The numbers of the pivot files among the first `end` of `uris`, oldest first. */
+function pivotsBefore(uris: readonly string[], end: number): number[] {
   const pivots: number[] = [];
-  for (const uri of uris.slice(0, pinned)) {
+  for (const uri of uris.slice(0, end)) {
     const match = PIVOT.exec(uri);
     if (match) pivots.unshift(Number(match[1]));
   }

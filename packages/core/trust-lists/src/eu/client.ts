@@ -9,7 +9,12 @@ import { digestList, LIST_OF_LISTS, territoryList } from '../names';
 import { signerNamed, type HeldList, type ListBook } from '../port';
 import type { TrustListFailure, TrustListRecord } from '../snapshot';
 import { ListRefused } from '../xml/signature';
-import { checkListOfLists, checkNationalList, type ListFetch } from './check';
+import {
+  authenticateListOfLists,
+  checkNationalList,
+  pinnedPublisherSet,
+  type ListFetch,
+} from './check';
 
 export interface EuBookOptions {
   fetch: ListFetch;
@@ -31,6 +36,11 @@ interface ListState {
 
 export function euBook(options: EuBookOptions): ListBook {
   const states = new Map<string, ListState>();
+  /**
+   * Where the publishers of the list of lists start. Once a list that checked led to a newer
+   * set, every later list is checked from there, never again from an older set.
+   */
+  let publishers = pinnedPublisherSet(options.publishers);
 
   const heldOf = (list: string, state: ListState): HeldList =>
     state.held
@@ -167,13 +177,15 @@ export function euBook(options: EuBookOptions): ListBook {
   return {
     publisherChecked: true,
     listOfLists: () =>
-      get(LIST_OF_LISTS, (bytes, refreshedAt) =>
-        checkListOfLists(bytes, {
-          publishers: options.publishers,
+      get(LIST_OF_LISTS, async (bytes, refreshedAt) => {
+        const checked = await authenticateListOfLists(bytes, {
+          set: publishers,
           fetch: options.fetch,
           refreshedAt,
-        }),
-      ),
+        });
+        publishers = checked.set;
+        return checked.record;
+      }),
     territory: async (territory, listOfLists) => {
       const list = territoryList(territory);
       const state = states.get(list);

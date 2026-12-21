@@ -8,6 +8,7 @@ import { fromBase64, sha256Of, toBase64 } from '../bytes';
 import { certificateFactsOf } from '../certificates';
 import { LIST_OF_LISTS, territoryList } from '../names';
 import { signEnveloped, type XmlSigner } from '../xml/sign';
+import { PINNED_JOURNAL } from './publishers';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE, TSL } from './read-list';
 
 const SERVICE_TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/';
@@ -142,6 +143,7 @@ export interface TestListInput {
     signers: readonly Uint8Array[];
     address?: string;
   }[];
+  /** Default, for a list of lists: the pinned notice that printed its publishers. */
   schemeInformationUris?: readonly string[];
   services?: readonly TestTrustedService[];
   /** XML put in each record's extensions, as it is. */
@@ -158,6 +160,9 @@ export async function writeTestList(input: TestListInput): Promise<Uint8Array> {
       ? new Date(Date.parse(issuedAt) + 182 * 24 * 3600 * 1000).toISOString()
       : input.nextUpdate;
   const isListOfLists = input.territory === 'EU';
+  // A list of lists names the notice that printed its publishers, as the real one does.
+  const schemeInformationUris =
+    input.schemeInformationUris ?? (isListOfLists ? [PINNED_JOURNAL] : undefined);
   const body = [
     `<tsl:SchemeInformation>`,
     `<tsl:TSLVersionIdentifier>6</tsl:TSLVersionIdentifier>`,
@@ -165,8 +170,8 @@ export async function writeTestList(input: TestListInput): Promise<Uint8Array> {
     `<tsl:TSLType>${isListOfLists ? LIST_OF_LISTS_TYPE : NATIONAL_LIST_TYPE}</tsl:TSLType>`,
     `<tsl:SchemeOperatorName><tsl:Name xml:lang="en">EmbedPDF test scheme</tsl:Name></tsl:SchemeOperatorName>`,
     `<tsl:SchemeName><tsl:Name xml:lang="en">${input.territory}: test trusted list</tsl:Name></tsl:SchemeName>`,
-    input.schemeInformationUris
-      ? `<tsl:SchemeInformationURI>${input.schemeInformationUris.map((uri) => `<tsl:URI xml:lang="en">${escape(uri)}</tsl:URI>`).join('')}</tsl:SchemeInformationURI>`
+    schemeInformationUris
+      ? `<tsl:SchemeInformationURI>${schemeInformationUris.map((uri) => `<tsl:URI xml:lang="en">${escape(uri)}</tsl:URI>`).join('')}</tsl:SchemeInformationURI>`
       : '',
     `<tsl:SchemeTerritory>${input.territory}</tsl:SchemeTerritory>`,
     input.pointers ? pointersXml(input.pointers) : '',
