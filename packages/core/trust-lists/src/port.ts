@@ -15,7 +15,12 @@ import type {
 } from '@embedpdf/core-signature';
 
 import { fromBase64, sha256Of, toHex } from './bytes';
-import { certificateFactsOf, validityProblem, type CertificateFacts } from './certificates';
+import {
+  certificateFactsOf,
+  readsInFull,
+  validityProblem,
+  type CertificateFacts,
+} from './certificates';
 import {
   couldVouchFor,
   countingRecords,
@@ -277,7 +282,14 @@ async function anchorsFor(
   const anchors: TrustAnchor[] = [];
   const unread: TrustSourceGap[] = [];
   const seenServices = new Set<TrustServiceRecord>();
+  const unreadable = new Set(index.unreadable);
   for (const entry of selected) {
+    // Indexing reads names and keys only. Check the selected list certificate in full
+    // before a matching name and key can substitute the certificate being judged.
+    if (!readsInFull(entry.der)) {
+      unreadable.add(entry.service);
+      continue;
+    }
     for (const counting of countingRecords(entry.service)) {
       if (counting.use !== request.use) continue;
       if (!certificatesOf(entry.service, counting.index, index).has(entry.base64)) continue;
@@ -309,7 +321,7 @@ async function anchorsFor(
       });
     }
   }
-  for (const service of index.unreadable) {
+  for (const service of unreadable) {
     if (!couldVouchFor(service, request.use)) continue;
     unread.push({
       source: serviceSource(list, service, service.records[0]!, publisherChecked),

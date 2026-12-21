@@ -10,6 +10,7 @@ import {
 } from '@embedpdf/core-signature';
 
 import { euTrustedLists } from '../src/eu';
+import { derChildrenOf, derElementAt } from '../src/der';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../src/eu/read-list';
 import {
   createTestListSigner,
@@ -222,6 +223,21 @@ describe('what a list vouches for', () => {
     ]);
     const answer = await askFor(port, { use: 'timestamps', certificate: stamping.certificate });
     expect(Array.from(answer.anchors[0]!.certificate)).toEqual(Array.from(stamping.certificate));
+  });
+
+  test('a name and key match still needs a readable listed certificate', async () => {
+    const stamping = await createTestTimestampAuthority({ country: 'FR' });
+    const listed = stamping.certificate.slice();
+    const certificate = derElementAt(listed, 0, listed.length);
+    const algorithm = derChildrenOf(listed, certificate)[1]!;
+    // The subject and public key still parse, but the signature algorithm does not.
+    listed[derChildrenOf(listed, algorithm)[0]!.start] = 0x02;
+    const { port } = await portOver([
+      { country: 'FR', provider: 'French provider', type: 'TSA/QTST', certificate: listed },
+    ]);
+    const answer = await askFor(port, { use: 'timestamps', certificate: stamping.certificate });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing).toMatchObject([{ reason: 'not-understood' }]);
   });
 
   test('a timestamp service vouches before July 2016 by the old statuses, and after only granted', async () => {
