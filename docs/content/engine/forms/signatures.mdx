@@ -935,7 +935,8 @@ withdrawn is a separate answer, in [`revocation`](#revocation).
 `'valid-untrusted'` covers two cases, and a reader should hear which one it is. `trust` is
 `'untrusted'` when your sources answered and none vouches for the signer, or when the signer's
 certificate isn't made for signing. It is `'unknown'` when nothing was checked: there is no
-`trust`, or a source that might have vouched couldn't answer. Say "signer not trusted" for the first, and "signer not checked" for the second:
+`trust`, a source that might have vouched couldn't answer, or the file offers
+[more than a check looks through](#what-a-file-can-make-a-check-cost). Say "signer not trusted" for the first, and "signer not checked" for the second:
 
 ```ts
 const label =
@@ -1442,7 +1443,7 @@ show without knowing its kind, and a kind you don't know reads as `'other'`.
 | `'outside-limits'`       | `'untrusted'` | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`.      |
 | `'not-for-timestamping'` | `'untrusted'` | A timestamp authority's certificate isn't made for timestamping and nothing else.                     |
 | `'not-for-signing'`      | `'untrusted'` | The signer's certificate isn't made for signing documents, such as a web server's.                    |
-| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                   |
+| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read, or a file that offers [more than a check looks through](#what-a-file-can-make-a-check-cost). |
 
 A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds
 could matter, and the signer is `'untrusted'`, with `'no-path'`.
@@ -1482,6 +1483,27 @@ The reasons a source of another kind gives: `'out-of-date'` for one that has run
 `'not-authentic'` for one that fails the check of who published it, and `'not-understood'` for
 an entry with a restriction this version doesn't know. Treat a reason you don't know as
 `'other'`.
+
+### What a file can make a check cost
+
+A file decides how many certificates it carries and how they name each other. Anyone can add
+certificates to a signed file without breaking a signature, so the search for a path has
+limits, far above what real signed files need:
+
+| Limit                                                                                  | At most |
+| :------------------------------------------------------------------------------------- | ------: |
+| Certificates a file offers for one certificate's path: its signature's and its store's |   1,000 |
+| Certificates a file offers as one certificate's issuer, by name or key identifier      |      50 |
+| Checks of one certificate's signature under another's key, in one validation           |   1,000 |
+
+Real signed files need a handful of each. The first two count only what the file offers, not
+your trust anchors. Past one, nothing more is searched: `trust` is `'unknown'`, with the
+`trustProblem` `'other'` and a `trustReason` that names the limit. A signature is never
+`'trusted'` because a limit was reached, nor `'untrusted'`. Past the first limit, your `trust`
+isn't asked at all.
+
+Each check is made once for a whole validation: certificates that share a key share their
+checks, and every signature and timestamp of the document uses the same ones.
 
 ### A source of your own
 
@@ -1753,7 +1775,9 @@ await doc.signatures.addValidationInfo({
 ```
 
 `getValidationInfo()` reads the document as it is now, so an entry you added and haven't saved
-yet is among them.
+yet is among them. It reads up to 2,000 entries of each kind: twice what a
+[check looks through](#what-a-file-can-make-a-check-cost), so a store with more reads as one
+that offers too many.
 
 `doc.signatures.addValidationInfo()` checks only that each entry is one DER object of at most
 16 MiB, and stores nothing the file already holds. It returns `added`, the number of new entries
