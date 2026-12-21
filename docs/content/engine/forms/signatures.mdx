@@ -932,11 +932,9 @@ what you trust that anchor for, and was within its dates
 [at the time the signature is judged at](#the-time-a-signature-is-judged-at). Whether it was
 withdrawn is a separate answer, in [`revocation`](#revocation).
 
-`'valid-untrusted'` covers two cases, and a reader should hear which one it is. `trust` is
-`'untrusted'` when your sources answered and none vouches for the signer, or when the signer's
-certificate isn't made for signing. It is `'unknown'` when nothing was checked: there is no
-`trust`, a source that might have vouched couldn't answer, or the file offers
-[more than a check looks through](#what-a-file-can-make-a-check-cost). Say "signer not trusted" for the first, and "signer not checked" for the second:
+When `summary` is `'valid-untrusted'`, use `trust` to choose a label. `'untrusted'` means the
+signer didn't meet your trust requirements. `'unknown'` means the engine couldn't determine
+whether to trust the signer.
 
 ```ts
 const label =
@@ -1443,7 +1441,7 @@ show without knowing its kind, and a kind you don't know reads as `'other'`.
 | `'outside-limits'`       | `'untrusted'` | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`.      |
 | `'not-for-timestamping'` | `'untrusted'` | A timestamp authority's certificate isn't made for timestamping and nothing else.                     |
 | `'not-for-signing'`      | `'untrusted'` | The signer's certificate isn't made for signing documents, such as a web server's.                    |
-| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read, or a file that offers [more than a check looks through](#what-a-file-can-make-a-check-cost). |
+| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                   |
 
 A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds
 could matter, and the signer is `'untrusted'`, with `'no-path'`.
@@ -1483,32 +1481,6 @@ The reasons a source of another kind gives: `'out-of-date'` for one that has run
 `'not-authentic'` for one that fails the check of who published it, and `'not-understood'` for
 an entry with a restriction this version doesn't know. Treat a reason you don't know as
 `'other'`.
-
-### What a file can make a check cost
-
-A file decides how many certificates it carries and how they name each other. Anyone can add
-certificates to a signed file without breaking a signature, so the search for a path has
-limits, far above what real signed files need:
-
-| Limit                                                                                  | At most |
-| :------------------------------------------------------------------------------------- | ------: |
-| Certificates a file offers for one certificate's path: its signature's and its store's |   1,000 |
-| Certificates a file offers as one certificate's issuer, by name or key identifier      |      50 |
-| Checks of one certificate's signature under another's key, in one validation           |   1,000 |
-| Entries of each kind in the document's security store (certificates, OCSP responses, CRLs) |   2,000 |
-
-The first two limits count only certificates the file offers. Your trust anchors are exempt.
-When a search exceeds a limit, `trust` is `'unknown'`, `trustProblem` is `'other'`, and
-`trustReason` names the limit. Past the first limit the check stops before asking your trust
-source.
-
-If any kind of entry exceeds the store limit, a partial read could miss a withdrawal. Every
-signature and timestamp then has `'unknown'` trust and revocation. The check still verifies
-the signed bytes and reports any changes to the document. It skips trust and revocation
-lookups, and no timestamp establishes a signing time.
-
-Each check is made once for a whole validation: certificates that share a key share their
-checks, and every signature and timestamp of the document uses the same ones.
 
 ### A source of your own
 
@@ -1780,19 +1752,12 @@ await doc.signatures.addValidationInfo({
 ```
 
 `getValidationInfo()` reads the document as it is now, so an entry you added and haven't saved
-yet is among them. It rejects with `PayloadTooLarge` if the store holds more than
-[2,000 entries of any one kind](#what-a-file-can-make-a-check-cost). The error's
-`details.limit` names the kind, `details.max` gives the limit and `details.value` gives the count.
+yet is among them.
 
-`doc.signatures.addValidationInfo()` checks only that each entry is one DER object of at most
-16 MiB, and stores nothing the file already holds. It returns `added`, the number of new entries
-of each kind. An entry that fails the check, such as a certificate still in PEM text, fails the
-call with `InvalidArg`. The error's `details.field` names it, as in `certificates[1]`.
-
-Only new entries count toward the limit. Adding an existing entry again at the limit succeeds
-with zero added. If the store already exceeds the limit or the batch would take it past the
-limit, the whole write fails with `PayloadTooLarge`. Nothing is stored, even for other kinds
-of entries. This also applies to `addValidationInfo()` with `partial: true`.
+`doc.signatures.addValidationInfo()` requires each entry to be a single DER object of at most
+16 MiB. It skips duplicates and returns the number of new entries of each kind in `added`.
+If an entry fails this check, the call fails with `InvalidArg` and stores nothing.
+`details.field` identifies the entry, for example `certificates[1]`.
 
 It is a change like any other: it is in the file you next save, as a revision after the
 signatures, and a signature or timestamp made after it seals it in. It can't be undone, and
