@@ -107,7 +107,13 @@ describe('<PDFViewer> live props', () => {
     );
     await page.waitForTimeout(100);
     expect(await settings()).toEqual({
-      disabledCategories: ['forms.building', 'redaction', 'snapshots', 'search'],
+      disabledCategories: [
+        'forms.building',
+        'signatures.statusBar',
+        'redaction',
+        'snapshots',
+        'search',
+      ],
       disabledCommands: ['tool:highlight'],
     });
 
