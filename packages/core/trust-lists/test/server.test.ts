@@ -18,7 +18,7 @@ import {
   type TestTrustedService,
 } from '../src/eu/test-list';
 import { publisherFetch, trustListRoute, type TrustListRouteOptions } from '../src/server';
-import { keptFactsOf } from '../src/server/relay';
+import { keptFactsOf, pruneFailures } from '../src/server/relay';
 
 const LOTL = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
 const ESTONIA = 'https://trusted-list.example/EE.xml';
@@ -117,6 +117,32 @@ function routeOver(
 const json = async (response: Response) => ({
   status: response.status,
   ...((await response.json()) as { reason: string }),
+});
+
+describe('the relay failure cache', () => {
+  test('drops every expired failure, including lists nobody requests again', () => {
+    const failed = new Map([
+      ['eu/EE', { error: 'offline', retryAt: 10 }],
+      ['eu/LV', { error: 'offline', retryAt: 11 }],
+      ['eu/LT', { error: 'offline', retryAt: 12 }],
+    ]);
+    pruneFailures(failed, 11);
+    expect([...failed.keys()]).toEqual(['eu/LT']);
+    pruneFailures(failed, 12);
+    expect(failed.size).toBe(0);
+  });
+
+  test('bounds recent failures and evicts the oldest first', () => {
+    const failed = new Map<string, { error: unknown; retryAt: number }>();
+    for (let i = 1; i <= 257; i++) {
+      failed.set(`eu/pivot-${i}`, { error: 'offline', retryAt: 60_000 });
+      pruneFailures(failed, 1);
+    }
+    expect(failed.size).toBe(256);
+    expect(failed.has('eu/pivot-1')).toBe(false);
+    expect(failed.has('eu/pivot-2')).toBe(true);
+    expect(failed.has('eu/pivot-257')).toBe(true);
+  });
 });
 
 describe('the route', () => {
@@ -432,6 +458,48 @@ describe('the route', () => {
     network.answers.set(ESTONIA, await estonianList());
     expect((await get('eu/EE')).status).toBe(200);
     expect(network.asked.filter((address) => address === ESTONIA)).toHaveLength(2);
+  });
+
+  test('a country can load as soon as the list of lists recovers', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const network = publishers(new Map([[ESTONIA, await estonianList()]]));
+    const get = routeOver(network);
+    expect((await get('eu/list-of-lists')).status).toBe(502);
+    vi.setSystemTime(Date.now() + 59_000);
+    expect((await get('eu/EE')).status).toBe(502);
+    expect(network.asked).toEqual([LOTL]);
+
+    network.answers.set(LOTL, await listOfLists());
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await get('eu/EE')).status).toBe(200);
+    expect(network.asked).toEqual([LOTL, LOTL, ESTONIA]);
+  });
+
+  test('a newly listed country can load immediately after a directory refresh', async () => {
+    const withoutEstonia = await writeTestList({
+      signer: publisher,
+      territory: 'EU',
+      sequence: 1,
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: [publisher.certificate],
+          address: LOTL,
+        },
+      ],
+    });
+    const network = publishers(
+      new Map([
+        [LOTL, withoutEstonia],
+        [ESTONIA, await estonianList()],
+      ]),
+    );
+    const get = routeOver(network, { refreshSeconds: 0 });
+    expect((await get('eu/EE')).status).toBe(404);
+    network.answers.set(LOTL, await listOfLists({ sequence: 2 }));
+    expect((await get('eu/EE')).status).toBe(200);
+    expect(network.asked).toContain(ESTONIA);
   });
 
   test('keeps the last good list when the one fetched fails its check', async () => {
