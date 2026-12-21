@@ -1332,6 +1332,11 @@ judged with this use and nothing else: under a certificate whose `uses` is `['si
 certification reads `'untrusted'`, with `'outside-limits'`, and the same signer's other
 signatures read `'trusted'`.
 
+A signature is the certification when the revision it signed says so: the catalog of that
+revision names it, and its own dictionary carries a DocMDP reference. A revision added after it
+can't change that, nor make another signature the certification. When the engine can't read
+that revision, the signature's own DocMDP reference decides.
+
 ### Only your own seal
 
 A company seal is a certificate that an authority issued to you, and the same authority issues

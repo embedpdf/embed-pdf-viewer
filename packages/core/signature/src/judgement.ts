@@ -4,7 +4,12 @@
  * what a signature says before any certificate is judged; a judgement is its trust and its
  * revocation at a time.
  */
-import type { DocumentHandle, Signature, SignatureSnapshot } from '@embedpdf/engine-core/runtime';
+import type {
+  ChangeAnalysis,
+  DocumentHandle,
+  Signature,
+  SignatureSnapshot,
+} from '@embedpdf/engine-core/runtime';
 import type * as pkijs from 'pkijs';
 
 import { bytesEqual } from './cms/engine';
@@ -145,7 +150,7 @@ export async function judge(
         : NOW
       : appliedValidationTime(requested as ValidationTime);
     // A document's certification is judged for what a certifier is trusted for.
-    const use = reading.signature.catalogCertification ? 'certification' : 'signatures';
+    const use = reading.certification ? 'certification' : 'signatures';
     const chain: ChainJudgement = reading.internal
       ? await validateChainAmong(reading.internal, trust, at, pool.certificates, trustCheck, use)
       : // Nothing to judge: the signature's certificates can't be read.
@@ -254,6 +259,8 @@ export interface Reading {
   tokens: TimestampCheck[];
   /** A document timestamp's own token, checked against the bytes it seals; null when its bytes couldn't be had. */
   token: TimestampCheck | null;
+  /** Whether the signature is its document's certification, as the revision it seals says. */
+  certification: boolean;
 }
 
 /** What judging a signature's certificates adds to its reading. */
@@ -309,12 +316,20 @@ function provenTimeOf(token: JudgedToken): ProvenTime | null {
   };
 }
 
-/** Read one signature, and offer what its CMS carries to `pool`. */
+/** The engine's analysis of what changed after the revision a signature seals. */
+export type SealedAnalysis = (signature: Signature) => Promise<ChangeAnalysis>;
+
+/**
+ * Read one signature, and offer what its CMS carries to `pool`. `analysis` gives the engine's
+ * analysis from the revision it seals, for a caller that asks for that analysis anyway.
+ */
 export async function read(
   doc: DocumentHandle,
   snapshot: SignatureSnapshot,
   signature: Signature,
   pool: ValidationPool,
+  analysis: SealedAnalysis = async (signed) =>
+    doc.signatures.analyze({ since: { signatureIndex: signed.index } }),
 ): Promise<Reading> {
   const reading: Reading = {
     signature,
@@ -325,10 +340,14 @@ export async function read(
     cms: null,
     tokens: [],
     token: null,
+    certification: false,
   };
   if (!snapshot.chainValid || signature.coverage === 'malformed') {
     reading.integrity = snapshot.chainValid ? 'invalid' : 'indeterminate';
     return reading;
+  }
+  if (signature.kind === 'signature') {
+    reading.certification = await certifiesAsSealed(snapshot, signature, analysis);
   }
   const read =
     signature.kind === 'timestamp'
@@ -339,6 +358,31 @@ export async function read(
     if (check.token) pool.addCarried(check.token.certificates, check.token.revocation);
   }
   return read;
+}
+
+/**
+ * Whether `signature` is its document's certification, as the revision it seals says: that
+ * revision's catalog names it, and its dictionary carries a DocMDP reference. A later revision
+ * can neither take that away nor give it. When the engine can't say what that revision says, the
+ * signature's own DocMDP reference decides.
+ */
+async function certifiesAsSealed(
+  snapshot: SignatureSnapshot,
+  signature: Signature,
+  analysis: SealedAnalysis,
+): Promise<boolean> {
+  if (signature.revisionIndex === snapshot.revisions.length - 1) {
+    return signature.catalogCertification && signature.docMdp !== null;
+  }
+  if (signature.revisionIndex !== null) {
+    try {
+      const { restrictions } = await analysis(signature);
+      return restrictions.some((anchor) => anchor.source === 'docmdp' && anchor.own);
+    } catch {
+      // The sealed revision couldn't be read: its signature's dictionary is what is left.
+    }
+  }
+  return signature.docMdp !== null;
 }
 
 async function readSignature(

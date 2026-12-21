@@ -98,6 +98,49 @@ function listPort(
   };
 }
 
+const latin1 = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
+
+/** The body of object `number` as the last revision of `text` writes it. */
+function latestObject(text: string, number: string): string {
+  const bodies = [
+    ...text.matchAll(new RegExp(`(?:^|\\s)${number} 0 obj\\s*([\\s\\S]*?)endobj`, 'g')),
+  ];
+  return bodies[bodies.length - 1]![1]!;
+}
+
+/** `bytes` with one more revision, unsigned, that writes `objects` (by number) again. */
+function withLaterRevision(bytes: Uint8Array, objects: Record<string, string>): Uint8Array {
+  const text = latin1(bytes);
+  const last = (pattern: RegExp) => [...text.matchAll(pattern)].pop()![1]!;
+  let out = text.endsWith('\n') ? text : `${text}\n`;
+  let table = 'xref\n0 1\n0000000000 65535 f \n';
+  for (const [number, body] of Object.entries(objects)) {
+    table += `${number} 1\n${String(out.length).padStart(10, '0')} 00000 n \n`;
+    out += `${number} 0 obj\n${body.trim()}\nendobj\n`;
+  }
+  const at = out.length;
+  out +=
+    `${table}trailer\n<< /Size ${last(/\/Size (\d+)/g)} /Root ${last(/\/Root (\d+) 0 R/g)} 0 R` +
+    ` /Prev ${last(/startxref\s+(\d+)/g)} >>\nstartxref\n${at}\n%%EOF\n`;
+  return Uint8Array.from(out, (character) => character.charCodeAt(0));
+}
+
+/** `doc`, its signatures answered by `changed` where it says, and by `doc` elsewhere. */
+function withSignatures(
+  doc: DocumentHandle,
+  changed: Partial<Record<keyof DocumentHandle['signatures'], () => Promise<unknown>>>,
+): DocumentHandle {
+  const signatures = new Proxy(doc.signatures, {
+    get: (target, key) =>
+      key in changed
+        ? changed[key as keyof typeof changed]
+        : (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target),
+  });
+  return new Proxy(doc, {
+    get: (target, key) => (key === 'signatures' ? signatures : Reflect.get(target, key)),
+  });
+}
+
 const gapOf = (name: string, reason: TrustSourceGap['reason']): TrustSourceGap => ({
   source: { kind: 'other', name },
   reason,
@@ -1020,6 +1063,171 @@ describe('in a signed document', () => {
         const [approval] = await validateSignatures(doc, { trust: list() });
         expect(approval).toMatchObject({ trust: 'trusted', summary: 'valid' });
       });
+    });
+
+    test('is the one the revision it seals names, whatever a later revision says', async () => {
+      const judged = async (file: Uint8Array, trust: TrustPort) => {
+        const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes: file });
+        try {
+          return (await validateSignatures(doc, { trust }))[0]!;
+        } finally {
+          await doc.close();
+        }
+      };
+      const certifiers = () =>
+        listPort('a list', [
+          { certificate: der(root), uses: ['certification'] },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]);
+
+      // A later revision drops the catalog's word, or the signature's own DocMDP reference.
+      const signed = await certified((doc) => doc.download());
+      const text = latin1(signed);
+      const catalogNumber = [...text.matchAll(/\/Root (\d+) 0 R/g)].pop()![1]!;
+      const catalog = latestObject(text, catalogNumber);
+      const signatureNumber = /\/DocMDP (\d+) 0 R/.exec(catalog)![1]!;
+      const dictionary = latestObject(text, signatureNumber);
+      for (const [number, before, after] of [
+        [catalogNumber, catalog, catalog.replace(/\/Perms\s*<<[^>]*>>/, '')],
+        [signatureNumber, dictionary, dictionary.replace(/\/Reference\s*\[[\s\S]*?\]/, '')],
+      ] as const) {
+        expect(after).not.toBe(before);
+        const later = { [number]: after };
+        expect(await judged(withLaterRevision(signed, later), list())).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'outside-limits',
+          trustReason: '"a list" is not trusted for certification',
+        });
+        expect(await judged(withLaterRevision(signed, later), certifiers())).toMatchObject({
+          trust: 'trusted',
+        });
+      }
+
+      // A later revision names an approval signature as the certification.
+      const approval = await sealed((doc) => doc.download());
+      const approvalText = latin1(approval);
+      const approvalCatalog = latestObject(approvalText, catalogNumber);
+      const approvalSignature = [
+        ...approvalText.matchAll(/(\d+) 0 obj\s*<<(?:(?!endobj)[\s\S])*?\/ByteRange/g),
+      ].pop()![1]!;
+      const namingCatalog = approvalCatalog.replace(
+        /\/Type\s*\/Catalog/,
+        `/Type/Catalog/Perms<</DocMDP ${approvalSignature} 0 R>>`,
+      );
+      expect(namingCatalog).not.toBe(approvalCatalog);
+      const named = withLaterRevision(approval, { [catalogNumber]: namingCatalog });
+      expect(await judged(named, certifiers())).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+        trustReason: '"a list" is not trusted for signatures',
+      });
+      expect(await judged(named, list())).toMatchObject({ trust: 'trusted' });
+    });
+
+    test('is never a later signature, whose revision only inherits it', async () => {
+      const doc = await engine.open(
+        { kind: 'bytes', id: `anchors-${opened++}`, bytes },
+        { scope: ['*'] },
+      );
+      let file: Uint8Array;
+      try {
+        const page = (await doc.pages.list()).pages[0]!;
+        await doc.forms.create({
+          kind: 'signature',
+          name: 'second',
+          widget: { page: page.ref, rect: { x: 300, y: 600, width: 100, height: 30 } },
+        } as never);
+        await sign(doc, {
+          field,
+          key: sealKey,
+          certify: { permission: 2 },
+          timestampAuthority: stamping,
+        });
+        await sign(doc, {
+          field: { kind: 'fqn', name: 'second' },
+          key: sealKey,
+          timestampAuthority: stamping,
+        });
+        file = await doc.download();
+      } finally {
+        await doc.close();
+      }
+      // One more revision after the approval, so that it seals one before the last.
+      const text = latin1(file);
+      const catalogNumber = [...text.matchAll(/\/Root (\d+) 0 R/g)].pop()![1]!;
+      const later = withLaterRevision(file, {
+        [catalogNumber]: latestObject(text, catalogNumber),
+      });
+      const reopened = await engine.open({
+        kind: 'bytes',
+        id: `anchors-${opened++}`,
+        bytes: later,
+      });
+      try {
+        const verdicts = await validateSignatures(reopened, {
+          trust: listPort('a list', [
+            { certificate: der(root), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdicts.map((verdict) => verdict.signature.revisionIndex)).toEqual([1, 2]);
+        expect(verdicts.map((verdict) => [verdict.trust, verdict.trustReason])).toEqual([
+          ['trusted', undefined],
+          ['untrusted', '"a list" is not trusted for signatures'],
+        ]);
+      } finally {
+        await reopened.close();
+      }
+    });
+
+    test('needs a DocMDP reference, also when the catalog of the revision it seals names it', async () => {
+      await sealed(async (doc) => {
+        const named = withSignatures(doc, {
+          list: async () => {
+            const snapshot = await doc.signatures.list();
+            const [only] = snapshot.signatures;
+            expect(only).toMatchObject({ docMdp: null, revisionIndex: 1 });
+            return { ...snapshot, signatures: [{ ...only!, catalogCertification: true }] };
+          },
+        });
+        const [verdict] = await validateSignatures(named, {
+          trust: listPort('a list', [
+            { certificate: der(root), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdict).toMatchObject({
+          trust: 'untrusted',
+          trustReason: '"a list" is not trusted for signatures',
+        });
+      });
+    });
+
+    test("when the revision it seals can't be read, is the one its own dictionary says", async () => {
+      const signed = await certified((doc) => doc.download());
+      const text = latin1(signed);
+      const signatureNumber = /\/DocMDP (\d+) 0 R/.exec(text)![1]!;
+      const dictionary = latestObject(text, signatureNumber);
+      const without = dictionary.replace(/\/Reference\s*\[[\s\S]*?\]/, '');
+      expect(without).not.toBe(dictionary);
+      // The catalog still names the signature; its dictionary no longer carries the reference.
+      const file = withLaterRevision(signed, { [signatureNumber]: without });
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes: file });
+      try {
+        const unread = withSignatures(doc, {
+          analyze: async () => {
+            throw new Error('the revision cannot be read');
+          },
+        });
+        expect((await doc.signatures.list()).signatures[0]).toMatchObject({
+          catalogCertification: true,
+          docMdp: null,
+        });
+        const [verdict] = await validateSignatures(unread, { trust: list() });
+        expect(verdict).toMatchObject({ trust: 'trusted' });
+      } finally {
+        await doc.close();
+      }
     });
 
     test('an entry without uses, and a port of the older kind, vouch for it', async () => {

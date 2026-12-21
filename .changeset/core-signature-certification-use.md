@@ -2,7 +2,7 @@
 '@embedpdf/core-signature': minor
 ---
 
-A certified document's certifier is now judged for a third use, `'certification'`, so a source can trust a certificate for signatures without trusting it to certify a document. `TrustUse` is `'signatures' | 'certification' | 'timestamps'`, and a request for the signature a document's `/Perms /DocMDP` names asks for `'certification'`. An anchor without that use gives the certification `'untrusted'`, with `'outside-limits'`.
+A certified document's certifier is now judged for a third use, `'certification'`, so a source can trust a certificate for signatures without trusting it to certify a document. `TrustUse` is `'signatures' | 'certification' | 'timestamps'`, and a request for a document's certification asks for `'certification'`: the signature the catalog of the revision it signed names in `/Perms /DocMDP`, with a DocMDP reference of its own. A later revision can't change which signature that is. An anchor without that use gives the certification `'untrusted'`, with `'outside-limits'`.
 
 `trustedCertificates()` entries, and ports written with `anchors()`, vouch for all three uses unless they say otherwise. A port written with `anchors()` and `timestampAnchors()` gives its `anchors()` for signatures and certifications alike.
 
