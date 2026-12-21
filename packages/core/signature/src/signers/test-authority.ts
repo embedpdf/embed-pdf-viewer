@@ -79,6 +79,8 @@ export interface TestCertificateAddresses {
 export async function issueCertificate(input: {
   kind: 'authority' | 'signer' | 'responder';
   commonName: string;
+  /** The country in the certificate's name (two letters), when it names one. */
+  country?: string;
   publicKey: CryptoKey;
   /** Who issues it. Without one the certificate signs itself, with `privateKey`. */
   issuer?: Issuer;
@@ -95,6 +97,14 @@ export async function issueCertificate(input: {
   certificate.serialNumber = new asn1js.Integer({
     valueHex: toArrayBuffer(randomPositiveInteger()),
   });
+  if (input.country) {
+    certificate.subject.typesAndValues.push(
+      new pkijs.AttributeTypeAndValue({
+        type: OID.countryName,
+        value: new asn1js.PrintableString({ value: input.country }),
+      }),
+    );
+  }
   certificate.subject.typesAndValues.push(
     new pkijs.AttributeTypeAndValue({
       type: OID.commonName,
@@ -392,7 +402,7 @@ export interface TestCertificateAuthority {
  * its answers are dated by it, so an answer is never from before the responder's certificate.
  */
 export async function createTestCertificateAuthority(
-  options: { commonName?: string; url?: string; now?: () => Date } = {},
+  options: { commonName?: string; country?: string; url?: string; now?: () => Date } = {},
 ): Promise<TestCertificateAuthority> {
   ensureEngine();
   const now = options.now ?? (() => new Date());
@@ -410,6 +420,7 @@ export async function createTestCertificateAuthority(
     certificate: await issueCertificate({
       kind: 'authority',
       commonName,
+      ...(options.country ? { country: options.country } : {}),
       publicKey: rootKeys.publicKey,
       privateKey: rootKeys.privateKey,
       ...dates(),

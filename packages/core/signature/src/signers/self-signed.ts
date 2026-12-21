@@ -31,6 +31,8 @@ export async function timestampAuthorityCertificate(input: {
   publicKey: CryptoKey;
   privateKey: CryptoKey;
   commonName: string;
+  /** The country in the certificate's name (two letters), when it names one. */
+  country?: string;
   hash: 'sha256' | 'sha384' | 'sha512';
   /** Validity in days; default one year. */
   validityDays?: number;
@@ -43,6 +45,7 @@ async function buildSelfSignedCertificate(
     publicKey: CryptoKey;
     privateKey: CryptoKey;
     commonName: string;
+    country?: string;
     hash: 'sha256' | 'sha384' | 'sha512';
     validityDays?: number;
   },
@@ -52,12 +55,22 @@ async function buildSelfSignedCertificate(
   const cert = new pkijs.Certificate();
   cert.version = 2;
   cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
-  const name = new pkijs.AttributeTypeAndValue({
-    type: OID.commonName,
-    value: new asn1js.Utf8String({ value: input.commonName }),
-  });
-  cert.issuer.typesAndValues.push(name);
-  cert.subject.typesAndValues.push(name);
+  const name = [
+    ...(input.country
+      ? [
+          new pkijs.AttributeTypeAndValue({
+            type: OID.countryName,
+            value: new asn1js.PrintableString({ value: input.country }),
+          }),
+        ]
+      : []),
+    new pkijs.AttributeTypeAndValue({
+      type: OID.commonName,
+      value: new asn1js.Utf8String({ value: input.commonName }),
+    }),
+  ];
+  cert.issuer.typesAndValues.push(...name);
+  cert.subject.typesAndValues.push(...name);
   const now = Date.now();
   cert.notBefore = x509Time(new Date(now - 24 * 3600 * 1000));
   cert.notAfter = x509Time(new Date(now + (input.validityDays ?? 365) * 24 * 3600 * 1000));
