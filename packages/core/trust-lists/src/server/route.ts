@@ -47,7 +47,8 @@ const LIST_TYPE = 'application/vnd.etsi.tsl+xml';
  * answers JSON `{ reason, message }`: `400` for a name it doesn't know, `404` for a list the
  * list of lists doesn't name, `405` for a request that isn't a `GET`, `502` when a publisher
  * answered with an error or with a list that fails its check, and `504` when it didn't answer.
- * A list it holds a good copy of is served instead of a refusal.
+ * A list it holds a good copy of is served instead of a refusal, and a list it couldn't get is
+ * asked for again after a minute, not on every request.
  */
 export function trustListRoute(
   options: TrustListRouteOptions = {},
