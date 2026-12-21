@@ -140,7 +140,7 @@ export async function judge(
         : NOW
       : appliedValidationTime(requested as ValidationTime);
     const chain: ChainJudgement = reading.internal
-      ? await validateChainAmong(reading.internal, trust, at, pool.certificates)
+      ? await validateChainAmong(reading.internal, trust, at, pool.certificates, pool.checks)
       : // Nothing to judge: the signature's certificates can't be read.
         { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
     // Asked along every path that holds, also for a signer refused for its own certificate.
@@ -442,6 +442,7 @@ export async function judgeToken(
       trust,
       at,
       genTime: check.info.genTime,
+      checks: pool.checks,
     });
   }
   const status = authority.status;

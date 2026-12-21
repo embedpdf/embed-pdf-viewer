@@ -9,6 +9,7 @@ import type * as pkijs from 'pkijs';
 
 import { bytesEqual, toHex } from '../cms/engine';
 import { certDer, certificateFromDer, type CarriedRevocation } from '../cms/parse';
+import { SignatureChecks } from '../issuers';
 import { certificateCommonName } from '../signers/self-signed';
 import { cannotBeRevoked } from './addresses';
 import { checkRevocationAnswer, type RevocationAnswer, type RevocationAnswerCheck } from './answer';
@@ -28,6 +29,12 @@ export class ValidationPool {
   private readonly answerByDer = new Map<string, PooledAnswer>();
   /** What each answer says about one certificate, in the order the answers were offered. */
   private readonly checked = new Map<string, Promise<RevocationAnswerCheck>[]>();
+  /**
+   * Whether one certificate's signature holds under another's key, as paths are searched: each
+   * pair is checked once for every signature, timestamp and pass of one validation, within one
+   * limit.
+   */
+  readonly checks = new SignatureChecks();
 
   /** Every certificate offered, each once. */
   get certificates(): pkijs.Certificate[] {
