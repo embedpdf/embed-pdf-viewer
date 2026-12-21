@@ -5,6 +5,7 @@ import { parseXml } from '../../src/xml/parse';
 import { signEnveloped, type XmlSigner } from '../../src/xml/sign';
 import { checkListSignature, ListRefused, SignerNotAllowed } from '../../src/xml/signature';
 import { referenceVerifies } from '../helpers/reference';
+import { signedAgain } from '../helpers/signed-again';
 
 const DS = 'http://www.w3.org/2000/09/xmldsig#';
 const TSL = 'http://uri.etsi.org/02231/v2#';
@@ -178,5 +179,165 @@ describe('a changed copy of a list is refused', () => {
     expect(await reasonOf(copies['signature moved into the scheme information']!)).toBe(
       'not-authentic',
     );
+  });
+});
+
+describe('each rule of the check, on a copy that breaks only that rule', () => {
+  const EXCLUSIVE = 'http://www.w3.org/2001/10/xml-exc-c14n#';
+  const INCLUSIVE = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315';
+  const ENVELOPED = 'http://www.w3.org/2000/09/xmldsig#enveloped-signature';
+  const SHA256 = 'http://www.w3.org/2001/04/xmlenc#sha256';
+  const PROPERTIES_TYPE = 'Type="http://uri.etsi.org/01903#SignedProperties" ';
+
+  const signatureBlock = () => {
+    const start = original.search(/<ds:Signature[\s>]/);
+    const endTag = '</ds:Signature>';
+    return original.slice(start, original.indexOf(endTag) + endTag.length);
+  };
+  const once = (text: string, from: string | RegExp, to: string) => {
+    const changed = text.replace(from, to);
+    expect(changed, String(from)).not.toBe(text);
+    return changed;
+  };
+  const otherDigest = async () =>
+    btoa(
+      String.fromCharCode(
+        ...new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(other.certificate))),
+      ),
+    );
+
+  const cases: [string, () => Promise<string>, RegExp][] = [
+    [
+      'signed in inclusive canonical form',
+      async () =>
+        once(
+          original,
+          `<ds:CanonicalizationMethod Algorithm="${EXCLUSIVE}"/>`,
+          `<ds:CanonicalizationMethod Algorithm="${INCLUSIVE}"/>`,
+        ),
+      /exclusive canonical form/,
+    ],
+    [
+      'a third reference',
+      async () =>
+        once(
+          original,
+          '</ds:SignedInfo>',
+          `<ds:Reference Type="http://www.w3.org/2000/09/xmldsig#Object" URI="#signed-properties"><ds:Transforms><ds:Transform Algorithm="${EXCLUSIVE}"/></ds:Transforms><ds:DigestMethod Algorithm="${SHA256}"/><ds:DigestValue></ds:DigestValue></ds:Reference></ds:SignedInfo>`,
+        ),
+      /3 references, not 2/,
+    ],
+    [
+      'the document referenced twice, its properties never',
+      async () => once(original, PROPERTIES_TYPE, ''),
+      /whole document once and its properties once/,
+    ],
+    [
+      'the root referenced by its identifier',
+      async () => once(original, 'URI=""', 'URI="#test-list"'),
+      /does not cover the whole document/,
+    ],
+    [
+      'properties that target another signature',
+      async () => once(original, 'Target="#signature"', 'Target="#another"'),
+      /not for this signature/,
+    ],
+    [
+      'a properties reference that names other properties',
+      async () => once(original, 'URI="#signed-properties"', 'URI="#other-properties"'),
+      /does not name the signed properties/,
+    ],
+    [
+      'two signing certificates named',
+      async () =>
+        once(
+          original,
+          /(<xades:SigningCertificateV2>[\s\S]*?<\/xades:SigningCertificateV2>)/,
+          '$1$1',
+        ),
+      /one signing certificate/,
+    ],
+    [
+      'another certificate named in the properties',
+      async () =>
+        once(
+          original,
+          /(<xades:CertDigest><ds:DigestMethod[^>]*\/><ds:DigestValue>)[^<]+/,
+          `$1${await otherDigest()}`,
+        ),
+      /another certificate than the one that signed/,
+    ],
+    [
+      'an identifier used twice',
+      async () =>
+        once(original, '<tsl:SchemeInformation>', '<tsl:SchemeInformation Id="signed-properties">'),
+      /used twice/,
+    ],
+    [
+      'a second, empty signature inside the list',
+      async () =>
+        once(
+          original,
+          '</tsl:SchemeInformation>',
+          `<ds:Signature xmlns:ds="${DS}"/></tsl:SchemeInformation>`,
+        ),
+      /one signature, as the last element of its root/,
+    ],
+    [
+      'the signature before the providers, not last',
+      async () => {
+        const block = signatureBlock();
+        return once(
+          original.replace(block, ''),
+          '<tsl:TrustServiceProviderList>',
+          `${block}<tsl:TrustServiceProviderList>`,
+        );
+      },
+      /one signature, as the last element of its root/,
+    ],
+    [
+      'the document transformed otherwise',
+      async () =>
+        once(
+          original,
+          `<ds:Transform Algorithm="${ENVELOPED}"/><ds:Transform Algorithm="${EXCLUSIVE}"/>`,
+          `<ds:Transform Algorithm="${ENVELOPED}"/><ds:Transform Algorithm="${INCLUSIVE}"/>`,
+        ),
+      /transformed in a way the law does not fix/,
+    ],
+    [
+      'text inside the signed information',
+      async () => once(original, '<ds:SignedInfo>', '<ds:SignedInfo>text'),
+      /holds text or a comment/,
+    ],
+    [
+      'a digest written without its padding',
+      async () =>
+        once(original, /(<xades:CertDigest><ds:DigestMethod[^>]*\/><ds:DigestValue>[^<]+)=/, '$1'),
+      /should be base64/,
+    ],
+  ];
+
+  test('the unchanged list, signed again the same way, is accepted', async () => {
+    await expect(ourCheck(await signedAgain(original, signer))).resolves.toBeTruthy();
+  });
+
+  test.each(cases)('%s is refused', async (_label, change, rule) => {
+    const copy = await signedAgain(await change(), signer);
+    const refusal = await ourCheck(copy).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(ListRefused);
+    expect((refusal as ListRefused).message).toMatch(rule);
+  });
+
+  test('a changed signature value is refused', async () => {
+    const copy = original.replace(
+      /(<ds:SignatureValue>)(.)/,
+      (_, open, first) => `${open}${first === 'A' ? 'B' : 'A'}`,
+    );
+    expect(copy).not.toBe(original);
+    await expect(ourCheck(copy)).rejects.toThrow(/signature value does not match/);
   });
 });

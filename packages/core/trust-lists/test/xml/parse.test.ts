@@ -63,6 +63,8 @@ describe('the parser refuses what no trusted list holds', () => {
     ['a character XML forbids', '<a>\u0001</a>'],
     [']]> in text', '<a>x]]>y</a>'],
     ['an attribute twice', '<a b="1" b="2"/>'],
+    ['a prefix declared twice on one element', '<a xmlns:p="urn:x" xmlns:p="urn:y"/>'],
+    ['the default namespace declared twice on one element', '<a xmlns="urn:x" xmlns="urn:y"/>'],
     [
       'the same attribute twice under two prefixes',
       '<a xmlns:p="urn:x" xmlns:q="urn:x" p:b="1" q:b="2"/>',

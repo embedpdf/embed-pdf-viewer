@@ -156,6 +156,48 @@ describe('a kept list', () => {
     expect(server.asked).toContain('eu/EE.sha256');
   });
 
+  test('is never replaced by an older list, also when the cache cannot keep it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const first = new Map([
+      ['eu/list-of-lists', await lotl()],
+      ['eu/EE', await estonianList(5, [authority.certificate, other.certificate])],
+    ]);
+    const server = await relay(first);
+    const full: TrustListCache = {
+      read: async () => null,
+      keepNewer: async () => {
+        throw new Error('the disk is full');
+      },
+    };
+    const port = euTrustedLists({ ...server, cache: full });
+    expect(await trusts(port, otherSigner)).toBe(true);
+    await server.serve(
+      new Map([...first, ['eu/EE', await estonianList(4, [authority.certificate])]]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, otherSigner)).toBe(true);
+  });
+
+  test('that failed to load is asked for again after a minute, not on every check', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = await relay(new Map([['eu/list-of-lists', await lotl()]]));
+    const port = euTrustedLists(server);
+    const asks = () => server.asked.filter((list) => list === 'eu/EE').length;
+    expect(await trusts(port, signer)).toBe(false);
+    expect(asks()).toBe(1);
+    expect(await trusts(port, signer)).toBe(false);
+    expect(asks()).toBe(1);
+    vi.setSystemTime(Date.now() + 61_000);
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(1, [authority.certificate])],
+      ]),
+    );
+    expect(await trusts(port, signer)).toBe(true);
+    expect(asks()).toBe(2);
+  });
+
   test('keeps working when the relay fails, until its next update', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const files = new Map([

@@ -28,6 +28,7 @@ jobs:
   live:
     name: live lists verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v5
