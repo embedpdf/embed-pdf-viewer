@@ -31,7 +31,7 @@ import {
   type TestTrustedServiceRecord,
 } from '../src/eu/test-list';
 import { qualifiedFactsOf, type QualifiedFacts } from '../src/qualified-facts';
-import type { TrustServiceCriteria } from '../src/snapshot';
+import type { TrustListSnapshot, TrustServiceCriteria } from '../src/snapshot';
 
 type Kind = 'signatures' | 'seals' | 'websites';
 const FOR_KIND = {
@@ -1410,6 +1410,46 @@ describe('a snapshot read on a server', () => {
       device: 'qualified',
     });
     expect((await askSigner(port, passed)).device).toBe('not-qualified');
+  });
+
+  test('a list trust may not use answers nothing here either', async () => {
+    const lists = await createTestTrustList({ services: [qualified()] });
+    const snapshot: TrustListSnapshot = JSON.parse(
+      JSON.stringify(
+        await readEuTrustedLists({ fetch: lists.fetch, publishers: lists.publishers }),
+      ),
+    );
+    const certificate = (await signer({ compliance: true, qscd: true })).certificate;
+    expect((await askSigner(trustList(snapshot), certificate)).device).toBe('qualified');
+    const expired: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((record) =>
+        record.list === 'eu/EE'
+          ? { ...record, publisher: { ...record.publisher, notAfter: '2026-01-01T00:00:00Z' } }
+          : record,
+      ),
+    };
+    expect(await askSigner(trustList(expired), certificate)).toMatchObject({
+      certificate: { forSignatures: 'unknown' },
+      problem: 'source-unavailable',
+      gaps: [{ source: { list: 'eu/EE' }, reason: 'not-authentic' }],
+    });
+    const twice: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((record) => {
+        if (record.list !== 'eu/list-of-lists') return record;
+        const estonia = record.pointers.find((pointer) => pointer.territory === 'EE')!;
+        return {
+          ...record,
+          pointers: [...record.pointers, { ...estonia, address: 'https://x.ee/' }],
+        };
+      }),
+    };
+    expect(await askSigner(trustList(twice), certificate)).toMatchObject({
+      certificate: { forSignatures: 'unknown' },
+      problem: 'source-unavailable',
+      gaps: [{ reason: 'not-understood', detail: 'the list of lists names two lists for EE' }],
+    });
   });
 });
 
