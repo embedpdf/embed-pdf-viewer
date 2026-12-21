@@ -35,10 +35,10 @@ lists. `trust` never reads it, and it never changes `trust` or `summary`.
 
 Every answer is one of three values:
 
-| Value             | What it means                                                                               |
-| :---------------- | :------------------------------------------------------------------------------------------ |
-| `'qualified'`     | The procedure says so.                                                                      |
-| `'not-qualified'` | The procedure says it isn't: the lists don't name it as qualified, or they say it isn't.    |
+| Value             | What it means                                                                                                         |
+| :---------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `'qualified'`     | The procedure says so.                                                                                                |
+| `'not-qualified'` | The procedure says it isn't: the lists don't name it as qualified, or they say it isn't.                              |
 | `'unknown'`       | The procedure can't decide: a list couldn't be used, contradicts itself, or two answers differ. `problem` says which. |
 
 ## What the verdict says
@@ -46,28 +46,28 @@ Every answer is one of three values:
 `qualification` keeps three conclusions apart: what the certificate was, where its key was, and
 what that makes the signature.
 
-| Field         | What it is                                                                                                                         |
-| :------------ | :--------------------------------------------------------------------------------------------------------------------------------- |
-| `signature`   | Whether it is a qualified electronic signature or seal: see [The signature](#the-signature).                                       |
-| `kind`        | What it is, or would be: `'signature'`, a person's, or `'seal'`, an organization's. `null` when neither can be told.               |
-| `certificate` | What the lists make of the certificate that signed: see [The certificate](#the-certificate).                                       |
+| Field         | What it is                                                                                                                               |
+| :------------ | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| `signature`   | Whether it is a qualified electronic signature or seal: see [The signature](#the-signature).                                             |
+| `kind`        | What it is, or would be: `'signature'`, a person's, or `'seal'`, an organization's. `null` when neither can be told.                     |
+| `certificate` | What the lists make of the certificate that signed: see [The certificate](#the-certificate).                                             |
 | `device`      | Whether its key was in a qualified signature creation device. `null` when the certificate is qualified for neither signatures nor seals. |
-| `problem`     | Why `signature` isn't `'qualified'`, as a value to branch on: see [Why not](#why-not). `null` when it is.                           |
-| `warnings`    | What doesn't fit and changes no answer: see [Warnings](#warnings).                                                                 |
-| `gaps`        | The lists that couldn't be used, as [`trustGaps`](/docs/engine/forms/signatures#when-a-source-cant-answer) names them.             |
+| `problem`     | Why `signature` isn't `'qualified'`, as a value to branch on: see [Why not](#why-not). `null` when it is.                                |
+| `warnings`    | What doesn't fit and changes no answer: see [Warnings](#warnings).                                                                       |
+| `gaps`        | The lists that couldn't be used, as [`trustGaps`](/docs/engine/forms/signatures#when-a-source-cant-answer) names them.                   |
 
 A document timestamp is not a signature: its verdict's `qualification` is `null`, and its
 token's is in `timestamp.qualification`.
 
 ### The certificate
 
-| Field           | What it is                                                                                        |
-| :-------------- | :------------------------------------------------------------------------------------------------ |
-| `forSignatures` | Whether it was a qualified certificate for electronic signatures, a person's.                     |
-| `forSeals`      | Whether it was a qualified certificate for electronic seals, an organization's.                   |
-| `forWebsites`   | Whether it was a qualified certificate for website authentication.                                |
-| `whenJudged`    | The three answers at the time the signature is judged: `{ at, forSignatures, forSeals, forWebsites }`. |
-| `whenIssued`    | The same, on the day the certificate was issued, its `notBefore`.                                 |
+| Field           | What it is                                                                                                               |
+| :-------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `forSignatures` | Whether it was a qualified certificate for electronic signatures, a person's.                                            |
+| `forSeals`      | Whether it was a qualified certificate for electronic seals, an organization's.                                          |
+| `forWebsites`   | Whether it was a qualified certificate for website authentication.                                                       |
+| `whenJudged`    | The three answers at the time the signature is judged: `{ at, forSignatures, forSeals, forWebsites }`.                   |
+| `whenIssued`    | The same, on the day the certificate was issued, its `notBefore`.                                                        |
 | `services`      | The listed services the certificate's path ends at, each a source of the kind `'eu-trusted-list'`. Empty when none does. |
 
 A certificate is judged twice, at the time the signature is
@@ -86,14 +86,14 @@ was issued, and the procedure asks both answers to be the same. `forSignatures`,
 - **The certificate was qualified for one kind**, signatures or seals, at both times.
 - **Its key was in a qualified device** at the time judged.
 
-| The summaries        | The certificate                         | `device`          | `signature`       | `problem`                     |
-| :------------------- | :-------------------------------------- | :---------------- | :---------------- | :---------------------------- |
-| either `'invalid'`   | any                                     | any               | `'not-qualified'` | `'signature-invalid'`         |
-| any other            | qualified for neither signatures nor seals | `null`         | `'not-qualified'` | the certificate's             |
-| any other            | qualified for one                       | `'not-qualified'` | `'not-qualified'` | `'device-not-qualified'`      |
-| both `'valid'`       | qualified for one                       | `'qualified'`     | `'qualified'`     | `null`                        |
-| any other            | qualified for one                       | `'qualified'`     | `'unknown'`       | `'signature-not-checked'`     |
-| any other            | `'unknown'` for signatures or for seals, and qualified for neither | | `'unknown'` | the certificate's |
+| The summaries      | The certificate                                                    | `device`          | `signature`       | `problem`                 |
+| :----------------- | :----------------------------------------------------------------- | :---------------- | :---------------- | :------------------------ |
+| either `'invalid'` | any                                                                | any               | `'not-qualified'` | `'signature-invalid'`     |
+| any other          | qualified for neither signatures nor seals                         | `null`            | `'not-qualified'` | the certificate's         |
+| any other          | qualified for one                                                  | `'not-qualified'` | `'not-qualified'` | `'device-not-qualified'`  |
+| both `'valid'`     | qualified for one                                                  | `'qualified'`     | `'qualified'`     | `null`                    |
+| any other          | qualified for one                                                  | `'qualified'`     | `'unknown'`       | `'signature-not-checked'` |
+| any other          | `'unknown'` for signatures or for seals, and qualified for neither |                   | `'unknown'`       | the certificate's         |
 
 `kind` is the kind the certificate is qualified for. A certificate qualified only for websites
 makes no qualified signature: `signature` is `'not-qualified'` and `kind` is `null`.
@@ -103,14 +103,14 @@ makes no qualified signature: `signature` is `'not-qualified'` and `kind` is `nu
 A timestamp's `qualification` says whether it is a qualified electronic timestamp: one from a
 qualified timestamp service whose status was granted.
 
-| Field         | What it is                                                                                         |
-| :------------ | :------------------------------------------------------------------------------------------------- |
-| `timestamp`   | `'qualified'` when the token's `summary` is `'valid'` and its authority is qualified.              |
-| `authority`   | Whether the authority was a granted qualified timestamp service, at both times.                    |
-| `whenJudged`  | `{ at, authority }`: at the time the authority is judged.                                          |
-| `whenStamped` | `{ at, authority }`: at the time the token states, its `stampedAt`.                                |
-| `services`    | The listed services the authority's certificate matches.                                          |
-| `problem`, `warnings`, `gaps` | As for a signature.                                                                 |
+| Field                         | What it is                                                                            |
+| :---------------------------- | :------------------------------------------------------------------------------------ |
+| `timestamp`                   | `'qualified'` when the token's `summary` is `'valid'` and its authority is qualified. |
+| `authority`                   | Whether the authority was a granted qualified timestamp service, at both times.       |
+| `whenJudged`                  | `{ at, authority }`: at the time the authority is judged.                             |
+| `whenStamped`                 | `{ at, authority }`: at the time the token states, its `stampedAt`.                   |
+| `services`                    | The listed services the authority's certificate matches.                              |
+| `problem`, `warnings`, `gaps` | As for a signature.                                                                   |
 
 Qualified timestamps exist since July 1 2016: a time before is never qualified.
 
@@ -171,35 +171,35 @@ them can make an answer more qualified than the procedure does.
 `problem` says why `signature` (or `timestamp`) isn't `'qualified'`. Read a value you don't know
 as `'other'`.
 
-| Problem                         | `signature`       | When                                                                                           |
-| :------------------------------ | :---------------- | :--------------------------------------------------------------------------------------------- |
-| `'not-listed'`                  | `'not-qualified'` | No service of the kind asked for ends the certificate's path.                                  |
-| `'not-granted'`                 | `'not-qualified'` | The service was withdrawn at the time, or its record isn't for this kind.                      |
-| `'not-a-qualified-certificate'` | `'not-qualified'` | The certificate and the list make it qualified for neither signatures nor seals.               |
-| `'device-not-qualified'`        | `'not-qualified'` | A qualified certificate, but its key was not in a qualified device.                           |
-| `'signature-invalid'`           | `'not-qualified'` | `summary` or `persistedSummary` is `'invalid'`; for a timestamp, the token's `summary`.        |
-| `'signature-not-checked'`       | `'unknown'`       | Neither is `'invalid'`, and not both are `'valid'`.                                            |
-| `'source-unavailable'`          | `'unknown'`       | A list it needs couldn't be used: see `gaps`.                                                  |
-| `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                    |
+| Problem                         | `signature`       | When                                                                                                               |
+| :------------------------------ | :---------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `'not-listed'`                  | `'not-qualified'` | No service of the kind asked for ends the certificate's path.                                                      |
+| `'not-granted'`                 | `'not-qualified'` | The service was withdrawn at the time, or its record isn't for this kind.                                          |
+| `'not-a-qualified-certificate'` | `'not-qualified'` | The certificate and the list make it qualified for neither signatures nor seals.                                   |
+| `'device-not-qualified'`        | `'not-qualified'` | A qualified certificate, but its key was not in a qualified device.                                                |
+| `'signature-invalid'`           | `'not-qualified'` | `summary` or `persistedSummary` is `'invalid'`; for a timestamp, the token's `summary`.                            |
+| `'signature-not-checked'`       | `'unknown'`       | Neither is `'invalid'`, and not both are `'valid'`.                                                                |
+| `'source-unavailable'`          | `'unknown'`       | A list it needs couldn't be used: see `gaps`.                                                                      |
+| `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                                        |
 | `'list-inconsistent'`           | `'unknown'`       | The list contradicts itself: two statuses, two providers, records out of order, qualifiers that can't go together. |
-| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it.                               |
-| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.      |
-| `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                               |
-| `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                           |
-| `'sources-disagree'`            | `'unknown'`       | Two of your sources answer differently: see [Several sources](#several-sources).               |
-| `'other'`                       | `'unknown'`       | Anything else.                                                                                 |
+| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it.                                                   |
+| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.                          |
+| `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                                                   |
+| `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                                               |
+| `'sources-disagree'`            | `'unknown'`       | Two of your sources answer differently: see [Several sources](#several-sources).                                   |
+| `'other'`                       | `'unknown'`       | Anything else.                                                                                                     |
 
 ## Warnings
 
 `warnings` lists what doesn't fit and changes no answer. Read a value you don't know as `'other'`.
 
-| Warning                   | What doesn't fit                                                                             |
-| :------------------------ | :------------------------------------------------------------------------------------------- |
-| `'service-listed-twice'`  | Two listed services with the same status end the path, such as a root and the authority it certified. |
+| Warning                   | What doesn't fit                                                                                            |
+| :------------------------ | :---------------------------------------------------------------------------------------------------------- |
+| `'service-listed-twice'`  | Two listed services with the same status end the path, such as a root and the authority it certified.       |
 | `'provider-name-differs'` | The organization in the certificate's issuer (a timestamp authority's own) is none of the provider's names. |
-| `'several-types'`         | The certificate states more than one kind.                                                   |
-| `'kind-unknown'`          | Qualified for one kind, while the answer for another is `'unknown'`.                         |
-| `'other'`                 | Anything else.                                                                               |
+| `'several-types'`         | The certificate states more than one kind.                                                                  |
+| `'kind-unknown'`          | Qualified for one kind, while the answer for another is `'unknown'`.                                        |
+| `'other'`                 | Anything else.                                                                                              |
 
 ## Several sources
 
@@ -223,8 +223,8 @@ const trust: TrustPort = {
 The request is the one [`trustAnchors`](/docs/engine/forms/signatures#a-source-of-your-own) gets,
 with one more field:
 
-| Request     | What it is                                                                                     |
-| :---------- | :--------------------------------------------------------------------------------------------- |
+| Request     | What it is                                                                                                                                       |
+| :---------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `stampedAt` | For a timestamp, the time the token states (ISO 8601), its second time. `null` for a signer, whose second time is its certificate's `notBefore`. |
 
 For a signer it answers with `{ use: 'signatures', certificate, device, problem, warnings, gaps }`,
@@ -294,8 +294,8 @@ const trust = euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers 
 `createTestCertificateAuthority()` takes `organization`, the organization in its name, which is
 the issuer's organization of every certificate it issues.
 
-| A record's qualification | What it is                                                                                                            | Left out                 |
-| :----------------------- | :-------------------------------------------------------------------------------------------------------------------- | :----------------------- |
-| `qualifiers`             | What the record says, each the last part of its URI (`'QCWithQSCD'`, `'NotQualified'`) or a whole URI.                |                          |
+| A record's qualification | What it is                                                                                                                                 | Left out          |
+| :----------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- | :---------------- |
+| `qualifiers`             | What the record says, each the last part of its URI (`'QCWithQSCD'`, `'NotQualified'`) or a whole URI.                                     |                   |
 | `criteria`               | Which certificates it picks: `{ assert?, keyUsage?, policies?, subjectAttributes?, extendedKeyUsage?, nested? }`, as the lists write them. | Every certificate |
-| `critical`               | Whether the extension is marked critical.                                                                             | `true`                   |
+| `critical`               | Whether the extension is marked critical.                                                                                                  | `true`            |

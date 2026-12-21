@@ -927,6 +927,7 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 | `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read     |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one         |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)               |
+| `qualification`         | Is it a qualified signature in EU law?         | See [Qualified status](/docs/engine/forms/qualified-status)     |
 
 `summary` is `'invalid'` only on proof: bytes that changed, a signature that doesn't match, a
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
@@ -1064,21 +1065,22 @@ for (const result of results) {
 }
 ```
 
-| Field                  | What it is                                                                                              |
-| :--------------------- | :------------------------------------------------------------------------------------------------------ |
-| `summary`              | `'valid'`, `'valid-untrusted'`, `'invalid'` or `'indeterminate'`, as for a signature.                   |
-| `stampedAt`            | The time the authority vouches for: the signature existed by then. `null` when the token can't be read. |
-| `authorityName`        | Who vouches for the time: the name in the authority's certificate, or `null` when it has none.          |
-| `authorityCertificate` | The authority's certificate (DER), or `null` when it can't be found.                                    |
-| `cryptography`         | Whether the token checks out and stamps this signature.                                                 |
-| `trust`, `trustReason` | Whether the authority's certificate leads to one you trust and may issue timestamps, and why not.       |
-| `trustedThrough`       | The source that vouches for the authority, or `null`. See [Why, and why not](#why-and-why-not).         |
-| `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                             |
-| `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
-| `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
-| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                               |
-| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                 |
-| `validationTime`       | When the authority's certificate was judged.                                                            |
+| Field                  | What it is                                                                                                                |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `summary`              | `'valid'`, `'valid-untrusted'`, `'invalid'` or `'indeterminate'`, as for a signature.                                     |
+| `stampedAt`            | The time the authority vouches for: the signature existed by then. `null` when the token can't be read.                   |
+| `authorityName`        | Who vouches for the time: the name in the authority's certificate, or `null` when it has none.                            |
+| `authorityCertificate` | The authority's certificate (DER), or `null` when it can't be found.                                                      |
+| `cryptography`         | Whether the token checks out and stamps this signature.                                                                   |
+| `trust`, `trustReason` | Whether the authority's certificate leads to one you trust and may issue timestamps, and why not.                         |
+| `trustedThrough`       | The source that vouches for the authority, or `null`. See [Why, and why not](#why-and-why-not).                           |
+| `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                                               |
+| `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                                      |
+| `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.                         |
+| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                                                 |
+| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                                   |
+| `validationTime`       | When the authority's certificate was judged.                                                                              |
+| `qualification`        | Whether it is a qualified timestamp in EU law: see [Qualified status](/docs/engine/forms/qualified-status#the-timestamp). |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
 
@@ -1381,7 +1383,8 @@ const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
 
 It checks who signed each list, loads only the countries a signature needs, and keeps the lists
 fresh. [Trusted lists](/docs/engine/forms/trust-lists) has how to fetch them through your
-server, what counts as trusted, and what a verdict says.
+server, what counts as trusted, and what a verdict says. From the same lists, a verdict also
+says whether a signature is a [qualified](/docs/engine/forms/qualified-status) one.
 
 ### Compatibility with certificate lists
 
