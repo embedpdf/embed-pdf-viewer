@@ -11,51 +11,17 @@
  * them.
  */
 import { readFile } from 'node:fs/promises';
-import * as http from 'node:http';
-import * as https from 'node:https';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 
 import { readEuTrustedLists } from '../../src/eu';
 import { OLDER_JOURNALS, PINNED_JOURNAL } from '../../src/eu/publishers';
 import { publisherFetch } from '../../src/server';
+import { RelayRefusal } from '../../src/server/fetch-public';
 import { referenceVerifies } from '../helpers/reference';
 
 const live = process.env.TRUST_LISTS_LIVE === '1';
 const folder = process.env.TRUST_LISTS_DIR;
-
-/**
- * A `fetch` over Node's own HTTP modules. One publisher's server has refused the `fetch` Node
- * ships and answered these.
- */
-const nodeFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-  new Promise<Response>((resolve, reject) => {
-    const url = new URL(String(input));
-    const get = url.protocol === 'http:' ? http.get : https.get;
-    const request = get(
-      url,
-      { headers: init?.headers as Record<string, string>, signal: init?.signal ?? undefined },
-      (response) => {
-        const chunks: Buffer[] = [];
-        response.on('data', (chunk: Buffer) => chunks.push(chunk));
-        response.on('error', reject);
-        response.on('end', () => {
-          const status = response.statusCode ?? 502;
-          const headers = new Headers();
-          for (const [name, value] of Object.entries(response.headers)) {
-            if (typeof value === 'string') headers.set(name, value);
-          }
-          resolve(
-            new Response([204, 304].includes(status) ? null : Buffer.concat(chunks), {
-              status,
-              headers,
-            }),
-          );
-        });
-      },
-    );
-    request.on('error', reject);
-  })) as typeof globalThis.fetch;
 
 /** Gets a list by its name from the folder of copies. */
 const fromFolder = (dir: string) => async (list: string) => {
@@ -71,26 +37,33 @@ describe.skipIf(!live && !folder)('the real lists', () => {
     'every one verifies with our check and with the reference, and no notice is new',
     async () => {
       const fetched = new Map<string, Uint8Array>();
-      const source = live ? publisherFetch({ fetch: nodeFetch }) : fromFolder(folder!);
+      const source = live ? publisherFetch() : fromFolder(folder!);
       const fetch = async (list: string) => {
-        const bytes = await source(list);
+        const bytes = await source(list).catch((error: unknown) => {
+          // Retry a dropped connection once. A publisher's refusal is final.
+          if (live && error instanceof RelayRefusal && error.reason === 'no-answer')
+            return source(list);
+          throw error;
+        });
         fetched.set(list, bytes);
         return bytes;
       };
       const snapshot = await readEuTrustedLists({ fetch });
 
-      expect(snapshot.failed).toEqual([]);
-      const listOfLists = snapshot.lists.find((list) => list.list === 'eu/list-of-lists')!;
+      // One unreachable publisher must not prevent independent checks of the other lists.
+      const listOfLists = snapshot.lists.find((list) => list.list === 'eu/list-of-lists');
+      if (!listOfLists) throw new Error(JSON.stringify(snapshot.failed));
       const named = listOfLists.pointers.filter((pointer) => pointer.list !== 'eu/list-of-lists');
-      expect(snapshot.lists.map((list) => list.list).sort()).toEqual(
-        ['eu/list-of-lists', ...named.map((pointer) => pointer.list)].sort(),
-      );
+      expect.soft(snapshot.failed).toEqual([]);
+      expect
+        .soft([...snapshot.lists, ...snapshot.failed].map((list) => list.list).sort())
+        .toEqual(['eu/list-of-lists', ...named.map((pointer) => pointer.list)].sort());
 
       const reference: Record<string, boolean> = {};
       for (const [list, bytes] of fetched) reference[list] = await referenceVerifies(bytes);
-      expect(reference).toEqual(
-        Object.fromEntries([...fetched.keys()].map((list) => [list, true])),
-      );
+      expect
+        .soft(reference)
+        .toEqual(Object.fromEntries([...fetched.keys()].map((list) => [list, true])));
 
       const notices = listOfLists.schemeInformationUris.filter((uri) =>
         /^https?:\/\/eur-lex\.europa\.eu\//.test(uri),

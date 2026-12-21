@@ -111,7 +111,11 @@ export function createRelay(options: RelayOptions): Relay {
       }
       held.set(name, fresh);
       failed.delete(name);
-      await options.cache?.set(name, fresh.bytes);
+      try {
+        await options.cache?.set(name, fresh.bytes);
+      } catch {
+        // The checked copy in memory is current even if storage is unavailable.
+      }
       return fresh;
     } catch (error) {
       if (kept) {
@@ -144,9 +148,9 @@ export function createRelay(options: RelayOptions): Relay {
   /** A copy another process kept, checked again; null when there is none that checks. */
   const fromCache = async (name: string): Promise<Held | null> => {
     if (!options.cache) return null;
-    const bytes = await Promise.resolve(options.cache.get(name)).catch(() => null);
-    if (!bytes) return null;
     try {
+      const bytes = await options.cache.get(name);
+      if (!bytes) return null;
       return { bytes, facts: await check(name, bytes), fetchedAt: 0 };
     } catch {
       return null;

@@ -374,23 +374,26 @@ describe('the route', () => {
     expect(network.asked).toEqual([LOTL, LOTL]);
   });
 
-  test('keeps serving the last good list when a publisher fails', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const estonia = await estonianList();
-    const network = publishers(
-      new Map<string, Answer>([
-        [LOTL, await listOfLists()],
-        [ESTONIA, estonia],
-      ]),
-    );
-    const get = routeOver(network);
-    expect((await get('eu/EE')).status).toBe(200);
-    network.answers.set(ESTONIA, new Response('down', { status: 500 }));
-    vi.setSystemTime(Date.now() + 2 * HOUR);
-    const later = await get('eu/EE');
-    expect(later.status).toBe(200);
-    expect(new Uint8Array(await later.arrayBuffer())).toEqual(estonia);
-  });
+  test.each([403, 500])(
+    'keeps serving the last good list when a publisher returns %s',
+    async (status) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const estonia = await estonianList();
+      const network = publishers(
+        new Map<string, Answer>([
+          [LOTL, await listOfLists()],
+          [ESTONIA, estonia],
+        ]),
+      );
+      const get = routeOver(network);
+      expect((await get('eu/EE')).status).toBe(200);
+      network.answers.set(ESTONIA, new Response('down', { status }));
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      const later = await get('eu/EE');
+      expect(later.status).toBe(200);
+      expect(new Uint8Array(await later.arrayBuffer())).toEqual(estonia);
+    },
+  );
 
   test('never gives up a list for an older one', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -464,6 +467,86 @@ describe('the route', () => {
     network.answers.set(ESTONIA, replacement);
     vi.setSystemTime(Date.now() + 2 * HOUR);
     expect(new Uint8Array(await (await get('eu/EE')).arrayBuffer())).toEqual(replacement);
+  });
+
+  test.each(['throw', 'reject'] as const)(
+    'a cache read failure (%s) still asks the publisher',
+    async (mode) => {
+      const bytes = await listOfLists();
+      const network = publishers(new Map([[LOTL, bytes]]));
+      const cache = {
+        get: () => {
+          const offline = new Error('storage offline');
+          if (mode === 'throw') throw offline;
+          return Promise.reject(offline);
+        },
+        set: vi.fn(),
+      };
+      const response = await routeOver(network, { cache })('eu/list-of-lists');
+      expect(response.status).toBe(200);
+      expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+      expect(network.asked).toEqual([LOTL]);
+      expect(cache.set).toHaveBeenCalledOnce();
+    },
+  );
+
+  test.each(['throw', 'reject'] as const)(
+    'a cache write failure (%s) still serves the newest checked copy',
+    async (mode) => {
+      const first = await listOfLists({ sequence: 1 });
+      const second = await listOfLists({ sequence: 2 });
+      const network = publishers(new Map([[LOTL, first]]));
+      const cache = {
+        get: () => null,
+        set: () => {
+          const offline = new Error('storage offline');
+          if (mode === 'throw') throw offline;
+          return Promise.reject(offline);
+        },
+      };
+      const get = routeOver(network, { cache, refreshSeconds: 0 });
+      const read = async () => {
+        const response = await get('eu/list-of-lists');
+        expect(response.status).toBe(200);
+        return new Uint8Array(await response.arrayBuffer());
+      };
+      expect(await read()).toEqual(first);
+      network.answers.set(LOTL, second);
+      expect(await read()).toEqual(second);
+      network.answers.set(LOTL, first);
+      expect(await read()).toEqual(second);
+      network.answers.clear();
+      expect(await read()).toEqual(second);
+    },
+  );
+
+  test('a publisher refusing access is a gap unless a saved copy still checks', async () => {
+    const lotl = await listOfLists();
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, lotl],
+        [ESTONIA, new Response('Verification required', { status: 403 })],
+      ]),
+    );
+    const saved = await estonianList();
+    let copy = saved;
+    const cache = { get: (key: string) => (key === 'eu/EE' ? copy : null), set: () => {} };
+    const read = async () => {
+      const get = routeOver(network, { cache });
+      return readEuTrustedLists({
+        fetch: async (name) => {
+          const response = await get(name);
+          if (!response.ok) throw new Error((await response.json()).reason);
+          return new Uint8Array(await response.arrayBuffer());
+        },
+        publishers: [publisher.certificate],
+      });
+    };
+    expect((await read()).failed).toEqual([]);
+    copy = await estonianList(2, await createTestListSigner('Unlisted publisher'));
+    expect((await read()).failed).toMatchObject([
+      { list: 'eu/EE', reason: 'not-loaded', detail: 'upstream-status' },
+    ]);
   });
 
   test('gives a new process the lists another kept, checked again', async () => {

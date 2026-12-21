@@ -75,7 +75,12 @@ export function euBook(options: EuBookOptions): ListBook {
     if (!state.cacheRead) {
       state.cacheRead = true;
       checked = true;
-      const copy = await options.cache.read(list).catch(() => null);
+      let copy: TrustListCopy | null = null;
+      try {
+        copy = await options.cache.read(list);
+      } catch {
+        // Storage can fail before the cache returns a promise. Fetch the list instead.
+      }
       if (copy) {
         // A kept copy is checked again like any other: where the bytes come from doesn't matter.
         const record = await checkStored(copy, check);
@@ -163,7 +168,13 @@ export function euBook(options: EuBookOptions): ListBook {
   ): Promise<void> => {
     let replacing: TrustListCopy | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
-      const kept = await options.cache.keepNewer(copy, replacing).catch(() => copy);
+      let kept: TrustListCopy;
+      try {
+        kept = await options.cache.keepNewer(copy, replacing);
+      } catch {
+        // Keep the verified copy in memory even when it could not be saved.
+        break;
+      }
       if (kept === copy) break;
       const keptRecord = await checkStored(kept, check);
       if (keptRecord && isOlderList(record, keptRecord)) {
