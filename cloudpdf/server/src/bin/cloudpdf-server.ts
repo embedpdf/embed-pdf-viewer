@@ -94,6 +94,8 @@ import type { ObjectStore } from '../storage/ObjectStore';
  *                          Needed for browser-direct viewing across origins —
  *                          bearer tokens stay the security boundary, and the
  *                          per-credential origins claim carries the origin policy.
+ *   CLOUDPDF_TRUST_LISTS=1 relay the EU's trusted lists to pages at /v1/trust-lists/
+ *                          (public, limited per visitor's address; default: off)
  *   CLOUDPDF_STORAGE_KIND  fs|s3|gcs|azure-blob   (default: fs)
  *   CLOUDPDF_STORAGE_FS_ROOT                (default: ./data/objects)
  *   CLOUDPDF_CACHE_ROOT                      (default: ./data/cache; enables /v1/docs/*)
@@ -286,6 +288,12 @@ function readEnableRevocationEnv(): boolean {
   return raw === '1' || raw === 'true';
 }
 
+/** CLOUDPDF_TRUST_LISTS=1 mounts the relay of the EU's trusted lists. */
+function readTrustListsEnv(): boolean {
+  const raw = process.env['CLOUDPDF_TRUST_LISTS']?.trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
 function readAuthFailureLimitEnv(): { maxFailures: number; windowMs?: number } | false | undefined {
   const raw = process.env['CLOUDPDF_AUTH_FAILURE_LIMIT']?.trim();
   const windowRaw = process.env['CLOUDPDF_AUTH_FAILURE_WINDOW_MS']?.trim();
@@ -370,6 +378,9 @@ function printHelp(): void {
       '    CLOUDPDF_ENABLE_REVOCATION       1 mounts tokens.revoke + enforces the jti denylist',
       '    CLOUDPDF_CORS_ORIGINS  * (reflect any) or CSV allowlist; absent = CORS off',
       '                           (needed for browser-direct viewing across origins)',
+      '  Signatures',
+      '    CLOUDPDF_TRUST_LISTS   1 relays the EU trusted lists to pages at /v1/trust-lists/',
+      '                           (public, limited per visitor address; default: off)',
       '  Commercial license',
       '    CLOUDPDF_LICENSE_MODE   connected|air-gapped (explicit in production)',
       '    CLOUDPDF_LICENSE_KEY    required for connected mode',
@@ -994,6 +1005,7 @@ async function cmdServe(): Promise<void> {
   const authFailureLimit = readAuthFailureLimitEnv();
   const corsOrigins = readCorsOriginsEnv();
   const enableRevocation = readEnableRevocationEnv();
+  const trustLists = readTrustListsEnv();
   const uploadProxyPolicy = readUploadProxyPolicyEnv();
   const importPolicy = loadImportPolicyFromEnv();
   const importConnections = loadImportConnectionsFromEnv();
@@ -1031,6 +1043,7 @@ async function cmdServe(): Promise<void> {
       ...(API_AUTH_TOKENS.length > 0 ? { apiAuthTokens: API_AUTH_TOKENS } : {}),
       ...(corsOrigins !== undefined ? { corsOrigins } : {}),
       ...(enableRevocation ? { enableRevocation: true } : {}),
+      ...(trustLists ? { trustLists: true } : {}),
       workerEntry: WORKER_ENTRY_URL,
       fonts: loadServerFontsFromEnv(),
       db: dbCtx.db,

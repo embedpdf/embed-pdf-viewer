@@ -23,6 +23,7 @@ export default defineConfig({
   noExternal: [
     '@embedpdf/core-fonts',
     '@embedpdf/core-signature',
+    '@embedpdf/core-trust-lists',
     '@embedpdf/engine-core',
     '@embedpdf/engine-services',
   ],

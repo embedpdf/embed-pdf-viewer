@@ -88,7 +88,10 @@ export interface JwtPluginOptions {
    * Backward compat: passing a bare `{ secret }` is treated as HS256.
    */
   verifier: JwtVerifierConfig | { secret: string };
-  /** Routes that should bypass authentication (e.g. health checks). */
+  /**
+   * Routes that bypass authentication: a path, or a route's own pattern (`/v1/trust-lists/*`),
+   * which only the requests that route serves match.
+   */
   publicPaths?: ReadonlyArray<string>;
   /**
    * Static API auth tokens (the deployment's root credential). A
@@ -164,7 +167,7 @@ export async function registerJwtAuth(app: FastifyInstance, opts: JwtPluginOptio
     // Compare on the pathname: `req.url` carries the querystring, which
     // must not defeat a public-path or health-check match.
     const pathname = req.url.split('?', 1)[0] ?? req.url;
-    if (publics.has(pathname)) return;
+    if (publics.has(pathname) || publics.has(req.routeOptions.url ?? '')) return;
     if (pathname === '/healthz' || pathname === '/readyz') return;
 
     if (limiter) {
