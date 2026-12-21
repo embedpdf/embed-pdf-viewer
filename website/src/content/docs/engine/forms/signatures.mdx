@@ -1437,8 +1437,10 @@ row: as the signer's and as the one you trust. Show it once.
 A source you wrote with `anchors` or `trustedCertificates()` has the `kind` `'app'`. Its `name`
 is the one you gave it, or else the name in the certificate. A service on the European Union's
 lists has the `kind` `'eu-trusted-list'`, with its country, provider and service
-([Trusted lists](/docs/engine/forms/trust-lists#what-the-verdict-says)). Every source has a
-`name` you can show without knowing its kind, and a kind you don't know reads as `'other'`.
+([Trusted lists](/docs/engine/forms/trust-lists#what-the-verdict-says)). A gap about a whole list,
+such as one that didn't load, has the `kind` `'trust-list'`, with the list's name in `list`.
+Every source has a `name` you can show without knowing its kind, and a kind you don't know reads
+as `'other'`.
 
 `trustProblem` is one of:
 
@@ -1517,12 +1519,14 @@ such code would read a certificate you trust for one signer as one you trust for
 
 `trustAnchors` gets one request for each signature and for each timestamp:
 
-| Request       | What it is                                                                                 |
-| :------------ | :----------------------------------------------------------------------------------------- |
-| `use`         | What is being judged: `'signatures'` or `'timestamps'`.                                    |
-| `at`          | The time it is judged at (ISO 8601).                                                       |
-| `certificate` | The certificate that signed (DER).                                                         |
-| `candidates`  | Every other certificate at hand (DER): the signature's, the file's, and any fetched since. |
+| Request       | What it is                                                                                                                                   |
+| :------------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `use`         | What is being judged: `'signatures'` or `'timestamps'`.                                                                                      |
+| `at`          | The time it is judged at (ISO 8601).                                                                                                         |
+| `atKind`      | How `at` was set: `'timestamp'` for the time of a trusted timestamp, or a `validationTime` of that kind you passed; `'now'` for the present. |
+| `check`       | The same object for every request of one `validateSignatures()` call. It carries nothing to read.                                            |
+| `certificate` | The certificate that signed (DER).                                                                                                           |
+| `candidates`  | Every other certificate at hand (DER): the signature's, the file's, and any fetched since.                                                   |
 
 It answers with `anchors`, and with `missing`: the sources that
 [couldn't answer](#when-a-source-cant-answer). Each anchor says:
@@ -1543,6 +1547,13 @@ It answers with `anchors`, and with `missing`: the sources that
   first request that you have nothing.
 - **Answer with everything, or with what could matter.** A source with a handful of anchors
   can ignore the request. A large one uses it to answer with the few that could end this path.
+- **One check can be answered from one version.** A source that changes while a check runs,
+  such as a list that is refreshed, can keep what it used for a `check` and answer that
+  check's later requests from it. Keep it in a `WeakMap` keyed by `check`, so it goes with the
+  check.
+- **The time a document claims is never `at`.** A source that allows something only for a time
+  a trusted timestamp proves reads `atKind`: `'timestamp'` is such a time, and `'now'` is the
+  present, also when a signature has no trusted timestamp.
 - **Your filtering isn't taken on trust.** Each anchor's `uses`, `signers`, `policies` and
   `periods` are checked again, against the signature.
 - **Don't drop an anchor because it has expired today.** A signature is

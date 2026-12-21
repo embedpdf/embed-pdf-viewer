@@ -47,13 +47,15 @@ export interface Judged {
 /**
  * Judge the certificates behind every reading at `requested`: each timestamp's authority, then
  * each signer. Under `earliest-timestamp` a certificate is judged at the earliest trusted
- * timestamp that covers what it signed.
+ * timestamp that covers what it signed. `trustCheck` is the object every request of this check
+ * carries to the port.
  */
 export async function judge(
   readings: readonly Reading[],
   trust: TrustPort | null,
   pool: ValidationPool,
   requested: ValidationTime | typeof EARLIEST,
+  trustCheck: object,
 ): Promise<Judged> {
   const earliest = requested.kind === 'earliest-timestamp';
   /** The document timestamps trusted so far, with the revision each one sealed. */
@@ -78,7 +80,9 @@ export async function judge(
   for (const reading of documentTimestamps) {
     const covered = coveredBy(reading.signature.revisionIndex);
     const at = covered ? timestampTime(covered.genTime) : NOW;
-    const token = reading.token ? await judgeToken(reading.token, trust, at, pool) : null;
+    const token = reading.token
+      ? await judgeToken(reading.token, trust, at, pool, trustCheck)
+      : null;
     const timestamp = token?.verdict ?? null;
     const revisionIndex = reading.signature.revisionIndex;
     const time = token && reading.integrity === 'valid' ? provenTimeOf(token) : null;
@@ -119,6 +123,7 @@ export async function judge(
           trust,
           covered ? timestampTime(covered.genTime) : NOW,
           pool,
+          trustCheck,
           reading.internal?.certificates,
         ),
       );
@@ -140,7 +145,7 @@ export async function judge(
         : NOW
       : appliedValidationTime(requested as ValidationTime);
     const chain: ChainJudgement = reading.internal
-      ? await validateChainAmong(reading.internal, trust, at, pool.certificates)
+      ? await validateChainAmong(reading.internal, trust, at, pool.certificates, trustCheck)
       : // Nothing to judge: the signature's certificates can't be read.
         { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
     // Asked along every path that holds, also for a signer refused for its own certificate.
@@ -422,6 +427,7 @@ export async function judgeToken(
   trust: TrustPort | null,
   at: AppliedValidationTime,
   pool: ValidationPool,
+  trustCheck: object,
   certificates: pkijs.Certificate[] = [],
 ): Promise<JudgedToken> {
   const genTime = check.info ? check.info.genTime.toISOString() : null;
@@ -440,6 +446,7 @@ export async function judgeToken(
       token: check.token,
       certificates: [...certificates, ...pool.certificates],
       trust,
+      trustCheck,
       at,
       genTime: check.info.genTime,
     });
