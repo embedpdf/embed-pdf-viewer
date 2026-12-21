@@ -13,6 +13,26 @@
     "./server": "./src/server.ts",
     "./package.json": "./package.json"
   },
+  "publishConfig": {
+    "main": "./dist/index.js",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "import": "./dist/index.js",
+        "require": "./dist/index.cjs"
+      },
+      "./eu": {
+        "import": "./dist/eu.js",
+        "require": "./dist/eu.cjs"
+      },
+      "./server": {
+        "import": "./dist/server.js",
+        "require": "./dist/server.cjs"
+      },
+      "./package.json": "./package.json"
+    }
+  },
   "files": [
     "dist"
   ],
@@ -24,7 +44,6 @@
   },
   "dependencies": {
     "@embedpdf/core-signature": "workspace:*",
-    "@embedpdf/engine-core": "workspace:*",
     "asn1js": "^4.0.0",
     "pkijs": "^4.0.1"
   },
@@ -54,5 +73,12 @@
     "type": "git",
     "url": "git+https://github.com/embedpdf/embed-pdf-viewer.git",
     "directory": "packages/core/trust-lists"
+  },
+  "inlinedDependencies": {
+    "@noble/hashes": "2.4.0",
+    "@peculiar/utils": "4.1.0",
+    "asn1js": "4.0.0",
+    "bytestreamjs": "3.0.0",
+    "pkijs": "4.0.1"
   }
 }

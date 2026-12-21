@@ -1,0 +1,71 @@
+/**
+ * Where a server fetches each list from. The list of lists is at the address the Commission
+ * publishes; a country's list at the address a checked list of lists gives for it; a pivot
+ * file at an address the list of lists names, in the Commission's own directory only.
+ */
+import { pivotAddress } from '../eu/check';
+import { TSL } from '../eu/read-list';
+import { LIST_OF_LISTS } from '../names';
+import type { TrustListRecord } from '../snapshot';
+import { childrenNamed, parseXml, textOf } from '../xml/parse';
+import { RelayRefusal } from './fetch-public';
+
+/** The list of lists, as the Commission publishes it. */
+export const LIST_OF_LISTS_ADDRESS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
+
+/** Where the pivot files are: the Commission's directory, next to the list of lists. */
+const PIVOT_DIRECTORY = LIST_OF_LISTS_ADDRESS.slice(0, LIST_OF_LISTS_ADDRESS.lastIndexOf('/') + 1);
+
+/** The address of `territory`'s list, from a checked list of lists. */
+export function territoryAddress(listOfLists: TrustListRecord, territory: string): string {
+  const pointer = listOfLists.pointers.find(
+    (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
+  );
+  if (!pointer) {
+    throw new RelayRefusal(404, 'not-listed', `the list of lists names no list for ${territory}`);
+  }
+  return pointer.address;
+}
+
+/**
+ * The address of pivot file `sequence` among `uris`, the scheme addresses of a list of lists.
+ * They may be read from one not checked yet: the pivot files are what it is checked through,
+ * and each is checked itself.
+ */
+export function pivotFileAddress(uris: readonly string[], sequence: number): string {
+  const address = pivotAddress(uris, sequence);
+  if (!address?.startsWith(PIVOT_DIRECTORY)) {
+    throw new RelayRefusal(
+      404,
+      'not-listed',
+      `the list of lists names no pivot file ${sequence} in the Commission's directory`,
+    );
+  }
+  return address;
+}
+
+/** The scheme addresses of a list of lists, read without checking it. */
+export function schemeUrisOf(bytes: Uint8Array): string[] {
+  try {
+    const root = parseXml(bytes, { commentsAroundRoot: true }).root;
+    const information = childrenNamed(root, TSL, 'SchemeInformation')[0];
+    const holder = information && childrenNamed(information, TSL, 'SchemeInformationURI')[0];
+    return holder ? childrenNamed(holder, TSL, 'URI').map((uri) => (textOf(uri) ?? '').trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The sequence number a list gives itself, read without checking it, or null. */
+export function sequenceOf(bytes: Uint8Array): number | null {
+  try {
+    const root = parseXml(bytes, { commentsAroundRoot: true }).root;
+    if (root.namespace !== TSL || root.localName !== 'TrustServiceStatusList') return null;
+    const information = childrenNamed(root, TSL, 'SchemeInformation')[0];
+    const number = information && childrenNamed(information, TSL, 'TSLSequenceNumber')[0];
+    const text = number ? textOf(number)?.trim() : null;
+    return text && /^[1-9]\d{0,8}$/.test(text) ? Number(text) : null;
+  } catch {
+    return null;
+  }
+}

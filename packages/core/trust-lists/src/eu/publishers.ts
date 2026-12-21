@@ -1,11 +1,8 @@
 /**
  * Who may publish the European Union's list of lists, as the Official Journal of the European
- * Union printed it, and where the list is. These are the only certificates a release carries:
- * every other list is believed because a list signed by one of these says who signs it.
+ * Union printed it. These are the only certificates a release carries: every other list is
+ * believed because a list signed by one of these says who signs it.
  */
-
-/** The list of lists, as the Commission publishes it. */
-export const LIST_OF_LISTS_ADDRESS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
 
 /**
  * The notice that printed the certificates below: Official Journal C/2026/1944 of April 15

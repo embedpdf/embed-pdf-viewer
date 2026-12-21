@@ -57,11 +57,12 @@ export const GET = trustListRoute();
 ```
 
 It answers the last two parts of the request's path, so it works under any prefix. It decides
-itself where it goes: it takes the addresses from a list of lists whose signature it checked,
-asks only public addresses (also after a redirect), and refuses a name it doesn't know. It
-checks every list it fetches as the page will, keeps the last good one, and fetches again on a
-schedule of its own (`refreshSeconds`, an hour by default), because the publishers' own cache
-headers run from "never keep this" to 180 days.
+itself where it goes: it takes a country's address from a list of lists whose signature it
+checked, and a pivot file's from the Commission's own directory. It asks only public addresses
+(also after a redirect), and refuses a name it doesn't know. It checks the list of lists and
+each country's list as the page will, keeps the last good one, never gives one up for an older
+one, and fetches again on a schedule of its own (`refreshSeconds`, an hour by default), because
+the publishers' own cache headers run from "never keep this" to 180 days.
 
 The route doesn't protect the answer: the page checks every list again, and believes one only
 because of its publisher's signature. Where the bytes came from (your route, a cache, your own
@@ -72,29 +73,40 @@ signers and timestamp authorities your app checks are from. It never sees a cert
 signature or a document. To keep even that from it, load your countries up front, or all of
 them (`countries`, [below](#which-lists-a-check-loads)).
 
-| Option           | What it is                                                                                  | Default             |
-| :--------------- | :------------------------------------------------------------------------------------------ | :------------------ |
-| `fetch`          | The `fetch` the publishers are called with.                                                 | The global one      |
-| `lookup`         | Resolves a host name, so a name that leads to a private address is refused. `null` takes names at their word. | The runtime's resolver |
-| `maxBytes`       | The largest list it reads.                                                                  | 32 MiB              |
-| `timeoutMs`      | How long a publisher may take.                                                              | 30000               |
-| `refreshSeconds` | How often a list it holds is fetched again.                                                 | 3600                |
-| `publishers`     | More certificates (DER) allowed to sign the list of lists, see [Publishers](#publishers).   | None                |
-| `cache`          | Where it keeps the lists, for a server with several processes: `{ get(key), set(key, bytes) }`. | In memory       |
+| Option           | What it is                                                                                                                                                                     | Default                |
+| :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------- |
+| `fetch`          | The `fetch` the publishers are called with.                                                                                                                                    | The global one         |
+| `lookup`         | Resolves a host name, so a name that leads to a private address is refused. `null` takes names at their word.                                                                  | The runtime's resolver |
+| `maxBytes`       | The largest list it reads.                                                                                                                                                     | 32 MiB                 |
+| `timeoutMs`      | How long a publisher may take.                                                                                                                                                 | 30000                  |
+| `refreshSeconds` | How often a list it holds is fetched again.                                                                                                                                    | 3600                   |
+| `publishers`     | More certificates (DER) allowed to sign the list of lists, see [Publishers](#publishers).                                                                                      | None                   |
+| `cache`          | Where it also keeps each list it checked, by name: `{ get(key), set(key, bytes) }`. A process that starts while a publisher is down serves the copy from there, checked again. | None                   |
 
 It answers `200` with the list (or the digest as text), and otherwise JSON `{ reason, message }`:
-`400` for a name it doesn't know, `404` for a country the list of lists doesn't name, `502` when
-a publisher answered with an error or with a list that fails its check, and `504` when it didn't
-answer.
+
+| Status | `reason`          | When                                                             |
+| :----- | :---------------- | :--------------------------------------------------------------- |
+| `400`  | `bad-request`     | A name it doesn't know.                                          |
+| `404`  | `not-listed`      | A country or a pivot file the list of lists doesn't name.        |
+| `405`  | `bad-request`     | A request that isn't a `GET` or a `HEAD`.                        |
+| `502`  | `upstream-status` | The publisher answered with an error, or redirected too often.   |
+| `502`  | `not-allowed`     | The address, or a redirect, leads to a private or local address. |
+| `502`  | `too-large`       | The list is over `maxBytes`.                                     |
+| `502`  | `not-a-list`      | What came back fails the list's check.                           |
+| `504`  | `no-answer`       | The publisher didn't answer within `timeoutMs`.                  |
+
+Each refusal comes only when the route holds no good copy of that list: one it holds is served
+instead, until a newer one checks.
 
 ## Which lists a check loads
 
 A check loads the list of lists and the few national lists the signature needs, not all 31:
 
-| What is looked up                  | Whose list                                               |
-| :--------------------------------- | :------------------------------------------------------- |
-| The certificate that signed        | The country in the name of the certificate's _issuer_    |
-| A timestamp authority's            | The country in the authority's _own_ name                |
+| What is looked up           | Whose list                                            |
+| :-------------------------- | :---------------------------------------------------- |
+| The certificate that signed | The country in the name of the certificate's _issuer_ |
+| A timestamp authority's     | The country in the authority's _own_ name             |
 
 So a signature from Estonia with a timestamp from France loads `eu/EE` and `eu/FR`. That is the
 EU's own procedure (ETSI TS 119 615). Certificates write Greece as `GR` and the United Kingdom
@@ -107,11 +119,11 @@ euTrustedLists({ fetch: fetchTrustList, countries: ['EE', 'LV', 'LT'] });
 euTrustedLists({ fetch: fetchTrustList, countries: 'all' });
 ```
 
-| `countries`         | What is loaded                                                                                        |
-| :------------------ | :---------------------------------------------------------------------------------------------------- |
-| `'needed'`          | The default: the lists each check needs, when it needs them.                                         |
+| `countries`         | What is loaded                                                                                                                               |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'needed'`          | The default: the lists each check needs, when it needs them.                                                                                 |
 | A list of countries | Those, on the first check, and nothing else. A signer from another country reads `'unknown'`, with a `'not-loaded'` gap that names its list. |
-| `'all'`             | Every list, on the first check: about 33 MB the first time, and after that only the lists that change. |
+| `'all'`             | Every list, on the first check: about 33 MB the first time, and after that only the lists that change.                                       |
 
 Nothing loads before the first signature is checked. The code that reads lists is fetched then
 too, so a page that never checks a signature doesn't download it.
@@ -161,12 +173,13 @@ import type { TrustListCache, TrustListCopy } from '@embedpdf/core-trust-lists';
 
 const cache: TrustListCache = {
   read: async (list) => (await store.get(list)) ?? null,
-  keepNewer: (copy) => store.transaction(async (held) => {
-    const kept = held.get(copy.list);
-    if (kept && isNewer(kept, copy)) return kept;
-    held.put(copy.list, copy);
-    return copy;
-  }),
+  keepNewer: (copy) =>
+    store.transaction(async (held) => {
+      const kept = held.get(copy.list);
+      if (kept && isNewer(kept, copy)) return kept;
+      held.put(copy.list, copy);
+      return copy;
+    }),
 };
 ```
 
@@ -176,13 +189,13 @@ write would let the later write win, whichever list is newer. In IndexedDB that 
 `readwrite` transaction. A copy is newer when its `sequence` is higher, then when its `issuedAt`
 is later, then when its `refreshedAt` is.
 
-| `TrustListCopy` | What it is                                                         |
-| :-------------- | :----------------------------------------------------------------- |
-| `list`          | The list's name, such as `'eu/DE'`.                                |
+| `TrustListCopy` | What it is                                                             |
+| :-------------- | :--------------------------------------------------------------------- |
+| `list`          | The list's name, such as `'eu/DE'`.                                    |
 | `bytes`         | The list, as it was fetched. It is checked again each time it is used. |
-| `sequence`      | The list's own number. `null` when it has none.                    |
-| `issuedAt`      | When the list was issued (ISO 8601).                               |
-| `refreshedAt`   | When it was last fetched and found current (ISO 8601).             |
+| `sequence`      | The list's own number. `null` when it has none.                        |
+| `issuedAt`      | When the list was issued (ISO 8601).                                   |
+| `refreshedAt`   | When it was last fetched and found current (ISO 8601).                 |
 
 **What none of this can do.** A valid signature doesn't say that a newer list exists. A route
 can keep serving a list that hasn't run out, and a page that starts with an empty cache can't
@@ -227,27 +240,27 @@ doesn't answer it.
 
 A signer trusted through a list has a `trustedThrough` of the kind `'eu-trusted-list'`:
 
-| Field              | What it is                                                                   |
-| :----------------- | :--------------------------------------------------------------------------- |
-| `name`             | The provider and the country, to show as it is.                              |
-| `country`          | The country of the list, as the lists write it (`'EL'` for Greece).          |
-| `provider`         | The provider's name, in English when the list gives one.                     |
-| `service`          | The service's name, in English when the list gives one.                      |
-| `serviceType`      | What the service is, as the list says it (a URI).                            |
+| Field              | What it is                                                                                                            |
+| :----------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `name`             | The provider and the country, to show as it is.                                                                       |
+| `country`          | The country of the list, as the lists write it (`'EL'` for Greece).                                                   |
+| `provider`         | The provider's name, in English when the list gives one.                                                              |
+| `service`          | The service's name, in English when the list gives one.                                                               |
+| `serviceType`      | What the service is, as the list says it (a URI).                                                                     |
 | `publisherChecked` | Whether this code checked the list's signature. `false` for a [snapshot your server served](#checked-on-your-server). |
-| `issuedAt`         | When the list was issued (ISO 8601).                                         |
-| `refreshedAt`      | When it was last fetched and found current (ISO 8601).                       |
+| `issuedAt`         | When the list was issued (ISO 8601).                                                                                  |
+| `refreshedAt`      | When it was last fetched and found current (ISO 8601).                                                                |
 
 ### When a list can't be used
 
 A list that can't be used gives one gap, in `trustGaps`, with a source of the kind `'other'`
 named after it, such as `'EU trusted list (DE)'` or `'EU list of trusted lists'`:
 
-| `reason`           | What happened                                                                            |
-| :----------------- | :--------------------------------------------------------------------------------------- |
-| `'not-loaded'`     | The list couldn't be fetched, or `countries` leaves it out.                              |
-| `'out-of-date'`    | It is past its next update, and no newer one could be fetched.                           |
-| `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it signed it.           |
+| `reason`           | What happened                                                                                                              |
+| :----------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| `'not-loaded'`     | The list couldn't be fetched, or `countries` leaves it out.                                                                |
+| `'out-of-date'`    | It is past its next update, and no newer one could be fetched.                                                             |
+| `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it signed it.                                             |
 | `'not-understood'` | It is signed in a way this version doesn't check, or, for one service, it carries a restriction this version doesn't read. |
 
 A gap for the list of lists stands for every country. A gap for a country's list stands only for
@@ -286,11 +299,11 @@ same `countries`, `refreshSeconds` and `outOfDateAllowed`. Serve one file per li
 A snapshot carries no signature of its own. Serving one, your server vouches for it as it vouches
 for your code, and the verdict says so with `publisherChecked: false`.
 
-| `readEuTrustedLists()` option | What it is                                                      | Default |
-| :---------------------------- | :-------------------------------------------------------------- | :------ |
-| `fetch`                       | Gets a list by its name, as for `euTrustedLists()`.             |         |
-| `countries`                   | `'all'`, or the countries to read.                              | `'all'` |
-| `publishers`                  | More certificates allowed to sign the list of lists.            | None    |
+| `readEuTrustedLists()` option | What it is                                           | Default |
+| :---------------------------- | :--------------------------------------------------- | :------ |
+| `fetch`                       | Gets a list by its name, as for `euTrustedLists()`.  |         |
+| `countries`                   | `'all'`, or the countries to read.                   | `'all'` |
+| `publishers`                  | More certificates allowed to sign the list of lists. | None    |
 
 A list that can't be read is left out of `lists`, and named in `failed`, with the same reasons as
 a gap.
@@ -369,13 +382,13 @@ const trust = euTrustedLists({
 });
 ```
 
-| Service       | What it is                                                                         | Left out                     |
-| :------------ | :--------------------------------------------------------------------------------- | :--------------------------- |
-| `country`     | The list it is on, as the lists write it (`'EL'`, `'UK'`).                         |                              |
-| `provider`    | The provider's name.                                                               |                              |
-| `name`        | The service's name.                                                                | The certificate's name       |
-| `type`        | `'CA/QC'`, `'TSA/QTST'`, or another service type (a URI).                          |                              |
-| `certificate` | The service's certificate (DER).                                                   |                              |
+| Service       | What it is                                                                                                               | Left out                                                     |
+| :------------ | :----------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------- |
+| `country`     | The list it is on, as the lists write it (`'EL'`, `'UK'`).                                                               |                                                              |
+| `provider`    | The provider's name.                                                                                                     |                                                              |
+| `name`        | The service's name.                                                                                                      | The certificate's name                                       |
+| `type`        | `'CA/QC'`, `'TSA/QTST'`, or another service type (a URI).                                                                |                                                              |
+| `certificate` | The service's certificate (DER).                                                                                         |                                                              |
 | `records`     | Its dated records, oldest first: `{ from, status?, for? }`, with `for` naming `'signatures'`, `'seals'` or `'websites'`. | One granted record from 2016-07-01, for signatures and seals |
 
 `country` puts the country in the authority's own name, which is how a check picks the list:
@@ -385,11 +398,11 @@ holds every file by its name, to serve from a route of your own.
 
 ## Options
 
-| `euTrustedLists()` option | What it is                                                                       | Default            |
-| :------------------------ | :------------------------------------------------------------------------------- | :----------------- |
-| `fetch`                   | Gets a list by its name: `(list) => Promise<Uint8Array>`.                        |                    |
-| `cache`                   | Where lists are kept between checks, see [The cache](#the-cache).                | In memory          |
+| `euTrustedLists()` option | What it is                                                                                  | Default    |
+| :------------------------ | :------------------------------------------------------------------------------------------ | :--------- |
+| `fetch`                   | Gets a list by its name: `(list) => Promise<Uint8Array>`.                                   |            |
+| `cache`                   | Where lists are kept between checks, see [The cache](#the-cache).                           | In memory  |
 | `countries`               | `'needed'`, a list of countries, or `'all'`, see [Which lists](#which-lists-a-check-loads). | `'needed'` |
-| `refreshSeconds`          | How often a kept list is checked for a newer one.                                | 86400              |
-| `outOfDateAllowed`        | Keep a national list past its next update for a time a trusted timestamp proves. | `false`            |
-| `publishers`              | More certificates (DER) allowed to sign the list of lists.                       | None               |
+| `refreshSeconds`          | How often a kept list is checked for a newer one.                                           | 86400      |
+| `outOfDateAllowed`        | Keep a national list past its next update for a time a trusted timestamp proves.            | `false`    |
+| `publishers`              | More certificates (DER) allowed to sign the list of lists.                                  | None       |
