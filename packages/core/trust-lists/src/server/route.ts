@@ -18,7 +18,7 @@ export interface TrustListRouteOptions {
    * refused. Default: the runtime's resolver where it has one. `null` takes names at their word.
    */
   lookup?: HostLookup | null;
-  /** The largest list it reads, in bytes. Default 32 MiB. */
+  /** The largest list it reads, in bytes. Default 16 MiB. */
   maxBytes?: number;
   /** How long a publisher may take, in milliseconds. Default 30000. */
   timeoutMs?: number;

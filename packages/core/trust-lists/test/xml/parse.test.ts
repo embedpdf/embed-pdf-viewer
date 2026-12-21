@@ -104,6 +104,17 @@ describe('the parser refuses what no trusted list holds', () => {
     );
   });
 
+  test('more than 16 MiB, before any of it is read', () => {
+    const sized = (size: number) => {
+      const document = new Uint8Array(size).fill(0x20);
+      document.set(bytes('<a>'), 0);
+      document.set(bytes('</a>'), size - 4);
+      return document;
+    };
+    expect(parseXml(sized(16 * 1024 * 1024)).elements).toBe(1);
+    expect(() => parseXml(sized(16 * 1024 * 1024 + 1))).toThrow(/over 16777216 bytes/);
+  });
+
   test('more elements than its limit, however small each is', () => {
     expect(parse(`<r>${'<a/>'.repeat(249_999)}</r>`).elements).toBe(250_000);
     expect(() => parse(`<r>${'<a/>'.repeat(250_000)}</r>`)).toThrow(/more than 250000 elements/);
