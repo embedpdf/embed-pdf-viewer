@@ -244,9 +244,12 @@ status from a given time. Each record becomes one trusted certificate, for its o
 - **The other kinds of service** a country lists vouch for nobody.
 
 The time a record's status started, up to the next record, is the period in which its
-certificate counts. A list gives a service's records newest first. A service whose records are
-out of order, or has two with the same start, vouches for nobody, as the EU's procedure says, and
-is a `'not-understood'` gap where it could matter: its records are never sorted. A signature is judged at its [timestamp](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at)
+certificate counts. A list gives a service's records newest first: the current entry, then its
+history. A service whose records are out of order, or whose history has two records with the
+same start, vouches for nobody, and is a `'not-understood'` gap where it could matter: its
+records are never sorted. That rule is ETSI's, requirement PRO-4.3.4-03A of ETSI TS 119 615. The
+newest history record may start when the current entry does: the current entry is then the one
+in force. A signature is judged at its [timestamp](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at)
 when it has a trusted one, so a provider withdrawn since still vouches for a signature it made
 while it was granted.
 

@@ -223,6 +223,32 @@ describe('a snapshot read on a server', () => {
     ]);
   });
 
+  test('a current entry that starts when the newest history record does is no gap', async () => {
+    const sameStart: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((list) =>
+        list.list === 'eu/EE'
+          ? {
+              ...list,
+              services: list.services.map((service) => ({
+                ...service,
+                records: [
+                  service.records[0]!,
+                  {
+                    ...service.records[0]!,
+                    status: 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn',
+                  },
+                ],
+              })),
+            }
+          : list,
+      ),
+    };
+    const verdict = await verdictFor(trustList(sameStart), signer, estonian);
+    expect(verdict.status).toBe('trusted');
+    expect(verdict.gaps).toEqual([]);
+  });
+
   test('of another version is refused', () => {
     expect(() => readSnapshot({ ...snapshot, version: 2 })).toThrow(/version 2/);
     expect(() => trustList({ ...snapshot, version: 2 } as unknown as TrustListSnapshot)).toThrow();

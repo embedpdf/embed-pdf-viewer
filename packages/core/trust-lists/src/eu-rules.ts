@@ -59,6 +59,8 @@ export function countingRecords(service: TrustServiceRecord): CountingRecord[] {
     if (record.notUnderstood.length > 0) return;
     // The list gives the current entry first, then its history, newest first.
     const until = index === 0 ? null : service.records[index - 1]!.from;
+    // A history record that starts when the current entry does is never in force.
+    if (until !== null && record.from >= until) return;
     if (record.type === QUALIFIED_CERTIFICATES) {
       const forSigning =
         record.additionalInformation.includes(FOR_SIGNATURES) ||
@@ -97,15 +99,18 @@ function recordPeriods(
 }
 
 /**
- * The first record of `service` that doesn't start before the one listed above it, or null.
- * The list gives the current entry first, then its history, newest first; a service whose
- * history is out of order, or has two records with the same start, vouches for nobody, and is
- * never sorted (ETSI TS 119 615, clause 4.3.4).
+ * The first record of `service` out of order, or null. The list gives the current entry first,
+ * then its history, newest first: a record that starts after the one above it, or a history
+ * record that starts when the history record above it does, is out of order, and the service
+ * vouches for nobody; its records are never sorted (ETSI TS 119 615, clause 4.3.4). The newest
+ * history record may start when the current entry does: the current entry is then the one in
+ * force, and that history record never is.
  */
 export function misorderedRecord(service: TrustServiceRecord): TrustServiceStatusRecord | null {
   for (let index = 1; index < service.records.length; index++) {
     const record = service.records[index]!;
-    if (record.from >= service.records[index - 1]!.from) return record;
+    const above = service.records[index - 1]!.from;
+    if (record.from > above || (record.from === above && index > 1)) return record;
   }
   return null;
 }
