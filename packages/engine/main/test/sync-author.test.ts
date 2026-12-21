@@ -369,7 +369,9 @@ test('a later edit arriving before the create uses the captured identity and sco
   expect((await doc.sync.snapshot()).records).toEqual([]);
   const result = await clientSync(doc).apply(change, { author: alice });
   expect(result.applied).toEqual([edited]);
-  expect(result.dropped).toEqual([{ record: forged, reason: 'permission-denied' }]);
+  expect(result.dropped).toEqual([
+    { record: forged, reason: 'permission-denied', authorId: 'bob' },
+  ]);
   expect(await shownAt(doc, file.page, encodeSyncKey(record.key))).toMatchObject({
     contents: 'moderated',
     userId: 'alice',
@@ -608,7 +610,9 @@ test('one batch can reject a forged edit and commit an authorized create', async
     { author: bob },
   );
   expect(result.applied).toEqual([allowed]);
-  expect(result.dropped).toEqual([{ record: denied, reason: 'permission-denied' }]);
+  expect(result.dropped).toEqual([
+    { record: denied, reason: 'permission-denied', authorId: 'bob' },
+  ]);
   expect(
     sortedSnapshot(await doc.sync.snapshot()).records.map((r) => [
       r.data?.contents,

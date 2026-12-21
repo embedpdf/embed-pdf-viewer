@@ -133,7 +133,9 @@ test('a checked record without room to wait is reported only as a drop of the su
     author: editor,
     limits: { ...DEFAULT_BUNDLE_LIMITS, manifestBytes: 1 },
   });
-  expect(plan.result.dropped).toEqual([{ record: reply, reason: 'waiting-full' }]);
+  expect(plan.result.dropped).toEqual([
+    { record: reply, reason: 'waiting-full', authorId: 'editor' },
+  ]);
   expect(plan.result.superseded).toEqual([]);
   expect(plan.accepted.size).toBe(0);
   store.commit(plan);

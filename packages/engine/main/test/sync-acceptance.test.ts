@@ -271,7 +271,7 @@ describe('transferring resources that wait for a parent', () => {
       const before = await sync.snapshot();
       nextLimits = { bundleBytes: 16 * 1024 };
       expect((await sync.apply(second!, { author })).dropped).toEqual([
-        { record: second!.records[0], reason: 'waiting-full' },
+        { record: second!.records[0], reason: 'waiting-full', authorId: 'from' },
       ]);
       expect(await sync.snapshot()).toEqual(before);
       nextLimits = { bundleBytes: 16 * 1024 };
@@ -287,7 +287,7 @@ describe('transferring resources that wait for a parent', () => {
       await replay.apply(before);
       nextLimits = { bundleBytes: 16 * 1024 };
       expect((await replay.apply(second!, { author })).dropped).toEqual([
-        { record: second!.records[0], reason: 'waiting-full' },
+        { record: second!.records[0], reason: 'waiting-full', authorId: 'from' },
       ]);
       nextLimits = { bundleBytes: 16 * 1024 };
       expect((await replay.apply(second!)).waiting).toHaveLength(1);

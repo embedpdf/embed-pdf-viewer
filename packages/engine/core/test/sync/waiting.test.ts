@@ -38,7 +38,8 @@ const writer = (userId: string, namePrefix?: string): SyncAuthorContext => ({
 const ana = writer('Ana');
 const ben = writer('Ben');
 const carol = writer('Carol');
-const full = (record: SyncRecord) => [{ record, reason: 'waiting-full' }];
+const full = (authorId: string, ...records: SyncRecord[]) =>
+  records.map((record) => ({ record, reason: 'waiting-full', authorId }));
 const file = (name: string, id: ResourceId, n = 1): SyncRecord => ({
   ...row(name, 'later', n),
   resources: { file: id },
@@ -73,7 +74,7 @@ describe('admitting a checked wait', () => {
     try {
       const result = send(ana, independent, ...edits, move, child);
       expect(result.applied).toEqual([independent, child]);
-      expect(result.dropped).toEqual([...edits, move].flatMap(full));
+      expect(result.dropped).toEqual(full('Ana', ...edits, move));
       expect(device.state.waiting.size).toBe(names.length);
       expect(standing('visible')?.rev.n).toBe(1);
       expect(standing('reply-63')?.rev.n).toBe(1);
@@ -96,7 +97,7 @@ describe('admitting a checked wait', () => {
       const receive = vi.spyOn(SyncPlanner.prototype, 'receive');
       try {
         const result = send(ana, independent, ...edits, usable);
-        expect(result.dropped).toEqual([...edits, usable].flatMap(full));
+        expect(result.dropped).toEqual(full('Ana', ...edits, usable));
         expect(result.applied).toEqual([independent]);
         expect(standing('one')).toBeUndefined();
         expect(receive.mock.calls.length).toBeLessThanOrEqual(4 * edits.length);
@@ -124,7 +125,7 @@ describe('admitting a checked wait', () => {
       try {
         const result = send(ana, ...message);
         expect(finish).toHaveBeenCalledTimes(2);
-        expect(result.dropped).toEqual(message.flatMap(full));
+        expect(result.dropped).toEqual(full('Ana', ...message));
         expect(result.applied).toEqual([]);
         expect(standing(names[0]!)?.rev.n).toBe(1);
       } finally {
@@ -154,9 +155,9 @@ describe('admitting a checked wait', () => {
       expect(result.dropped).toHaveLength(3);
       expect(result.dropped).toEqual(
         expect.arrayContaining([
-          { record: invalid, reason: 'invalid-revision' },
-          { record: denied, reason: 'permission-denied' },
-          ...full(move),
+          { record: invalid, reason: 'invalid-revision', authorId: 'Ana' },
+          { record: denied, reason: 'permission-denied', authorId: 'Ana' },
+          ...full('Ana', move),
         ]),
       );
       expect(result.superseded).toEqual([prior]);
@@ -177,10 +178,10 @@ describe('admitting a checked wait', () => {
     send(ben, row('one', 'missing'), row('two', 'missing'), row('three', 'missing'));
     const move = row('b:note', 'missing');
     const early = send(ben, move);
-    expect(early.dropped).toEqual(full(move));
+    expect(early.dropped).toEqual(full('Ben', move));
     expect(device.state.unconfirmed.size).toBe(1);
     expect(send(ben, row('b:note')).dropped).toEqual([
-      { record: edit, reason: 'permission-denied' },
+      { record: edit, reason: 'permission-denied', authorId: 'Ana' },
     ]);
     expect(device.state.unconfirmed.size).toBe(0);
   });
@@ -204,7 +205,7 @@ describe('admitting a checked wait', () => {
     const shorter = chain.slice(0, 7);
     expect(send(ana, visible, ...shorter)).toMatchObject({
       applied: [visible],
-      dropped: shorter.flatMap(full),
+      dropped: full('Ana', ...shorter),
     });
   });
 
@@ -219,7 +220,7 @@ describe('admitting a checked wait', () => {
     }));
     expect(send(ana, ...larger, small)).toMatchObject({
       waiting: [],
-      dropped: [...larger, small].flatMap(full),
+      dropped: full('Ana', ...larger, small),
     });
     expect(standing('one')).toBeUndefined();
   });
@@ -233,7 +234,7 @@ describe('admitting a checked wait', () => {
     const large = { ...row('one', 'missing', 2), data: { ...small.data!, contents: 'larger' } };
     expect(send(ana, small, other, large)).toMatchObject({
       waiting: [other],
-      dropped: [small, large].flatMap(full),
+      dropped: full('Ana', small, large),
     });
   });
 
@@ -277,7 +278,7 @@ describe('admitting a checked wait', () => {
         send(author, row(prefix + '1', 'later'), row(prefix + '2', 'later')).waiting,
       ).toHaveLength(2);
       const extra = row(prefix + '3', 'later');
-      expect(send(author, extra).dropped).toEqual(full(extra));
+      expect(send(author, extra).dropped).toEqual(full(prefix, extra));
     }
     const reply = row('reply', 'parent');
     expect(send(carol, reply).waiting).toEqual([reply]);
@@ -297,7 +298,7 @@ describe('admitting a checked wait', () => {
     send(ana, row('owned', 'lost', 2));
     expect(standing('owned')?.data).toMatchObject({ userId: 'Ben', modifiedBy: 'Ana' });
     const extra = { ...row('new:extra', 'lost'), rev: { n: 1, session: 'another' } };
-    expect(send(writer('Ana', 'new:'), extra).dropped).toEqual(full(extra));
+    expect(send(writer('Ana', 'new:'), extra).dropped).toEqual(full('Ana', extra));
     expect(send(ben, extra).waiting).toEqual([extra]);
     send(ana, deleted('owned', 3));
     expect(send(ana, row('other', 'absent')).waiting).toHaveLength(1);
@@ -312,14 +313,14 @@ describe('admitting a checked wait', () => {
       const extra = row('x' + reversed, 'lost');
       expect(send(ana, ...(reversed ? [child, parent] : [parent, child]), extra)).toMatchObject({
         applied: reversed ? [child, parent] : [parent, child],
-        dropped: full(extra),
+        dropped: full('Ana', extra),
       });
     }
     const within = row('within', 'lost');
     const over = row('over', 'lost');
     expect(send(ana, within, over, deleted('b'))).toMatchObject({
       waiting: [within],
-      dropped: full(over),
+      dropped: full('Ana', over),
     });
     expect(standing('over')).toBeUndefined();
     send(ana, row('lost'));
@@ -332,7 +333,7 @@ describe('admitting a checked wait', () => {
     send(ben, row('parent'));
     const move = row('parent', 'lost', 2);
     const child = row('child', 'parent');
-    expect(send(ana, move, child)).toMatchObject({ applied: [child], dropped: full(move) });
+    expect(send(ana, move, child)).toMatchObject({ applied: [child], dropped: full('Ana', move) });
     expect(standing('parent')?.rev.n).toBe(1);
     expect(device.shownKeys()).toEqual(['named:3:child', 'named:3:parent']);
   });
@@ -343,7 +344,7 @@ describe('admitting a checked wait', () => {
     send(ben, row('parent'), row('child', 'parent'));
     const move = row('parent', 'lost', 2);
     const edit = row('child', 'parent', 2);
-    expect(send(ana, edit, move)).toMatchObject({ applied: [edit], dropped: full(move) });
+    expect(send(ana, edit, move)).toMatchObject({ applied: [edit], dropped: full('Ana', move) });
     expect(standing('child')?.rev.n).toBe(2);
   });
 
@@ -357,10 +358,10 @@ describe('admitting a checked wait', () => {
       cold.send(undefined, record);
     for (const { send, device } of [live, cold]) {
       const behindDelete = row('hidden', 'parent');
-      expect(send(carol, behindDelete).dropped).toEqual(full(behindDelete));
+      expect(send(carol, behindDelete).dropped).toEqual(full('Carol', behindDelete));
       expect(send(carol, row('a', 'absent'), row('b', 'a')).waiting).toHaveLength(2);
       const extra = row('extra', 'b');
-      expect(send(carol, extra).dropped).toEqual(full(extra));
+      expect(send(carol, extra).dropped).toEqual(full('Carol', extra));
       send(ben, row('parent', undefined, 3));
       expect(send(carol, behindDelete).applied).toEqual([behindDelete]);
       expect(device.state.unresolved.size).toBe(2);
@@ -376,7 +377,7 @@ describe('admitting a checked wait', () => {
     expect([...device.state.unresolved.keys()]).toEqual(['named:3:b']);
     expect(send(carol, row('a', 'c'), row('c', 'a')).waiting).toHaveLength(2);
     const extra = row('extra', 'missing');
-    expect(send(carol, extra).dropped).toEqual(full(extra));
+    expect(send(carol, extra).dropped).toEqual(full('Carol', extra));
     send(ana, row('c', 'a', 2));
     expect([...device.state.unresolved.keys()]).toEqual(['named:3:b']);
     expect(send(carol, extra).waiting).toEqual([extra]);
@@ -400,7 +401,7 @@ describe('admitting a checked wait', () => {
     expect(device.state.waiting.size).toBe(2);
     expect(device.state.unresolved.size).toBe(1);
     const behind = popup('zz');
-    expect(send(ana, behind).dropped).toEqual(full(behind));
+    expect(send(ana, behind).dropped).toEqual(full('Ana', behind));
     const linked = popup('y', 'unknown');
     expect(send(carol, linked).waiting).toEqual([linked]);
     expect(device.state.unresolved.has('named:3:y')).toBe(true);
@@ -440,11 +441,11 @@ describe('admitting a checked wait', () => {
     expect(send(editor, candidate).waiting).toEqual([candidate]);
     expect(send(editor, structuredClone(candidate)).superseded).toHaveLength(1);
     const extra = row('a:extra', 'later');
-    expect(send(editor, extra).dropped).toEqual(full(extra));
+    expect(send(editor, extra).dropped).toEqual(full('Ana', extra));
     send(ben, row('b:note'));
     expect(standing('b:note')?.data).toMatchObject({ userId: 'Ben', modifiedBy: 'Ana' });
     expect(device.state.unconfirmed.size).toBe(0);
-    expect(send(editor, extra).dropped).toEqual(full(extra));
+    expect(send(editor, extra).dropped).toEqual(full('Ana', extra));
     send(ben, row('absent'));
     expect(send(editor, extra).waiting).toEqual([extra]);
   });
@@ -456,11 +457,11 @@ describe('admitting a checked wait', () => {
       author: { identity: { userId: 'Ana' }, namePrefix: 'a:', scope: ['annotations:update:self'] },
     };
     const tight = receiver({ manifestBytes: manifestBytesOf(candidate) });
-    expect(tight.send(editor, candidate).dropped).toEqual(full(candidate));
+    expect(tight.send(editor, candidate).dropped).toEqual(full('Ana', candidate));
     const { send, device } = receiver({ items: 1 });
     send(editor, candidate);
     expect(send(ben, row('b:note')).dropped).toEqual([
-      { record: candidate, reason: 'permission-denied' },
+      { record: candidate, reason: 'permission-denied', authorId: 'Ana' },
     ]);
     expect(device.state.waitingUsage.size).toBe(0);
   });
@@ -475,7 +476,7 @@ describe('admitting a checked wait', () => {
     const same = row('one', 'later', 2);
     expect(send(ana, same).waiting).toEqual([same]);
     const larger = { ...row('one', 'later', 3), data: { ...same.data!, contents: 'éé' } };
-    expect(send(ana, larger).dropped).toEqual(full(larger));
+    expect(send(ana, larger).dropped).toEqual(full('Ana', larger));
     expect(standing('one')?.rev.n).toBe(2);
     send(ana, deleted('one', 4));
     expect(standing('one')?.data).toBeNull();
@@ -490,17 +491,17 @@ describe('admitting a checked wait', () => {
     expect(receiver(exact).send(ana, record).waiting).toEqual([record]);
     for (const field of ['manifestBytes', 'bundleBytes'] as const) {
       expect(receiver({ ...exact, [field]: exact[field] - 1 }).send(ana, record).dropped).toEqual(
-        full(record),
+        full('Ana', record),
       );
     }
     const { send, standing, device } = receiver({ resources: 1, bundleBytes: 2 * size + 1000 });
     expect(send(ana, record, file('b', first)).waiting).toHaveLength(2);
     expect(send(ben, file('c', first)).waiting).toHaveLength(1);
     const replacement = file('a', second, 2);
-    expect(send(ana, replacement).dropped).toEqual(full(replacement));
+    expect(send(ana, replacement).dropped).toEqual(full('Ana', replacement));
     expect(standing('a')?.resources).toEqual(record.resources);
     send(ana, deleted('b'));
-    expect(send(ana, replacement).dropped).toEqual(full(replacement));
+    expect(send(ana, replacement).dropped).toEqual(full('Ana', replacement));
     send(ben, row('later'));
     expect(device.state.waitingReferences.size).toBe(0);
   });
@@ -510,7 +511,7 @@ describe('admitting a checked wait', () => {
     send(ana, file('a', first), file('b', first));
     send(ben, file('c', first));
     const replacement = file('a', second, 2);
-    expect(send(ana, replacement).dropped).toEqual(full(replacement));
+    expect(send(ana, replacement).dropped).toEqual(full('Ana', replacement));
     send(ana, deleted('b'));
     expect(send(ana, replacement).waiting).toEqual([replacement]);
     expect(device.state.waitingReferences.size).toBe(4);
