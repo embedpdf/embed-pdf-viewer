@@ -131,8 +131,12 @@ describe('the list of lists', () => {
 
   test('a list named for something that is not a country is not understood', async () => {
     const list = await listOfLists({
-      pointers: [{ territory: '../x', type: NATIONAL_LIST_TYPE, signers: [national.certificate] }],
+      pointers: [
+        { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+        { territory: '../x', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+      ],
     });
+    await expect(check(list)).rejects.toThrow('the list of lists names a list for "../x"');
     expect(await reason(check(list))).toBe('not-understood');
   });
 

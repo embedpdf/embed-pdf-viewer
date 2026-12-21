@@ -647,11 +647,13 @@ describe('a newer set of publishers', () => {
         sequence,
         pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] }],
       });
+    // Listed after the notice the route's set starts at, so its own check of the list of lists
+    // never walks it: only the number check stands between the name and the file.
     const routeServing = async (file: Uint8Array) =>
       routeOver(
         publishers(
           new Map([
-            [LOTL, await listOfLists({ schemeInformationUris: [pivot(401), PINNED_JOURNAL] })],
+            [LOTL, await listOfLists({ schemeInformationUris: [PINNED_JOURNAL, pivot(401)] })],
             [pivot(401), file],
           ]),
         ),
