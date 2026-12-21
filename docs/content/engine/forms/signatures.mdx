@@ -1327,7 +1327,7 @@ counts like a signature.
 | `persistedSummary`      | The worst `persistedSummary`: the saved file.                                                       |
 | `shownSummary`          | The worst `shownSummary`: the answer to show.                                                       |
 | `invalidationPredicted` | A save would make the document invalid: `summary` is `'invalid'` and `persistedSummary` isn't.      |
-| `decidedBy`             | The result `shownSummary` comes from: among the worst, the one signed first.                        |
+| `decidedBy`             | The result whose line the document's line repeats: the worst by its line, where one a save would invalidate reads worse than any that holds; among equal ones, the one signed first. |
 | `coverage`              | Whether the one signed last covers the whole file. See below.                                       |
 | `certification`         | The [certification](#certify-a-document)'s result, or `null` when the document isn't certified.     |
 
