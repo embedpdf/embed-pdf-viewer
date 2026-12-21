@@ -90,9 +90,12 @@ export function createRelay(options: RelayOptions): Relay {
     return promise;
   };
 
-  /** Fetch `name` again; the last good copy stands when that fails or gives an older list. */
+  /**
+   * Fetch `name` again; the last good copy stands when that fails or gives an older list, as
+   * long as it still checks.
+   */
   const refresh = async (name: string): Promise<Held> => {
-    const kept = held.get(name) ?? (await fromCache(name));
+    const kept = (await stillChecking(name)) ?? (await fromCache(name));
     try {
       const fresh = await fetchAndCheck(name);
       if (kept?.facts && fresh.facts && isOlderList(fresh.facts, kept.facts)) {
@@ -113,6 +116,22 @@ export function createRelay(options: RelayOptions): Relay {
       }
       failed.set(name, { error, at: Date.now() });
       throw error;
+    }
+  };
+
+  /**
+   * The copy held of `name`, checked again against what it is checked against now. One that no
+   * longer checks is dropped: it is not served, and it keeps no list out for being older.
+   */
+  const stillChecking = async (name: string): Promise<Held | null> => {
+    const kept = held.get(name);
+    if (!kept) return null;
+    try {
+      kept.facts = await check(name, kept.bytes);
+      return kept;
+    } catch {
+      held.delete(name);
+      return null;
     }
   };
 
