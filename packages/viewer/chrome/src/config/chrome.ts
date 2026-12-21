@@ -178,8 +178,7 @@ export const DEFAULT_LAYOUT: LayoutData = {
         style,
       ],
     },
-    // What the document's signatures add up to, as Acrobat's bar above the page: along main,
-    // after the mode bars, while the document has signatures.
+    // Opt-in signature status, along main after the mode bars.
     signatures: {
       place: { with: 'main' },
       start: [

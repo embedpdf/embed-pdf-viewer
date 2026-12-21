@@ -1,10 +1,6 @@
 /**
- * The line above the page: the `{ custom: 'signature-status' }` item of the `signatures` bar,
- * which says what the document's signatures and document timestamps add up to, as Acrobat's bar
- * does. It shows while its command, `signature:status`, does: while the document has signatures
- * and checking them is on. It reads the whole document's verdict from the signature plugin, by
- * the headline rule of both signature panels, so it never contradicts one. While a check is
- * running or failed it says so, as the signatures panel does, and keeps the last verdict hidden.
+ * The optional signature status bar. Keep the last verdict hidden while checking or after
+ * a failure, just as the signatures panel does.
  */
 import { useState } from 'react';
 import { useCommand } from '@embedpdf/react/commands';
@@ -96,27 +92,39 @@ export function SignatureStatus({ compact = false }: { compact?: boolean }) {
   // A failing command reports itself through the commands' onExecutionFailed.
   const openPanel = () => void status.run().catch(() => {});
 
+  // Keep the growing toolbar item independent of the intrinsic width of the translation.
+  // The message wraps in the space left by the actions.
   return (
     <WithTooltip content={{ label: words.join('. ') }}>
       {(tooltip) => (
         <div
           {...tooltip}
           data-epdf-document-verdict={headline ?? (failing ? 'failed' : 'checking')}
-          className="flex h-7 w-full min-w-0 select-none items-center gap-2 text-sm"
+          className={`flex min-h-7 w-full min-w-0 select-none items-center gap-2 text-sm ${compact ? '' : '[contain:inline-size]'}`}
         >
           <Icon name={icon} size={18} className={`shrink-0 ${tone}`} />
-          <span className={compact ? 'sr-only' : 'flex min-w-0 items-center gap-2'}>
+          <span
+            className={
+              compact
+                ? 'sr-only'
+                : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 whitespace-normal [overflow-wrap:anywhere]'
+            }
+          >
             {words.map((part, index) => (
               <span
                 key={part}
-                className={`truncate ${index === (certifier ? 1 : 0) ? `font-medium ${tone}` : 'text-fg-secondary'}`}
+                className={
+                  index === (certifier ? 1 : 0)
+                    ? `font-medium ${tone}`
+                    : 'text-fg-secondary truncate'
+                }
               >
                 {part}
               </span>
             ))}
           </span>
           {compact ? null : (
-            <span className="ms-auto flex shrink-0 items-center gap-3">
+            <span className="ms-auto flex max-w-[45%] flex-wrap items-center justify-end gap-x-3 gap-y-1 whitespace-normal [overflow-wrap:anywhere]">
               {failing ? (
                 <button
                   type="button"

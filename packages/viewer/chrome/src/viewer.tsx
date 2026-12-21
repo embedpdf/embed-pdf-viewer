@@ -138,7 +138,8 @@ export interface ViewerCustomization<AppState = any> {
   /**
    * What people can do in this viewer, everywhere at once: a feature (`annotations`) or a part
    * (`'annotations.highlight'`) on or off. One left out keeps its default: everything is on but
-   * `measurement`, `redaction`, `snapshots` and `'forms.building'`. A part wins over its feature.
+   * `measurement`, `redaction`, `snapshots`, `'forms.building'` and `'signatures.statusBar'`.
+   * A part wins over its feature. The signature status bar requires an explicit opt-in.
    * Follows its prop.
    */
   features?: Features;

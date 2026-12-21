@@ -11,7 +11,7 @@
  *
  * The line above the page says the same for the whole document, and says when something the
  * signature allows follows it. It names who certified a certified document, opens the
- * signatures panel, says when a check is still to come, and goes with `signatures.checking`.
+ * signatures panel and keeps the save warning visible while a caller checks the opened file.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -51,8 +51,7 @@ const MARK = readFileSync(
  * The viewer over the signature fixture, signing with a key a throwaway certificate authority
  * issued to "Test signer". The app trusts that authority unless `?trust=none`. With
  * `?withdrawn` it opens {@link withdrawnFixture} instead, and trusts the authority that
- * signed that one. `?certify` lets the first signature certify, and `?checking=off` turns the
- * `signatures.checking` feature off.
+ * signed that one. The fixture opts into the status bar unless `?defaults` is set.
  */
 const page = `<!doctype html><html><head><meta charset="utf-8">
 <title>unsaved edits and signatures</title>
@@ -77,7 +76,8 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
     target: '#viewer',
     src: withdrawn ? '/withdrawn.pdf' : bytes('${SIGNATURE_FIELD}'),
     theme: 'light',
-    ...(query.get('checking') === 'off' ? { features: { 'signatures.checking': false } } : {}),
+    ...(query.has('defaults') ? {} : { features: { 'signatures.statusBar': true } }),
+    ...(query.has('noPanel') ? { disable: ['panel:signatures'] } : {}),
     plugins: {
       signature: {
         signingKey: signer,
@@ -587,7 +587,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await tab.close();
     });
 
-    it('the line above the page says a check is still to come, and goes with signatures.checking', async () => {
+    it('the status bar hides the old result immediately after an edit', async () => {
       const tab = await open();
       await sign(tab);
       expect(await bar(tab)).toEqual(LINE.valid);
@@ -610,12 +610,108 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       );
       expect(await bar(tab)).toEqual(LINE.validChanged);
       await tab.close();
+    });
 
-      const off = await open('?checking=off');
-      await sign(off);
-      expect(await headlines(off)).toEqual(inBoth(SHOWN.valid));
-      expect(await bar(off)).toBeNull();
-      await off.close();
+    it('shows the bar only on request and leaves validation and the panel available', async () => {
+      const tab = await open('?defaults');
+      await sign(tab);
+      expect(await bar(tab)).toBeNull();
+      expect(await factsOf(tab)).toMatchObject({ summary: 'valid' });
+      await tab.evaluate(() => {
+        window.element.features = { signatures: true, 'signatures.checking': true };
+      });
+      expect(await bar(tab)).toBeNull();
+      await tab.evaluate(() => {
+        window.element.features = { 'signatures.checking': false, 'signatures.statusBar': true };
+      });
+      expect(await bar(tab)).toEqual(LINE.valid);
+      await tab.evaluate(() => {
+        window.element.features = {};
+      });
+      expect(await bar(tab)).toBeNull();
+      expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
+      await tab.close();
+    });
+
+    it('keeps the save warning when the app separately checks the opened file', async () => {
+      const tab = await open();
+      await sign(tab);
+      await addField(tab);
+      expect(await bar(tab)).toEqual(LINE.invalidOnceSaved);
+      const saved = await tab.evaluate(async () => {
+        const signature = window.element.viewer.get('signature');
+        return (await signature.validate({ until: 'persisted' }))[0].summary;
+      });
+      expect(saved).toBe('valid');
+      expect(await bar(tab)).toEqual(LINE.invalidOnceSaved);
+      // Downloading clears the dirty flag but leaves the same document open.
+      await tab.evaluate(async () => {
+        const { viewer } = window.element;
+        await viewer.documents.download();
+        await viewer.get('signature').validate({ until: 'persisted' });
+      });
+      expect(await bar(tab)).toEqual(LINE.invalidOnceSaved);
+      expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalidOnceSaved));
+      await reopen(tab);
+      expect(await bar(tab)).toEqual(LINE.invalid);
+      await tab.close();
+    });
+
+    it('keeps the verdict without an unusable button when the panel is disabled', async () => {
+      const tab = await open('?noPanel');
+      await sign(tab);
+      expect(await bar(tab)).toEqual(LINE.valid);
+      expect(
+        await tab.evaluate(
+          () =>
+            window.element.shadowRoot!.querySelector('[data-epdf-document-verdict] button') !==
+            null,
+        ),
+      ).toBe(false);
+      await tab.close();
+    });
+
+    it('fits the complete warning and panel button in a narrow viewer', async () => {
+      const tab = await open();
+      await sign(tab);
+      await addField(tab);
+      for (const [locale, width] of [
+        ['en', 320],
+        ['de', 375],
+        ['ar', 320],
+      ] as const) {
+        await tab.setViewportSize({ width, height: 760 });
+        await tab.evaluate(
+          async ({ locale, width }) => {
+            document.getElementById('viewer')!.style.width = width + 'px';
+            await window.element.viewer.get('i18n').setLocale(locale);
+            await document.fonts.ready;
+          },
+          { locale, width },
+        );
+        await frames(tab);
+        const line = tab
+          .locator('[data-epdf-document-verdict="invalid-once-saved"]:visible')
+          .first();
+        await line.waitFor({ timeout: 5000 });
+        const fits = await line.evaluate((element) => {
+          const button = element.querySelector('button');
+          const words = element.querySelector(':scope > span');
+          if (!button || !words) return false;
+          const bounds = element.closest('[data-bar]')!.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(words);
+          return [button.getBoundingClientRect(), ...range.getClientRects()].every(
+            (rect) =>
+              rect.left >= Math.max(bounds.left, 0) - 1 &&
+              rect.right <= Math.min(bounds.right, innerWidth) + 1 &&
+              rect.top >= bounds.top - 1 &&
+              rect.bottom <= bounds.bottom + 1,
+          );
+        });
+        expect(fits, locale).toBe(true);
+      }
+      await tab.close();
     });
   },
 );

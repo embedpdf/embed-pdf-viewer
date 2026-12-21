@@ -798,16 +798,17 @@ export const defaultCommands: CommandDefinition[] = [
         commandContext.tryGet(StampToken) != null && commandContext.tryGet(SignatureToken) != null,
     ),
   },
-  // The line above the page (`{ custom: 'signature-status' }`): it shows while the document has
-  // signatures, and opens their panel, which needs the stamp plugin too.
+  // The status stays visible even when the app makes the panel unavailable.
   {
     id: 'signature:status',
     labelKey: 'panels.signatures',
     icon: 'signature',
-    categories: ['signatures.checking'],
+    categories: ['signatures.statusBar'],
     ...togglesPanel('signatures'),
     enabled: (commandContext) =>
-      commandContext.tryGet(CommandsToken)?.hasCommand(panelCommandOf('signatures')) ?? false,
+      commandContext
+        .tryGet(CommandsToken)
+        ?.canExecute(panelCommandOf('signatures'), commandContext.documentId ?? undefined) ?? false,
     visible: (commandContext) =>
       (commandContext.tryGet(SignatureToken)?.listSignatures().length ?? 0) > 0,
   },

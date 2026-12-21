@@ -45,7 +45,13 @@ ${body}
 </body></html>`;
 
 /** What the commands plugin has off while the app says nothing: the features that start off. */
-const START_OFF = ['forms.building', 'redaction', 'measurement', 'snapshots'];
+const START_OFF = [
+  'forms.building',
+  'signatures.statusBar',
+  'redaction',
+  'measurement',
+  'snapshots',
+];
 
 /** The sync pages' connections: each says what it does, under the label it was made with. */
 const SYNC_AS = `window.heard = [];
@@ -271,7 +277,13 @@ describe('a running viewer follows its live config', () => {
 
     await tab.evaluate(() => (window.element.features = { search: false, measurement: true }));
     expect(await settings()).toEqual({
-      disabledCategories: ['forms.building', 'redaction', 'snapshots', 'search'],
+      disabledCategories: [
+        'forms.building',
+        'signatures.statusBar',
+        'redaction',
+        'snapshots',
+        'search',
+      ],
       disabledCommands: [],
     });
     expect(await shows('panel:search')).toBe(false);
