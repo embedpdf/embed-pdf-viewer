@@ -524,6 +524,7 @@ export async function judgeToken(
       certificates,
       pool,
       summary,
+      revocation.status,
     ),
   };
   if (sound) {
@@ -565,6 +566,7 @@ async function authorityQualification(
   certificates: pkijs.Certificate[],
   pool: ValidationPool,
   summary: TimestampVerdict['summary'],
+  revocation: RevocationVerdict,
 ): Promise<TimestampQualification | null> {
   if (!trust?.qualification || !check.token || !check.info) return null;
   const authority = check.token.parsed.signerCertificate;
@@ -580,7 +582,9 @@ async function authorityQualification(
     candidates,
     stampedAt: check.info.genTime.toISOString(),
   });
-  return answer?.use === 'timestamps' ? timestampQualificationOf(answer, summary) : null;
+  return answer?.use === 'timestamps'
+    ? timestampQualificationOf(answer, summary, revocation)
+    : null;
 }
 
 function timestampTime(stampedAt: string): AppliedValidationTime {

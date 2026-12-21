@@ -263,8 +263,10 @@ With the EU's lists among your sources, a qualified electronic signature or seal
 line of its own under **Signer**: "Qualified electronic signature" or "Qualified electronic
 seal". A qualified timestamp says "Qualified timestamp" under its time. Nothing shows for a
 signature that isn't qualified, or when the lists can't tell: most signatures aren't, and a line
-on each would read as a warning. [Qualified status](/docs/engine/forms/qualified-status) has
-how the answer is worked out.
+on each would read as a warning. The viewer asks nobody about revocation when it checks, so a
+signature shows as qualified only when the PDF carries revocation answers for it, as the ones the
+viewer seals with `revocation` set do. [Qualified status](/docs/engine/forms/qualified-status)
+has how the answer is worked out.
 
 After an edit or a change to `trust`, both panels hide previous results and show
 "Validating…". Edits in quick succession share one check after a short pause. Changing

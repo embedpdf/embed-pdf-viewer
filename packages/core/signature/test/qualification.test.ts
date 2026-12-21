@@ -34,6 +34,8 @@ import {
   signatureQualificationOf,
   timestampQualificationOf,
 } from '../src/qualification';
+import { createAuthorityRoot, createTimestampAuthorityIdentity } from './helpers/pki';
+import { buildTestToken } from './helpers/tokens';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixtures = resolve(here, '..', '..', '..', 'engine', 'main', 'test', 'fixtures');
@@ -112,14 +114,14 @@ const signerRequest: QualificationRequest = {
 
 describe("the signature's conclusion", () => {
   test('qualified: both summaries valid, the certificate qualified for one kind, the device qualified', () => {
-    expect(signatureQualificationOf(signerAnswer(), ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(signerAnswer(), ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'qualified',
       kind: 'signature',
       device: 'qualified',
       problem: null,
     });
     const seal = signerAnswer({ forSignatures: 'not-qualified', forSeals: 'qualified' });
-    expect(signatureQualificationOf(seal, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(seal, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'qualified',
       kind: 'seal',
     });
@@ -131,14 +133,14 @@ describe("the signature's conclusion", () => {
       ['valid', 'invalid'],
       ['invalid', 'invalid'],
     ] as const) {
-      expect(signatureQualificationOf(signerAnswer(), summaries)).toMatchObject({
+      expect(signatureQualificationOf(signerAnswer(), summaries, 'good')).toMatchObject({
         signature: 'not-qualified',
         problem: 'signature-invalid',
         kind: 'signature',
       });
     }
     const unknown = signerAnswer({ forSignatures: 'unknown', problem: 'list-inconsistent' });
-    expect(signatureQualificationOf(unknown, ['valid', 'invalid'])).toMatchObject({
+    expect(signatureQualificationOf(unknown, ['valid', 'invalid'], 'good')).toMatchObject({
       signature: 'not-qualified',
       problem: 'signature-invalid',
     });
@@ -150,7 +152,7 @@ describe("the signature's conclusion", () => {
       ['valid', 'indeterminate'],
       ['valid-untrusted', 'valid-untrusted'],
     ] as const) {
-      expect(signatureQualificationOf(signerAnswer(), summaries)).toMatchObject({
+      expect(signatureQualificationOf(signerAnswer(), summaries, 'good')).toMatchObject({
         signature: 'unknown',
         problem: 'signature-not-checked',
       });
@@ -163,7 +165,7 @@ describe("the signature's conclusion", () => {
       device: null,
       problem: 'not-a-qualified-certificate',
     });
-    expect(signatureQualificationOf(none, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(none, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'not-qualified',
       kind: null,
       device: null,
@@ -176,7 +178,7 @@ describe("the signature's conclusion", () => {
       device: null,
       problem: 'not-a-qualified-certificate',
     });
-    expect(signatureQualificationOf(website, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(website, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'not-qualified',
       kind: null,
     });
@@ -188,7 +190,7 @@ describe("the signature's conclusion", () => {
       device: null,
       problem: 'list-not-understood',
     });
-    expect(signatureQualificationOf(undecided, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(undecided, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'unknown',
       kind: null,
       problem: 'list-not-understood',
@@ -199,7 +201,7 @@ describe("the signature's conclusion", () => {
       device: null,
       problem: 'times-disagree',
     });
-    expect(signatureQualificationOf(seals, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(seals, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'unknown',
       problem: 'times-disagree',
     });
@@ -207,22 +209,36 @@ describe("the signature's conclusion", () => {
 
   test('a qualified certificate whose key was not in a qualified device: not qualified', () => {
     const answer = signerAnswer({ device: 'not-qualified' });
-    expect(signatureQualificationOf(answer, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(answer, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'not-qualified',
       kind: 'signature',
       problem: 'device-not-qualified',
     });
     const undecided = signerAnswer({ device: 'unknown', problem: 'list-inconsistent' });
-    expect(signatureQualificationOf(undecided, ['valid', 'valid'])).toMatchObject({
+    expect(signatureQualificationOf(undecided, ['valid', 'valid'], 'good')).toMatchObject({
       signature: 'unknown',
       problem: 'list-inconsistent',
+    });
+  });
+
+  test("valid, but nobody said its path wasn't withdrawn: undecided", () => {
+    expect(signatureQualificationOf(signerAnswer(), ['valid', 'valid'], 'unknown')).toMatchObject({
+      signature: 'unknown',
+      kind: 'signature',
+      problem: 'revocation-not-checked',
+    });
+    // An answer that already says no stays no.
+    const none = signerAnswer({ forSignatures: 'not-qualified', problem: 'not-granted' });
+    expect(signatureQualificationOf(none, ['valid', 'valid'], 'unknown')).toMatchObject({
+      signature: 'not-qualified',
+      problem: 'not-granted',
     });
   });
 });
 
 describe("a timestamp's conclusion", () => {
   test('qualified: a valid token from a qualified authority', () => {
-    expect(timestampQualificationOf(authorityAnswer('qualified'), 'valid')).toMatchObject({
+    expect(timestampQualificationOf(authorityAnswer('qualified'), 'valid', 'good')).toMatchObject({
       timestamp: 'qualified',
       authority: 'qualified',
       problem: null,
@@ -230,22 +246,35 @@ describe("a timestamp's conclusion", () => {
   });
 
   test('an invalid token is not qualified; one not checked is undecided', () => {
-    expect(timestampQualificationOf(authorityAnswer('qualified'), 'invalid')).toMatchObject({
-      timestamp: 'not-qualified',
-      problem: 'signature-invalid',
-    });
-    expect(timestampQualificationOf(authorityAnswer('qualified'), 'indeterminate')).toMatchObject({
+    expect(timestampQualificationOf(authorityAnswer('qualified'), 'invalid', 'good')).toMatchObject(
+      {
+        timestamp: 'not-qualified',
+        problem: 'signature-invalid',
+      },
+    );
+    expect(
+      timestampQualificationOf(authorityAnswer('qualified'), 'indeterminate', 'good'),
+    ).toMatchObject({
       timestamp: 'unknown',
       problem: 'signature-not-checked',
     });
   });
 
+  test("a valid token, but nobody said the authority's path wasn't withdrawn: undecided", () => {
+    expect(
+      timestampQualificationOf(authorityAnswer('qualified'), 'valid', 'unknown'),
+    ).toMatchObject({ timestamp: 'unknown', problem: 'revocation-not-checked' });
+    expect(
+      timestampQualificationOf(authorityAnswer('not-qualified', 'not-listed'), 'valid', 'unknown'),
+    ).toMatchObject({ timestamp: 'not-qualified', problem: 'not-listed' });
+  });
+
   test("the authority's answer when it isn't qualified", () => {
     expect(
-      timestampQualificationOf(authorityAnswer('not-qualified', 'not-listed'), 'valid'),
+      timestampQualificationOf(authorityAnswer('not-qualified', 'not-listed'), 'valid', 'good'),
     ).toMatchObject({ timestamp: 'not-qualified', problem: 'not-listed' });
     expect(
-      timestampQualificationOf(authorityAnswer('unknown', 'times-disagree'), 'valid'),
+      timestampQualificationOf(authorityAnswer('unknown', 'times-disagree'), 'valid', 'good'),
     ).toMatchObject({ timestamp: 'unknown', problem: 'times-disagree' });
   });
 });
@@ -525,6 +554,103 @@ describe('in the verdict', () => {
     expect(asked).toMatchObject({ atKind: 'timestamp', stampedAt: null });
     expect(Date.parse(asked.at)).toBe(Date.parse(stampedAt));
     for (const request of requests) expect(request.check).toBe(trustRequests[0]!.check);
+  });
+
+  test('a signer issued by a listed authority: qualified only with an answer that it was not withdrawn', async () => {
+    const ca = await createTestCertificateAuthority({
+      country: 'EE',
+      organization: 'Test provider',
+    });
+    const issued = await ca.issueSigner({
+      algorithm: 'ECDSA',
+      qcStatements: { compliance: true, types: ['signatures'], qscd: true },
+    });
+    const trust: TrustPort = {
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: [
+          {
+            certificate: ca.certificate,
+            uses: ['signatures'],
+            source: { kind: 'app', name: 'CA' },
+          },
+        ],
+        missing: [],
+      }),
+      qualification: async () => signerAnswer(),
+    };
+    const signed = await withDocument(base, async (doc) => {
+      await sign(doc, { field: FIELD, key: issued });
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(signed, async (doc) => {
+      const [unasked] = await validateSignatures(doc, { trust });
+      expect(unasked).toMatchObject({
+        summary: 'valid',
+        revocation: 'unknown',
+        qualification: { signature: 'unknown', problem: 'revocation-not-checked' },
+      });
+      const [asked] = await validateSignatures(doc, { trust, revocation: ca.revocation });
+      expect(asked).toMatchObject({
+        summary: 'valid',
+        revocation: 'good',
+        qualification: { signature: 'qualified', problem: null },
+      });
+      ca.revoke(issued, { at: new Date(Date.now() - 3600_000), reason: 'key-compromise' });
+      const [revoked] = await validateSignatures(doc, { trust, revocation: ca.revocation });
+      expect(revoked).toMatchObject({
+        summary: 'invalid',
+        qualification: { signature: 'not-qualified', problem: 'signature-invalid' },
+      });
+      // Without anyone to ask, the withdrawal isn't seen, and the signature isn't qualified.
+      const [unseen] = await validateSignatures(doc, { trust });
+      expect(unseen).toMatchObject({
+        summary: 'valid',
+        qualification: { signature: 'unknown', problem: 'revocation-not-checked' },
+      });
+    });
+  });
+
+  test('a document timestamp from an authority an issuer certified: qualified only with an answer about it', async () => {
+    const root = await createAuthorityRoot('the timestamp root');
+    const issuedAuthority = await createTimestampAuthorityIdentity('the issued authority', root);
+    const trust: TrustPort = {
+      anchors: async () => [],
+      trustAnchors: async (request) => ({
+        anchors:
+          request.use === 'timestamps'
+            ? [
+                {
+                  certificate: root.certificate,
+                  uses: ['timestamps'],
+                  source: { kind: 'app', name: 'Root' },
+                },
+              ]
+            : [],
+        missing: [],
+      }),
+      qualification: async () => authorityAnswer('qualified'),
+    };
+    const stamped = await withDocument(base, async (doc) => {
+      await sign(doc, {
+        field: FIELD,
+        kind: 'timestamp',
+        key: {
+          kind: 'cms',
+          sign: ({ digest, algorithm }) =>
+            buildTestToken({ digest, hash: algorithm, authority: issuedAuthority.signer }),
+        },
+      });
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(stamped, async (doc) => {
+      const [verdict] = await validateSignatures(doc, { trust });
+      expect(verdict!.timestamp).toMatchObject({
+        summary: 'valid',
+        revocation: 'unknown',
+        qualification: { timestamp: 'unknown', problem: 'revocation-not-checked' },
+      });
+    });
   });
 
   test('no source that answers: null', async () => {

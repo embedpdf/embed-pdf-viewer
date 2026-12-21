@@ -5,6 +5,7 @@
  * second answer beside trust, and trust never reads it.
  */
 import type { TrustRequest, TrustSource, TrustSourceGap } from './anchors';
+import type { RevocationVerdict } from './long-term';
 
 /** Each answer of the procedure. */
 export type QualifiedStatus = 'qualified' | 'not-qualified' | 'unknown';
@@ -20,6 +21,8 @@ export type QualifiedStatus = 'qualified' | 'not-qualified' | 'unknown';
  * - `device-not-qualified`: a qualified certificate whose key was not in a qualified device.
  * - `signature-invalid`: the signature, or a timestamp's token, is invalid.
  * - `signature-not-checked`: it is neither invalid nor valid: indeterminate, or not trusted.
+ * - `revocation-not-checked`: valid, but no answer says the certificates of its path, or of
+ *   the timestamp authority's, were not withdrawn at the time it is judged at.
  * - `source-unavailable`: a list it needs couldn't be used.
  * - `source-out-of-date`: the same, and every list that couldn't be used has run out.
  * - `list-inconsistent`: the list contradicts itself.
@@ -38,6 +41,7 @@ export type QualificationProblem =
   | 'device-not-qualified'
   | 'signature-invalid'
   | 'signature-not-checked'
+  | 'revocation-not-checked'
   | 'source-unavailable'
   | 'source-out-of-date'
   | 'list-inconsistent'
@@ -184,11 +188,13 @@ const SUMMARY_RANK: Record<Summary, number> = {
 /**
  * The signature's answer, from its certificate's and device's and from its summaries: the worse
  * of `summary` and `persistedSummary` counts, as a signature's headline never reads better than
- * the file that was opened.
+ * the file that was opened. Qualified needs `revocation` to be `good`: a certificate nobody
+ * vouched for at the time may have been withdrawn.
  */
 export function signatureQualificationOf(
   answer: SignerQualificationAnswer,
   summaries: readonly [Summary, Summary],
+  revocation: RevocationVerdict,
 ): SignatureQualification {
   const { certificate, device } = answer;
   const worst =
@@ -220,13 +226,20 @@ export function signatureQualificationOf(
   }
   if (device === 'not-qualified') return result('not-qualified', 'device-not-qualified');
   if (device !== 'qualified') return result('unknown', answer.problem ?? 'other');
-  return worst === 'valid' ? result('qualified', null) : result('unknown', 'signature-not-checked');
+  if (worst !== 'valid') return result('unknown', 'signature-not-checked');
+  return revocation === 'good'
+    ? result('qualified', null)
+    : result('unknown', 'revocation-not-checked');
 }
 
-/** A timestamp's answer, from its authority's and from the token's summary. */
+/**
+ * A timestamp's answer, from its authority's and from the token's summary. Qualified needs
+ * `revocation`, the authority's path's, to be `good`, as a signature's does.
+ */
 export function timestampQualificationOf(
   answer: AuthorityQualificationAnswer,
   summary: Summary,
+  revocation: RevocationVerdict,
 ): TimestampQualification {
   const { authority } = answer;
   const [timestamp, problem]: [QualifiedStatus, QualificationProblem | null] =
@@ -236,9 +249,11 @@ export function timestampQualificationOf(
         ? ['not-qualified', answer.problem ?? 'not-granted']
         : authority === 'unknown'
           ? ['unknown', answer.problem ?? 'other']
-          : summary === 'valid'
-            ? ['qualified', null]
-            : ['unknown', 'signature-not-checked'];
+          : summary !== 'valid'
+            ? ['unknown', 'signature-not-checked']
+            : revocation === 'good'
+              ? ['qualified', null]
+              : ['unknown', 'revocation-not-checked'];
   return {
     timestamp,
     authority,

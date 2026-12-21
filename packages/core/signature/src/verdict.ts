@@ -422,7 +422,9 @@ async function signerQualification(
     candidates,
     stampedAt: null,
   });
-  return answer?.use === 'signatures' ? signatureQualificationOf(answer, summaries) : null;
+  return answer?.use === 'signatures'
+    ? signatureQualificationOf(answer, summaries, judgement.revocation)
+    : null;
 }
 
 /**

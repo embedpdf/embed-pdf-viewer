@@ -85,15 +85,20 @@ was issued, and the procedure asks both answers to be the same. `forSignatures`,
   you opened, and the same goes for this claim.
 - **The certificate was qualified for one kind**, signatures or seals, at both times.
 - **Its key was in a qualified device** at the time judged.
+- **It wasn't withdrawn, by an answer that says so**: `revocation` is `'good'`, so an answer about
+  every certificate of its path speaks for the time judged. Answers the file carries count, and so
+  do your `revocation` source's. A certificate nobody was asked about may have been withdrawn, so
+  without them the signature is `'unknown'`.
 
-| The summaries      | The certificate                                                    | `device`          | `signature`       | `problem`                 |
-| :----------------- | :----------------------------------------------------------------- | :---------------- | :---------------- | :------------------------ |
-| either `'invalid'` | any                                                                | any               | `'not-qualified'` | `'signature-invalid'`     |
-| any other          | qualified for neither signatures nor seals                         | `null`            | `'not-qualified'` | the certificate's         |
-| any other          | qualified for one                                                  | `'not-qualified'` | `'not-qualified'` | `'device-not-qualified'`  |
-| both `'valid'`     | qualified for one                                                  | `'qualified'`     | `'qualified'`     | `null`                    |
-| any other          | qualified for one                                                  | `'qualified'`     | `'unknown'`       | `'signature-not-checked'` |
-| any other          | `'unknown'` for signatures or for seals, and qualified for neither |                   | `'unknown'`       | the certificate's         |
+| The summaries                             | The certificate                                                    | `device`          | `signature`       | `problem`                  |
+| :---------------------------------------- | :----------------------------------------------------------------- | :---------------- | :---------------- | :------------------------- |
+| either `'invalid'`                        | any                                                                | any               | `'not-qualified'` | `'signature-invalid'`      |
+| any other                                 | qualified for neither signatures nor seals                         | `null`            | `'not-qualified'` | the certificate's          |
+| any other                                 | qualified for one                                                  | `'not-qualified'` | `'not-qualified'` | `'device-not-qualified'`   |
+| both `'valid'`, `revocation` `'good'`     | qualified for one                                                  | `'qualified'`     | `'qualified'`     | `null`                     |
+| both `'valid'`, `revocation` not `'good'` | qualified for one                                                  | `'qualified'`     | `'unknown'`       | `'revocation-not-checked'` |
+| any other                                 | qualified for one                                                  | `'qualified'`     | `'unknown'`       | `'signature-not-checked'`  |
+| any other                                 | `'unknown'` for signatures or for seals, and qualified for neither |                   | `'unknown'`       | the certificate's          |
 
 `kind` is the kind the certificate is qualified for. A certificate qualified only for websites
 makes no qualified signature: `signature` is `'not-qualified'` and `kind` is `null`.
@@ -103,14 +108,14 @@ makes no qualified signature: `signature` is `'not-qualified'` and `kind` is `nu
 A timestamp's `qualification` says whether it is a qualified electronic timestamp: one from a
 qualified timestamp service whose status was granted.
 
-| Field                         | What it is                                                                            |
-| :---------------------------- | :------------------------------------------------------------------------------------ |
-| `timestamp`                   | `'qualified'` when the token's `summary` is `'valid'` and its authority is qualified. |
-| `authority`                   | Whether the authority was a granted qualified timestamp service, at both times.       |
-| `whenJudged`                  | `{ at, authority }`: at the time the authority is judged.                             |
-| `whenStamped`                 | `{ at, authority }`: at the time the token states, its `stampedAt`.                   |
-| `services`                    | The listed services the authority's certificate matches.                              |
-| `problem`, `warnings`, `gaps` | As for a signature.                                                                   |
+| Field                         | What it is                                                                                                           |
+| :---------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `timestamp`                   | `'qualified'` when the token's `summary` is `'valid'`, its `revocation` is `'good'`, and its authority is qualified. |
+| `authority`                   | Whether the authority was a granted qualified timestamp service, at both times.                                      |
+| `whenJudged`                  | `{ at, authority }`: at the time the authority is judged.                                                            |
+| `whenStamped`                 | `{ at, authority }`: at the time the token states, its `stampedAt`.                                                  |
+| `services`                    | The listed services the authority's certificate matches.                                                             |
+| `problem`, `warnings`, `gaps` | As for a signature.                                                                                                  |
 
 Qualified timestamps exist since July 1 2016: a time before is never qualified.
 
@@ -182,23 +187,24 @@ them can make an answer more qualified than the procedure does.
 `problem` says why `signature` (or `timestamp`) isn't `'qualified'`. Read a value you don't know
 as `'other'`.
 
-| Problem                         | `signature`       | When                                                                                                               |
-| :------------------------------ | :---------------- | :----------------------------------------------------------------------------------------------------------------- |
-| `'not-listed'`                  | `'not-qualified'` | No service of the kind asked for ends the certificate's path.                                                      |
-| `'not-granted'`                 | `'not-qualified'` | The service was withdrawn at the time, or its record isn't for this kind.                                          |
-| `'not-a-qualified-certificate'` | `'not-qualified'` | The certificate and the list make it qualified for neither signatures nor seals.                                   |
-| `'device-not-qualified'`        | `'not-qualified'` | A qualified certificate, but its key was not in a qualified device.                                                |
-| `'signature-invalid'`           | `'not-qualified'` | `summary` or `persistedSummary` is `'invalid'`; for a timestamp, the token's `summary`.                            |
-| `'signature-not-checked'`       | `'unknown'`       | Neither is `'invalid'`, and not both are `'valid'`.                                                                |
-| `'source-unavailable'`          | `'unknown'`       | A list it needs couldn't be used: see `gaps`.                                                                      |
-| `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                                        |
-| `'list-inconsistent'`           | `'unknown'`       | The list contradicts itself: two statuses, two providers, records out of order, qualifiers that can't go together. |
-| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it, or the list holds criteria it can't read.         |
-| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.                          |
-| `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                                                   |
-| `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                                               |
-| `'sources-disagree'`            | `'unknown'`       | Two of your sources answer differently: see [Several sources](#several-sources).                                   |
-| `'other'`                       | `'unknown'`       | Anything else.                                                                                                     |
+| Problem                         | `signature`       | When                                                                                                                                                    |
+| :------------------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `'not-listed'`                  | `'not-qualified'` | No service of the kind asked for ends the certificate's path.                                                                                           |
+| `'not-granted'`                 | `'not-qualified'` | The service was withdrawn at the time, or its record isn't for this kind.                                                                               |
+| `'not-a-qualified-certificate'` | `'not-qualified'` | The certificate and the list make it qualified for neither signatures nor seals.                                                                        |
+| `'device-not-qualified'`        | `'not-qualified'` | A qualified certificate, but its key was not in a qualified device.                                                                                     |
+| `'signature-invalid'`           | `'not-qualified'` | `summary` or `persistedSummary` is `'invalid'`; for a timestamp, the token's `summary`.                                                                 |
+| `'signature-not-checked'`       | `'unknown'`       | Neither is `'invalid'`, and not both are `'valid'`.                                                                                                     |
+| `'revocation-not-checked'`      | `'unknown'`       | Valid, but `revocation` isn't `'good'`: no answer says a certificate of its path, or of the timestamp authority's, wasn't withdrawn at the time judged. |
+| `'source-unavailable'`          | `'unknown'`       | A list it needs couldn't be used: see `gaps`.                                                                                                           |
+| `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                                                                             |
+| `'list-inconsistent'`           | `'unknown'`       | The list contradicts itself: two statuses, two providers, records out of order, qualifiers that can't go together.                                      |
+| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it, or the list holds criteria it can't read.                                              |
+| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.                                                               |
+| `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                                                                                        |
+| `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                                                                                    |
+| `'sources-disagree'`            | `'unknown'`       | Two of your sources answer differently: see [Several sources](#several-sources).                                                                        |
+| `'other'`                       | `'unknown'`       | Anything else.                                                                                                                                          |
 
 ## Warnings
 
