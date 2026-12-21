@@ -417,15 +417,20 @@ route keeps them for as long as their issuer says they may be kept.
 | `timeoutMs` | How long an issuer may take.                                                    | `10000`                |
 | `cache`     | Where it keeps answers: an object with `get` and `set`, or `false` for none.    | The process's memory   |
 | `lookup`    | Resolves a name to its addresses, to refuse a name that leads to a private one. | The runtime's resolver |
-| `fetch`     | The `fetch` it calls issuers with.                                              | The global one         |
+| `fetch`     | The `fetch` it calls issuers with.                                              | See below              |
 
 A list larger than `maxBytes` never reaches the page, so raise it together with
 [`maxCrlBytes`](#keep-a-signature-checkable-for-years).
 
-The route checks the address a name leads to, and then calls the name. A name that changes its
-answer in between is not caught. Where that matters, keep the server the route runs on from
-reaching your private network. On a runtime with no resolver, such as a worker at the edge,
-names are taken at their word; such a runtime can't reach a private network to begin with.
+By default the route calls an issuer with the runtime's own HTTP client (`node:http`, which Bun
+and Deno have too), which resolves the name once, refuses it unless every address it leads to is
+public, and connects to one of those. A name that answers with a public address first and a
+private one when called is refused too. With a `fetch` of your own, or with `lookup: null`, the
+route checks the name and then calls it, which resolves it again: a name that changes its answer
+in between is not caught there. Where that matters, keep the server from reaching your private
+network. On a runtime with neither a resolver nor that client, such as a worker at the edge,
+names are taken at their word and the global `fetch` calls them; such a runtime can't reach a
+private network to begin with.
 
 A route of your own that calls addresses it wasn't given can make the same check.
 `forbiddenAddress(url, lookup)` resolves with why the route may not call `url`, or `null` when it
@@ -439,7 +444,10 @@ const forbidden = await forbiddenAddress(new URL(address), lookup);
 if (forbidden) throw new Error(forbidden);
 ```
 
-Check every redirect the same way before you follow it.
+Check every redirect the same way before you follow it. To also connect to the address the
+check found, call with `pinnedFetch(lookup)`: a `fetch` over the runtime's own HTTP client, which
+rejects with `AddressRefused` instead of connecting to a private or local address, and follows no
+redirect. It resolves with `null` on a runtime without that client.
 
 `httpRevocationSource()` takes the same `url`, `headers`, `fetch`, `timeoutMs` and `retries` as
 [`httpTimestampAuthority()`](#authority-options), and tries again only when no answer came.

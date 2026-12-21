@@ -3,7 +3,15 @@
  * size and a time limit. The addresses come from lists the relay checked, never from a caller,
  * and they are still checked: a list can name any address.
  */
-import { forbiddenAddress, type HostLookup } from '@embedpdf/core-signature/server';
+import {
+  AddressRefused,
+  forbiddenAddress,
+  pinnedFetch,
+  runtimeLookup,
+  type HostLookup,
+} from '@embedpdf/core-signature/server';
+
+import { DEFAULT_LIMITS } from '../xml/parse';
 
 /** How many redirects are followed, each one checked like the first address. */
 const MAX_REDIRECTS = 3;
@@ -37,6 +45,33 @@ export interface PublicFetchOptions {
   timeoutMs: number;
 }
 
+/**
+ * The options a route or a fetch of its own was given, with the defaults: the runtime's
+ * resolver, and a call that connects to the address the check found where the runtime can
+ * (`node:http`); the global `fetch` elsewhere, with `lookup: null`, or never when one is given.
+ */
+export function publicFetchOptionsOf(options: {
+  fetch?: typeof globalThis.fetch;
+  lookup?: HostLookup | null;
+  maxBytes?: number;
+  timeoutMs?: number;
+}): PublicFetchOptions {
+  let lookup: Promise<HostLookup | null> | null = null;
+  const lookupOf = () =>
+    (lookup ??= options.lookup === undefined ? runtimeLookup() : Promise.resolve(options.lookup));
+  let call: Promise<typeof globalThis.fetch> | null = null;
+  const callOf = () =>
+    (call ??= lookupOf().then(async (names) =>
+      names ? ((await pinnedFetch(names)) ?? globalThis.fetch) : globalThis.fetch,
+    ));
+  return {
+    fetch: options.fetch ?? (async (input, init) => (await callOf())(input, init)),
+    lookup: lookupOf,
+    maxBytes: options.maxBytes ?? DEFAULT_LIMITS.maxBytes,
+    timeoutMs: options.timeoutMs ?? 30_000,
+  };
+}
+
 /** The bytes at `address`. Rejects with {@link RelayRefusal}. */
 export async function fetchPublic(
   address: string,
@@ -57,6 +92,9 @@ export async function fetchPublic(
           signal: timeout.signal,
         });
       } catch (error) {
+        if (error instanceof AddressRefused) {
+          throw new RelayRefusal(502, 'not-allowed', error.message);
+        }
         throw new RelayRefusal(
           504,
           'no-answer',

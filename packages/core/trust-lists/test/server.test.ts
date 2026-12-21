@@ -40,6 +40,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 const service: () => TestTrustedService = () => ({
@@ -441,6 +442,22 @@ describe('the route', () => {
 
     kept.set('eu/EE', new TextEncoder().encode('<not-a-list/>'));
     expect((await routeOver(down, { cache })('eu/EE')).status).toBe(502);
+  });
+});
+
+describe('a name that answers differently the second time', () => {
+  test('is refused by the default call, which connects to what its check found', async () => {
+    // The global fetch would resolve the name again; it must not be called at all.
+    const global = vi.fn(async () => new Response('reached'));
+    vi.stubGlobal('fetch', global);
+    let asked = 0;
+    const get = trustListRoute({
+      lookup: async () => (asked++ === 0 ? ['93.184.216.34'] : ['127.0.0.1']),
+    });
+    const response = await get(new Request('https://app.example/trust-lists/eu/list-of-lists'));
+    expect(response.status).toBe(502);
+    expect(await json(response)).toMatchObject({ reason: 'not-allowed' });
+    expect(global).not.toHaveBeenCalled();
   });
 });
 

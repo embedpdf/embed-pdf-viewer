@@ -78,7 +78,7 @@ them (`countries`, [below](#which-lists-a-check-loads)).
 
 | Option           | What it is                                                                                                                                                                     | Default                |
 | :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------- |
-| `fetch`          | The `fetch` the publishers are called with.                                                                                                                                    | The global one         |
+| `fetch` | The `fetch` the publishers are called with. The default connects only to the address its check found, as [the revocation route's](/docs/engine/forms/signatures#reach-the-issuers-from-a-browser) does. | The runtime's HTTP client |
 | `lookup`         | Resolves a host name, so a name that leads to a private address is refused. `null` takes names at their word.                                                                  | The runtime's resolver |
 | `maxBytes`       | The largest list it reads.                                                                                                                                                     | 16 MiB                 |
 | `timeoutMs`      | How long a publisher may take.                                                                                                                                                 | 30000                  |
