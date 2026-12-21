@@ -1,0 +1,180 @@
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import {
+  buildDetachedCms,
+  createTestCertificateAuthority,
+  validateChain,
+  type TestCertificateAuthority,
+  type TestSigner,
+  type TrustPort,
+} from '@embedpdf/core-signature';
+
+import { trustList, type TrustListSnapshot } from '../src';
+import { createTestTrustList, readEuTrustedLists } from '../src/eu';
+import { readSnapshot } from '../src/trust-list';
+
+const DAY = 24 * 3600 * 1000;
+const digest = new Uint8Array(32).map((_, i) => (i * 3 + 1) & 0xff);
+
+let estonian: TestCertificateAuthority;
+let latvian: TestCertificateAuthority;
+let signer: TestSigner;
+let latvianSigner: TestSigner;
+let snapshot: TrustListSnapshot;
+
+beforeAll(async () => {
+  [estonian, latvian] = await Promise.all([
+    createTestCertificateAuthority({ country: 'EE' }),
+    createTestCertificateAuthority({ country: 'LV' }),
+  ]);
+  [signer, latvianSigner] = await Promise.all([estonian.issueSigner(), latvian.issueSigner()]);
+  const lists = await createTestTrustList({
+    services: [
+      {
+        country: 'EE',
+        provider: 'Estonian provider',
+        type: 'CA/QC',
+        certificate: estonian.certificate,
+      },
+      {
+        country: 'LV',
+        provider: 'Latvian provider',
+        type: 'CA/QC',
+        certificate: latvian.certificate,
+      },
+    ],
+  });
+  // As a server writes it and a page reads it: through JSON.
+  snapshot = JSON.parse(
+    JSON.stringify(await readEuTrustedLists({ fetch: lists.fetch, publishers: lists.publishers })),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const verdictFor = async (port: TrustPort, who: TestSigner, issuer: TestCertificateAuthority) =>
+  validateChain(
+    await buildDetachedCms({
+      digest,
+      hash: 'sha256',
+      profile: 'cades-b',
+      signer: { ...who, certificateChain: [who.certificate, issuer.certificate] },
+    }),
+    port,
+  );
+
+describe('a snapshot read on a server', () => {
+  test('holds the list of lists and every national list, checked', () => {
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.lists.map((list) => list.list)).toEqual(['eu/list-of-lists', 'eu/EE', 'eu/LV']);
+    expect(snapshot.failed).toEqual([]);
+  });
+
+  test('read for some countries holds only theirs', async () => {
+    const lists = await createTestTrustList({
+      services: [
+        { country: 'EE', provider: 'E', type: 'CA/QC', certificate: estonian.certificate },
+        { country: 'LV', provider: 'L', type: 'CA/QC', certificate: latvian.certificate },
+      ],
+    });
+    const some = await readEuTrustedLists({ ...lists, countries: ['ee'] });
+    expect(some.lists.map((list) => list.list)).toEqual(['eu/list-of-lists', 'eu/EE']);
+  });
+
+  test('names a list it could not read in `failed`', async () => {
+    const lists = await createTestTrustList({
+      services: [
+        { country: 'EE', provider: 'E', type: 'CA/QC', certificate: estonian.certificate },
+      ],
+    });
+    const failing = await readEuTrustedLists({
+      fetch: async (list) => {
+        if (list === 'eu/EE') throw new Error('connection reset');
+        return lists.fetch(list);
+      },
+      publishers: lists.publishers,
+    });
+    expect(failing.lists.map((list) => list.list)).toEqual(['eu/list-of-lists']);
+    expect(failing.failed).toEqual([
+      { list: 'eu/EE', reason: 'not-loaded', detail: 'connection reset' },
+    ]);
+  });
+
+  test('trusts a signer through it, and says no signature was checked on the page', async () => {
+    const verdict = await verdictFor(trustList(snapshot), signer, estonian);
+    expect(verdict.status).toBe('trusted');
+    expect(verdict.trustedThrough).toMatchObject({
+      kind: 'eu-trusted-list',
+      country: 'EE',
+      provider: 'Estonian provider',
+      publisherChecked: false,
+    });
+  });
+
+  test('a list it failed to read is a gap', async () => {
+    const without: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.filter((list) => list.list !== 'eu/EE'),
+      failed: [{ list: 'eu/EE', reason: 'not-authentic', detail: 'the signature does not match' }],
+    };
+    const verdict = await verdictFor(trustList(without), signer, estonian);
+    expect(verdict.status).toBe('unknown');
+    expect(verdict.gaps).toMatchObject([
+      { source: { kind: 'other', name: 'EU trusted list (EE)' }, reason: 'not-authentic' },
+    ]);
+  });
+
+  test('of another version is refused', () => {
+    expect(() => readSnapshot({ ...snapshot, version: 2 })).toThrow(/version 2/);
+    expect(() => trustList({ ...snapshot, version: 2 } as unknown as TrustListSnapshot)).toThrow();
+  });
+});
+
+describe('a snapshot loaded by list', () => {
+  const only = (names: string[]): TrustListSnapshot => ({
+    version: 1,
+    lists: snapshot.lists.filter((list) => names.includes(list.list)),
+    failed: [],
+  });
+
+  test('loads the lists a check needs, by name', async () => {
+    const asked: string[] = [];
+    const port = trustList(async (list) => (asked.push(list), only([list])));
+    expect((await verdictFor(port, latvianSigner, latvian)).status).toBe('trusted');
+    expect(asked).toEqual(['eu/list-of-lists', 'eu/LV']);
+  });
+
+  test('keeps the last good list when a later load fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let failing = false;
+    const port = trustList(async (list) => {
+      if (failing) throw new Error('503');
+      return only([list]);
+    });
+    expect((await verdictFor(port, signer, estonian)).status).toBe('trusted');
+    failing = true;
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect((await verdictFor(port, signer, estonian)).status).toBe('trusted');
+  });
+
+  test('never goes back to an older list', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let older = false;
+    const port = trustList(async (list) => {
+      const answer = only([list]);
+      if (older && list === 'eu/EE') {
+        answer.lists = answer.lists.map((record) => ({
+          ...record,
+          sequence: record.sequence! - 1,
+          services: [],
+        }));
+      }
+      return answer;
+    });
+    expect((await verdictFor(port, signer, estonian)).status).toBe('trusted');
+    older = true;
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect((await verdictFor(port, signer, estonian)).status).toBe('trusted');
+  });
+});

@@ -1,0 +1,163 @@
+/**
+ * The European Union's lists as a page or a server fetches them: by name, checked here, kept in
+ * a cache that never goes back to an older list, and refreshed on a schedule of their own. A
+ * list that can't be refreshed keeps working until its next update.
+ */
+import type { TrustListCache, TrustListCopy } from '../cache';
+import { isDue, isOlderList, messageOf } from '../freshness';
+import { digestList, LIST_OF_LISTS, territoryList } from '../names';
+import type { HeldList, ListBook } from '../port';
+import type { TrustListFailure, TrustListRecord } from '../snapshot';
+import { ListRefused } from '../xml/signature';
+import { checkListOfLists, checkNationalList, type ListFetch } from './check';
+
+export interface EuBookOptions {
+  fetch: ListFetch;
+  cache: TrustListCache;
+  publishers: readonly Uint8Array[];
+  refreshSeconds: number;
+}
+
+type Check = (bytes: Uint8Array, refreshedAt: string) => Promise<TrustListRecord>;
+
+interface ListState {
+  held: { record: TrustListRecord; copy: TrustListCopy } | null;
+  failure: TrustListFailure | null;
+  /** When the list was last asked for (ms), whatever came of it. */
+  askedAt: number;
+  cacheRead: boolean;
+  pending: Promise<HeldList> | null;
+}
+
+export function euBook(options: EuBookOptions): ListBook {
+  const states = new Map<string, ListState>();
+
+  const heldOf = (list: string, state: ListState): HeldList =>
+    state.held
+      ? { record: state.held.record, failure: null }
+      : {
+          record: null,
+          failure: state.failure ?? { list, reason: 'not-loaded', detail: null },
+        };
+
+  const get = (list: string, check: Check): Promise<HeldList> => {
+    let state = states.get(list);
+    if (!state) {
+      state = { held: null, failure: null, askedAt: 0, cacheRead: false, pending: null };
+      states.set(list, state);
+    }
+    const current = state;
+    if (
+      current.cacheRead &&
+      !isDue(heldOf(list, current), current.askedAt, options.refreshSeconds)
+    ) {
+      return Promise.resolve(heldOf(list, current));
+    }
+    current.pending ??= refresh(list, current, check).then(() => {
+      current.pending = null;
+      return heldOf(list, current);
+    });
+    return current.pending;
+  };
+
+  const refresh = async (list: string, state: ListState, check: Check): Promise<void> => {
+    if (!state.cacheRead) {
+      state.cacheRead = true;
+      const copy = await options.cache.read(list).catch(() => null);
+      if (copy) {
+        // A kept copy is checked again like any other: where the bytes come from doesn't matter.
+        const record = await check(copy.bytes, copy.refreshedAt).catch(() => null);
+        if (record) state.held = { record, copy };
+      }
+      if (state.held && !isDue(heldOf(list, state), 0, options.refreshSeconds)) return;
+    }
+    state.askedAt = Date.now();
+    const now = new Date().toISOString();
+    const held = state.held;
+    try {
+      if (held && (await digestOf(list)) === held.record.sha256) {
+        // The list hasn't changed: the copy held is current as of now.
+        await adopt(
+          state,
+          { ...held.copy, refreshedAt: now },
+          { ...held.record, refreshedAt: now },
+          check,
+        );
+        return;
+      }
+      let bytes: Uint8Array;
+      try {
+        bytes = await options.fetch(list);
+      } catch (error) {
+        state.failure = { list, reason: 'not-loaded', detail: messageOf(error) };
+        return;
+      }
+      const record = await check(bytes, now);
+      // A list never goes back: an older one than the one held is refused, and the held one stays.
+      if (held && isOlderList(record, held.record)) {
+        state.failure = {
+          list,
+          reason: 'not-authentic',
+          detail: `the list fetched is number ${record.sequence}, older than number ${held.record.sequence} already held`,
+        };
+        return;
+      }
+      await adopt(
+        state,
+        { list, bytes, sequence: record.sequence, issuedAt: record.issuedAt, refreshedAt: now },
+        record,
+        check,
+      );
+    } catch (error) {
+      state.failure =
+        error instanceof ListRefused
+          ? { list, reason: error.reason, detail: error.message }
+          : { list, reason: 'other', detail: messageOf(error) };
+    }
+  };
+
+  /** Keep `copy` in the cache, and hold what the cache kept: ours, or a newer one another page wrote. */
+  const adopt = async (
+    state: ListState,
+    copy: TrustListCopy,
+    record: TrustListRecord,
+    check: Check,
+  ): Promise<void> => {
+    const kept = await options.cache.keepNewer(copy).catch(() => copy);
+    if (kept === copy) {
+      state.held = { record, copy };
+    } else {
+      state.held = { record: await check(kept.bytes, kept.refreshedAt), copy: kept };
+    }
+    state.failure = null;
+  };
+
+  /** The SHA-256 the route says a list has now (hex), or null when it doesn't say. */
+  const digestOf = async (list: string): Promise<string | null> => {
+    try {
+      const text = new TextDecoder()
+        .decode(await options.fetch(digestList(list)))
+        .trim()
+        .toLowerCase();
+      return /^[0-9a-f]{64}$/.test(text) ? text : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    publisherChecked: true,
+    listOfLists: () =>
+      get(LIST_OF_LISTS, (bytes, refreshedAt) =>
+        checkListOfLists(bytes, {
+          publishers: options.publishers,
+          fetch: options.fetch,
+          refreshedAt,
+        }),
+      ),
+    territory: (territory, listOfLists) =>
+      get(territoryList(territory), (bytes, refreshedAt) =>
+        checkNationalList(bytes, listOfLists, territory, refreshedAt),
+      ),
+  };
+}
