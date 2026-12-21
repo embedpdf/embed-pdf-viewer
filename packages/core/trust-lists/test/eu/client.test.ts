@@ -332,6 +332,29 @@ describe('a kept list that no longer checks', () => {
 });
 
 describe('the cache', () => {
+  test('gives up a newer copy that no longer checks for the list that does', async () => {
+    const cache = memoryTrustListCache();
+    const first = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(999, [authority.certificate])],
+      ]),
+    );
+    expect(await trusts(euTrustedLists({ ...first, cache, refreshSeconds: 0 }), signer)).toBe(true);
+
+    // A new page, after the certificate that signed Estonia's list was replaced.
+    const second = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl({ sequence: 2, estonia: [successor.certificate] })],
+        ['eu/EE', await estonianList(5, [other.certificate], successor)],
+      ]),
+    );
+    const port = euTrustedLists({ ...second, cache, refreshSeconds: 0 });
+    expect(await trusts(port, signer)).toBe(false);
+    expect(await trusts(port, otherSigner)).toBe(true);
+    expect((await cache.read('eu/EE'))?.sequence).toBe(5);
+  });
+
   test('lets a second page check without fetching', async () => {
     const cache = memoryTrustListCache();
     const server = await relay(

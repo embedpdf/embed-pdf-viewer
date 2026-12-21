@@ -125,19 +125,29 @@ export function euBook(options: EuBookOptions): ListBook {
     }
   };
 
-  /** Keep `copy` in the cache, and hold what the cache kept: ours, or a newer one another page wrote. */
+  /**
+   * Keep `copy` in the cache, and hold what the cache kept: ours, or a newer one another page
+   * wrote. A newer one that doesn't check is replaced by ours.
+   */
   const adopt = async (
     state: ListState,
     copy: TrustListCopy,
     record: TrustListRecord,
     check: Check,
   ): Promise<void> => {
-    const kept = await options.cache.keepNewer(copy).catch(() => copy);
-    if (kept === copy) {
-      state.held = { record, copy };
-    } else {
-      state.held = { record: await check(kept.bytes, kept.refreshedAt), copy: kept };
+    let replacing: TrustListCopy | undefined;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const kept = await options.cache.keepNewer(copy, replacing).catch(() => copy);
+      if (kept === copy) break;
+      const keptRecord = await check(kept.bytes, kept.refreshedAt).catch(() => null);
+      if (keptRecord) {
+        state.held = { record: keptRecord, copy: kept };
+        state.failure = null;
+        return;
+      }
+      replacing = kept;
     }
+    state.held = { record, copy };
     state.failure = null;
   };
 
