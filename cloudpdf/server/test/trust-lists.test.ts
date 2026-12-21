@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import {
   buildDetachedCms,
@@ -14,7 +14,10 @@ import {
   readEuTrustedLists,
   type TestTrustList,
 } from '@embedpdf/core-trust-lists/eu';
-import type { TrustListRouteOptions } from '@embedpdf/core-trust-lists/server';
+import type {
+  TrustListRouteOptions,
+  TrustListRouteRefusalDetail,
+} from '@embedpdf/core-trust-lists/server';
 
 import { buildAppForTesting, type AppBundle } from '../src/app/buildApp';
 import type { LicenseGate } from '../src/licensing/LicenseRuntime';
@@ -52,8 +55,11 @@ beforeAll(async () => {
   });
 });
 
-/** The publishers' servers over the test lists: what each address answers, and who was asked. */
-function publishers() {
+/**
+ * The publishers' servers over the test lists: what each address answers, and who was asked.
+ * An address in `down` answers `500`.
+ */
+function publishers(down: readonly string[] = []) {
   const answers = new Map([
     [LIST_OF_LISTS, lists.files.get('eu/list-of-lists')!],
     [ESTONIA, lists.files.get('eu/EE')!],
@@ -62,6 +68,7 @@ function publishers() {
   const fetch = (async (input: RequestInfo | URL) => {
     const address = String(input);
     asked.push(address);
+    if (down.includes(address)) return new Response('down', { status: 500 });
     const bytes = answers.get(address);
     return bytes
       ? new Response(new Uint8Array(bytes), { status: 200 })
@@ -80,18 +87,28 @@ const relayOver = (network: Network): TrustListRouteOptions => ({
 
 const open: FastifyInstance[] = [];
 const bundles: AppBundle[] = [];
+/** What the bare apps logged, line by line. */
+const logged: Array<Record<string, unknown>> = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
+  logged.splice(0);
   await Promise.all(open.splice(0).map((app) => app.close()));
   await Promise.all(bundles.splice(0).map((bundle) => bundle.shutdown()));
 });
+
+/** The lines the route logged for its refusals. */
+const refusalsLogged = () => logged.filter((line) => line['msg'] === 'trust list refused');
 
 /** The route alone, on a bare app behind one proxy, as a load balancer puts it. */
 async function routeAlone(
   network: Network,
   deps: Partial<TrustListRouteDeps> = {},
 ): Promise<FastifyInstance> {
-  const app = Fastify({ trustProxy: true });
+  const app = Fastify({
+    trustProxy: true,
+    logger: { level: 'info', stream: { write: (line: string) => logged.push(JSON.parse(line)) } },
+  });
   open.push(app);
   await registerTrustListRoutes(app, { relay: relayOver(network), ...deps });
   return app;
@@ -168,6 +185,50 @@ describe('the route', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ reason: 'bad-request' });
     expect(network.asked).toEqual([]);
+    // The caller's mistake, logged as one.
+    expect(refusalsLogged()).toEqual([
+      expect.objectContaining({ level: 30, status: 400, reason: 'bad-request' }),
+    ]);
+  });
+
+  test('tells the caller only why it refused, and logs what went wrong', async () => {
+    const network = publishers([ESTONIA]);
+    const told: TrustListRouteRefusalDetail[] = [];
+    const app = await routeAlone(network, {
+      relay: { ...relayOver(network), onRefusal: (refusal) => told.push(refusal) },
+    });
+
+    const response = await get(app, 'eu/EE');
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toEqual({ reason: 'upstream-status', message: expect.any(String) });
+    expect(response.body).not.toContain('500');
+    expect(response.body).not.toContain('trusted-list.example');
+
+    expect(refusalsLogged()).toEqual([
+      expect.objectContaining({
+        level: 40,
+        trustList: 'eu/EE',
+        status: 502,
+        reason: 'upstream-status',
+        detail: expect.stringContaining('500'),
+      }),
+    ]);
+    // An `onRefusal` the server is given is told as well.
+    expect(told).toEqual([expect.objectContaining({ list: 'eu/EE', reason: 'upstream-status' })]);
+  });
+
+  test('asks for a list it couldn’t get again after a minute, not on the next request', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const network = publishers([ESTONIA]);
+    const app = await routeAlone(network);
+
+    expect((await get(app, 'eu/EE')).statusCode).toBe(502);
+    expect((await get(app, 'eu/EE')).statusCode).toBe(502);
+    expect(network.asked).toEqual([LIST_OF_LISTS, ESTONIA]);
+
+    vi.setSystemTime(Date.now() + 61_000);
+    expect((await get(app, 'eu/EE')).statusCode).toBe(502);
+    expect(network.asked).toEqual([LIST_OF_LISTS, ESTONIA, ESTONIA]);
   });
 
   test('never calls a private address a list names', async () => {

@@ -25,7 +25,9 @@ export interface TrustListRouteDeps {
  * that check signatures, which can't fetch them themselves. The answers are
  * `trustListRoute()`'s: it decides where it calls, checks each list, keeps the last good one and
  * fetches again on its own schedule. One relay serves every request, so its copies and its
- * schedule are this process's.
+ * schedule are this process's. The caller is told only why it refused; what went wrong goes to
+ * the server's log, at `warn` when the publisher or its list is at fault (a `5xx`) and at `info`
+ * for a request the route can't answer (a `4xx`).
  *
  * Public: the lists are public, and a request names a list, never a document. Attempts are
  * counted per visitor's address before any work, as on the grant exchange; a budget is far
@@ -36,7 +38,16 @@ export async function registerTrustListRoutes(
   app: FastifyInstance,
   deps: TrustListRouteDeps,
 ): Promise<void> {
-  const relay = trustListRoute(deps.relay);
+  const relay = trustListRoute({
+    ...deps.relay,
+    onRefusal: (refusal) => {
+      deps.relay.onRefusal?.(refusal);
+      const { list, status, reason, detail } = refusal;
+      const fields = { trustList: list, status, reason, detail };
+      if (status >= 500) app.log.warn(fields, 'trust list refused');
+      else app.log.info(fields, 'trust list refused');
+    },
+  });
   const ipAttempts = new RequestRateLimiter(
     deps.ipAttemptLimit ?? { maxAttempts: 120, windowMs: 60_000 },
   );
