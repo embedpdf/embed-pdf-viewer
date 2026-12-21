@@ -25,13 +25,16 @@ result.trustedThrough;
 //   country: 'EE', provider: 'SK ID Solutions AS', service: 'EID-SK 2016', … }
 ```
 
+It reads the two lists Acrobat trusts as well, which Adobe publishes: see
+[Adobe's lists](https://www.embedpdf.com/docs/engine/forms/trust-lists#adobes-lists).
+
 Nothing is trusted until you add a list: the engine, the plugin and the viewer ship none. A list
 is fetched while your app runs and never comes inside a release, because it changes on any day.
-A release carries only the certificates allowed to sign the list of lists.
+A release carries only the certificates allowed to sign the lists.
 
 ## Documentation
 
-- [Trusted lists](https://www.embedpdf.com/docs/engine/forms/trust-lists): Trust the signers and timestamp authorities the European Union's member states supervise, from the lists they publish, checked where they come from, kept fresh, and loaded only for the countries a signature needs.
+- [Trusted lists](https://www.embedpdf.com/docs/engine/forms/trust-lists): Trust the signers and timestamp authorities the European Union's member states supervise, and those Adobe lists for Acrobat, from the lists they publish, checked where they come from, kept fresh, and loaded only for what a signature needs.
 
 ## License
 

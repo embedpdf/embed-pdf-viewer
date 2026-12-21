@@ -1293,9 +1293,11 @@ The shortest `trust` is a list of certificates (DER bytes):
 const trust = { anchors: async () => [companyRoot] };
 ```
 
-Each one vouches for every signer under it and for every timestamp authority under it. With
-[`timestampAnchors`](#the-timestamp) next to it, `anchors` is for signers only. A certificate
-you list can be a root, or a certificate that a root issued: a path may end at either.
+Each one vouches for every signer under it, a [certified document](#certify-a-document)'s
+certifier included, and for every timestamp authority under it. With
+[`timestampAnchors`](#the-timestamp) next to it, `anchors` is for signers and certifiers only. A
+certificate you list can be a root, or a certificate that a root issued: a path may end at
+either.
 
 ### Say what a certificate is for
 
@@ -1305,7 +1307,7 @@ you list can be a root, or a certificate that a root issued: a path may end at e
 import { trustedCertificates } from '@embedpdf/core-signature';
 
 const trust = trustedCertificates([
-  { certificate: companyRoot, uses: ['signatures'] },
+  { certificate: companyRoot, uses: ['signatures', 'certification'] },
   {
     certificate: timestampRoot,
     uses: ['timestamps'],
@@ -1314,14 +1316,21 @@ const trust = trustedCertificates([
 ]);
 ```
 
-| Entry         | What it is                                                      | Left out               |
-| :------------ | :-------------------------------------------------------------- | :--------------------- |
-| `certificate` | The certificate you trust (DER).                                |                        |
-| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both. | Both                   |
-| `signers`     | The only certificates (DER) that may have signed under it.      | Any                    |
-| `name`        | What a verdict calls this source, in `trustedThrough`.          | The certificate's name |
+| Entry         | What it is                                                                            | Left out               |
+| :------------ | :------------------------------------------------------------------------------------ | :--------------------- |
+| `certificate` | The certificate you trust (DER).                                                      |                        |
+| `uses`        | What it may vouch for: `'signatures'`, `'certification'`, `'timestamps'`, or several. | All three              |
+| `signers`     | The only certificates (DER) that may have signed under it.                            | Any                    |
+| `name`        | What a verdict calls this source, in `trustedThrough`.                                | The certificate's name |
 
 An entry whose `certificate` can't be read fails right there, with `InvalidArg`.
+
+`'certification'` is for a [certified document](#certify-a-document)'s certifier. A
+certification vouches for the document as it is and for every change it allows after it, so
+trusting a signer for that is a choice of its own, as it is in Acrobat. A certification is
+judged with this use and nothing else: under a certificate whose `uses` is `['signatures']`, a
+certification reads `'untrusted'`, with `'outside-limits'`, and the same signer's other
+signatures read `'trusted'`.
 
 ### Only your own seal
 
@@ -1334,7 +1343,7 @@ const trust = trustedCertificates([
   {
     certificate: sealIssuer,
     signers: [sealCertificate],
-    uses: ['signatures'],
+    uses: ['signatures', 'certification'],
     name: 'Acme seal',
   },
 ]);
@@ -1393,6 +1402,9 @@ It checks who signed each list, loads only the countries a signature needs, and 
 fresh. [Trusted lists](/docs/engine/forms/trust-lists) has how to fetch them through your
 server, what counts as trusted, and what a verdict says.
 
+`adobeTrustLists()` from `@embedpdf/core-trust-lists/adobe` is a source over the two lists
+Acrobat trusts, which Adobe publishes: see [Adobe's lists](/docs/engine/forms/trust-lists#adobes-lists).
+
 ### Compatibility with certificate lists
 
 You can keep implementing `anchors()` and `timestampAnchors()`. The following results can
@@ -1443,10 +1455,12 @@ row: as the signer's and as the one you trust. Show it once.
 A source you wrote with `anchors` or `trustedCertificates()` has the `kind` `'app'`. Its `name`
 is the one you gave it, or else the name in the certificate. A service on the European Union's
 lists has the `kind` `'eu-trusted-list'`, with its country, provider and service
-([Trusted lists](/docs/engine/forms/trust-lists#what-the-verdict-says)). A gap about a whole list,
-such as one that didn't load, has the `kind` `'trust-list'`, with the list's name in `list`.
-Every source has a `name` you can show without knowing its kind, and a kind you don't know reads
-as `'other'`.
+([Trusted lists](/docs/engine/forms/trust-lists#what-the-verdict-says)). An entry of Adobe's
+lists has the `kind` `'adobe-approved'` or `'adobe-eu'`
+([Adobe's lists](/docs/engine/forms/trust-lists#what-adobes-verdict-says)). A gap about a whole
+list, such as one that didn't load, has the `kind` `'trust-list'`, with the list's name in
+`list`. Every source has a `name` you can show without knowing its kind, and a kind you don't
+know reads as `'other'`.
 
 `trustProblem` is one of:
 
@@ -1527,20 +1541,25 @@ such code would read a certificate you trust for one signer as one you trust for
 
 | Request       | What it is                                                                                                                                   |
 | :------------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `use`         | What is being judged: `'signatures'` or `'timestamps'`.                                                                                      |
+| `use`         | What is being judged: `'signatures'`, `'certification'` or `'timestamps'`.                                                                   |
 | `at`          | The time it is judged at (ISO 8601).                                                                                                         |
 | `atKind`      | How `at` was set: `'timestamp'` for the time of a trusted timestamp, or a `validationTime` of that kind you passed; `'now'` for the present. |
 | `check`       | The same object for every request of one `validateSignatures()` call. It carries nothing to read.                                            |
 | `certificate` | The certificate that signed (DER).                                                                                                           |
 | `candidates`  | Every other certificate at hand (DER): the signature's, the file's, and any fetched since.                                                   |
 
+`use` is `'certification'` for a [certified document](#certify-a-document)'s certification,
+`'signatures'` for every other signature, and `'timestamps'` for a timestamp's authority.
+
 It answers with `anchors`, and with `missing`: the sources that
-[couldn't answer](#when-a-source-cant-answer). Each anchor says:
+[couldn't answer](#when-a-source-cant-answer). It can also answer with `candidates`: more
+certificates (DER) a path may pass through, that end none. A list that names an authority
+without trusting it on its own gives it there. Each anchor says:
 
 | Anchor        | What it is                                                                    | Left out |
 | :------------ | :---------------------------------------------------------------------------- | :------- |
 | `certificate` | The certificate (DER).                                                        |          |
-| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both.               |          |
+| `uses`        | What it may vouch for: `'signatures'`, `'certification'`, `'timestamps'`.     |          |
 | `source`      | Where it comes from: `{ kind: 'app', name }` for a source of yours.           |          |
 | `signers`     | The only certificates (DER) that may have signed under it.                    | Any      |
 | `policies`    | Only a certificate issued under one of these policies (OIDs) counts.          | Any      |
