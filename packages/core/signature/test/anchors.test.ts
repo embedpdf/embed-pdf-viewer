@@ -113,6 +113,8 @@ describe('trustedCertificates()', () => {
     const answer = await port.trustAnchors!({
       use: 'signatures',
       at: new Date().toISOString(),
+      atKind: 'now',
+      check: {},
       certificate: root.certificate,
       candidates: [],
     });
@@ -1062,6 +1064,66 @@ describe('in a signed document', () => {
       );
       expect(judgement.problem).toBe('not-for-timestamping');
       expect(judgement.withoutIssuer).toBeUndefined();
+    });
+  });
+
+  test('a port is told how the time it is asked at was set', async () => {
+    await sealed(async (doc) => {
+      const kindsOf = (port: ReturnType<typeof listPort>) =>
+        port.requests.map(({ use, at, atKind }) => ({ use, at, atKind }));
+      // The clock is trusted: the signer is judged at its timestamp, and the clock now.
+      const trusting = list();
+      await validateSignatures(doc, { trust: trusting });
+      expect(kindsOf(trusting)).toEqual([
+        { use: 'timestamps', at: expect.any(String), atKind: 'now' },
+        { use: 'signatures', at: SIGNED.toISOString(), atKind: 'timestamp' },
+      ]);
+      // Nobody trusts the clock: its time proves nothing, and the signer is judged now.
+      const doubting = listPort('a list', [{ certificate: der(root), uses: ['signatures'] }]);
+      await validateSignatures(doc, { trust: doubting });
+      expect(kindsOf(doubting).map(({ use, atKind }) => ({ use, atKind }))).toEqual([
+        { use: 'timestamps', atKind: 'now' },
+        { use: 'signatures', atKind: 'now' },
+      ]);
+      // A time the app passes as a checked timestamp's is one.
+      const passed = list();
+      const time = after(-HOUR);
+      await validateSignatures(doc, { trust: passed, validationTime: at(time) });
+      expect(kindsOf(passed).slice(2)).toEqual([
+        { use: 'timestamps', at: expect.any(String), atKind: 'now' },
+        { use: 'signatures', at: time.toISOString(), atKind: 'timestamp' },
+      ]);
+      const now = list();
+      await validateSignatures(doc, { trust: now, validationTime: { kind: 'now' } });
+      expect(
+        kindsOf(now)
+          .slice(2)
+          .map(({ atKind }) => atKind),
+      ).toEqual(['now', 'now']);
+    });
+  });
+
+  test('every request of one check carries the same object, and the next check another', async () => {
+    await sealed(async (doc) => {
+      const port = list();
+      const options = {
+        trust: port,
+        validationTime: { kind: 'now' } as const,
+        revocation: {
+          fetch: async (): Promise<Uint8Array> => {
+            throw new Error('offline');
+          },
+        },
+      };
+      await validateSignatures(doc, options);
+      const first = port.requests.length;
+      // Asking for answers, judging at the timestamps and judging now: one check.
+      expect(first).toBeGreaterThan(4);
+      expect(new Set(port.requests.map((request) => request.check)).size).toBe(1);
+      await validateSignatures(doc, options);
+      const checks = new Set(port.requests.map((request) => request.check));
+      expect(checks.size).toBe(2);
+      expect(port.requests[first]!.check).not.toBe(port.requests[0]!.check);
     });
   });
 

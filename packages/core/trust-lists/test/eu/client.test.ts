@@ -89,6 +89,8 @@ const trusts = async (port: TrustPort, who: TestSigner) =>
     await port.trustAnchors!({
       use: 'signatures',
       at: new Date().toISOString(),
+      atKind: 'now',
+      check: {},
       certificate: who.certificate,
       candidates: [],
     })

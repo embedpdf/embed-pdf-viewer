@@ -48,6 +48,8 @@ const askFor = (
   port.trustAnchors!({
     use: 'signatures',
     at: new Date().toISOString(),
+    atKind: 'now',
+    check: {},
     candidates: [],
     ...request,
   });

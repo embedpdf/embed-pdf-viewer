@@ -91,10 +91,13 @@ export async function addValidationInfo(
   for (const der of options.known?.ocspResponses ?? []) pool.addAnswer('ocsp', der, false);
   for (const der of options.known?.crls ?? []) pool.addAnswer('crl', der, false);
 
+  // Every request this call makes to the port carries this one object.
+  const trustCheck = {};
   const problems = await fillPool({
     readings,
     wanted: (reading) => wanted.has(reading),
     trust,
+    trustCheck,
     pool,
     source: options.revocation ?? null,
     maxCrlBytes: options.maxCrlBytes ?? DEFAULT_MAX_CRL_BYTES,
@@ -102,7 +105,7 @@ export async function addValidationInfo(
   });
 
   // What a reader would find now, and what it needs in the file to find it again.
-  const judged = await judge(readings, trust, pool, EARLIEST);
+  const judged = await judge(readings, trust, pool, EARLIEST, trustCheck);
   const store = {
     certificates: new Map<string, Uint8Array>(),
     ocspResponses: new Map<string, Uint8Array>(),

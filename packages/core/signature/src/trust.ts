@@ -180,6 +180,8 @@ export async function validateChain(
  * {@link validateChain}, with more certificates a path may pass through: those a document's
  * validation data holds, so a path can be built from the file when the CMS leaves an issuer
  * out. They are candidates and nothing more: a path still has to end at an anchor.
+ * `trustCheck` is the object every request of this check carries to the port; without one,
+ * the call is a check of its own.
  */
 export async function validateChainAmong(
   cms: Uint8Array | ParsedCmsInternal,
@@ -187,6 +189,7 @@ export async function validateChainAmong(
   at: ValidationTime,
   known: readonly pkijs.Certificate[],
   checks: SignatureChecks = new SignatureChecks(),
+  trustCheck: object = {},
 ): Promise<ChainJudgement> {
   if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
@@ -207,7 +210,9 @@ export async function validateChainAmong(
     target: signer,
     candidates: [...internal.certificates, ...known],
     trust,
+    trustCheck,
     at: timeOf(at),
+    atKind: at.kind,
     use: 'signatures',
     checks,
     refusal: () => {
@@ -234,6 +239,8 @@ export async function validateTimestampAuthority(input: {
   /** Certificates of the signature the token sits in: an issuer may be among them. */
   certificates?: pkijs.Certificate[];
   trust: TrustPort | null;
+  /** The object every request of this check carries to the port. Absent: a check of its own. */
+  trustCheck?: object;
   at?: ValidationTime;
   /** The time the token asserts. */
   genTime: Date;
@@ -244,11 +251,14 @@ export async function validateTimestampAuthority(input: {
   if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
   const authority = token.signerCertificate;
+  const at = input.at ?? { kind: 'now' };
   return judgeCertificate({
     target: authority,
     candidates: [...token.certificates, ...(input.certificates ?? [])],
     trust,
-    at: timeOf(input.at ?? { kind: 'now' }),
+    trustCheck: input.trustCheck ?? {},
+    at: timeOf(at),
+    atKind: at.kind,
     use: 'timestamps',
     checks: input.checks ?? new SignatureChecks(),
     refusal: () => {
@@ -383,7 +393,9 @@ async function judgeCertificate(input: {
   target: pkijs.Certificate;
   candidates: readonly pkijs.Certificate[];
   trust: TrustPort;
+  trustCheck: object;
   at: Date;
+  atKind: TrustRequest['atKind'];
   use: TrustUse;
   /** Checks already made in the same validation, and how many more may be. */
   checks: SignatureChecks;
@@ -402,6 +414,8 @@ async function judgeCertificate(input: {
   const answer = await anchorsFor(input.trust, {
     use,
     at: at.toISOString(),
+    atKind: input.atKind,
+    check: input.trustCheck,
     certificate: targetDer,
     candidates: others.map(certDer),
   });

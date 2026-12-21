@@ -35,6 +35,9 @@ export interface FromAList {
  * - `adobe-approved`: Adobe's Approved Trust List.
  * - `adobe-eu`: Adobe's copy of the European Union's lists, with the `country` when the entry
  *   names one.
+ * - `trust-list`: a whole list, when what is said is about the list rather than an entry on it,
+ *   such as a list that didn't load or has run out: the `list` is its name, as the package that
+ *   reads it names it (`eu/DE`, `eu/list-of-lists`).
  * - `other`: any other source.
  */
 export type TrustSource =
@@ -49,6 +52,7 @@ export type TrustSource =
     } & FromAList)
   | ({ kind: 'adobe-approved'; name: string } & FromAList)
   | ({ kind: 'adobe-eu'; name: string; country: string | null } & FromAList)
+  | { kind: 'trust-list'; name: string; list: string }
   | { kind: 'other'; name: string };
 
 /** A certificate trusted to end a path: for what, from where, and within which limits. */
@@ -82,6 +86,19 @@ export interface TrustRequest {
   use: TrustUse;
   /** The time it is judged at (ISO 8601). */
   at: string;
+  /**
+   * How `at` was set. `timestamp`: the time of a timestamp token whose signature checks and
+   * whose authority is trusted, or a validation time of the kind `timestamp` that the app
+   * passed, which says it checked such a token. `now`: the present, also when a check that
+   * judges at the earliest timestamp finds none. The time a document claims is never `at`.
+   */
+  atKind: 'now' | 'timestamp';
+  /**
+   * The same object for every request of one check: one `validateSignatures()` call, the
+   * answers it asks for included. A port may use it to answer every request of a check from
+   * the same version of its sources. It carries nothing to read.
+   */
+  check: object;
   /** The certificate that signed (DER). */
   certificate: Uint8Array;
   /**

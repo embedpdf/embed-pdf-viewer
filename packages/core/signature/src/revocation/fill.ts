@@ -48,6 +48,8 @@ export async function fillPool(input: {
   /** The readings to work for; every one when left out. */
   wanted?: (reading: Reading) => boolean;
   trust: TrustPort | null;
+  /** The object every request of this check carries to the port. */
+  trustCheck: object;
   pool: ValidationPool;
   source: RevocationSource | null;
   maxCrlBytes: number;
@@ -160,7 +162,7 @@ export async function fillPool(input: {
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let learned = false;
     for (const time of input.times) {
-      const judged = await judge(readings, trust, pool, time);
+      const judged = await judge(readings, trust, pool, time, input.trustCheck);
       for (const reading of readings) {
         if (input.wanted && !input.wanted(reading)) continue;
         const judgement = judged.judgements.get(reading)!;
