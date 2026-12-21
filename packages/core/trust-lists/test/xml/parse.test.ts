@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import { attributeOf, childrenNamed, parseXml, textOf, XmlRefused } from '../../src/xml/parse';
+import { mapSetsDuring, nestedNamespaces } from '../helpers/xml-load';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const parse = (text: string, options?: Parameters<typeof parseXml>[1]) =>
@@ -103,5 +104,13 @@ describe('the parser refuses what no trusted list holds', () => {
         limits: { maxBytes: 8, maxDepth: 64, maxAttributes: 64 },
       }),
     ).toThrow(XmlRefused);
+  });
+});
+
+describe('the work of parsing grows with the document', () => {
+  test('an element that declares a namespace copies none of the scope it is in', () => {
+    const text = nestedNamespaces(256 * 1024);
+    const sets = mapSetsDuring(() => parse(text));
+    expect(sets).toBeLessThan(text.length / 8);
   });
 });

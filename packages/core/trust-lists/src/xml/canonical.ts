@@ -11,44 +11,59 @@ import { XML_NAMESPACE, type XmlAttribute, type XmlElement } from './parse';
  */
 export function canonicalize(apex: XmlElement, omit: XmlElement | null = null): Uint8Array {
   const out: string[] = [];
-  write(apex, scopeAbove(apex), new Map(), omit, out);
+  write(apex, null, omit, out);
   return new TextEncoder().encode(out.join(''));
 }
 
-/** The namespaces in scope at `element`'s parent, from every ancestor's declarations. */
-function scopeAbove(element: XmlElement): Map<string, string> {
-  const chain: XmlElement[] = [];
-  for (let node = element.parent; node; node = node.parent) chain.unshift(node);
-  const scope = new Map<string, string>();
-  for (const node of chain) for (const [prefix, uri] of node.declarations) scope.set(prefix, uri);
-  return scope;
+/**
+ * The namespaces an output ancestor rendered: those of one element, then those above it. Like
+ * the scope, it is linked, never copied, so a lookup walks at most as far as the tree is deep.
+ */
+interface Rendered {
+  readonly declarations: ReadonlyMap<string, string>;
+  readonly parent: Rendered | null;
+}
+
+/**
+ * The namespace `prefix` is bound to at `element`, from its own declarations up through its
+ * ancestors', or `''` when none binds it. An ancestor above the subtree counts too, as it does
+ * for a subtree's digest.
+ */
+function namespaceAt(element: XmlElement, prefix: string): string {
+  for (let node: XmlElement | null = element; node; node = node.parent) {
+    const uri = node.declarations.get(prefix);
+    if (uri !== undefined) return uri;
+  }
+  return '';
+}
+
+function renderedAs(rendered: Rendered | null, prefix: string): string {
+  for (let link = rendered; link; link = link.parent) {
+    const uri = link.declarations.get(prefix);
+    if (uri !== undefined) return uri;
+  }
+  return '';
 }
 
 function write(
   element: XmlElement,
-  parentScope: Map<string, string>,
-  rendered: Map<string, string>,
+  rendered: Rendered | null,
   omit: XmlElement | null,
   out: string[],
 ): void {
-  const scope =
-    element.declarations.size > 0
-      ? new Map([...parentScope, ...element.declarations])
-      : parentScope;
   // It renders only the namespaces this element visibly uses (Exclusive XML Canonicalization §3).
   const used = new Set<string>([element.prefix ?? '']);
   for (const attribute of element.attributes) {
     if (attribute.prefix && attribute.prefix !== 'xml') used.add(attribute.prefix);
   }
-  let nowRendered = rendered;
   const declarations: [string, string][] = [];
   for (const prefix of used) {
-    const uri = scope.get(prefix) ?? '';
-    if ((rendered.get(prefix) ?? '') === uri) continue;
-    if (nowRendered === rendered) nowRendered = new Map(rendered);
-    nowRendered.set(prefix, uri);
+    const uri = namespaceAt(element, prefix);
+    if (renderedAs(rendered, prefix) === uri) continue;
     declarations.push([prefix, uri]);
   }
+  const nowRendered: Rendered | null =
+    declarations.length > 0 ? { declarations: new Map(declarations), parent: rendered } : rendered;
   declarations.sort((left, right) => byCodePoint(left[0], right[0]));
   const attributes = [...element.attributes].sort(
     (left, right) =>
@@ -66,7 +81,7 @@ function write(
   out.push('>');
   for (const child of element.children) {
     if (child === omit) continue;
-    if (child.kind === 'element') write(child, scope, nowRendered, omit, out);
+    if (child.kind === 'element') write(child, nowRendered, omit, out);
     else if (child.kind === 'text') out.push(escapeText(child.value));
   }
   out.push('</', element.name, '>');
