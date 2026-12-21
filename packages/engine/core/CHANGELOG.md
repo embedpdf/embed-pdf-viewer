@@ -1,5 +1,11 @@
 # @embedpdf/engine-core
 
+## 3.9.0
+
+### Patch Changes
+
+- [#1282](https://github.com/embedpdf/embed-pdf-viewer/pull/1282) by [@bobsingor](https://github.com/bobsingor) – Recognize an unchanged page resource dictionary, an ESIC extension declaration and an equivalent catalog copied when adding a document timestamp. The same checks apply after adding validation data in a later revision. Revision analysis uses signature policy version 8.
+
 ## 3.8.0
 
 ### Minor Changes

@@ -1,5 +1,63 @@
 # @embedpdf/core-signature
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1279](https://github.com/embedpdf/embed-pdf-viewer/pull/1279) by [@bobsingor](https://github.com/bobsingor) – A certified document's certifier is now judged for a third use, `'certification'`, so a source can trust a certificate for signatures without trusting it to certify a document. `TrustUse` is `'signatures' | 'certification' | 'timestamps'`, and a request for a document's certification asks for `'certification'`: the signature the catalog of the revision it signed names in `/Perms /DocMDP`, with a DocMDP reference of its own. A later revision can't change which signature that is. An anchor without that use gives the certification `'untrusted'`, with `'outside-limits'`.
+
+  `trustedCertificates()` entries, and ports written with `anchors()`, vouch for all three uses unless they say otherwise. A port written with `anchors()` and `timestampAnchors()` gives its `anchors()` for signatures and certifications alike.
+
+  A `trustAnchors()` answer can also name `candidates`: certificates a path may pass through on the way to an anchor, which end no path themselves. A list that names an intermediate certificate without trusting it can then help a signature whose document leaves that certificate out.
+
+  A `trustAnchors()` answer can name `restrictions` too: certificates a source lists with limits, which end no path. Each has an anchor's fields, and a path through any certificate with the same public key is held to its `uses`, `signers`, `policies` and `periods`. A list that trusts an authority only below a root, within limits of its own, gives it in `candidates` and in `restrictions`. `TrustRestriction` is the type of one.
+
+- [#1282](https://github.com/embedpdf/embed-pdf-viewer/pull/1282) by [@bobsingor](https://github.com/bobsingor) – Read `qualification` on a signature verdict and `timestamp.qualification` on a timestamp when a trust source supports the check. The result separates certificate use, signing device and signature status. A qualified result requires revocation evidence for the signer and any timestamps used to establish the validation time. A verified timestamped signature can establish when earlier revisions existed. A timestamp service must cover the token date as well as the validation date.
+
+  Custom sources can implement `TrustPort.qualification()` and check DER paths with `validateCertificatePath()`. The test authority can issue certificates with organization names, policies and qualified certificate statements.
+
+- [#1277](https://github.com/embedpdf/embed-pdf-viewer/pull/1277) by [@bobsingor](https://github.com/bobsingor) – When a path passes through a listed issuer, its `uses`, `signers`, `policies` and `periods` now apply even if a trusted root sits above it. A signature previously accepted through that root can report `'outside-limits'`. Separate sources can still vouch independently for the same endpoint.
+
+  Trust sources receive `atKind` (`'timestamp'` or `'now'`) and a shared `check` object for each `validateSignatures()` call. A gap for a whole list identifies it by `source.kind === 'trust-list'` and `source.list`. Test certificate and timestamp authorities accept a two-letter `country`.
+
+  On supported servers, `revocationRoute()` now connects to the public address it verified. Custom fetchers, `lookup: null` and runtimes without a native HTTP client keep their existing behavior. The route also refuses site-local IPv6 and local-use NAT64 addresses. Use `forbiddenAddress()`, `runtimeLookup()`, `pinnedFetch()` and `AddressRefused` from `@embedpdf/core-signature/server` in custom routes.
+
+- [#1281](https://github.com/embedpdf/embed-pdf-viewer/pull/1281) by [@bobsingor](https://github.com/bobsingor) – Use `documentVerdict()` to summarize a document's signatures and timestamps.
+  It returns `null` when nothing is signed. Both the document and each signature now have
+  a `shownSummary` for display. Check `invalidationPredicted` before showing a valid result.
+
+- [#1271](https://github.com/embedpdf/embed-pdf-viewer/pull/1271) by [@bobsingor](https://github.com/bobsingor) – Each signature verdict now has `persistedSummary`, the summary for the file as loaded whatever `until` asked for, and `invalidationPredicted`, which is `true` when a save would invalidate a signature that isn't invalid in the file. The two summaries differ only when unsaved edits were judged and they change the answer.
+
+  `invalidationPredicted` is derived from them: `summary` is `invalid` and `persistedSummary` isn't. A signature that is invalid in both was invalid before the edits. Only the check of changes after the signature runs a second time, and only when unsaved edits were judged.
+
+- [#1275](https://github.com/embedpdf/embed-pdf-viewer/pull/1275) by [@bobsingor](https://github.com/bobsingor) – A signer is trusted only when its certificate is made for signing documents. A certificate whose key usage doesn't allow signing, or whose extended key usage names only other purposes, such as a web server's, is now `untrusted` with the `trustProblem` `not-for-signing` where it was `trusted`, and a good signature from it reads `valid-untrusted` where it read `valid`.
+
+- [#1270](https://github.com/embedpdf/embed-pdf-viewer/pull/1270) by [@bobsingor](https://github.com/bobsingor) – Each result of `validateSignatures()` now has `signerName`: the name in the certificate that signed, which can differ from the name the PDF states in `signature.signer.name`.
+
+  `signerName` is the certificate's common name, or its organization when it has no common name. It is `null` when the certificate has neither, or can't be read. For a document timestamp it is the timestamp authority's name. The new `certificateSubject(der)` reads the parts of a certificate's name: common name, organization, unit, country, locality, email and serial number.
+
+- [#1273](https://github.com/embedpdf/embed-pdf-viewer/pull/1273) by [@bobsingor](https://github.com/bobsingor) – Use `trustedCertificates()` to name trusted certificates and restrict them to signers or timestamp authorities. `combineTrust()` keeps each source's limits independent. The optional `TrustPort.trustAnchors()` also supports policies and periods. Policies apply to the whole path by default. Policy mappings are unsupported. Periods include `from` and exclude `until`.
+
+  Signature and timestamp verdicts report `trustedThrough`, `path`, `trustProblem`, `trustGaps` and `revocationAnswered`. Include these fields when constructing complete test doubles. `revocationAnswered` indicates whether an answer contributed to the result. A certificate exempt from revocation checks can read `good` without an answer.
+
+  Existing `anchors()` and `timestampAnchors()` implementations still work. These outcomes can change.
+  - A source that throws or rejects leaves a gap. Read `status`, `problem` and `gaps` on `validateChain()`, or `trust`, `trustProblem` and `trustGaps` on a `validateSignatures()` result. Trust is `unknown` unless another source vouches.
+  - Listing an issued signer alongside its issuer now allows the valid issuer path. Listing only that signer still gives `untrusted`. To trust only your seal, list the issuer with `signers: [sealCertificate]`.
+  - An unreadable entry in a bare certificate list gives `unknown` alone and allows `trusted` alongside a valid path. Both results include a gap. `trustedCertificates()` rejects bad input immediately with `InvalidArg`. Combining no sources or only empty bare lists gives `unknown` with `none-configured`.
+  - A timestamp authority trusted directly still needs a revocation answer if another certificate issued it. Without its issuer, revocation is `unknown` and long-term validation can turn off.
+  - A proven withdrawal on any accepted path counts, even when an issuer is supplied only by the app. A signature can change from `valid` to `invalid` and lose long-term validation. By default `addValidationInfo()` checks the proposed store before writing and refuses a withdrawal with `SignatureRefused` and reason `revoked`.
+  - `validateChain().path` now ends at the first qualifying anchor in source order, which can be farther away than the closest issuer. The displayed path can differ from the path that determines revocation.
+
+### Patch Changes
+
+- [#1276](https://github.com/embedpdf/embed-pdf-viewer/pull/1276) by [@bobsingor](https://github.com/bobsingor) – A self-signed signer's certificate that you list as it is is now trusted when it isn't a certificate authority. It read `untrusted`, with the `trustProblem` `other` and the `trustReason` "One of intermediate certificates is not a CA certificate", unless its basic constraints said `cA: true` and its key usage allowed `keyCertSign`. Self-signed certificates with no basic constraints, such as a digital ID Acrobat made, with `cA: false`, or of X.509 version 1, which has no extensions, are trusted when you list them.
+
+  Such a certificate is trusted without a path, as a timestamp authority's own certificate already is: it must have signed itself and be valid at the time it is judged. Its `path` holds it twice, as the signer's and as the one you trust, and `revocation` reads `good`, as before.
+
+- [#1280](https://github.com/embedpdf/embed-pdf-viewer/pull/1280) by [@bobsingor](https://github.com/bobsingor) – Signature validation bounds the work of finding a certificate path and reports `trust: 'unknown'` when a limit is exceeded. The limits are 1,000 candidate certificates per path, 50 candidates for one issuer, and 1,000 certificate signature checks per validation. The issuer lookup matches composed and decomposed Unicode spellings of the same name.
+
+  If the engine reports that the document's security store is too large to read, trust and revocation are unknown for every signer and timestamp. In each case `trustProblem` is `'other'` and `trustReason` names the limit.
+
 ## 3.8.0
 
 ## 3.7.0

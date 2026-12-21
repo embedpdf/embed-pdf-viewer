@@ -1,5 +1,14 @@
 # @embedpdf/angular
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1281](https://github.com/embedpdf/embed-pdf-viewer/pull/1281) by [@bobsingor](https://github.com/bobsingor) – Read the document's signature verdict with `EpdfSignature.getDocumentVerdict()` or the
+  `documentVerdict()` signal. Both return `null` before validation and for unsigned files.
+
+- [#1273](https://github.com/embedpdf/embed-pdf-viewer/pull/1273) by [@bobsingor](https://github.com/bobsingor) – Use `EpdfSignature.hasPendingVerdicts()` and `hasValidationFailed()` to check whether signature results are pending or validation failed. Templates can read the same values from the `verdictsPending()` and `validationFailed()` signals.
+
 ## 3.8.0
 
 ### Minor Changes
