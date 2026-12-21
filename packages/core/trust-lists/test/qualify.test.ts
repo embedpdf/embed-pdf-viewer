@@ -16,8 +16,9 @@ import {
   type TrustPort,
 } from '@embedpdf/core-signature';
 
+import { trustList } from '../src';
 import { selects } from '../src/criteria';
-import { euTrustedLists } from '../src/eu';
+import { euTrustedLists, readEuTrustedLists } from '../src/eu';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../src/eu/read-list';
 import {
   createTestListSigner,
@@ -397,15 +398,17 @@ describe('Table 7: the device, under the Regulation', () => {
   test("a seal's device, from the records for seals", async () => {
     const port = await portOver([
       qualified({
-        records: [
-          record(['signatures'], [{ qualifiers: ['QCNoQSCD'] }]),
-          record(['seals'], [{ qualifiers: ['QCWithQSCD'] }], { from: '2017-01-01T00:00:00Z' }),
-        ],
+        name: 'For signatures',
+        records: [record(['signatures'], [{ qualifiers: ['QCNoQSCD'] }])],
+      }),
+      qualified({
+        name: 'For seals',
+        records: [record(['seals'], [{ qualifiers: ['QCWithQSCD'] }])],
       }),
     ]);
     const certificate = (await signer({ compliance: true, types: ['seals'] })).certificate;
     expect(await askSigner(port, certificate)).toMatchObject({
-      certificate: { forSeals: 'qualified' },
+      certificate: { forSeals: 'qualified', forSignatures: 'not-qualified' },
       device: 'qualified',
     });
   });
@@ -548,6 +551,16 @@ describe('before July 1 2016', () => {
     }
   });
 
+  test("judged after, the Directive's rules still judge it: its policy QCP counts", async () => {
+    // Under the Regulation's rules, a certificate without QcCompliance would not be qualified.
+    const certificate = (await earlySigner({}, [QCP])).certificate;
+    const port = await portOver([earlyService([underSupervision(), record(['signatures'])])]);
+    expect((await askSigner(port, certificate, { at: AFTER })).certificate).toMatchObject({
+      forSignatures: 'qualified',
+      whenJudged: { forSignatures: 'qualified' },
+    });
+  });
+
   test("judged after, the device counts every matching record's qualifiers", async () => {
     // Without QcSSCD, only the record that isn't for signatures says the key is in a device.
     const certificate = (await earlySigner({ compliance: true })).certificate;
@@ -688,6 +701,13 @@ describe('which services a certificate matches', () => {
       certificate: { forSignatures: 'not-qualified' },
       problem: 'not-listed',
     });
+    // An authority with the same name and another key: no path from its certificate.
+    const twin = await createTestCertificateAuthority({
+      country: 'EE',
+      organization: 'Test provider',
+    });
+    const twinPort = await portOver([qualified({ certificate: twin.certificate })]);
+    expect(await askSigner(twinPort, certificate)).toMatchObject({ problem: 'not-listed' });
     const latvian = await createTestCertificateAuthority({ country: 'LV' });
     const signed = (await latvian.issueSigner({ algorithm: 'ECDSA' })).certificate;
     expect(await askSigner(port, signed)).toMatchObject({ problem: 'not-listed' });
@@ -988,6 +1008,36 @@ describe('a list kept past its next update', () => {
   });
 });
 
+describe('a snapshot read on a server', () => {
+  test('answers as the lists do, through JSON', async () => {
+    const lists = await createTestTrustList({
+      services: [
+        qualified({
+          records: [
+            record(
+              ['signatures'],
+              [{ qualifiers: ['QCWithQSCD'], criteria: { policies: [['1.2.3']] } }],
+            ),
+          ],
+        }),
+      ],
+    });
+    const snapshot = JSON.parse(
+      JSON.stringify(
+        await readEuTrustedLists({ fetch: lists.fetch, publishers: lists.publishers }),
+      ),
+    );
+    const port = trustList(snapshot);
+    const picked = (await signer({ compliance: true }, ['1.2.3'])).certificate;
+    const passed = (await signer({ compliance: true }, ['1.2.4'])).certificate;
+    expect(await askSigner(port, picked)).toMatchObject({
+      certificate: { forSignatures: 'qualified' },
+      device: 'qualified',
+    });
+    expect((await askSigner(port, passed)).device).toBe('not-qualified');
+  });
+});
+
 describe('lists that answer nothing', () => {
   test("a country left out, or a list that can't be had: undecided, with a gap", async () => {
     const certificate = (await signer({ compliance: true })).certificate;
@@ -1246,6 +1296,7 @@ describe('criteria', () => {
         facts,
       ),
     ).toBe(true);
+    expect(selects(criteria({ nested: [criteria({ policies: no })] }), facts)).toBe(false);
     expect(selects(criteria({}), facts)).toBe(true);
     expect(selects(criteria({ assert: 'atLeastOne' }), facts)).toBe(false);
     expect(selects(criteria({ assert: 'none' }), facts)).toBe(true);
