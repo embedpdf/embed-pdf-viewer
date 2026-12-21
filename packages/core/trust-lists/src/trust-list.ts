@@ -141,6 +141,11 @@ function recordOf(record: TrustListRecord): TrustListRecord {
     issuedAt: timeOf(record.issuedAt),
     nextUpdate: record.nextUpdate === null ? null : timeOf(record.nextUpdate),
     refreshedAt: timeOf(record.refreshedAt),
+    publisher: {
+      ...record.publisher,
+      notBefore: timeOf(record.publisher?.notBefore),
+      notAfter: timeOf(record.publisher?.notAfter),
+    },
     pointers: record.pointers ?? [],
     schemeInformationUris: record.schemeInformationUris ?? [],
     services: record.services.map((service: TrustServiceRecord) => ({

@@ -54,6 +54,23 @@ export async function certificateFactsOf(der: Uint8Array): Promise<CertificateFa
   };
 }
 
+/** When a DER certificate is valid (ISO 8601). Throws for one that can't be read. */
+export function certificateValidity(der: Uint8Array): { notBefore: string; notAfter: string } {
+  const certificate = pkijs.Certificate.fromBER(toArrayBuffer(der));
+  return {
+    notBefore: certificate.notBefore.value.toISOString(),
+    notAfter: certificate.notAfter.value.toISOString(),
+  };
+}
+
+/** Why a certificate valid from `notBefore` to `notAfter` isn't valid now, in words, or null. */
+export function validityProblem(validity: { notBefore: string; notAfter: string }): string | null {
+  const now = Date.now();
+  if (now < Date.parse(validity.notBefore)) return `is valid only from ${validity.notBefore}`;
+  if (now > Date.parse(validity.notAfter)) return `expired at ${validity.notAfter}`;
+  return null;
+}
+
 /** The one name a certificate's holder goes by: its common name, or its organization. */
 export function certificateName(der: Uint8Array): string {
   try {

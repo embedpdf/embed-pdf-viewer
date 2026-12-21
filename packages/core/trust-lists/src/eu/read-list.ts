@@ -23,7 +23,7 @@ import type {
   TrustServiceStatusRecord,
 } from '../snapshot';
 import { sha256Of } from '../bytes';
-import { certificateName } from '../certificates';
+import { certificateName, certificateValidity } from '../certificates';
 import { LIST_OF_LISTS, territoryList } from '../names';
 
 export const TSL = 'http://uri.etsi.org/02231/v2#';
@@ -106,7 +106,11 @@ export async function readList(
     source: isListOfLists
       ? { kind: 'eu-trusted-list', name: 'EU list of trusted lists', country: null }
       : { kind: 'eu-trusted-list', name: `EU trusted list (${territory})`, country: territory },
-    publisher: { name: certificateName(signer), sha256: await sha256Of(signer) },
+    publisher: {
+      name: certificateName(signer),
+      sha256: await sha256Of(signer),
+      ...certificateValidity(signer),
+    },
     issuedAt,
     nextUpdate:
       nextUpdateTime.length === 1

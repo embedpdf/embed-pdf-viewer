@@ -106,6 +106,13 @@ describe('the list of lists', () => {
     expect(record.pointers[1]!.signers).toEqual([toBase64(national.certificate)]);
   });
 
+  test('signed by a publisher whose certificate has expired is not authentic', async () => {
+    const expired = await createTestListSigner('Expired publisher', { validityDays: -0.5 });
+    expect(await reason(check(await listOfLists({ signer: expired }), [expired.certificate]))).toBe(
+      'not-authentic',
+    );
+  });
+
   test('signed by a publisher it doesn’t name for itself is not authentic', async () => {
     const list = await listOfLists({
       pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [stranger.certificate] }],
@@ -319,6 +326,19 @@ describe('a newer set of publishers', () => {
     );
   });
 
+  test('a pivot signed by a certificate that has expired since still leads to the next set', async () => {
+    const expired = await createTestListSigner('Expired publisher', { validityDays: -0.5 });
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+    });
+    const file = await pivot(401, expired, newer);
+    expect((await check(list, [expired.certificate], async () => file)).publisher.name).toBe(
+      'Newer publisher',
+    );
+  });
+
   test('a list that names newer sets is checked only through them, even signed by the pinned set', async () => {
     const newer = await createTestListSigner('Newer publisher');
     const list = await listOfLists({ schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL] });
@@ -411,6 +431,20 @@ describe('a national list', () => {
   let lotl: Awaited<ReturnType<typeof check>>;
   beforeAll(async () => {
     lotl = await check(await listOfLists());
+  });
+
+  test('signed by a certificate the list of lists gives, which has expired, is not authentic', async () => {
+    const expired = await createTestListSigner('Expired national', { validityDays: -0.5 });
+    const named = await check(
+      await listOfLists({
+        pointers: [
+          { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+          { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [expired.certificate] },
+        ],
+      }),
+    );
+    const list = await writeTestList({ signer: expired, territory: 'AT' });
+    expect(await reason(checkNationalList(list, named, 'AT', NOW))).toBe('not-authentic');
   });
 
   test('is read when a certificate the list of lists gives for its country signed it', async () => {

@@ -15,7 +15,7 @@ import type {
 } from '@embedpdf/core-signature';
 
 import { fromBase64, sha256Of, toHex } from './bytes';
-import { certificateFactsOf, type CertificateFacts } from './certificates';
+import { certificateFactsOf, validityProblem, type CertificateFacts } from './certificates';
 import { countingRecords, unreadRecords, type Period } from './eu-rules';
 import { LIST_OF_LISTS, territoryOf } from './names';
 import type {
@@ -147,6 +147,11 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       if (isPast(listOfLists.nextUpdate)) {
         return { anchors: [], missing: [outOfDate(listOfLists)] };
       }
+      // A list is used only while the certificate that signed it is valid, also one held since.
+      const listOfListsSigner = validityProblem(listOfLists.publisher);
+      if (listOfListsSigner) {
+        return { anchors: [], missing: [signerGap(listOfLists, listOfListsSigner)] };
+      }
       preload(listOfLists);
       const pointer = listOfLists.pointers.find(
         (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
@@ -171,6 +176,8 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       );
       if (national.failure) return { anchors: [], missing: [gapOf(national.failure)] };
       const list = national.record;
+      const signer = validityProblem(list.publisher);
+      if (signer) return { anchors: [], missing: [signerGap(list, signer)] };
       if (!(await signerNamed(listOfLists, list))) {
         return {
           anchors: [],
@@ -372,6 +379,14 @@ export function listSource(list: string): TrustSource {
 
 function gapOf(failure: TrustListFailure): TrustSourceGap {
   return { source: listSource(failure.list), reason: failure.reason, detail: failure.detail };
+}
+
+function signerGap(list: TrustListRecord, problem: string): TrustSourceGap {
+  return {
+    source: listSource(list.list),
+    reason: 'not-authentic',
+    detail: `the certificate that signed this list ${problem}`,
+  };
 }
 
 function outOfDate(list: TrustListRecord): TrustSourceGap {
