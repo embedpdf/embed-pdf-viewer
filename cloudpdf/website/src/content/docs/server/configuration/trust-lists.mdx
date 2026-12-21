@@ -1,0 +1,87 @@
+---
+title: Trusted lists
+description: Relay the European Union's trusted lists to the pages that check signatures, so they need no route of their own.
+---
+
+import { Callout } from '@/components/docs/callout';
+
+# Trusted lists
+
+A page that checks signatures against the European Union's trusted lists has to fetch them, and
+the publishers' servers don't let a web page read them. The server can fetch them for the page:
+
+```http
+GET /v1/trust-lists/eu/list-of-lists
+GET /v1/trust-lists/eu/DE
+GET /v1/trust-lists/eu/DE.sha256
+```
+
+The path ends in a list's name, the one a check asks for. The page side is on
+[Trusted lists](/docs/engine/forms/trust-lists#fetch-the-lists): the app points
+`euTrustedLists({ fetch })` at this route.
+
+The server relays the lists and judges nothing. The page checks every list again, believes it
+only because of its publisher's signature, and validates the signatures itself.
+
+## Turn it on
+
+The route is off until you set:
+
+```sh
+CLOUDPDF_TRUST_LISTS=1
+```
+
+Off, the server doesn't mount it. It is off by default because it answers without a token and
+makes the server call addresses outside your network.
+
+## What it does
+
+- **It answers by name, never by address.** A request can't name an address. The server takes
+  the address of the list of lists from the European Commission, each country's from a list of
+  lists whose signature it checked, and a file the list of lists names as an older signer's from
+  the Commission's own directory.
+- **It calls public addresses only**, also after a redirect. It gives a publisher 30 seconds to
+  answer and reads at most 32 MiB of a list.
+- **It checks each list as the page will.** It keeps the last good one, never gives one up for an
+  older one, and fetches each list it holds again once an hour.
+- **It learns which lists are asked for**, and so which countries the signers and timestamp
+  authorities your users check are from. It never sees a certificate, a signature or a document.
+
+It answers as the route on [Trusted lists](/docs/engine/forms/trust-lists#fetch-the-lists) does:
+`200` with the list, or with the list's SHA-256 as text for a name that ends in `.sha256`, and
+otherwise a status with JSON `{ reason, message }`. A list it holds a good copy of is served
+instead of a refusal.
+
+## Who may call it
+
+The lists are public, so the route takes no token, and a request names a list and never a
+document. It is behind your license, as every route is.
+
+It answers each visitor's address up to 120 times a minute, and after that `429` with
+`Retry-After` until the minute is over. A check asks for the list of lists and a few countries,
+and a page that loads every list asks for 32. Behind a load balancer, set `CLOUDPDF_TRUST_PROXY`,
+so the server sees your visitors' addresses and not the balancer's: without it, every visitor
+shares the balancer's budget.
+
+A page on another origin reaches the route as it reaches the rest of the server:
+`CLOUDPDF_CORS_ORIGINS` decides, for this route as for every other.
+
+## Where it calls
+
+The list of lists comes from `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, and each country's
+list from the address the list of lists gives for it, on each member state's own server. A
+firewall that limits where the server may call has to allow them. A list the server can't reach
+reads as a gap in the page, for the signers whose list it is, and never fails a check.
+
+<Callout type="info">
+  One country publishes its list at a plain `http` address. The server fetches it: what makes a
+  list trusted is its signature, which the page checks, not how it travelled.
+</Callout>
+
+## With several instances
+
+Each instance fetches the lists and keeps them in its own memory: at most one fetch of each list
+an hour per instance. Nothing is shared between instances, and nothing is written to your
+database or your storage. An instance that starts while a publisher is down answers that list
+with an error until the publisher is back. A page that kept the list keeps using it until its
+next update is due.

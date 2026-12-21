@@ -846,6 +846,10 @@ with a mark, pass `appearance` to `sign()` or `prepare()`.
 - **The server asks no certificate authority.** Your app collects the answers, as it does with
   the local engine, and the server stores what it is given after the same check. So
   `addValidationInfo()` from `@embedpdf/core-signature` works here as it is.
+- **The server relays the European Union's trusted lists** by name, so a check in your page
+  needs no route of its own for them: see
+  [Trusted lists](/docs/engine/forms/trust-lists#fetch-the-lists). It judges no signature: your
+  app checks them, as it does with the local engine.
 - **A document timestamp needs no field** here either: the server makes it.
 
 </Engine>
