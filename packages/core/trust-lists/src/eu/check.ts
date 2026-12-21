@@ -4,11 +4,11 @@
  * when the Commission has moved to a newer set since, and each national list against the
  * certificates the list of lists gives for it.
  */
-import { fromBase64 } from '../bytes';
+import { fromBase64, sha256Of } from '../bytes';
 import { LIST_OF_LISTS, pivotList } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { parseXml, childrenNamed, textOf } from '../xml/parse';
-import { ListRefused, SignerNotAllowed } from '../xml/signature';
+import { ListRefused } from '../xml/signature';
 import { PINNED_JOURNAL, PINNED_PUBLISHERS } from './publishers';
 import { LIST_OF_LISTS_TYPE, readList, TSL } from './read-list';
 
@@ -22,9 +22,9 @@ const PIVOT = /\/eu-lotl-pivot-([1-9]\d{0,8})\.xml$/;
 export type ListFetch = (list: string) => Promise<Uint8Array>;
 
 /**
- * Check `bytes` as the list of lists, signed by a pinned certificate or one of `publishers`, or
- * through the pivot files the list names before the pinned notice. `fetch` gets a pivot file by
- * its name. Rejects with {@link ListRefused}.
+ * Check `bytes` as the list of lists: signed by a pinned certificate or one of `publishers`, or
+ * through the pivot files the list names before the pinned notice, and by a certificate it names
+ * for itself. `fetch` gets a pivot file by its name. Rejects with {@link ListRefused}.
  */
 export async function checkListOfLists(
   bytes: Uint8Array,
@@ -37,16 +37,12 @@ export async function checkListOfLists(
     territory: 'EU',
     signers,
   });
-  try {
-    return await readList(bytes, expected(LIST_OF_LISTS, pinned), options.refreshedAt);
-  } catch (error) {
-    if (!(error instanceof SignerNotAllowed)) throw error;
-  }
-  // The list is signed by a set newer than the pinned one. The pivot files it names before the
-  // pinned notice lead there, each signed by the set the one before it names. Which files they
-  // are is read before the list is checked: each is checked itself before it counts.
+  // A list signed by a set newer than the pinned one names the pivot files that lead there
+  // before the pinned notice, and is checked only through them (ETSI TS 119 615, PRO-4.1.4-11):
+  // each is signed by the set the one before it names, and names its signer in its own set.
+  // Which files they are is read before the list is checked: each is checked itself before it
+  // counts.
   const pivots = newerPivots(bytes);
-  if (pivots.length === 0) throw new SignerNotAllowed();
   if (pivots.length > MAX_PIVOTS) {
     throw new ListRefused(
       'not-understood',
@@ -69,13 +65,30 @@ export async function checkListOfLists(
     if (pivot.sequence !== sequence) {
       throw new ListRefused('not-authentic', `${list} says it is number ${pivot.sequence}`);
     }
-    const next = pivot.pointers.find((pointer) => pointer.list === LIST_OF_LISTS);
-    if (!next || next.signers.length === 0) {
-      throw new ListRefused('not-understood', `${list} names no publishers for the list of lists`);
-    }
-    signers = next.signers.map(fromBase64);
+    signers = (await ownSet(pivot, list)).map(fromBase64);
   }
-  return readList(bytes, expected(LIST_OF_LISTS, signers), options.refreshedAt);
+  const record = await readList(bytes, expected(LIST_OF_LISTS, signers), options.refreshedAt);
+  await ownSet(record, 'the list of lists');
+  return record;
+}
+
+/**
+ * The certificates a list of lists names for itself (base64), which must hold the one that
+ * signed it (PRO-4.1.4-10 for the list of lists, PRO-4.1.4-11 g for a pivot file).
+ */
+async function ownSet(record: TrustListRecord, what: string): Promise<readonly string[]> {
+  const own = record.pointers.find((pointer) => pointer.list === LIST_OF_LISTS);
+  if (!own || own.signers.length === 0) {
+    throw new ListRefused('not-understood', `${what} names no publishers for the list of lists`);
+  }
+  const digests = await Promise.all(own.signers.map((signer) => sha256Of(fromBase64(signer))));
+  if (!digests.includes(record.publisher.sha256)) {
+    throw new ListRefused(
+      'not-authentic',
+      `the certificate that signed ${what} is not among the publishers it names for itself`,
+    );
+  }
+  return own.signers;
 }
 
 /**

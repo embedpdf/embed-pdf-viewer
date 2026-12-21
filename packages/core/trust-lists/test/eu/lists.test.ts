@@ -41,12 +41,17 @@ const service = (overrides: Partial<TestTrustedService> = {}): TestTrustedServic
   ...overrides,
 });
 
+/** A list of lists that names the certificate it is signed with for itself, as a real one does. */
 const listOfLists = (overrides: Partial<Parameters<typeof writeTestList>[0]> = {}) =>
   writeTestList({
     signer: publisher,
     territory: 'EU',
     pointers: [
-      { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+      {
+        territory: 'EU',
+        type: LIST_OF_LISTS_TYPE,
+        signers: [(overrides.signer ?? publisher).certificate],
+      },
       { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
     ],
     ...overrides,
@@ -92,6 +97,13 @@ describe('the list of lists', () => {
       ['eu/AT', 'AT'],
     ]);
     expect(record.pointers[1]!.signers).toEqual([toBase64(national.certificate)]);
+  });
+
+  test('signed by a publisher it doesn’t name for itself is not authentic', async () => {
+    const list = await listOfLists({
+      pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [stranger.certificate] }],
+    });
+    expect(await reason(check(list))).toBe('not-authentic');
   });
 
   test('signed by a certificate that is not a publisher is not authentic', async () => {
@@ -193,13 +205,27 @@ describe('the list of lists', () => {
 describe('a newer set of publishers', () => {
   const pivotAddress = (n: number) => `https://ec.europa.eu/tools/lotl/eu-lotl-pivot-${n}.xml`;
 
-  /** A pivot file `n`, signed by `signer`, naming `next` as the publishers from now on. */
-  const pivot = (n: number, signer: TestListSigner, next: TestListSigner) =>
+  /**
+   * A pivot file `n`, signed by `signer`, naming `next` as the publishers from now on, beside
+   * `signer` itself, as a real one names the certificate it is signed with.
+   */
+  const pivot = (
+    n: number,
+    signer: TestListSigner,
+    next: TestListSigner,
+    own: readonly TestListSigner[] = [signer, next],
+  ) =>
     writeTestList({
       signer,
       territory: 'EU',
       sequence: n,
-      pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [next.certificate] }],
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: own.map((member) => member.certificate),
+        },
+      ],
     });
 
   test('is followed through the pivot files the list names before the pinned notice', async () => {
@@ -272,6 +298,27 @@ describe('a newer set of publishers', () => {
       ),
     ).toBe('not-understood');
     expect(fetched).toEqual([]);
+  });
+
+  test('a pivot that doesn’t name its own signer in its set is not authentic', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+    });
+    const file = await pivot(401, publisher, newer, [newer]);
+    expect(await reason(check(list, [publisher.certificate], async () => file))).toBe(
+      'not-authentic',
+    );
+  });
+
+  test('a list that names newer sets is checked only through them, even signed by the pinned set', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({ schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL] });
+    const file = await pivot(401, publisher, newer, [newer]);
+    expect(await reason(check(list, [publisher.certificate], async () => file))).toBe(
+      'not-authentic',
+    );
   });
 
   test('pivots named after the pinned notice are older sets, and never followed', async () => {
