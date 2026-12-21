@@ -54,15 +54,6 @@ export async function certificateFactsOf(der: Uint8Array): Promise<CertificateFa
   };
 }
 
-/** When a DER certificate is valid: from `notBefore` up to and including `notAfter` (ms). */
-export function validityOf(der: Uint8Array): { notBefore: number; notAfter: number } {
-  const certificate = pkijs.Certificate.fromBER(toArrayBuffer(der));
-  return {
-    notBefore: certificate.notBefore.value.getTime(),
-    notAfter: certificate.notAfter.value.getTime(),
-  };
-}
-
 /** The one name a certificate's holder goes by: its common name, or its organization. */
 export function certificateName(der: Uint8Array): string {
   try {
