@@ -45,6 +45,7 @@ const MARK = readFileSync(
  * - `none`: no `trust`.
  * - `switchable`: as `named`, with a validator failure while `window.breakCheck` is set.
  * - `held`: as `named`, once the test calls `window.release()`.
+ * - `lookup`: qualified signer with no stored answers. Consult the issuer during validation.
  * - `qualified`: as `named`, with a source that says the signer's certificate is qualified for
  *   signatures, its key in a qualified device, and the timestamp authority qualified.
  * - `unqualified`: as `named`, with a source that says the signer's certificate is qualified for
@@ -173,6 +174,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
   });
   window.trusts.qualified = combineTrust(named, qualifying('qualified'));
   window.trusts.unqualified = combineTrust(named, qualifying('not-qualified'));
+  window.trusts.lookup = window.trusts.qualified;
   const trust = query.get('trust') ?? 'named';
   const stamped = ['named', 'qualified', 'unqualified'].includes(trust);
   window.mark = { source: bytes('${MARK}') };
@@ -186,6 +188,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
         signingKey: trust === 'itself' ? own : issued,
         ...(stamped ? { timestampAuthority, revocation: authority.revocation } : {}),
         trust: window.trusts[trust],
+        ...(trust === 'lookup' ? { validationRevocation: authority.revocation } : {}),
       },
     },
   });
@@ -350,6 +353,26 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await sign(tab);
       return tab;
     };
+
+    it('checks revocation on request without enabling signing-time storage', async () => {
+      const tab = await open('?trust=lookup');
+      try {
+        expect(await revocationOf(tab)).toBe('good');
+        expect((await inspect(tab)).qualified).toBe('Qualified electronic signature');
+        expect(
+          await tab.evaluate(() => window.element.viewer.get('signature').canAddValidationInfo()),
+        ).toBe(false);
+        await tab.evaluate(async () => {
+          const signature = window.element.viewer.get('signature');
+          signature.updateSettings({ validationRevocation: null });
+          await signature.validate();
+        });
+        expect(await revocationOf(tab)).toBe('unknown');
+        expect((await inspect(tab)).qualified).toBeNull();
+      } finally {
+        await tab.close();
+      }
+    });
 
     it('a trusted signer: the source that vouches, the certificates, and who was asked', async () => {
       const tab = await open('?trust=named');

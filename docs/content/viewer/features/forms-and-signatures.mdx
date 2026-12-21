@@ -156,7 +156,8 @@ What signing does depends on whether you give the viewer a key:
 | `signingKey` | The signer, or a function that returns one when someone signs | none: a mark is only drawn into the field |
 | `mode` | `'sign'` seals the document, `'visual'` only draws, `'ask'` shows a dialog first | `'sign'` with a key, else `'visual'` |
 | `timestampAuthority` | The timestamp authority: every signature the viewer seals carries its timestamp | none |
-| `revocation` | Where revocation answers come from: every signature the viewer seals gets its validation data right after. Needs `trust` | none |
+| `revocation` | Fetch and store validation data when signing. Needs `trust` | none |
+| `validationRevocation` | Fetch missing issuer certificates and revocation answers when checking signatures, including on open. Needs `trust` | none |
 | `documentTimestamp` | Add a document timestamp after the validation data. Needs `timestampAuthority` | `false` |
 | `trust` | The certificates you trust: for checking signatures, and for the timestamps the viewer seals | none |
 | `timestampTrust` | Which timestamp authorities may timestamp what the viewer seals | `trust` |
@@ -258,13 +259,12 @@ Pass `combined` as the viewer's `trust` option. The **Signer** line names the fi
 source that establishes trust. EU lists are opt-in.
 
 The panel labels [qualified signatures and seals](/docs/engine/forms/qualified-status)
-under **Signer** and qualified timestamps under their time. The viewer checks revocation
-using evidence in the PDF. If evidence is missing or qualification is uncertain, the
-panel omits the label.
+under **Signer** and qualified timestamps under their time. If qualification is uncertain,
+the panel omits the label.
 
-After an edit or a change to `trust`, both panels hide previous results and show
-"Validating…". Edits in quick succession share one check after a short pause. Changing
-`trust` starts a check immediately, even if the first check failed. If validation fails,
+After edits or changes to `trust` or `validationRevocation`, both panels hide previous
+results and show "Validating…". Edits share a check after a short pause. Settings
+changes trigger an immediate check. If validation fails,
 the panels keep previous results hidden and show "Validation failed" and **Try again**.
 A source that could not answer appears as a gap in the result.
 
@@ -323,8 +323,12 @@ see [Reach the issuers from a browser](/docs/engine/forms/signatures#reach-the-i
 
 The signature is sealed before the answers are asked for. When they can't be had, the document
 is still signed: the sign dialog says "Signed. The verification information could not be added",
-and the signature's details offer to add it later. Opening a document asks nobody: the viewer
-checks signatures with what the file holds.
+and the signature's details offer to add it later.
+
+By default, opening a PDF uses only the revocation evidence in the file. Set
+`validationRevocation` to a source such as `httpRevocationSource({ url: '/api/revocation' })`
+to ask for missing evidence without changing the PDF. This can reveal which certificates
+are being checked. You can use the same source for both settings.
 
 ### Forms that run scripts
 

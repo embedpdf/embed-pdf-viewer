@@ -6,7 +6,7 @@
  * document closed, nor once the document or `trust` changed after it started.
  */
 import { createTestContext, manualClock, type TestContext } from '@embedpdf/core/testing';
-import type { DocumentVerdict, SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, RevocationSource, SignatureVerdict } from '@embedpdf/core-signature';
 import type { DocumentHandle } from '@embedpdf/engine-core/runtime';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import { createValidation } from '../../src/sync/validation';
 
 /** The judgements started, in order; each ends when the test settles it. */
 const judgements: {
+  revocation: RevocationSource | null;
   resolve: (verdicts: readonly SignatureVerdict[]) => void;
   reject: (error: unknown) => void;
 }[] = [];
@@ -25,9 +26,9 @@ const judgements: {
 // don't both get this stand-in, so the cases start their calls a tick apart.
 vi.mock('@embedpdf/core-signature', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@embedpdf/core-signature')>()),
-  validateSignatures: () =>
+  validateSignatures: (_doc: unknown, options: { revocation: RevocationSource | null }) =>
     new Promise((resolve, reject) => {
-      judgements.push({ resolve, reject });
+      judgements.push({ resolve, reject, revocation: options.revocation });
     }),
 }));
 
@@ -69,7 +70,14 @@ beforeEach(() => {
     state: initialSignatureModel(),
     settings: {
       defaults: SIGNATURE_DEFAULTS,
-      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
+      whole: [
+        'signingKey',
+        'timestampAuthority',
+        'revocation',
+        'validationRevocation',
+        'trust',
+        'timestampTrust',
+      ],
     },
     doc: { signatures: {} as DocumentHandle['signatures'] },
   });
@@ -88,7 +96,7 @@ afterEach(async () => {
   logged.mockRestore();
 });
 
-it('a complete settings object can omit the separate timestamp trust', () => {
+it('a complete settings object can omit timestamp trust and validation lookups', () => {
   const settings: SignatureSettings = {
     signingKey: null,
     mode: null,
@@ -100,6 +108,35 @@ it('a complete settings object can omit the separate timestamp trust', () => {
   };
   ctx.settings().api.updateSettings(settings);
   expect(ctx.settings().get().timestampTrust).toBeNull();
+  expect(ctx.settings().get().validationRevocation).toBeNull();
+});
+
+it('rechecks when validation lookups change and drops a late answer after opt-out', async () => {
+  validation.validateNow();
+  await flush();
+  judgements[0]!.resolve(verdicts('valid-untrusted'));
+  await flush();
+  const source = { fetch: vi.fn(async () => new Uint8Array()) };
+  ctx.settings().api.updateSettings({ revocation: source });
+  await flush();
+  expect(judgements).toHaveLength(1);
+  const trust = { anchors: async () => [] };
+  ctx.settings().api.updateSettings({ trust, validationRevocation: source });
+  await flush();
+  expect(ctx.state.get().verdictsPending).toBe(true);
+  ctx.settings().api.updateSettings({ validationRevocation: null });
+  await flush();
+  expect(judgements).toHaveLength(3);
+  expect(judgements[2]!.revocation).toBeNull();
+  await expect(
+    judgements[1]!.revocation!.fetch({ kind: 'crl', url: 'https://issuer.example/list' }),
+  ).rejects.toThrow();
+  expect(source.fetch).not.toHaveBeenCalled();
+  judgements[2]!.resolve(verdicts('valid-untrusted'));
+  await flush();
+  judgements[1]!.resolve(verdicts('valid'));
+  await flush();
+  expect(published).toEqual([verdicts('valid-untrusted'), verdicts('valid-untrusted')]);
 });
 
 describe("the plugin's own judgements", () => {

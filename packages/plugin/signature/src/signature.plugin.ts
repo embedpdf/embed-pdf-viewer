@@ -35,7 +35,14 @@ export const signaturePlugin = (config?: SignatureConfig) =>
     settings: {
       defaults: SIGNATURE_DEFAULTS,
       registered: config,
-      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
+      whole: [
+        'signingKey',
+        'timestampAuthority',
+        'revocation',
+        'validationRevocation',
+        'trust',
+        'timestampTrust',
+      ],
     },
     create: createSignatureController,
   });
