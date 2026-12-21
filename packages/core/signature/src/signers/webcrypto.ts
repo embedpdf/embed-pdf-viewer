@@ -122,7 +122,7 @@ export interface TestTimestampAuthority extends CmsSigner {
  * `sign(doc, { kind: 'timestamp', key })`; never use it to stamp a real document.
  */
 export async function createTestTimestampAuthority(
-  options: { commonName?: string } = {},
+  options: { commonName?: string; country?: string } = {},
 ): Promise<TestTimestampAuthority> {
   const { timestampAuthorityCertificate } = await import('./self-signed');
   const keys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
@@ -130,6 +130,7 @@ export async function createTestTimestampAuthority(
     publicKey: keys.publicKey,
     privateKey: keys.privateKey,
     commonName: options.commonName ?? 'EmbedPDF test timestamp authority',
+    ...(options.country ? { country: options.country } : {}),
     hash: 'sha256',
   });
   const authority = webCryptoSigner({
