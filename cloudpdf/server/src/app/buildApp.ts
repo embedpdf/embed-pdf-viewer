@@ -229,12 +229,10 @@ export interface BuildAppOptions {
   /** Async import worker idle-poll interval; tests shrink it. Default 1s. */
   importWorkerPollMs?: number;
   /**
-   * Fastify `trustProxy` passthrough. Required for `request.ip` (and thus
-   * the auth-failure limiter) to see real client addresses when the server
-   * runs behind a load balancer / reverse proxy: `true` trusts
-   * `X-Forwarded-For` from the direct peer, a number trusts that many hops,
-   * a string/array trusts specific proxy addresses or CIDRs. Leave unset
-   * when clients connect directly.
+   * Controls how `request.ip` resolves client addresses for per-IP limits.
+   * A number trusts that many hops from the server. A string or array selects
+   * trusted proxy IPs or CIDRs. `true` trusts the entire forwarded chain.
+   * Leave unset when clients connect directly.
    */
   trustProxy?: boolean | number | string | string[];
   /**

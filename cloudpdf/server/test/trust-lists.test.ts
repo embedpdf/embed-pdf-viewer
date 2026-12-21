@@ -20,6 +20,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { buildAppForTesting, type AppBundle } from '../src/app/buildApp';
+import { readTrustProxyEnv } from '../src/bin/trust-proxy';
 import type { LicenseGate } from '../src/licensing/LicenseRuntime';
 import { createValidTestLicenseGate } from '../src/licensing/testing';
 import { registerTrustListRoutes, type TrustListRouteDeps } from '../src/routes/trust-lists';
@@ -280,6 +281,26 @@ describe('its limit', () => {
     });
 
     expect((await from('198.51.100.20')).statusCode).toBe(200);
+  });
+
+  test('with one trusted hop, earlier forwarded addresses cannot change the visitor’s limit', async () => {
+    const { app } = await server({
+      trustProxy: readTrustProxyEnv({ CLOUDPDF_TRUST_PROXY: '1' }),
+      trustLists: relayOver(publishers()),
+    });
+    const from = (forwarded: string) =>
+      app.inject({
+        method: 'GET',
+        url: '/v1/trust-lists/eu/EE',
+        remoteAddress: '10.0.0.1',
+        headers: { 'x-forwarded-for': forwarded },
+      });
+
+    for (let i = 0; i < 120; i++) {
+      expect((await from('203.0.113.7')).statusCode).toBe(200);
+    }
+    expect((await from('192.0.2.5, 203.0.113.7')).statusCode).toBe(429);
+    expect((await from('192.0.2.5, 203.0.113.8')).statusCode).toBe(200);
   });
 
   test('refuses before any work: a request over the limit calls no publisher', async () => {

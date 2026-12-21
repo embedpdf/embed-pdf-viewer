@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 
 import type { Kysely } from 'kysely';
 
+import { readTrustProxyEnv } from './trust-proxy';
 import { buildApp } from '../app/buildApp';
 import { loadCdnConfigFromEnv } from '../cdn/config/loadCdnConfigFromEnv';
 import { createCdnSigner } from '../cdn/createCdnSigner';
@@ -87,7 +88,7 @@ import type { ObjectStore } from '../storage/ObjectStore';
  *                             JWT-only deployment.
  *   CLOUDPDF_PASSWORD_VERIFICATION_HMAC_SECRET / CLOUDPDF_PASSWORD_SESSION_SERVER_SECRET
  *                          (>= 32 bytes; required with a production license)
- *   CLOUDPDF_TRUST_PROXY   1|hops|CSV of proxy IPs (real client IPs behind a LB)
+ *   CLOUDPDF_TRUST_PROXY   trusted hop count, CSV of proxy IPs/CIDRs, or true for all
  *   CLOUDPDF_AUTH_FAILURE_LIMIT  failed auths/IP/window, 'off' to disable (default 30)
  *   CLOUDPDF_ENABLE_REVOCATION   1 mounts tokens.revoke + enforces the jti denylist
  *   CLOUDPDF_CORS_ORIGINS  '*' (reflect any) or CSV allowlist; unset = CORS off.
@@ -232,24 +233,6 @@ function redact(url: string): string {
 }
 
 /**
- * CLOUDPDF_TRUST_PROXY → Fastify `trustProxy`: `1`/`true` trusts the direct
- * peer's X-Forwarded-For, an integer trusts that many hops, anything else is
- * a comma-separated list of proxy addresses / CIDRs.
- */
-function readTrustProxyEnv(): boolean | number | string[] | undefined {
-  const raw = process.env['CLOUDPDF_TRUST_PROXY']?.trim();
-  if (!raw) return undefined;
-  const lower = raw.toLowerCase();
-  if (lower === '1' || lower === 'true') return true;
-  if (lower === '0' || lower === 'false') return false;
-  if (/^\d+$/.test(raw)) return Number(raw);
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-}
-
-/**
  * CLOUDPDF_CORS_ORIGINS → buildApp `corsOrigins`: `*` reflects any
  * origin (bearer tokens are the security boundary; per-credential
  * origin locks carry the real policy), a CSV pins an allowlist, absent
@@ -361,7 +344,7 @@ function printHelp(): void {
       '    CLOUDPDF_PASSWORD_VERIFICATION_HMAC_SECRET   >= 32 bytes (required with a production license)',
       '    CLOUDPDF_PASSWORD_SESSION_SERVER_SECRET      >= 32 bytes (required with a production license + KMS)',
       '    CLOUDPDF_PASSWORD_SESSION_SERVER_SECRET_ID   secret rotation id (default: dev-v1)',
-      '    CLOUDPDF_TRUST_PROXY   1|true, hop count, or CSV of proxy IPs/CIDRs',
+      '    CLOUDPDF_TRUST_PROXY   trusted hops (1 = one hop), proxy IPs/CIDRs (CSV), or true (all)',
       '    CLOUDPDF_SHUTDOWN_TIMEOUT_MS  app.close() budget before teardown proceeds (default 30000)',
       '    CLOUDPDF_SHUTDOWN_DRAIN_MS    settle window after readiness flips 503 (default 0)',
       '    CLOUDPDF_METRICS       1 exposes an unauthenticated Prometheus /metrics endpoint',

@@ -59,6 +59,7 @@ See [Licensing](/docs/server/configuration/licensing).
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `CLOUDPDF_TRUST_PROXY` | `false` | For per-IP limits, set a comma-separated list of trusted proxy IPs or CIDRs. For a fixed proxy chain, use the hop count (`1` trusts one hop). `true` trusts the entire forwarded chain. |
 | `CLOUDPDF_JWT_SECRET` | dev fallback | HS256 secret used to verify document and admin tokens. Must match the secret your backend signs with. **Required (≥32 bytes) under a production license**; development keys fall back to a public dev value with a warning. |
 | `CLOUDPDF_API_AUTH_TOKENS` | — | Comma-separated static API tokens for trusted backends and tooling (root credential for the admin plane). ≥32 bytes each under a production license. |
 | `CLOUDPDF_PASSWORD_VERIFICATION_HMAC_SECRET` | dev fallback | HMAC pepper for the encrypted-PDF password-verification cache — it keeps stored password proofs non-reversible. **Required (≥32 bytes) under a production license**, whether or not you open encrypted PDFs. |
