@@ -17,9 +17,22 @@ const KIND_CODE: Record<ValidationInfoKind, number> = {
 };
 
 /**
+ * The most entries of one kind read from a document's security store. Real stores hold a few
+ * dozen. Each entry is found by walking the store from its start, so reading them all grows with
+ * the square of their count, and a store of thousands would stall whoever opens the file. Entries
+ * past it are not read. That is twice the certificates a signature check looks through before it
+ * says there are too many, so a store cut short here is one that check refuses.
+ */
+const MAX_ENTRIES_PER_KIND = 2000;
+
+/** The buffer a read starts with: it holds any certificate and most answers whole. */
+const FIRST_BUFFER_BYTES = 64 * 1024;
+
+/**
  * Every entry of the document's security store, as stored: each kind's list,
- * then what only the store's index names, each stream once. It reads
- * `docPtr` as it is now, an entry added and not yet saved included.
+ * then what only the store's index names, each stream once, up to
+ * {@link MAX_ENTRIES_PER_KIND} of each kind. It reads `docPtr` as it is now,
+ * an entry added and not yet saved included.
  */
 export function readValidationStore(runtime: PdfRuntimeModule, docPtr: Ptr): ValidationInfo {
   const out: ValidationInfo = { certificates: [], ocspResponses: [], crls: [] };
@@ -29,25 +42,34 @@ export function readValidationStore(runtime: PdfRuntimeModule, docPtr: Ptr): Val
 
 function readKind(runtime: PdfRuntimeModule, docPtr: Ptr, kind: ValidationInfoKind): Uint8Array[] {
   const { fn, mem } = runtime;
-  const count = fn.EPDFDss_GetCount(docPtr, KIND_CODE[kind]);
+  const count = Math.min(fn.EPDFDss_GetCount(docPtr, KIND_CODE[kind]), MAX_ENTRIES_PER_KIND);
   const entries: Uint8Array[] = [];
-  for (let index = 0; index < count; index++) {
-    const length = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, NULL_PTR, 0);
-    // A stream whose data can't be decoded reads as nothing: there is no entry to hand on.
-    if (length <= 0) continue;
-    entries.push(
-      withScratch(mem, length, (buffer) => {
-        const written = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, length);
+  let capacity = FIRST_BUFFER_BYTES;
+  let buffer: Ptr | null = mem.alloc(capacity);
+  try {
+    for (let index = 0; index < count; index++) {
+      // An entry that fits is read in one call: the store is walked once, the entry decoded once.
+      const length = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, capacity);
+      // A stream whose data can't be decoded reads as nothing: there is no entry to hand on.
+      if (length <= 0) continue;
+      if (length > capacity) {
+        mem.free(buffer);
+        buffer = null;
+        capacity = length;
+        buffer = mem.alloc(capacity);
+        const written = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, capacity);
         if (written !== length) {
           throw new EngineError(
             EngineErrorCode.Unknown,
             `failed to read entry ${index} of the document's ${kind}`,
           );
         }
-        // A copy: the scratch buffer is freed when this returns.
-        return new Uint8Array(mem.readBytes(buffer, length));
-      }),
-    );
+      }
+      // A copy: the buffer is reused and freed.
+      entries.push(new Uint8Array(mem.readBytes(buffer, length)));
+    }
+  } finally {
+    if (buffer !== null) mem.free(buffer);
   }
   return entries;
 }
