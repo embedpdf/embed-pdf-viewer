@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { resolvePaths, siteRequire } from './compile.mjs';
+
+it('resolves the EU trust list import in viewer examples without a package build', () => {
+  const ts = siteRequire('typescript');
+  const entry = new URL('../../../packages/core/trust-lists/src/eu.ts', import.meta.url);
+  const { resolvedModule } = ts.resolveModuleName(
+    '@embedpdf/core-trust-lists/eu',
+    '/examples/signatures.ts',
+    { moduleResolution: ts.ModuleResolutionKind.Bundler, paths: resolvePaths() },
+    ts.sys,
+  );
+  assert.equal(resolvedModule?.resolvedFileName, fileURLToPath(entry));
+});
 
 // A valid signature can still break on save. Check the displayed label in the examples
 // themselves, including the templates that the TypeScript snippet check can't execute.

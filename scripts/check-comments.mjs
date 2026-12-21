@@ -58,7 +58,7 @@ const ACRONYMS = new Set(
     'SELECT INSERT UPDATE INTEGER BIGINT UNIQUE NULL TABLE CREATE CONFLICT TEXT LISTEN NOTIFY ' +
     'FCL RS ES ULID TOC SH SB GKE GCE REALPATH AWSPROD AES GCM ' +
     'CTA FNV XYZ VPC JSONL MPU YYYY MM MVCC WAL RDS AATL XHTML SOF NFKD BSD BGRA UCS CPVT FQN CAFE AFM ' +
-    'XMP RDF CDATA DOCTYPE AI'
+    'XMP RDF CDATA DOCTYPE AI EU PSS URN'
   ).split(/\s+/),
 );
 
@@ -79,7 +79,7 @@ const RULES = [
       if (index < 0) return false;
       for (let at = index; at >= 0; at = line.indexOf('§', at + 1)) {
         const before = line.slice(Math.max(0, at - 48), at);
-        if (!/(ISO|PDF|RFC|32000|Table|spec|Acrobat|JavaScript|AcroJS|ECMA)/.test(before)) return true;
+        if (!/(ISO|PDF|RFC|32000|Table|spec|Acrobat|JavaScript|AcroJS|ECMA|XML|ETSI)/.test(before)) return true;
       }
       return false;
     },

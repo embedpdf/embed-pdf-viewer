@@ -800,7 +800,7 @@ importers:
     devDependencies:
       '@angular/build':
         specifier: ~20.2.0
-        version: 20.2.2(eaa0b395b2c878da6624bd88f3a47632)
+        version: 20.2.2(632373cf139e334625ddb3d8e64388c5)
       '@angular/cli':
         specifier: ~20.2.0
         version: 20.2.2(@types/node@22.19.11)(chokidar@4.0.3)
@@ -1284,6 +1284,46 @@ importers:
       vitest:
         specifier: ^2.1.9
         version: 2.1.9(@types/node@22.19.11)(happy-dom@20.11.0)(less@4.6.7)(lightningcss@1.30.2)(msw@2.11.2(@types/node@22.19.11)(typescript@5.9.3))(sass-embedded@1.97.3)(sass@1.97.3)(terser@5.46.0)
+
+  packages/core/trust-lists:
+    dependencies:
+      '@embedpdf/core-signature':
+        specifier: workspace:*
+        version: link:../signature
+      asn1js:
+        specifier: ^4.0.0
+        version: 4.0.0
+      pkijs:
+        specifier: ^4.0.1
+        version: 4.0.1(asn1js@4.0.0)
+    devDependencies:
+      '@embedpdf/tooling-build':
+        specifier: workspace:*
+        version: link:../../../tooling/build
+      '@xmldom/xmldom':
+        specifier: ^0.9.8
+        version: 0.9.8
+      esbuild:
+        specifier: ^0.28.1
+        version: 0.28.1
+      fake-indexeddb:
+        specifier: ^6.2.9
+        version: 6.2.9
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.9
+        version: 2.1.9(@types/node@22.19.11)(happy-dom@20.11.0)(less@4.6.7)(lightningcss@1.30.2)(msw@2.11.2(@types/node@22.19.11)(typescript@5.9.3))(sass-embedded@1.97.3)(sass@1.97.3)(terser@5.46.0)
+      xml-core:
+        specifier: 3.1.0
+        version: 3.1.0(@xmldom/xmldom@0.9.8)(xpath@0.0.34)
+      xmldsigjs:
+        specifier: 3.1.0
+        version: 3.1.0(asn1js@4.0.0)(pkijs@4.0.1(asn1js@4.0.0))(xml-core@3.1.0(@xmldom/xmldom@0.9.8)(xpath@0.0.34))
+      xpath:
+        specifier: 0.0.34
+        version: 0.0.34
 
   packages/core/ui:
     devDependencies:
@@ -2738,7 +2778,7 @@ importers:
     devDependencies:
       '@angular/build':
         specifier: ~20.2.0
-        version: 20.2.2(eaa0b395b2c878da6624bd88f3a47632)
+        version: 20.2.2(632373cf139e334625ddb3d8e64388c5)
       '@angular/common':
         specifier: ~20.2.0
         version: 20.2.4(@angular/core@20.2.4(@angular/compiler@20.2.4)(rxjs@7.8.2))(rxjs@7.8.2)
@@ -3134,7 +3174,7 @@ importers:
     devDependencies:
       '@angular/build':
         specifier: ~20.2.0
-        version: 20.2.2(eaa0b395b2c878da6624bd88f3a47632)
+        version: 20.2.2(632373cf139e334625ddb3d8e64388c5)
       '@angular/cli':
         specifier: ~20.2.0
         version: 20.2.2(@types/node@22.19.11)(chokidar@4.0.3)
@@ -3303,7 +3343,7 @@ importers:
         version: 15.5.12(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3)
       nextra:
         specifier: ^4.6.1
-        version: 4.6.1(next@15.5.12(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.8.3)
+        version: 4.6.1(next@15.5.12(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.8.3)
       npm-to-yarn:
         specifier: ^3.0.1
         version: 3.0.1
@@ -10704,6 +10744,10 @@ packages:
   extendable-error@0.1.7:
     resolution: {integrity: sha512-UOiS2in6/Q0FK0R0q6UY9vYpQ21mr/Qn1KOnte7vsACuNJf514WvCCUHSRCPcgjPT2bAhNIJdlE6bVap1GKmeg==}
 
+  fake-indexeddb@6.2.9:
+    resolution: {integrity: sha512-riYRHgdGy2MzV5yqahreP5RmPUFNSQqQvJo1NfJri+p3OjBE9x1wF4xx1Ibvr47AZEjHOsBUVSLl5ihaGkmEWg==}
+    engines: {node: '>=18'}
+
   fast-decode-uri-component@1.0.1:
     resolution: {integrity: sha512-WKgKWg5eUxvRZGwW8FvfbaH7AXSh2cL+3j5fMGzUMCxWBJ3dV3a7Wz8y2f/uQ0e3B6WmodD3oS54jTQ9HVTIIg==}
 
@@ -15542,13 +15586,32 @@ packages:
     resolution: {integrity: sha512-sID0rrVCqkVNUn8t6xuv9+6FViXjUVXq8H5rWOH2rz9fDNQEd4g0EA2XlcEdJXRz5BMEn4O1pJFdT+z4YHhoWw==}
     engines: {node: '>= 6'}
 
+  xml-core@3.1.0:
+    resolution: {integrity: sha512-v2F4G3LsFRI9nJjQmqhM47GnDsPdfv4GXHo39ObnJ8vjoHdGps+4Z3N56aQoa1CdllHokzYIUqpEKJ4PAgPSwA==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    peerDependencies:
+      '@xmldom/xmldom': ^0.9.10
+      xpath: ^0.0.34 || ^0.0.35
+
   xml-naming@0.1.0:
     resolution: {integrity: sha512-k8KO9hrMyNk6tUWqUfkTEZbezRRpONVOzUTnc97VnCvyj6Tf9lyUR9EDAIeiVLv56jsMcoXEwjW8Kv5yPY52lw==}
     engines: {node: '>=16.0.0'}
 
+  xmldsigjs@3.1.0:
+    resolution: {integrity: sha512-3CaNfDGdzcTSXefqgWM6XQsGgJFgF4SU6yioOp0glsYmXuyaMpzSCSUWL6yCJ9TsS5f7pGrIzxQkup0eNoO3Ug==}
+    engines: {node: ^20.19.0 || >=22.12.0}
+    peerDependencies:
+      asn1js: ^4.0.0
+      pkijs: ^4.0.0
+      xml-core: ^3.1.0
+
   xmlhttprequest-ssl@2.1.2:
     resolution: {integrity: sha512-TEU+nJVUUnA4CYJFLvK5X9AOeH4KvDvhIfm0vV1GaQRtchnG0hgK5p8hw/xjv8cunWYCsiPCSDzObPyhEwq3KQ==}
     engines: {node: '>=0.4.0'}
+
+  xpath@0.0.34:
+    resolution: {integrity: sha512-FxF6+rkr1rNSQrhUNYrAFJpRXNzlDoMxeXN5qI84939ylEv3qqPFKa85Oxr6tDaJKqwW6KKyo2v26TSv3k6LeA==}
+    engines: {node: '>=0.6.0'}
 
   xtend@4.0.2:
     resolution: {integrity: sha512-LKYU1iAXJXUgAXn9URjiu+MWhyUXHsvfp7mcuYm9dSUKK0/CjtrUwFAxD82/mCWbtLsGjFIad0wIsod4zrTAEQ==}
@@ -15772,7 +15835,7 @@ snapshots:
     transitivePeerDependencies:
       - chokidar
 
-  '@angular/build@20.2.2(eaa0b395b2c878da6624bd88f3a47632)':
+  '@angular/build@20.2.2(632373cf139e334625ddb3d8e64388c5)':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@angular-devkit/architect': 0.2002.2(chokidar@4.0.3)
@@ -15795,7 +15858,7 @@ snapshots:
       parse5-html-rewriting-stream: 8.0.0
       picomatch: 4.0.3
       piscina: 5.1.3
-      rolldown: 1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2)
+      rolldown: 1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3)
       sass: 1.90.0
       semver: 7.7.2
       source-map-support: 0.5.21
@@ -18662,6 +18725,13 @@ snapshots:
       '@tybys/wasm-util': 0.10.3
     optional: true
 
+  '@napi-rs/wasm-runtime@1.1.6(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3)':
+    dependencies:
+      '@emnapi/core': 1.11.2
+      '@emnapi/runtime': 1.11.3
+      '@tybys/wasm-util': 0.10.3
+    optional: true
+
   '@next/env@15.5.12': {}
 
   '@next/eslint-plugin-next@15.5.12':
@@ -19614,9 +19684,9 @@ snapshots:
   '@rolldown/binding-openharmony-arm64@1.2.0':
     optional: true
 
-  '@rolldown/binding-wasm32-wasi@1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2)':
+  '@rolldown/binding-wasm32-wasi@1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3)':
     dependencies:
-      '@napi-rs/wasm-runtime': 1.1.6(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2)
+      '@napi-rs/wasm-runtime': 1.1.6(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3)
     transitivePeerDependencies:
       - '@emnapi/core'
       - '@emnapi/runtime'
@@ -23822,6 +23892,8 @@ snapshots:
 
   extendable-error@0.1.7: {}
 
+  fake-indexeddb@6.2.9: {}
+
   fast-decode-uri-component@1.0.1: {}
 
   fast-deep-equal@3.1.3: {}
@@ -26306,13 +26378,13 @@ snapshots:
       - '@babel/core'
       - babel-plugin-macros
 
-  nextra@4.6.1(next@15.5.12(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3):
+  nextra@4.6.1(next@15.5.12(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.8.3):
     dependencies:
       '@formatjs/intl-localematcher': 0.6.2
       '@headlessui/react': 2.2.9(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@mdx-js/mdx': 3.1.1
       '@napi-rs/simple-git': 0.1.22
-      '@shikijs/twoslash': 3.22.0(typescript@5.9.3)
+      '@shikijs/twoslash': 3.22.0(typescript@5.8.3)
       '@theguild/remark-mermaid': 0.3.0(react@18.3.1)
       '@theguild/remark-npm2yarn': 0.3.3
       better-react-mathjax: 2.3.0(react@18.3.1)
@@ -26354,13 +26426,13 @@ snapshots:
       - supports-color
       - typescript
 
-  nextra@4.6.1(next@15.5.12(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.8.3):
+  nextra@4.6.1(next@15.5.12(@babel/core@7.29.7)(@opentelemetry/api@1.9.1)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(sass@1.97.3))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(typescript@5.9.3):
     dependencies:
       '@formatjs/intl-localematcher': 0.6.2
       '@headlessui/react': 2.2.9(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       '@mdx-js/mdx': 3.1.1
       '@napi-rs/simple-git': 0.1.22
-      '@shikijs/twoslash': 3.22.0(typescript@5.8.3)
+      '@shikijs/twoslash': 3.22.0(typescript@5.9.3)
       '@theguild/remark-mermaid': 0.3.0(react@18.3.1)
       '@theguild/remark-npm2yarn': 0.3.3
       better-react-mathjax: 2.3.0(react@18.3.1)
@@ -27696,7 +27768,7 @@ snapshots:
     transitivePeerDependencies:
       - oxc-resolver
 
-  rolldown@1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2):
+  rolldown@1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3):
     dependencies:
       '@oxc-project/runtime': 0.81.0
       '@oxc-project/types': 0.81.0
@@ -27713,7 +27785,7 @@ snapshots:
       '@rolldown/binding-linux-x64-gnu': 1.0.0-beta.32
       '@rolldown/binding-linux-x64-musl': 1.0.0-beta.32
       '@rolldown/binding-openharmony-arm64': 1.0.0-beta.32
-      '@rolldown/binding-wasm32-wasi': 1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.2)
+      '@rolldown/binding-wasm32-wasi': 1.0.0-beta.32(@emnapi/core@1.11.2)(@emnapi/runtime@1.11.3)
       '@rolldown/binding-win32-arm64-msvc': 1.0.0-beta.32
       '@rolldown/binding-win32-ia32-msvc': 1.0.0-beta.32
       '@rolldown/binding-win32-x64-msvc': 1.0.0-beta.32
@@ -30003,10 +30075,25 @@ snapshots:
 
   xhr2@0.2.1: {}
 
+  xml-core@3.1.0(@xmldom/xmldom@0.9.8)(xpath@0.0.34):
+    dependencies:
+      '@peculiar/utils': 4.1.0
+      '@xmldom/xmldom': 0.9.8
+      xpath: 0.0.34
+
   xml-naming@0.1.0:
     optional: true
 
+  xmldsigjs@3.1.0(asn1js@4.0.0)(pkijs@4.0.1(asn1js@4.0.0))(xml-core@3.1.0(@xmldom/xmldom@0.9.8)(xpath@0.0.34)):
+    dependencies:
+      '@peculiar/utils': 4.1.0
+      asn1js: 4.0.0
+      pkijs: 4.0.1(asn1js@4.0.0)
+      xml-core: 3.1.0(@xmldom/xmldom@0.9.8)(xpath@0.0.34)
+
   xmlhttprequest-ssl@2.1.2: {}
+
+  xpath@0.0.34: {}
 
   xtend@4.0.2: {}
 

@@ -263,21 +263,24 @@ export async function validateWithPool(
   // Long-term validation always speaks for the times the timestamps prove, so that judgement
   // is made whatever was asked for. It is the answer too unless another time was asked for.
   const requested = options.validationTime ?? EARLIEST;
+  // Every request this call makes to the port carries this one object.
+  const trustCheck = {};
   if (options.revocation && trust && pool.storeLimit === null) {
     await fillPool({
       readings,
       trust,
+      trustCheck,
       pool,
       source: options.revocation,
       maxCrlBytes: DEFAULT_MAX_CRL_BYTES,
       times: requested.kind === 'earliest-timestamp' ? [EARLIEST] : [EARLIEST, requested],
     });
   }
-  const atTimestamps = await judge(readings, trust, pool, EARLIEST);
+  const atTimestamps = await judge(readings, trust, pool, EARLIEST, trustCheck);
   const judged =
     requested.kind === 'earliest-timestamp'
       ? atTimestamps
-      : await judge(readings, trust, pool, requested);
+      : await judge(readings, trust, pool, requested, trustCheck);
 
   const verdicts: SignatureVerdict[] = [];
   for (const reading of readings) {
@@ -370,7 +373,7 @@ export async function verifyTimestampToken(input: {
   // A token on its own has no document: the only answers are the ones it carries itself.
   const pool = new ValidationPool();
   if (check.token) pool.addCarried(check.token.certificates, check.token.revocation);
-  return (await judgeToken(check, input.trust ?? null, NOW, pool)).verdict;
+  return (await judgeToken(check, input.trust ?? null, NOW, pool, {})).verdict;
 }
 
 /**

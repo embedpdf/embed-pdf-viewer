@@ -138,7 +138,7 @@ const FRAMEWORK_OPTIONS = {
 };
 
 /**
- * Bare imports the site can't resolve, or would resolve to a build: the cloud engine and the
+ * Bare imports the site cannot resolve directly: the cloud engine, the EU lists and the
  * Angular adapter at their source, and RxJS (whose `Observable` the Angular events are) where the
  * adapter gets it.
  */
@@ -148,6 +148,7 @@ export function resolvePaths() {
     createRequire(path.join(angular, 'package.json')).resolve('rxjs/package.json'),
   );
   return {
+    '@embedpdf/core-trust-lists/eu': [path.join(repoRoot, 'packages/core/trust-lists/src/eu.ts')],
     '@cloudpdf/engine': [path.join(repoRoot, 'cloudpdf/engine/src/index.ts')],
     '@embedpdf/angular': [path.join(angular, 'src/public_api.ts')],
     '@embedpdf/angular/*': [path.join(angular, '*/src/public_api.ts')],

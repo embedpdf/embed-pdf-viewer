@@ -1,0 +1,48 @@
+name: EU trusted lists
+
+# Do the European Union's live trusted lists still verify? The test in
+# packages/core/trust-lists/test/live fetches the list of lists and every
+# national list from its publisher, checks each with the package's own code
+# and with an independent XML signature implementation, and fails the day one
+# stops verifying, or the day the list of lists names an Official Journal
+# notice the package doesn't pin: the sign that the Commission has published
+# new certificates and the package needs a release with them. It reads the
+# publishers' servers, so it runs nightly and on demand, not on every push.
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trust-lists-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: true
+
+jobs:
+  live:
+    name: live lists verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the package's dependencies
+        # --filter-prod leaves out core-signature's test-only dependency on the local engine,
+        # whose build needs the PDF runtime, which no test here uses.
+        run: pnpm --filter-prod "@embedpdf/core-trust-lists^..." build
+      - name: Read every live list
+        run: pnpm --filter @embedpdf/core-trust-lists exec vitest run test/live
+        env:
+          TRUST_LISTS_LIVE: '1'
