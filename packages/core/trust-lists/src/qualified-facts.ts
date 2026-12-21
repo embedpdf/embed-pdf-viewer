@@ -28,7 +28,7 @@ const CERTIFICATE_POLICIES = '2.5.29.32';
 const ORGANIZATION = '2.5.4.10';
 
 /** The key usage bits by the names the lists give them, in the order of RFC 5280, 4.2.1.3. */
-const KEY_USAGE_BITS = [
+export const KEY_USAGE_BITS = [
   'digitalSignature',
   'nonRepudiation',
   'keyEncipherment',

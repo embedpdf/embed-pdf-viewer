@@ -20,7 +20,7 @@ import {
   type TrustSourceGap,
 } from '@embedpdf/core-signature';
 
-import { selects } from './criteria';
+import { readable, selects } from './criteria';
 import {
   ENDED,
   FOR_SEALS,
@@ -503,15 +503,31 @@ async function matchesAt(
   }
   const providers = new Set(matches.map((match) => JSON.stringify(match.entry.service.provider)));
   if (providers.size > 1) return { matches, problem: 'list-inconsistent' };
-  const unread = matches.filter((match) => match.record.notUnderstood.length > 0);
-  for (const match of unread) {
+  let unread = false;
+  for (const match of matches) {
+    const parts = unreadParts(match.record);
+    if (parts.length === 0) continue;
+    unread = true;
     addGap(
       context,
       match,
-      `the record from ${match.record.from} carries ${match.record.notUnderstood.join(', ')}, which this version doesn't read`,
+      `the record from ${match.record.from} carries ${parts.join(', ')}, which this version doesn't read`,
     );
   }
-  return { matches, problem: unread.length > 0 ? 'list-not-understood' : null };
+  return { matches, problem: unread ? 'list-not-understood' : null };
+}
+
+/**
+ * The parts of a record this version can't read. Qualifications whose criteria it can't read
+ * count whether or not their extension is marked critical: the EU's reference implementation
+ * can't load a list that holds such criteria at all, so no reading of them here may answer more
+ * than `unknown`.
+ */
+function unreadParts(record: Match['record']): string[] {
+  const parts = [...record.notUnderstood];
+  const qualifications = record.qualifications.some((each) => !readable(each.criteria));
+  if (qualifications && !parts.includes('Qualifications')) parts.push('Qualifications');
+  return parts;
 }
 
 /**
@@ -567,7 +583,9 @@ function applying(context: Context, matches: readonly Match[]): Set<Qualifier> |
   let unknown = false;
   for (const match of matches) {
     for (const qualification of match.record.qualifications) {
-      if (!selects(qualification.criteria, context.facts)) continue;
+      // A record with criteria this version can't read is undecided before it gets here.
+      const { criteria } = qualification;
+      if (!readable(criteria) || !selects(criteria, context.facts)) continue;
       for (const uri of qualification.qualifiers) {
         const qualifier = QUALIFIER_BY_URI.get(uri);
         if (qualifier) {
@@ -578,7 +596,7 @@ function applying(context: Context, matches: readonly Match[]): Set<Qualifier> |
         addGap(
           context,
           match,
-          `the record from ${match.record.from} says ${uri} about this certificate, which this version doesn't know`,
+          `the record from ${match.record.from} says ${uri} about this certificate, which this version doesn't know; its extension is ${qualification.critical ? '' : 'not '}marked critical`,
         );
       }
     }

@@ -4,8 +4,22 @@
  * in the subject's name, extended key usages all present, or a nested list. The criteria combine
  * as the list asserts: all of them, at least one, or none.
  */
-import type { QualifiedFacts } from './qualified-facts';
+import { KEY_USAGE_BITS, type QualifiedFacts } from './qualified-facts';
 import type { TrustServiceCriteria } from './snapshot';
+
+const KEY_USAGE_NAMES: ReadonlySet<string> = new Set(KEY_USAGE_BITS);
+
+/**
+ * Whether this version can read `criteria` whole: the list reader read them (null when it
+ * couldn't), and every key usage bit has one of the nine names RFC 5280 gives.
+ */
+export function readable(criteria: TrustServiceCriteria | null): criteria is TrustServiceCriteria {
+  if (criteria === null) return false;
+  return (
+    criteria.keyUsage.every((bits) => bits.every((bit) => KEY_USAGE_NAMES.has(bit.name))) &&
+    criteria.nested.every(readable)
+  );
+}
 
 /** Whether `criteria` pick the certificate `facts` describes. */
 export function selects(criteria: TrustServiceCriteria, facts: QualifiedFacts): boolean {

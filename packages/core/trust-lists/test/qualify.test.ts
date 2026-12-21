@@ -3,7 +3,7 @@
  * in the real shape: every cell of Tables 1 to 7, the qualifier sets no record may give, both
  * sides of July 1 2016, the two times, and how a certificate matches a service.
  */
-import { beforeAll, describe, expect, test } from 'vitest';
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import {
   createTestCertificateAuthority,
   createTestTimestampAuthority,
@@ -88,6 +88,8 @@ async function askSigner(
   const answer = await port.qualification!({
     use: 'signatures',
     at: new Date().toISOString(),
+    atKind: 'now',
+    check: {},
     certificate,
     candidates: [],
     stampedAt: null,
@@ -845,10 +847,14 @@ describe('what a record picks, and what this version reads', () => {
         gaps: [{ reason: 'not-understood', source: { kind: 'eu-trusted-list', country: 'EE' } }],
       });
       expect(answer.gaps[0]!.detail).toContain(unknown);
+      expect(answer.gaps[0]!.detail).toContain(
+        critical ? 'its extension is marked critical' : 'its extension is not marked critical',
+      );
     });
   }
 
-  test("a record with an extension this version can't read: undecided, with a gap", async () => {
+  /** A port over one national list whose every record carries `extensions` as they are. */
+  async function portWithExtensions(services: TestTrustedService[], extensions: string) {
     const publisher = await createTestListSigner('Test list of lists');
     const national = await createTestListSigner('Test national list');
     const files = new Map<string, Uint8Array>();
@@ -865,21 +871,119 @@ describe('what a record picks, and what this version reads', () => {
     );
     files.set(
       'eu/EE',
-      await writeTestList({
-        signer: national,
-        territory: 'EE',
-        services: [qualified({ records: [record(['signatures'])] })],
-        extensions:
-          '<tsl:Extension Critical="true"><x:Unknown xmlns:x="urn:example:unknown">1</x:Unknown></tsl:Extension>',
-      }),
+      await writeTestList({ signer: national, territory: 'EE', services, extensions }),
     );
     const lists = await testTrustListOf(files, [publisher.certificate]);
-    const port = euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers });
+    return euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers });
+  }
+
+  test("a record with an extension this version can't read: undecided, with a gap", async () => {
+    const port = await portWithExtensions(
+      [qualified({ records: [record(['signatures'])] })],
+      '<tsl:Extension Critical="true"><x:Unknown xmlns:x="urn:example:unknown">1</x:Unknown></tsl:Extension>',
+    );
     const answer = await askSigner(port, (await signer({ compliance: true })).certificate);
     expect(answer).toMatchObject({
       certificate: { forSignatures: 'unknown' },
       problem: 'list-not-understood',
       gaps: [{ reason: 'not-understood' }],
+    });
+  });
+
+  const SIE = 'http://uri.etsi.org/TrstSvc/SvcInfoExt/eSigDir-1999-93-EC-TrustedList/#';
+  /** A Qualifications extension whose one criterion is of a kind no version reads. */
+  const unreadableQualifications = (critical: boolean) =>
+    [
+      `<tsl:Extension Critical="${critical}"><ecc:Qualifications xmlns:ecc="${SIE}">`,
+      '<ecc:QualificationElement><ecc:Qualifiers>',
+      '<ecc:Qualifier uri="http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCWithQSCD"/>',
+      '</ecc:Qualifiers><ecc:CriteriaList assert="all"><ecc:otherCriteriaList>',
+      '<x:Unknown xmlns:x="urn:example:unknown"/>',
+      '</ecc:otherCriteriaList></ecc:CriteriaList></ecc:QualificationElement>',
+      '</ecc:Qualifications></tsl:Extension>',
+    ].join('');
+
+  for (const critical of [true, false]) {
+    const marked = critical ? 'marked critical' : 'not marked critical';
+
+    test(`criteria this version can't read, ${marked}: undecided, with a gap`, async () => {
+      const port = await portWithExtensions(
+        [qualified({ records: [record(['signatures'])] })],
+        unreadableQualifications(critical),
+      );
+      const answer = await askSigner(
+        port,
+        (await signer({ compliance: true, qscd: true })).certificate,
+      );
+      expect(answer).toMatchObject({
+        certificate: { forSignatures: 'unknown' },
+        problem: 'list-not-understood',
+        gaps: [{ reason: 'not-understood', source: { kind: 'eu-trusted-list', country: 'EE' } }],
+      });
+      expect(answer.gaps[0]!.detail).toContain('Qualifications');
+    });
+
+    test(`a key usage bit this version doesn't know, ${marked}: undecided`, async () => {
+      const criteria = { keyUsage: [[{ name: 'futureUse', value: false }]] };
+      const port = await portOver([
+        qualified({
+          records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'], criteria, critical }])],
+        }),
+      ]);
+      const answer = await askSigner(port, (await signer({ compliance: true })).certificate);
+      expect(answer).toMatchObject({
+        certificate: { forSignatures: 'unknown' },
+        problem: 'list-not-understood',
+      });
+      expect(answer.gaps[0]!.detail).toContain('Qualifications');
+    });
+
+    test(`a timestamp authority whose record holds criteria this version can't read, ${marked}: undecided`, async () => {
+      const tsa = await createTestTimestampAuthority({ country: 'EE' });
+      const port = await portWithExtensions(
+        [
+          {
+            country: 'EE',
+            provider: 'Test provider',
+            type: 'TSA/QTST',
+            certificate: tsa.certificate,
+          },
+        ],
+        unreadableQualifications(critical),
+      );
+      const now = new Date().toISOString();
+      const answer = await port.qualification!({
+        use: 'timestamps',
+        at: now,
+        atKind: 'now',
+        check: {},
+        certificate: tsa.certificate,
+        candidates: [],
+        stampedAt: now,
+      });
+      expect(answer).toMatchObject({ authority: 'unknown', problem: 'list-not-understood' });
+    });
+  }
+
+  test("criteria this version can't read on a service that doesn't match change nothing", async () => {
+    const other = await createTestCertificateAuthority({
+      country: 'EE',
+      organization: 'Test provider',
+    });
+    const criteria = { keyUsage: [[{ name: 'futureUse', value: false }]] };
+    const port = await portOver([
+      qualified({ records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'] }])] }),
+      qualified({
+        name: 'Another service',
+        certificate: other.certificate,
+        records: [record(['signatures'], [{ qualifiers: ['QCNoQSCD'], criteria }])],
+      }),
+    ]);
+    expect(await askSigner(port, (await signer({ compliance: true })).certificate)).toMatchObject({
+      certificate: { forSignatures: 'qualified' },
+      device: 'qualified',
+      problem: null,
+      gaps: [],
     });
   });
 
@@ -942,21 +1046,27 @@ describe('a list kept past its next update', () => {
     return euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers, outOfDateAllowed });
   }
 
-  test('counts, when allowed, up to that update, and says so in a gap', async () => {
+  test('counts, when allowed, up to that update for a time a timestamp proves, and says so in a gap', async () => {
     const certificate = (await signer({ compliance: true, types: ['signatures'] })).certificate;
     const services = [qualified({ records: [record(['signatures'])] })];
     const earlier = new Date(Date.now() - 1.5 * HOUR).toISOString();
+    const proven = { at: earlier, atKind: 'timestamp' } as const;
     const allowed = await outOfDatePort(services, true);
-    expect(await askSigner(allowed, certificate, { at: earlier })).toMatchObject({
+    expect(await askSigner(allowed, certificate, proven)).toMatchObject({
       certificate: { forSignatures: 'qualified' },
       gaps: [{ reason: 'out-of-date' }],
+    });
+    // The same time, not proven: the list doesn't count.
+    expect(await askSigner(allowed, certificate, { at: earlier })).toMatchObject({
+      certificate: { forSignatures: 'unknown' },
+      problem: 'source-out-of-date',
     });
     expect(await askSigner(allowed, certificate)).toMatchObject({
       certificate: { forSignatures: 'unknown' },
       problem: 'source-out-of-date',
     });
     const refused = await outOfDatePort(services, false);
-    expect(await askSigner(refused, certificate, { at: earlier })).toMatchObject({
+    expect(await askSigner(refused, certificate, proven)).toMatchObject({
       problem: 'source-out-of-date',
     });
   });
@@ -976,7 +1086,10 @@ describe('a list kept past its next update', () => {
       true,
     );
     expect(
-      await askSigner(signers, issued, { at: new Date(Date.now() - 1.5 * HOUR).toISOString() }),
+      await askSigner(signers, issued, {
+        at: new Date(Date.now() - 1.5 * HOUR).toISOString(),
+        atKind: 'timestamp',
+      }),
     ).toMatchObject({
       certificate: { whenIssued: { forSignatures: 'unknown' } },
     });
@@ -996,6 +1109,8 @@ describe('a list kept past its next update', () => {
     const answer = await port.qualification!({
       use: 'timestamps',
       at: new Date(Date.now() - 1.5 * HOUR).toISOString(),
+      atKind: 'timestamp',
+      check: {},
       certificate: authority.certificate,
       candidates: [],
       stampedAt: new Date(Date.now() - 0.5 * HOUR).toISOString(),
@@ -1035,6 +1150,54 @@ describe('a snapshot read on a server', () => {
       device: 'qualified',
     });
     expect((await askSigner(port, passed)).device).toBe('not-qualified');
+  });
+});
+
+describe('one check', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('answers qualified status from the version trust used, also when a newer one lands during it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const read = async (status?: string) => {
+      const lists = await createTestTrustList({
+        services: [qualified({ records: [record(['signatures'], [], status ? { status } : {})] })],
+      });
+      return readEuTrustedLists({ fetch: lists.fetch, publishers: lists.publishers });
+    };
+    const first = await read();
+    const withdrawn = await read('withdrawn');
+    // The newer national list withdraws the service.
+    let current = first;
+    const newer = {
+      ...withdrawn,
+      lists: withdrawn.lists.map((list) =>
+        list.list === 'eu/EE' ? { ...list, sequence: (list.sequence ?? 0) + 1 } : list,
+      ),
+    };
+    const port = trustList(async (name) => ({
+      version: 1,
+      lists: current.lists.filter((list) => list.list === name),
+      failed: [],
+    }));
+    const certificate = (await signer({ compliance: true })).certificate;
+    const check = {};
+    await port.trustAnchors!({
+      use: 'signatures',
+      at: new Date().toISOString(),
+      atKind: 'now',
+      check,
+      certificate,
+      candidates: [],
+    });
+
+    current = newer;
+    vi.setSystemTime(Date.now() + 2 * 24 * 3600 * 1000);
+    expect((await askSigner(port, certificate, { check })).certificate.forSignatures).toBe(
+      'qualified',
+    );
+    expect((await askSigner(port, certificate)).certificate.forSignatures).toBe('not-qualified');
   });
 });
 
@@ -1079,6 +1242,8 @@ describe('a timestamp authority', () => {
     const answer = await port.qualification!({
       use: 'timestamps',
       at: now,
+      atKind: 'now',
+      check: {},
       certificate,
       candidates: [],
       stampedAt: now,
