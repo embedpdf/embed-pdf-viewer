@@ -336,7 +336,7 @@ describe('paths', () => {
     }
   });
 
-  test('a supplied intermediate neither grants nor imposes its own limits on another endpoint', async () => {
+  test('an anchor on the way to another never widens its own limits', async () => {
     const root = await createAuthorityRoot('a root');
     const issuer = await createAuthorityRoot('the issuer', root);
     const signer = await createIdentity({ commonName: 'the signer', issuer });
@@ -350,11 +350,98 @@ describe('paths', () => {
       status: 'untrusted',
       problem: 'outside-limits',
     });
-    expect(await validateChain(cms, combineTrust(limited, allowed))).toMatchObject({
+    for (const trust of [combineTrust(limited, allowed), combineTrust(allowed, limited)]) {
+      expect(await validateChain(cms, trust)).toMatchObject({
+        status: 'untrusted',
+        problem: 'outside-limits',
+        reason: '"the issuer" is not trusted for signatures',
+      });
+    }
+    expect(allowed.requests[0]!.candidates).toEqual([]);
+    expect(
+      await validateChain(await signatureBy(signer, [issuer.certificate]), allowed),
+    ).toMatchObject({
       status: 'trusted',
       trustedThrough: { name: 'the root' },
     });
-    expect(allowed.requests[0]!.candidates).toEqual([]);
+  });
+
+  test('an anchor on the way holds the path to its signers, policies and periods', async () => {
+    const policy = '1.3.6.1.4.1.32473.2.1';
+    const root = await createAuthorityRoot('a root');
+    // An anchor's own certificate needn't name a policy, on the way or at the end.
+    const issuer = await createAuthorityRoot('the issuer', root);
+    const seal = await createIdentity({ commonName: 'the seal', issuer, policies: [policy] });
+    const other = await createIdentity({ commonName: 'someone else', issuer });
+    const rootList = listPort('the root', [
+      { certificate: root.certificate, uses: ['signatures'] },
+    ]);
+    const judged = async (signer: TestIdentity, limits: Partial<TrustAnchor>) =>
+      validateChain(
+        await signatureBy(signer, [issuer.certificate]),
+        combineTrust(
+          rootList,
+          listPort('the issuer', [
+            { certificate: issuer.certificate, uses: ['signatures'], ...limits },
+          ]),
+        ),
+      );
+    expect(await judged(other, { signers: [seal.certificate] })).toMatchObject({
+      status: 'untrusted',
+      reason:
+        '"the issuer" vouches only for the certificates it names, and "someone else" is not one of them',
+    });
+    expect(await judged(other, { policies: [policy] })).toMatchObject({
+      status: 'untrusted',
+      reason: '"someone else" was not issued under a policy "the issuer" accepts',
+    });
+    const ended = new Date(Date.now() - DAY).toISOString();
+    expect(
+      await judged(seal, { periods: [{ from: daysAgo(30).toISOString(), until: ended }] }),
+    ).toMatchObject({ status: 'untrusted', problem: 'outside-limits' });
+    for (const limits of [{ signers: [seal.certificate] }, { policies: [policy] }]) {
+      expect(await judged(seal, limits)).toMatchObject({
+        status: 'trusted',
+        trustedThrough: { name: 'the root' },
+      });
+    }
+  });
+
+  test('a listed key holds every certificate for it, whatever its name', async () => {
+    const root = await createAuthorityRoot('a root');
+    const issuer = await createAuthorityRoot('the issuer', root);
+    const renamed = await createIdentity({
+      commonName: 'the issuer, under another name',
+      issuer: root,
+      ca: true,
+      keys: issuer.keys,
+    });
+    const signer = await createIdentity({ commonName: 'the signer', issuer });
+    const trust = combineTrust(
+      listPort('the root', [{ certificate: root.certificate, uses: ['signatures'] }]),
+      trustedCertificates([{ certificate: renamed.certificate, uses: ['timestamps'] }]),
+    );
+    expect(
+      await validateChain(await signatureBy(signer, [issuer.certificate]), trust),
+    ).toMatchObject({
+      status: 'untrusted',
+      problem: 'outside-limits',
+      reason: '"the issuer, under another name" is not trusted for signatures',
+    });
+  });
+
+  test('the certificate that signed is held to its own listing too', async () => {
+    const root = await createAuthorityRoot('a root');
+    const authority = await createAuthorityRoot('an authority that signs', root);
+    const trust = combineTrust(
+      listPort('the root', [{ certificate: root.certificate, uses: ['signatures'] }]),
+      trustedCertificates([{ certificate: authority.certificate, uses: ['timestamps'] }]),
+    );
+    expect(await validateChain(await signatureBy(authority), trust)).toMatchObject({
+      status: 'untrusted',
+      problem: 'outside-limits',
+      reason: '"an authority that signs" is not trusted for signatures',
+    });
   });
 
   test('an anchor trusted for the other use vouches for nothing here', async () => {
@@ -495,6 +582,21 @@ describe('paths', () => {
       kind: 'other',
       name: 'everyone',
     });
+  });
+
+  test('a certificate that signed itself, from two sources: each vouches within its own limits', async () => {
+    const own = await createIdentity({ commonName: 'a seal that signed itself' });
+    const cms = await signatureBy(own);
+    const limited = trustedCertificates([
+      { certificate: own.certificate, uses: ['timestamps'], name: 'time only' },
+    ]);
+    const everyone = listPort('everyone', [{ certificate: own.certificate, uses: ['signatures'] }]);
+    for (const trust of [combineTrust(limited, everyone), combineTrust(everyone, limited)]) {
+      expect(await validateChain(cms, trust)).toMatchObject({
+        status: 'trusted',
+        trustedThrough: { name: 'everyone' },
+      });
+    }
   });
 
   test('the same sources in any order: one answer, and the first that vouches is named', async () => {
