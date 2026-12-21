@@ -514,38 +514,21 @@ verdict.trustGaps; // the sources that couldn't answer
   A successful check clears both flags. An unavailable trust source produces a gap and a
   verdict, so it does not set the failure flag.
 
-```ts
-const shown = signature.hasValidationFailed()
-  ? 'Validation failed'
-  : signature.hasPendingVerdicts()
-    ? 'Checking…'
-    : verdict.shownSummary;
-```
-
-`verdict.shownSummary` is the answer to show. The plugin counts changes that haven't been
-downloaded yet, so a verdict has two answers, and `shownSummary` is the worse of them: see [Warn
-before an edit breaks a signature](#warn-before-an-edit-breaks-a-signature).
-
 ### The whole document
 
-`signature.getDocumentVerdict()` is the one line a PDF app leads with, such as Acrobat's bar
-above the page. It is `null` for a document with nothing signed, and before the first check:
+Use `signature.getDocumentVerdict()` for one status across all signatures and timestamps.
+It returns `null` before the first check or when nothing is signed.
 
 ```ts
 const verdict = signature.getDocumentVerdict();
-
-verdict?.shownSummary; // 'valid': every signature and document timestamp is valid
-verdict?.decidedBy.signature.fieldName; // the one that decides
-verdict?.coverage.complete; // false: something follows the last signature
-verdict?.certification; // the certification's verdict, or null
+const label = signature.hasValidationFailed()
+  ? 'Validation failed'
+  : signature.hasPendingVerdicts()
+    ? 'Checking…'
+    : verdict?.invalidationPredicted
+      ? 'Invalid on save'
+      : verdict?.shownSummary;
 ```
-
-Its answers are a signature's four words, the worst of the document's signatures and document
-timestamps, and are read the same way. Show `shownSummary`, and say "invalid once saved" when
-`invalidationPredicted` is `true` and it is `'valid'` or `'valid-untrusted'`. The line then says
-what the line of the worst signature says. In a component, `useSignatureState()` has it as
-`documentVerdict`, and `onValidated` carries it beside the verdicts. [The document as a
-whole](/docs/engine/forms/signatures#the-document-as-a-whole) has every field.
 
 ### Who signed
 
@@ -639,24 +622,8 @@ plugin warns you the moment a change would do that, as Acrobat does:
 
 <Snippet name="forms/break-warning" />
 
-The event fires once, when the change is made. To say the same next to the signature for as long
-as the change stays, read its verdict:
-
-```ts
-const showWarning = verdict.invalidationPredicted;
-```
-
-It comes from the verdict's two answers: `summary` is what the downloaded file will say, and
-`persistedSummary` is what the file said when it was opened. When only `summary` is `'invalid'`,
-the signature still holds in the file, the changes made in the viewer would break it, and
-`invalidationPredicted` is `true`. A signature that is `'invalid'` in both was already invalid
-when the file was opened: no change is to blame, `invalidationPredicted` is `false`, and the
-event doesn't fire for it.
-
-`verdict.shownSummary` is the answer to show with the warning: the worse of the two, except for a
-signature that holds in the file and that the changes would break, which keeps the file's answer.
-So it reads `'invalid'` for a file that was opened invalid, also when a change takes back what
-made it invalid.
+The event fires once. To keep the warning visible until the user undoes the edit, read
+`invalidationPredicted` on the [signature or document verdict](/docs/engine/forms/signatures#before-you-save).
 
 `signature.getProtection()` tells you what the document's signatures allow, before anyone tries. A
 signer who wants to rule out more, such as comments, certifies the document to allow form filling
@@ -721,7 +688,7 @@ Everything `useSignature()` gives you.
 | `validateField(field)`                                    | Checks one signed field and resolves its verdict                                                                                          |
 | `addValidationInfo(field?)`                               | Asks whether a signed field's certificates were good at its timestamp, stores the answers in the file, and adds a document timestamp when `documentTimestamp` is set. Without `field`, for every signature. Resolves `{ added, documentTimestamp }`. [Whether it can be checked for years](#whether-it-can-be-checked-for-years) |
 | `getVerdict(field)`, `listVerdicts()`                     | One signed field's verdict from the last check, or every verdict; `null` before the first check. [Check the signatures](#check-the-signatures) |
-| `getDocumentVerdict()`                                    | The verdict of the whole document from the last check; `null` before the first check and for a document with nothing signed. [The whole document](#the-whole-document) |
+| `getDocumentVerdict()`                                    | The [whole document's verdict](#the-whole-document) from the last check |
 | `hasPendingVerdicts()`                                    | Whether the document or trust changed and a current result is still needed. [Whom you trust](#whom-you-trust) |
 | `hasValidationFailed()`                                   | Whether a check failed with no current verdicts. Call `validate()` to retry. [Whom you trust](#whom-you-trust) |
 | `getSignature(field)`                                     | One signature field's facts, signed or not, such as `fieldName`, `signed` and `signer`, or `null`                                         |
@@ -748,7 +715,7 @@ cancel it.
 | Field        | What it is                                                                                              | Read once           |
 | :----------- | :------------------------------------------------------------------------------------------------------ | :------------------ |
 | `signatures` | The signed fields, in document order, each with its `verdict` once checked                              | `listSignatures()`  |
-| `documentVerdict` | The verdict of the whole document, or `null` before the first check and for a document with nothing signed | `getDocumentVerdict()` |
+| `documentVerdict` | The [whole document's verdict](#the-whole-document) or `null` | `getDocumentVerdict()` |
 | `protection` | What the document's signatures allow, or `null` before they're read                                     | `getProtection()`   |
 | `target`     | The field the next mark goes to, or `null`                                                              | `getTarget()`       |
 | `busy`       | Whether a signing or a fill is running                                                                  | `isBusy()`          |
@@ -815,10 +782,8 @@ one the user may sign is still unsigned.
 
 ### Which bytes are checked
 
-The plugin checks the document as it is in the viewer, with changes that haven't been downloaded yet,
-so the verdict is the one the downloaded file will get. `validate({ until: 'persisted' })` checks the
-file as it was opened. Either way, `verdict.persistedSummary` is the summary of the file as it was
-opened: see [Warn before an edit breaks a signature](#warn-before-an-edit-breaks-a-signature).
+By default, `validate()` includes unsaved changes. Use `validate({ until: 'persisted' })`
+to check the file as opened. This leaves warnings about unsaved edits in place.
 
 ### The signed bytes
 

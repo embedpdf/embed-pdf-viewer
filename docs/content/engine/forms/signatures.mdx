@@ -919,7 +919,7 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 | `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
 | `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
 | `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
-| `shownSummary`          | Which answer to show?                          | A summary; see [Before you save](#before-you-save)             |
+| `shownSummary`          | Which label should I show?                     | See [Before you save](#before-you-save)                         |
 | `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read    |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one        |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)              |
@@ -1244,132 +1244,33 @@ own, for its authority's certificates.
 
 ### Before you save
 
-A change you haven't saved can break a signature that holds in the file. With
-`until: 'working-copy'`, each result has two answers: one for the file as a save would write it,
-and one for the saved file as it is:
+Pass `until: 'working-copy'` to check how unsaved changes affect a signature. Use
+`shownSummary` for the label and warn when saving would invalidate the signature.
 
 ```ts
-const [result] = await validateSignatures(doc, {
-  trust,
-  until: 'working-copy',
-});
+const results = await validateSignatures(doc, { trust, until: 'working-copy' });
 
-result.summary; // 'invalid': the file, once you save it
-result.persistedSummary; // 'valid': the saved file as it is now
-result.invalidationPredicted; // true: a save would break it
-```
-
-When `summary` is `'invalid'` and `persistedSummary` isn't, your unsaved changes are the only
-reason, and `invalidationPredicted` is `true`. Warn then, and offer to undo:
-
-```ts
-if (result.invalidationPredicted) {
-  // warn, and offer to undo the change
+for (const result of results) {
+  const label = result.invalidationPredicted ? 'Invalid on save' : result.shownSummary;
+  console.log(result.signature.fieldName, label);
 }
 ```
 
-A signature that is `'invalid'` in both was invalid before your changes: its signed bytes were
-changed, the file holds a change it forbids, or its certificate was withdrawn. Never call that
-one valid, whatever is unsaved. The two can differ the other way round as well: an unsaved change
-that takes a forbidden one back gives a `summary` of `'valid'` for a saved file that is still
-`'invalid'`. For the same reason, [who signed](#who-signed) needs both answers to be `'valid'`.
-
-`shownSummary` is the one answer to show. It is the worse of the two, so it never reads better
-than the saved file, with one exception: a signature that holds in the saved file and that a
-save would invalidate keeps the saved file's answer, and `invalidationPredicted` says the rest.
-Lead with it, and add the warning when there is one:
-
-```ts
-const { shownSummary, invalidationPredicted } = result;
-const holds =
-  shownSummary === 'valid' || shownSummary === 'valid-untrusted';
-
-const label =
-  invalidationPredicted && holds
-    ? 'Valid, invalid once saved'
-    : shownSummary;
-```
-
-That is what the viewer's panel shows. A signature that is `'indeterminate'` in the saved file
-and that a save would invalidate reads `'invalid'`: nothing says it holds now.
-
-Only `modifications` reads your unsaved changes. The signed bytes, the certificate, the trust in
-it and its revocation are the same in both answers, so they are checked once.
-`modifications.basis` says which bytes `modifications` was read from: `'working-copy'` when there
-were unsaved changes, allowed or not, and `'persisted'` when there were none. It doesn't say why
-a signature is invalid.
-
-Without `until: 'working-copy'`, and when nothing is unsaved, `persistedSummary` and
-`shownSummary` equal `summary`, and `invalidationPredicted` is `false`.
+`summary` describes the file a save would produce. `persistedSummary` describes the file
+as opened. If a signature was invalid when opened, `shownSummary` stays `'invalid'`
+even if an unsaved edit reverses the change.
 
 ### The document as a whole
 
-A PDF app leads with one line for the whole document, such as Acrobat's bar above the page.
-`documentVerdict()` gives you its answer, from the results of `validateSignatures()`:
+`documentVerdict()` combines signatures and document timestamps. It returns `null` when
+there are none. `decidedBy` identifies the result behind the document's status.
 
 ```ts
 import { documentVerdict, validateSignatures } from '@embedpdf/core-signature';
 
 const verdict = documentVerdict(await validateSignatures(doc, { trust }));
-
-if (verdict) {
-  verdict.summary; // 'valid': every signature and document timestamp is valid
-  verdict.decidedBy.signature.fieldName; // the one that decides
-}
+if (verdict) console.log(verdict.summary, verdict.decidedBy.signature.fieldName);
 ```
-
-It is `null` for a document with no signature and no document timestamp. A document timestamp
-counts like a signature.
-
-| Field                   | What it is                                                                                         |
-| :---------------------- | :------------------------------------------------------------------------------------------------- |
-| `summary`               | The worst `summary` of them all, from the worst: `'invalid'`, `'indeterminate'`, `'valid-untrusted'`, `'valid'`. |
-| `persistedSummary`      | The worst `persistedSummary`: the saved file.                                                       |
-| `shownSummary`          | The worst `shownSummary`: the answer to show.                                                       |
-| `invalidationPredicted` | A save would make the document invalid: `summary` is `'invalid'` and `persistedSummary` isn't.      |
-| `decidedBy`             | The result whose line the document's line repeats: the worst by its line, where one a save would invalidate reads worse than any that holds; among equal ones, the one signed first. |
-| `coverage`              | Whether the one signed last covers the whole file. See below.                                       |
-| `certification`         | The [certification](#certify-a-document)'s result, or `null` when the document isn't certified.     |
-
-The document's answers are a signature's four words, read the same way. Show `shownSummary`, with
-the warning of [Before you save](#before-you-save):
-
-```ts
-const verdict = documentVerdict(
-  await validateSignatures(doc, { trust, until: 'working-copy' }),
-);
-
-const holds =
-  verdict?.shownSummary === 'valid' ||
-  verdict?.shownSummary === 'valid-untrusted';
-
-const line =
-  verdict?.invalidationPredicted && holds
-    ? 'Valid, invalid once saved'
-    : verdict?.shownSummary;
-```
-
-So the line for the document says what the line of its worst signature says. It never reads
-better than the saved file, and never reads `'invalid'` while every signature reads better.
-
-`coverage` is a fact of its own, and doesn't change the summary:
-
-```ts
-const { last, complete } = verdict.coverage;
-
-complete; // false: something follows the last signature
-last.modifications.verdict; // 'permitted': which it allows
-```
-
-`last` is the result of the signature or document timestamp signed last. `complete` is `true`
-when nothing follows it. When something does, `last.modifications.verdict` says whether that is
-a change it allows, such as a filled-in field after an approval signature, as in [What changed
-since a signature](#what-changed-since-a-signature). A change that another signature's
-[lock](#lock-fields) forbids shows in that signature's own result. Like `modifications`,
-`coverage` describes the bytes the results were judged on: with `until: 'working-copy'`, the
-file a save would write.
-
-`certification.signature.docMdp` says what the certification allows.
 
 ## Whom you trust
 

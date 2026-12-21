@@ -38,8 +38,7 @@ download.
 
 ## All features
 
-Most features are on from the start; measuring, redaction, building forms and snapshots wait until
-you turn them on. Turn features on or off with `features`, by the name in the first column:
+Turn features on or off with `features`, using the names in the first column.
 
 ```js
 { features: { measurement: true, redaction: true, comments: false } }
@@ -51,7 +50,7 @@ you turn them on. Turn features on or off with `features`, by the name in the fi
 | `shapes`      | Draw rectangles, circles, lines, arrows and polygons                                         | yes               | [Annotations](https://www.embedpdf.com/docs/viewer/react/features/annotations#the-tools)                  |
 | `comments`    | Comment on annotations and reply, in a panel with every thread                               | yes               | [Annotations](https://www.embedpdf.com/docs/viewer/react/features/annotations#comments)                   |
 | `stamps`      | Place stamps: the standard ones, their own, or images                                        | yes               | [Annotations](https://www.embedpdf.com/docs/viewer/react/features/annotations#stamps)                     |
-| `signatures`  | Draw, type or upload a signature; sign fields; check signatures                              | yes               | [Forms & signatures](https://www.embedpdf.com/docs/viewer/react/features/forms-and-signatures#signatures) |
+| `signatures`  | Draw, type or upload a signature, sign fields and check signatures                           | `.statusBar` off  | [Forms & signatures](https://www.embedpdf.com/docs/viewer/react/features/forms-and-signatures#signatures) |
 | `forms`       | Fill in forms; build them in the Form mode                                                   | Filling only      | [Forms & signatures](https://www.embedpdf.com/docs/viewer/react/features/forms-and-signatures)            |
 | `redaction`   | Mark text and areas, then remove them from the file for good                                 | no                | [Annotations](https://www.embedpdf.com/docs/viewer/react/features/annotations#redaction)                  |
 | `measurement` | Measure distances, perimeters and areas at the drawing's scale                               | no                | [Annotations](https://www.embedpdf.com/docs/viewer/react/features/annotations#measurements)               |

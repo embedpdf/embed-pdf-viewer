@@ -16,7 +16,8 @@
     if (!verdict) return 'Signed, checking…';
     const valid = verdict.summary === 'valid' && verdict.persistedSummary === 'valid';
     const label = valid ? 'Signed by' : 'Certificate holder';
-    return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.shownSummary}`;
+    const status = verdict.invalidationPredicted ? 'Invalid on save' : verdict.shownSummary;
+    return `${label} ${verdict.signerName ?? 'unknown'}: ${status}`;
   };
 
   const form = useForm();
