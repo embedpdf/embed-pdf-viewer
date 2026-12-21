@@ -35,9 +35,10 @@ import type {
  * filling (Acrobat: "permitted by the Certifying party").
  *
  * Version 7 recognizes equivalent catalog and resource dictionaries and the
- * extension declaration accompanying a document timestamp.
+ * extension declaration accompanying a document timestamp. Version 8 checks
+ * their original revision when a later update adds validation data.
  */
-export const SIGNATURE_POLICY_VERSION = 7;
+export const SIGNATURE_POLICY_VERSION = 8;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted

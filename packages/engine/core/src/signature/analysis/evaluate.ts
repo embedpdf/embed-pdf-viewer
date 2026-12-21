@@ -152,17 +152,39 @@ export function unwrittenObjectsToRead(
 }
 
 /**
- * Judge one pairwise step. Every reference to a changed object, in the
+ * Judge one pairwise step. When a later revision follows a document timestamp,
+ * `timestampStep` can supply the adjacent pair that added it. Every reference to a changed object, in the
  * older and the newer revision, must be claimed by a rule that inspected
  * that use; an unclaimed reference is `unexplained` and forbidden. A
  * truncated value is `incomplete`, never permitted. Pure: JSON in, JSON
  * out, the same code in the browser worker, on the server and in tests.
  */
-export function evaluateStep(input: StepInput): RevisionAnalysis {
+export function evaluateStep(input: StepInput, timestampStep?: StepInput): RevisionAnalysis {
+  let earlier: StepContext | undefined;
+  if (
+    timestampStep &&
+    timestampStep.older >= input.older &&
+    timestampStep.newer === timestampStep.older + 1 &&
+    timestampStep.newer < input.newer
+  ) {
+    const stamp = inspectStep({
+      ...timestampStep,
+      restrictions: input.restrictions,
+      levelOverride: input.levelOverride,
+    });
+    if (stamp.analysis.verdict === 'permitted') earlier = stamp.ctx;
+  }
+  return inspectStep(input, earlier).analysis;
+}
+
+function inspectStep(
+  input: StepInput,
+  earlier?: StepContext,
+): { ctx: StepContext; analysis: RevisionAnalysis } {
   const changes = withEvidenceCheck(input.changes);
   const { level, locks } = input.restrictions ?? restrictionsOf(input.before);
   const levelInForce = input.levelOverride ?? level;
-  const ctx = new StepContext({ ...input, changes }, levelInForce, locks);
+  const ctx = new StepContext({ ...input, changes }, levelInForce, locks, earlier);
 
   ruleRevisionHealth(ctx);
   ruleXrefContainer(ctx);
@@ -193,13 +215,16 @@ export function evaluateStep(input: StepInput): RevisionAnalysis {
   );
 
   return {
-    older: input.older,
-    newer: input.newer,
-    levelInForce,
-    locks,
-    verdict,
-    findings: ctx.findings,
-    changes,
+    ctx,
+    analysis: {
+      older: input.older,
+      newer: input.newer,
+      levelInForce,
+      locks,
+      verdict,
+      findings: ctx.findings,
+      changes,
+    },
   };
 }
 
@@ -332,6 +357,7 @@ class StepContext {
     readonly input: StepInput,
     readonly level: ModificationLevel,
     readonly locks: DocumentFieldLock[],
+    earlier?: StepContext,
   ) {
     for (const c of input.changes) this.byNum.set(c.objectNumber, c);
     for (const kept of input.unwritten ?? []) {
@@ -345,10 +371,13 @@ class StepContext {
         sig.kind === 'timestamp' &&
         sig.coverage === 'whole-revision' &&
         sig.subFilter === 'ETSI.RFC3161' &&
-        sig.revisionIndex === input.newer &&
         this.after.sigFields.has(fieldObjectNumber) &&
         !this.before.fieldByObj.has(fieldObjectNumber) &&
-        isTimestampWidget(this, fieldObjectNumber)
+        isTimestampWidget(this, fieldObjectNumber) &&
+        (sig.revisionIndex === input.newer ||
+          (earlier &&
+            sig.revisionIndex === earlier.input.newer &&
+            retainedTimestamp(this, earlier, fieldObjectNumber)))
       ) {
         this.timestampFields.add(fieldObjectNumber);
       }
@@ -606,6 +635,47 @@ function isTimestampWidget(ctx: StepContext, field: number): boolean {
     named(token.value.new.entries.Type, 'DocTimeStamp') &&
     named(token.value.new.entries.SubFilter, 'ETSI.RFC3161')
   );
+}
+
+/** Only carry over objects the timestamp itself introduced or updated. The store may
+ * grow later and is checked independently in the full comparison. */
+function retainedTimestamp(ctx: StepContext, stamp: StepContext, field: number): boolean {
+  if (!stamp.timestampFields.has(field)) return false;
+  const { root, acroForm } = ctx.input.after;
+  if (
+    root !== stamp.input.after.root ||
+    acroForm !== stamp.input.after.acroForm ||
+    (root !== ctx.input.before.root && !stamp.movedCatalog)
+  )
+    return false;
+  const widget = dictEntries(ctx.byNum.get(field)?.value.new ?? null);
+  if (widget?.P?.t !== 'ref' || widget.V?.t !== 'ref') return false;
+  const page = widget.P.num;
+  const objects = new Set([field, widget.V.num, page]);
+  if (ctx.byNum.has(root) || stamp.byNum.has(root)) objects.add(root);
+  if (acroForm) objects.add(acroForm);
+  const extensions = dictEntries(ctx.byNum.get(root)?.value.new ?? null)?.Extensions;
+  const resources = dictEntries(ctx.byNum.get(page)?.value.new ?? null)?.Resources;
+  for (const ref of [extensions, resources]) {
+    if (ref?.t === 'ref' && ctx.byNum.has(ref.num)) objects.add(ref.num);
+  }
+  for (const n of objects) {
+    const current = ctx.byNum.get(n);
+    const original = stamp.byNum.get(n);
+    if (
+      !current ||
+      !original ||
+      current.value.truncated ||
+      original.value.truncated ||
+      current.usageIncomplete ||
+      original.usageIncomplete ||
+      current.change !== original.change ||
+      current.generation.new !== original.generation.new ||
+      !pdfValueEquals(current.value.new, original.value.new)
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Compare the complete declaration, including optional type names. */

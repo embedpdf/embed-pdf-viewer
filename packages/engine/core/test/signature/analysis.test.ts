@@ -1939,7 +1939,7 @@ describe('document timestamp revisions', () => {
     value: parsePdfValue(text),
     read: 'ok',
   });
-  function inspect(
+  function timestampStep(
     options: {
       ext?: string;
       direct?: string;
@@ -2059,8 +2059,50 @@ describe('document timestamp revisions', () => {
       : [kept(1, original), kept(40, resources)].filter((item) =>
           needed.includes(item.objectNumber),
         );
-    return evaluateStep({ older: 1, newer: 2, before, after: newer, changes, unwritten }).verdict;
+    return { older: 1, newer: 2, before, after: newer, changes, unwritten };
   }
+
+  const inspect = (options: Parameters<typeof timestampStep>[0]) =>
+    evaluateStep(timestampStep(options)).verdict;
+
+  test('a later validation store update preserves the timestamp revision evidence', () => {
+    for (const options of [
+      { ext: extensions },
+      { resources },
+      { relocation: true, fields: '31 0 R 20 0 R 30 0 R' },
+    ]) {
+      const stamp = timestampStep(options);
+      const final = timestampStep(options);
+      final.newer = 3;
+      const store = final.changes.find((c) => c.objectNumber === 91);
+      if (store) {
+        store.value.new = parsePdfValue('<</Certs []/CRLs [92 0 R]>>');
+        final.changes.push(
+          change(92, { old: null, new: 'stream(4,abcd)<<>>' }, { new: [edge(91, 'CRLs/[0]')] }),
+        );
+      }
+      expect(evaluateStep(final).verdict).toBe('forbidden');
+      expect(evaluateStep(final, stamp).verdict, JSON.stringify(options)).toBe('permitted');
+      expect(evaluateStep(final, timestampStep({ ...options, ordinary: true })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({ ...options, rect: '[1 1 5 5]' })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({ ...options, action: '/A 8 0 R' })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({})).verdict).toBe('forbidden');
+      const changed = timestampStep(options);
+      changed.newer = 3;
+      const page = changed.changes.find((c) => c.objectNumber === 3)!;
+      page.value.new = parsePdfValue(page.raw.new!.slice(0, -2) + '/Contents 7 0 R>>');
+      expect(evaluateStep(changed, stamp).verdict).toBe('forbidden');
+      const missing = timestampStep(options);
+      missing.changes.find((c) => c.objectNumber === 32)!.value.truncated = true;
+      expect(evaluateStep(final, missing).verdict).not.toBe('permitted');
+    }
+  });
 
   test('existing inline extension declarations remain permitted', () => {
     for (const name of ['ADBE', 'ESIC']) {

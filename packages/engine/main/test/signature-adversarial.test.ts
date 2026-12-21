@@ -14,6 +14,7 @@ import {
   append,
   appendSignedExistingField,
   appendSignedField,
+  appendWholeRevisionSignature,
   lastObjectBody,
   pdf,
   type Objects,
@@ -358,6 +359,42 @@ describe('analysis: evidence must never fail open', () => {
 });
 
 describe('analysis: legitimate changes must not fail closed', () => {
+  test('adding revocation data after a document timestamp preserves the original signature', async () => {
+    const signed = await sign(document({ 3: page([30]), 10: acroForm([30]), 30: SIG_FIELD }));
+    const stamped = appendWholeRevisionSignature(
+      signed,
+      92,
+      {
+        1: `<< ${CATALOG} /Extensions 93 0 R /DSS 94 0 R >>`,
+        3: page([30, 91]),
+        10: '<< /Fields [30 0 R 91 0 R] /SigFlags 3 >>',
+        91: '<< /Type /Annot /Subtype /Widget /FT /Sig /T (stamp) /Rect [0 0 0 0] /F 132 /P 3 0 R /V 92 0 R >>',
+        93: '<< /ESIC << /BaseVersion /1.7 /ExtensionLevel 1 >> >>',
+        94: '<< /Certs [] >>',
+      },
+      'timestamp',
+    );
+    expect((await analyze(stamped)).verdict).toBe('permitted');
+    const doc = await open(stamped);
+    let saved: Uint8Array;
+    try {
+      await doc.signatures.addValidationInfo({ crls: [FAKE_CMS] });
+      saved = new Uint8Array(await doc.download());
+    } finally {
+      await doc.close();
+    }
+    expect(Buffer.from(saved.subarray(0, stamped.length)).equals(stamped)).toBe(true);
+    expect(await analyze(saved)).toMatchObject({
+      since: { revisionIndex: 1 },
+      until: { revisionIndex: 3 },
+      verdict: 'permitted',
+    });
+    const edited = append(saved, {
+      3: page([30, 91]).replace('/Resources', '/Rotate 90 /Resources'),
+    });
+    expect((await analyze(edited)).verdict).toBe('forbidden');
+  });
+
   test('a fill whose appearance stream sits under an UNCHANGED indirect /AP dictionary is permitted under P=2', async () => {
     const base = document({
       3: page([20, 30]),
