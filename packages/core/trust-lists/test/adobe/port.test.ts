@@ -25,6 +25,7 @@ import {
 import { trustList } from '../../src/trust-list';
 import { testAuthority, testSignerUnder, type TestAuthority } from '../helpers/authorities';
 import { toHex } from '../../src/bytes';
+import { derChildrenOf, derElementAt } from '../../src/der';
 
 let engine: LocalEngine;
 let root: TestAuthority;
@@ -380,7 +381,55 @@ describe("an entry this version can't read", () => {
     // The other entries still count.
     expect((await askFor(port, { certificate: signer.certificate })).anchors).toHaveLength(1);
   });
+
+  test('whose certificate can be sorted but not read in full is a gap where it would count', async () => {
+    const { port } = await portOver([{ certificate: withBrokenAlgorithm(root.certificate) }]);
+    expect(await askFor(port, { certificate: signer.certificate })).toEqual({
+      anchors: [],
+      missing: [
+        {
+          source: expect.objectContaining({
+            kind: 'adobe-approved',
+            name: 'A listed root (Adobe Approved Trust List)',
+          }),
+          reason: 'not-understood',
+          detail: "this version can't read all of the entry's certificate",
+        },
+      ],
+    });
+    const unrelated = await testSignerUnder(await testAuthority('Another root'));
+    expect(await askFor(port, { certificate: unrelated.certificate })).toEqual({
+      anchors: [],
+      missing: [],
+    });
+  });
+
+  test('without the root mark, is a gap on the way and never a candidate', async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate);
+    const { port } = await portOver([
+      { certificate: withBrokenAlgorithm(intermediate.certificate), root: false },
+      { certificate: root.certificate },
+    ]);
+    const answer = await askFor(port, { certificate: below.certificate });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.candidates).toBeUndefined();
+    expect(answer.missing).toEqual([
+      expect.objectContaining({
+        source: expect.objectContaining({ name: 'An intermediate (Adobe Approved Trust List)' }),
+        reason: 'not-understood',
+      }),
+    ]);
+  });
 });
+
+/** `der` with an integer where its signature algorithm's identifier is: sorted, not read. */
+function withBrokenAlgorithm(der: Uint8Array): Uint8Array {
+  const copy = der.slice();
+  const [, algorithm] = derChildrenOf(copy, derElementAt(copy, 0, copy.length));
+  copy[algorithm!.contents] = 0x02;
+  return copy;
+}
 
 describe("a file that can't be used", () => {
   const fileGap = (name: string, reason: string) => ({

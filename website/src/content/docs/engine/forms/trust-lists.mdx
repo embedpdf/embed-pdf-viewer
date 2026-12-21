@@ -593,7 +593,8 @@ Each entry of a file is a certificate, with what Acrobat may trust it for:
 - **An entry this version can't read vouches for nobody**: a certificate that can't be read, or
   a value it doesn't know. It gives a `'not-understood'` gap, and the other entries still count.
   An entry whose certificate can't be read could have vouched for any signer, so its gap is in
-  every answer of its file.
+  every answer of its file. One whose names can be read but not the rest of it is a gap only
+  where it could have been on a signer's path.
 
 A signature is judged at its [timestamp](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at)
 when it has a trusted one, as for every source. Adobe's files carry no history: an entry

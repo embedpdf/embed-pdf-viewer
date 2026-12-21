@@ -14,7 +14,12 @@ import type {
 } from '@embedpdf/core-signature';
 
 import { fromBase64, toHex } from '../bytes';
-import { certificateFactsOf, certificateName, type CertificateFacts } from '../certificates';
+import {
+  certificateFactsOf,
+  certificateName,
+  readsInFull,
+  type CertificateFacts,
+} from '../certificates';
 import { hasRunOut, runsOutAt } from '../freshness';
 import type { AdobeTrustListName } from '../names';
 import type { HeldList } from '../port';
@@ -45,6 +50,22 @@ interface ListedIdentity {
   facts: CertificateFacts;
   record: TrustedIdentityRecord;
 }
+
+/**
+ * Whether this version reads all of an entry: what it carries, and its certificate in full. The
+ * index reads only the parts of a certificate it sorts by, so the few entries a request selects
+ * are read in full before one ends or is on a path.
+ */
+function understood(entry: ListedIdentity): boolean {
+  let whole = readInFull.get(entry);
+  if (whole === undefined) {
+    whole = readsInFull(entry.der);
+    readInFull.set(entry, whole);
+  }
+  return entry.record.notUnderstood.length === 0 && whole;
+}
+
+const readInFull = new WeakMap<ListedIdentity, boolean>();
 
 interface IdentityIndex {
   bySubject: Map<string, ListedIdentity[]>;
@@ -186,7 +207,7 @@ async function answerFrom(
 
   // The certificate judged, when the file lists it, ends its own path.
   for (const entry of index.byBytes.get(toHex(request.certificate)) ?? []) {
-    if (entry.record.notUnderstood.length > 0) unread.add(entry);
+    if (!understood(entry)) unread.add(entry);
     else if (entry.record.root) end(entry, new Set());
   }
   let frontier: Reached[] = [{ facts: target, through: new Set() }];
@@ -197,7 +218,7 @@ async function answerFrom(
       const { listed, carried: carriers } = issuersOf(facts);
       for (const entry of listed) {
         if (through.has(entry)) continue;
-        if (entry.record.notUnderstood.length > 0) {
+        if (!understood(entry)) {
           unread.add(entry);
         } else if (entry.record.root) {
           end(entry, through);
@@ -240,7 +261,10 @@ async function answerFrom(
     missing.push({
       source: entrySource(file, entry.record, certificateName(entry.der), publisherChecked),
       reason: 'not-understood',
-      detail: `the entry carries ${entry.record.notUnderstood.join(', ')}, which this version doesn't read`,
+      detail:
+        entry.record.notUnderstood.length > 0
+          ? `the entry carries ${entry.record.notUnderstood.join(', ')}, which this version doesn't read`
+          : `this version can't read all of the entry's certificate`,
     });
   }
   const candidates = [...passed].map((entry) => entry.der);
