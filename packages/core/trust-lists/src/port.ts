@@ -2,7 +2,8 @@
  * A `TrustPort` over the European Union's lists. A request names a certificate and what it is
  * judged for; the port loads the one national list the EU's procedure picks for it, and answers
  * with the few anchors whose name or key could end that certificate's path, never with every
- * service a list holds.
+ * service a list holds. Every request of one check is answered from the same version of each
+ * list.
  */
 import type {
   TrustAnchor,
@@ -36,8 +37,8 @@ export interface TrustListOptions {
   /** How often a kept list is checked for a newer one, in seconds. Default 86400. */
   refreshSeconds?: number;
   /**
-   * Keep a national list past its next update for a time a trusted timestamp proves before
-   * that update. Never the list of lists. Default `false`.
+   * Keep a national list past its next update for a time a trusted timestamp proves
+   * (`atKind: 'timestamp'`) before that update. Never the list of lists. Default `false`.
    */
   outOfDateAllowed?: boolean;
 }
@@ -80,6 +81,21 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
     ? new Set(countries.map((country) => territoryOf(country)))
     : null;
   let preloaded = false;
+  /** The version of each list a check was answered from, by list name, for as long as it lives. */
+  const versions = new WeakMap<object, Map<string, Promise<HeldList>>>();
+  const heldFor = (check: object, list: string, load: () => Promise<HeldList>) => {
+    let held = versions.get(check);
+    if (!held) {
+      held = new Map();
+      versions.set(check, held);
+    }
+    let version = held.get(list);
+    if (!version) {
+      version = load();
+      held.set(list, version);
+    }
+    return version;
+  };
 
   /** Start loading every list the options name up front, without waiting for any. */
   const preload = (listOfLists: TrustListRecord) => {
@@ -101,7 +117,7 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       if (country === null) return { anchors: [], missing: [] };
       const territory = territoryOf(country);
 
-      const held = await book.listOfLists();
+      const held = await heldFor(request.check, LIST_OF_LISTS, () => book.listOfLists());
       if (held.failure) return { anchors: [], missing: [gapOf(held.failure)] };
       const listOfLists = held.record;
       if (isPast(listOfLists.nextUpdate)) {
@@ -126,15 +142,21 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
         };
       }
 
-      const national = await book.territory(territory, listOfLists);
+      const national = await heldFor(request.check, pointer.list, () =>
+        book.territory(territory, listOfLists),
+      );
       if (national.failure) return { anchors: [], missing: [gapOf(national.failure)] };
       const list = national.record;
       const missing: TrustSourceGap[] = [];
       let clip: string | null = null;
       if (isPast(list.nextUpdate)) {
         // Past its next update, a national list counts only when the app allows it, and only
-        // for a time before that update: the present time never is.
-        if (!options.outOfDateAllowed || Date.parse(request.at) >= Date.parse(list.nextUpdate!)) {
+        // for a time a trusted timestamp proves before that update: never the present time.
+        if (
+          !options.outOfDateAllowed ||
+          request.atKind !== 'timestamp' ||
+          Date.parse(request.at) >= Date.parse(list.nextUpdate!)
+        ) {
           return { anchors: [], missing: [outOfDate(list)] };
         }
         missing.push(outOfDate(list));
@@ -305,9 +327,10 @@ function textIn(texts: readonly LocalizedText[]): string {
 /** The source a gap about a whole list names. */
 export function listSource(list: string): TrustSource {
   return {
-    kind: 'other',
+    kind: 'trust-list',
     name:
       list === LIST_OF_LISTS ? 'EU list of trusted lists' : `EU trusted list (${list.slice(3)})`,
+    list,
   };
 }
 

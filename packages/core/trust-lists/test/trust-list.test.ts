@@ -121,7 +121,10 @@ describe('a snapshot read on a server', () => {
     const verdict = await verdictFor(trustList(without), signer, estonian);
     expect(verdict.status).toBe('unknown');
     expect(verdict.gaps).toMatchObject([
-      { source: { kind: 'other', name: 'EU trusted list (EE)' }, reason: 'not-authentic' },
+      {
+        source: { kind: 'trust-list', name: 'EU trusted list (EE)', list: 'eu/EE' },
+        reason: 'not-authentic',
+      },
     ]);
   });
 
