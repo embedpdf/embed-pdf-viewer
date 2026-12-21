@@ -100,9 +100,24 @@ describe('a record in force before July 1 2016', () => {
     expect(periods(service(record(after, 'accredited')))).toEqual([]);
   });
 
-  test('a timestamp service before that moment counts only when granted', () => {
-    expect(periods(service(record('2012-01-01', 'accredited', { type: 'TSA/QTST' })))).toEqual([]);
-  });
+  test.each(['undersupervision', 'supervisionincessation', 'accredited'])(
+    'a timestamp service counts for timestamps when its status is %s, up to that moment',
+    (status) => {
+      expect(periods(service(record('2012-01-01', status, { type: 'TSA/QTST' })))).toEqual([
+        ['timestamps', [{ from: '2012-01-01T00:00:00.000Z', until: CUTOFF }]],
+      ]);
+    },
+  );
+
+  test.each(['supervisionceased', 'accreditationceased', 'withdrawn', 'granted'])(
+    'a timestamp service does not count when its status is %s',
+    (status) => {
+      // Granted counts from the moment on, never before it.
+      expect(periods(service(record('2012-01-01', status, { type: 'TSA/QTST' })))).toEqual(
+        status === 'granted' ? [['timestamps', [{ from: CUTOFF, until: null }]]] : [],
+      );
+    },
+  );
 });
 
 describe('a record in force after July 1 2016', () => {
@@ -134,6 +149,13 @@ describe('a record in force after July 1 2016', () => {
       ['signatures', [{ from: '2017-01-01T00:00:00.000Z', until: '2020-01-01T00:00:00.000Z' }]],
     ]);
   });
+
+  test.each(['undersupervision', 'accredited', 'withdrawn'])(
+    'a timestamp service does not count for timestamps when %s',
+    (status) => {
+      expect(periods(service(record('2017-01-01', status, { type: 'TSA/QTST' })))).toEqual([]);
+    },
+  );
 
   test('a timestamp service counts for timestamps when granted', () => {
     expect(periods(service(record('2017-01-01', 'granted', { type: 'TSA/QTST' })))).toEqual([

@@ -60,34 +60,37 @@ export function countingRecords(service: TrustServiceRecord): CountingRecord[] {
     // The list gives the current entry first, then its history, newest first.
     const until = index === 0 ? null : service.records[index - 1]!.from;
     if (record.type === QUALIFIED_CERTIFICATES) {
-      const periods = certificateServicePeriods(record, until);
+      const forSigning =
+        record.additionalInformation.includes(FOR_SIGNATURES) ||
+        record.additionalInformation.includes(FOR_SEALS);
+      const periods = recordPeriods(record, until, record.status === GRANTED && forSigning);
       if (periods.length > 0) counting.push({ index, record, use: 'signatures', periods });
-    } else if (record.type === QUALIFIED_TIMESTAMPS && record.status === GRANTED) {
-      counting.push({ index, record, use: 'timestamps', periods: [{ from: record.from, until }] });
+    } else if (record.type === QUALIFIED_TIMESTAMPS) {
+      const periods = recordPeriods(record, until, record.status === GRANTED);
+      if (periods.length > 0) counting.push({ index, record, use: 'timestamps', periods });
     }
   });
   return counting;
 }
 
 /**
- * A record of a service that issues qualified certificates vouches for signers: before the
- * Regulation applied, when its status is one the Directive's rules count; after, when it is
- * granted and says it is for signatures or for seals. A record in force on both sides of
- * that moment counts for each side by that side's rule.
+ * When a record vouches, from its start up to `until`: before the Regulation applied, when its
+ * status is one the Directive's rules count; after, when `countsAfter` says so. A qualified
+ * certificate service counts after it when granted and for signatures or for seals, a
+ * qualified timestamp service when granted. A record in force on both sides of that moment
+ * counts for each side by that side's rule.
  */
-function certificateServicePeriods(
+function recordPeriods(
   record: TrustServiceStatusRecord,
   until: string | null,
+  countsAfter: boolean,
 ): Period[] {
   const periods: Period[] = [];
   const cutoff = REGULATION_APPLIES_FROM;
   if (record.from < cutoff && COUNTED_BEFORE_REGULATION.has(record.status)) {
     periods.push({ from: record.from, until: until !== null && until < cutoff ? until : cutoff });
   }
-  const forSigning =
-    record.additionalInformation.includes(FOR_SIGNATURES) ||
-    record.additionalInformation.includes(FOR_SEALS);
-  if ((until === null || until > cutoff) && record.status === GRANTED && forSigning) {
+  if ((until === null || until > cutoff) && countsAfter) {
     periods.push({ from: record.from > cutoff ? record.from : cutoff, until });
   }
   return periods;
