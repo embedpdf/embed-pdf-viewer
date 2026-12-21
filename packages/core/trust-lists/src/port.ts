@@ -154,7 +154,12 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
    */
   const listFor = async (request: TrustRequest): Promise<ListFor> => {
     const facts = await certificateFactsOf(request.certificate);
-    const none = (missing: TrustSourceGap[]): ListFor => ({ facts, list: null, missing, clip: null });
+    const none = (missing: TrustSourceGap[]): ListFor => ({
+      facts,
+      list: null,
+      missing,
+      clip: null,
+    });
     const country = request.use === 'signatures' ? facts.issuerCountry : facts.subjectCountry;
     if (country === null) return none([]);
     const territory = territoryOf(country);
