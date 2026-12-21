@@ -72,11 +72,13 @@ function publicIpv6(groups: number[]): boolean {
   if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     return v4(g6, g7); // NAT64
   }
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1) return false; // NAT64 for local use (RFC 8215)
   if (g0 === 0x2002) return v4(g1, g2); // 6to4
   if (g0 === 0x2001 && g1 === 0) return false; // Teredo
   if (g0 === 0x2001 && g1 === 0xdb8) return false; // documentation
   if ((g0 & 0xfe00) === 0xfc00) return false; // unique local
   if ((g0 & 0xffc0) === 0xfe80) return false; // link-local
+  if ((g0 & 0xffc0) === 0xfec0) return false; // site-local, deprecated but still routed by some
   if ((g0 & 0xff00) === 0xff00) return false; // multicast
   return true;
 }

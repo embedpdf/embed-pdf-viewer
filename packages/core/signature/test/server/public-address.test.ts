@@ -13,6 +13,7 @@ describe('which addresses a route may call', () => {
       '2606:2800:220:1:248:1893:25c8:1946',
       '2001:4860:4860::8888',
       '::ffff:8.8.8.8',
+      '64:ff9b::808:808',
     ]) {
       expect(isPublicAddress(address), address).toBe(true);
     }
@@ -46,7 +47,11 @@ describe('which addresses a route may call', () => {
       '::ffff:10.0.0.1',
       '::10.0.0.1',
       '64:ff9b::a00:1',
+      '64:ff9b:1::a00:1', // NAT64 for a local network
+      '64:ff9b:1:ffff::808:808',
       '2002:a00:1::',
+      'fec0::1', // site-local
+      'feff:ffff::1',
       // Not an address at all.
       'example.com',
       '1.2.3',
