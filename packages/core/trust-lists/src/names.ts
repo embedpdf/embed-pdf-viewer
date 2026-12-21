@@ -2,6 +2,7 @@
  * The names lists are asked for by. A page asks its route for a list by name and never by
  * address, so the route decides where it goes.
  */
+import type { TrustListPointer, TrustListRecord } from './snapshot';
 
 export const LIST_OF_LISTS = 'eu/list-of-lists';
 
@@ -46,4 +47,18 @@ export function territoryOf(country: string): string {
   if (upper === 'GR') return 'EL';
   if (upper === 'GB') return 'UK';
   return upper;
+}
+
+/**
+ * The pointers `listOfLists` gives for `territory`'s list. One is the list a check uses; none,
+ * that it lists nothing for the country; two or more leave the country's list unknown, and only
+ * that country is a gap.
+ */
+export function territoryPointers(
+  listOfLists: Pick<TrustListRecord, 'pointers'>,
+  territory: string,
+): TrustListPointer[] {
+  return listOfLists.pointers.filter(
+    (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
+  );
 }

@@ -91,16 +91,16 @@ It answers `200` with the list (or the digest as text), and otherwise JSON `{ re
 The message is the same for every refusal of one reason: a publisher's status, a connection
 error or why a list failed its check reach only `onRefusal`.
 
-| Status | `reason`          | When                                                             |
-| :----- | :---------------- | :--------------------------------------------------------------- |
-| `400`  | `bad-request`     | A name it doesn't know.                                          |
-| `404`  | `not-listed`      | A country or a pivot file the list of lists doesn't name.        |
-| `405`  | `bad-request`     | A request that isn't a `GET` or a `HEAD`.                        |
-| `502`  | `upstream-status` | The publisher answered with an error, or redirected too often.   |
-| `502`  | `not-allowed`     | The address, or a redirect, leads to a private or local address. |
-| `502`  | `too-large`       | The list is over `maxBytes`.                                     |
-| `502`  | `not-a-list`      | What came back fails the list's check.                           |
-| `504`  | `no-answer`       | The publisher didn't answer within `timeoutMs`.                  |
+| Status | `reason`          | When                                                                      |
+| :----- | :---------------- | :------------------------------------------------------------------------ |
+| `400`  | `bad-request`     | A name it doesn't know.                                                   |
+| `404`  | `not-listed`      | A country or a pivot file the list of lists doesn't name, or names twice. |
+| `405`  | `bad-request`     | A request that isn't a `GET` or a `HEAD`.                                 |
+| `502`  | `upstream-status` | The publisher answered with an error, or redirected too often.            |
+| `502`  | `not-allowed`     | The address, or a redirect, leads to a private or local address.          |
+| `502`  | `too-large`       | The list is over `maxBytes`.                                              |
+| `502`  | `not-a-list`      | What came back fails the list's check.                                    |
+| `504`  | `no-answer`       | The publisher didn't answer within `timeoutMs`.                           |
 
 Each refusal comes only when the route holds no good copy of that list: one it holds is served
 instead, until a newer one checks. A list it couldn't get is asked for again after a minute, not
@@ -286,6 +286,10 @@ such as `'EU trusted list (DE)'` or `'EU list of trusted lists'`:
 | `'out-of-date'`    | It is past its next update, and no newer one could be fetched.                                                             |
 | `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it, or not valid now, signed it.                          |
 | `'not-understood'` | It is signed in a way this version doesn't check, or, for one service, it carries a restriction this version doesn't read. |
+
+A list of lists that names two lists for one country leaves that country a `'not-understood'`
+gap, and the route won't serve either; the other countries are read as usual. One that names
+two lists of lists is refused whole.
 
 A country's list is used only while the list of lists names the certificate that signed it. A
 list of lists that drops that certificate drops the list at once, kept or not, and the list is

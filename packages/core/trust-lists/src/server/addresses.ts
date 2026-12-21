@@ -6,7 +6,7 @@
  */
 import { pivotAddress } from '../eu/check';
 import { TSL } from '../eu/read-list';
-import { LIST_OF_LISTS } from '../names';
+import { LIST_OF_LISTS, territoryPointers } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { childrenNamed, parseXml, textOf } from '../xml/parse';
 import { RelayRefusal } from './fetch-public';
@@ -24,11 +24,13 @@ export function territoryAddress(
   listOfLists: Pick<TrustListRecord, 'pointers'>,
   territory: string,
 ): string {
-  const pointer = listOfLists.pointers.find(
-    (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
-  );
-  if (!pointer) {
-    throw new RelayRefusal(404, 'not-listed', `the list of lists names no list for ${territory}`);
+  const [pointer, ...more] = territoryPointers(listOfLists, territory);
+  if (!pointer || more.length > 0) {
+    throw new RelayRefusal(
+      404,
+      'not-listed',
+      `the list of lists names ${pointer ? 'two lists' : 'no list'} for ${territory}`,
+    );
   }
   return pointer.address;
 }

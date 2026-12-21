@@ -136,11 +136,28 @@ describe('the list of lists', () => {
     expect(await reason(check(list))).toBe('not-understood');
   });
 
-  test('two lists for one country are not understood', async () => {
+  test('two lists for one country leave only that country’s list not understood', async () => {
+    const lotl = await check(
+      await listOfLists({
+        pointers: [
+          { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+          { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+          { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [stranger.certificate] },
+          { territory: 'DE', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+        ],
+      }),
+    );
+    const austrian = await writeTestList({ signer: national, territory: 'AT' });
+    expect(await reason(checkNationalList(austrian, lotl, 'AT', NOW))).toBe('not-understood');
+    const german = await writeTestList({ signer: national, territory: 'DE' });
+    expect((await checkNationalList(german, lotl, 'DE', NOW)).list).toBe('eu/DE');
+  });
+
+  test('a list of lists that names itself twice is not understood', async () => {
     const list = await listOfLists({
       pointers: [
-        { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
-        { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [stranger.certificate] },
+        { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+        { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [stranger.certificate] },
       ],
     });
     expect(await reason(check(list))).toBe('not-understood');

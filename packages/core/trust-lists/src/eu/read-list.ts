@@ -165,8 +165,14 @@ function pointersOf(information: XmlElement): TrustListPointer[] {
     if (!/^[A-Z]{2}$/.test(territory)) {
       throw new ListRefused('not-understood', `the list of lists names a list for "${territory}"`);
     }
-    if (pointers.some((known) => known.territory === territory)) {
-      throw new ListRefused('not-understood', `the list of lists names two lists for ${territory}`);
+    // Two pointers for one country leave only that country's list unknown, and its checks say
+    // so. Two of its own would leave two sets of publishers and two addresses for the list of
+    // lists itself, so the whole list is refused.
+    if (
+      type === LIST_OF_LISTS_TYPE &&
+      pointers.some((known) => known.type === LIST_OF_LISTS_TYPE)
+    ) {
+      throw new ListRefused('not-understood', 'the list of lists names itself twice');
     }
     const signers: string[] = [];
     const identities = one(pointer, TSL, 'ServiceDigitalIdentities');

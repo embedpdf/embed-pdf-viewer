@@ -6,7 +6,7 @@
  */
 import { fromBase64, sha256Of } from '../bytes';
 import { validityProblem } from '../certificates';
-import { LIST_OF_LISTS, pivotList } from '../names';
+import { LIST_OF_LISTS, pivotList, territoryPointers } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { parseXml, childrenNamed, textOf } from '../xml/parse';
 import { ListRefused } from '../xml/signature';
@@ -232,7 +232,7 @@ export function pivotAddress(uris: readonly string[], sequence: number): string 
 /**
  * Check `bytes` as `territory`'s list, signed by one of the certificates `listOfLists` gives
  * for it. Rejects with {@link ListRefused}; a territory the list of lists doesn't name is
- * refused as `not-authentic`.
+ * refused as `not-authentic`, and one it names twice as `not-understood`.
  */
 export async function checkNationalList(
   bytes: Uint8Array,
@@ -240,11 +240,12 @@ export async function checkNationalList(
   territory: string,
   refreshedAt: string,
 ): Promise<TrustListRecord> {
-  const pointer = listOfLists.pointers.find(
-    (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
-  );
+  const [pointer, ...more] = territoryPointers(listOfLists, territory);
   if (!pointer) {
     throw new ListRefused('not-authentic', `the list of lists names no list for ${territory}`);
+  }
+  if (more.length > 0) {
+    throw new ListRefused('not-understood', `the list of lists names two lists for ${territory}`);
   }
   const record = await readList(
     bytes,

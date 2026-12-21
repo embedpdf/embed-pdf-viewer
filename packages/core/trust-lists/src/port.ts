@@ -23,7 +23,7 @@ import {
   unreadRecords,
   type Period,
 } from './eu-rules';
-import { LIST_OF_LISTS, territoryOf } from './names';
+import { LIST_OF_LISTS, territoryOf, territoryPointers } from './names';
 import type {
   LocalizedText,
   TrustListFailure,
@@ -159,11 +159,21 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
         return { anchors: [], missing: [signerGap(listOfLists, listOfListsSigner)] };
       }
       preload(listOfLists);
-      const pointer = listOfLists.pointers.find(
-        (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
-      );
+      const [pointer, ...more] = territoryPointers(listOfLists, territory);
       // No list for this country: nothing on the EU's lists could matter here.
       if (!pointer) return { anchors: [], missing: [] };
+      if (more.length > 0) {
+        return {
+          anchors: [],
+          missing: [
+            {
+              source: listSource(pointer.list),
+              reason: 'not-understood',
+              detail: `the list of lists names two lists for ${territory}`,
+            },
+          ],
+        };
+      }
       if (allowedTerritories && !allowedTerritories.has(territory)) {
         return {
           anchors: [],
