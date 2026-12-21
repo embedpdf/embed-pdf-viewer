@@ -1,0 +1,300 @@
+import { beforeAll, describe, expect, test } from 'vitest';
+
+import { toBase64 } from '../../src/bytes';
+import { checkListOfLists, checkNationalList, newerPivots } from '../../src/eu/check';
+import { PINNED_JOURNAL } from '../../src/eu/publishers';
+import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE, readList } from '../../src/eu/read-list';
+import {
+  createTestListSigner,
+  writeTestList,
+  type TestListSigner,
+  type TestTrustedService,
+} from '../../src/eu/test-list';
+import { ListRefused } from '../../src/xml/signature';
+
+const NOW = '2026-12-21T10:00:00.000Z';
+/** An hour ago, to the second: test certificates are valid from a day ago. */
+const HOUR_AGO = new Date(Math.floor(Date.now() / 1000) * 1000 - 3600_000).toISOString();
+const STATUS = 'http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/';
+
+let publisher: TestListSigner;
+let national: TestListSigner;
+let stranger: TestListSigner;
+let authority: Uint8Array;
+
+beforeAll(async () => {
+  [publisher, national, stranger] = await Promise.all([
+    createTestListSigner('Test list of lists'),
+    createTestListSigner('Test national list'),
+    createTestListSigner('Someone else'),
+  ]);
+  authority = (await createTestListSigner('A listed authority')).certificate;
+});
+
+const service = (overrides: Partial<TestTrustedService> = {}): TestTrustedService => ({
+  country: 'AT',
+  provider: 'Test provider',
+  name: 'Test service',
+  type: 'CA/QC',
+  certificate: authority,
+  ...overrides,
+});
+
+const listOfLists = (overrides: Partial<Parameters<typeof writeTestList>[0]> = {}) =>
+  writeTestList({
+    signer: publisher,
+    territory: 'EU',
+    pointers: [
+      { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
+      { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+    ],
+    ...overrides,
+  });
+
+const reason = async (promise: Promise<unknown>) => {
+  try {
+    await promise;
+    return 'accepted';
+  } catch (error) {
+    if (error instanceof ListRefused) return error.reason;
+    throw error;
+  }
+};
+
+const check = (bytes: Uint8Array, publishers = [publisher.certificate], fetch = noFetch) =>
+  checkListOfLists(bytes, { publishers, fetch, refreshedAt: NOW });
+const noFetch = async (list: string): Promise<Uint8Array> => {
+  throw new Error(`nothing is named ${list}`);
+};
+
+describe('the list of lists', () => {
+  test('is read when a publisher signed it: who signed, when, and the lists it names', async () => {
+    const record = await check(
+      await listOfLists({
+        sequence: 399,
+        issuedAt: HOUR_AGO,
+        nextUpdate: '2027-05-26T11:50:51Z',
+      }),
+    );
+    expect(record).toMatchObject({
+      list: 'eu/list-of-lists',
+      source: { name: 'EU list of trusted lists' },
+      publisher: { name: 'Test list of lists' },
+      issuedAt: HOUR_AGO,
+      nextUpdate: '2027-05-26T11:50:51.000Z',
+      sequence: 399,
+      refreshedAt: NOW,
+      services: [],
+    });
+    expect(record.pointers.map((pointer) => [pointer.list, pointer.territory])).toEqual([
+      ['eu/list-of-lists', 'EU'],
+      ['eu/AT', 'AT'],
+    ]);
+    expect(record.pointers[1]!.signers).toEqual([toBase64(national.certificate)]);
+  });
+
+  test('signed by a certificate that is not a publisher is not authentic', async () => {
+    expect(await reason(check(await listOfLists({ signer: stranger })))).toBe('not-authentic');
+  });
+
+  test('a national list in its place is not authentic', async () => {
+    const list = await writeTestList({ signer: publisher, territory: 'AT', services: [service()] });
+    expect(await reason(check(list))).toBe('not-authentic');
+  });
+
+  test('a list named for something that is not a country is not understood', async () => {
+    const list = await listOfLists({
+      pointers: [{ territory: '../x', type: NATIONAL_LIST_TYPE, signers: [national.certificate] }],
+    });
+    expect(await reason(check(list))).toBe('not-understood');
+  });
+
+  test('two lists for one country are not understood', async () => {
+    const list = await listOfLists({
+      pointers: [
+        { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+        { territory: 'AT', type: NATIONAL_LIST_TYPE, signers: [stranger.certificate] },
+      ],
+    });
+    expect(await reason(check(list))).toBe('not-understood');
+  });
+
+  test('a list closed for good gives no next update', async () => {
+    expect((await check(await listOfLists({ nextUpdate: null }))).nextUpdate).toBeNull();
+  });
+});
+
+describe('a newer set of publishers', () => {
+  const pivotAddress = (n: number) => `https://ec.europa.eu/tools/lotl/eu-lotl-pivot-${n}.xml`;
+
+  /** A pivot file `n`, signed by `signer`, naming `next` as the publishers from now on. */
+  const pivot = (n: number, signer: TestListSigner, next: TestListSigner) =>
+    writeTestList({
+      signer,
+      territory: 'EU',
+      sequence: n,
+      pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [next.certificate] }],
+    });
+
+  test('is followed through the pivot files the list names before the pinned notice', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const newest = await createTestListSigner('Newest publisher');
+    const files = new Map([
+      ['eu/pivot-401', await pivot(401, publisher, newer)],
+      ['eu/pivot-402', await pivot(402, newer, newest)],
+    ]);
+    const asked: string[] = [];
+    const list = await listOfLists({
+      signer: newest,
+      sequence: 403,
+      schemeInformationUris: [
+        pivotAddress(402),
+        pivotAddress(401),
+        PINNED_JOURNAL,
+        pivotAddress(300),
+      ],
+    });
+    expect(newerPivots(list)).toEqual([401, 402]);
+    const record = await check(list, [publisher.certificate], async (name) => {
+      asked.push(name);
+      return files.get(name)!;
+    });
+    expect(record.publisher.name).toBe('Newest publisher');
+    expect(asked).toEqual(['eu/pivot-401', 'eu/pivot-402']);
+  });
+
+  test('a pivot signed by anyone but the set before it is not authentic', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+    });
+    const forged = await pivot(401, stranger, newer);
+    expect(await reason(check(list, [publisher.certificate], async () => forged))).toBe(
+      'not-authentic',
+    );
+  });
+
+  test('a pivot whose number is not the one the list gives is not authentic', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+    });
+    const other = await pivot(399, publisher, newer);
+    expect(await reason(check(list, [publisher.certificate], async () => other))).toBe(
+      'not-authentic',
+    );
+  });
+
+  test('pivots named after the pinned notice are older sets, and never followed', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [PINNED_JOURNAL, pivotAddress(401)],
+    });
+    expect(newerPivots(list)).toEqual([]);
+    expect(
+      await reason(check(list, [publisher.certificate], async () => pivot(401, publisher, newer))),
+    ).toBe('not-authentic');
+  });
+});
+
+describe('a national list', () => {
+  let lotl: Awaited<ReturnType<typeof check>>;
+  beforeAll(async () => {
+    lotl = await check(await listOfLists());
+  });
+
+  test('is read when a certificate the list of lists gives for its country signed it', async () => {
+    const record = await checkNationalList(
+      await writeTestList({
+        signer: national,
+        territory: 'AT',
+        sequence: 7,
+        services: [
+          service({
+            records: [
+              { from: '2010-03-01T00:00:00Z', status: 'undersupervision' },
+              { from: '2016-07-01T00:00:00Z', for: ['signatures'] },
+            ],
+          }),
+        ],
+      }),
+      lotl,
+      'AT',
+      NOW,
+    );
+    expect(record).toMatchObject({
+      list: 'eu/AT',
+      source: { name: 'EU trusted list (AT)', country: 'AT' },
+      sequence: 7,
+      pointers: [],
+    });
+    const [listed] = record.services;
+    expect(listed!.provider.names).toEqual([{ lang: 'en', value: 'Test provider' }]);
+    expect(listed!.records.map((entry) => [entry.status.slice(STATUS.length), entry.from])).toEqual(
+      [
+        ['granted', '2016-07-01T00:00:00.000Z'],
+        ['undersupervision', '2010-03-01T00:00:00.000Z'],
+      ],
+    );
+    expect(listed!.records[0]!.identity.certificates).toEqual([toBase64(authority)]);
+    expect(listed!.records[1]!.identity.certificates).toEqual([]);
+    expect(listed!.records[1]!.identity.keyIdentifiers).toHaveLength(1);
+  });
+
+  test("signed by the list of lists' publisher instead is not authentic", async () => {
+    const list = await writeTestList({ signer: publisher, territory: 'AT', services: [service()] });
+    expect(await reason(checkNationalList(list, lotl, 'AT', NOW))).toBe('not-authentic');
+  });
+
+  test("another country's list in its place is not authentic", async () => {
+    const list = await writeTestList({ signer: national, territory: 'BE', services: [service()] });
+    expect(await reason(checkNationalList(list, lotl, 'AT', NOW))).toBe('not-authentic');
+  });
+
+  test('a country the list of lists does not name is not authentic', async () => {
+    const list = await writeTestList({ signer: national, territory: 'BE', services: [service()] });
+    expect(await reason(checkNationalList(list, lotl, 'BE', NOW))).toBe('not-authentic');
+  });
+
+  test('in a version of the format this reader does not know is not understood', async () => {
+    const list = await writeTestList({
+      signer: national,
+      territory: 'AT',
+      services: [service()],
+      edit: (xml) => xml.replace('TSLVersionIdentifier>6<', 'TSLVersionIdentifier>7<'),
+    });
+    expect(await reason(checkNationalList(list, lotl, 'AT', NOW))).toBe('not-understood');
+  });
+
+  test('a record with a critical extension this reader does not know is marked, not dropped', async () => {
+    const record = await readList(
+      await writeTestList({
+        signer: national,
+        territory: 'AT',
+        services: [service()],
+        extensions:
+          '<tsl:Extension Critical="true"><x:Unknown xmlns:x="urn:example:unknown">1</x:Unknown></tsl:Extension>',
+      }),
+      { list: 'eu/AT', type: NATIONAL_LIST_TYPE, territory: 'AT', signers: [national.certificate] },
+      NOW,
+    );
+    expect(record.services[0]!.records[0]!.notUnderstood).toEqual(['Unknown']);
+  });
+
+  test('a time written in another form than the lists use is not understood', async () => {
+    const list = await writeTestList({
+      signer: national,
+      territory: 'AT',
+      services: [service()],
+      edit: (xml) =>
+        xml.replace(
+          /<tsl:StatusStartingTime>[^<]+</,
+          '<tsl:StatusStartingTime>2016-07-01T02:00:00+02:00<',
+        ),
+    });
+    expect(await reason(checkNationalList(list, lotl, 'AT', NOW))).toBe('not-understood');
+  });
+});
