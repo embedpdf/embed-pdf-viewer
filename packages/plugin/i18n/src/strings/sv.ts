@@ -14,6 +14,8 @@ export const sv: EmbedpdfStrings = {
       previous: 'Föregående sida',
       first: 'Första sidan',
       last: 'Sista sidan',
+      screenDown: 'Nästa skärm',
+      screenUp: 'Föregående skärm',
     },
     view: { rotateClockwise: 'Rotera medurs', rotateCounterclockwise: 'Rotera moturs' },
     selection: { copy: 'Kopiera' },

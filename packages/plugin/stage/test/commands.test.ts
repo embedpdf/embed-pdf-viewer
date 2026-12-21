@@ -20,6 +20,8 @@ describe('createStageCommands', () => {
       'page:previous': 'ArrowLeft',
       'page:first': 'Home',
       'page:last': 'End',
+      'page:screen-down': ['PageDown', 'Space'],
+      'page:screen-up': ['PageUp', 'Shift+Space'],
       'view:rotate-clockwise': null,
       'view:rotate-counterclockwise': null,
     });
@@ -37,6 +39,16 @@ describe('createStageCommands', () => {
     command('page:previous').run?.(context);
     expect(stage.previousPage).toHaveBeenCalled();
     expect(command('zoom:in').enabled?.(createTestCommandContext(new Map()))).toBe(false);
+  });
+
+  it('scrolls by nine tenths of a screen, down and up', () => {
+    const stage = { scrollBy: vi.fn(), getViewportSize: () => ({ width: 800, height: 600 }) };
+    const context = createTestCommandContext(new Map([[StageToken, stage]]));
+    command('page:screen-down').run?.(context);
+    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: 540 });
+    command('page:screen-up').run?.(context);
+    expect(stage.scrollBy).toHaveBeenLastCalledWith({ top: -540 });
+    expect(command('page:screen-down').enabled?.(createTestCommandContext(new Map()))).toBe(false);
   });
 
   it('zooms only while the zoom is inside its limits', () => {

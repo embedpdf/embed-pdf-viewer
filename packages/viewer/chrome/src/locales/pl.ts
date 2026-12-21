@@ -181,6 +181,8 @@ export const pl: Locale = {
         previous: 'Poprzednia strona',
         first: 'Pierwsza strona',
         last: 'Ostatnia strona',
+        screenDown: 'Następny ekran',
+        screenUp: 'Poprzedni ekran',
         goTo: 'Przejdź do strony',
       },
       find: 'Znajdź',

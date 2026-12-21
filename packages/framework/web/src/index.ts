@@ -33,7 +33,7 @@ export type {
   SelectionClipboardOptions,
 } from './clipboard';
 export { bindCommandShortcuts, isMacPlatform } from './command-shortcuts';
-export { isFromTextField } from './text-field-event';
+export { isFromTextField, isPressOfControl } from './text-field-event';
 export type {
   CommandShortcutOptions,
   ShortcutCommands,
