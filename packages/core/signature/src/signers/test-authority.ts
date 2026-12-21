@@ -485,6 +485,17 @@ export interface TestCertificateAuthority {
      */
     unrevocable?: Unrevocable;
   }): Promise<TestSigner>;
+  /**
+   * Issue an authority under this one, as a root issues the authority that issues signers: its
+   * certificate is this one's, a path from what it issues passes through this one, and this one
+   * answers for it and can withdraw it. Its addresses are its own, under `sub.` of this one's host.
+   */
+  issueAuthority(options?: {
+    commonName?: string;
+    country?: string;
+    /** The organization in the authority's name: the issuer's of every certificate it issues. */
+    organization?: string;
+  }): Promise<TestCertificateAuthority>;
   /** The authority's answers, from memory: what a real one serves at the addresses it names. */
   readonly revocation: RevocationSource;
   /** Withdraw a certificate this authority issued, as of `at` (now by default). */
@@ -512,6 +523,23 @@ export async function createTestCertificateAuthority(
     now?: () => Date;
   } = {},
 ): Promise<TestCertificateAuthority> {
+  return testAuthority(options, null);
+}
+
+/** The authority above one {@link TestCertificateAuthority.issueAuthority} issues. */
+interface Parent {
+  issuer: Issuer;
+  addresses: TestCertificateAddresses;
+  /** Its certificate, then the ones above it, as DER. */
+  chain: readonly Uint8Array[];
+  /** Answer for `certificate` and let it be withdrawn. */
+  adopt(certificate: pkijs.Certificate): void;
+}
+
+async function testAuthority(
+  options: Parameters<typeof createTestCertificateAuthority>[0] & object,
+  parent: Parent | null,
+): Promise<TestCertificateAuthority> {
   ensureEngine();
   const now = options.now ?? (() => new Date());
   const url = (options.url ?? 'http://test-authority.example').replace(/\/$/, '');
@@ -531,11 +559,14 @@ export async function createTestCertificateAuthority(
       ...(options.country ? { country: options.country } : {}),
       ...(options.organization ? { organization: options.organization } : {}),
       publicKey: rootKeys.publicKey,
-      privateKey: rootKeys.privateKey,
+      ...(parent
+        ? { issuer: parent.issuer, addresses: parent.addresses }
+        : { privateKey: rootKeys.privateKey }),
       ...dates(),
     }),
     privateKey: rootKeys.privateKey,
   };
+  parent?.adopt(root.certificate);
   const responderKeys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
   const responder: Issuer = {
     certificate: await issueCertificate({
@@ -550,6 +581,7 @@ export async function createTestCertificateAuthority(
   const der = (certificate: pkijs.Certificate) =>
     new Uint8Array(certificate.toSchema(true).toBER(false));
   const rootDer = der(root.certificate);
+  const chain = [rootDer, ...(parent?.chain ?? [])];
 
   const issued: pkijs.Certificate[] = [];
   /** The ones issued as certificates that can't be withdrawn: `revoke()` refuses them. */
@@ -630,10 +662,27 @@ export async function createTestCertificateAuthority(
       const leaf = der(certificate);
       const signer = webCryptoSigner({
         privateKey: keys.privateKey,
-        certificateChain: [leaf, rootDer],
+        certificateChain: [leaf, ...chain],
         hash,
       });
       return { ...signer, certificate: leaf, privateKey: keys.privateKey };
+    },
+    issueAuthority(authorityOptions = {}) {
+      return testAuthority(
+        {
+          commonName: authorityOptions.commonName ?? `${commonName} (issuing)`,
+          ...(authorityOptions.country ? { country: authorityOptions.country } : {}),
+          ...(authorityOptions.organization ? { organization: authorityOptions.organization } : {}),
+          url: url.replace('://', '://sub.'),
+          now,
+        },
+        {
+          issuer: root,
+          addresses,
+          chain,
+          adopt: (certificate) => issued.push(certificate),
+        },
+      );
     },
     revocation: { fetch: answer },
     revoke(signer, revokeOptions = {}) {

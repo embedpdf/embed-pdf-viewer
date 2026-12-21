@@ -530,6 +530,10 @@ authority.revoke(key);
 `'no-rev-avail'` uses the other extension. A signature made with it reads `'good'` and
 long-term validation enabled with no answer in the file.
 
+`issueAuthority()` issues an authority under it, as a root issues the authority that issues
+signers: a path from what that one issues passes through it to the first, which answers for it
+and can withdraw it. Each answers at its own addresses.
+
 ## Sign in two steps
 
 When the key is somewhere else (a signing service, a hardware key, another device), sign in two
