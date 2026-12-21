@@ -50,11 +50,18 @@ const service: () => TestTrustedService = () => ({
 });
 
 const listOfLists = (
-  input: { signer?: TestListSigner; estonia?: string; schemeInformationUris?: string[] } = {},
+  input: {
+    signer?: TestListSigner;
+    sequence?: number;
+    estonia?: string;
+    estonianSigner?: TestListSigner;
+    schemeInformationUris?: string[];
+  } = {},
 ) =>
   writeTestList({
     signer: input.signer ?? publisher,
     territory: 'EU',
+    sequence: input.sequence,
     pointers: [
       {
         territory: 'EU',
@@ -65,15 +72,15 @@ const listOfLists = (
       {
         territory: 'EE',
         type: NATIONAL_LIST_TYPE,
-        signers: [national.certificate],
+        signers: [(input.estonianSigner ?? national).certificate],
         address: input.estonia ?? ESTONIA,
       },
     ],
     ...(input.schemeInformationUris ? { schemeInformationUris: input.schemeInformationUris } : {}),
   });
 
-const estonianList = (sequence = 1) =>
-  writeTestList({ signer: national, territory: 'EE', sequence, services: [service()] });
+const estonianList = (sequence = 1, by = national) =>
+  writeTestList({ signer: by, territory: 'EE', sequence, services: [service()] });
 
 type Answer = Uint8Array | Response | (() => Promise<Response>);
 
@@ -374,6 +381,41 @@ describe('the route', () => {
     network.answers.set(ESTONIA, await estonianList());
     expect((await get('eu/EE')).status).toBe(200);
     expect(network.asked.filter((address) => address === ESTONIA)).toHaveLength(2);
+  });
+
+  test('keeps the last good list when the one fetched fails its check', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const estonia = await estonianList(3);
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [ESTONIA, estonia],
+      ]),
+    );
+    const get = routeOver(network);
+    await get('eu/EE');
+    network.answers.set(ESTONIA, await estonianList(4, publisher));
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(new Uint8Array(await (await get('eu/EE')).arrayBuffer())).toEqual(estonia);
+  });
+
+  test('gives up a list that no longer checks, also for an older one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const successor = await createTestListSigner('Next test national list');
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [ESTONIA, await estonianList(999)],
+      ]),
+    );
+    const get = routeOver(network);
+    await get('eu/EE');
+    // The certificate that signed Estonia's list is replaced, and the list with it.
+    const replacement = await estonianList(5, successor);
+    network.answers.set(LOTL, await listOfLists({ sequence: 2, estonianSigner: successor }));
+    network.answers.set(ESTONIA, replacement);
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(new Uint8Array(await (await get('eu/EE')).arrayBuffer())).toEqual(replacement);
   });
 
   test('gives a new process the lists another kept, checked again', async () => {

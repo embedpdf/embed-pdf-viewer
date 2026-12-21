@@ -236,6 +236,28 @@ describe('a kept list', () => {
     expect(asks()).toBe(2);
   });
 
+  test('is kept when the list fetched to replace it fails its check', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(1, [authority.certificate])],
+      ]),
+    );
+    const port = euTrustedLists({ ...server, cache: noCache });
+    expect(await trusts(port, signer)).toBe(true);
+    // A newer list signed by a certificate the list of lists doesn't allow.
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(2, [other.certificate], successor)],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, signer)).toBe(true);
+    expect(await trusts(port, otherSigner)).toBe(false);
+  });
+
   test('keeps working when the relay fails, until its next update', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const files = new Map([
