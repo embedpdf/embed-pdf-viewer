@@ -1,12 +1,12 @@
 /**
  * Who may sign Adobe's files. Adobe signs both with one certificate of its Certified Document
- * Services, issued by Adobe CDS CA under Adobe Root CA G2. That root issues certificates to many
- * companies, so the certificate itself is what a release carries, and a file signed by any other
- * is refused.
+ * Services, issued by `Adobe CDS CA` under Adobe's root certificate. That root issues
+ * certificates to many companies, so the certificate itself is what a release carries, and a file
+ * signed by any other is refused.
  */
 
 /**
- * "Adobe Certified Document Service Program", issued by Adobe CDS CA, valid from September 12
+ * "Adobe Certified Document Service Program", issued by `Adobe CDS CA`, valid from September 12
  * 2024 to September 12 2027 (DER, base64). Its SHA-256 is
  * a271ca184b86de77724fcbba244afccf1da42f2281dbfef992dc1f4823603921.
  */
