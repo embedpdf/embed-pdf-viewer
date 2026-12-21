@@ -559,8 +559,17 @@ async function matchesAt(
 ): Promise<{ matches: Match[]; problem: QualificationProblem | null }> {
   const matches: Match[] = [];
   const seen = new Set<TrustServiceRecord>();
+  let disordered = false;
   for (const entry of context.selected) {
     if (seen.has(entry.service)) continue;
+    // A history out of order can't say which record was in force (PRO-4.3.4-03A): checked
+    // before any record is picked, for every service whose certificate ends the path.
+    if (!inOrder(entry.service)) {
+      if (context.sameHolder.has(entry) || (await pathHolds(context, entry, at))) {
+        disordered = true;
+      }
+      continue;
+    }
     const position = inForce(entry.service, at);
     if (position === null) continue;
     const record = entry.service.records[position]!;
@@ -570,9 +579,7 @@ async function matchesAt(
     seen.add(entry.service);
     matches.push({ entry, record });
   }
-  if (matches.some((match) => !inOrder(match.entry.service))) {
-    return { matches, problem: 'list-inconsistent' };
-  }
+  if (disordered) return { matches, problem: 'list-inconsistent' };
   const providers = new Set(matches.map((match) => JSON.stringify(match.entry.service.provider)));
   if (providers.size > 1) return { matches, problem: 'list-inconsistent' };
   let unread = false;

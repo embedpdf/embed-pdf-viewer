@@ -852,6 +852,25 @@ describe('which services a certificate matches', () => {
     });
   });
 
+  test('a history out of order, whatever record it would put in force: undecided', async () => {
+    const certificate = (await plain()).certificate;
+    const year = 365 * 24 * 3600 * 1000;
+    const later = (years: number) => new Date(Date.now() + years * year).toISOString();
+    // Neither record has started, so none would be in force; the order is still wrong.
+    const port = await portOver([
+      qualified({
+        records: [
+          record(['signatures'], [], { from: later(2) }),
+          record(['signatures'], [], { from: later(1) }),
+        ],
+      }),
+    ]);
+    expect(await askSigner(port, certificate)).toMatchObject({
+      certificate: { forSignatures: 'unknown' },
+      problem: 'list-inconsistent',
+    });
+  });
+
   test("the provider's name: a warning when the issuer's organization is none of them", async () => {
     const certificate = (await plain()).certificate;
     const named = async (provider: string) =>
