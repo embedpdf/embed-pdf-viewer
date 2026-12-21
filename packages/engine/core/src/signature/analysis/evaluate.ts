@@ -124,11 +124,8 @@ export function restrictionsOf(before: RevisionStructure): {
  * The objects the rules read that `changes` does not hold, for the transport
  * to read from the revisions' bytes and hand over as `StepInput.unwritten`.
  *
- * One kind so far: the annotation list of a page this step wrote, when the
- * list is an object of its own that the step left alone. Acrobat adds a
- * signature field to such a page by pointing it at a new list object, so
- * what the page listed before is in no object the revision wrote (fixture
- * `signature-long-term/acrobat-lta+acrobat-timestamp.pdf`).
+ * Compare the old annotation list, resources and catalog against their replacements
+ * even when the original object was left untouched.
  */
 export function unwrittenObjectsToRead(
   input: Pick<StepInput, 'changes' | 'before' | 'after'>,
@@ -136,8 +133,16 @@ export function unwrittenObjectsToRead(
   const pages = new Set([...input.before.pages, ...input.after.pages]);
   const written = new Set(input.changes.map((c) => c.objectNumber));
   const out = new Set<number>();
+  if (input.before.root !== input.after.root && !written.has(input.before.root)) {
+    out.add(input.before.root);
+  }
   for (const c of input.changes) {
     if (!pages.has(c.objectNumber)) continue;
+    const old = dictEntries(c.value.old)?.Resources;
+    const next = dictEntries(c.value.new)?.Resources;
+    if (old?.t === 'ref' && next?.t === 'ref' && old.num !== next.num && !written.has(old.num)) {
+      out.add(old.num);
+    }
     for (const side of SIDES) {
       const list = dictEntries(c.value[side])?.Annots;
       if (list?.t === 'ref' && !written.has(list.num)) out.add(list.num);
@@ -320,6 +325,8 @@ class StepContext {
   private readonly claims = new Map<string, { rule: string; allow: boolean }>();
   /** Objects a lock forbids touching this step. */
   readonly locked = new Set<number>();
+  readonly timestampFields = new Set<number>();
+  readonly movedCatalog: boolean;
 
   constructor(
     readonly input: StepInput,
@@ -333,6 +340,20 @@ class StepContext {
     }
     this.before = indexRoles(input.before);
     this.after = indexRoles(input.after);
+    for (const { sig, fieldObjectNumber } of this.newlySigned()) {
+      if (
+        sig.kind === 'timestamp' &&
+        sig.coverage === 'whole-revision' &&
+        sig.subFilter === 'ETSI.RFC3161' &&
+        sig.revisionIndex === input.newer &&
+        this.after.sigFields.has(fieldObjectNumber) &&
+        !this.before.fieldByObj.has(fieldObjectNumber) &&
+        isTimestampWidget(this, fieldObjectNumber)
+      ) {
+        this.timestampFields.add(fieldObjectNumber);
+      }
+    }
+    this.movedCatalog = isTimestampCatalogCopy(this);
   }
 
   get changes(): ObjectChange[] {
@@ -537,6 +558,128 @@ function ruleNoChangesCertification(ctx: StepContext): void {
   }
 }
 
+function named(value: PdfValue | undefined, name: string): boolean {
+  return value?.t === 'name' && value.v === name;
+}
+
+const TIMESTAMP_WIDGET_KEYS = new Set([
+  'Type',
+  'FT',
+  'Subtype',
+  'P',
+  'V',
+  'Rect',
+  'T',
+  'F',
+  'AP',
+  'DR',
+]);
+
+/** Only a new, invisible document timestamp can explain these additional PDF objects. */
+function isTimestampWidget(ctx: StepContext, field: number): boolean {
+  const widget = ctx.byNum.get(field);
+  if (
+    widget?.change !== 'added' ||
+    widget.value.new?.t !== 'dict' ||
+    widget.value.truncated ||
+    widget.usageIncomplete
+  )
+    return false;
+  const { entries } = widget.value.new;
+  const { Rect, V, P } = entries;
+  if (
+    !named(entries.FT, 'Sig') ||
+    !named(entries.Subtype, 'Widget') ||
+    P?.t !== 'ref' ||
+    !ctx.after.pages.has(P.num) ||
+    V?.t !== 'ref' ||
+    Rect?.t !== 'array' ||
+    Rect.items.length !== 4 ||
+    !Rect.items.every((item) => item.t === 'number' && item.v === 0) ||
+    !widget.usage.new.some((edge) => edge.parent === P.num && edge.label.startsWith('Annots/[')) ||
+    Object.keys(entries).some((key) => !TIMESTAMP_WIDGET_KEYS.has(key))
+  )
+    return false;
+  const token = addedDictionary(ctx, V.num, field, 'V');
+  if (token?.value.new?.t !== 'dict') return false;
+  return (
+    named(token.value.new.entries.Type, 'DocTimeStamp') &&
+    named(token.value.new.entries.SubFilter, 'ETSI.RFC3161')
+  );
+}
+
+/** Compare the complete declaration, including optional type names. */
+function isEsicDeclaration(value: PdfValue | undefined): boolean {
+  if (value?.t !== 'dict') return false;
+  const { Type, ESIC, ...extra } = value.entries;
+  if (Object.keys(extra).length || (Type && !named(Type, 'Extensions')) || ESIC?.t !== 'dict')
+    return false;
+  const { Type: kind, BaseVersion, ExtensionLevel, ...other } = ESIC.entries;
+  return (
+    !Object.keys(other).length &&
+    (!kind || named(kind, 'DeveloperExtensions')) &&
+    named(BaseVersion, '1.7') &&
+    ExtensionLevel?.t === 'number' &&
+    ExtensionLevel.v === 1
+  );
+}
+
+function addedDictionary(
+  ctx: StepContext,
+  n: number,
+  parent: number,
+  label: string,
+): ObjectChange | null {
+  const c = ctx.byNum.get(n);
+  if (
+    c?.change !== 'added' ||
+    c.value.truncated ||
+    c.usageIncomplete ||
+    c.value.new?.t !== 'dict' ||
+    c.usage.new.length !== 1
+  )
+    return null;
+  const edge = c.usage.new[0]!;
+  return edge.parent === parent && edge.label === label && !edge.via?.length ? c : null;
+}
+
+/** The original catalog stays unwritten. Its copy may only add validation data and ESIC. */
+function isTimestampCatalogCopy(ctx: StepContext): boolean {
+  const { before, after } = ctx.input;
+  if (
+    before.root === after.root ||
+    !ctx.allows('fill') ||
+    !ctx.timestampFields.size ||
+    before.pagesRoot !== after.pagesRoot ||
+    before.acroForm !== after.acroForm ||
+    ctx.byNum.has(before.root)
+  )
+    return false;
+  const trailer = ctx.byNum.get(0);
+  const was = dictEntries(trailer?.value.old ?? null)?.Root;
+  const now = dictEntries(trailer?.value.new ?? null)?.Root;
+  if (was?.t !== 'ref' || was.num !== before.root || now?.t !== 'ref' || now.num !== after.root)
+    return false;
+  const old = ctx.unwritten.get(before.root);
+  const copy = addedDictionary(ctx, after.root, 0, 'Root')?.value.new;
+  if (
+    old?.read !== 'ok' ||
+    old.value?.t !== 'dict' ||
+    copy?.t !== 'dict' ||
+    !named(old.value.entries.Type, 'Catalog') ||
+    old.value.entries.DSS ||
+    old.value.entries.Extensions
+  )
+    return false;
+  const { DSS, Extensions, ...retained } = copy.entries;
+  return (
+    DSS?.t === 'ref' &&
+    !!addedDictionary(ctx, DSS.num, after.root, 'DSS') &&
+    isEsicDeclaration(Extensions) &&
+    pdfValueEquals(old.value, { t: 'dict', entries: retained })
+  );
+}
+
 function ruleTrailer(ctx: StepContext): void {
   const c = ctx.byNum.get(0);
   if (!c) return;
@@ -548,7 +691,11 @@ function ruleTrailer(ctx: StepContext): void {
     ctx.forbidden(c, 'trailer', `trailer keys changed: ${bad.join(', ')}`);
     return;
   }
-  if (changed.has('Root') && !pdfValueEquals(oldRoot ?? null, newRoot ?? null)) {
+  if (
+    !ctx.movedCatalog &&
+    changed.has('Root') &&
+    !pdfValueEquals(oldRoot ?? null, newRoot ?? null)
+  ) {
     ctx.forbidden(c, 'trailer', 'the trailer points at a different catalog');
     return;
   }
@@ -596,6 +743,11 @@ function ruleCatalog(ctx: StepContext): void {
   const root = ctx.input.after.root;
   const c = ctx.byNum.get(root);
   if (!c || ctx.isIdentical(c)) return;
+  if (ctx.movedCatalog) {
+    ctx.claimAll(c, 'catalog-housekeeping');
+    ctx.permitted(c, 'catalog-housekeeping', 'catalog copied to add timestamp validation data');
+    return;
+  }
   const changed = changedKeys(c.value.old, c.value.new);
   const bad = [...changed].filter((k) => !CATALOG_KEYS.has(k));
   if (bad.length > 0) {
@@ -621,6 +773,23 @@ function ruleCatalog(ctx: StepContext): void {
         (label) => label.startsWith('AcroForm/DR/'),
         'acroform-housekeeping',
       );
+    }
+  }
+  const declaration = dictEntries(c.value.new)?.Extensions;
+  if (
+    changed.has('Extensions') &&
+    !dictEntries(c.value.old)?.Extensions &&
+    ctx.timestampFields.size
+  ) {
+    const extension =
+      declaration?.t === 'ref' ? addedDictionary(ctx, declaration.num, root, 'Extensions') : null;
+    if (!isEsicDeclaration(extension?.value.new ?? declaration)) {
+      ctx.forbidden(c, 'catalog-housekeeping', 'unrecognized timestamp extension declaration');
+      return;
+    }
+    if (extension) {
+      ctx.claimAll(extension, 'catalog-housekeeping');
+      ctx.permitted(extension, 'catalog-housekeeping', 'ESIC document timestamp declaration');
     }
   }
   if (changed.has('Perms')) {
@@ -675,6 +844,20 @@ function acroFormProblem(
     const oldRefs = refsOf(dictEntries(oldValue)?.Fields);
     const newRefs = refsOf(dictEntries(newValue)?.Fields);
     if (oldRefs.length > newRefs.length || oldRefs.some((n, i) => newRefs[i] !== n)) {
+      const fields = dictEntries(newValue)?.Fields;
+      const previous = dictEntries(oldValue)?.Fields;
+      if (
+        ctx.movedCatalog &&
+        fields?.t === 'array' &&
+        previous?.t === 'array' &&
+        fields.items.length === previous.items.length + 1 &&
+        fields.items.every((item) => item.t === 'ref') &&
+        previous.items.every((item) => item.t === 'ref')
+      ) {
+        const retained = newRefs.filter((n) => !ctx.timestampFields.has(n));
+        if (retained.length === oldRefs.length && retained.every((n, i) => n === oldRefs[i]))
+          return null;
+      }
       return '/AcroForm /Fields is not append-only';
     }
     const newSigFields = newSignatureFields(ctx);
@@ -792,6 +975,21 @@ function ruleDss(ctx: StepContext): void {
   }
 }
 
+/** Only the wrapper was copied. A changed resource below it still needs its own rule. */
+function copiedResources(ctx: StepContext, page: ObjectChange): ObjectChange | null {
+  const old = dictEntries(page.value.old)?.Resources;
+  const next = dictEntries(page.value.new)?.Resources;
+  if (old?.t !== 'ref' || next?.t !== 'ref' || ctx.byNum.has(old.num)) return null;
+  const kept = ctx.unwritten.get(old.num);
+  const copy = addedDictionary(ctx, next.num, page.objectNumber, 'Resources');
+  return kept?.read === 'ok' &&
+    kept.value?.t === 'dict' &&
+    copy &&
+    pdfValueEquals(kept.value, copy.value.new)
+    ? copy
+    : null;
+}
+
 function ruleSignatureFieldAdded(ctx: StepContext): void {
   const added = newSignatureFields(ctx);
   if (added.size === 0) return;
@@ -832,7 +1030,10 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
     const c = ctx.byNum.get(p);
     if (!c || ctx.isIdentical(c)) continue;
     const changed = changedKeys(c.value.old, c.value.new);
-    if (changed.size !== 1 || !changed.has('Annots')) continue;
+    if (!changed.has('Annots')) continue;
+    const resources =
+      changed.size === 2 && changed.has('Resources') ? copiedResources(ctx, c) : null;
+    if (changed.size !== 1 && !resources) continue;
     const before = pageList(ctx, holders, c, 'old');
     const after = pageList(ctx, holders, c, 'new');
     if (!before || !after) continue;
@@ -840,6 +1041,11 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
     if (!appended || !appended.every((n) => newWidgets.has(n))) continue;
     // A list that moved to another object must also have grown: a move alone
     // is not something a new field explains.
+    if (resources) {
+      if (!appended.length || !appended.every((n) => ctx.timestampFields.has(n))) continue;
+      ctx.claimAll(resources, rule);
+      ctx.permitted(resources, rule, 'unchanged page resources copied with a timestamp widget');
+    }
     const moved = before.object !== after.object;
     if (moved && appended.length === 0) continue;
     ctx.claimAll(c, rule);
