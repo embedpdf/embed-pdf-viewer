@@ -21,9 +21,6 @@ once; one you leave out keeps its default:
 The Measure and Redact tabs appear, and nothing downloads the file: no Download in the document
 menu, and no shortcut.
 
-Most features are on from the start. Measuring, redaction, building forms and snapshots wait until
-you turn them on, because most viewers don't need them.
-
 ## Which one to use
 
 Three questions, three tools, each with its own names:
@@ -81,15 +78,8 @@ The features that start off:
 // Snapshots
 { features: { snapshots: true } }
 
-// All four
-{
-  features: {
-    measurement: true,
-    redaction: true,
-    'forms.building': true,
-    snapshots: true,
-  },
-}
+// Show the signature status above the page
+{ features: { 'signatures.statusBar': true } }
 ```
 
 Downloading, printing and read-only:
@@ -117,8 +107,11 @@ To stop a user downloading, from your code too, leave `doc.download` out of thei
 
 ## Every feature
 
-All of them start on, except `forms.building`, `redaction`, `measurement` and `snapshots`. These
-change the document, and `readOnly` turns them off:
+All of them start on, except `forms.building`, `signatures.statusBar`, `redaction`,
+`measurement` and `snapshots`. The signature status bar requires an explicit opt-in,
+even with `signatures: true`.
+
+`readOnly` turns off the following editing features.
 
 | Feature | What it covers |
 | :-- | :-- |
@@ -127,7 +120,7 @@ change the document, and `readOnly` turns them off:
 | `stamps` | Stamps and images |
 | `comments` | `.writing` (new comments and replies). `readOnly` turns off only this part, so people still read comments. |
 | `forms` | `.filling`, `.building` |
-| `signatures` | `.signing`, `.checking`. `readOnly` turns off only `.signing`. |
+| `signatures` | `.signing`, `.checking`, `.statusBar`. `readOnly` turns off only `.signing`. |
 | `redaction` | Marking redactions and applying them |
 | `measurement` | Distance, perimeter and area, and calibrating the scale |
 | `pages` | Rotating, moving, inserting and deleting pages in the thumbnails panel |

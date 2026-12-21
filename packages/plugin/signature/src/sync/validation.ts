@@ -3,7 +3,8 @@
  * (unsaved edits count), so the verdict is the one the file a save produces
  * will get; its `persistedSummary` says what the loaded file says, and its
  * `invalidationPredicted` tells a signature the edits would invalidate from
- * one that was invalid before them.
+ * one that was invalid before them. The whole document's verdict is made from
+ * the same verdicts and published with them.
  *
  * Closing the document cancels all checks and prevents further publication, including
  * `onValidated` events. A new background check cancels its predecessor. Manual checks
@@ -14,13 +15,19 @@
  * but its results cannot update the session or fire `onValidated`.
  */
 import { isPluginError, PluginError } from '@embedpdf/core';
-import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, SignatureVerdict } from '@embedpdf/core-signature';
 
 import type { SignatureValidateOptions } from '../contract';
 import { markValidationFailed, markVerdictsPending, setVerdicts } from '../model';
 import type { SignatureContext, SignatureServices } from '../services';
 
 const REVALIDATE_DELAY_MS = 300;
+
+/** One check's verdicts, and the whole document's verdict made from them. */
+interface Judgement {
+  readonly verdicts: readonly SignatureVerdict[];
+  readonly documentVerdict: DocumentVerdict | null;
+}
 
 export function createValidation(
   ctx: SignatureContext,
@@ -42,18 +49,16 @@ export function createValidation(
   const whileWanted = <T>(signal: AbortSignal | undefined, task: Promise<T>): Promise<T> =>
     ctx.cancellable(signal, ctx.whileOpen(task));
 
-  /** The verdicts, or `null` when the engine can't judge signatures. Publishes nothing. */
-  const judge = async (
-    options: SignatureValidateOptions,
-  ): Promise<readonly SignatureVerdict[] | null> => {
+  /** The judgement, or `null` when the engine can't judge signatures. Publishes nothing. */
+  const judge = async (options: SignatureValidateOptions): Promise<Judgement | null> => {
     if (!ctx.doc.signatures) return null;
     const trust = settings.get().trust;
     // Request the validator only when a signature needs checking.
-    const { validateSignatures } = await whileWanted(
+    const { documentVerdict, validateSignatures } = await whileWanted(
       options.signal,
       import('@embedpdf/core-signature'),
     );
-    return whileWanted(
+    const verdicts = await whileWanted(
       options.signal,
       validateSignatures(ctx.doc, {
         trust,
@@ -61,14 +66,28 @@ export function createValidation(
         until: options.until ?? 'working-copy',
       }),
     );
+    return { verdicts, documentVerdict: documentVerdict(verdicts) };
   };
 
-  /** Publish only while the document and trust used for the check are current. */
-  const publish = (verdicts: readonly SignatureVerdict[], judgedUnder: number): void => {
-    if (judgedUnder !== inputVersion) return;
-    ctx.state.update(setVerdicts, verdicts);
+  // A check of the opened file can answer its caller while edits are pending, but only
+  // the working copy can settle them. A download clears the dirty flag without replacing
+  // the opened file, so also check which bytes the current verdicts describe.
+  const canPublish = (until: SignatureValidateOptions['until'], judgedUnder: number): boolean => {
+    if (judgedUnder !== inputVersion) return false;
+    if (until !== 'persisted') return true;
+    const { verdicts, verdictsPending, validationFailed } = ctx.state.get();
+    return (
+      !verdictsPending &&
+      !validationFailed &&
+      !ctx.document()?.hasUnsavedChanges &&
+      !verdicts?.some((verdict) => verdict.modifications.basis === 'working-copy')
+    );
+  };
+
+  const publish = (judgement: Judgement, judgedUnder: number): void => {
+    ctx.state.update(setVerdicts, judgement.verdicts, judgement.documentVerdict);
     // A subscriber can change the inputs or close the document as the verdicts land.
-    if (ctx.isOpen() && judgedUnder === inputVersion) validated.emit({ verdicts });
+    if (ctx.isOpen() && judgedUnder === inputVersion) validated.emit(judgement);
   };
 
   const cancelled = (error: unknown) =>
@@ -81,8 +100,8 @@ export function createValidation(
     const judgedUnder = inputVersion;
     running++;
     try {
-      const verdicts = await judge(options);
-      if (!verdicts) return [];
+      const judgement = await judge(options);
+      if (!judgement) return [];
       if (!ctx.isOpen()) {
         throw new PluginError(
           'instance-closed',
@@ -90,10 +109,10 @@ export function createValidation(
           'the document closed during validate()',
         );
       }
-      commit(() => publish(verdicts, judgedUnder));
-      return verdicts;
+      if (canPublish(options.until, judgedUnder)) commit(() => publish(judgement, judgedUnder));
+      return judgement.verdicts;
     } catch (error) {
-      if (!cancelled(error) && ctx.isOpen() && judgedUnder === inputVersion) {
+      if (!cancelled(error) && ctx.isOpen() && canPublish(options.until, judgedUnder)) {
         commit(() => ctx.state.update(markValidationFailed));
       }
       throw error;

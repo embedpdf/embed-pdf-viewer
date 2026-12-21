@@ -16,6 +16,7 @@ import { certificateFromDer } from '../src/cms/parse';
 import {
   createTestCertificateAuthority,
   createTestSigner,
+  documentVerdict,
   sign,
   validateSignatures,
   type TestSigner,
@@ -91,6 +92,31 @@ describe('unsaved edits and the loaded file', () => {
       return new Uint8Array(await doc.download());
     });
 
+  test('a failed analysis cannot establish full coverage of the file or working copy', async () => {
+    const changed = await withDocument(await signedFile(), async (doc) => {
+      await addComment(doc);
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(changed, async (doc) => {
+      const before = documentVerdict(await validateSignatures(doc, { trust }))!;
+      expect(before.coverage.last.modifications.laterRevisions).toBe(1);
+      expect(before.coverage.complete).toBe(false);
+
+      const analyze = vi
+        .spyOn(doc.signatures!, 'analyze')
+        .mockRejectedValue(new Error('unavailable'));
+      try {
+        for (const until of ['persisted', 'working-copy'] as const) {
+          const verdict = documentVerdict(await validateSignatures(doc, { trust, until }))!;
+          expect(verdict.summary).toBe('indeterminate');
+          expect(verdict.coverage.complete).toBe(false);
+        }
+      } finally {
+        analyze.mockRestore();
+      }
+    });
+  });
+
   test('an edit the signature permits: valid in both', async () => {
     await withDocument(await signedFile(), async (doc) => {
       await addComment(doc);
@@ -99,6 +125,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'valid',
         invalidationPredicted: false,
+        shownSummary: 'valid',
         modifications: { verdict: 'permitted', basis: 'working-copy' },
       });
     });
@@ -112,6 +139,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'valid',
         invalidationPredicted: true,
+        shownSummary: 'valid',
         integrity: 'valid',
         modifications: { verdict: 'forbidden', basis: 'working-copy' },
       });
@@ -122,6 +150,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'valid-untrusted',
         invalidationPredicted: true,
+        shownSummary: 'valid-untrusted',
       });
 
       // The loaded bytes alone: the edit is not part of the question, and the two agree.
@@ -130,6 +159,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'valid',
         invalidationPredicted: false,
+        shownSummary: 'valid',
         modifications: { verdict: 'unchanged', basis: 'persisted' },
       });
     });
@@ -146,6 +176,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'invalid',
       };
       expect((await validateSignatures(doc, { trust, ...workingCopy }))[0]).toMatchObject({
@@ -178,6 +209,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'valid',
       };
       expect((await validateSignatures(doc, { trust, ...workingCopy }))[0]).toMatchObject({
@@ -208,6 +240,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         modifications: { verdict: 'permitted', basis: 'working-copy', undone: true },
       });
     });
@@ -233,6 +266,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'valid',
         trust: 'trusted',
         revocation: 'revoked',
@@ -271,6 +305,7 @@ describe('unsaved edits and the loaded file', () => {
           summary: 'invalid',
           persistedSummary: 'valid',
           invalidationPredicted: true,
+          shownSummary: 'valid',
           modifications: { verdict: 'forbidden', basis: 'working-copy' },
         });
       }

@@ -18,15 +18,22 @@ const EVERYTHING = {
   redaction: true,
   'forms.building': true,
   snapshots: true,
+  'signatures.statusBar': true,
 } as const;
 
 const categoriesOf = (...args: Parameters<typeof disabledSettingsOf>) =>
   disabledSettingsOf(...args).disabledCategories;
 
 describe('disabledSettingsOf', () => {
-  it('starts with building forms, redaction, measuring and snapshots off', () => {
+  it('lists the features that start off', () => {
     expect(disabledSettingsOf({})).toEqual({
-      disabledCategories: ['forms.building', 'redaction', 'measurement', 'snapshots'],
+      disabledCategories: [
+        'forms.building',
+        'signatures.statusBar',
+        'redaction',
+        'measurement',
+        'snapshots',
+      ],
       disabledCommands: [],
     });
     expect(disabledSettingsOf({ features: {}, disable: [], readOnly: false })).toEqual(
@@ -41,6 +48,7 @@ describe('disabledSettingsOf', () => {
   it('turns a feature on or off by its name, and leaves out names without a value', () => {
     expect(categoriesOf({ features: { measurement: true, forms: false } })).toEqual([
       'forms',
+      'signatures.statusBar',
       'redaction',
       'snapshots',
     ]);
@@ -50,6 +58,21 @@ describe('disabledSettingsOf', () => {
   it('turns building forms on with its part, or with its feature', () => {
     expect(categoriesOf({ features: { 'forms.building': true } })).not.toContain('forms.building');
     expect(categoriesOf({ features: { forms: true } })).not.toContain('forms.building');
+  });
+
+  it('only an explicit opt-in shows the status bar, independently of checking and signing', () => {
+    expect(categoriesOf({ features: { signatures: true, 'signatures.checking': true } })).toContain(
+      'signatures.statusBar',
+    );
+    const off = categoriesOf({
+      features: { 'signatures.checking': false, 'signatures.statusBar': true },
+      readOnly: true,
+    });
+    expect(off).toContain('signatures.checking');
+    expect(off).toContain('signatures.signing');
+    expect(off).not.toContain('signatures.statusBar');
+    expect(off).not.toContain('signatures');
+    expect(unknownFeaturesOf({ 'signatures.statusBar': true }, [])).toEqual([]);
   });
 
   it('lets a part win over its feature, in either order', () => {
@@ -92,6 +115,7 @@ describe('disabledSettingsOf', () => {
       disabledCategories: [
         'annotations.drawing',
         'forms.building',
+        'signatures.statusBar',
         'redaction',
         'measurement',
         'snapshots',
@@ -120,6 +144,7 @@ describe('disabledSettingsOf', () => {
       'comments.writing',
       'forms',
       'signatures.signing',
+      'signatures.statusBar',
       'redaction',
       'measurement',
       'pages',

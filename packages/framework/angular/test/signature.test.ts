@@ -80,6 +80,8 @@ describe('EpdfSignature', () => {
     );
     const signature = fixture.debugElement.injector.get(EpdfSignature);
     expect(signature.signatures()).toEqual([]);
+    expect(signature.documentVerdict()).toBeNull();
+    expect(() => signature.getDocumentVerdict()).toThrow('no document is open');
     expect(signature.target()).toBeNull();
     expect(signature.busy()).toBe(false);
     expect(signature.verdictsPending()).toBe(false);

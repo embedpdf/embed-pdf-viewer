@@ -6,7 +6,12 @@ import { EpdfSignature } from '@embedpdf/angular/signature';
   template: `
     <ul>
       @for (sig of signature.signatures(); track sig.fieldName) {
-        <li>{{ sig.fieldName }}: {{ sig.verdict?.summary ?? 'checking…' }}</li>
+        <li>
+          {{ sig.fieldName }}: {{ signature.validationFailed() ? 'Validation failed'
+            : signature.verdictsPending() ? 'Checking…'
+            : sig.verdict?.invalidationPredicted ? 'Invalid on save'
+            : sig.verdict?.shownSummary ?? 'Checking…' }}
+        </li>
       }
     </ul>
   `,

@@ -37,7 +37,8 @@ const whoSigned = (verdict: SignatureVerdict | null) => {
   if (!verdict) return 'Signed, checking…';
   const valid = verdict.summary === 'valid' && verdict.persistedSummary === 'valid';
   const label = valid ? 'Signed by' : 'Certificate holder';
-  return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+  const status = verdict.invalidationPredicted ? 'Invalid on save' : verdict.shownSummary;
+  return `${label} ${verdict.signerName ?? 'unknown'}: ${status}`;
 };
 
 // A mark's button: its picture once there is one, its label until then.

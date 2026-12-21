@@ -169,6 +169,15 @@ plugin's](/docs/headless/forms/signatures#settings).
 
 ## Check signatures
 
+The viewer checks every signature when the document opens, and again after every change.
+
+To show the document's signature status above the page, enable the optional status bar.
+It appears only for signed or timestamped documents.
+
+```js
+{ features: { 'signatures.statusBar': true } }
+```
+
 A click on a signed field shows its verdict: whether the document is unchanged since it was
 signed, whether the signature is valid, whether you trust the signer, and what changed since. It
 offers the signed revision as a download. For a signature with a timestamp, it shows the

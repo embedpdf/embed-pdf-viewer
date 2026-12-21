@@ -57,6 +57,7 @@ export {
   type TimestampVerdict,
   type ValidateSignaturesOptions,
 } from './verdict';
+export { documentVerdict, type DocumentCoverage, type DocumentVerdict } from './document-verdict';
 export type {
   LongTermGap,
   LongTermGapReason,

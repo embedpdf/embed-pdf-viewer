@@ -49,6 +49,7 @@ import {
   type SignatureConfig,
   type SignatureSettings,
   type SignatureSignedEvent,
+  type SignatureValidatedEvent,
 } from '../src/contract';
 import { createSignatureController } from '../src/controller';
 import { initialSignatureModel, type SignatureModel } from '../src/model';
@@ -964,11 +965,27 @@ describe('signing', () => {
       });
       expect(events.some((event) => event.type === 'protectionChanged')).toBe(true);
 
+      expect(signature.getDocumentVerdict()).toBeNull();
+      const validated: SignatureValidatedEvent[] = [];
+      signature.onValidated((event) => validated.push(event));
       const verdicts = await signature.validate();
       expect(verdicts).toHaveLength(1);
       expect(verdicts[0]!.summary).toBe('valid');
       expect(signature.getVerdict(SIG)?.integrity).toBe('valid');
       expect(signature.listVerdicts()).toBe(verdicts);
+      // The whole document: its one signature decides, and covers the whole file.
+      const document = signature.getDocumentVerdict();
+      expect(document).toEqual({
+        summary: 'valid',
+        persistedSummary: 'valid',
+        shownSummary: 'valid',
+        invalidationPredicted: false,
+        decidedBy: verdicts[0],
+        coverage: { last: verdicts[0], complete: true },
+        certification: null,
+      });
+      expect(validated.at(-1)).toEqual({ verdicts, documentVerdict: document });
+      expect(signatureState.read(signature).documentVerdict).toBe(document);
       // The state's signatures carry their verdict, and stay the same array until one changes.
       const state = signatureState.read(signature);
       expect(state.signatures.map((entry) => entry.verdict?.summary)).toEqual(['valid']);
@@ -2067,7 +2084,11 @@ describe('judging what a save would write', () => {
       expect(events.filter((event) => event.type === 'invalidating')).toHaveLength(1);
 
       // The loaded bytes still say valid: that is what a file on disk says.
+      const current = signature.getDocumentVerdict();
+      expect(current?.invalidationPredicted).toBe(true);
       const persisted = await signature.validate({ until: 'persisted' });
+      expect(signature.getDocumentVerdict()).toBe(current);
+      expect(signature.getVerdict(SIG)?.invalidationPredicted).toBe(true);
       expect(persisted[0]!.summary).toBe('valid');
       expect(persisted[0]!.modifications.basis).toBe('persisted');
       // The working-copy verdict says so itself, beside what a save would write.

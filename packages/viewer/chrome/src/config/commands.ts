@@ -798,6 +798,20 @@ export const defaultCommands: CommandDefinition[] = [
         commandContext.tryGet(StampToken) != null && commandContext.tryGet(SignatureToken) != null,
     ),
   },
+  // The status stays visible even when the app makes the panel unavailable.
+  {
+    id: 'signature:status',
+    labelKey: 'panels.signatures',
+    icon: 'signature',
+    categories: ['signatures.statusBar'],
+    ...togglesPanel('signatures'),
+    enabled: (commandContext) =>
+      commandContext
+        .tryGet(CommandsToken)
+        ?.canExecute(panelCommandOf('signatures'), commandContext.documentId ?? undefined) ?? false,
+    visible: (commandContext) =>
+      (commandContext.tryGet(SignatureToken)?.listSignatures().length ?? 0) > 0,
+  },
   // Image — the click-then-pick placement: click the spot, the file dialog
   // opens (narrowed to rasters), the picture lands where you clicked. The
   // tool itself is a `stamp` preset registered in viewer.tsx.
