@@ -31,6 +31,7 @@ import {
   type TestAuthority,
 } from '../helpers/authorities';
 import { toHex } from '../../src/bytes';
+import { memoryTrustListCache } from '../../src/cache';
 import { derChildrenOf, derElementAt } from '../../src/der';
 
 let engine: LocalEngine;
@@ -864,6 +865,50 @@ describe('a newer file', () => {
       'Another root (Adobe Approved Trust List)',
     ]);
     expect(next).toBe(3);
+  });
+
+  test('replaces an older one in the cache, whatever the cache says of it', async () => {
+    const publisher = await createTestAdobePublisher();
+    const fileOf = (entry: TestAdobeTrustListEntry, hoursAgo: number) =>
+      writeTestAdobeFile({
+        engine,
+        signer: publisher,
+        attachments: [
+          { name: 'SecuritySettings.xml', data: securitySettingsOf([entry], 'adobe/approved') },
+        ],
+        signedAt: new Date(Date.now() - hoursAgo * 3600 * 1000),
+      });
+    const older = await fileOf({ certificate: root.certificate }, 120);
+    // The newer file takes the root away.
+    const newer = await fileOf({ certificate: root.certificate, importAction: 3 }, 24);
+    for (const refreshedAt of ['9999-01-01T00:00:00.000Z', new Date().toISOString()]) {
+      const cache = memoryTrustListCache();
+      await cache.keepNewer({
+        list: 'adobe/approved',
+        bytes: older,
+        sequence: null,
+        issuedAt: '9999-01-01T00:00:00.000Z',
+        refreshedAt,
+      });
+      const fetched: string[] = [];
+      const port = adobeTrustLists({
+        fetch: async (list) => {
+          fetched.push(list);
+          if (list === 'adobe/approved') return newer;
+          throw new Error('no digest');
+        },
+        engine,
+        cache,
+        lists: ['adobe/approved'],
+        publishers: [publisher.certificate],
+        refreshSeconds: refreshedAt.startsWith('9999') ? undefined : 0,
+      });
+      expect(
+        (await askFor(port, { certificate: signer.certificate })).anchors,
+        refreshedAt,
+      ).toEqual([]);
+      expect(fetched).toContain('adobe/approved');
+    }
   });
 
   test('answers one check from one version, also when a newer one lands during it', async () => {
