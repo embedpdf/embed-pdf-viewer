@@ -18,6 +18,7 @@ export type {
   TrustListPointer,
   TrustListRecord,
   TrustListSnapshot,
+  TrustedIdentityRecord,
   TrustServiceCriteria,
   TrustServiceQualification,
   TrustServiceRecord,

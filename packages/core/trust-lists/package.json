@@ -44,10 +44,12 @@
   },
   "dependencies": {
     "@embedpdf/core-signature": "workspace:*",
+    "@embedpdf/engine-core": "workspace:*",
     "asn1js": "^4.0.0",
     "pkijs": "^4.0.1"
   },
   "devDependencies": {
+    "@embedpdf/engine": "workspace:*",
     "@embedpdf/tooling-build": "workspace:*",
     "@xmldom/xmldom": "^0.9.8",
     "esbuild": "^0.28.1",

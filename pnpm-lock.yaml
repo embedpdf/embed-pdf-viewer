@@ -1290,6 +1290,9 @@ importers:
       '@embedpdf/core-signature':
         specifier: workspace:*
         version: link:../signature
+      '@embedpdf/engine-core':
+        specifier: workspace:*
+        version: link:../../engine/core
       asn1js:
         specifier: ^4.0.0
         version: 4.0.0
@@ -1297,6 +1300,9 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(asn1js@4.0.0)
     devDependencies:
+      '@embedpdf/engine':
+        specifier: workspace:*
+        version: link:../../engine/main
       '@embedpdf/tooling-build':
         specifier: workspace:*
         version: link:../../../tooling/build

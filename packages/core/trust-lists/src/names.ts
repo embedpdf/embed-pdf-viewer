@@ -6,6 +6,12 @@ import type { TrustListPointer, TrustListRecord } from './snapshot';
 
 export const LIST_OF_LISTS = 'eu/list-of-lists';
 
+/** Adobe's two files: the Adobe Approved Trust List, and Adobe's copy of the EU's lists. */
+export const ADOBE_LISTS = ['adobe/approved', 'adobe/eu'] as const;
+
+/** The name of one of Adobe's files. */
+export type AdobeTrustListName = (typeof ADOBE_LISTS)[number];
+
 /** The name of a territory's list, as the lists write the territory: `'eu/DE'`, `'eu/EL'`. */
 export function territoryList(territory: string): string {
   return `eu/${territory}`;

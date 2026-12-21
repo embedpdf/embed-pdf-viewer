@@ -148,6 +148,12 @@ function recordOf(record: TrustListRecord): TrustListRecord {
     },
     pointers: record.pointers ?? [],
     schemeInformationUris: record.schemeInformationUris ?? [],
+    identities: (record.identities ?? []).map((identity) => ({
+      ...identity,
+      certificatePolicies: identity.certificatePolicies ?? [],
+      country: identity.country ?? null,
+      notUnderstood: identity.notUnderstood ?? [],
+    })),
     services: record.services.map((service: TrustServiceRecord) => ({
       ...service,
       records: service.records.map((status) => ({

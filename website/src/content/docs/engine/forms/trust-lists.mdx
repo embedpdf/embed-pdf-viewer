@@ -550,7 +550,7 @@ A file is believed because of Adobe's signature, whoever served it:
    [certification](/docs/engine/forms/signatures#certify-a-document), the only signature in it,
    and cover the file to its last byte.
 3. **Then the list is read.** The file must hold one attachment, `SecuritySettings.xml`, of at
-   most 32 MiB. It is read with limits on size and depth, and with no document type, so no
+   most 16 MiB. It is read with limits on size and depth, and with no document type, so no
    entity is ever expanded.
 4. **An entry that takes a certificate away is left out.** Acrobat reads such an entry as an
    order to remove a certificate from its store. It is never trusted here, and a certificate
