@@ -224,6 +224,28 @@ describe('what a list vouches for', () => {
     expect(Array.from(answer.anchors[0]!.certificate)).toEqual(Array.from(stamping.certificate));
   });
 
+  test('a timestamp service vouches before July 2016 by the old statuses, and after only granted', async () => {
+    const stamping = await createTestTimestampAuthority({ country: 'FR' });
+    const { port } = await portOver([
+      {
+        country: 'FR',
+        provider: 'French provider',
+        type: 'TSA/QTST',
+        certificate: stamping.certificate,
+        records: [
+          { from: '2012-01-01T00:00:00Z', status: 'accredited' },
+          { from: '2018-01-01T00:00:00Z', status: 'granted' },
+          { from: '2021-01-01T00:00:00Z', status: 'withdrawn' },
+        ],
+      },
+    ]);
+    const answer = await askFor(port, { use: 'timestamps', certificate: stamping.certificate });
+    expect(answer.anchors.map((anchor) => anchor.periods)).toEqual([
+      [{ from: '2018-01-01T00:00:00.000Z', until: '2021-01-01T00:00:00.000Z' }],
+      [{ from: '2012-01-01T00:00:00.000Z', until: '2016-06-30T22:00:00.000Z' }],
+    ]);
+  });
+
   describe('a timestamp unit listed by another certificate', () => {
     const subject = { country: 'FR', commonName: 'French timestamp unit' };
     const issuer = { country: 'DE', commonName: 'German authority' };
