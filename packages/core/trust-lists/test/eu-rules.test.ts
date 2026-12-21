@@ -62,12 +62,15 @@ describe('a record in force before July 1 2016', () => {
     'supervisionrevoked',
     'accreditationceased',
     'accreditationrevoked',
+    'withdrawn',
+    'granted',
+    'somethingnew',
   ])('does not count when its status is %s', (status) => {
     expect(periods(service(record('2012-01-01', status)))).toEqual([]);
   });
 
-  test.each(['undersupervision', 'accredited', 'supervisionincessation', 'granted', 'withdrawn'])(
-    'counts with any other status, such as %s',
+  test.each(['undersupervision', 'accredited', 'supervisionincessation'])(
+    'counts when its status is %s',
     (status) => {
       expect(
         periods(service(record('2012-01-01', status), record('2015-01-01', 'supervisionceased'))),
@@ -82,9 +85,9 @@ describe('a record in force before July 1 2016', () => {
     expect(periods(service(record('2012-01-01', 'accredited')))).toEqual([
       ['signatures', [{ from: '2012-01-01T00:00:00.000Z', until: CUTOFF }]],
     ]);
-    // Granted and for signatures: one period across the moment.
+    // Granted and for signatures: from the moment on only, as granted is no status before it.
     expect(periods(service(record('2012-01-01', 'granted', { for: ['ForeSignatures'] })))).toEqual([
-      ['signatures', [{ from: '2012-01-01T00:00:00.000Z', until: null }]],
+      ['signatures', [{ from: CUTOFF, until: null }]],
     ]);
   });
 

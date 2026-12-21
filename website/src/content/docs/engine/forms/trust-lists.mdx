@@ -230,8 +230,9 @@ status from a given time. Each record becomes one trusted certificate, for its o
   whose status is granted and that says the service is for signatures or for seals. A record
   that is only for website certificates vouches for nobody here.
 - **A record from before July 1 2016**, when that rule didn't exist yet, counts for signatures
-  without saying what it is for, unless its status says supervision or accreditation ended or
-  was revoked. A signature judged after that moment needs the record in force then to say
+  without saying what it is for, when its status is under supervision, in cessation of
+  supervision, or accredited. Any other status, such as one that says supervision ended, or
+  withdrawn, or one this version doesn't know, doesn't count. A signature judged after that moment needs the record in force then to say
   signatures or seals, also when its certificate was issued before.
 - **A qualified timestamp service** (`TSA/QTST`) vouches for timestamp authorities, in a record
   whose status is granted. A certificate service counts for timestamps only with an entry of its
