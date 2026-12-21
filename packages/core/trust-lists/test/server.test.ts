@@ -223,6 +223,50 @@ describe('the route', () => {
     });
   });
 
+  test('reads no body whose declared length is over `maxBytes`', async () => {
+    let read = false;
+    const network = publishers(
+      new Map<string, Answer>([
+        [
+          LOTL,
+          async () =>
+            new Response(
+              new ReadableStream(
+                {
+                  pull(controller) {
+                    read = true;
+                    controller.enqueue(new Uint8Array(8));
+                    controller.close();
+                  },
+                },
+                { highWaterMark: 0 },
+              ),
+              { status: 200, headers: { 'content-length': String(64 * 1024 * 1024) } },
+            ),
+        ],
+      ]),
+    );
+    expect(
+      await json(await routeOver(network, { maxBytes: 1024 })('eu/list-of-lists')),
+    ).toMatchObject({ status: 502, reason: 'too-large' });
+    expect(read).toBe(false);
+  });
+
+  test('follows three redirects, and not a fourth', async () => {
+    const hop = (n: number) => `https://trusted-list.example/hop-${n}.xml`;
+    const chain = async (length: number) => {
+      const answers = new Map<string, Answer>([[LOTL, await listOfLists()]]);
+      for (let n = 0; n < length; n++) {
+        const from = n === 0 ? ESTONIA : hop(n);
+        answers.set(from, new Response(null, { status: 302, headers: { location: hop(n + 1) } }));
+      }
+      answers.set(hop(length), await estonianList());
+      return routeOver(publishers(answers))('eu/EE');
+    };
+    expect((await chain(3)).status).toBe(200);
+    expect(await json(await chain(4))).toMatchObject({ status: 502, reason: 'upstream-status' });
+  });
+
   test('never calls a private address, named in a list or reached by a redirect', async () => {
     const intranet = 'http://10.0.0.7/EE.xml';
     const toPrivate = publishers(
@@ -359,6 +403,29 @@ describe('a newer set of publishers', () => {
     const served = await get('eu/pivot-401');
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(pivotFile);
     expect(network.asked).toEqual([LOTL, pivot(401)]);
+  });
+
+  test('a pivot file asked for on its own must carry the number its name gives', async () => {
+    const pivotFile = (sequence: number) =>
+      writeTestList({
+        signer: publisher,
+        territory: 'EU',
+        sequence,
+        pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] }],
+      });
+    const routeServing = async (file: Uint8Array) =>
+      routeOver(
+        publishers(
+          new Map([
+            [LOTL, await listOfLists({ schemeInformationUris: [pivot(401), PINNED_JOURNAL] })],
+            [pivot(401), file],
+          ]),
+        ),
+      );
+    expect((await (await routeServing(await pivotFile(401)))('eu/pivot-401')).status).toBe(200);
+    expect(
+      await json(await (await routeServing(await pivotFile(400)))('eu/pivot-401')),
+    ).toMatchObject({ status: 502, reason: 'not-a-list' });
   });
 
   test('a pivot file outside the Commission’s directory is never fetched', async () => {

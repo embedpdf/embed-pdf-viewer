@@ -19,6 +19,7 @@ import {
   type TestListSigner,
   type TestTrustedService,
 } from '../src/eu/test-list';
+import { testCertificate, testKeys } from './helpers/certificates';
 
 const QC = 'http://uri.etsi.org/TrstSvc/Svctype/CA/QC';
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -88,6 +89,23 @@ describe('which list a check loads', () => {
     const answer = await askFor(port, { use: 'timestamps', certificate: stamping.certificate });
     expect(answer.anchors.map((anchor) => anchor.uses)).toEqual([['timestamps']]);
     expect(answer.anchors[0]!.source).toMatchObject({ country: 'FR', provider: 'French provider' });
+    expect(fetched).toEqual(['eu/list-of-lists', 'eu/FR']);
+  });
+
+  test("a timestamp authority's own country, not its issuer's", async () => {
+    const [unitKeys, issuerKeys] = await Promise.all([testKeys(), testKeys()]);
+    const unit = await testCertificate({
+      subject: { country: 'FR', commonName: 'French timestamp unit' },
+      issuer: { country: 'DE', commonName: 'German authority' },
+      publicKey: unitKeys.publicKey,
+      signingKey: issuerKeys.privateKey,
+    });
+    const { port, fetched } = await portOver([
+      qualified({ country: 'DE' }),
+      { country: 'FR', provider: 'French provider', type: 'TSA/QTST', certificate: unit },
+    ]);
+    const answer = await askFor(port, { use: 'timestamps', certificate: unit });
+    expect(answer.anchors).toHaveLength(1);
     expect(fetched).toEqual(['eu/list-of-lists', 'eu/FR']);
   });
 
@@ -204,6 +222,99 @@ describe('what a list vouches for', () => {
     expect(Array.from(answer.anchors[0]!.certificate)).toEqual(Array.from(stamping.certificate));
   });
 
+  describe('a timestamp unit listed by another certificate', () => {
+    const subject = { country: 'FR', commonName: 'French timestamp unit' };
+    const issuer = { country: 'DE', commonName: 'German authority' };
+
+    test('with its name and its key, is the certificate judged, byte for byte', async () => {
+      const [unitKeys, issuerKeys] = await Promise.all([testKeys(), testKeys()]);
+      const judged = await testCertificate({
+        subject,
+        issuer,
+        publicKey: unitKeys.publicKey,
+        signingKey: issuerKeys.privateKey,
+      });
+      const listed = await testCertificate({
+        subject,
+        issuer: subject,
+        publicKey: unitKeys.publicKey,
+        signingKey: unitKeys.privateKey,
+      });
+      const { port } = await portOver([
+        { country: 'FR', provider: 'French provider', type: 'TSA/QTST', certificate: listed },
+      ]);
+      const answer = await askFor(port, { use: 'timestamps', certificate: judged });
+      expect(answer.anchors.map((anchor) => Array.from(anchor.certificate))).toEqual([
+        Array.from(judged),
+      ]);
+    });
+
+    test('with its name and another key, is not', async () => {
+      const [unitKeys, otherKeys, issuerKeys] = await Promise.all([
+        testKeys(),
+        testKeys(),
+        testKeys(),
+      ]);
+      const judged = await testCertificate({
+        subject,
+        issuer,
+        publicKey: unitKeys.publicKey,
+        signingKey: issuerKeys.privateKey,
+      });
+      const listed = await testCertificate({
+        subject,
+        issuer: subject,
+        publicKey: otherKeys.publicKey,
+        signingKey: otherKeys.privateKey,
+      });
+      const { port } = await portOver([
+        { country: 'FR', provider: 'French provider', type: 'TSA/QTST', certificate: listed },
+      ]);
+      expect((await askFor(port, { use: 'timestamps', certificate: judged })).anchors).toEqual([]);
+    });
+  });
+
+  test('a past record vouches only for the certificates with the key it names', async () => {
+    const records = [
+      { from: '2017-01-01T00:00:00Z', for: ['signatures' as const] },
+      { from: '2020-01-01T00:00:00Z', for: ['signatures' as const] },
+    ];
+    const publisher = await createTestListSigner('Test list of lists');
+    const national = await createTestListSigner('Test national list');
+    const portWith = async (edit?: (xml: string) => string) => {
+      const files = new Map([
+        ['eu/list-of-lists', await listOfLists(publisher, national, ['EE'])],
+        [
+          'eu/EE',
+          await writeTestList({
+            signer: national,
+            territory: 'EE',
+            services: [qualified({ records })],
+            ...(edit ? { edit } : {}),
+          }),
+        ],
+      ]);
+      const test = await testTrustListOf(files, [publisher.certificate]);
+      return euTrustedLists({ fetch: test.fetch, publishers: test.publishers });
+    };
+    const periodsFrom = async (port: TrustPort) =>
+      (await askFor(port, { certificate: signer.certificate })).anchors.map(
+        (anchor) => anchor.periods![0]!.from,
+      );
+
+    expect(await periodsFrom(await portWith())).toEqual([
+      '2020-01-01T00:00:00.000Z',
+      '2017-01-01T00:00:00.000Z',
+    ]);
+    // The past record names another key: the service's certificate then was another one.
+    const anotherKey = btoa(String.fromCharCode(...new Uint8Array(20).fill(7)));
+    expect(
+      await periodsFrom(
+        await portWith((xml) => xml.replace(/<tsl:X509SKI>[^<]+</g, `<tsl:X509SKI>${anotherKey}<`)),
+      ),
+    ).toEqual(['2020-01-01T00:00:00.000Z']);
+  });
+
   test('a service the signer has nothing to do with gives no anchor', async () => {
     const other = await createTestCertificateAuthority({ country: 'EE', commonName: 'Another CA' });
     const { port } = await portOver([qualified({ certificate: other.certificate })]);
@@ -299,6 +410,15 @@ describe('a list past its next update', () => {
     expect(answer.missing).toMatchObject([
       { source: { kind: 'other', name: 'EU trusted list (EE)' }, reason: 'out-of-date' },
     ]);
+  });
+
+  test('is a gap by default, also for a time before its next update', async () => {
+    const answer = await askFor(await outOfDatePort(), {
+      certificate: signer.certificate,
+      at: iso(Date.now() - 1.5 * 3600 * 1000),
+    });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
   });
 
   test('allowed, still a gap for the present time', async () => {

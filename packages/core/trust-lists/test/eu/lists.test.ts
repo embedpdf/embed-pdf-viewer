@@ -11,6 +11,7 @@ import {
   type TestTrustedService,
 } from '../../src/eu/test-list';
 import { ListRefused } from '../../src/xml/signature';
+import { signedAgain } from '../helpers/signed-again';
 
 const NOW = '2026-12-21T10:00:00.000Z';
 /** An hour ago, to the second: test certificates are valid from a day ago. */
@@ -122,6 +123,60 @@ describe('the list of lists', () => {
   test('a list closed for good gives no next update', async () => {
     expect((await check(await listOfLists({ nextUpdate: null }))).nextUpdate).toBeNull();
   });
+
+  test('the PDF copy it names beside each list is not a list of its own', async () => {
+    // The real list of lists names each list twice: the XML, and a PDF to read.
+    const record = await check(
+      await listOfLists({
+        edit: (xml) =>
+          xml.replace(/<tsl:OtherTSLPointer>[\s\S]*?<\/tsl:OtherTSLPointer>/g, (pointer) =>
+            [
+              pointer,
+              pointer
+                .replace('application/vnd.etsi.tsl+xml', 'application/pdf')
+                .replace(/\.xml</, '.pdf<'),
+            ].join(''),
+          ),
+      }),
+    );
+    expect(record.pointers.map((pointer) => pointer.territory)).toEqual(['EU', 'AT']);
+  });
+
+  test('a document that is not a trusted list is not understood', async () => {
+    const renamed = new TextDecoder()
+      .decode(await listOfLists())
+      .replace(/TrustServiceStatusList\b/g, 'TrustServiceStatusReport');
+    const list = new TextEncoder().encode(await signedAgain(renamed, publisher));
+    expect(await reason(check(list))).toBe('not-understood');
+  });
+
+  test('a list of lists that says it is a national list is not authentic', async () => {
+    const list = await listOfLists({
+      edit: (xml) =>
+        xml.replace(`<tsl:TSLType>${LIST_OF_LISTS_TYPE}<`, `<tsl:TSLType>${NATIONAL_LIST_TYPE}<`),
+    });
+    expect(await reason(check(list))).toBe('not-authentic');
+  });
+
+  test.each([['0'], ['seven'], ['1.5']])('a list numbered %s is not understood', async (number) => {
+    const list = await listOfLists({
+      edit: (xml) =>
+        xml.replace(/<tsl:TSLSequenceNumber>\d+</, `<tsl:TSLSequenceNumber>${number}<`),
+    });
+    expect(await reason(check(list))).toBe('not-understood');
+  });
+
+  test('a list with two next updates is not understood', async () => {
+    const list = await listOfLists({
+      nextUpdate: '2027-05-26T11:50:51Z',
+      edit: (xml) =>
+        xml.replace(
+          /(<tsl:dateTime>2027-05-26T11:50:51Z<\/tsl:dateTime>)/,
+          '$1<tsl:dateTime>2030-01-01T00:00:00Z</tsl:dateTime>',
+        ),
+    });
+    expect(await reason(check(list))).toBe('not-understood');
+  });
 });
 
 describe('a newer set of publishers', () => {
@@ -185,6 +240,27 @@ describe('a newer set of publishers', () => {
     expect(await reason(check(list, [publisher.certificate], async () => other))).toBe(
       'not-authentic',
     );
+  });
+
+  test('more newer sets than a list could name in years are not understood, and none is fetched', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const fetched: string[] = [];
+    const list = await listOfLists({
+      signer: newer,
+      schemeInformationUris: [
+        ...Array.from({ length: 17 }, (_, i) => pivotAddress(500 - i)),
+        PINNED_JOURNAL,
+      ],
+    });
+    expect(
+      await reason(
+        check(list, [publisher.certificate], async (name) => {
+          fetched.push(name);
+          throw new Error('not served');
+        }),
+      ),
+    ).toBe('not-understood');
+    expect(fetched).toEqual([]);
   });
 
   test('pivots named after the pinned notice are older sets, and never followed', async () => {
