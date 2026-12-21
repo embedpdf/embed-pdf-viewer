@@ -21,6 +21,7 @@ import {
   readsInFull,
   type CertificateFacts,
 } from '../certificates';
+import { validityProblem } from '../certificates';
 import { hasRunOut, runsOutAt } from '../freshness';
 import type { AdobeTrustListName } from '../names';
 import type { HeldList } from '../port';
@@ -103,10 +104,22 @@ export function adobePort(book: AdobeBook, options: AdobePortOptions): TrustPort
       const missing: TrustSourceGap[] = [];
       const files: TrustListRecord[] = [];
       for (const version of held) {
-        if (version.failure) missing.push(fileGapOf(version.failure));
-        else if (hasRunOut(version.record, options.maxAgeSeconds)) {
-          missing.push(outOfDate(version.record, options.maxAgeSeconds));
-        } else files.push(version.record);
+        if (version.failure) {
+          missing.push(fileGapOf(version.failure));
+          continue;
+        }
+        const file = version.record;
+        // A file is used only while the certificate that signed it is valid, also one held since.
+        const signer = validityProblem(file.publisher);
+        if (hasRunOut(file, options.maxAgeSeconds)) {
+          missing.push(outOfDate(file, options.maxAgeSeconds));
+        } else if (signer) {
+          missing.push({
+            source: fileSource(file.list),
+            reason: 'not-authentic',
+            detail: `the certificate that signed this file ${signer}`,
+          });
+        } else files.push(file);
       }
       if (files.length === 0) return { anchors: [], missing };
       const answer = await answerFrom(request, files, book.publisherChecked);

@@ -568,6 +568,9 @@ before an engine opens it. Then:
    that one entry takes away doesn't count when another entry adds it.
 
 A file that fails any of these is a [gap](#when-a-file-cant-be-used), never a trusted source.
+A file is also used only while the certificate that signed it is valid: once it has expired, a
+file held since, or one from a [snapshot](#adobes-files-checked-on-your-server), is a
+`'not-authentic'` gap, as the EU's lists are.
 
 The certificate Adobe signs its files with runs until September 12 2027, so before then you need
 a release of this package that carries Adobe's next one. A file signed with another certificate
@@ -663,13 +666,13 @@ A file that can't be used gives one gap, in `trustGaps`, the way a
 `'adobe/approved'` or `'adobe/eu'` and whose `name` is `'Adobe Approved Trust List'` or
 `'Adobe EU Trusted Lists'`. It stands for every signer the file could have vouched for.
 
-| `reason`           | What happened                                                                                                                                                                                         |
-| :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                                                                   |
-| `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                                                                  |
-| `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, it is older than the file kept, or its entries say it is Adobe's other file. |
-| `'not-understood'` | It isn't a PDF, it is over 16 MiB, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                           |
-| `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).                                                   |
+| `reason`           | What happened                                                                                                                                                                                                              |
+| :----------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                                                                                        |
+| `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                                                                                       |
+| `'not-authentic'`  | Its signature doesn't hold, another certificate or one not valid now signed it, it isn't the file's only certification, something follows it, it is older than the file kept, or its entries say it is Adobe's other file. |
+| `'not-understood'` | It isn't a PDF, it is over 16 MiB, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                                                |
+| `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).                                                                        |
 
 ### Adobe's files, checked on your server
 

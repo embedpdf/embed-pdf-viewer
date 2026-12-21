@@ -1013,6 +1013,49 @@ describe('Adobe’s files checked on a server', () => {
     ]);
   });
 
+  test.each([
+    [
+      'has expired',
+      { notAfter: '2020-01-01T00:00:00.000Z' },
+      'expired at 2020-01-01T00:00:00.000Z',
+    ],
+    [
+      'is not valid yet',
+      { notBefore: '9999-01-01T00:00:00.000Z' },
+      'is valid only from 9999-01-01T00:00:00.000Z',
+    ],
+  ])('a file whose signing certificate %s is a gap, never a source', async (_, validity, words) => {
+    const file = await createTestAdobeTrustList({
+      engine,
+      entries: [{ certificate: root.certificate }],
+    });
+    const snapshot = await readAdobeTrustList(file.bytes, {
+      list: 'adobe/approved',
+      engine,
+      publishers: file.publishers,
+    });
+    const [record] = snapshot.lists;
+    expect(Date.parse(record!.publisher.notBefore)).toBeLessThan(Date.now());
+    expect(Date.parse(record!.publisher.notAfter)).toBeGreaterThan(Date.now());
+    const options = { lists: ['adobe/approved' as const] };
+    expect(
+      (await askFor(trustList(snapshot, options), { certificate: signer.certificate })).anchors,
+    ).toHaveLength(1);
+    const port = trustList(
+      { ...snapshot, lists: [{ ...record!, publisher: { ...record!.publisher, ...validity } }] },
+      options,
+    );
+    const answer = await askFor(port, { certificate: signer.certificate });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing).toEqual([
+      {
+        source: { kind: 'trust-list', name: 'Adobe Approved Trust List', list: 'adobe/approved' },
+        reason: 'not-authentic',
+        detail: `the certificate that signed this file ${words}`,
+      },
+    ]);
+  });
+
   test('a file the server refused is named in the snapshot, with its reason', async () => {
     const file = await createTestAdobeTrustList({
       engine,
