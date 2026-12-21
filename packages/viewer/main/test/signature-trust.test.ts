@@ -45,6 +45,10 @@ const MARK = readFileSync(
  * - `none`: no `trust`.
  * - `switchable`: as `named`, with a validator failure while `window.breakCheck` is set.
  * - `held`: as `named`, once the test calls `window.release()`.
+ * - `qualified`: as `named`, with a source that says the signer's certificate is qualified for
+ *   signatures, its key in a qualified device, and the timestamp authority qualified.
+ * - `unqualified`: as `named`, with a source that says the signer's certificate is qualified for
+ *   signatures but its key isn't in a qualified device, and the timestamp authority isn't qualified.
  *
  * `?locale=` is the viewer's language.
  */
@@ -132,7 +136,45 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
       },
     },
   };
+  // A source of qualified status that gives one answer for every certificate and authority: a
+  // certificate qualified for signatures, its key in the device given, and an authority that is
+  // qualified only with a qualified device.
+  const qualifying = (device) => ({
+    anchors: async () => [],
+    qualification: async (request) => {
+      if (request.use === 'timestamps') {
+        const authority = device;
+        return {
+          use: 'timestamps',
+          authority,
+          problem: authority === 'qualified' ? null : 'not-listed',
+          whenJudged: { at: request.at, authority },
+          whenStamped: { at: request.stampedAt, authority },
+          services: [],
+          warnings: [],
+          gaps: [],
+        };
+      }
+      const kinds = { forSignatures: 'qualified', forSeals: 'not-qualified', forWebsites: 'not-qualified' };
+      return {
+        use: 'signatures',
+        problem: null,
+        certificate: {
+          ...kinds,
+          whenJudged: { at: request.at, ...kinds },
+          whenIssued: { at: request.at, ...kinds },
+          services: [],
+        },
+        device,
+        warnings: [],
+        gaps: [],
+      };
+    },
+  });
+  window.trusts.qualified = combineTrust(named, qualifying('qualified'));
+  window.trusts.unqualified = combineTrust(named, qualifying('not-qualified'));
   const trust = query.get('trust') ?? 'named';
+  const stamped = ['named', 'qualified', 'unqualified'].includes(trust);
   window.mark = { source: bytes('${MARK}') };
   window.element = EmbedPDF.init({
     target: '#viewer',
@@ -142,7 +184,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
     plugins: {
       signature: {
         signingKey: trust === 'itself' ? own : issued,
-        ...(trust === 'named' ? { timestampAuthority, revocation: authority.revocation } : {}),
+        ...(stamped ? { timestampAuthority, revocation: authority.revocation } : {}),
         trust: window.trusts[trust],
       },
     },
@@ -184,6 +226,9 @@ interface Inspected {
   gaps: string[];
   /** Whether "Show certificates" is offered. */
   certificates: boolean;
+  /** The qualified signature's or seal's line, and the qualified timestamp's. */
+  qualified: string | null;
+  qualifiedTimestamp: string | null;
 }
 
 /** Open the inspector on the field, and read it once it has drawn. */
@@ -221,6 +266,8 @@ const inspect = async (tab: Page): Promise<Inspected> => {
         (gap) => gap.textContent ?? '',
       ),
       certificates,
+      qualified: root.querySelector('[data-signature-qualified]')?.textContent ?? null,
+      qualifiedTimestamp: root.querySelector('[data-timestamp-qualified]')?.textContent ?? null,
     };
   });
 };
@@ -323,6 +370,34 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       expect(await revocationOf(tab)).toBe('good');
       expect(await showCertificates(tab)).toEqual(['Test signer', 'Acme Test Root']);
       await tab.close();
+    });
+
+    it('a qualified electronic signature and timestamp say so; nothing else does', async () => {
+      const tab = await open('?trust=qualified');
+      expect(await inspect(tab)).toMatchObject({
+        headline: 'valid',
+        rows: { Signer: 'Trusted' },
+        qualified: 'Qualified electronic signature',
+        qualifiedTimestamp: 'Qualified timestamp',
+      });
+      await tab.close();
+
+      for (const trust of ['named', 'unqualified']) {
+        const plain = await open(`?trust=${trust}`);
+        expect(await inspect(plain)).toMatchObject({
+          headline: 'valid',
+          qualified: null,
+          qualifiedTimestamp: null,
+        });
+        await plain.close();
+      }
+
+      const german = await open('?trust=qualified&locale=de');
+      expect(await inspect(german)).toMatchObject({
+        qualified: 'Qualifizierte elektronische Signatur',
+        qualifiedTimestamp: 'Qualifizierter Zeitstempel',
+      });
+      await german.close();
     });
 
     it('hides the revocation row when an issued signer needs no answer', async () => {
