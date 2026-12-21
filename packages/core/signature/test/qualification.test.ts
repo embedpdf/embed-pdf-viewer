@@ -483,6 +483,50 @@ describe('in the verdict', () => {
     );
   });
 
+  test('a signature with a timestamp: its signer is asked at the time the timestamp proves', async () => {
+    const authority = await createTestTimestampAuthority();
+    const requests: QualificationRequest[] = [];
+    const trustRequests: TrustRequest[] = [];
+    const trust: TrustPort = {
+      anchors: async () => [],
+      trustAnchors: async (request) => (
+        trustRequests.push(request),
+        {
+          anchors: [
+            {
+              certificate:
+                request.use === 'signatures' ? signer.certificate : authority.certificate,
+              uses: [request.use],
+              source: { kind: 'app', name: 'Own' },
+            },
+          ],
+          missing: [],
+        }
+      ),
+      qualification: async (request) => (
+        requests.push(request),
+        request.use === 'signatures' ? signerAnswer() : authorityAnswer('qualified')
+      ),
+    };
+    const stamped = await withDocument(base, async (doc) => {
+      await sign(doc, { field: FIELD, key: signer, timestampAuthority: authority });
+      return new Uint8Array(await doc.download());
+    });
+    let stampedAt = '';
+    await withDocument(stamped, async (doc) => {
+      const [verdict] = await validateSignatures(doc, { trust });
+      expect(verdict!.validationTime.kind).toBe('timestamp');
+      if (verdict!.validationTime.kind === 'timestamp')
+        stampedAt = verdict!.validationTime.stampedAt;
+      expect(verdict!.qualification).toMatchObject({ signature: 'qualified' });
+      expect(verdict!.timestamp?.qualification).toMatchObject({ timestamp: 'qualified' });
+    });
+    const asked = requests.find((request) => request.use === 'signatures')!;
+    expect(asked).toMatchObject({ atKind: 'timestamp', stampedAt: null });
+    expect(Date.parse(asked.at)).toBe(Date.parse(stampedAt));
+    for (const request of requests) expect(request.check).toBe(trustRequests[0]!.check);
+  });
+
   test('no source that answers: null', async () => {
     await withDocument(await signedFile(), async (doc) => {
       const [verdict] = await validateSignatures(doc, {
@@ -591,7 +635,7 @@ describe('in the verdict', () => {
       });
     });
     expect(requests).toHaveLength(1);
-    expect(requests[0]!.use).toBe('timestamps');
+    expect(requests[0]).toMatchObject({ use: 'timestamps', atKind: 'now' });
     expect(trustRequests.length).toBeGreaterThan(0);
     for (const each of trustRequests) expect(requests[0]!.check).toBe(each.check);
     expect(requests[0]!.certificate).toEqual(authority.certificate);

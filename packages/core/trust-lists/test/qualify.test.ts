@@ -923,19 +923,21 @@ describe('what a record picks, and what this version reads', () => {
       expect(answer.gaps[0]!.detail).toContain('Qualifications');
     });
 
-    test(`a key usage bit this version doesn't know, ${marked}: undecided`, async () => {
-      const criteria = { keyUsage: [[{ name: 'futureUse', value: false }]] };
-      const port = await portOver([
-        qualified({
-          records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'], criteria, critical }])],
-        }),
-      ]);
-      const answer = await askSigner(port, (await signer({ compliance: true })).certificate);
-      expect(answer).toMatchObject({
-        certificate: { forSignatures: 'unknown' },
-        problem: 'list-not-understood',
-      });
-      expect(answer.gaps[0]!.detail).toContain('Qualifications');
+    test(`a key usage bit this version doesn't know, ${marked}, also in a nested list: undecided`, async () => {
+      const bits = [[{ name: 'futureUse', value: false }]];
+      for (const criteria of [{ keyUsage: bits }, { nested: [{ keyUsage: bits }] }]) {
+        const port = await portOver([
+          qualified({
+            records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'], criteria, critical }])],
+          }),
+        ]);
+        const answer = await askSigner(port, (await signer({ compliance: true })).certificate);
+        expect(answer).toMatchObject({
+          certificate: { forSignatures: 'unknown' },
+          problem: 'list-not-understood',
+        });
+        expect(answer.gaps[0]!.detail).toContain('Qualifications');
+      }
     });
 
     test(`a timestamp authority whose record holds criteria this version can't read, ${marked}: undecided`, async () => {
