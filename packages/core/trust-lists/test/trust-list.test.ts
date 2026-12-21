@@ -174,6 +174,35 @@ describe('a snapshot read on a server', () => {
     },
   );
 
+  test('a service whose history is out of order is a gap, never an anchor', async () => {
+    const misordered: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((list) =>
+        list.list === 'eu/EE'
+          ? {
+              ...list,
+              services: list.services.map((service) => ({
+                ...service,
+                records: [
+                  service.records[0]!,
+                  { ...service.records[0]!, from: '2020-01-01T00:00:00.000Z' },
+                ],
+              })),
+            }
+          : list,
+      ),
+    };
+    const verdict = await verdictFor(trustList(misordered), signer, estonian);
+    expect(verdict.status).toBe('unknown');
+    expect(verdict.gaps).toMatchObject([
+      {
+        source: { kind: 'eu-trusted-list', country: 'EE' },
+        reason: 'not-understood',
+        detail: expect.stringMatching(/history is out of order/),
+      },
+    ]);
+  });
+
   test('of another version is refused', () => {
     expect(() => readSnapshot({ ...snapshot, version: 2 })).toThrow(/version 2/);
     expect(() => trustList({ ...snapshot, version: 2 } as unknown as TrustListSnapshot)).toThrow();

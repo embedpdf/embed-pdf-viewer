@@ -16,7 +16,13 @@ import type {
 
 import { fromBase64, sha256Of, toHex } from './bytes';
 import { certificateFactsOf, validityProblem, type CertificateFacts } from './certificates';
-import { countingRecords, unreadRecords, type Period } from './eu-rules';
+import {
+  couldVouchFor,
+  countingRecords,
+  misorderedRecord,
+  unreadRecords,
+  type Period,
+} from './eu-rules';
 import { LIST_OF_LISTS, territoryOf } from './names';
 import type {
   LocalizedText,
@@ -274,6 +280,15 @@ async function anchorsFor(
     }
     if (seenServices.has(entry.service)) continue;
     seenServices.add(entry.service);
+    const misordered = misorderedRecord(entry.service);
+    if (misordered && couldVouchFor(entry.service, request.use)) {
+      unread.push({
+        source: serviceSource(list, entry.service, entry.service.records[0]!, publisherChecked),
+        reason: 'not-understood',
+        detail: `the service's history is out of order: the record from ${misordered.from} doesn't start before the one above it`,
+      });
+      continue;
+    }
     for (const record of unreadRecords(entry.service, request.use)) {
       unread.push({
         source: serviceSource(list, entry.service, record, publisherChecked),
