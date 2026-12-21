@@ -577,9 +577,11 @@ Each entry of a file is a certificate, with what Acrobat may trust it for:
   signatures and not for certifying: its certification reads `'untrusted'`, with
   `'outside-limits'`. See [What a certificate vouches for](/docs/engine/forms/signatures#say-what-a-certificate-is-for).
 - **An entry without the root mark ends no path.** Its certificate can still be on the way from
-  a signer to an entry that has the mark, when the signed document doesn't carry it. Adobe
-  doesn't say what Acrobat does with such an entry, and this reading never trusts more than
-  reading it as a root would.
+  a signer to an entry that has the mark, also when the signed document doesn't carry it. A
+  path through it is held to its limits as well as to those of the entry it ends at: a
+  certification needs both marked for certified documents, and a certificate under both must
+  be issued under a policy both name. Adobe doesn't say what Acrobat does with such an entry, so
+  this reading never trusts more than either entry allows.
 - **An entry can name policies.** A certificate under it then counts only when it was issued
   under one of them. Adobe says for each entry whether every certificate between the signer and
   the entry must name one (`policiesOn: 'path'`), or only the signer's (`'signer'`, which Acrobat

@@ -150,6 +150,20 @@ describe('an entry with the root mark', () => {
     });
   });
 
+  test('is reached through the certificates the document carries', async () => {
+    const unlisted = await testAuthority('An unlisted intermediate', { issuer: root });
+    const below = await testSignerUnder(unlisted, { carries: 'chain' });
+    const { port } = await portOver([{ certificate: root.certificate }]);
+    const answer = await askFor(port, {
+      certificate: below.certificate,
+      candidates: [unlisted.certificate],
+    });
+    expect(hexes(answer.anchors.map((anchor) => anchor.certificate))).toEqual(
+      hexes([root.certificate]),
+    );
+    expect(await verdictOf(await signedBy(below), port)).toMatchObject({ trust: 'trusted' });
+  });
+
   test("on a timestamp authority's own certificate, is that certificate, whoever issued it", async () => {
     const unlisted = await testAuthority('An unlisted root');
     const clock = await testSignerUnder(unlisted, { commonName: 'A listed clock' });
@@ -233,6 +247,67 @@ describe('an entry without the root mark', () => {
       hexes([first.certificate, second.certificate]).sort(),
     );
     expect(await verdictOf(await signedBy(below), port)).toMatchObject({ trust: 'trusted' });
+  });
+
+  test('holds a path through it to what it allows: a certification needs its mark too', async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate, { commonName: 'Grace Hopper' });
+    const { port } = await portOver([
+      { certificate: intermediate.certificate, root: false, certifiedDocuments: false },
+      { certificate: root.certificate, certifiedDocuments: true },
+    ]);
+    const [anchor] = (await askFor(port, { use: 'certification', certificate: below.certificate }))
+      .anchors;
+    expect(anchor!.uses).toEqual(['signatures', 'timestamps']);
+    expect(await verdictOf(await signedBy(below, true), port)).toMatchObject({
+      trust: 'untrusted',
+      trustProblem: 'outside-limits',
+    });
+    expect(await verdictOf(await signedBy(below), port)).toMatchObject({ trust: 'trusted' });
+  });
+
+  test('holds a path through it to its policies as well as the root’s', async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate);
+    const own = await portOver([
+      { certificate: intermediate.certificate, root: false, certificatePolicies: ['1.2.3'] },
+      { certificate: root.certificate },
+    ]);
+    expect((await askFor(own.port, { certificate: below.certificate })).anchors[0]).toMatchObject({
+      policies: ['1.2.3'],
+      policiesOn: 'path',
+    });
+    const both = await portOver([
+      { certificate: intermediate.certificate, root: false, certificatePolicies: ['1.2.4'] },
+      {
+        certificate: root.certificate,
+        certificatePolicies: ['1.2.3', '1.2.4'],
+        nonExplicitProcessing: true,
+      },
+    ]);
+    expect((await askFor(both.port, { certificate: below.certificate })).anchors[0]).toMatchObject({
+      policies: ['1.2.4'],
+      policiesOn: 'path',
+    });
+  });
+
+  test('holds a path to its limits also when the document carries it', async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate, { carries: 'chain' });
+    const { port } = await portOver([
+      { certificate: intermediate.certificate, root: false, certifiedDocuments: false },
+      { certificate: root.certificate, certifiedDocuments: true },
+    ]);
+    const answer = await askFor(port, {
+      use: 'certification',
+      certificate: below.certificate,
+      candidates: [intermediate.certificate, root.certificate],
+    });
+    expect(answer.anchors.map((anchor) => anchor.uses)).toEqual([['signatures', 'timestamps']]);
+    expect(await verdictOf(await signedBy(below, true), port)).toMatchObject({
+      trust: 'untrusted',
+      trustProblem: 'outside-limits',
+    });
   });
 
   test('with the mark further up, but not in the file, ends nothing', async () => {

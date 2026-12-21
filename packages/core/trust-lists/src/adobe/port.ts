@@ -58,8 +58,8 @@ interface IdentityIndex {
 const indexes = new WeakMap<readonly TrustedIdentityRecord[], Promise<IdentityIndex>>();
 
 /**
- * How many entries without the root mark a path may pass through, one after another, on the
- * way to one with it. Adobe's files hold chains of two at most.
+ * How many certificates a path may pass through on the way from the one judged to an entry with
+ * the root mark. Adobe's files hold chains of two entries without the mark at most.
  */
 const MAX_STEPS = 8;
 
@@ -89,17 +89,53 @@ export function adobePort(book: AdobeBook, options: AdobePortOptions): TrustPort
   };
 }
 
-/** The uses an entry with the root mark vouches for. */
+/** What an entry allows a path through it, or ending at it, to vouch for. */
 function usesOf(record: TrustedIdentityRecord): TrustUse[] {
   return record.certifiedDocuments
     ? ['signatures', 'certification', 'timestamps']
     : ['signatures', 'timestamps'];
 }
 
+/** The policy limits of an anchor, once every entry on the way to it is held to its own. */
+interface PolicyLimit {
+  policies: readonly string[];
+  policiesOn: 'path' | 'signer';
+}
+
+/**
+ * Both limits at once: a certificate must name a policy both allow, and on the whole path when
+ * either asks that of the path. Stricter than either, never looser.
+ */
+function bothLimits(left: PolicyLimit | null, right: PolicyLimit | null): PolicyLimit | null {
+  if (!left) return right;
+  if (!right) return left;
+  return {
+    policies: left.policies.filter((policy) => right.policies.includes(policy)),
+    policiesOn: left.policiesOn === 'path' || right.policiesOn === 'path' ? 'path' : 'signer',
+  };
+}
+
+function limitOf(record: TrustedIdentityRecord): PolicyLimit | null {
+  return record.certificatePolicies.length > 0
+    ? {
+        policies: record.certificatePolicies,
+        policiesOn: record.nonExplicitProcessing ? 'signer' : 'path',
+      }
+    : null;
+}
+
+/** A certificate reached on the way up from the one judged, and the entries passed to reach it. */
+interface Reached {
+  facts: CertificateFacts;
+  through: ReadonlySet<ListedIdentity>;
+}
+
 /**
  * The entries of `file` that could end `request`'s path, as anchors; those without the root
  * mark a path could pass through, as candidates; and a gap for each entry this version can't
- * read that could have been on the way.
+ * read that could have been on the way. The way up goes from the certificate judged, issuer by
+ * issuer, through the certificates the request names and the file's entries, and stops at an
+ * entry with the root mark. An anchor is held to the limits of every entry on the way to it.
  */
 async function answerFrom(
   request: TrustRequest,
@@ -113,60 +149,101 @@ async function answerFrom(
     detail: `an entry holds a certificate this version can't read, which could have vouched for any signer`,
   }));
 
-  const selected = new Set<ListedIdentity>();
-  const known = await Promise.all(
-    [request.certificate, ...request.candidates].map((der) =>
-      certificateFactsOf(der).catch(() => null),
-    ),
-  );
-  for (const der of [request.certificate, ...request.candidates]) {
-    for (const entry of index.byBytes.get(toHex(der)) ?? []) selected.add(entry);
+  const target = await certificateFactsOf(request.certificate).catch(() => null);
+  if (!target) return { anchors: [], missing };
+  const carried = (
+    await Promise.all(request.candidates.map((der) => certificateFactsOf(der).catch(() => null)))
+  ).filter((facts): facts is CertificateFacts => facts !== null);
+
+  /**
+   * Each entry that ends a path, with every entry passed on any way to it: a path the document's
+   * own certificates make past a listed one is held to that entry all the same.
+   */
+  const ends = new Map<ListedIdentity, Set<ListedIdentity>>();
+  const passed = new Set<ListedIdentity>();
+  const unread = new Set<ListedIdentity>();
+  const issuersOf = (facts: CertificateFacts) => {
+    const named = (entry: { facts: CertificateFacts }) =>
+      entry.facts.subject === facts.issuer ||
+      (facts.authorityKeyIdentifier !== null &&
+        entry.facts.keyIdentifier === facts.authorityKeyIdentifier);
+    const listed = new Set([
+      ...(index.bySubject.get(facts.issuer) ?? []),
+      ...(facts.authorityKeyIdentifier
+        ? (index.byKeyIdentifier.get(facts.authorityKeyIdentifier) ?? [])
+        : []),
+    ]);
+    return {
+      listed,
+      carried: carried.filter((other) => other !== facts && named({ facts: other })),
+    };
+  };
+  const end = (entry: ListedIdentity, through: ReadonlySet<ListedIdentity>) => {
+    const all = ends.get(entry) ?? new Set<ListedIdentity>();
+    for (const passedEntry of through) all.add(passedEntry);
+    ends.set(entry, all);
+  };
+
+  // The certificate judged, when the file lists it, ends its own path.
+  for (const entry of index.byBytes.get(toHex(request.certificate)) ?? []) {
+    if (entry.record.notUnderstood.length > 0) unread.add(entry);
+    else if (entry.record.root) end(entry, new Set());
   }
-  // From the certificates the request knows, up through the entries a path passes through: an
-  // entry with the root mark ends a path, and one this version can't read ends the search.
-  let reached = known.filter((facts): facts is CertificateFacts => facts !== null);
-  for (let step = 0; step <= MAX_STEPS && reached.length > 0; step++) {
-    const next: CertificateFacts[] = [];
-    for (const facts of reached) {
-      const issuers = [
-        ...(index.bySubject.get(facts.issuer) ?? []),
-        ...(facts.authorityKeyIdentifier
-          ? (index.byKeyIdentifier.get(facts.authorityKeyIdentifier) ?? [])
-          : []),
-      ];
-      for (const entry of issuers) {
-        if (selected.has(entry)) continue;
-        selected.add(entry);
-        if (!entry.record.root && entry.record.notUnderstood.length === 0) next.push(entry.facts);
+  let frontier: Reached[] = [{ facts: target, through: new Set() }];
+  const visited = new Set<string>();
+  for (let step = 0; step <= MAX_STEPS && frontier.length > 0; step++) {
+    const next: Reached[] = [];
+    for (const { facts, through } of frontier) {
+      const { listed, carried: carriers } = issuersOf(facts);
+      for (const entry of listed) {
+        if (through.has(entry)) continue;
+        if (entry.record.notUnderstood.length > 0) {
+          unread.add(entry);
+        } else if (entry.record.root) {
+          end(entry, through);
+        } else {
+          passed.add(entry);
+          next.push({ facts: entry.facts, through: new Set([...through, entry]) });
+        }
       }
+      for (const other of carriers) next.push({ facts: other, through });
     }
-    reached = next;
+    frontier = next.filter((reached) => {
+      const key = `${reached.facts.subject}|${reached.facts.publicKey}|${[...reached.through]
+        .map((entry) => toHex(entry.der))
+        .sort()
+        .join(',')}`;
+      if (visited.has(key)) return false;
+      visited.add(key);
+      return true;
+    });
   }
 
   const anchors: TrustAnchor[] = [];
-  const candidates: Uint8Array[] = [];
-  for (const entry of selected) {
-    const holder = certificateName(entry.der);
-    if (entry.record.notUnderstood.length > 0) {
-      missing.push({
-        source: entrySource(file, entry.record, holder, publisherChecked),
-        reason: 'not-understood',
-        detail: `the entry carries ${entry.record.notUnderstood.join(', ')}, which this version doesn't read`,
-      });
-    } else if (!entry.record.root) {
-      candidates.push(entry.der);
-    } else {
-      const policies = entry.record.certificatePolicies;
-      anchors.push({
-        certificate: entry.der,
-        uses: usesOf(entry.record),
-        source: entrySource(file, entry.record, holder, publisherChecked),
-        ...(policies.length > 0
-          ? { policies, policiesOn: entry.record.nonExplicitProcessing ? 'signer' : 'path' }
-          : {}),
-      });
-    }
+  for (const [entry, through] of ends) {
+    const entries = [entry, ...through];
+    const uses = usesOf(entry.record).filter((use) =>
+      entries.every((each) => usesOf(each.record).includes(use)),
+    );
+    const limit = entries.reduce<PolicyLimit | null>(
+      (held, each) => bothLimits(held, limitOf(each.record)),
+      null,
+    );
+    anchors.push({
+      certificate: entry.der,
+      uses,
+      source: entrySource(file, entry.record, certificateName(entry.der), publisherChecked),
+      ...(limit ? limit : {}),
+    });
   }
+  for (const entry of unread) {
+    missing.push({
+      source: entrySource(file, entry.record, certificateName(entry.der), publisherChecked),
+      reason: 'not-understood',
+      detail: `the entry carries ${entry.record.notUnderstood.join(', ')}, which this version doesn't read`,
+    });
+  }
+  const candidates = [...passed].map((entry) => entry.der);
   return { anchors, missing, ...(candidates.length > 0 ? { candidates } : {}) };
 }
 
