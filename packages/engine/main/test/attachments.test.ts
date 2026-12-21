@@ -1,5 +1,6 @@
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createDeflate } from 'node:zlib';
@@ -14,6 +15,13 @@ import {
   toAttachmentRef,
   toPageRef,
 } from '@embedpdf/engine-core/runtime';
+import { createPdfRuntime } from '@embedpdf/engine-runtime';
+import {
+  AttachmentReader,
+  DocumentSession,
+  destroyLibrary,
+  ensureInitialized,
+} from '@embedpdf/engine-services';
 import { createLocalEngine } from '../src/index';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -107,6 +115,41 @@ function pdfWithFile(stream: Uint8Array): Uint8Array {
 }
 
 describe('attachment downloads on the local engine', () => {
+  test.each(['buffer', 'file'] as const)(
+    'native extraction to a %s enforces the full 64-bit decoded size limit',
+    async (destination) => {
+      const size = 64 * 1024;
+      const bytes = pdfWithFile(await deflatedZeros(size));
+      const runtime = await createPdfRuntime({ prefer: 'native' });
+      const session = new DocumentSession(runtime);
+      const directory = await mkdtemp(resolve(tmpdir(), 'epdf-attachment-'));
+      try {
+        ensureInitialized(runtime);
+        session.open(bytes);
+        const reader = new AttachmentReader(runtime, session);
+        const path = destination === 'file' ? resolve(directory, 'out.bin') : undefined;
+        const signal = new AbortController().signal;
+        const read = (limit: number) =>
+          reader.readFile(toAttachmentRef('big.bin'), path, limit, signal);
+
+        expect(() => read(size - 1)).toThrow(
+          expect.objectContaining({
+            code: EngineErrorCode.PayloadTooLarge,
+            details: { limit: size - 1 },
+          }),
+        );
+        expect(read(size).size).toBe(size);
+        // Truncating this limit to 32 bits would allow only one byte.
+        expect(read(2 ** 32 + 1).size).toBe(size);
+      } finally {
+        session.close();
+        destroyLibrary(runtime);
+        await runtime.destroy();
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
   test('a file that decodes past the limit is refused at both homes, naming the limit', async () => {
     const engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
     try {
