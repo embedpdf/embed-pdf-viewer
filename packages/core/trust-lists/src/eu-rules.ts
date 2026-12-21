@@ -49,12 +49,12 @@ export interface CountingRecord {
  * vouches for nobody: {@link unreadRecords} names it.
  */
 export function countingRecords(service: TrustServiceRecord): CountingRecord[] {
+  if (misorderedRecord(service)) return [];
   const counting: CountingRecord[] = [];
   service.records.forEach((record, index) => {
     if (record.notUnderstood.length > 0) return;
     // The list gives the current entry first, then its history, newest first.
     const until = index === 0 ? null : service.records[index - 1]!.from;
-    if (until !== null && until <= record.from) return;
     if (record.type === QUALIFIED_CERTIFICATES) {
       const periods = certificateServicePeriods(record, until);
       if (periods.length > 0) counting.push({ index, record, use: 'signatures', periods });
@@ -91,6 +91,26 @@ function certificateServicePeriods(
     return [{ from: periods[0]!.from, until: periods[1]!.until }];
   }
   return periods;
+}
+
+/**
+ * The first record of `service` that doesn't start before the one listed above it, or null.
+ * The list gives the current entry first, then its history, newest first; a service whose
+ * history is out of order, or has two records with the same start, vouches for nobody, and is
+ * never sorted (ETSI TS 119 615, PRO-4.3.4-03A).
+ */
+export function misorderedRecord(service: TrustServiceRecord): TrustServiceStatusRecord | null {
+  for (let index = 1; index < service.records.length; index++) {
+    const record = service.records[index]!;
+    if (record.from >= service.records[index - 1]!.from) return record;
+  }
+  return null;
+}
+
+/** Whether `service` has a record of the kind that could vouch for `use`. */
+export function couldVouchFor(service: TrustServiceRecord, use: TrustUse): boolean {
+  const type = use === 'signatures' ? QUALIFIED_CERTIFICATES : QUALIFIED_TIMESTAMPS;
+  return service.records.some((record) => record.type === type);
 }
 
 /**

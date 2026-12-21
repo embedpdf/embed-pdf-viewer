@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'vitest';
 
-import { countingRecords, REGULATION_APPLIES_FROM, unreadRecords } from '../src/eu-rules';
+import {
+  countingRecords,
+  misorderedRecord,
+  REGULATION_APPLIES_FROM,
+  unreadRecords,
+} from '../src/eu-rules';
 import type { TrustServiceRecord, TrustServiceStatusRecord } from '../src/snapshot';
 
 const TYPE = 'http://uri.etsi.org/TrstSvc/Svctype/';
@@ -153,17 +158,39 @@ describe('a record with a restriction this version does not read', () => {
   });
 });
 
-describe('records out of order', () => {
-  test('a record that starts after the one after it gives no period', () => {
-    const value: TrustServiceRecord = {
-      provider: { names: [], tradeNames: [] },
-      records: [
-        record('2017-01-01', 'granted', { for: ['ForeSignatures'] }),
-        record('2018-01-01', 'granted', { for: ['ForeSignatures'] }),
-      ],
-    };
+describe('a history out of order', () => {
+  const recordsOf = (...records: TrustServiceStatusRecord[]): TrustServiceRecord => ({
+    provider: { names: [], tradeNames: [] },
+    records,
+  });
+
+  test('gives no period at all, and is never sorted', () => {
+    const value = recordsOf(
+      record('2017-01-01', 'granted', { for: ['ForeSignatures'] }),
+      record('2018-01-01', 'granted', { for: ['ForeSignatures'] }),
+    );
+    expect(periods(value)).toEqual([]);
+    expect(misorderedRecord(value)?.from).toBe('2018-01-01T00:00:00.000Z');
+  });
+
+  test('two records with the same start give no period at all', () => {
+    const value = recordsOf(
+      record('2019-01-01', 'granted', { for: ['ForeSignatures'] }),
+      record('2018-01-01', 'granted', { for: ['ForeSignatures'] }),
+      record('2018-01-01', 'withdrawn'),
+    );
+    expect(periods(value)).toEqual([]);
+    expect(misorderedRecord(value)?.status).toBe(`${STATUS}withdrawn`);
+  });
+
+  test('newest first is in order', () => {
+    const value = service(
+      record('2017-01-01', 'granted', { for: ['ForeSignatures'] }),
+      record('2018-01-01', 'withdrawn'),
+    );
+    expect(misorderedRecord(value)).toBeNull();
     expect(periods(value)).toEqual([
-      ['signatures', [{ from: '2017-01-01T00:00:00.000Z', until: null }]],
+      ['signatures', [{ from: '2017-01-01T00:00:00.000Z', until: '2018-01-01T00:00:00.000Z' }]],
     ]);
   });
 });
