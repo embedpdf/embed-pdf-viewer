@@ -81,7 +81,9 @@ reads as a gap in the page, for the signers whose list it is, and never fails a 
 ## With several instances
 
 Each instance fetches the lists and keeps them in its own memory: at most one fetch of each list
-an hour per instance. Nothing is shared between instances, and nothing is written to your
-database or your storage. An instance that starts while a publisher is down answers that list
+an hour per instance. Once pages have asked for every country's list, that is about 110 MiB per
+instance at the lists' sizes today, of which the lists themselves are about 32 MiB. A page that
+asks for a few countries costs far less. Nothing is shared between instances, and nothing is
+written to your database or your storage. An instance that starts while a publisher is down answers that list
 with an error until the publisher is back. A page that kept the list keeps using it until its
 next update is due.
