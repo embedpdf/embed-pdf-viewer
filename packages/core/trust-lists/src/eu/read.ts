@@ -63,8 +63,10 @@ export async function readEuTrustedLists(
       options.countries === undefined || options.countries === 'all'
         ? null
         : new Set(options.countries.map((country) => territoryOf(country)));
+    const seen = new Set<string>();
     for (const pointer of listOfLists.pointers) {
-      if (pointer.list === LIST_OF_LISTS) continue;
+      if (pointer.list === LIST_OF_LISTS || seen.has(pointer.list)) continue;
+      seen.add(pointer.list);
       if (wanted && !wanted.has(pointer.territory)) continue;
       await read(pointer.list, (bytes, refreshedAt) =>
         checkNationalList(bytes, listOfLists, pointer.territory, refreshedAt),

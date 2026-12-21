@@ -174,6 +174,26 @@ describe('a snapshot read on a server', () => {
     },
   );
 
+  test('a country the list of lists names twice is a gap, and only that country', async () => {
+    const twice: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((list) => {
+        if (list.list !== 'eu/list-of-lists') return list;
+        const estonia = list.pointers.find((pointer) => pointer.territory === 'EE')!;
+        return { ...list, pointers: [...list.pointers, { ...estonia, address: 'https://x.ee/' }] };
+      }),
+    };
+    const port = trustList(twice);
+    expect((await verdictFor(port, signer, estonian)).gaps).toMatchObject([
+      {
+        source: { kind: 'trust-list', list: 'eu/EE' },
+        reason: 'not-understood',
+        detail: 'the list of lists names two lists for EE',
+      },
+    ]);
+    expect((await verdictFor(port, latvianSigner, latvian)).status).toBe('trusted');
+  });
+
   test('a service whose history is out of order is a gap, never an anchor', async () => {
     const misordered: TrustListSnapshot = {
       ...snapshot,

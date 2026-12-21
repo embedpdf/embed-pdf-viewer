@@ -707,6 +707,52 @@ describe('a page and its route', () => {
   });
 });
 
+describe('a country the list of lists names twice', () => {
+  const twice = () =>
+    writeTestList({
+      signer: publisher,
+      territory: 'EU',
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: [publisher.certificate],
+          address: LOTL,
+        },
+        {
+          territory: 'EE',
+          type: NATIONAL_LIST_TYPE,
+          signers: [national.certificate],
+          address: ESTONIA,
+        },
+        {
+          territory: 'EE',
+          type: NATIONAL_LIST_TYPE,
+          signers: [national.certificate],
+          address: 'https://elsewhere.example/ee.xml',
+        },
+      ],
+    });
+
+  test('is not served by the route, and neither address is asked', async () => {
+    const network = publishers(new Map([[LOTL, await twice()]]));
+    const get = routeOver(network);
+    expect((await get('eu/list-of-lists')).status).toBe(200);
+    expect(await json(await get('eu/EE'))).toMatchObject({ status: 404, reason: 'not-listed' });
+    expect(network.asked).toEqual([LOTL]);
+  });
+
+  test('is one failure in a snapshot read on a server', async () => {
+    const network = publishers(new Map([[LOTL, await twice()]]));
+    const snapshot = await readEuTrustedLists({
+      fetch: publisherFetch({ fetch: network.fetch, lookup: null }),
+      publishers: [publisher.certificate],
+    });
+    expect(snapshot.lists.map((list) => list.list)).toEqual(['eu/list-of-lists']);
+    expect(snapshot.failed).toMatchObject([{ list: 'eu/EE', reason: 'not-loaded' }]);
+  });
+});
+
 describe('publisherFetch', () => {
   test('fetches each list from its publisher, for a snapshot on the server', async () => {
     const network = publishers(
