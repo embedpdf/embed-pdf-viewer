@@ -1,0 +1,63 @@
+---
+title: Trusted lists
+description: Enable the EU trusted list relay on a self-hosted CloudPDF server and configure access for browsers.
+---
+
+# Trusted lists
+
+If your app checks PDF signatures against the EU trusted lists, your CloudPDF server
+can fetch the lists for the browser. The browser verifies the publisher's signature
+on each list and checks the PDF locally.
+
+## Turn it on
+
+The relay is **off by default**. Set this environment variable and restart the server.
+
+```sh
+CLOUDPDF_TRUST_LISTS=1
+```
+
+If you start the server with `buildApp()`, pass `trustLists: true` or supply
+[`trustListRoute()` options](/docs/engine/forms/trust-lists#fetch-the-lists) as `trustLists`.
+For a browser on another origin, include its origin in `CLOUDPDF_CORS_ORIGINS`.
+
+Verify the route with your server's base URL, then [connect your app](/docs/engine/forms/trust-lists#fetch-the-lists).
+
+```sh
+curl -I https://pdf.example.com/v1/trust-lists/eu/list-of-lists
+```
+
+A working relay returns `200`. Use `GET` for the XML or append `.sha256` to a list name
+for its digest. National lists use names such as `eu/DE`.
+
+## Access and limits
+
+- The route accepts requests without a token. It stays available in restricted read-only
+  mode, including after license expiry. If the license allows no access, the server returns
+  `403` with `error.code` set to `LicenseInvalid`.
+- Each server instance allows 120 requests per minute per client IP. Behind a load
+  balancer, configure `CLOUDPDF_TRUST_PROXY` for your trusted proxies and confirm the
+  server sees individual client addresses before enabling the relay. Otherwise visitors
+  can share one limit.
+- The relay sees which countries the browser requests. A list request carries no PDF,
+  document ID or signer certificate. You can [preload a fixed set of countries](/docs/engine/forms/trust-lists#which-lists-a-check-loads).
+
+## Publisher access and caching
+
+Allow outbound requests to the European Commission's list of lists at
+`https://ec.europa.eu/tools/lotl/eu-lotl.xml` and the publisher addresses it names.
+Some publishers use HTTP. The relay checks the signed lists and follows redirects
+only to public addresses. The default timeout is 30 seconds and the size limit is 16 MiB.
+
+Each instance caches verified lists in memory, about 35 MiB for all countries. It
+refreshes on demand after an hour. If a publisher is unavailable, the relay can serve
+a previously verified copy. Without one it waits a minute before retrying the publisher.
+The browser applies its own [freshness rules](/docs/engine/forms/trust-lists#fresh-lists).
+
+## Troubleshooting
+
+| Response | What to check |
+| --- | --- |
+| `401` | Check that the relay is enabled on the server at your base URL. |
+| `429` | Wait the number of seconds in `Retry-After`. The JSON body has `error.code` set to `TooManyRequests` and an `error.message`. |
+| `400`, `404`, `502`, `504` | Read `reason` and `message` in the [relay response](/docs/engine/forms/trust-lists#fetch-the-lists). Search the server log for `trust list refused` for the publisher status or verification failure. |

@@ -40,6 +40,21 @@ and send the browser a snapshot.
 
 ## Fetch the lists
 
+<Engine cloud>
+
+**Using a self-hosted CloudPDF server?** If you [enable the relay](/docs/server/configuration/trust-lists),
+replace the fetch call in `fetchTrustList` above with the following line. Use the same
+`baseUrl` as your cloud engine, without a trailing slash.
+
+```ts
+const response = await fetch(`${baseUrl}/v1/trust-lists/${list}`);
+```
+
+The relay accepts public list names without a document token. If your deployment
+doesn't offer this route, use the server route below.
+
+</Engine>
+
 Publishers may block cross-origin requests. Mount `trustListRoute()` on your server using
 the Fetch API. In Next.js, put this in `app/api/trust-list/[...list]/route.ts`.
 

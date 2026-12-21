@@ -68,11 +68,26 @@ export interface Relay {
   get(name: string): Promise<Uint8Array>;
 }
 
+interface FailedFetch {
+  error: unknown;
+  retryAt: number;
+}
+
+// Leave room for the national lists and publisher changes within a retry window.
+const MAX_FAILED_FETCHES = 256;
+
+/** Failures expire in insertion order. Clean them up on use without keeping a server timer alive. */
+export function pruneFailures(failed: Map<string, FailedFetch>, now: number): void {
+  for (const [name, failure] of failed) {
+    if (failure.retryAt > now && failed.size <= MAX_FAILED_FETCHES) break;
+    failed.delete(name);
+  }
+}
+
 export function createRelay(options: RelayOptions): Relay {
   const held = new Map<string, Held>();
   const pending = new Map<string, Promise<Held>>();
-  /** A list that could not be had, with when (ms): asked again after a wait, not on each request. */
-  const failed = new Map<string, { error: unknown; at: number }>();
+  const failed = new Map<string, FailedFetch>();
   /**
    * Where the publishers of the list of lists start. Once a list that checked led to a newer
    * set, every later list is checked from there, never again from an older set.
@@ -80,14 +95,14 @@ export function createRelay(options: RelayOptions): Relay {
   let publishers = pinnedPublisherSet(options.publishers);
 
   const list = (name: string): Promise<Held> => {
+    const now = Date.now();
+    pruneFailures(failed, now);
     const kept = held.get(name);
-    if (kept && Date.now() - kept.fetchedAt < options.refreshSeconds * 1000) {
+    if (kept && now - kept.fetchedAt < options.refreshSeconds * 1000) {
       return Promise.resolve(kept);
     }
     const failure = failed.get(name);
-    if (!kept && failure && Date.now() - failure.at < RETRY_SECONDS * 1000) {
-      return Promise.reject(failure.error);
-    }
+    if (!kept && failure) return Promise.reject(failure.error);
     let promise = pending.get(name);
     if (!promise) {
       promise = refresh(name).finally(() => pending.delete(name));
@@ -102,8 +117,10 @@ export function createRelay(options: RelayOptions): Relay {
    */
   const refresh = async (name: string): Promise<Held> => {
     const kept = (await stillChecking(name)) ?? (await fromCache(name));
+    let address: string | undefined;
     try {
-      const fresh = await fetchAndCheck(name);
+      address = await addressOf(name);
+      const fresh = await fetchAndCheck(name, address);
       if (kept?.facts && fresh.facts && isOlderList(fresh.facts, kept.facts)) {
         // A publisher serving an older list than the relay has seen: keep the newer.
         kept.fetchedAt = Date.now();
@@ -124,7 +141,13 @@ export function createRelay(options: RelayOptions): Relay {
         held.set(name, kept);
         return kept;
       }
-      failed.set(name, { error, at: Date.now() });
+      // An unlisted name or an unavailable directory has no publisher to back off.
+      // The list of lists has its own retry window.
+      if (address !== undefined) {
+        const now = Date.now();
+        failed.set(name, { error, retryAt: now + RETRY_SECONDS * 1000 });
+        pruneFailures(failed, now);
+      }
       throw error;
     }
   };
@@ -157,8 +180,8 @@ export function createRelay(options: RelayOptions): Relay {
     }
   };
 
-  const fetchAndCheck = async (name: string): Promise<Held> => {
-    const bytes = await fetchPublic(await addressOf(name), options);
+  const fetchAndCheck = async (name: string, address: string): Promise<Held> => {
+    const bytes = await fetchPublic(address, options);
     try {
       return { bytes, facts: await check(name, bytes), fetchedAt: Date.now() };
     } catch (error) {
