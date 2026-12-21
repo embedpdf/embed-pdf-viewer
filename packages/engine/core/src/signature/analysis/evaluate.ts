@@ -643,7 +643,7 @@ function addedDictionary(
   return edge.parent === parent && edge.label === label && !edge.via?.length ? c : null;
 }
 
-/** The original catalog stays unwritten. Its copy may only add validation data and ESIC. */
+/** The original catalog stays unwritten. Its copy may only add validation data and the extension declaration. */
 function isTimestampCatalogCopy(ctx: StepContext): boolean {
   const { before, after } = ctx.input;
   if (
