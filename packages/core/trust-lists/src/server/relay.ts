@@ -1,0 +1,170 @@
+/**
+ * What the route serves: the European Union's lists by name, fetched from the addresses a
+ * checked list of lists gives, checked as a page checks them, and refreshed on a schedule of
+ * the relay's own. The last good list is served when a newer one can't be had, and a list is
+ * never replaced by an older one.
+ */
+import { sha256Of } from '../bytes';
+import { checkListOfLists, checkNationalList } from '../eu/check';
+import { isOlderList, messageOf } from '../freshness';
+import { LIST_OF_LISTS, parseListName, pivotList } from '../names';
+import type { TrustListRecord } from '../snapshot';
+import { ListRefused } from '../xml/signature';
+import {
+  LIST_OF_LISTS_ADDRESS,
+  pivotFileAddress,
+  schemeUrisOf,
+  sequenceOf,
+  territoryAddress,
+} from './addresses';
+import { fetchPublic, RelayRefusal, type PublicFetchOptions } from './fetch-public';
+
+/** Where a relay keeps lists between processes. */
+export interface TrustListRouteCache {
+  get(key: string): Promise<Uint8Array | null> | Uint8Array | null;
+  set(key: string, bytes: Uint8Array): Promise<void> | void;
+}
+
+export interface RelayOptions extends PublicFetchOptions {
+  publishers: readonly Uint8Array[];
+  refreshSeconds: number;
+  cache: TrustListRouteCache | null;
+}
+
+interface Held {
+  bytes: Uint8Array;
+  /** Null for a pivot file asked for on its own, which the page checks against the set before it. */
+  record: TrustListRecord | null;
+  /** When it was fetched (ms). */
+  fetchedAt: number;
+}
+
+export interface Relay {
+  /** The bytes for `name`: a list, or a list's SHA-256 as hex text. Rejects with {@link RelayRefusal}. */
+  get(name: string): Promise<Uint8Array>;
+}
+
+export function createRelay(options: RelayOptions): Relay {
+  const held = new Map<string, Held>();
+  const pending = new Map<string, Promise<Held>>();
+
+  const list = (name: string): Promise<Held> => {
+    const kept = held.get(name);
+    if (kept && Date.now() - kept.fetchedAt < options.refreshSeconds * 1000) {
+      return Promise.resolve(kept);
+    }
+    let promise = pending.get(name);
+    if (!promise) {
+      promise = refresh(name).finally(() => pending.delete(name));
+      pending.set(name, promise);
+    }
+    return promise;
+  };
+
+  /** Fetch `name` again; the last good copy stands when that fails or gives an older list. */
+  const refresh = async (name: string): Promise<Held> => {
+    const kept = held.get(name) ?? (await fromCache(name));
+    try {
+      const fresh = await fetchAndCheck(name);
+      if (kept?.record && fresh.record && isOlderList(fresh.record, kept.record)) {
+        // A publisher serving an older list than the relay has seen: keep the newer.
+        kept.fetchedAt = Date.now();
+        return kept;
+      }
+      held.set(name, fresh);
+      await options.cache?.set(name, fresh.bytes);
+      return fresh;
+    } catch (error) {
+      if (kept) {
+        // Asked again on the schedule, not on every request.
+        kept.fetchedAt = Date.now();
+        held.set(name, kept);
+        return kept;
+      }
+      throw error;
+    }
+  };
+
+  /** A copy another process kept, checked again; null when there is none that checks. */
+  const fromCache = async (name: string): Promise<Held | null> => {
+    if (!options.cache) return null;
+    const bytes = await Promise.resolve(options.cache.get(name)).catch(() => null);
+    if (!bytes) return null;
+    try {
+      return { bytes, record: await check(name, bytes), fetchedAt: 0 };
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchAndCheck = async (name: string): Promise<Held> => {
+    const bytes = await fetchPublic(await addressOf(name), options);
+    try {
+      return { bytes, record: await check(name, bytes), fetchedAt: Date.now() };
+    } catch (error) {
+      throw new RelayRefusal(
+        502,
+        'not-a-list',
+        `the list fetched for ${name} fails its check: ${messageOf(error)}`,
+      );
+    }
+  };
+
+  /** Check `bytes` as the list `name` asks for, as a page will. Null for a pivot file. */
+  const check = async (name: string, bytes: Uint8Array): Promise<TrustListRecord | null> => {
+    const asked = parseListName(name)!;
+    const now = new Date().toISOString();
+    if (asked.kind === 'list-of-lists') {
+      const pivots = new Map<string, Uint8Array>();
+      const record = await checkListOfLists(bytes, {
+        publishers: options.publishers,
+        refreshedAt: now,
+        // The pivot files leading to a newer set, from the Commission's directory only.
+        fetch: async (pivot) => {
+          const sequence = Number(pivot.slice('eu/pivot-'.length));
+          const address = pivotFileAddress(schemeUrisOf(bytes), sequence);
+          const pivotBytes = await fetchPublic(address, options);
+          pivots.set(pivotList(sequence), pivotBytes);
+          return pivotBytes;
+        },
+      });
+      // The pivot files the list was checked through passed their own check on the way.
+      for (const [pivot, pivotBytes] of pivots) {
+        held.set(pivot, { bytes: pivotBytes, record: null, fetchedAt: Date.now() });
+      }
+      return record;
+    }
+    const listOfLists = await checkedListOfLists();
+    if (asked.kind === 'territory') {
+      return checkNationalList(bytes, listOfLists, asked.territory, now);
+    }
+    // A pivot file asked for on its own: the page checks its signature against the set before
+    // it. Here it must be a list of lists with the number its name says.
+    if (sequenceOf(bytes) !== asked.sequence) {
+      throw new ListRefused('not-understood', `${name} is not pivot file ${asked.sequence}`);
+    }
+    return null;
+  };
+
+  const checkedListOfLists = async (): Promise<TrustListRecord> => {
+    const { record } = await list(LIST_OF_LISTS);
+    return record!;
+  };
+
+  const addressOf = async (name: string): Promise<string> => {
+    const asked = parseListName(name)!;
+    if (asked.kind === 'list-of-lists') return LIST_OF_LISTS_ADDRESS;
+    const listOfLists = await checkedListOfLists();
+    if (asked.kind === 'territory') return territoryAddress(listOfLists, asked.territory);
+    return pivotFileAddress(listOfLists.schemeInformationUris, asked.sequence);
+  };
+
+  return {
+    get: async (name) => {
+      const asked = parseListName(name);
+      if (!asked) throw new RelayRefusal(400, 'bad-request', `there is no list named ${name}`);
+      const { bytes } = await list(asked.list);
+      return asked.digest ? new TextEncoder().encode(await sha256Of(bytes)) : bytes;
+    },
+  };
+}

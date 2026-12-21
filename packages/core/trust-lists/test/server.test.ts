@@ -1,0 +1,447 @@
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import {
+  buildDetachedCms,
+  createTestCertificateAuthority,
+  validateChain,
+  type TestCertificateAuthority,
+  type TestSigner,
+} from '@embedpdf/core-signature';
+
+import { sha256Of } from '../src/bytes';
+import { euTrustedLists, readEuTrustedLists } from '../src/eu';
+import { PINNED_JOURNAL } from '../src/eu/publishers';
+import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../src/eu/read-list';
+import {
+  createTestListSigner,
+  writeTestList,
+  type TestListSigner,
+  type TestTrustedService,
+} from '../src/eu/test-list';
+import { publisherFetch, trustListRoute, type TrustListRouteOptions } from '../src/server';
+
+const LOTL = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
+const ESTONIA = 'https://trusted-list.example/EE.xml';
+const HOUR = 3600 * 1000;
+
+let authority: TestCertificateAuthority;
+let signer: TestSigner;
+let publisher: TestListSigner;
+let national: TestListSigner;
+
+beforeAll(async () => {
+  [authority, publisher, national] = await Promise.all([
+    createTestCertificateAuthority({ country: 'EE' }),
+    createTestListSigner('Test list of lists'),
+    createTestListSigner('Test national list'),
+  ]);
+  signer = await authority.issueSigner();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+const service: () => TestTrustedService = () => ({
+  country: 'EE',
+  provider: 'Estonian provider',
+  type: 'CA/QC',
+  certificate: authority.certificate,
+});
+
+const listOfLists = (
+  input: { signer?: TestListSigner; estonia?: string; schemeInformationUris?: string[] } = {},
+) =>
+  writeTestList({
+    signer: input.signer ?? publisher,
+    territory: 'EU',
+    pointers: [
+      {
+        territory: 'EU',
+        type: LIST_OF_LISTS_TYPE,
+        signers: [publisher.certificate],
+        address: LOTL,
+      },
+      {
+        territory: 'EE',
+        type: NATIONAL_LIST_TYPE,
+        signers: [national.certificate],
+        address: input.estonia ?? ESTONIA,
+      },
+    ],
+    ...(input.schemeInformationUris ? { schemeInformationUris: input.schemeInformationUris } : {}),
+  });
+
+const estonianList = (sequence = 1) =>
+  writeTestList({ signer: national, territory: 'EE', sequence, services: [service()] });
+
+type Answer = Uint8Array | Response | (() => Promise<Response>);
+
+/** The publishers' servers: what each address answers, and which addresses were asked. */
+function publishers(answers: Map<string, Answer>) {
+  const asked: string[] = [];
+  const fetch = (async (input: RequestInfo | URL) => {
+    const address = String(input);
+    asked.push(address);
+    const answer = answers.get(address);
+    if (!answer) return new Response('not found', { status: 404 });
+    if (answer instanceof Uint8Array) return new Response(new Uint8Array(answer), { status: 200 });
+    if (answer instanceof Response) return answer.clone();
+    return answer();
+  }) as typeof globalThis.fetch;
+  return { fetch, asked, answers };
+}
+
+function routeOver(
+  network: ReturnType<typeof publishers>,
+  options: Partial<TrustListRouteOptions> = {},
+) {
+  const route = trustListRoute({
+    fetch: network.fetch,
+    lookup: null,
+    publishers: [publisher.certificate],
+    ...options,
+  });
+  return (name: string, method = 'GET') =>
+    route(new Request(`https://app.example/api/trust-list/${name}`, { method }));
+}
+
+const json = async (response: Response) => ({
+  status: response.status,
+  ...((await response.json()) as { reason: string }),
+});
+
+describe('the route', () => {
+  test('answers the list of lists, a country’s list and its digest, by name', async () => {
+    const lotl = await listOfLists();
+    const estonia = await estonianList();
+    const network = publishers(
+      new Map([
+        [LOTL, lotl],
+        [ESTONIA, estonia],
+      ]),
+    );
+    const get = routeOver(network);
+
+    const first = await get('eu/list-of-lists');
+    expect(first.status).toBe(200);
+    expect(first.headers.get('content-type')).toBe('application/vnd.etsi.tsl+xml');
+    expect(new Uint8Array(await first.arrayBuffer())).toEqual(lotl);
+
+    const country = await get('eu/EE');
+    expect(new Uint8Array(await country.arrayBuffer())).toEqual(estonia);
+
+    const digest = await get('eu/EE.sha256');
+    expect(digest.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(await digest.text()).toBe(await sha256Of(estonia));
+    expect(network.asked).toEqual([LOTL, ESTONIA]);
+  });
+
+  test.each(['eu/de', 'eu/DEU', 'eu/..', 'xx/DE', 'eu/pivot-0', 'eu/list-of-lists.xml'])(
+    'refuses %s, a name it doesn’t know',
+    async (name) => {
+      const network = publishers(new Map());
+      expect(await json(await routeOver(network)(name))).toMatchObject({
+        status: 400,
+        reason: 'bad-request',
+      });
+      expect(network.asked).toEqual([]);
+    },
+  );
+
+  test('refuses a country the list of lists doesn’t name', async () => {
+    const network = publishers(new Map([[LOTL, await listOfLists()]]));
+    expect(await json(await routeOver(network)('eu/FR'))).toMatchObject({
+      status: 404,
+      reason: 'not-listed',
+    });
+  });
+
+  test('refuses anything but a GET', async () => {
+    expect((await routeOver(publishers(new Map()))('eu/EE', 'POST')).status).toBe(405);
+  });
+
+  test('takes a country’s address only from a list of lists that checks', async () => {
+    const network = publishers(
+      new Map([
+        [LOTL, await listOfLists({ signer: national })],
+        [ESTONIA, await estonianList()],
+      ]),
+    );
+    expect(await json(await routeOver(network)('eu/EE'))).toMatchObject({
+      status: 502,
+      reason: 'not-a-list',
+    });
+    expect(network.asked).toEqual([LOTL]);
+  });
+
+  test('refuses a list that fails its check', async () => {
+    const forged = await writeTestList({
+      signer: await createTestListSigner('Someone else'),
+      territory: 'EE',
+      services: [service()],
+    });
+    const network = publishers(
+      new Map([
+        [LOTL, await listOfLists()],
+        [ESTONIA, forged],
+      ]),
+    );
+    expect(await json(await routeOver(network)('eu/EE'))).toMatchObject({
+      status: 502,
+      reason: 'not-a-list',
+    });
+  });
+
+  test('passes on a publisher’s error as 502', async () => {
+    const network = publishers(new Map([[LOTL, new Response('down', { status: 503 })]]));
+    expect(await json(await routeOver(network)('eu/list-of-lists'))).toMatchObject({
+      status: 502,
+      reason: 'upstream-status',
+    });
+  });
+
+  test('gives up on a publisher that doesn’t answer in time, with 504', async () => {
+    const network = publishers(new Map());
+    const hanging = (async (_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      })) as typeof globalThis.fetch;
+    const get = routeOver({ ...network, fetch: hanging }, { timeoutMs: 50 });
+    expect(await json(await get('eu/list-of-lists'))).toMatchObject({
+      status: 504,
+      reason: 'no-answer',
+    });
+  });
+
+  test('reads no more than `maxBytes`', async () => {
+    const network = publishers(new Map([[LOTL, await listOfLists()]]));
+    expect(
+      await json(await routeOver(network, { maxBytes: 1024 })('eu/list-of-lists')),
+    ).toMatchObject({
+      status: 502,
+      reason: 'too-large',
+    });
+  });
+
+  test('never calls a private address, named in a list or reached by a redirect', async () => {
+    const intranet = 'http://10.0.0.7/EE.xml';
+    const toPrivate = publishers(
+      new Map([
+        [LOTL, await listOfLists({ estonia: intranet })],
+        [intranet, await estonianList()],
+      ]),
+    );
+    expect(await json(await routeOver(toPrivate)('eu/EE'))).toMatchObject({
+      status: 502,
+      reason: 'not-allowed',
+    });
+    expect(toPrivate.asked).not.toContain(intranet);
+
+    const redirecting = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [
+          ESTONIA,
+          new Response(null, { status: 302, headers: { location: 'http://localhost/EE.xml' } }),
+        ],
+      ]),
+    );
+    expect(await json(await routeOver(redirecting)('eu/EE'))).toMatchObject({
+      status: 502,
+      reason: 'not-allowed',
+    });
+
+    const resolvingInside = publishers(new Map([[LOTL, await listOfLists()]]));
+    const get = routeOver(resolvingInside, { lookup: async () => ['192.168.1.20'] });
+    expect(await json(await get('eu/list-of-lists'))).toMatchObject({
+      status: 502,
+      reason: 'not-allowed',
+    });
+    expect(resolvingInside.asked).toEqual([]);
+  });
+
+  test('fetches a list again only on its schedule', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const network = publishers(new Map([[LOTL, await listOfLists()]]));
+    const get = routeOver(network, { refreshSeconds: 3600 });
+    await get('eu/list-of-lists');
+    await get('eu/list-of-lists.sha256');
+    vi.setSystemTime(Date.now() + HOUR / 2);
+    await get('eu/list-of-lists');
+    expect(network.asked).toEqual([LOTL]);
+    vi.setSystemTime(Date.now() + HOUR);
+    await get('eu/list-of-lists');
+    expect(network.asked).toEqual([LOTL, LOTL]);
+  });
+
+  test('keeps serving the last good list when a publisher fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const estonia = await estonianList();
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [ESTONIA, estonia],
+      ]),
+    );
+    const get = routeOver(network);
+    expect((await get('eu/EE')).status).toBe(200);
+    network.answers.set(ESTONIA, new Response('down', { status: 500 }));
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    const later = await get('eu/EE');
+    expect(later.status).toBe(200);
+    expect(new Uint8Array(await later.arrayBuffer())).toEqual(estonia);
+  });
+
+  test('never gives up a list for an older one', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const newer = await estonianList(8);
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [ESTONIA, newer],
+      ]),
+    );
+    const get = routeOver(network);
+    await get('eu/EE');
+    network.answers.set(ESTONIA, await estonianList(7));
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(new Uint8Array(await (await get('eu/EE')).arrayBuffer())).toEqual(newer);
+  });
+
+  test('gives a new process the lists another kept, checked again', async () => {
+    const kept = new Map<string, Uint8Array>();
+    const cache = {
+      get: (key: string) => kept.get(key) ?? null,
+      set: (key: string, bytes: Uint8Array) => void kept.set(key, bytes),
+    };
+    const estonia = await estonianList();
+    const up = publishers(
+      new Map([
+        [LOTL, await listOfLists()],
+        [ESTONIA, estonia],
+      ]),
+    );
+    await routeOver(up, { cache })('eu/EE');
+    expect([...kept.keys()].sort()).toEqual(['eu/EE', 'eu/list-of-lists']);
+
+    const down = publishers(new Map());
+    const second = await routeOver(down, { cache })('eu/EE');
+    expect(second.status).toBe(200);
+    expect(new Uint8Array(await second.arrayBuffer())).toEqual(estonia);
+
+    kept.set('eu/EE', new TextEncoder().encode('<not-a-list/>'));
+    expect((await routeOver(down, { cache })('eu/EE')).status).toBe(502);
+  });
+});
+
+describe('a newer set of publishers', () => {
+  const pivot = (n: number) => `https://ec.europa.eu/tools/lotl/eu-lotl-pivot-${n}.xml`;
+
+  test('is followed through the pivot files in the Commission’s directory, which it then serves', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const pivotFile = await writeTestList({
+      signer: publisher,
+      territory: 'EU',
+      sequence: 401,
+      pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [newer.certificate] }],
+    });
+    const network = publishers(
+      new Map([
+        [
+          LOTL,
+          await listOfLists({ signer: newer, schemeInformationUris: [pivot(401), PINNED_JOURNAL] }),
+        ],
+        [pivot(401), pivotFile],
+      ]),
+    );
+    const get = routeOver(network);
+    expect((await get('eu/list-of-lists')).status).toBe(200);
+    const served = await get('eu/pivot-401');
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(pivotFile);
+    expect(network.asked).toEqual([LOTL, pivot(401)]);
+  });
+
+  test('a pivot file outside the Commission’s directory is never fetched', async () => {
+    const newer = await createTestListSigner('Newer publisher');
+    const elsewhere = 'https://elsewhere.example/eu-lotl-pivot-401.xml';
+    const network = publishers(
+      new Map([
+        [
+          LOTL,
+          await listOfLists({ signer: newer, schemeInformationUris: [elsewhere, PINNED_JOURNAL] }),
+        ],
+      ]),
+    );
+    expect((await routeOver(network)('eu/list-of-lists')).status).toBe(502);
+    expect(network.asked).toEqual([LOTL]);
+  });
+});
+
+describe('a page and its route', () => {
+  test('trust a signer through a list fetched by name', async () => {
+    const network = publishers(
+      new Map([
+        [LOTL, await listOfLists()],
+        [ESTONIA, await estonianList()],
+      ]),
+    );
+    const get = routeOver(network);
+    const trust = euTrustedLists({
+      fetch: async (list) => {
+        const response = await get(list);
+        if (!response.ok) throw new Error(`${list}: ${response.status}`);
+        return new Uint8Array(await response.arrayBuffer());
+      },
+      publishers: [publisher.certificate],
+    });
+    const cms = await buildDetachedCms({
+      digest: new Uint8Array(32).fill(7),
+      hash: 'sha256',
+      profile: 'cades-b',
+      signer: { ...signer, certificateChain: [signer.certificate, authority.certificate] },
+    });
+    const verdict = await validateChain(cms, trust);
+    expect(verdict.status).toBe('trusted');
+    expect(verdict.trustedThrough).toMatchObject({ country: 'EE', provider: 'Estonian provider' });
+  });
+});
+
+describe('publisherFetch', () => {
+  test('fetches each list from its publisher, for a snapshot on the server', async () => {
+    const network = publishers(
+      new Map([
+        [LOTL, await listOfLists()],
+        [ESTONIA, await estonianList()],
+      ]),
+    );
+    const snapshot = await readEuTrustedLists({
+      fetch: publisherFetch({
+        fetch: network.fetch,
+        lookup: null,
+        publishers: [publisher.certificate],
+      }),
+      publishers: [publisher.certificate],
+    });
+    expect(snapshot.lists.map((list) => list.list)).toEqual(['eu/list-of-lists', 'eu/EE']);
+    expect(snapshot.failed).toEqual([]);
+    expect(network.asked).toEqual([LOTL, ESTONIA]);
+  });
+
+  test('returns what the publisher sent, for the caller to check', async () => {
+    const network = publishers(
+      new Map([
+        [LOTL, await listOfLists()],
+        [ESTONIA, new TextEncoder().encode('<not-a-list/>')],
+      ]),
+    );
+    const snapshot = await readEuTrustedLists({
+      fetch: publisherFetch({
+        fetch: network.fetch,
+        lookup: null,
+        publishers: [publisher.certificate],
+      }),
+      publishers: [publisher.certificate],
+    });
+    expect(snapshot.failed).toMatchObject([{ list: 'eu/EE', reason: 'not-understood' }]);
+  });
+});
