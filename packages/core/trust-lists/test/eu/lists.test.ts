@@ -517,20 +517,35 @@ describe('a national list', () => {
     expect(await reason(checkNationalList(list, lotl, 'AT', NOW))).toBe('not-understood');
   });
 
-  test('a record with a critical extension this reader does not know is marked, not dropped', async () => {
-    const record = await readList(
-      await writeTestList({
-        signer: national,
-        territory: 'AT',
-        services: [service()],
-        extensions:
-          '<tsl:Extension Critical="true"><x:Unknown xmlns:x="urn:example:unknown">1</x:Unknown></tsl:Extension>',
-      }),
-      { list: 'eu/AT', type: NATIONAL_LIST_TYPE, territory: 'AT', signers: [national.certificate] },
-      NOW,
-    );
-    expect(record.services[0]!.records[0]!.notUnderstood).toEqual(['Unknown']);
-  });
+  test.each([
+    ['Critical="true"', ['Unknown']],
+    ['Critical="1"', ['Unknown']],
+    ['Critical=" true "', ['Unknown']],
+    ['Critical="yes"', ['Unknown']],
+    ['Critical="false"', []],
+    ['Critical="0"', []],
+    ['', []],
+  ])(
+    'an extension this reader does not know, with %s, marks the record when critical',
+    async (flag, notUnderstood) => {
+      const record = await readList(
+        await writeTestList({
+          signer: national,
+          territory: 'AT',
+          services: [service()],
+          extensions: `<tsl:Extension ${flag}><x:Unknown xmlns:x="urn:example:unknown">1</x:Unknown></tsl:Extension>`,
+        }),
+        {
+          list: 'eu/AT',
+          type: NATIONAL_LIST_TYPE,
+          territory: 'AT',
+          signers: [national.certificate],
+        },
+        NOW,
+      );
+      expect(record.services[0]!.records[0]!.notUnderstood).toEqual(notUnderstood);
+    },
+  );
 
   const QC_WITH_QSCD = 'http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCWithQSCD';
   /** A Qualifications extension with one qualifier, over `criterion`. */

@@ -189,6 +189,17 @@ function pointersOf(information: XmlElement): TrustListPointer[] {
   return pointers;
 }
 
+/**
+ * Whether an extension's `Critical` says it is, as XML Schema reads a boolean: `true` or `1`,
+ * with white space around it collapsed. Left out, it isn't; a value that is no boolean at all is
+ * read as critical, so that a record isn't counted on a flag that can't be read.
+ */
+function isCritical(text: string | null): boolean {
+  if (text === null) return false;
+  const flag = text.trim();
+  return flag !== 'false' && flag !== '0';
+}
+
 function servicesOf(root: XmlElement): TrustServiceRecord[] {
   const providers = optional(root, TSL, 'TrustServiceProviderList');
   if (!providers) return [];
@@ -229,7 +240,7 @@ function statusRecordOf(element: XmlElement): TrustServiceStatusRecord {
   let expiredCertsRevocationInfo: string | null = null;
   const extensions = optional(element, TSL, 'ServiceInformationExtensions');
   for (const extension of extensions ? childrenNamed(extensions, TSL, 'Extension') : []) {
-    const critical = attributeOf(extension, 'Critical') === 'true';
+    const critical = isCritical(attributeOf(extension, 'Critical'));
     const contents = elementChildren(extension);
     if (contents.length !== 1) {
       if (critical) notUnderstood.push('Extension');
