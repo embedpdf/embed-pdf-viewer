@@ -61,8 +61,10 @@ export function euBook(options: EuBookOptions): ListBook {
   };
 
   const refresh = async (list: string, state: ListState, check: Check): Promise<void> => {
+    let checked = false;
     if (!state.cacheRead) {
       state.cacheRead = true;
+      checked = true;
       const copy = await options.cache.read(list).catch(() => null);
       if (copy) {
         // A kept copy is checked again like any other: where the bytes come from doesn't matter.
@@ -73,10 +75,17 @@ export function euBook(options: EuBookOptions): ListBook {
     }
     state.askedAt = Date.now();
     const now = new Date().toISOString();
+    if (state.held && !checked) {
+      // The copy held is checked again first, against what it is checked against now. One that
+      // no longer checks is dropped: it is not used, and it keeps no list out for being older.
+      const copy = state.held.copy;
+      const record = await check(copy.bytes, copy.refreshedAt).catch(() => null);
+      state.held = record ? { record, copy } : null;
+    }
     const held = state.held;
     try {
       if (held && (await digestOf(list)) === held.record.sha256) {
-        // The list hasn't changed: the copy held is current as of now.
+        // The list hasn't changed: the copy held, checked again just now, is current as of now.
         await adopt(
           state,
           { ...held.copy, refreshedAt: now },

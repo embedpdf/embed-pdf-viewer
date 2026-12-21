@@ -276,6 +276,61 @@ describe('a list of lists that drops the certificate a kept list was signed with
   });
 });
 
+describe('a kept list that no longer checks', () => {
+  // A list of lists that says Estonia's list is now of another kind: the list kept, unchanged,
+  // is no longer what it describes.
+  const OTHER_TYPE = 'http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUother';
+
+  test('is dropped when it hasn’t changed since', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const estonia = await estonianList(1, [authority.certificate]);
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', estonia],
+      ]),
+    );
+    const port = euTrustedLists({ ...server, cache: noCache });
+    expect(await trusts(port, signer)).toBe(true);
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await lotl({ sequence: 2, type: OTHER_TYPE })],
+        ['eu/EE', estonia],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, signer)).toBe(false);
+  });
+
+  test('keeps no newer list out for being older', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(999, [authority.certificate])],
+      ]),
+    );
+    const port = euTrustedLists({ ...server, cache: noCache });
+    expect(await trusts(port, signer)).toBe(true);
+    const replacement = await writeTestList({
+      signer: national,
+      territory: 'EE',
+      sequence: 5,
+      services: [service(other.certificate)],
+      edit: (xml) => xml.replace(NATIONAL_LIST_TYPE, OTHER_TYPE),
+    });
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await lotl({ sequence: 2, type: OTHER_TYPE })],
+        ['eu/EE', replacement],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, signer)).toBe(false);
+    expect(await trusts(port, otherSigner)).toBe(true);
+  });
+});
+
 describe('the cache', () => {
   test('lets a second page check without fetching', async () => {
     const cache = memoryTrustListCache();
