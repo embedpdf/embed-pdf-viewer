@@ -187,6 +187,13 @@ describe('the list of lists', () => {
     expect(await reason(check(list))).toBe('not-understood');
   });
 
+  test.each([
+    ['another XML document', '<x/>'],
+    ['no XML at all', 'not a list'],
+  ])('%s is not understood', async (_, text) => {
+    expect(await reason(check(new TextEncoder().encode(text)))).toBe('not-understood');
+  });
+
   test('a list of lists that says it is a national list is not authentic', async () => {
     const list = await listOfLists({
       edit: (xml) =>
