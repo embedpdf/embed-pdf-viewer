@@ -120,7 +120,7 @@ export function pivotAddress(uris: readonly string[], sequence: number): string 
  */
 export async function checkNationalList(
   bytes: Uint8Array,
-  listOfLists: TrustListRecord,
+  listOfLists: Pick<TrustListRecord, 'pointers'>,
   territory: string,
   refreshedAt: string,
 ): Promise<TrustListRecord> {

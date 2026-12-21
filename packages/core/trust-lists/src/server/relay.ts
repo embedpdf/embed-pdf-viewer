@@ -2,7 +2,8 @@
  * What the route serves: the European Union's lists by name, fetched from the addresses a
  * checked list of lists gives, checked as a page checks them, and refreshed on a schedule of
  * the relay's own. The last good list is served when a newer one can't be had, and a list is
- * never replaced by an older one.
+ * never replaced by an older one. Of a checked list it keeps the bytes and the few facts it
+ * reads, never the whole record.
  */
 import { sha256Of } from '../bytes';
 import { checkListOfLists, checkNationalList } from '../eu/check';
@@ -31,12 +32,35 @@ export interface RelayOptions extends PublicFetchOptions {
   cache: TrustListRouteCache | null;
 }
 
+/**
+ * What the relay reads of a list it checked: how new it is, and, for the list of lists, where
+ * the others are. Empty `pointers` and `schemeInformationUris` for any other list.
+ */
+export type KeptFacts = Pick<
+  TrustListRecord,
+  'sequence' | 'issuedAt' | 'pointers' | 'schemeInformationUris'
+>;
+
 interface Held {
   bytes: Uint8Array;
   /** Null for a pivot file asked for on its own, which the page checks against the set before it. */
-  record: TrustListRecord | null;
+  facts: KeptFacts | null;
   /** When it was fetched (ms). */
   fetchedAt: number;
+}
+
+/**
+ * The facts the relay keeps of `record`. They are copied, so that no string of them keeps the
+ * text the list was read from.
+ */
+export function keptFactsOf(record: TrustListRecord): KeptFacts {
+  const listOfLists = record.list === LIST_OF_LISTS;
+  return structuredClone({
+    sequence: record.sequence,
+    issuedAt: record.issuedAt,
+    pointers: listOfLists ? record.pointers : [],
+    schemeInformationUris: listOfLists ? record.schemeInformationUris : [],
+  });
 }
 
 export interface Relay {
@@ -66,7 +90,7 @@ export function createRelay(options: RelayOptions): Relay {
     const kept = held.get(name) ?? (await fromCache(name));
     try {
       const fresh = await fetchAndCheck(name);
-      if (kept?.record && fresh.record && isOlderList(fresh.record, kept.record)) {
+      if (kept?.facts && fresh.facts && isOlderList(fresh.facts, kept.facts)) {
         // A publisher serving an older list than the relay has seen: keep the newer.
         kept.fetchedAt = Date.now();
         return kept;
@@ -91,7 +115,7 @@ export function createRelay(options: RelayOptions): Relay {
     const bytes = await Promise.resolve(options.cache.get(name)).catch(() => null);
     if (!bytes) return null;
     try {
-      return { bytes, record: await check(name, bytes), fetchedAt: 0 };
+      return { bytes, facts: await check(name, bytes), fetchedAt: 0 };
     } catch {
       return null;
     }
@@ -100,7 +124,7 @@ export function createRelay(options: RelayOptions): Relay {
   const fetchAndCheck = async (name: string): Promise<Held> => {
     const bytes = await fetchPublic(await addressOf(name), options);
     try {
-      return { bytes, record: await check(name, bytes), fetchedAt: Date.now() };
+      return { bytes, facts: await check(name, bytes), fetchedAt: Date.now() };
     } catch (error) {
       throw new RelayRefusal(
         502,
@@ -111,7 +135,7 @@ export function createRelay(options: RelayOptions): Relay {
   };
 
   /** Check `bytes` as the list `name` asks for, as a page will. Null for a pivot file. */
-  const check = async (name: string, bytes: Uint8Array): Promise<TrustListRecord | null> => {
+  const check = async (name: string, bytes: Uint8Array): Promise<KeptFacts | null> => {
     const asked = parseListName(name)!;
     const now = new Date().toISOString();
     if (asked.kind === 'list-of-lists') {
@@ -130,13 +154,13 @@ export function createRelay(options: RelayOptions): Relay {
       });
       // The pivot files the list was checked through passed their own check on the way.
       for (const [pivot, pivotBytes] of pivots) {
-        held.set(pivot, { bytes: pivotBytes, record: null, fetchedAt: Date.now() });
+        held.set(pivot, { bytes: pivotBytes, facts: null, fetchedAt: Date.now() });
       }
-      return record;
+      return keptFactsOf(record);
     }
     const listOfLists = await checkedListOfLists();
     if (asked.kind === 'territory') {
-      return checkNationalList(bytes, listOfLists, asked.territory, now);
+      return keptFactsOf(await checkNationalList(bytes, listOfLists, asked.territory, now));
     }
     // A pivot file asked for on its own: the page checks its signature against the set before
     // it. Here it must be a list of lists with the number its name says.
@@ -146,9 +170,9 @@ export function createRelay(options: RelayOptions): Relay {
     return null;
   };
 
-  const checkedListOfLists = async (): Promise<TrustListRecord> => {
-    const { record } = await list(LIST_OF_LISTS);
-    return record!;
+  const checkedListOfLists = async (): Promise<KeptFacts> => {
+    const { facts } = await list(LIST_OF_LISTS);
+    return facts!;
   };
 
   const addressOf = async (name: string): Promise<string> => {
