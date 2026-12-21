@@ -59,15 +59,15 @@ export interface DocumentCoverage {
  */
 export interface DocumentVerdict {
   /** The worst `summary`: what the file a save would write says. */
-  readonly summary: Summary;
+  readonly summary: SignatureVerdict['summary'];
   /** The worst `persistedSummary`: what the loaded file says. */
-  readonly persistedSummary: Summary;
+  readonly persistedSummary: SignatureVerdict['summary'];
   /**
    * The worst `shownSummary`: the answer to show. It says what the answer to show of the worst
    * signature says, so it never reads better than the loaded file, and is `invalid` only when
    * some signature's is.
    */
-  readonly shownSummary: Summary;
+  readonly shownSummary: SignatureVerdict['summary'];
   /**
    * A save would invalidate the document: `summary` is `invalid` and `persistedSummary` isn't.
    * Derived from the two summaries, as a signature's is.
