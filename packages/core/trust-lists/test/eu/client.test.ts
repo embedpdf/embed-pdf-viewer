@@ -84,13 +84,13 @@ async function relay(files: Map<string, Uint8Array>) {
   };
 }
 
-const trusts = async (port: TrustPort, who: TestSigner) =>
+const trusts = async (port: TrustPort, who: TestSigner, check: object = {}) =>
   (
     await port.trustAnchors!({
       use: 'signatures',
       at: new Date().toISOString(),
       atKind: 'now',
-      check: {},
+      check,
       certificate: who.certificate,
       candidates: [],
     })
@@ -136,6 +136,28 @@ describe('a kept list', () => {
       ]),
     );
     vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, otherSigner)).toBe(true);
+  });
+
+  test('answers one check from one version, also when a newer one lands during it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const first = new Map([
+      ['eu/list-of-lists', await lotl()],
+      ['eu/EE', await estonianList(1, [authority.certificate])],
+    ]);
+    const server = await relay(first);
+    const port = euTrustedLists(server);
+    const check = {};
+    expect(await trusts(port, otherSigner, check)).toBe(false);
+
+    await server.serve(
+      new Map([
+        ...first,
+        ['eu/EE', await estonianList(2, [authority.certificate, other.certificate])],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, otherSigner, check)).toBe(false);
     expect(await trusts(port, otherSigner)).toBe(true);
   });
 

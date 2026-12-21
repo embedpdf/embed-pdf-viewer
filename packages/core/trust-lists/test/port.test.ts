@@ -145,7 +145,7 @@ describe('which list a check loads', () => {
     expect(answer.anchors).toEqual([]);
     expect(answer.missing).toEqual([
       {
-        source: { kind: 'other', name: 'EU trusted list (EE)' },
+        source: { kind: 'trust-list', name: 'EU trusted list (EE)', list: 'eu/EE' },
         reason: 'not-loaded',
         detail: 'EE is not among the countries loaded',
       },
@@ -410,14 +410,18 @@ describe('a list past its next update', () => {
     const answer = await askFor(await outOfDatePort(), { certificate: signer.certificate });
     expect(answer.anchors).toEqual([]);
     expect(answer.missing).toMatchObject([
-      { source: { kind: 'other', name: 'EU trusted list (EE)' }, reason: 'out-of-date' },
+      {
+        source: { kind: 'trust-list', name: 'EU trusted list (EE)', list: 'eu/EE' },
+        reason: 'out-of-date',
+      },
     ]);
   });
 
-  test('is a gap by default, also for a time before its next update', async () => {
+  test('is a gap by default, also for a time a timestamp proves before its next update', async () => {
     const answer = await askFor(await outOfDatePort(), {
       certificate: signer.certificate,
       at: iso(Date.now() - 1.5 * 3600 * 1000),
+      atKind: 'timestamp',
     });
     expect(answer.anchors).toEqual([]);
     expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
@@ -431,10 +435,21 @@ describe('a list past its next update', () => {
     expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
   });
 
-  test('allowed, counts for a time before its next update, up to that update', async () => {
+  test('allowed, still a gap for an earlier time no timestamp proves', async () => {
     const answer = await askFor(await outOfDatePort({ outOfDateAllowed: true }), {
       certificate: signer.certificate,
       at: iso(Date.now() - 1.5 * 3600 * 1000),
+      atKind: 'now',
+    });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
+  });
+
+  test('allowed, counts for a time a timestamp proves before its next update, up to it', async () => {
+    const answer = await askFor(await outOfDatePort({ outOfDateAllowed: true }), {
+      certificate: signer.certificate,
+      at: iso(Date.now() - 1.5 * 3600 * 1000),
+      atKind: 'timestamp',
     });
     expect(answer.anchors).toHaveLength(1);
     const until = answer.anchors[0]!.periods![0]!.until!;
@@ -466,10 +481,14 @@ describe('a list past its next update', () => {
     const answer = await askFor(port, {
       certificate: signer.certificate,
       at: iso(issued + 60 * 1000),
+      atKind: 'timestamp',
     });
     expect(answer.anchors).toEqual([]);
     expect(answer.missing).toMatchObject([
-      { source: { kind: 'other', name: 'EU list of trusted lists' }, reason: 'out-of-date' },
+      {
+        source: { kind: 'trust-list', name: 'EU list of trusted lists', list: 'eu/list-of-lists' },
+        reason: 'out-of-date',
+      },
     ]);
   });
 });
@@ -521,7 +540,7 @@ describe('a relay that answers wrongly', () => {
     const result = await answerFor(answer as () => Promise<Uint8Array>);
     expect(result.anchors).toEqual([]);
     expect(result.missing).toMatchObject([
-      { source: { kind: 'other', name: 'EU trusted list (EE)' }, reason },
+      { source: { kind: 'trust-list', name: 'EU trusted list (EE)', list: 'eu/EE' }, reason },
     ]);
   });
 });
