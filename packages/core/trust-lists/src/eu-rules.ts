@@ -23,9 +23,13 @@ const FOR_SEALS = `${SERVICE_INFORMATION}ForeSeals`;
  */
 export const REGULATION_APPLIES_FROM = '2016-06-30T22:00:00.000Z';
 
-/** The statuses under the Directive that say supervision or accreditation ended. */
-const ENDED = new Set(
-  ['supervisionceased', 'supervisionrevoked', 'accreditationceased', 'accreditationrevoked'].map(
+/**
+ * The statuses under the Directive that count: under supervision, in cessation of supervision,
+ * and accredited. Any other, one that says supervision or accreditation ended, a later status or
+ * one this code doesn't know, doesn't.
+ */
+const COUNTED_BEFORE_REGULATION = new Set(
+  ['undersupervision', 'supervisionincessation', 'accredited'].map(
     (status) => `${STATUS}${status}`,
   ),
 );
@@ -67,8 +71,8 @@ export function countingRecords(service: TrustServiceRecord): CountingRecord[] {
 
 /**
  * A record of a service that issues qualified certificates vouches for signers: before the
- * Regulation applied, unless its status says supervision or accreditation ended; after, when it
- * is granted and says it is for signatures or for seals. A record in force on both sides of
+ * Regulation applied, when its status is one the Directive's rules count; after, when it is
+ * granted and says it is for signatures or for seals. A record in force on both sides of
  * that moment counts for each side by that side's rule.
  */
 function certificateServicePeriods(
@@ -77,7 +81,7 @@ function certificateServicePeriods(
 ): Period[] {
   const periods: Period[] = [];
   const cutoff = REGULATION_APPLIES_FROM;
-  if (record.from < cutoff && !ENDED.has(record.status)) {
+  if (record.from < cutoff && COUNTED_BEFORE_REGULATION.has(record.status)) {
     periods.push({ from: record.from, until: until !== null && until < cutoff ? until : cutoff });
   }
   const forSigning =
@@ -85,10 +89,6 @@ function certificateServicePeriods(
     record.additionalInformation.includes(FOR_SEALS);
   if ((until === null || until > cutoff) && record.status === GRANTED && forSigning) {
     periods.push({ from: record.from > cutoff ? record.from : cutoff, until });
-  }
-  // A record that counts on both sides is one period.
-  if (periods.length === 2 && periods[0]!.until === periods[1]!.from) {
-    return [{ from: periods[0]!.from, until: periods[1]!.until }];
   }
   return periods;
 }
