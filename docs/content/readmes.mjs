@@ -48,6 +48,7 @@ export const READMES = {
   '@embedpdf/core-signature': { page: 'engine/forms/signatures' },
   '@embedpdf/core-stage': { near: 'headless/viewing/stage' },
   '@embedpdf/core-text': { near: 'headless/documents/fonts' },
+  '@embedpdf/core-trust-lists': { page: 'engine/forms/trust-lists' },
   '@embedpdf/core-ui': { near: 'headless/ui/toolbar' },
 
   // ── packages/plugin ──
