@@ -83,8 +83,11 @@ them (`countries`, [below](#which-lists-a-check-loads)).
 | `refreshSeconds` | How often a list it holds is fetched again.                                                                                                                                                             | 3600                      |
 | `publishers`     | More certificates (DER) allowed to sign the list of lists, see [Publishers](#publishers).                                                                                                               | None                      |
 | `cache`          | Where it also keeps each list it checked, by name: `{ get(key), set(key, bytes) }`. A process that starts while a publisher is down serves the copy from there, checked again.                          | None                      |
+| `onRefusal`      | Told each refusal, `{ list, status, reason, detail }`, with what went wrong in `detail`, for your server's logs.                                                                                        | None                      |
 
-It answers `200` with the list (or the digest as text), and otherwise JSON `{ reason, message }`:
+It answers `200` with the list (or the digest as text), and otherwise JSON `{ reason, message }`.
+The message is the same for every refusal of one reason: a publisher's status, a connection
+error or why a list failed its check reach only `onRefusal`.
 
 | Status | `reason`          | When                                                             |
 | :----- | :---------------- | :--------------------------------------------------------------- |
