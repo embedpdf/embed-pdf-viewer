@@ -1107,16 +1107,14 @@ moment. It is the latest the document can have been signed.
 
 ### The time a signature is judged at
 
-A certificate is good for a while: it expires, and its issuer can withdraw it. What counts for
-a signature is whether the certificate was good when it signed, and a timestamp you trust
-proves when that was. So each certificate is judged at the earliest trusted timestamp that
-covers what it signed, as Acrobat judges it:
+By default, a signer is checked at the earliest trusted timestamp that covers the
+signature. This can be its own timestamp, a later [document timestamp](#document-timestamps)
+or a later timestamped signature that covers the entire earlier revision. For that last
+case, the file must contain enough evidence to verify the later signer and timestamp.
 
-- **A signer's certificate**, at the signature's own timestamp or at a
-  [document timestamp](#document-timestamps) added after it, whichever is earlier.
-- **A timestamp authority's certificate**, at a document timestamp added after its token. The
-  last timestamp in the file has nothing after it, so its authority is judged now.
-- **With no trusted timestamp to go by**, now.
+A timestamp cannot prove its own age. Its authority is checked at the earliest time
+another timestamp proves the token existed. Without a trusted time, the check uses
+the current date.
 
 A signature whose signer's certificate has expired since still reads `'valid'`, when a
 timestamp you trust shows it was signed in time. Without one it is judged now, and reads
@@ -1232,7 +1230,7 @@ longTerm.documentTimestampedAt; // '2026-11-14T21:29:30.387Z'
 | Field                   | What it is                                                                                                                                                                                                                                       |
 | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enabled`               | A timestamp you trust covers the signature, its signer was trusted then, and the file holds a good answer for every certificate: the signer's and the timestamp authority's. What Acrobat calls "LTV enabled".                                   |
-| `provenAt`              | The time the signature is proven to have existed by, which it is judged at: the earliest timestamp you trust that covers the signature, its own or a document timestamp added after it. `null` when there is none.                               |
+| `provenAt`              | The earliest trusted time covering the signature, or `null` when there is none.                                                                                                                                                                  |
 | `expiresAt`             | When the proof the file carries by itself runs out: the day the certificate of the last timestamp covering the signature expires. The signature doesn't become invalid then; the proof of when it was made gets weaker. `null` when not enabled. |
 | `documentTimestampedAt` | The time of the last document timestamp you trust that was added after the signature, or `null` when none covers it.                                                                                                                             |
 | `missing`               | What stands in the way, one entry per certificate: its name in `certificate` and a `reason`, as in [All or nothing](#all-or-nothing). Empty when enabled.                                                                                        |

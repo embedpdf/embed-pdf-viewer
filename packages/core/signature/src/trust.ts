@@ -273,8 +273,15 @@ export async function validateTimestampAuthority(input: {
     at: timeOf(at),
     atKind: at.kind,
     use: 'timestamps',
+    stampedAt: genTime,
     checks: input.checks ?? new SignatureChecks(),
     refusal: () => {
+      if (at.kind === 'timestamp' && genTime > timeOf(at)) {
+        return {
+          problem: 'outside-dates',
+          reason: 'the token is dated after the proof that covers it',
+        };
+      }
       const purpose = timestampingPurposeProblem(authority);
       if (purpose) return { problem: 'not-for-timestamping', reason: purpose };
       if (!validAt(authority, genTime)) {
@@ -409,6 +416,8 @@ async function judgeCertificate(input: {
   at: Date;
   atKind: TrustRequest['atKind'];
   use: TrustUse;
+  /** A timestamp service must also have counted when it issued the token. */
+  stampedAt?: Date;
   /** Checks already made in the same validation, and how many more may be. */
   checks: SignatureChecks;
   /** Why the certificate can't be trusted whatever the anchors say, or null. */
@@ -487,9 +496,25 @@ async function judgeCertificate(input: {
         failures.push(attempt);
         continue;
       }
-      const outside =
+      let outside =
         limitProblem(anchor, attempt.chain, use, at) ??
         passedLimitProblem(listedByKey, attempt.chain, use, at);
+      const issued = input.stampedAt;
+      if (!outside && issued) {
+        // A list can have separate records at issuance and validation. The same DER
+        // anchor must vouch for this path under all the limits of a record at each date.
+        const records = listedByKey.get(publicKeyOf(certificate))!;
+        if (
+          !records.some(
+            (record) =>
+              bytesEqual(record.certificate, anchor.certificate) &&
+              !limitProblem(record, attempt.chain, use, issued),
+          )
+        ) {
+          outside = limitProblem(anchor, attempt.chain, use, issued);
+        }
+        outside ??= passedLimitProblem(listedByKey, attempt.chain, use, issued);
+      }
       if (outside) {
         failures.push({ held: false, problem: 'outside-limits', reason: outside });
         continue;

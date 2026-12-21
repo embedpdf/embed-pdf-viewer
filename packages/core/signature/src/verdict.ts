@@ -243,13 +243,10 @@ export interface ValidateSignaturesOptions {
   trust?: TrustPort | null;
   /**
    * When certificates are judged. By default, and with `{ kind: 'earliest-timestamp' }`, each
-   * certificate is judged at the earliest trusted timestamp that covers what it signed: a
-   * signer's at its signature's own timestamp or at a document timestamp added later, a
-   * timestamp authority's at a document timestamp added later, and now when there is none.
-   * That is the time a reader such as Acrobat judges at: a certificate that expired or was
-   * withdrawn after it signed was still good when it signed. `{ kind: 'now' }` judges every
-   * certificate as of now. Revocation is judged at the same time, from the answers the file
-   * holds.
+   * certificate is judged at the earliest trusted timestamp covering what it signed.
+   * A later document timestamp or a verified timestamped signature can cover an earlier
+   * revision. A timestamp cannot establish its own age. Without proof, or with
+   * `{ kind: 'now' }`, certificates are judged as of now.
    */
   validationTime?: ValidationTime | { kind: 'earliest-timestamp' };
   /**
