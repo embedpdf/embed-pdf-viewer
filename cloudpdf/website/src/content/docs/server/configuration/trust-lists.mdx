@@ -37,13 +37,15 @@ makes the server call addresses outside your network.
 ## What it does
 
 - **It answers by name, never by address.** A request can't name an address. The server takes
-  the address of the list of lists from the European Commission, each country's from a list of
-  lists whose signature it checked, and a file the list of lists names as an older signer's from
-  the Commission's own directory.
-- **It calls public addresses only**, also after a redirect. It gives a publisher 30 seconds to
-  answer and reads at most 32 MiB of a list.
+  each country's address from a list of lists whose signature it checked, a file the list of
+  lists names as an older signer's from that list's own directory, and the list of lists itself
+  from where the last one that checked says it is: at first, the European Commission's address.
+- **It calls public addresses only**, also after a redirect, and connects to the address it
+  checked, so a name can't lead it somewhere else in between. It gives a publisher 30 seconds to
+  answer and reads at most 16 MiB of a list.
 - **It checks each list as the page will.** It keeps the last good one, never gives one up for an
-  older one, and fetches each list it holds again once an hour.
+  older one, and fetches each list it holds again once an hour. A list it couldn't get, it asks
+  for again after a minute, not on every request.
 - **It learns which lists are asked for**, and so which countries the signers and timestamp
   authorities your users check are from. It never sees a certificate, a signature or a document.
 
@@ -51,6 +53,12 @@ It answers as the route on [Trusted lists](/docs/engine/forms/trust-lists#fetch-
 `200` with the list, or with the list's SHA-256 as text for a name that ends in `.sha256`, and
 otherwise a status with JSON `{ reason, message }`. A list it holds a good copy of is served
 instead of a refusal.
+
+The message says only the reason, in the same words each time. What went wrong, such as a
+publisher's status, a connection error or why a list failed its check, goes to the server's log
+as `trust list refused`, with the list, the status, the reason and the detail: at `warn` when the
+publisher or its list is at fault (a `5xx`), and at `info` for a request the route can't answer
+(a `4xx`).
 
 ## Who may call it
 
@@ -68,8 +76,9 @@ A page on another origin reaches the route as it reaches the rest of the server:
 
 ## Where it calls
 
-The list of lists comes from `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, and each country's
-list from the address the list of lists gives for it, on each member state's own server. A
+The list of lists comes from `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, or from where a
+newer one that checked says it now is, and each country's list from the address the list of
+lists gives for it, on each member state's own server. A
 firewall that limits where the server may call has to allow them. A list the server can't reach
 reads as a gap in the page, for the signers whose list it is, and never fails a check.
 
@@ -81,9 +90,10 @@ reads as a gap in the page, for the signers whose list it is, and never fails a 
 ## With several instances
 
 Each instance fetches the lists and keeps them in its own memory: at most one fetch of each list
-an hour per instance. Once pages have asked for every country's list, that is about 35 MiB per
-instance at the lists' sizes today, nearly all of it the lists themselves. A page that asks for a
-few countries costs far less. Nothing is shared between instances, and nothing is
-written to your database or your storage. An instance that starts while a publisher is down answers that list
-with an error until the publisher is back. A page that kept the list keeps using it until its
-next update is due.
+an hour per instance, and one a minute of a list it couldn't get. Once pages have asked for
+every country's list, that is about 35 MiB per instance at the lists' sizes today, nearly all of
+it the lists themselves. A page that asks for a few countries costs far less. Nothing is shared
+between instances, and nothing is written to your database or your storage. An instance that
+starts while a publisher is down answers that list with an error, and asks again each minute
+until the publisher answers. A page that kept the list keeps using it until its next update is
+due.
