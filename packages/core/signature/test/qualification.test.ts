@@ -1,0 +1,569 @@
+/**
+ * Qualified status as the verdict gives it: a source's answer about the certificate or the
+ * timestamp authority, and the signature's own conclusion from it and from both summaries. The
+ * EU's procedure that answers is tested where it lives, with the lists.
+ */
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createLocalEngine } from '@embedpdf/engine';
+import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+
+import { combineTrust, qualificationFor } from '../src/anchors';
+import {
+  createTestCertificateAuthority,
+  createTestSigner,
+  createTestTimestampAuthority,
+  sign,
+  validateCertificatePath,
+  validateSignatures,
+  type AuthorityQualificationAnswer,
+  type QualificationAnswer,
+  type QualificationRequest,
+  type QualifiedStatus,
+  type SignerQualificationAnswer,
+  type TestSigner,
+  type TrustPort,
+  type TrustSource,
+} from '../src/index';
+import {
+  agreedQualification,
+  signatureQualificationOf,
+  timestampQualificationOf,
+} from '../src/qualification';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixtures = resolve(here, '..', '..', '..', 'engine', 'main', 'test', 'fixtures');
+const FIELD = { kind: 'fqn', name: 'sig' } as const;
+const AT = '2025-03-01T10:00:00.000Z';
+const ISSUED = '2024-01-01T00:00:00.000Z';
+
+const service = (name: string): TrustSource => ({
+  kind: 'eu-trusted-list',
+  name,
+  country: 'EE',
+  provider: 'Test provider',
+  service: name,
+  serviceType: 'http://uri.etsi.org/TrstSvc/Svctype/CA/QC',
+  publisherChecked: true,
+  issuedAt: '2025-01-01T00:00:00.000Z',
+  refreshedAt: '2025-01-01T00:00:00.000Z',
+});
+
+/** A signer's answer: qualified for `kinds`, not for the others, its key in a qualified device. */
+function signerAnswer(
+  overrides: {
+    forSignatures?: QualifiedStatus;
+    forSeals?: QualifiedStatus;
+    forWebsites?: QualifiedStatus;
+    device?: QualifiedStatus | null;
+    problem?: SignerQualificationAnswer['problem'];
+    services?: TrustSource[];
+    warnings?: SignerQualificationAnswer['warnings'];
+  } = {},
+): SignerQualificationAnswer {
+  const forSignatures = overrides.forSignatures ?? 'qualified';
+  const forSeals = overrides.forSeals ?? 'not-qualified';
+  const forWebsites = overrides.forWebsites ?? 'not-qualified';
+  const kinds = { forSignatures, forSeals, forWebsites };
+  return {
+    use: 'signatures',
+    certificate: {
+      ...kinds,
+      whenJudged: { at: AT, ...kinds },
+      whenIssued: { at: ISSUED, ...kinds },
+      services: overrides.services ?? [service('Qualified certificates')],
+    },
+    device: overrides.device === undefined ? 'qualified' : overrides.device,
+    problem: overrides.problem ?? null,
+    warnings: overrides.warnings ?? [],
+    gaps: [],
+  };
+}
+
+function authorityAnswer(
+  authority: QualifiedStatus,
+  problem: AuthorityQualificationAnswer['problem'] = null,
+): AuthorityQualificationAnswer {
+  return {
+    use: 'timestamps',
+    authority,
+    whenJudged: { at: AT, authority },
+    whenStamped: { at: AT, authority },
+    services: [service('Qualified timestamps')],
+    problem,
+    warnings: [],
+    gaps: [],
+  };
+}
+
+const signerRequest: QualificationRequest = {
+  use: 'signatures',
+  at: AT,
+  certificate: new Uint8Array([1]),
+  candidates: [],
+  stampedAt: null,
+};
+
+describe("the signature's conclusion", () => {
+  test('qualified: both summaries valid, the certificate qualified for one kind, the device qualified', () => {
+    expect(signatureQualificationOf(signerAnswer(), ['valid', 'valid'])).toMatchObject({
+      signature: 'qualified',
+      kind: 'signature',
+      device: 'qualified',
+      problem: null,
+    });
+    const seal = signerAnswer({ forSignatures: 'not-qualified', forSeals: 'qualified' });
+    expect(signatureQualificationOf(seal, ['valid', 'valid'])).toMatchObject({
+      signature: 'qualified',
+      kind: 'seal',
+    });
+  });
+
+  test("invalid in either summary: not qualified, whatever the certificate's answer", () => {
+    for (const summaries of [
+      ['invalid', 'valid'],
+      ['valid', 'invalid'],
+      ['invalid', 'invalid'],
+    ] as const) {
+      expect(signatureQualificationOf(signerAnswer(), summaries)).toMatchObject({
+        signature: 'not-qualified',
+        problem: 'signature-invalid',
+        kind: 'signature',
+      });
+    }
+    const unknown = signerAnswer({ forSignatures: 'unknown', problem: 'list-inconsistent' });
+    expect(signatureQualificationOf(unknown, ['valid', 'invalid'])).toMatchObject({
+      signature: 'not-qualified',
+      problem: 'signature-invalid',
+    });
+  });
+
+  test('neither summary invalid, not both valid: undecided, for want of the signature', () => {
+    for (const summaries of [
+      ['valid-untrusted', 'valid'],
+      ['valid', 'indeterminate'],
+      ['valid-untrusted', 'valid-untrusted'],
+    ] as const) {
+      expect(signatureQualificationOf(signerAnswer(), summaries)).toMatchObject({
+        signature: 'unknown',
+        problem: 'signature-not-checked',
+      });
+    }
+  });
+
+  test("qualified for neither signatures nor seals: not qualified, for the certificate's reason", () => {
+    const none = signerAnswer({
+      forSignatures: 'not-qualified',
+      device: null,
+      problem: 'not-a-qualified-certificate',
+    });
+    expect(signatureQualificationOf(none, ['valid', 'valid'])).toMatchObject({
+      signature: 'not-qualified',
+      kind: null,
+      device: null,
+      problem: 'not-a-qualified-certificate',
+    });
+    // Qualified only for websites makes no qualified signature.
+    const website = signerAnswer({
+      forSignatures: 'not-qualified',
+      forWebsites: 'qualified',
+      device: null,
+      problem: 'not-a-qualified-certificate',
+    });
+    expect(signatureQualificationOf(website, ['valid', 'valid'])).toMatchObject({
+      signature: 'not-qualified',
+      kind: null,
+    });
+  });
+
+  test("undecided for signatures or seals, qualified for neither: undecided, for the certificate's reason", () => {
+    const undecided = signerAnswer({
+      forSignatures: 'unknown',
+      device: null,
+      problem: 'list-not-understood',
+    });
+    expect(signatureQualificationOf(undecided, ['valid', 'valid'])).toMatchObject({
+      signature: 'unknown',
+      kind: null,
+      problem: 'list-not-understood',
+    });
+    const seals = signerAnswer({
+      forSignatures: 'not-qualified',
+      forSeals: 'unknown',
+      device: null,
+      problem: 'times-disagree',
+    });
+    expect(signatureQualificationOf(seals, ['valid', 'valid'])).toMatchObject({
+      signature: 'unknown',
+      problem: 'times-disagree',
+    });
+  });
+
+  test('a qualified certificate whose key was not in a qualified device: not qualified', () => {
+    const answer = signerAnswer({ device: 'not-qualified' });
+    expect(signatureQualificationOf(answer, ['valid', 'valid'])).toMatchObject({
+      signature: 'not-qualified',
+      kind: 'signature',
+      problem: 'device-not-qualified',
+    });
+    const undecided = signerAnswer({ device: 'unknown', problem: 'list-inconsistent' });
+    expect(signatureQualificationOf(undecided, ['valid', 'valid'])).toMatchObject({
+      signature: 'unknown',
+      problem: 'list-inconsistent',
+    });
+  });
+});
+
+describe("a timestamp's conclusion", () => {
+  test('qualified: a valid token from a qualified authority', () => {
+    expect(timestampQualificationOf(authorityAnswer('qualified'), 'valid')).toMatchObject({
+      timestamp: 'qualified',
+      authority: 'qualified',
+      problem: null,
+    });
+  });
+
+  test('an invalid token is not qualified; one not checked is undecided', () => {
+    expect(timestampQualificationOf(authorityAnswer('qualified'), 'invalid')).toMatchObject({
+      timestamp: 'not-qualified',
+      problem: 'signature-invalid',
+    });
+    expect(timestampQualificationOf(authorityAnswer('qualified'), 'indeterminate')).toMatchObject({
+      timestamp: 'unknown',
+      problem: 'signature-not-checked',
+    });
+  });
+
+  test("the authority's answer when it isn't qualified", () => {
+    expect(
+      timestampQualificationOf(authorityAnswer('not-qualified', 'not-listed'), 'valid'),
+    ).toMatchObject({ timestamp: 'not-qualified', problem: 'not-listed' });
+    expect(
+      timestampQualificationOf(authorityAnswer('unknown', 'times-disagree'), 'valid'),
+    ).toMatchObject({ timestamp: 'unknown', problem: 'times-disagree' });
+  });
+});
+
+describe('several sources', () => {
+  test('answers that agree count once, with every service and warning', () => {
+    const a = signerAnswer({ services: [service('one')], warnings: ['service-listed-twice'] });
+    const b = signerAnswer({
+      services: [service('two'), service('one')],
+      warnings: ['several-types'],
+    });
+    const agreed = agreedQualification(signerRequest, [a, b]);
+    expect(agreed).toMatchObject({ device: 'qualified', problem: null });
+    expect(agreed.use === 'signatures' && agreed.certificate.services.map((s) => s.name)).toEqual([
+      'one',
+      'two',
+    ]);
+    expect(agreed.warnings).toEqual(['service-listed-twice', 'several-types']);
+  });
+
+  test('two that differ decide nothing, in either order', () => {
+    const qualified = signerAnswer();
+    const not = signerAnswer({ forSignatures: 'not-qualified', device: null });
+    for (const answers of [
+      [qualified, not],
+      [not, qualified],
+    ]) {
+      expect(agreedQualification(signerRequest, answers)).toMatchObject({
+        problem: 'sources-disagree',
+        device: null,
+        certificate: { forSignatures: 'unknown', forSeals: 'unknown', forWebsites: 'unknown' },
+      });
+    }
+    // The device decides too.
+    const noDevice = signerAnswer({ device: 'not-qualified' });
+    expect(agreedQualification(signerRequest, [qualified, noDevice])).toMatchObject({
+      problem: 'sources-disagree',
+    });
+  });
+
+  test('a source without its list leaves the deciding to the others, and its gap stays', () => {
+    const gap = {
+      source: { kind: 'app', name: 'lists' } as TrustSource,
+      reason: 'not-loaded' as const,
+      detail: 'offline',
+    };
+    const unavailable: QualificationAnswer = {
+      ...signerAnswer({
+        forSignatures: 'unknown',
+        forSeals: 'unknown',
+        forWebsites: 'unknown',
+        device: null,
+        problem: 'source-unavailable',
+      }),
+      gaps: [gap],
+    };
+    const agreed = agreedQualification(signerRequest, [unavailable, signerAnswer()]);
+    expect(agreed).toMatchObject({ device: 'qualified', problem: null, gaps: [gap] });
+
+    expect(agreedQualification(signerRequest, [unavailable, unavailable])).toMatchObject({
+      problem: 'source-unavailable',
+      gaps: [gap, gap],
+    });
+    const outOfDate = {
+      ...unavailable,
+      problem: 'source-out-of-date' as const,
+      gaps: [{ ...gap, reason: 'out-of-date' as const }],
+    };
+    expect(agreedQualification(signerRequest, [outOfDate, outOfDate])).toMatchObject({
+      problem: 'source-out-of-date',
+    });
+  });
+
+  test('a source that fails, or answers the other question, is a gap', async () => {
+    const throws: TrustPort = {
+      anchors: async () => [],
+      qualification: async () => {
+        throw new Error('the lists are down');
+      },
+    };
+    expect(await qualificationFor(throws, signerRequest)).toMatchObject({
+      use: 'signatures',
+      problem: 'source-unavailable',
+      gaps: [{ source: { kind: 'app', name: 'qualification()' }, detail: 'the lists are down' }],
+    });
+    const wrong: TrustPort = {
+      anchors: async () => [],
+      qualification: async () => authorityAnswer('qualified'),
+    };
+    expect(await qualificationFor(wrong, signerRequest)).toMatchObject({
+      use: 'signatures',
+      problem: 'source-unavailable',
+    });
+    expect(await qualificationFor({ anchors: async () => [] }, signerRequest)).toBeNull();
+  });
+
+  test('combineTrust() answers only when one of its sources can', async () => {
+    const plain: TrustPort = { anchors: async () => [] };
+    expect(combineTrust(plain, plain).qualification).toBeUndefined();
+    const answering: TrustPort = {
+      anchors: async () => [],
+      qualification: async () => signerAnswer(),
+    };
+    const combined = combineTrust(plain, answering);
+    expect(await combined.qualification!(signerRequest)).toMatchObject({ device: 'qualified' });
+  });
+});
+
+describe('validateCertificatePath()', () => {
+  test('a path from the listed certificate to the one judged, at a time', async () => {
+    const authority = await createTestCertificateAuthority({ commonName: 'listed' });
+    const signer = await authority.issueSigner({ commonName: 'Ada' });
+    const now = new Date().toISOString();
+    const path = await validateCertificatePath({
+      certificate: signer.certificate,
+      anchor: authority.certificate,
+      at: now,
+    });
+    expect(path).toHaveLength(2);
+    expect(path![0]).toEqual(signer.certificate);
+    expect(path![1]).toEqual(authority.certificate);
+
+    const other = await createTestCertificateAuthority({ commonName: 'other' });
+    expect(
+      await validateCertificatePath({
+        certificate: signer.certificate,
+        anchor: other.certificate,
+        at: now,
+      }),
+    ).toBeNull();
+    // Before the certificates were issued, no path holds.
+    expect(
+      await validateCertificatePath({
+        certificate: signer.certificate,
+        anchor: authority.certificate,
+        at: '2001-01-01T00:00:00Z',
+      }),
+    ).toBeNull();
+    expect(
+      await validateCertificatePath({
+        certificate: new Uint8Array([1, 2, 3]),
+        anchor: authority.certificate,
+        at: now,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('in the verdict', () => {
+  let engine: Engine;
+  let base: Uint8Array;
+  let signer: TestSigner;
+  let opened = 0;
+
+  beforeAll(async () => {
+    engine = createLocalEngine({ runtime: { prefer: 'wasm' } });
+    base = new Uint8Array(await readFile(resolve(fixtures, 'unsigned_sigfield.pdf')));
+    signer = await createTestSigner({ commonName: 'Ada Lovelace' });
+  });
+  afterAll(async () => {
+    await engine.destroy();
+  });
+
+  async function withDocument<T>(
+    bytes: Uint8Array,
+    body: (doc: DocumentHandle) => Promise<T>,
+  ): Promise<T> {
+    const doc = await engine.open(
+      { kind: 'bytes', id: `qualification-${opened++}`, bytes },
+      { scope: ['*'] },
+    );
+    try {
+      return await body(doc);
+    } finally {
+      await doc.close();
+    }
+  }
+
+  const signedFile = () =>
+    withDocument(base, async (doc) => {
+      await sign(doc, { field: FIELD, key: signer });
+      return new Uint8Array(await doc.download());
+    });
+
+  /** Trust in the signer's own certificate, and a source that says it is qualified. */
+  function trustSaying(answer: QualificationAnswer = signerAnswer()) {
+    const requests: QualificationRequest[] = [];
+    const trust: TrustPort = {
+      anchors: async () => [signer.certificate],
+      qualification: async (request) => (requests.push(request), answer),
+    };
+    return { trust, requests };
+  }
+
+  async function addField(doc: DocumentHandle): Promise<void> {
+    const page = (await doc.pages.list()).pages[0]!;
+    await doc.forms.create({
+      kind: 'text',
+      name: 'purchase_order',
+      widgets: [{ page: page.ref, rect: { x: 40, y: 80, width: 120, height: 20 } }],
+    } as never);
+  }
+
+  test('a qualified signature, asked about its signer', async () => {
+    const { trust, requests } = trustSaying();
+    await withDocument(await signedFile(), async (doc) => {
+      const [verdict] = await validateSignatures(doc, { trust });
+      expect(verdict).toMatchObject({
+        summary: 'valid',
+        qualification: { signature: 'qualified', kind: 'signature', device: 'qualified' },
+      });
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ use: 'signatures', stampedAt: null });
+    expect(requests[0]!.certificate).toEqual(signer.certificate);
+    expect(requests[0]!.candidates.some((each) => bytesMatch(each, signer.certificate))).toBe(
+      false,
+    );
+  });
+
+  test('no source that answers: null', async () => {
+    await withDocument(await signedFile(), async (doc) => {
+      const [verdict] = await validateSignatures(doc, {
+        trust: { anchors: async () => [signer.certificate] },
+      });
+      expect(verdict!.qualification).toBeNull();
+    });
+  });
+
+  test('a signer nobody vouches for: the certificate is still judged, the signature undecided', async () => {
+    const { trust } = trustSaying();
+    await withDocument(await signedFile(), async (doc) => {
+      const [verdict] = await validateSignatures(doc, {
+        trust: { anchors: async () => [], qualification: trust.qualification! },
+      });
+      expect(verdict).toMatchObject({
+        summary: 'valid-untrusted',
+        qualification: {
+          signature: 'unknown',
+          problem: 'signature-not-checked',
+          certificate: { forSignatures: 'qualified' },
+        },
+      });
+    });
+  });
+
+  test('a save that would break a qualified signature: not qualified', async () => {
+    const { trust } = trustSaying();
+    await withDocument(await signedFile(), async (doc) => {
+      await addField(doc);
+      const [verdict] = await validateSignatures(doc, { trust, until: 'working-copy' });
+      expect(verdict).toMatchObject({
+        summary: 'invalid',
+        persistedSummary: 'valid',
+        qualification: { signature: 'not-qualified', problem: 'signature-invalid' },
+      });
+    });
+  });
+
+  test("an opened file whose signature doesn't hold: not qualified, though a save would mend it", async () => {
+    const { trust } = trustSaying();
+    const broken = await withDocument(await signedFile(), async (doc) => {
+      await addField(doc);
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(broken, async (doc) => {
+      const { fields } = await doc.forms.list();
+      await doc.forms.delete(fields.find((each) => each.name === 'purchase_order')!.ref);
+      const [verdict] = await validateSignatures(doc, { trust, until: 'working-copy' });
+      expect(verdict).toMatchObject({
+        summary: 'valid',
+        persistedSummary: 'invalid',
+        qualification: { signature: 'not-qualified', problem: 'signature-invalid' },
+      });
+    });
+  });
+
+  test('a source that fails leaves the verdict whole', async () => {
+    await withDocument(await signedFile(), async (doc) => {
+      const [verdict] = await validateSignatures(doc, {
+        trust: {
+          anchors: async () => [signer.certificate],
+          qualification: async () => {
+            throw new Error('the lists are down');
+          },
+        },
+      });
+      expect(verdict).toMatchObject({
+        summary: 'valid',
+        qualification: { signature: 'unknown', problem: 'source-unavailable' },
+      });
+    });
+  });
+
+  test("a document timestamp: no signature's answer, the token's from its authority", async () => {
+    const authority = await createTestTimestampAuthority();
+    const requests: QualificationRequest[] = [];
+    const trust: TrustPort = {
+      anchors: async () => [],
+      timestampAnchors: async () => [authority.certificate],
+      qualification: async (request) => (requests.push(request), authorityAnswer('qualified')),
+    };
+    const stamped = await withDocument(base, async (doc) => {
+      await sign(doc, { field: FIELD, kind: 'timestamp', key: authority });
+      return new Uint8Array(await doc.download());
+    });
+    await withDocument(stamped, async (doc) => {
+      const [verdict] = await validateSignatures(doc, { trust });
+      expect(verdict!.qualification).toBeNull();
+      expect(verdict!.timestamp?.qualification).toMatchObject({
+        timestamp: 'qualified',
+        authority: 'qualified',
+      });
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.use).toBe('timestamps');
+    expect(requests[0]!.certificate).toEqual(authority.certificate);
+    expect(requests[0]!.stampedAt).toEqual(expect.stringMatching(/^\d{4}-\d\d-\d\dT/));
+  });
+});
+
+function bytesMatch(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}

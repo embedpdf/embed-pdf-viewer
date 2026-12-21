@@ -5,10 +5,20 @@ import type {
   SignatureSnapshot,
 } from '@embedpdf/engine-core/runtime';
 
-import type { ParsedCms } from './cms/parse';
+import { bytesEqual } from './cms/engine';
+import { certDer, type ParsedCms } from './cms/parse';
 import type { CryptographyVerdict } from './cms/verify';
 import { checkTimestampToken } from './cms/verify-timestamp';
-import { EARLIEST, judge, judgeToken, longTermInputOf, NOW, read, type Reading } from './judgement';
+import {
+  EARLIEST,
+  judge,
+  judgeToken,
+  longTermInputOf,
+  NOW,
+  read,
+  type Judgement,
+  type Reading,
+} from './judgement';
 import {
   longTermFindings,
   type LongTermFindings,
@@ -20,8 +30,24 @@ import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
 import { holderNameOf } from './signers/self-signed';
-import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
-import type { AppliedValidationTime, TrustPort, TrustStatus, ValidationTime } from './trust';
+import {
+  qualificationFor,
+  type TrustProblem,
+  type TrustSource,
+  type TrustSourceGap,
+} from './anchors';
+import {
+  signatureQualificationOf,
+  type SignatureQualification,
+  type TimestampQualification,
+} from './qualification';
+import {
+  timeOf,
+  type AppliedValidationTime,
+  type TrustPort,
+  type TrustStatus,
+  type ValidationTime,
+} from './trust';
 
 export type IntegrityVerdict = 'valid' | 'invalid' | 'indeterminate';
 export type ModificationsVerdict = 'unchanged' | 'permitted' | 'forbidden' | 'indeterminate';
@@ -62,6 +88,11 @@ export interface TimestampFacts {
    * certificate has none, or wasn't found.
    */
   readonly authorityName: string | null;
+  /**
+   * Whether it is a qualified electronic timestamp in EU law, from the EU's trusted lists.
+   * `null` when no source of `trust` can answer it.
+   */
+  readonly qualification: TimestampQualification | null;
 }
 
 /**
@@ -200,6 +231,13 @@ export interface SignatureVerdict {
    * speaks for the time a timestamp proves, whatever `validationTime` is.
    */
   longTerm: LongTermVerdict;
+  /**
+   * Whether it is a qualified electronic signature or seal in EU law, from the EU's trusted
+   * lists, with its certificate, its device and the signature kept apart. Worked out whatever
+   * source vouches for the signer, and never read by `trust` or `summary`. `null` when no source
+   * of `trust` can answer it, and for a document timestamp, whose token's is in `timestamp`.
+   */
+  qualification: SignatureQualification | null;
 }
 
 export interface ValidateSignaturesOptions {
@@ -349,9 +387,39 @@ export async function validateWithPool(
       cms: reading.cms,
       timestamp: judgement.timestamp,
       longTerm: findings.verdict,
+      qualification: await signerQualification(trust, reading, judgement, pool, [
+        summary,
+        persistedSummary,
+      ]),
     });
   }
   return verdicts;
+}
+
+/**
+ * What the EU's lists make of a signature, asked at the time its certificate was judged with the
+ * same certificates trust had. Null without a source that answers, and for a document timestamp.
+ */
+async function signerQualification(
+  trust: TrustPort | null,
+  reading: Reading,
+  judgement: Judgement,
+  pool: ValidationPool,
+  summaries: readonly [SignatureVerdict['summary'], SignatureVerdict['summary']],
+): Promise<SignatureQualification | null> {
+  if (!trust?.qualification || reading.kind === 'timestamp' || !reading.internal) return null;
+  const signer = certDer(reading.internal.signerCertificate);
+  const candidates = [...reading.internal.certificates, ...pool.certificates]
+    .map(certDer)
+    .filter((der) => !bytesEqual(der, signer));
+  const answer = await qualificationFor(trust, {
+    use: 'signatures',
+    at: timeOf(judgement.validationTime).toISOString(),
+    certificate: signer,
+    candidates,
+    stampedAt: null,
+  });
+  return answer?.use === 'signatures' ? signatureQualificationOf(answer, summaries) : null;
 }
 
 /**

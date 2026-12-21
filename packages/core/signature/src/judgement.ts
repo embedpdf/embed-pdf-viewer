@@ -8,7 +8,13 @@ import type { DocumentHandle, Signature, SignatureSnapshot } from '@embedpdf/eng
 import type * as pkijs from 'pkijs';
 
 import { bytesEqual } from './cms/engine';
-import { CmsError, parseCmsInternal, type ParsedCms, type ParsedCmsInternal } from './cms/parse';
+import {
+  certDer,
+  CmsError,
+  parseCmsInternal,
+  type ParsedCms,
+  type ParsedCmsInternal,
+} from './cms/parse';
 import { verifyCmsSignature, type CryptographyVerdict } from './cms/verify';
 import { checkTimestampToken, signatureValueOf, type TimestampCheck } from './cms/verify-timestamp';
 import type {
@@ -17,7 +23,13 @@ import type {
   ProvenTime,
   RevocationVerdict,
 } from './long-term';
-import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
+import {
+  qualificationFor,
+  type TrustProblem,
+  type TrustSource,
+  type TrustSourceGap,
+} from './anchors';
+import { timestampQualificationOf, type TimestampQualification } from './qualification';
 import { pathsRevocation, summarizeRevocation, type ValidationPool } from './revocation/pool';
 import { certificateCommonName } from './signers/self-signed';
 import {
@@ -480,6 +492,17 @@ export async function judgeToken(
           pool.storeLimit ??
           'the authority is not trusted, so there is no issuer to check an answer against',
       };
+  // Proof that the authority's certificate was withdrawn by the time it is judged at.
+  const revoked = status === 'trusted' && revocation.status === 'revoked';
+  const sound =
+    check.verdict === 'valid' && !revoked && genTime !== null && authorityCertificate !== null;
+  const summary: TimestampVerdict['summary'] = sound
+    ? status === 'trusted'
+      ? 'valid'
+      : 'valid-untrusted'
+    : check.verdict === 'invalid' || revoked
+      ? 'invalid'
+      : 'indeterminate';
   const facts: TimestampFacts = {
     cryptography: check.verdict,
     trust: status,
@@ -493,14 +516,13 @@ export async function judgeToken(
     revocationAnswered: revocation.answered,
     revocationReason: revocation.reason,
     authorityName: authorityCertificate ? certificateCommonName(authorityCertificate) : null,
+    qualification: await authorityQualification(trust, check, at, certificates, pool, summary),
   };
-  // Proof that the authority's certificate was withdrawn by the time it is judged at.
-  const revoked = status === 'trusted' && revocation.status === 'revoked';
-  if (check.verdict === 'valid' && !revoked && genTime !== null && authorityCertificate !== null) {
+  if (sound) {
     return {
       verdict: {
         ...facts,
-        summary: status === 'trusted' ? 'valid' : 'valid-untrusted',
+        summary: summary as 'valid' | 'valid-untrusted',
         stampedAt: genTime,
         authorityCertificate,
       },
@@ -512,7 +534,7 @@ export async function judgeToken(
   return {
     verdict: {
       ...facts,
-      summary: check.verdict === 'invalid' || revoked ? 'invalid' : 'indeterminate',
+      summary: summary as 'invalid' | 'indeterminate',
       stampedAt: genTime,
       authorityCertificate,
     },
@@ -520,6 +542,34 @@ export async function judgeToken(
     held,
     withoutIssuer,
   };
+}
+
+/**
+ * What the EU's lists make of a token's authority, asked at the time the authority is judged and
+ * at the token's own time, with the certificates trust had. Null without a source that answers,
+ * and for a token without an authority's certificate or a time.
+ */
+async function authorityQualification(
+  trust: TrustPort | null,
+  check: TimestampCheck,
+  at: AppliedValidationTime,
+  certificates: pkijs.Certificate[],
+  pool: ValidationPool,
+  summary: TimestampVerdict['summary'],
+): Promise<TimestampQualification | null> {
+  if (!trust?.qualification || !check.token || !check.info) return null;
+  const authority = check.token.parsed.signerCertificate;
+  const candidates = [...check.token.certificates, ...certificates, ...pool.certificates]
+    .map(certDer)
+    .filter((der) => !bytesEqual(der, authority));
+  const answer = await qualificationFor(trust, {
+    use: 'timestamps',
+    at: timeOf(at).toISOString(),
+    certificate: authority,
+    candidates,
+    stampedAt: check.info.genTime.toISOString(),
+  });
+  return answer?.use === 'timestamps' ? timestampQualificationOf(answer, summary) : null;
 }
 
 function timestampTime(stampedAt: string): AppliedValidationTime {

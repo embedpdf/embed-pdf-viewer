@@ -26,6 +26,7 @@ import {
   SignatureChecks,
   signedItself,
 } from './issuers';
+import type { QualificationAnswer, QualificationRequest } from './qualification';
 
 /**
  * Where trust comes from. The engine has no opinion: an application
@@ -54,6 +55,14 @@ export interface TrustPort {
    * source that couldn't answer.
    */
   trustAnchors?(request: TrustRequest): Promise<TrustAnchors>;
+  /**
+   * What the EU's trusted lists make of a certificate: whether it was qualified, for what, and
+   * where its key was, or whether a timestamp authority was a qualified one (ETSI TS 119 615).
+   * A source that isn't such a list leaves it out, and a verdict's `qualification` is `null`
+   * when no source has it. It is asked for each signature and each timestamp, apart from trust
+   * and whatever trust says. A port that throws or rejects is a source that couldn't answer.
+   */
+  qualification?(request: QualificationRequest): Promise<QualificationAnswer>;
 }
 
 /**
@@ -869,6 +878,48 @@ async function validatePath(input: {
   } catch (error) {
     return { held: false, problem: 'other', reason: (error as Error).message };
   }
+}
+
+/**
+ * Does a path lead from `certificate` to `anchor`, valid at `at` (RFC 5280)? Signatures, names,
+ * dates and constraints are checked; whether a certificate was withdrawn is not asked.
+ * `intermediates` are the certificates the path may pass through. All are DER. Resolves to the
+ * path, `certificate` first and `anchor` last, or `null` when none holds or a certificate can't
+ * be read. A `certificate` that is `anchor`, byte for byte, is a path of one.
+ */
+export async function validateCertificatePath(input: {
+  certificate: Uint8Array;
+  anchor: Uint8Array;
+  intermediates?: readonly Uint8Array[];
+  /** ISO 8601. */
+  at: string;
+}): Promise<Uint8Array[] | null> {
+  ensureEngine();
+  if (bytesEqual(input.certificate, input.anchor)) return [input.certificate];
+  let target: pkijs.Certificate;
+  let anchor: pkijs.Certificate;
+  const others: pkijs.Certificate[] = [];
+  try {
+    target = certificateFromDer(input.certificate);
+    anchor = certificateFromDer(input.anchor);
+    for (const der of input.intermediates ?? []) {
+      if (!bytesEqual(der, input.certificate)) others.push(certificateFromDer(der));
+    }
+  } catch {
+    return null;
+  }
+  if (others.length > MAX_OFFERED_CERTIFICATES) {
+    throw new SearchLimitReached(`more than ${MAX_OFFERED_CERTIFICATES} intermediate certificates`);
+  }
+  const offered = new OfferedCertificates([...others, anchor], new Set([anchor]));
+  const graph = await IssuerGraph.of(target, offered, new SignatureChecks());
+  const attempt = await validatePath({
+    target,
+    anchor,
+    next: graph.pathTo(target, anchor),
+    at: new Date(input.at),
+  });
+  return attempt.held ? attempt.path : null;
 }
 
 /**
