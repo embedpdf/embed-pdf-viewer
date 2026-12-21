@@ -26,6 +26,7 @@ import {
   type SignerQualificationAnswer,
   type TestSigner,
   type TrustPort,
+  type TrustRequest,
   type TrustSource,
 } from '../src/index';
 import {
@@ -102,6 +103,8 @@ function authorityAnswer(
 const signerRequest: QualificationRequest = {
   use: 'signatures',
   at: AT,
+  atKind: 'now',
+  check: {},
   certificate: new Uint8Array([1]),
   candidates: [],
   stampedAt: null,
@@ -430,11 +433,25 @@ describe('in the verdict', () => {
   /** Trust in the signer's own certificate, and a source that says it is qualified. */
   function trustSaying(answer: QualificationAnswer = signerAnswer()) {
     const requests: QualificationRequest[] = [];
+    const trustRequests: TrustRequest[] = [];
     const trust: TrustPort = {
-      anchors: async () => [signer.certificate],
+      anchors: async () => [],
+      trustAnchors: async (request) => (
+        trustRequests.push(request),
+        {
+          anchors: [
+            {
+              certificate: signer.certificate,
+              uses: ['signatures'],
+              source: { kind: 'app', name: 'Own signer' },
+            },
+          ],
+          missing: [],
+        }
+      ),
       qualification: async (request) => (requests.push(request), answer),
     };
-    return { trust, requests };
+    return { trust, requests, trustRequests };
   }
 
   async function addField(doc: DocumentHandle): Promise<void> {
@@ -446,8 +463,8 @@ describe('in the verdict', () => {
     } as never);
   }
 
-  test('a qualified signature, asked about its signer', async () => {
-    const { trust, requests } = trustSaying();
+  test('a qualified signature, asked about its signer, in the same check as trust', async () => {
+    const { trust, requests, trustRequests } = trustSaying();
     await withDocument(await signedFile(), async (doc) => {
       const [verdict] = await validateSignatures(doc, { trust });
       expect(verdict).toMatchObject({
@@ -456,7 +473,10 @@ describe('in the verdict', () => {
       });
     });
     expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({ use: 'signatures', stampedAt: null });
+    expect(requests[0]).toMatchObject({ use: 'signatures', atKind: 'now', stampedAt: null });
+    // The same check as trust's, so a source answers both from one version of what it reads.
+    expect(trustRequests.length).toBeGreaterThan(0);
+    for (const each of trustRequests) expect(requests[0]!.check).toBe(each.check);
     expect(requests[0]!.certificate).toEqual(signer.certificate);
     expect(requests[0]!.candidates.some((each) => bytesMatch(each, signer.certificate))).toBe(
       false,
@@ -540,9 +560,22 @@ describe('in the verdict', () => {
   test("a document timestamp: no signature's answer, the token's from its authority", async () => {
     const authority = await createTestTimestampAuthority();
     const requests: QualificationRequest[] = [];
+    const trustRequests: TrustRequest[] = [];
     const trust: TrustPort = {
       anchors: async () => [],
-      timestampAnchors: async () => [authority.certificate],
+      trustAnchors: async (request) => (
+        trustRequests.push(request),
+        {
+          anchors: [
+            {
+              certificate: authority.certificate,
+              uses: ['timestamps'],
+              source: { kind: 'app', name: 'Own authority' },
+            },
+          ],
+          missing: [],
+        }
+      ),
       qualification: async (request) => (requests.push(request), authorityAnswer('qualified')),
     };
     const stamped = await withDocument(base, async (doc) => {
@@ -559,6 +592,8 @@ describe('in the verdict', () => {
     });
     expect(requests).toHaveLength(1);
     expect(requests[0]!.use).toBe('timestamps');
+    expect(trustRequests.length).toBeGreaterThan(0);
+    for (const each of trustRequests) expect(requests[0]!.check).toBe(each.check);
     expect(requests[0]!.certificate).toEqual(authority.certificate);
     expect(requests[0]!.stampedAt).toEqual(expect.stringMatching(/^\d{4}-\d\d-\d\dT/));
   });

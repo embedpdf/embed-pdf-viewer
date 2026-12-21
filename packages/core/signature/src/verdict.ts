@@ -387,7 +387,7 @@ export async function validateWithPool(
       cms: reading.cms,
       timestamp: judgement.timestamp,
       longTerm: findings.verdict,
-      qualification: await signerQualification(trust, reading, judgement, pool, [
+      qualification: await signerQualification(trust, trustCheck, reading, judgement, pool, [
         summary,
         persistedSummary,
       ]),
@@ -402,6 +402,7 @@ export async function validateWithPool(
  */
 async function signerQualification(
   trust: TrustPort | null,
+  trustCheck: object,
   reading: Reading,
   judgement: Judgement,
   pool: ValidationPool,
@@ -415,6 +416,8 @@ async function signerQualification(
   const answer = await qualificationFor(trust, {
     use: 'signatures',
     at: timeOf(judgement.validationTime).toISOString(),
+    atKind: judgement.validationTime.kind,
+    check: trustCheck,
     certificate: signer,
     candidates,
     stampedAt: null,

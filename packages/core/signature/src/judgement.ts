@@ -516,7 +516,15 @@ export async function judgeToken(
     revocationAnswered: revocation.answered,
     revocationReason: revocation.reason,
     authorityName: authorityCertificate ? certificateCommonName(authorityCertificate) : null,
-    qualification: await authorityQualification(trust, check, at, certificates, pool, summary),
+    qualification: await authorityQualification(
+      trust,
+      trustCheck,
+      check,
+      at,
+      certificates,
+      pool,
+      summary,
+    ),
   };
   if (sound) {
     return {
@@ -551,6 +559,7 @@ export async function judgeToken(
  */
 async function authorityQualification(
   trust: TrustPort | null,
+  trustCheck: object,
   check: TimestampCheck,
   at: AppliedValidationTime,
   certificates: pkijs.Certificate[],
@@ -565,6 +574,8 @@ async function authorityQualification(
   const answer = await qualificationFor(trust, {
     use: 'timestamps',
     at: timeOf(at).toISOString(),
+    atKind: at.kind,
+    check: trustCheck,
     certificate: authority,
     candidates,
     stampedAt: check.info.genTime.toISOString(),
