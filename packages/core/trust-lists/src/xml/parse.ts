@@ -57,14 +57,26 @@ export interface XmlLimits {
   maxBytes: number;
   /** The deepest an element may sit: the root is at depth 1. */
   maxDepth: number;
-  /** The most attributes one element may carry. */
+  /** The most attributes one element may carry, namespace declarations included. */
   maxAttributes: number;
+  /** The most elements a document may hold, the root included. */
+  maxElements: number;
+  /** The most attributes all of a document's elements may carry together, declarations included. */
+  maxTotalAttributes: number;
 }
 
+/**
+ * Limits with a wide margin over the largest real documents: Germany's list, of 6.5 MB, holds
+ * 47,021 elements and 12,034 attributes, its namespace declarations included, and Adobe's
+ * settings file of the EU's lists, of 10.1 MB, holds 75,201 elements and no attributes. A tree
+ * of 250,000 empty elements takes some 32 MB to hold.
+ */
 export const DEFAULT_LIMITS: XmlLimits = {
   maxBytes: 32 * 1024 * 1024,
   maxDepth: 64,
   maxAttributes: 64,
+  maxElements: 250_000,
+  maxTotalAttributes: 125_000,
 };
 
 /** Why a document was refused: what this parser found, and where. */
@@ -135,9 +147,15 @@ export function parseXml(bytes: Uint8Array, options: Options = {}): XmlDocument 
   return new Parser(text, limits, options.commentsAroundRoot ?? false).document();
 }
 
+/** What an element without attributes, declarations or children shares with every other. */
+const NO_ATTRIBUTES: readonly XmlAttribute[] = Object.freeze([]);
+const NO_DECLARATIONS: ReadonlyMap<string, string> = new Map();
+const NO_CHILDREN: readonly XmlNode[] = Object.freeze([]);
+
 class Parser {
   private at = 0;
   private elements = 0;
+  private attributes = 0;
 
   constructor(
     private readonly text: string,
@@ -195,7 +213,9 @@ class Parser {
 
   private element(parent: XmlElement | null, scope: Scope, depth: number): XmlElement {
     if (depth > this.limits.maxDepth) this.fail(`an element deeper than ${this.limits.maxDepth}`);
-    this.elements++;
+    if (++this.elements > this.limits.maxElements) {
+      this.fail(`more than ${this.limits.maxElements} elements`);
+    }
     this.at++; // '<'
     const name = this.name();
     const raw: { name: string; value: string }[] = [];
@@ -213,18 +233,21 @@ class Parser {
       if (raw.length > this.limits.maxAttributes) {
         this.fail(`<${name}> has more than ${this.limits.maxAttributes} attributes`);
       }
+      if (++this.attributes > this.limits.maxTotalAttributes) {
+        this.fail(`more than ${this.limits.maxTotalAttributes} attributes in all`);
+      }
     }
     if (new Set(raw.map((attribute) => attribute.name)).size !== raw.length) {
       this.fail(`<${name}> repeats an attribute`);
     }
 
-    const declarations = new Map<string, string>();
+    const declarations = raw.length > 0 ? new Map<string, string>() : NO_DECLARATIONS;
     for (const attribute of raw) {
       if (attribute.name === 'xmlns') {
         if (attribute.value === XML_NAMESPACE || attribute.value === XMLNS_NAMESPACE) {
           this.fail('the default namespace is bound to a reserved name');
         }
-        declarations.set('', attribute.value);
+        (declarations as Map<string, string>).set('', attribute.value);
       } else if (attribute.name.startsWith('xmlns:')) {
         const prefix = attribute.name.slice(6);
         if (attribute.value === '') this.fail(`the prefix ${prefix} is undeclared`);
@@ -235,7 +258,7 @@ class Parser {
         ) {
           this.fail(`the prefix ${prefix} is bound against the rules`);
         }
-        declarations.set(prefix, attribute.value);
+        (declarations as Map<string, string>).set(prefix, attribute.value);
       }
     }
     // An element that declares a namespace links its own to the scope it is in: nothing is copied.
@@ -252,17 +275,18 @@ class Parser {
       attributes.push({ name: attribute.name, ...parts, value: attribute.value });
     }
 
+    const empty = this.text.startsWith('/>', this.at);
     const children: XmlNode[] = [];
     const element: XmlElement = {
       kind: 'element',
       name,
       ...split,
-      attributes,
-      declarations,
-      children,
+      attributes: attributes.length > 0 ? attributes : NO_ATTRIBUTES,
+      declarations: declarations.size > 0 ? declarations : NO_DECLARATIONS,
+      children: empty ? NO_CHILDREN : children,
       parent,
     };
-    if (this.text.startsWith('/>', this.at)) {
+    if (empty) {
       this.at += 2;
       return element;
     }
