@@ -201,6 +201,53 @@ describe('the route', () => {
     });
   });
 
+  test.each([
+    [
+      'an error answer',
+      new Response('down', { status: 503 }),
+      'upstream-status',
+      'the publisher answered with an error',
+      /HTTP 503/,
+    ],
+    [
+      'a list that fails its check',
+      new Uint8Array([60, 120, 47, 62]),
+      'not-a-list',
+      'what the publisher sent fails the list’s check',
+      /not a trusted list/,
+    ],
+  ])(
+    'tells the caller only the reason for %s, and the server what went wrong',
+    async (_, answer, reason, message, detail) => {
+      const told: unknown[] = [];
+      const get = routeOver(publishers(new Map([[LOTL, answer]])), {
+        onRefusal: (refusal) => told.push(refusal),
+      });
+      const response = await get('eu/list-of-lists');
+      expect(await response.json()).toStrictEqual({ reason, message });
+      expect(told).toMatchObject([
+        { list: 'eu/list-of-lists', status: 502, reason, detail: expect.stringMatching(detail) },
+      ]);
+    },
+  );
+
+  test('tells the caller nothing of a connection error', async () => {
+    const told: string[] = [];
+    const network = publishers(new Map());
+    const failing = (async () => {
+      throw new Error('connect ECONNREFUSED 10.1.2.3:443');
+    }) as typeof globalThis.fetch;
+    const get = routeOver(
+      { ...network, fetch: failing },
+      {
+        onRefusal: (refusal) => told.push(refusal.detail),
+      },
+    );
+    const text = await (await get('eu/list-of-lists')).text();
+    expect(text).not.toMatch(/ECONNREFUSED|10\.1\.2\.3/);
+    expect(told).toEqual([expect.stringMatching(/ECONNREFUSED 10\.1\.2\.3/)]);
+  });
+
   test('passes on a publisher’s error as 502', async () => {
     const network = publishers(new Map([[LOTL, new Response('down', { status: 503 })]]));
     expect(await json(await routeOver(network)('eu/list-of-lists'))).toMatchObject({

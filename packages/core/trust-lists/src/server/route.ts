@@ -5,7 +5,8 @@
  */
 import type { HostLookup } from '@embedpdf/core-signature/server';
 
-import { publicFetchOptionsOf, RelayRefusal } from './fetch-public';
+import { messageOf } from '../freshness';
+import { publicFetchOptionsOf, RelayRefusal, type TrustListRouteRefusal } from './fetch-public';
 import { createRelay, type TrustListRouteCache } from './relay';
 
 export interface TrustListRouteOptions {
@@ -33,7 +34,33 @@ export interface TrustListRouteOptions {
    * publisher is down has a copy to serve. Each copy is checked again before it is served.
    */
   cache?: TrustListRouteCache;
+  /**
+   * Told each refusal, with what went wrong in words, for the server's own logs: a publisher's
+   * status, a connection error, why a list failed its check. The caller gets only the reason.
+   */
+  onRefusal?: (refusal: TrustListRouteRefusalDetail) => void;
 }
+
+/** A refusal of the route, as `onRefusal` is told it. */
+export interface TrustListRouteRefusalDetail {
+  /** The name asked for, as the request's path gave it. */
+  list: string;
+  status: number;
+  reason: TrustListRouteRefusal;
+  /** What went wrong, in words. */
+  detail: string;
+}
+
+/** What the caller is told for each reason: the same words whatever went wrong. */
+const MESSAGES: Record<TrustListRouteRefusal, string> = {
+  'bad-request': 'the route answers a GET for a list by its name',
+  'not-listed': 'the list of lists names no such list',
+  'not-allowed': 'the list is at an address the route does not call',
+  'upstream-status': 'the publisher answered with an error',
+  'too-large': 'the list is larger than the route reads',
+  'not-a-list': 'what the publisher sent fails the list’s check',
+  'no-answer': 'the publisher did not answer in time',
+};
 
 const LIST_TYPE = 'application/vnd.etsi.tsl+xml';
 
@@ -49,6 +76,7 @@ const LIST_TYPE = 'application/vnd.etsi.tsl+xml';
  * answers JSON `{ reason, message }`: `400` for a name it doesn't know, `404` for a list the
  * list of lists doesn't name, `405` for a request that isn't a `GET`, `502` when a publisher
  * answered with an error or with a list that fails its check, and `504` when it didn't answer.
+ * The message is the same for each reason; what went wrong goes to `onRefusal`.
  * A list it holds a good copy of is served instead of a refusal, and a list it couldn't get is
  * asked for again after a minute, not on every request.
  */
@@ -56,12 +84,27 @@ export function trustListRoute(
   options: TrustListRouteOptions = {},
 ): (request: Request) => Promise<Response> {
   const relay = relayOf(options);
+  const refuse = (list: string, refusal: RelayRefusal): Response => {
+    options.onRefusal?.({
+      list,
+      status: refusal.status,
+      reason: refusal.reason,
+      detail: refusal.message,
+    });
+    return new Response(
+      JSON.stringify({ reason: refusal.reason, message: MESSAGES[refusal.reason] }),
+      {
+        status: refusal.status,
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      },
+    );
+  };
   return async (request) => {
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return refuse(new RelayRefusal(405, 'bad-request', 'send a GET'));
-    }
     const parts = new URL(request.url).pathname.split('/').filter((part) => part !== '');
     const name = parts.slice(-2).join('/');
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return refuse(name, new RelayRefusal(405, 'bad-request', `a ${request.method} request`));
+    }
     try {
       const bytes = await relay.get(name);
       return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), {
@@ -73,8 +116,8 @@ export function trustListRoute(
         },
       });
     } catch (error) {
-      if (error instanceof RelayRefusal) return refuse(error);
-      return refuse(new RelayRefusal(502, 'upstream-status', (error as Error).message));
+      if (error instanceof RelayRefusal) return refuse(name, error);
+      return refuse(name, new RelayRefusal(502, 'upstream-status', messageOf(error)));
     }
   };
 }
@@ -85,12 +128,5 @@ function relayOf(options: TrustListRouteOptions) {
     publishers: options.publishers ?? [],
     refreshSeconds: options.refreshSeconds ?? 3600,
     cache: options.cache ?? null,
-  });
-}
-
-function refuse(refusal: RelayRefusal): Response {
-  return new Response(JSON.stringify({ reason: refusal.reason, message: refusal.message }), {
-    status: refusal.status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   });
 }
