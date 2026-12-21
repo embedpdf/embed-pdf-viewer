@@ -57,7 +57,7 @@ export async function checkAdobeTrustList(
     }
     try {
       const signed = await adobesSignature(doc, bytes.length, options.publishers);
-      const identities = readIdentities(await attachedList(doc));
+      const identities = readIdentities(await attachedList(doc), options.list);
       return {
         list: options.list,
         source: {

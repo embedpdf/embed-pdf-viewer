@@ -8,6 +8,7 @@ import { createTestCertificateAuthority } from '@embedpdf/core-signature';
 import { readIdentities } from '../../src/adobe/identities';
 import { securitySettingsOf } from '../../src/adobe/test-list';
 import { toBase64 } from '../../src/bytes';
+import type { AdobeTrustListName } from '../../src/names';
 import { ListRefused } from '../../src/xml/signature';
 
 let first: Uint8Array;
@@ -19,26 +20,32 @@ beforeAll(async () => {
 });
 
 const bytes = (text: string) => new TextEncoder().encode(text);
-/** Security settings with one entry, `body` in place of the usual one. */
-const withEntry = (body: string) =>
+const SOURCE = '<Identification><Source>AATL</Source></Identification>';
+/** The entries of `document`, read as the Adobe Approved Trust List unless `list` says otherwise. */
+const read = (document: Uint8Array, list: AdobeTrustListName = 'adobe/approved') =>
+  readIdentities(document, list);
+/** Security settings with an entry for each of `bodies`. */
+const withEntry = (...bodies: string[]) =>
   bytes(
-    `<SecuritySettings><TrustedIdentities><Identity>${body}</Identity></TrustedIdentities></SecuritySettings>`,
+    `<SecuritySettings><TrustedIdentities>${bodies.map((body) => `<Identity>${body}</Identity>`).join('')}</TrustedIdentities></SecuritySettings>`,
   );
-const entry = (overrides: Record<string, string> = {}) => {
+/** The parts of an entry of the Adobe Approved Trust List, with `overrides` in place. */
+const entryBody = (overrides: Record<string, string> = {}) => {
   const parts: Record<string, string> = {
     ImportAction: '<ImportAction>1</ImportAction>',
     Certificate: `<Certificate>${toBase64(first)}</Certificate>`,
     Trust: '<Trust><Root>1</Root><CertifiedDocuments>0</CertifiedDocuments></Trust>',
     PolicyRestrictions:
       '<PolicyRestrictions><NonExplicitProcessing>0</NonExplicitProcessing></PolicyRestrictions>',
-    Identification: '<Identification><Source>AATL</Source></Identification>',
+    Identification: SOURCE,
     ...overrides,
   };
-  return withEntry(Object.values(parts).join(''));
+  return Object.values(parts).join('');
 };
-const refusedFor = (document: Uint8Array) => {
+const entry = (overrides: Record<string, string> = {}) => withEntry(entryBody(overrides));
+const refusedFor = (document: Uint8Array, list?: AdobeTrustListName) => {
   try {
-    readIdentities(document);
+    read(document, list);
   } catch (error) {
     expect(error).toBeInstanceOf(ListRefused);
     return (error as ListRefused).reason;
@@ -48,7 +55,7 @@ const refusedFor = (document: Uint8Array) => {
 
 describe('an entry', () => {
   test('says what Acrobat may trust its certificate for', () => {
-    const [record] = readIdentities(
+    const [record] = read(
       securitySettingsOf(
         [
           {
@@ -62,6 +69,7 @@ describe('an entry', () => {
         ],
         'adobe/eu',
       ),
+      'adobe/eu',
     );
     expect(record).toEqual({
       certificate: toBase64(first),
@@ -75,11 +83,11 @@ describe('an entry', () => {
   });
 
   test('in any order, with comments between its parts, and its certificate on several lines', () => {
-    const [record] = readIdentities(
+    const [record] = read(
       withEntry(
         `<!-- CA: First --><Trust><CertifiedDocuments>1</CertifiedDocuments><Root>1</Root></Trust>` +
           `<Certificate>\n${toBase64(first).replace(/(.{64})/g, '$1\n')}\n</Certificate>` +
-          '<ImportAction> 2 </ImportAction>',
+          `<ImportAction> 2 </ImportAction>${SOURCE}`,
       ),
     );
     expect(record).toMatchObject({
@@ -91,7 +99,7 @@ describe('an entry', () => {
   });
 
   test('that takes a certificate away is left out, with every entry that adds it', () => {
-    const records = readIdentities(
+    const records = read(
       securitySettingsOf(
         [{ certificate: first }, { certificate: second }, { certificate: first, importAction: 3 }],
         'adobe/approved',
@@ -101,7 +109,7 @@ describe('an entry', () => {
   });
 
   test("what it says of scripts and the network isn't read", () => {
-    const [record] = readIdentities(
+    const [record] = read(
       entry({
         Trust:
           '<Trust><Root>1</Root><CertifiedDocuments>0</CertifiedDocuments><JavaScript>1</JavaScript>' +
@@ -159,24 +167,83 @@ describe('an entry', () => {
     ],
     [
       'an entry Adobe turned off',
-      { Identification: '<Identification><Enabled>0</Enabled></Identification>' },
+      {
+        Identification:
+          '<Identification><Source>AATL</Source><Enabled>0</Enabled></Identification>',
+      },
       'Enabled',
     ],
+    [
+      'no word of the file it is from',
+      { Identification: '<Identification><Country>EE</Country></Identification>' },
+      'Source',
+    ],
+    ['no identification', { Identification: '' }, 'Source'],
+    [
+      'a file it does not know',
+      { Identification: '<Identification><Source>Another</Source></Identification>' },
+      'Source Another',
+    ],
   ])('with %s is kept, and vouches for nobody', (_name, overrides, reason) => {
-    const [record] = readIdentities(entry(overrides));
-    expect(record!.notUnderstood).toContain(reason);
+    const records = read(
+      withEntry(
+        entryBody(overrides),
+        entryBody({ Certificate: `<Certificate>${toBase64(second)}</Certificate>` }),
+      ),
+    );
+    expect(records[0]!.notUnderstood).toContain(reason);
+    expect(records[1]!.notUnderstood).toEqual([]);
   });
 
   test('that this version cannot tell adds or takes away a certificate keeps it from every entry', () => {
-    const records = readIdentities(
-      withEntry(
-        `<ImportAction>9</ImportAction><Certificate>${toBase64(first)}</Certificate>` +
-          '<Trust><Root>1</Root><CertifiedDocuments>0</CertifiedDocuments></Trust>' +
-          `</Identity><Identity><ImportAction>1</ImportAction><Certificate>${toBase64(first)}</Certificate>` +
-          '<Trust><Root>1</Root><CertifiedDocuments>0</CertifiedDocuments></Trust>',
-      ),
+    const records = read(
+      withEntry(entryBody({ ImportAction: '<ImportAction>9</ImportAction>' }), entryBody()),
     );
     expect(records.map((record) => record.notUnderstood)).toEqual([['ImportAction 9']]);
+  });
+});
+
+describe('the file an entry is from', () => {
+  test('is the file read, for every entry: one of the other file refuses it', () => {
+    const approved = securitySettingsOf([{ certificate: first }], 'adobe/approved');
+    const eu = securitySettingsOf([{ certificate: first, country: 'EE' }], 'adobe/eu');
+    expect(read(approved, 'adobe/approved')).toHaveLength(1);
+    expect(read(eu, 'adobe/eu')).toHaveLength(1);
+    expect(refusedFor(eu, 'adobe/approved')).toBe('not-authentic');
+    expect(refusedFor(approved, 'adobe/eu')).toBe('not-authentic');
+    const mixed = withEntry(
+      entryBody(),
+      entryBody({
+        Certificate: `<Certificate>${toBase64(second)}</Certificate>`,
+        Identification: '<Identification><Source>EUTL</Source></Identification>',
+      }),
+    );
+    expect(refusedFor(mixed, 'adobe/approved')).toBe('not-authentic');
+    expect(refusedFor(mixed, 'adobe/eu')).toBe('not-authentic');
+  });
+
+  test('also when the entry of the other file takes a certificate away', () => {
+    const away = withEntry(
+      entryBody(),
+      entryBody({
+        ImportAction: '<ImportAction>3</ImportAction>',
+        Certificate: `<Certificate>${toBase64(second)}</Certificate>`,
+        Identification: '<Identification><Source>EUTL</Source></Identification>',
+      }),
+    );
+    expect(refusedFor(away, 'adobe/approved')).toBe('not-authentic');
+  });
+
+  test('must be said by one entry at least', () => {
+    expect(refusedFor(entry({ Identification: '' }))).toBe('not-authentic');
+    expect(
+      refusedFor(
+        entry({ Identification: '<Identification><Source>Another</Source></Identification>' }),
+      ),
+    ).toBe('not-authentic');
+    expect(refusedFor(bytes('<SecuritySettings><TrustedIdentities/></SecuritySettings>'))).toBe(
+      'not-authentic',
+    );
   });
 });
 

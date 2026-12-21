@@ -550,7 +550,12 @@ A file is believed because of Adobe's signature, whoever served it:
 3. **Then the list is read.** The file must hold one attachment, `SecuritySettings.xml`, of at
    most 16 MiB. It is read with limits on size and depth, and with no document type, so no
    entity is ever expanded.
-4. **An entry that takes a certificate away is left out.** Acrobat reads such an entry as an
+4. **It is the file asked for.** Adobe signs both files with one certificate, so the signature
+   doesn't say which one it is. Each entry does: `AATL` for the Adobe Approved Trust List,
+   `EUTL` for Adobe's copy of the EU's lists. A file one of whose entries names the other, or
+   none of whose entries names the file asked for, is refused. An entry that names neither
+   vouches for nobody.
+5. **An entry that takes a certificate away is left out.** Acrobat reads such an entry as an
    order to remove a certificate from its store. It is never trusted here, and a certificate
    that one entry takes away doesn't count when another entry adds it.
 
@@ -643,13 +648,13 @@ A file that can't be used gives one gap, in `trustGaps`, the way a
 `'adobe/approved'` or `'adobe/eu'` and whose `name` is `'Adobe Approved Trust List'` or
 `'Adobe EU Trusted Lists'`. It stands for every signer the file could have vouched for.
 
-| `reason`           | What happened                                                                                                                                               |
-| :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                         |
-| `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                        |
-| `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, or it is older than the file kept. |
-| `'not-understood'` | It isn't a PDF, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.    |
-| `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).         |
+| `reason`           | What happened                                                                                                                                                                                         |
+| :----------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                                                                   |
+| `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                                                                  |
+| `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, it is older than the file kept, or its entries say it is Adobe's other file. |
+| `'not-understood'` | It isn't a PDF, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                                              |
+| `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).                                                   |
 
 ### Adobe's files, checked on your server
 

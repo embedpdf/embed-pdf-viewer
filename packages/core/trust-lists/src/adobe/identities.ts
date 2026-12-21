@@ -1,13 +1,16 @@
 /**
  * What one of Adobe's files says, read from the security settings it carries: the entries that
  * add a certificate, with what Acrobat may trust each one for. An entry that takes a certificate
- * away is left out, and so is every other entry for that certificate. What an entry says about
- * scripts or the network is never read.
+ * away is left out, and so is every other entry for that certificate. Every entry says which of
+ * Adobe's files it is from, and a file whose entries name another is refused. What an entry says
+ * about scripts or the network is never read.
  */
 import { fromBase64, toBase64 } from '../bytes';
+import type { AdobeTrustListName } from '../names';
 import type { TrustedIdentityRecord } from '../snapshot';
 import { elementChildren, parseXml, textOf, XmlRefused, type XmlElement } from '../xml/parse';
 import { ListRefused } from '../xml/signature';
+import { ADOBE_LIST_NAMES } from './port';
 
 /** The entry's children this version reads, and those it knows and leaves alone. */
 const IDENTITY_CHILDREN = new Set([
@@ -26,16 +29,26 @@ const TRUST_CHILDREN = new Set([
   'SystemOperations',
 ]);
 const POLICY_CHILDREN = new Set(['Description', 'CertificatePolicies', 'NonExplicitProcessing']);
-/** Where the entry comes from: `Visible` and `Source` only say how Acrobat shows it. */
+/** Where the entry comes from: `Source` names the file, `Visible` says how Acrobat shows it. */
 const IDENTIFICATION_CHILDREN = new Set(['Country', 'Source', 'Enabled', 'Visible']);
+/** The file each `Source` names, as Adobe writes it: in the signed bytes, unlike the file's name. */
+const SOURCES: Readonly<Record<string, AdobeTrustListName>> = {
+  AATL: 'adobe/approved',
+  EUTL: 'adobe/eu',
+};
 const OBJECT_IDENTIFIER = /^[0-2](\.(0|[1-9]\d*))+$/;
 
 /**
- * The entries of `bytes`, the attachment of one of Adobe's files, that add a certificate. Throws
- * {@link ListRefused} (`not-understood`) for a document that isn't Adobe's security settings. An
- * entry with something this version can't read is kept, with what it is in `notUnderstood`.
+ * The entries of `bytes`, the attachment of the file `list`, that add a certificate. Throws
+ * {@link ListRefused}: `not-understood` for a document that isn't Adobe's security settings, and
+ * `not-authentic` for one that isn't `list`, when an entry names another of Adobe's files or none
+ * names `list`. An entry with something this version can't read is kept, with what it is in
+ * `notUnderstood`.
  */
-export function readIdentities(bytes: Uint8Array): TrustedIdentityRecord[] {
+export function readIdentities(
+  bytes: Uint8Array,
+  list: AdobeTrustListName,
+): TrustedIdentityRecord[] {
   let root: XmlElement;
   try {
     root = parseXml(bytes, { commentsInElements: true }).root;
@@ -73,6 +86,20 @@ export function readIdentities(bytes: Uint8Array): TrustedIdentityRecord[] {
     }
     return entryOf(element);
   });
+  for (const { from } of entries) {
+    if (from !== null && from !== list) {
+      throw new ListRefused(
+        'not-authentic',
+        `an entry is from the ${ADOBE_LIST_NAMES[from]}, so the file isn't the ${ADOBE_LIST_NAMES[list]}`,
+      );
+    }
+  }
+  if (!entries.some(({ from }) => from === list)) {
+    throw new ListRefused(
+      'not-authentic',
+      `no entry says the file is the ${ADOBE_LIST_NAMES[list]}`,
+    );
+  }
   // A certificate an entry takes away counts from no entry of the file, nor one an entry names
   // that this version can't tell adds or takes away. That entry is kept, so it is a gap.
   const away = new Set(
@@ -83,8 +110,15 @@ export function readIdentities(bytes: Uint8Array): TrustedIdentityRecord[] {
     .map((entry) => entry.record);
 }
 
-/** One entry: whether it adds its certificate (null when that can't be read), and its record. */
-function entryOf(identity: XmlElement): { adds: boolean | null; record: TrustedIdentityRecord } {
+/**
+ * One entry: whether it adds its certificate (null when that can't be read), the file it says it
+ * is from (null when that can't be read), and its record.
+ */
+function entryOf(identity: XmlElement): {
+  adds: boolean | null;
+  from: AdobeTrustListName | null;
+  record: TrustedIdentityRecord;
+} {
   const notUnderstood: string[] = [];
   const children = childrenOf(identity, IDENTITY_CHILDREN, 'Identity', notUnderstood);
 
@@ -138,8 +172,11 @@ function entryOf(identity: XmlElement): { adds: boolean | null; record: TrustedI
   }
 
   let country: string | null = null;
+  let from: AdobeTrustListName | null = null;
   const identification = children.get('Identification');
-  if (identification) {
+  if (!identification) {
+    notUnderstood.push('Source');
+  } else {
     const parts = childrenOf(
       identification,
       IDENTIFICATION_CHILDREN,
@@ -148,6 +185,11 @@ function entryOf(identity: XmlElement): { adds: boolean | null; record: TrustedI
     );
     const named = parts.get('Country');
     if (named) country = valueOf(named, 'Country', notUnderstood);
+    const source = valueOf(parts.get('Source'), 'Source', notUnderstood);
+    if (source !== null) {
+      from = Object.hasOwn(SOURCES, source) ? SOURCES[source]! : null;
+      if (from === null) notUnderstood.push(`Source ${source}`);
+    }
     const enabled = parts.get('Enabled');
     // An entry Adobe turned off: this version reads only one that is on.
     if (enabled && valueOf(enabled, 'Enabled', notUnderstood) !== '1')
@@ -156,6 +198,7 @@ function entryOf(identity: XmlElement): { adds: boolean | null; record: TrustedI
 
   return {
     adds,
+    from,
     record: {
       certificate,
       root,

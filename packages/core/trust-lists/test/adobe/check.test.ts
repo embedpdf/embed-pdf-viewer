@@ -19,6 +19,7 @@ import {
   writeTestAdobeFile,
 } from '../../src/adobe/test-list';
 import { ListNotLoaded } from '../../src/kept-lists';
+import type { AdobeTrustListName } from '../../src/names';
 import { ListRefused } from '../../src/xml/signature';
 
 let engine: LocalEngine;
@@ -51,10 +52,14 @@ const fileWith = (
   });
 const check = (
   bytes: Uint8Array,
-  options: { publishers?: Uint8Array[]; engine?: AdobeTrustListEngine } = {},
+  options: {
+    publishers?: Uint8Array[];
+    engine?: AdobeTrustListEngine;
+    list?: AdobeTrustListName;
+  } = {},
 ) =>
   checkAdobeTrustList(bytes, {
-    list: 'adobe/approved',
+    list: options.list ?? 'adobe/approved',
     engine: options.engine ?? engine,
     publishers: options.publishers ?? [publisher.certificate],
     refreshedAt: '2026-12-21T00:00:00.000Z',
@@ -97,6 +102,25 @@ describe('a file Adobe signed', () => {
       publishers: [own.certificate],
     });
     expect(record.publisher.name).toBe('A publisher of its own');
+  });
+});
+
+describe('a file Adobe signed for the other list', () => {
+  test('is refused under the name of the other, as its entries say', async () => {
+    const eu = await fileWith({
+      attachments: [
+        {
+          name: SECURITY_SETTINGS,
+          data: securitySettingsOf([{ certificate: listed, country: 'EE' }], 'adobe/eu'),
+        },
+      ],
+    });
+    expect((await check(eu, { list: 'adobe/eu' })).identities).toHaveLength(1);
+    expect(await refusal(eu)).toEqual([
+      'not-authentic',
+      "an entry is from the Adobe EU Trusted Lists, so the file isn't the Adobe Approved Trust List",
+    ]);
+    expect((await refusal(await fileWith(), { list: 'adobe/eu' }))[0]).toBe('not-authentic');
   });
 });
 

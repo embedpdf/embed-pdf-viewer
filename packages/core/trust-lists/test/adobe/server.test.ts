@@ -171,6 +171,24 @@ describe('the route', () => {
     expect(asked).toEqual([APPROVED, APPROVED]);
   });
 
+  test('refuses the file Adobe signed for the other list, at either address', async () => {
+    const eu = await fileOf(root.certificate, { list: 'adobe/eu' });
+    const network = adobeServer(new Map([[APPROVED, eu]]));
+    const response = await routeOver(network, {
+      adobe: { engine, publishers: [publisher.certificate] },
+    })('adobe/approved');
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ reason: 'not-a-list' });
+
+    const snapshot = await readAdobeTrustList(eu, {
+      list: 'adobe/approved',
+      engine,
+      publishers: [publisher.certificate],
+    });
+    expect(snapshot.lists).toEqual([]);
+    expect(snapshot.failed).toMatchObject([{ list: 'adobe/approved', reason: 'not-authentic' }]);
+  });
+
   test('never gives up a file for one Adobe signed earlier', async () => {
     const newer = await fileOf(root.certificate, { hoursAgo: 1 });
     const older = await fileOf(root.certificate, { hoursAgo: 5 });

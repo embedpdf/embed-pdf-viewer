@@ -2,7 +2,7 @@
 '@embedpdf/core-trust-lists': minor
 ---
 
-`adobeTrustLists({ fetch, engine })` from `@embedpdf/core-trust-lists/adobe` trusts signers through Adobe's two lists, the Adobe Approved Trust List and Adobe's copy of the European Union's lists, as Acrobat does. Each file is a PDF Adobe certified: it is opened with the engine you pass, believed only when the certificate Adobe signs its lists with certified it, its signature is its only one and covers every byte, and its one attachment is read with limits. An entry that takes a certificate away is never trusted.
+`adobeTrustLists({ fetch, engine })` from `@embedpdf/core-trust-lists/adobe` trusts signers through Adobe's two lists, the Adobe Approved Trust List and Adobe's copy of the European Union's lists, as Acrobat does. Each file is a PDF Adobe certified: it is opened with the engine you pass, believed only when the certificate Adobe signs its lists with certified it, its signature is its only one and covers every byte, and its one attachment is read with limits. Its entries must say it is the file asked for, since Adobe signs both with one certificate. An entry that takes a certificate away is never trusted.
 
 An entry with Adobe's root mark vouches for signers and timestamp authorities under it, and for a certified document's certifier only when Adobe marks it for certified documents. Its policy restrictions apply. An entry without the root mark ends no path, and can still be on the way to one that has it, in either file. A path is held to the limits of every entry it passes, the signer's own included, for every certificate with an entry's key. `trustedThrough` reads `'adobe-approved'` or `'adobe-eu'`.
 
