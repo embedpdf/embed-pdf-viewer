@@ -61,11 +61,14 @@ describe('the facts of a certificate', () => {
     expect(facts).toEqual({
       subject: '2.5.4.3=a root',
       issuer: '2.5.4.3=a root',
+      looseSubject: '2.5.4.3=aroot',
+      looseIssuer: '2.5.4.3=aroot',
       subjectCountry: null,
       issuerCountry: null,
       keyIdentifier: toHex(new Uint8Array(await crypto.subtle.digest('SHA-1', toArrayBuffer(key)))),
       authorityKeyIdentifier: null,
       publicKey: toHex(new Uint8Array(parsed.subjectPublicKeyInfo.toSchema().toBER(false))),
+      keyBits: toHex(key),
     });
     expect((await certificateFactsOf(signer.certificate)).issuer).toBe(facts.subject);
   });
@@ -111,6 +114,34 @@ describe('the facts of a certificate', () => {
     expect(facts.subject).toBe('2.5.4.6=nl,2.5.4.3=a listed root');
     expect(facts.subjectCountry).toBe('NL');
     expect((await certificateFactsOf(other)).subject).toBe(facts.subject);
+  });
+});
+
+describe('the loose key of a name', () => {
+  const named = (commonName: string) =>
+    certificateWith({ name: [['2.5.4.3', new asn1js.Utf8String({ value: commonName })]] });
+
+  test('is one for every two names a path links, where the exact key may be two', async () => {
+    for (const [left, right] of [
+      ['Restricted C\u00adA', 'Restricted CA'],
+      ['Ab\u0640c Root', 'Abc Root'],
+      ['Caf\u00e9 Root', 'Cafe\u0301 Root'],
+      ['  A   LISTED root', 'a listed root'],
+    ]) {
+      const [leftDer, rightDer] = await Promise.all([named(left!), named(right!)]);
+      const subjectOf = (der: Uint8Array) => pkijs.Certificate.fromBER(toArrayBuffer(der)).subject;
+      expect(subjectOf(leftDer).isEqual(subjectOf(rightDer)), left).toBe(true);
+      const [leftFacts, rightFacts] = await Promise.all([
+        certificateFactsOf(leftDer),
+        certificateFactsOf(rightDer),
+      ]);
+      expect(leftFacts.looseSubject, left).toBe(rightFacts.looseSubject);
+    }
+    const [soft, plain] = await Promise.all([
+      certificateFactsOf(await named('Restricted C\u00adA')),
+      certificateFactsOf(await named('Restricted CA')),
+    ]);
+    expect(soft.subject).not.toBe(plain.subject);
   });
 });
 

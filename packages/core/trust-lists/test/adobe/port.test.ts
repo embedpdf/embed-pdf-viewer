@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   validateSignatures,
+  webCryptoSigner,
   type TestSigner,
   type TrustAnchors,
   type TrustPort,
@@ -23,7 +24,12 @@ import {
   type TestAdobeTrustListEntry,
 } from '../../src/adobe/test-list';
 import { trustList } from '../../src/trust-list';
-import { testAuthority, testSignerUnder, type TestAuthority } from '../helpers/authorities';
+import {
+  testAuthority,
+  testSignerUnder,
+  uncheckedCertificate,
+  type TestAuthority,
+} from '../helpers/authorities';
 import { toHex } from '../../src/bytes';
 import { derChildrenOf, derElementAt } from '../../src/der';
 
@@ -259,9 +265,16 @@ describe('an entry without the root mark', () => {
       { certificate: intermediate.certificate, root: false, certifiedDocuments: false },
       { certificate: root.certificate, certifiedDocuments: true },
     ]);
-    const [anchor] = (await askFor(port, { use: 'certification', certificate: below.certificate }))
-      .anchors;
-    expect(anchor!.uses).toEqual(['signatures', 'timestamps']);
+    const answer = await askFor(port, { use: 'certification', certificate: below.certificate });
+    expect(answer.anchors.map((anchor) => anchor.uses)).toEqual([
+      ['signatures', 'certification', 'timestamps'],
+    ]);
+    expect(answer.restrictions).toEqual([
+      expect.objectContaining({
+        certificate: intermediate.certificate,
+        uses: ['signatures', 'timestamps'],
+      }),
+    ]);
     expect(await verdictOf(await signedBy(below, true), port)).toMatchObject({
       trust: 'untrusted',
       trustProblem: 'outside-limits',
@@ -276,9 +289,12 @@ describe('an entry without the root mark', () => {
       { certificate: intermediate.certificate, root: false, certificatePolicies: ['1.2.3'] },
       { certificate: root.certificate },
     ]);
-    expect((await askFor(own.port, { certificate: below.certificate })).anchors[0]).toMatchObject({
-      policies: ['1.2.3'],
-      policiesOn: 'path',
+    const ownAnswer = await askFor(own.port, { certificate: below.certificate });
+    expect(ownAnswer.anchors[0]!.policies).toBeUndefined();
+    expect(ownAnswer.restrictions![0]).toMatchObject({ policies: ['1.2.3'], policiesOn: 'path' });
+    expect(await verdictOf(await signedBy(below), own.port)).toMatchObject({
+      trust: 'untrusted',
+      trustProblem: 'outside-limits',
     });
     const both = await portOver([
       { certificate: intermediate.certificate, root: false, certificatePolicies: ['1.2.4'] },
@@ -288,10 +304,12 @@ describe('an entry without the root mark', () => {
         nonExplicitProcessing: true,
       },
     ]);
-    expect((await askFor(both.port, { certificate: below.certificate })).anchors[0]).toMatchObject({
-      policies: ['1.2.4'],
-      policiesOn: 'path',
+    const bothAnswer = await askFor(both.port, { certificate: below.certificate });
+    expect(bothAnswer.anchors[0]).toMatchObject({
+      policies: ['1.2.3', '1.2.4'],
+      policiesOn: 'signer',
     });
+    expect(bothAnswer.restrictions![0]).toMatchObject({ policies: ['1.2.4'], policiesOn: 'path' });
   });
 
   test('holds a path to its limits also when the document carries it', async () => {
@@ -306,7 +324,9 @@ describe('an entry without the root mark', () => {
       certificate: below.certificate,
       candidates: [intermediate.certificate, root.certificate],
     });
-    expect(answer.anchors.map((anchor) => anchor.uses)).toEqual([['signatures', 'timestamps']]);
+    expect(answer.restrictions!.map((restriction) => restriction.uses)).toEqual([
+      ['signatures', 'timestamps'],
+    ]);
     expect(await verdictOf(await signedBy(below, true), port)).toMatchObject({
       trust: 'untrusted',
       trustProblem: 'outside-limits',
@@ -320,6 +340,270 @@ describe('an entry without the root mark', () => {
     expect(await verdictOf(await signedBy(below), port)).toMatchObject({
       trust: 'untrusted',
       trustProblem: 'no-path',
+    });
+  });
+});
+
+describe('every entry a path passes, however the signature makes it', () => {
+  /** A port over both files: `approved` in the approved list, `eu` in Adobe's copy of the EU's. */
+  async function bothFiles(approved: TestAdobeTrustListEntry[], eu: TestAdobeTrustListEntry[]) {
+    const approvedFile = await createTestAdobeTrustList({ engine, entries: approved });
+    const euFile = await createTestAdobeTrustList({ engine, entries: eu, list: 'adobe/eu' });
+    return adobeTrustLists({
+      fetch: (list) =>
+        list.startsWith('adobe/eu') ? euFile.fetch(list) : approvedFile.fetch(list),
+      engine,
+      lists: ['adobe/approved', 'adobe/eu'],
+      publishers: [...approvedFile.publishers, ...euFile.publishers],
+    });
+  }
+
+  for (const carries of ['own', 'chain'] as const) {
+    test(`an entry with the root mark on the way to another holds the path, carrying ${carries}`, async () => {
+      const top = await testAuthority('A top root');
+      const middle = await testAuthority('A root under it', { issuer: top });
+      const certifier = await testSignerUnder(middle, { carries });
+      const { port } = await portOver([
+        { certificate: top.certificate, certifiedDocuments: true },
+        { certificate: middle.certificate, certifiedDocuments: false },
+      ]);
+      expect(await verdictOf(await signedBy(certifier, true), port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+      });
+      expect(await verdictOf(await signedBy(certifier), port)).toMatchObject({ trust: 'trusted' });
+      // The way up goes past an entry with the mark: a path may too.
+      const answer = await askFor(port, { certificate: certifier.certificate });
+      expect(hexes(answer.anchors.map((anchor) => anchor.certificate)).sort()).toEqual(
+        hexes([top.certificate, middle.certificate]).sort(),
+      );
+
+      const named = await portOver([
+        { certificate: top.certificate },
+        { certificate: middle.certificate, certificatePolicies: ['1.2.3'] },
+      ]);
+      expect(await verdictOf(await signedBy(certifier), named.port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+      });
+    });
+
+    test(`an entry of one file holds a path to an entry of the other, carrying ${carries}`, async () => {
+      const euRoot = await testAuthority('A root in the copy of the EU lists');
+      const intermediate = await testAuthority('An approved intermediate', { issuer: euRoot });
+      const certifier = await testSignerUnder(intermediate, { carries });
+      const port = await bothFiles(
+        [{ certificate: intermediate.certificate, root: false, certifiedDocuments: false }],
+        [{ certificate: euRoot.certificate, certifiedDocuments: true, country: 'FR' }],
+      );
+      expect(await verdictOf(await signedBy(certifier, true), port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+      });
+      expect(await verdictOf(await signedBy(certifier), port)).toMatchObject({
+        trust: 'trusted',
+        trustedThrough: { kind: 'adobe-eu' },
+      });
+    });
+  }
+
+  test('a name a path links loosely is found, and its entry holds the path', async () => {
+    const listed = await testAuthority('A listed root');
+    const restricted = await testAuthority('Restricted CA', { issuer: listed });
+    const port = (
+      await portOver([
+        { certificate: listed.certificate, certifiedDocuments: true },
+        { certificate: restricted.certificate, root: false, certifiedDocuments: false },
+      ])
+    ).port;
+    // A soft hyphen in the issuer's name, which a path's comparison of names skips.
+    const issuerName = 'Restricted C\u00adA';
+    const bridge = uncheckedCertificate({
+      commonName: issuerName,
+      issuerName: 'A listed root',
+      keySeed: 7,
+    });
+    for (const carries of [[], [restricted.certificate], [restricted.certificate, bridge]]) {
+      const signer = await testSignerUnder(restricted, { issuerName, carries });
+      expect(await verdictOf(await signedBy(signer), port), `${carries.length}`).toMatchObject({
+        trust: 'trusted',
+      });
+      expect(await verdictOf(await signedBy(signer, true), port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+      });
+    }
+    const plain = await testSignerUnder(restricted, {
+      carries: [
+        restricted.certificate,
+        uncheckedCertificate({
+          commonName: 'Restricted CA',
+          issuerName: 'A listed root',
+          keySeed: 8,
+        }),
+      ],
+    });
+    expect(await verdictOf(await signedBy(plain, true), port)).toMatchObject({
+      trust: 'untrusted',
+      trustProblem: 'outside-limits',
+    });
+  });
+
+  test('a chain of any length under an entry is held to it', async () => {
+    const listed = await testAuthority('A listed root');
+    const restricted = await testAuthority('Restricted CA', { issuer: listed });
+    let issuer = restricted;
+    for (let depth = 1; depth <= 9; depth++) {
+      issuer = await testAuthority(`Sub CA ${depth}`, { issuer });
+    }
+    const { port } = await portOver([
+      { certificate: listed.certificate, certifiedDocuments: true },
+      { certificate: restricted.certificate, root: false, certifiedDocuments: false },
+    ]);
+    const bridge = uncheckedCertificate({
+      commonName: 'Sub CA 9',
+      issuerName: 'A listed root',
+      keySeed: 9,
+    });
+    for (const carries of [issuer.chain, [...issuer.chain, bridge]]) {
+      const signer = await testSignerUnder(issuer, { carries });
+      expect(await verdictOf(await signedBy(signer), port)).toMatchObject({ trust: 'trusted' });
+      expect(await verdictOf(await signedBy(signer, true), port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+      });
+    }
+  });
+
+  test('the certificate that signed is held to its own entry', async () => {
+    const listed = await testAuthority('A listed root');
+    const authority = await testAuthority('A listed authority that signs', { issuer: listed });
+    const { port } = await portOver([
+      { certificate: listed.certificate, certifiedDocuments: true },
+      { certificate: authority.certificate, root: false, certifiedDocuments: false },
+    ]);
+    const itself: TestSigner = {
+      ...webCryptoSigner({
+        privateKey: authority.privateKey,
+        certificateChain: [authority.certificate],
+      }),
+      certificate: authority.certificate,
+      privateKey: authority.privateKey,
+    };
+    expect(await verdictOf(await signedBy(itself, true), port)).toMatchObject({
+      trust: 'untrusted',
+      trustProblem: 'outside-limits',
+    });
+    expect(await verdictOf(await signedBy(itself), port)).toMatchObject({ trust: 'trusted' });
+  });
+
+  test('answers at once however many certificates link the entries to one another', async () => {
+    // The approved list's shape: entries without the root mark under one with it, and a
+    // signature carrying hundreds of certificates that link them every way.
+    const entries: TestAdobeTrustListEntry[] = [
+      { certificate: uncheckedCertificate({ commonName: 'Root', issuerName: 'Root', keySeed: 1 }) },
+    ];
+    for (let j = 0; j < 55; j++) {
+      entries.push({
+        certificate: uncheckedCertificate({
+          commonName: `I${j}`,
+          issuerName: 'Root',
+          keySeed: 100 + j,
+        }),
+        root: false,
+      });
+    }
+    const carried: Uint8Array[] = [];
+    for (let j = 0; j < 500; j++) {
+      carried.push(
+        uncheckedCertificate({
+          commonName: j % 2 ? 'Root' : `I${j % 55}`,
+          issuerName: `I${(j + 1) % 55}`,
+          keySeed: 1000 + j,
+        }),
+      );
+    }
+    const target = uncheckedCertificate({
+      commonName: 'A signer',
+      issuerName: 'I0',
+      keySeed: 9999,
+    });
+    const { port } = await portOver(entries);
+    await askFor(port, { certificate: target });
+    const started = performance.now();
+    const answer = await askFor(port, { certificate: target, candidates: carried });
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(answer.anchors).toHaveLength(1);
+    expect(answer.restrictions).toHaveLength(55);
+    expect(answer.missing).toEqual([]);
+  });
+
+  test('each issuer is looked up once, however many certificates name it', async () => {
+    const entries: TestAdobeTrustListEntry[] = [
+      { certificate: uncheckedCertificate({ commonName: 'Root', issuerName: 'Root', keySeed: 1 }) },
+    ];
+    for (let j = 0; j < 120; j++) {
+      entries.push({
+        certificate: uncheckedCertificate({
+          commonName: 'Shared',
+          issuerName: 'Root',
+          keySeed: 100 + j,
+        }),
+        root: false,
+      });
+    }
+    const carried = Array.from({ length: 500 }, (_, j) =>
+      uncheckedCertificate({ commonName: `Carried ${j}`, issuerName: 'Shared', keySeed: 1000 + j }),
+    );
+    const target = uncheckedCertificate({
+      commonName: 'A signer',
+      issuerName: 'Shared',
+      keySeed: 9999,
+    });
+    const { port } = await portOver(entries);
+    const answer = await askFor(port, { certificate: target, candidates: carried });
+    expect(answer.missing).toEqual([]);
+    expect(answer.restrictions).toHaveLength(120);
+  });
+
+  test('a request past what this version looks up: the files vouch for nothing, and say so', async () => {
+    const { port } = await portOver([{ certificate: root.certificate }]);
+    const gap = {
+      source: { kind: 'trust-list', name: 'Adobe Approved Trust List', list: 'adobe/approved' },
+      reason: 'other',
+    };
+    for (const [count, detail] of [
+      [50_000, 'carry 50000 certificates'],
+      [25_000, 'could pass more certificates'],
+    ] as const) {
+      const answer = await askFor(port, {
+        certificate: signer.certificate,
+        candidates: Array.from({ length: count }, () => root.certificate),
+      });
+      expect(answer, `${count}`).toEqual({
+        anchors: [],
+        missing: [{ ...gap, detail: expect.stringContaining(detail) }],
+      });
+    }
+    expect((await askFor(port, { certificate: signer.certificate })).anchors).toHaveLength(1);
+  });
+
+  test("a certificate at hand a path can read but this version can't look up: nothing", async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate);
+    const { port } = await portOver([
+      { certificate: intermediate.certificate, root: false },
+      { certificate: root.certificate },
+    ]);
+    const trailing = new Uint8Array([...intermediate.certificate, 0]);
+    expect(await askFor(port, { certificate: below.certificate, candidates: [trailing] })).toEqual({
+      anchors: [],
+      missing: [
+        expect.objectContaining({
+          reason: 'other',
+          detail: expect.stringContaining('An intermediate'),
+        }),
+      ],
     });
   });
 });
@@ -404,6 +688,27 @@ describe("an entry this version can't read", () => {
       anchors: [],
       missing: [],
     });
+  });
+
+  test('for the key of a certificate at hand, leaves the files vouching for nothing', async () => {
+    const intermediate = await testAuthority('An intermediate', { issuer: root });
+    const below = await testSignerUnder(intermediate, { carries: 'chain' });
+    const { port } = await portOver([
+      { certificate: withBrokenAlgorithm(intermediate.certificate), root: false },
+      { certificate: root.certificate },
+    ]);
+    const answer = await askFor(port, {
+      certificate: below.certificate,
+      candidates: [intermediate.certificate, root.certificate],
+    });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing).toEqual([
+      expect.objectContaining({
+        source: expect.objectContaining({ name: 'An intermediate (Adobe Approved Trust List)' }),
+        reason: 'not-understood',
+      }),
+    ]);
+    expect(await verdictOf(await signedBy(below), port)).toMatchObject({ trust: 'unknown' });
   });
 
   test('without the root mark, is a gap on the way and never a candidate', async () => {

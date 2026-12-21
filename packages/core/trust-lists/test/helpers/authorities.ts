@@ -16,12 +16,19 @@ export interface TestAuthority {
 const DAY = 24 * 3600 * 1000;
 let serial = 1;
 
-/** An authority: under `issuer`, or a root that signed itself. */
+/**
+ * An authority: under `issuer`, or a root that signed itself. `keys` gives it a key another
+ * certificate holds too.
+ */
 export async function testAuthority(
   commonName: string,
-  options: { issuer?: TestAuthority; policies?: readonly string[] } = {},
+  options: {
+    issuer?: TestAuthority;
+    policies?: readonly string[];
+    keys?: CryptoKeyPair;
+  } = {},
 ): Promise<TestAuthority> {
-  const keys = await generateSigningKeyPair('ECDSA', 'sha256', true);
+  const keys = options.keys ?? (await generateSigningKeyPair('ECDSA', 'sha256', true));
   const certificate = await issued({
     commonName,
     authority: true,
@@ -39,11 +46,18 @@ export async function testAuthority(
 
 /**
  * A signer under `issuer`. Its signature carries the certificates `carries` says, its own first:
- * by default its own alone, so a path has to be found without the file's help.
+ * by default its own alone, so a path has to be found without the file's help; `'chain'` for its
+ * issuer's chain; or the certificates given. `issuerName` writes the issuer's name in the
+ * signer's certificate otherwise than the issuer's own certificate does.
  */
 export async function testSignerUnder(
   issuer: TestAuthority,
-  options: { commonName?: string; policies?: readonly string[]; carries?: 'own' | 'chain' } = {},
+  options: {
+    commonName?: string;
+    policies?: readonly string[];
+    carries?: 'own' | 'chain' | readonly Uint8Array[];
+    issuerName?: string;
+  } = {},
 ): Promise<TestSigner> {
   const keys = await generateSigningKeyPair('ECDSA', 'sha256', true);
   const certificate = await issued({
@@ -52,14 +66,67 @@ export async function testSignerUnder(
     publicKey: keys.publicKey,
     signingKey: issuer.privateKey,
     issuer: issuer.certificate,
+    issuerName: options.issuerName,
     policies: options.policies ?? [],
   });
-  const chain = options.carries === 'chain' ? [certificate, ...issuer.chain] : [certificate];
+  const carried =
+    options.carries === 'chain'
+      ? issuer.chain
+      : options.carries === 'own' || options.carries === undefined
+        ? []
+        : options.carries;
+  const chain = [certificate, ...carried];
   return {
     ...webCryptoSigner({ privateKey: keys.privateKey, certificateChain: chain }),
     certificate,
     privateKey: keys.privateKey,
   };
+}
+
+/**
+ * A certificate a port reads by its names and key, whose signature no key checks: a path never
+ * passes it. `keySeed` makes its key.
+ */
+export function uncheckedCertificate(input: {
+  commonName: string;
+  issuerName: string;
+  keySeed: number;
+}): Uint8Array {
+  const certificate = new pkijs.Certificate();
+  certificate.version = 2;
+  certificate.serialNumber = new asn1js.Integer({ value: serial++ });
+  certificate.subject = nameOf(input.commonName);
+  certificate.issuer = nameOf(input.issuerName);
+  certificate.notBefore.value = new Date(Date.now() - DAY);
+  certificate.notAfter.value = new Date(Date.now() + 365 * DAY);
+  const ecdsaWithSha256 = '1.2.840.10045.4.3.2';
+  certificate.signature.algorithmId = ecdsaWithSha256;
+  certificate.signatureAlgorithm.algorithmId = ecdsaWithSha256;
+  const point = new Uint8Array(65);
+  point[0] = 4;
+  new DataView(point.buffer).setUint32(1, input.keySeed);
+  certificate.subjectPublicKeyInfo.algorithm.algorithmId = '1.2.840.10045.2.1';
+  certificate.subjectPublicKeyInfo.algorithm.algorithmParams = new asn1js.ObjectIdentifier({
+    value: '1.2.840.10045.3.1.7',
+  });
+  certificate.subjectPublicKeyInfo.subjectPublicKey = new asn1js.BitString({
+    valueHex: point.buffer,
+  });
+  certificate.signatureValue = new asn1js.BitString({
+    valueHex: new Uint8Array(70).fill(1).buffer,
+  });
+  return new Uint8Array(certificate.toSchema(true).toBER(false));
+}
+
+function nameOf(commonName: string): pkijs.RelativeDistinguishedNames {
+  const name = new pkijs.RelativeDistinguishedNames();
+  name.typesAndValues.push(
+    new pkijs.AttributeTypeAndValue({
+      type: '2.5.4.3',
+      value: new asn1js.Utf8String({ value: commonName }),
+    }),
+  );
+  return name;
 }
 
 async function issued(input: {
@@ -68,20 +135,20 @@ async function issued(input: {
   publicKey: CryptoKey;
   signingKey: CryptoKey;
   issuer: Uint8Array | null;
+  /** The issuer's name as this certificate writes it, when not as the issuer's own does. */
+  issuerName?: string;
   policies: readonly string[];
 }): Promise<Uint8Array> {
   const certificate = new pkijs.Certificate();
   certificate.version = 2;
   certificate.serialNumber = new asn1js.Integer({ value: serial++ });
-  certificate.subject.typesAndValues.push(
-    new pkijs.AttributeTypeAndValue({
-      type: '2.5.4.3',
-      value: new asn1js.Utf8String({ value: input.commonName }),
-    }),
-  );
-  certificate.issuer = input.issuer
-    ? pkijs.Certificate.fromBER(input.issuer.slice().buffer).subject
-    : certificate.subject;
+  certificate.subject = nameOf(input.commonName);
+  certificate.issuer =
+    input.issuerName !== undefined
+      ? nameOf(input.issuerName)
+      : input.issuer
+        ? pkijs.Certificate.fromBER(input.issuer.slice().buffer).subject
+        : certificate.subject;
   certificate.notBefore.value = new Date(Date.now() - DAY);
   certificate.notAfter.value = new Date(Date.now() + 365 * DAY);
   const constraints = new pkijs.BasicConstraints({ cA: input.authority });

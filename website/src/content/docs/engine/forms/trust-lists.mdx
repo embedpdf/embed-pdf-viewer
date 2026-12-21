@@ -579,11 +579,14 @@ Each entry of a file is a certificate, with what Acrobat may trust it for:
   signatures and not for certifying: its certification reads `'untrusted'`, with
   `'outside-limits'`. See [What a certificate vouches for](/docs/engine/forms/signatures#say-what-a-certificate-is-for).
 - **An entry without the root mark ends no path.** Its certificate can still be on the way from
-  a signer to an entry that has the mark, also when the signed document doesn't carry it. A
-  path through it is held to its limits as well as to those of the entry it ends at: a
-  certification needs both marked for certified documents, and a certificate under both must
-  be issued under a policy both name. Adobe doesn't say what Acrobat does with such an entry, so
-  this reading never trusts more than either entry allows.
+  a signer to an entry that has the mark, in either file, also when the signed document doesn't
+  carry it.
+- **Every entry a path passes holds it to its limits**, with the root mark or without, in either
+  file, the entry of the certificate that signed included. A certification needs each of them
+  marked for certified documents, and a certificate under one that names policies must be
+  issued under one of them. That goes for every certificate with an entry's key, whatever its
+  name and whichever certificates the document carries. Adobe doesn't say what Acrobat does with
+  a path through more than one entry, so this reading never trusts more than any of them allows.
 - **An entry can name policies.** A certificate under it then counts only when it was issued
   under one of them. Adobe says for each entry whether every certificate between the signer and
   the entry must name one (`policiesOn: 'path'`), or only the signer's (`'signer'`, which Acrobat
@@ -594,7 +597,11 @@ Each entry of a file is a certificate, with what Acrobat may trust it for:
   a value it doesn't know. It gives a `'not-understood'` gap, and the other entries still count.
   An entry whose certificate can't be read could have vouched for any signer, so its gap is in
   every answer of its file. One whose names can be read but not the rest of it is a gap only
-  where it could have been on a signer's path.
+  where it could have been on a signer's path. When it holds the key of a certificate a path
+  may pass, its limits can't be applied, so neither file vouches for that signer.
+- **Neither file vouches for a signature this version can't look up in full**, with a gap of
+  the reason `'other'`: one that, with its document, carries tens of thousands of certificates,
+  or that carries a certificate a path could pass whose names and key this version can't read.
 
 A signature is judged at its [timestamp](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at)
 when it has a trusted one, as for every source. Adobe's files carry no history: an entry
@@ -644,6 +651,7 @@ A file that can't be used gives one gap, in `trustGaps`, the way a
 | `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                        |
 | `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, or it is older than the file kept. |
 | `'not-understood'` | It isn't a PDF, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.    |
+| `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).         |
 
 ### Adobe's files, checked on your server
 

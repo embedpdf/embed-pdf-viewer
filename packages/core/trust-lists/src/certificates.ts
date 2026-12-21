@@ -38,6 +38,12 @@ export interface CertificateFacts {
   /** The subject's name, as a key two encodings of the same name share. */
   subject: string;
   issuer: string;
+  /**
+   * The subject's name as a key as loose as any comparison a path makes: two names a path could
+   * link share it, and so do a few it couldn't.
+   */
+  looseSubject: string;
+  looseIssuer: string;
   /** The countries in the subject's and in the issuer's name (two letters, upper case). */
   subjectCountry: string | null;
   issuerCountry: string | null;
@@ -47,6 +53,11 @@ export interface CertificateFacts {
   authorityKeyIdentifier: string | null;
   /** The subject public key info (hex), the key a certificate holds. */
   publicKey: string;
+  /**
+   * The key's own bits (hex), without the algorithm around them: two encodings of one key share
+   * them.
+   */
+  keyBits: string;
 }
 
 /**
@@ -65,6 +76,8 @@ export async function certificateFactsOf(der: Uint8Array): Promise<CertificateFa
   return {
     subject: nameKey(subject),
     issuer: nameKey(issuer),
+    looseSubject: looseNameKey(subject),
+    looseIssuer: looseNameKey(issuer),
     subjectCountry: countryOf(subject),
     issuerCountry: countryOf(issuer),
     keyIdentifier: toHex(keyIdentifier),
@@ -72,6 +85,7 @@ export async function certificateFactsOf(der: Uint8Array): Promise<CertificateFa
       ? toHex(parts.authorityKeyIdentifier)
       : null,
     publicKey: toHex(derBytes(der, parts.publicKeyInfo)),
+    keyBits: toHex(parts.keyBits),
   };
 }
 
@@ -286,6 +300,50 @@ function nameKey(name: readonly NameAttribute[]): string {
     })
     .join(',');
 }
+
+/**
+ * A name as a key that no comparison a path makes is looser than: each attribute's type, and its
+ * text with case, accents, characters a comparison may skip (a soft hyphen) and every character
+ * that isn't a letter or a digit folded away. A path links names as equal that differ in white
+ * space, case or skipped characters, and each of those gives the same key. A value that isn't
+ * text is its bytes.
+ */
+function looseNameKey(name: readonly NameAttribute[]): string {
+  return name
+    .map((entry) => {
+      const raw = (entry.value as { valueBlock?: { value?: unknown } }).valueBlock?.value;
+      const text =
+        typeof raw === 'string' ? looseText(raw) : toHex(new Uint8Array(entry.value.toBER(false)));
+      return `${entry.type}=${text}`;
+    })
+    .join(',');
+}
+
+function looseText(text: string): string {
+  let loose = '';
+  for (const character of text
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')) {
+    if (!skipped(character)) loose += character;
+  }
+  return loose;
+}
+
+/**
+ * Whether a comparison of text skips `character` altogether, as it does a soft hyphen: asked of
+ * the same comparison a path makes, since which characters it skips depends on where it runs.
+ */
+function skipped(character: string): boolean {
+  let skip = SKIPPED.get(character);
+  if (skip === undefined) {
+    skip = character.localeCompare('') === 0;
+    SKIPPED.set(character, skip);
+  }
+  return skip;
+}
+
+const SKIPPED = new Map<string, boolean>();
 
 /** The text of the first attribute of `type` in a name, or null when it has none. */
 function textOf(name: readonly NameAttribute[], type: string): string | null {
