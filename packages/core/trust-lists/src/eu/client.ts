@@ -78,10 +78,14 @@ export function euBook(options: EuBookOptions): ListBook {
       const copy = await options.cache.read(list).catch(() => null);
       if (copy) {
         // A kept copy is checked again like any other: where the bytes come from doesn't matter.
-        const record = await check(copy.bytes, copy.refreshedAt).catch(() => null);
+        const record = await checkStored(copy, check);
         if (record) state.held = { record, copy };
       }
-      if (state.held && !isDue(heldOf(list, state), 0, options.refreshSeconds)) return;
+      // A copy stored as refreshed later than now is due: that time is no one's to give.
+      const claimsLater = copy !== null && !(Date.parse(copy.refreshedAt) <= Date.now());
+      if (state.held && !claimsLater && !isDue(heldOf(list, state), 0, options.refreshSeconds)) {
+        return;
+      }
     }
     state.askedAt = Date.now();
     const now = new Date().toISOString();
@@ -89,7 +93,7 @@ export function euBook(options: EuBookOptions): ListBook {
       // The copy held is checked again first, against what it is checked against now. One that
       // no longer checks is dropped: it is not used, and it keeps no list out for being older.
       const copy = state.held.copy;
-      const record = await check(copy.bytes, copy.refreshedAt).catch(() => null);
+      const record = await checkStored(copy, check);
       state.held = record ? { record, copy } : null;
     }
     const held = state.held;
@@ -136,8 +140,20 @@ export function euBook(options: EuBookOptions): ListBook {
   };
 
   /**
+   * A copy from the cache, checked again. What the cache stored beside the bytes is its word
+   * only: the record is read from the bytes, and a refresh time later than now is read as the
+   * list's issue date.
+   */
+  const checkStored = async (copy: TrustListCopy, check: Check) => {
+    const record = await check(copy.bytes, copy.refreshedAt).catch(() => null);
+    if (!record || Date.parse(record.refreshedAt) <= Date.now()) return record;
+    return { ...record, refreshedAt: record.issuedAt };
+  };
+
+  /**
    * Keep `copy` in the cache, and hold what the cache kept: ours, or a newer one another page
-   * wrote. A newer one that doesn't check is replaced by ours.
+   * wrote. Which is newer is read from the lists themselves, checked, never from what the cache
+   * stored beside them: one that doesn't check, or isn't newer than ours, is replaced by ours.
    */
   const adopt = async (
     state: ListState,
@@ -149,8 +165,8 @@ export function euBook(options: EuBookOptions): ListBook {
     for (let attempt = 0; attempt < 2; attempt++) {
       const kept = await options.cache.keepNewer(copy, replacing).catch(() => copy);
       if (kept === copy) break;
-      const keptRecord = await check(kept.bytes, kept.refreshedAt).catch(() => null);
-      if (keptRecord) {
+      const keptRecord = await checkStored(kept, check);
+      if (keptRecord && isOlderList(record, keptRecord)) {
         state.held = { record: keptRecord, copy: kept };
         state.failure = null;
         return;

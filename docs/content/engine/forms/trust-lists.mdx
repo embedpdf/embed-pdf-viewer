@@ -205,6 +205,11 @@ The page then calls `keepNewer(copy, replacing)` again, with that copy as `repla
 is the one held (the same list, numbers, times and bytes), `copy` replaces it, newer or not. An
 entry that isn't a copy at all, such as one cut short, is replaced too, and read as none.
 
+What a copy says beside its bytes is the cache's word only, and decides nothing. The page reads
+which list is newer from the lists themselves, once checked: a copy given back that is no newer
+than the page's own is replaced the same way. A copy said to be refreshed later than now counts
+as due, and is fetched again.
+
 | `TrustListCopy` | What it is                                                                             |
 | :-------------- | :------------------------------------------------------------------------------------- |
 | `list`          | The list's name, such as `'eu/DE'`.                                                    |

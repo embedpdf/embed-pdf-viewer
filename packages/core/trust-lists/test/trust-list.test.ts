@@ -256,6 +256,24 @@ describe('a snapshot loaded by list', () => {
     expect((await verdictFor(port, signer, estonian)).status).toBe('trusted');
   });
 
+  test('a list said to be refreshed later than now is loaded again all the same', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const asked: string[] = [];
+    const port = trustList(async (list) => {
+      asked.push(list);
+      const answer = only([list]);
+      answer.lists = answer.lists.map((record) => ({
+        ...record,
+        refreshedAt: '9999-12-31T00:00:00.000Z',
+      }));
+      return answer;
+    });
+    await verdictFor(port, signer, estonian);
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    await verdictFor(port, signer, estonian);
+    expect(asked.filter((list) => list === 'eu/EE')).toHaveLength(2);
+  });
+
   test('never goes back to an older list', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     let older = false;
