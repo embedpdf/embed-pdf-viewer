@@ -253,6 +253,8 @@ while it was granted.
   know, or one whose criteria it can't read) vouches for nobody. A signer only it could vouch
   for reads `'unknown'`, with a `'not-understood'` gap that names the service. An extension not
   marked critical never stops a record: a snapshot keeps what it could read of it.
+- **A listed certificate this version can't read** could be any signer's issuer, so its service
+  is a `'not-understood'` gap in every check of its kind, never a silent no.
 
 Whether a signature is qualified in EU law is a different question, and a trusted signer
 doesn't answer it.

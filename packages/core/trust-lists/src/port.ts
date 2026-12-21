@@ -76,6 +76,8 @@ interface ListIndex {
   bySubject: Map<string, ListedCertificate[]>;
   byKeyIdentifier: Map<string, ListedCertificate[]>;
   byBytes: Map<string, ListedCertificate[]>;
+  /** The services holding a certificate this version can't read, which could be anyone's issuer. */
+  unreadable: TrustServiceRecord[];
 }
 
 /** Each list's index, by its services: a record refreshed with the same bytes shares them. */
@@ -307,6 +309,15 @@ async function anchorsFor(
       });
     }
   }
+  for (const service of index.unreadable) {
+    if (!couldVouchFor(service, request.use)) continue;
+    unread.push({
+      source: serviceSource(list, service, service.records[0]!, publisherChecked),
+      reason: 'not-understood',
+      detail:
+        "the service holds a certificate this version can't read, which could have vouched for any signer",
+    });
+  }
   return { anchors, unread };
 }
 
@@ -344,7 +355,12 @@ function indexOf(list: TrustListRecord): Promise<ListIndex> {
 }
 
 async function buildIndex(list: TrustListRecord): Promise<ListIndex> {
-  const index: ListIndex = { bySubject: new Map(), byKeyIdentifier: new Map(), byBytes: new Map() };
+  const index: ListIndex = {
+    bySubject: new Map(),
+    byKeyIdentifier: new Map(),
+    byBytes: new Map(),
+    unreadable: [],
+  };
   const add = (map: Map<string, ListedCertificate[]>, key: string, entry: ListedCertificate) => {
     const entries = map.get(key);
     if (entries) entries.push(entry);
@@ -354,9 +370,13 @@ async function buildIndex(list: TrustListRecord): Promise<ListIndex> {
     const certificates = new Set(service.records.flatMap((record) => record.identity.certificates));
     for (const base64 of certificates) {
       const der = fromBase64(base64);
-      // A certificate this version can't read can end no path.
+      // A certificate this version can't read can end no path, and could be anyone's issuer:
+      // its service is a gap for every check of its kind, never a silent no.
       const facts = await certificateFactsOf(der).catch(() => null);
-      if (!facts) continue;
+      if (!facts) {
+        if (!index.unreadable.includes(service)) index.unreadable.push(service);
+        continue;
+      }
       const entry: ListedCertificate = { der, base64, facts, service };
       add(index.bySubject, facts.subject, entry);
       add(index.byKeyIdentifier, facts.keyIdentifier, entry);

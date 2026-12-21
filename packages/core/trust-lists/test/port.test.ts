@@ -339,6 +339,48 @@ describe('what a list vouches for', () => {
     ).toEqual(['2020-01-01T00:00:00.000Z']);
   });
 
+  describe('a listed certificate this version can’t read', () => {
+    const unreadable = (type: TestTrustedService['type']): TestTrustedService => ({
+      country: 'EE',
+      provider: 'Another provider',
+      name: 'Unreadable',
+      type,
+      certificate: new Uint8Array([0x30, 0x03, 0x02, 0x01, 0x07]),
+    });
+
+    test('is a gap that names its service, for a check of its kind', async () => {
+      const { port } = await portOver([unreadable('CA/QC')]);
+      const answer = await askFor(port, { certificate: signer.certificate });
+      expect(answer.anchors).toEqual([]);
+      expect(answer.missing).toMatchObject([
+        {
+          source: {
+            kind: 'eu-trusted-list',
+            country: 'EE',
+            provider: 'Another provider',
+            service: 'Unreadable',
+          },
+          reason: 'not-understood',
+          detail:
+            "the service holds a certificate this version can't read, which could have vouched for any signer",
+        },
+      ]);
+    });
+
+    test('beside a service that vouches, still a gap', async () => {
+      const { port } = await portOver([qualified(), unreadable('CA/QC')]);
+      const answer = await askFor(port, { certificate: signer.certificate });
+      expect(answer.anchors).toHaveLength(1);
+      expect(answer.missing.map((gap) => gap.reason)).toEqual(['not-understood']);
+    });
+
+    test('is no gap for a check of another kind', async () => {
+      const { port } = await portOver([qualified(), unreadable('TSA/QTST')]);
+      const answer = await askFor(port, { certificate: signer.certificate });
+      expect(answer.missing).toEqual([]);
+    });
+  });
+
   test('a service the signer has nothing to do with gives no anchor', async () => {
     const other = await createTestCertificateAuthority({ country: 'EE', commonName: 'Another CA' });
     const { port } = await portOver([qualified({ certificate: other.certificate })]);
