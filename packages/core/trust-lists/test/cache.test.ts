@@ -70,6 +70,22 @@ describe.each(Object.keys(caches))('the %s cache', (kind) => {
     expect((await cache.read('eu/FR'))?.sequence).toBe(2);
   });
 
+  test('replaces a newer copy the caller found no longer checks', async () => {
+    const cache = make();
+    const failing = await cache.keepNewer(copy(999));
+    const genuine = copy(5);
+    expect((await cache.keepNewer(genuine)).sequence).toBe(999);
+    expect(await cache.keepNewer(genuine, failing)).toBe(genuine);
+    expect((await cache.read('eu/DE'))?.sequence).toBe(5);
+  });
+
+  test('keeps a newer copy than the one the caller found failing, written since', async () => {
+    const cache = make();
+    const failing = await cache.keepNewer(copy(999));
+    await cache.keepNewer(copy(1000));
+    expect((await cache.keepNewer(copy(5), failing)).sequence).toBe(1000);
+  });
+
   test('two writers at once keep the newer list, whichever writes first', async () => {
     for (const order of [
       [5, 6],
@@ -82,6 +98,34 @@ describe.each(Object.keys(caches))('the %s cache', (kind) => {
       expect(kept.map((value) => value.sequence)).toEqual(order[0] === 5 ? [5, 6] : [6, 6]);
       expect((await cache.read('eu/DE'))?.sequence).toBe(6);
     }
+  });
+});
+
+describe('an IndexedDB entry this code didn’t write', () => {
+  test.each([
+    ['without a number or dates', { list: 'eu/DE', bytes: new Uint8Array([1, 2, 3]) }],
+    ['with dates that are no time', { ...copy(7), issuedAt: 'soon', refreshedAt: 'later' }],
+    ['without bytes', { ...copy(7), bytes: 'list 7' }],
+  ])('%s is read as none, and replaced', async (_name, entry) => {
+    const name = `foreign-${databases++}`;
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open(name, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('lists', { keyPath: 'list' });
+      open.onsuccess = () => {
+        const transaction = open.result.transaction('lists', 'readwrite');
+        transaction.objectStore('lists').put(entry);
+        transaction.oncomplete = () => {
+          open.result.close();
+          resolve();
+        };
+        transaction.onerror = () => reject(transaction.error);
+      };
+    });
+    const cache = indexedDbTrustListCache(name);
+    expect(await cache.read('eu/DE')).toBeNull();
+    const good = copy(5);
+    expect(await cache.keepNewer(good)).toBe(good);
+    expect((await cache.read('eu/DE'))?.sequence).toBe(5);
   });
 });
 

@@ -1,14 +1,16 @@
 /**
  * Where fetched lists are kept between checks and between visits. A list never goes back: the
  * cache keeps the newer of what it holds and what it is given, in one step, so two pages that
- * write at once can't put an older list over a newer one.
+ * write at once can't put an older list over a newer one. A copy that no longer checks, or one
+ * that isn't a copy at all, holds nothing back.
  */
+import { bytesEqual } from './bytes';
 
 /** A list as it was fetched, with what tells a newer copy from an older one. */
 export interface TrustListCopy {
   /** The list's name, such as `'eu/DE'`. */
   list: string;
-  /** The list, as it was fetched. It is checked again each time it is used. */
+  /** The list, as it was fetched. It is checked again when it is read, and at each refresh. */
   bytes: Uint8Array;
   /** The list's own number. Null when it has none. */
   sequence: number | null;
@@ -23,9 +25,10 @@ export interface TrustListCache {
   read(list: string): Promise<TrustListCopy | null>;
   /**
    * Keep `copy` unless the copy held of its list is newer, in one step, and resolve with the
-   * copy kept.
+   * copy kept. `replacing` is a copy the caller found no longer checks: while it is the one
+   * held, `copy` replaces it, newer or not.
    */
-  keepNewer(copy: TrustListCopy): Promise<TrustListCopy>;
+  keepNewer(copy: TrustListCopy, replacing?: TrustListCopy): Promise<TrustListCopy>;
 }
 
 /**
@@ -41,14 +44,50 @@ export function isNewer(left: TrustListCopy, right: TrustListCopy): boolean {
   return Date.parse(left.refreshedAt) > Date.parse(right.refreshedAt);
 }
 
+/**
+ * Whether `value` is a copy as this code writes one. An entry another version wrote, or one cut
+ * short, is not: it is read as none, and replaced.
+ */
+function isCopy(value: unknown): value is TrustListCopy {
+  const copy = value as Partial<TrustListCopy> | null;
+  return (
+    typeof copy === 'object' &&
+    copy !== null &&
+    typeof copy.list === 'string' &&
+    copy.bytes instanceof Uint8Array &&
+    (copy.sequence === null || Number.isSafeInteger(copy.sequence)) &&
+    typeof copy.issuedAt === 'string' &&
+    !Number.isNaN(Date.parse(copy.issuedAt)) &&
+    typeof copy.refreshedAt === 'string' &&
+    !Number.isNaN(Date.parse(copy.refreshedAt))
+  );
+}
+
+/** Whether a cache keeps `held` over `copy`: a copy, not the one being replaced, and not older. */
+function keepsHeld(held: unknown, copy: TrustListCopy, replacing?: TrustListCopy): boolean {
+  if (!isCopy(held)) return false;
+  if (replacing && sameCopy(held, replacing)) return false;
+  return !isNewer(copy, held);
+}
+
+function sameCopy(left: TrustListCopy, right: TrustListCopy): boolean {
+  return (
+    left.list === right.list &&
+    left.sequence === right.sequence &&
+    left.issuedAt === right.issuedAt &&
+    left.refreshedAt === right.refreshedAt &&
+    bytesEqual(left.bytes, right.bytes)
+  );
+}
+
 /** A cache in the memory of the page or process, for as long as it runs. */
 export function memoryTrustListCache(): TrustListCache {
   const copies = new Map<string, TrustListCopy>();
   return {
     read: async (list) => copies.get(list) ?? null,
-    keepNewer: async (copy) => {
+    keepNewer: async (copy, replacing) => {
       const held = copies.get(copy.list);
-      if (held && !isNewer(copy, held)) return held;
+      if (held && keepsHeld(held, copy, replacing)) return held;
       copies.set(copy.list, copy);
       return copy;
     },
@@ -81,12 +120,10 @@ export function indexedDbTrustListCache(name = 'embedpdf-trust-lists'): TrustLis
   return {
     read: async (list) => {
       const transaction = (await database()).transaction(STORE, 'readonly');
-      const found = await requestResult<TrustListCopy | undefined>(
-        transaction.objectStore(STORE).get(list),
-      );
-      return found ? copyOf(found) : null;
+      const found = await requestResult<unknown>(transaction.objectStore(STORE).get(list));
+      return isCopy(found) ? copyOf(found) : null;
     },
-    keepNewer: async (copy) => {
+    keepNewer: async (copy, replacing) => {
       const transaction = (await database()).transaction(STORE, 'readwrite');
       const done = new Promise<void>((resolve, reject) => {
         transaction.oncomplete = () => resolve();
@@ -99,9 +136,9 @@ export function indexedDbTrustListCache(name = 'embedpdf-trust-lists'): TrustLis
         const read = store.get(copy.list);
         read.onerror = () => reject(read.error);
         read.onsuccess = () => {
-          const held = read.result as TrustListCopy | undefined;
-          if (held && !isNewer(copy, held)) {
-            resolve(copyOf(held));
+          const held: unknown = read.result;
+          if (keepsHeld(held, copy, replacing)) {
+            resolve(copyOf(held as TrustListCopy));
             return;
           }
           const write = store.put(copyOf(copy));

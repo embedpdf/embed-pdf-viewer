@@ -155,8 +155,9 @@ or for a signature judged at the present time. The list of lists past its next u
 a gap, as the EU's procedure says.
 
 **A list never goes back.** Every list has a number that only goes up. A list with a lower
-number than one already kept is refused, and the kept one stays. That needs a cache that
-outlives the page.
+number than one already kept is refused, and the kept one stays, as long as it still checks. A
+kept list is checked again when it is read and at each refresh, and one that no longer checks
+is dropped: it holds no list back. That needs a cache that outlives the page.
 
 ### The cache
 
@@ -180,10 +181,10 @@ import type { TrustListCache, TrustListCopy } from '@embedpdf/core-trust-lists';
 
 const cache: TrustListCache = {
   read: async (list) => (await store.get(list)) ?? null,
-  keepNewer: (copy) =>
+  keepNewer: (copy, replacing) =>
     store.transaction(async (held) => {
       const kept = held.get(copy.list);
-      if (kept && isNewer(kept, copy)) return kept;
+      if (kept && !isSameCopy(kept, replacing) && isNewer(kept, copy)) return kept;
       held.put(copy.list, copy);
       return copy;
     }),
@@ -196,10 +197,15 @@ write would let the later write win, whichever list is newer. In IndexedDB that 
 `readwrite` transaction. A copy is newer when its `sequence` is higher, then when its `issuedAt`
 is later, then when its `refreshedAt` is.
 
+A newer copy the cache gives back can fail its check, when the list of lists has changed since.
+The page then calls `keepNewer(copy, replacing)` again, with that copy as `replacing`: while it
+is the one held (the same list, numbers, times and bytes), `copy` replaces it, newer or not. An
+entry that isn't a copy at all, such as one cut short, is replaced too, and read as none.
+
 | `TrustListCopy` | What it is                                                             |
 | :-------------- | :--------------------------------------------------------------------- |
 | `list`          | The list's name, such as `'eu/DE'`.                                    |
-| `bytes`         | The list, as it was fetched. It is checked again each time it is used. |
+| `bytes`         | The list, as it was fetched. It is checked again when it is read, and at each refresh. |
 | `sequence`      | The list's own number. `null` when it has none.                        |
 | `issuedAt`      | When the list was issued (ISO 8601).                                   |
 | `refreshedAt`   | When it was last fetched and found current (ISO 8601).                 |
