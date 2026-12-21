@@ -35,7 +35,7 @@ export const LIST_OF_LISTS_TYPE =
 export const NATIONAL_LIST_TYPE = 'http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric';
 const LIST_MIME_TYPE = 'application/vnd.etsi.tsl+xml';
 
-/** The versions of the format this reader knows: ETSI TS 119 612 v2.x (5) and v2.4 (6). */
+/** The versions of the format this reader knows, as a list writes them: 5 and 6 (ETSI TS 119 612). */
 const VERSIONS = new Set(['5', '6']);
 
 /** The extensions this reader knows, by namespace and name. A critical one of any other kind is noted. */
