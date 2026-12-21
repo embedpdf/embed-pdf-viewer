@@ -1376,6 +1376,11 @@ const trust = combineTrust(own, partners);
 
 - **Nothing is merged.** Each certificate keeps its own source, uses and limits. The same
   certificate from two sources is two statements, and a limit on one never loosens the other.
+- **A path is held to every certificate you trust on it.** A path that passes one certificate
+  you trust on its way to another is held to the limits of both. So is a path through any
+  certificate with the same public key as one you trust, whatever its name or source. Only the
+  certificate a path ends at vouches for it, and the same certificate from another source
+  vouches on its own.
 - **The answer doesn't depend on the order.** A signer is `'trusted'` when a path holds to any
   certificate you trust, within that one's limits. Every such path counts for
   [`revocation`](#revocation) and for [long-term validation](#long-term-validation): a
@@ -1410,13 +1415,13 @@ Acrobat trusts, which Adobe publishes: see [Adobe's lists](/docs/engine/forms/tr
 You can keep implementing `anchors()` and `timestampAnchors()`. The following results can
 change even if your code stays the same.
 
-| What your source supplies                                                 | What to expect                                                                                                                                                                                                                       |
-| :------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An issued signer and its issuer                                           | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal).                                                   |
-| An unreadable certificate                                                 | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`.                                    |
-| An issuing authority and its root                                         | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
-| A root before a closer issuer                                             | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path.                                                                         |
-| A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`.                                                                                     |
+| What your source supplies                                                 | What to expect                                                                                                                                                                                                                                                           |
+| :------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An issued signer and its issuer                                           | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal).                                                                                       |
+| An unreadable certificate                                                 | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`.                                                                        |
+| An issuing authority and its root                                         | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. A path through the issuer to the root is held to the issuer's limits too. |
+| A root before a closer issuer                                             | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path.                                                                                                             |
+| A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`.                                                                                                                         |
 
 When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
 The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
@@ -1464,17 +1469,17 @@ know reads as `'other'`.
 
 `trustProblem` is one of:
 
-| Value                    | `trust`                      | What happened                                                                                    |
-| :----------------------- | :--------------------------- | :----------------------------------------------------------------------------------------------- |
-| `'none-configured'`      | `'unknown'`                  | There is no `trust`, or one written with `anchors` alone gives no certificate for this.          |
-| `'source-unavailable'`   | `'unknown'`                  | Nothing vouches, and a source that might have [couldn't answer](#when-a-source-cant-answer).     |
-| `'source-out-of-date'`   | `'unknown'`                  | Nothing vouches, and every source that couldn't answer is out of date.                           |
-| `'no-path'`              | `'untrusted'`                | The certificate doesn't lead to one you trust.                                                   |
-| `'outside-dates'`        | `'untrusted'`                | A certificate on the way was outside its dates at the time it is judged at.                      |
-| `'outside-limits'`       | `'untrusted'`                | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`. |
-| `'not-for-timestamping'` | `'untrusted'`                | A timestamp authority's certificate isn't made for timestamping and nothing else.                |
-| `'not-for-signing'`      | `'untrusted'`                | The signer's certificate isn't made for signing documents, such as a web server's.               |
-| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                             |
+| Value                    | `trust`                      | What happened                                                                                                             |
+| :----------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `'none-configured'`      | `'unknown'`                  | There is no `trust`, or one written with `anchors` alone gives no certificate for this.                                   |
+| `'source-unavailable'`   | `'unknown'`                  | Nothing vouches, and a source that might have [couldn't answer](#when-a-source-cant-answer).                              |
+| `'source-out-of-date'`   | `'unknown'`                  | Nothing vouches, and every source that couldn't answer is out of date.                                                    |
+| `'no-path'`              | `'untrusted'`                | The certificate doesn't lead to one you trust.                                                                            |
+| `'outside-dates'`        | `'untrusted'`                | A certificate on the way was outside its dates at the time it is judged at.                                               |
+| `'outside-limits'`       | `'untrusted'`                | It leads to one you trust, but not within the `uses`, `signers`, `policies` or `periods` of that one or of one it passes. |
+| `'not-for-timestamping'` | `'untrusted'`                | A timestamp authority's certificate isn't made for timestamping and nothing else.                                         |
+| `'not-for-signing'`      | `'untrusted'`                | The signer's certificate isn't made for signing documents, such as a web server's.                                        |
+| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                                                      |
 
 A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds
 could matter, and the signer is `'untrusted'`, with `'no-path'`.

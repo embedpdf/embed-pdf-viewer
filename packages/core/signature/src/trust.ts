@@ -371,8 +371,9 @@ type Attempt =
 
 /**
  * Judge `target` against every anchor `trust` gives that could end its path. Each anchor whose
- * path holds within its use and limits gives a path, in the order of the anchors; the first is
- * the one a verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
+ * path holds within its use and limits, and those of every anchor with the same key as a
+ * certificate the path passes, gives a path, in the order of the anchors; the first is the one a
+ * verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
  * and every source answering is `untrusted`, with the most specific reason any anchor gave.
  *
  * A `refusal` makes it `untrusted` whatever the anchors say. The paths are still searched, so the
@@ -422,6 +423,7 @@ async function judgeCertificate(input: {
   // An issuing anchor is also a candidate on the way to another anchor. Only the endpoint
   // vouches for that path. Keep source order for display and a stable order for issuer lookup.
   const supplied = anchors.map(({ certificate }) => certificate);
+  const listedByKey = byPublicKey(anchors);
   const reached = reachedFrom(target, [...passable, ...supplied]);
   const issuers = supplied
     .filter((certificate) => reached.has(certificate))
@@ -450,7 +452,9 @@ async function judgeCertificate(input: {
       failures.push(attempt);
       continue;
     }
-    const outside = limitProblem(anchor, attempt.chain, use, at);
+    const outside =
+      limitProblem(anchor, attempt.chain, use, at) ??
+      passedLimitProblem(listedByKey, attempt.chain, use, at);
     if (outside) {
       failures.push({ held: false, problem: 'outside-limits', reason: outside });
       continue;
@@ -666,6 +670,53 @@ function limitProblem(
     return `${source} did not count at ${at.toISOString()}`;
   }
   return null;
+}
+
+/**
+ * Why a path that holds within its anchor's limits is still outside those of a certificate it
+ * passes, or null. Each certificate on the way is held to every listed one with the same public
+ * key, whatever its name or source, as if the path ended there. The anchor's own key is left
+ * out: a statement that ends the path vouches on its own, and so does each other statement
+ * about the same key.
+ */
+function passedLimitProblem(
+  listedByKey: ReadonlyMap<string, readonly TrustAnchor[]>,
+  chain: pkijs.Certificate[],
+  use: TrustUse,
+  at: Date,
+): string | null {
+  const end = publicKeyOf(chain[chain.length - 1]!);
+  for (let index = 0; index < chain.length - 1; index++) {
+    const key = publicKeyOf(chain[index]!);
+    if (key === end) continue;
+    for (const listed of listedByKey.get(key) ?? []) {
+      const problem = limitProblem(listed, chain.slice(0, index + 1), use, at);
+      if (problem) return problem;
+    }
+  }
+  return null;
+}
+
+/** The listed certificates by their public key, as {@link publicKeyOf} gives it. */
+function byPublicKey(
+  listed: readonly { anchor: TrustAnchor; certificate: pkijs.Certificate }[],
+): Map<string, TrustAnchor[]> {
+  const byKey = new Map<string, TrustAnchor[]>();
+  for (const { anchor, certificate } of listed) {
+    const key = publicKeyOf(certificate);
+    byKey.set(key, [...(byKey.get(key) ?? []), anchor]);
+  }
+  return byKey;
+}
+
+/**
+ * A certificate's public key, as hex: the key itself, without the algorithm around it, so two
+ * encodings of the same key are one.
+ */
+function publicKeyOf(certificate: pkijs.Certificate): string {
+  return toHex(
+    new Uint8Array(certificate.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView),
+  );
 }
 
 const ANY_POLICY = '2.5.29.32.0';

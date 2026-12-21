@@ -116,6 +116,8 @@ export async function createIdentity(input: {
   notAfter?: Date;
   /** The identity's key. Default RSA 2048. */
   key?: TestKey;
+  /** A key pair to use instead of a new one: another certificate for the same key. */
+  keys?: CryptoKeyPair;
   /**
    * Bytes of filler in a private extension, which readers ignore: the room a real certificate's
    * policies and statements take.
@@ -127,7 +129,7 @@ export async function createIdentity(input: {
   version?: 1 | 3;
 }): Promise<TestIdentity> {
   ensureEngine();
-  const keys = await keysFor(input.key);
+  const keys = input.keys ?? (await keysFor(input.key));
   const cert = new pkijs.Certificate();
   cert.version = (input.version ?? 3) - 1;
   cert.serialNumber = new asn1js.Integer({ valueHex: toArrayBuffer(randomPositiveInteger()) });
