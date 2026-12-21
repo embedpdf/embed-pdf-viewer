@@ -35,6 +35,14 @@ describe('the parser reads what a trusted list is written in', () => {
     refused(text);
   });
 
+  test('a comment inside any element, and before the root, only where asked', () => {
+    const text = '<!-- before --><a><b><!-- deep --><c>x</c></b></a>';
+    const { root } = parse(text, { commentsInElements: true });
+    expect(textOf(childrenNamed(childrenNamed(root, null, 'b')[0]!, null, 'c')[0]!)).toBe('x');
+    refused(text, { commentsAroundRoot: true });
+    refused('<a/><!-- after -->', { commentsInElements: true });
+  });
+
   test('white space after the root', () => {
     expect(parse('<a/>\n\n').root.localName).toBe('a');
   });

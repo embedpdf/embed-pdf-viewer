@@ -3,11 +3,11 @@
  * signature here: the server that serves a snapshot vouches for it, and the verdict says so
  * (`publisherChecked: false`).
  */
-import type { TrustPort } from '@embedpdf/core-signature';
+import { combineTrust, type TrustPort } from '@embedpdf/core-signature';
 
-import { DAY_SECONDS, isDue, isOlderList, messageOf } from './freshness';
-import { LIST_OF_LISTS } from './names';
-import { listPort, type HeldList, type ListBook, type TrustListOptions } from './port';
+import { ADOBE_MAX_AGE_SECONDS, DAY_SECONDS, isDue, isOlderList, messageOf } from './freshness';
+import { isAdobeList, LIST_OF_LISTS, type AdobeTrustListName } from './names';
+import { listPort, type HeldList, type TrustListOptions } from './port';
 import type {
   TrustListFailure,
   TrustListRecord,
@@ -18,23 +18,69 @@ import type {
 /** Gets the snapshot that holds a list, by the list's name. */
 export type TrustListLoader = (list: string) => Promise<TrustListSnapshot>;
 
+export interface TrustListSnapshotOptions extends TrustListOptions {
+  /**
+   * The lists it answers from: `'eu/list-of-lists'`, the EU's, with the countries each check
+   * needs, and Adobe's files, `'adobe/approved'` and `'adobe/eu'`. Default: the EU's.
+   */
+  lists?: readonly (typeof LIST_OF_LISTS | AdobeTrustListName)[];
+  /** How long after Adobe signed it one of Adobe's files counts, in seconds. Default 30 days. */
+  maxAgeSeconds?: number;
+}
+
 /**
  * A `TrustPort` over `source`: a snapshot, or a function that returns the snapshot holding a
- * list by its name (`'eu/list-of-lists'`, `'eu/DE'`), asked again every `refreshSeconds`.
+ * list by its name (`'eu/list-of-lists'`, `'eu/DE'`, `'adobe/approved'`), asked again every
+ * `refreshSeconds`.
  */
 export function trustList(
   source: TrustListSnapshot | TrustListLoader,
-  options: TrustListOptions = {},
+  options: TrustListSnapshotOptions = {},
 ): TrustPort {
-  const book =
+  const maxAgeSeconds = options.maxAgeSeconds ?? ADOBE_MAX_AGE_SECONDS;
+  const held =
     typeof source === 'function'
-      ? loaderBook(source, options.refreshSeconds ?? DAY_SECONDS)
+      ? loaderBook(source, options.refreshSeconds ?? DAY_SECONDS, maxAgeSeconds)
       : snapshotBook(readSnapshot(source));
-  return listPort(book, options);
+  const lists = options.lists ?? [LIST_OF_LISTS];
+  const ports: TrustPort[] = [];
+  if (lists.includes(LIST_OF_LISTS)) {
+    ports.push(
+      listPort(
+        {
+          publisherChecked: false,
+          listOfLists: () => held(LIST_OF_LISTS),
+          territory: (territory) => held(`eu/${territory}`),
+        },
+        options,
+      ),
+    );
+  }
+  const adobe = lists.filter(isAdobeList);
+  if (adobe.length > 0) ports.push(adobeFrom(held, adobe, maxAgeSeconds));
+  return ports.length === 1 ? ports[0]! : combineTrust(...ports);
 }
 
-function snapshotBook(snapshot: TrustListSnapshot): ListBook {
-  const held = (list: string): HeldList => {
+/** A port over Adobe's files in snapshots, whose code loads on the first check. */
+function adobeFrom(
+  held: (list: string) => Promise<HeldList>,
+  lists: readonly AdobeTrustListName[],
+  maxAgeSeconds: number,
+): TrustPort {
+  let port: Promise<TrustPort> | null = null;
+  const load = () =>
+    (port ??= import('./adobe/port').then(({ adobePort }) =>
+      adobePort({ publisherChecked: false, file: held }, { lists, maxAgeSeconds }),
+    ));
+  return {
+    anchors: async () => [],
+    timestampAnchors: async () => [],
+    trustAnchors: async (request) => (await load()).trustAnchors!(request),
+  };
+}
+
+function snapshotBook(snapshot: TrustListSnapshot): (list: string) => Promise<HeldList> {
+  return async (list) => {
     const record = snapshot.lists.find((candidate) => candidate.list === list);
     if (record) return { record, failure: null };
     const failure = snapshot.failed.find((candidate) => candidate.list === list);
@@ -43,14 +89,13 @@ function snapshotBook(snapshot: TrustListSnapshot): ListBook {
       failure: failure ?? { list, reason: 'not-loaded', detail: 'the snapshot holds no such list' },
     };
   };
-  return {
-    publisherChecked: false,
-    listOfLists: async () => held(LIST_OF_LISTS),
-    territory: async (territory) => held(`eu/${territory}`),
-  };
 }
 
-function loaderBook(loader: TrustListLoader, refreshSeconds: number): ListBook {
+function loaderBook(
+  loader: TrustListLoader,
+  refreshSeconds: number,
+  maxAgeSeconds: number,
+): (list: string) => Promise<HeldList> {
   const lists = new Map<
     string,
     { held: HeldList | null; askedAt: number; pending: Promise<HeldList> | null }
@@ -63,7 +108,7 @@ function loaderBook(loader: TrustListLoader, refreshSeconds: number): ListBook {
       lists.set(list, state);
     }
     const current = state;
-    if (current.held && !isDue(current.held, current.askedAt, refreshSeconds)) {
+    if (current.held && !isDue(current.held, current.askedAt, refreshSeconds, maxAgeSeconds)) {
       return Promise.resolve(current.held);
     }
     current.pending ??= (async (): Promise<HeldList> => {
@@ -102,11 +147,7 @@ function loaderBook(loader: TrustListLoader, refreshSeconds: number): ListBook {
     return current.pending;
   };
 
-  return {
-    publisherChecked: false,
-    listOfLists: () => get(LIST_OF_LISTS),
-    territory: (territory) => get(`eu/${territory}`),
-  };
+  return get;
 }
 
 /**
@@ -148,6 +189,12 @@ function recordOf(record: TrustListRecord): TrustListRecord {
     },
     pointers: record.pointers ?? [],
     schemeInformationUris: record.schemeInformationUris ?? [],
+    identities: (record.identities ?? []).map((identity) => ({
+      ...identity,
+      certificatePolicies: identity.certificatePolicies ?? [],
+      country: identity.country ?? null,
+      notUnderstood: identity.notUnderstood ?? [],
+    })),
     services: record.services.map((service: TrustServiceRecord) => ({
       ...service,
       records: service.records.map((status) => ({

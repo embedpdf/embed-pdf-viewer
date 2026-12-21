@@ -144,6 +144,8 @@ export interface TimestampQualification {
 
 /** What a source is asked about one certificate: the trust request, and a second time. */
 export interface QualificationRequest extends TrustRequest {
+  /** A document certification is a signature for qualification purposes. */
+  use: 'signatures' | 'timestamps';
   /**
    * For a timestamp, the time the token states (ISO 8601). Null for a signer, whose second time
    * is its certificate's `notBefore`.

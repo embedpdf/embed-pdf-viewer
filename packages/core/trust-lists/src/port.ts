@@ -14,6 +14,7 @@ import type {
   TrustRequest,
   TrustSource,
   TrustSourceGap,
+  TrustUse,
 } from '@embedpdf/core-signature';
 
 import { fromBase64, sha256Of, toHex } from './bytes';
@@ -39,6 +40,7 @@ import type {
   TrustServiceRecord,
   TrustServiceStatusRecord,
 } from './snapshot';
+import { versionsByCheck } from './versions';
 
 /** What the options of every list port share. */
 export interface TrustListOptions {
@@ -121,20 +123,7 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
     : null;
   let preloaded = false;
   /** The version of each list a check was answered from, by list name, for as long as it lives. */
-  const versions = new WeakMap<object, Map<string, Promise<HeldList>>>();
-  const heldFor = (check: object, list: string, load: () => Promise<HeldList>) => {
-    let held = versions.get(check);
-    if (!held) {
-      held = new Map();
-      versions.set(check, held);
-    }
-    let version = held.get(list);
-    if (!version) {
-      version = load();
-      held.set(list, version);
-    }
-    return version;
-  };
+  const heldFor = versionsByCheck();
 
   /** Start loading every list the options name up front, without waiting for any. */
   const preload = (listOfLists: TrustListRecord) => {
@@ -160,7 +149,7 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       missing,
       clip: null,
     });
-    const country = request.use === 'signatures' ? facts.issuerCountry : facts.subjectCountry;
+    const country = request.use === 'timestamps' ? facts.subjectCountry : facts.issuerCountry;
     if (country === null) return none([]);
     const territory = territoryOf(country);
 
@@ -258,6 +247,8 @@ export interface ListFor {
   clip: string | null;
 }
 
+const SIGNING_USES: readonly TrustUse[] = ['signatures', 'certification'];
+
 /** The anchors of `list` that could end `request`'s path, and the services this version can't read. */
 async function anchorsFor(
   request: TrustRequest,
@@ -266,6 +257,8 @@ async function anchorsFor(
   publisherChecked: boolean,
   clip: string | null,
 ): Promise<{ anchors: TrustAnchor[]; unread: TrustSourceGap[] }> {
+  // EU services vouch for certifications under the same rules as other signatures.
+  const use = request.use === 'certification' ? 'signatures' : request.use;
   const index = await indexOf(list);
   const { selected, sameHolder } = await candidatesOf(index, request, facts);
 
@@ -281,13 +274,13 @@ async function anchorsFor(
       continue;
     }
     for (const counting of countingRecords(entry.service)) {
-      if (counting.use !== request.use) continue;
+      if (counting.use !== use) continue;
       if (!certificatesOf(entry.service, counting.index, index).has(entry.base64)) continue;
       const periods = clip ? clipped(counting.periods, clip) : counting.periods;
       if (periods.length === 0) continue;
       anchors.push({
         certificate: sameHolder.has(entry) ? request.certificate : entry.der,
-        uses: [counting.use],
+        uses: counting.use === 'signatures' ? SIGNING_USES : [counting.use],
         source: serviceSource(list, entry.service, counting.record, publisherChecked),
         periods,
       });
@@ -295,7 +288,7 @@ async function anchorsFor(
     if (seenServices.has(entry.service)) continue;
     seenServices.add(entry.service);
     const misordered = misorderedRecord(entry.service);
-    if (misordered && couldVouchFor(entry.service, request.use)) {
+    if (misordered && couldVouchFor(entry.service, use)) {
       unread.push({
         source: serviceSource(list, entry.service, entry.service.records[0]!, publisherChecked),
         reason: 'not-understood',
@@ -303,7 +296,7 @@ async function anchorsFor(
       });
       continue;
     }
-    for (const record of unreadRecords(entry.service, request.use)) {
+    for (const record of unreadRecords(entry.service, use)) {
       unread.push({
         source: serviceSource(list, entry.service, record, publisherChecked),
         reason: 'not-understood',
@@ -312,7 +305,7 @@ async function anchorsFor(
     }
   }
   for (const service of unreadable) {
-    if (!couldVouchFor(service, request.use)) continue;
+    if (!couldVouchFor(service, use)) continue;
     unread.push({
       source: serviceSource(list, service, service.records[0]!, publisherChecked),
       reason: 'not-understood',

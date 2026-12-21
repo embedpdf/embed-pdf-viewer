@@ -18,8 +18,12 @@ import {
 import { holderNameOf } from './signers/self-signed';
 import type { TrustPort } from './trust';
 
-/** What an anchor may vouch for: who signed, or what time it was. */
-export type TrustUse = 'signatures' | 'timestamps';
+/**
+ * What an anchor may vouch for: who signed, who certified a document, or what time it was. A
+ * document's certification is judged with `certification` and nothing else: a certifier vouches
+ * for every change the document allows after it, which is more than a signature says.
+ */
+export type TrustUse = 'signatures' | 'certification' | 'timestamps';
 
 /** What a source that is a list says about the list it came from. */
 export interface FromAList {
@@ -87,6 +91,14 @@ export interface TrustAnchor {
   periods?: readonly { from: string; until: string | null }[];
 }
 
+/**
+ * A certificate a source lists without trusting it to end a path, such as an authority a list
+ * names below a root it trusts. Every path through a certificate with the same public key is
+ * held to its uses and limits, as it is to every anchor it passes. Its fields are an anchor's,
+ * read the same way.
+ */
+export type TrustRestriction = TrustAnchor;
+
 /** What a port is asked, for one signature or one timestamp. */
 export interface TrustRequest {
   /** What is being judged. */
@@ -119,6 +131,17 @@ export interface TrustRequest {
 export interface TrustAnchors {
   anchors: TrustAnchor[];
   missing: TrustSourceGap[];
+  /**
+   * More certificates a path may pass through (DER), which end none: an authority a source names
+   * without trusting it on its own. One that can't be read is left out.
+   */
+  candidates?: Uint8Array[];
+  /**
+   * Certificates the source lists with limits, which end no path: a path through any
+   * certificate with the same public key is held to them. One that can't be read is a gap. A
+   * restriction is no candidate: a certificate a path may also pass through goes in both.
+   */
+  restrictions?: TrustRestriction[];
 }
 
 /**
@@ -168,7 +191,7 @@ export type TrustProblem =
 export interface TrustedCertificate {
   /** The certificate you trust (DER): a root, or a certificate a root issued. */
   certificate: Uint8Array;
-  /** What it may vouch for. Absent: both. */
+  /** What it may vouch for. Absent: all three. */
   uses?: readonly TrustUse[];
   /** Only these certificates may have signed under it (DER, byte for byte). Absent: any. */
   signers?: readonly Uint8Array[];
@@ -176,14 +199,14 @@ export interface TrustedCertificate {
   name?: string;
 }
 
-const BOTH: readonly TrustUse[] = ['signatures', 'timestamps'];
+const EVERY_USE: readonly TrustUse[] = ['signatures', 'certification', 'timestamps'];
 
 /** The name a source of the app's own goes by when nothing names it. */
 const UNNAMED = 'a certificate without a name';
 
 /**
  * A port of your own certificates, each with what it may vouch for and for which signers. An
- * entry without `uses` vouches for signatures and timestamps; one without `name` is called by
+ * entry without `uses` vouches for every use; one without `name` is called by
  * the name in its certificate. Throws `InvalidArg` for an entry whose `certificate` can't be
  * read.
  *
@@ -206,7 +229,7 @@ export function trustedCertificates(entries: readonly TrustedCertificate[]): Tru
     }
     return {
       certificate: entry.certificate,
-      uses: entry.uses ?? BOTH,
+      uses: entry.uses ?? EVERY_USE,
       source: { kind: 'app', name: name ?? UNNAMED },
       ...(entry.signers ? { signers: entry.signers } : {}),
     };
@@ -261,9 +284,13 @@ export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
           [unconfigured]: answers[0]?.unconfigured ?? 'no trust anchors configured',
         };
       }
+      const candidates = answers.flatMap((answer) => answer.candidates ?? []);
+      const restrictions = answers.flatMap((answer) => answer.restrictions ?? []);
       return {
         anchors: answers.flatMap((answer) => answer.anchors),
         missing: answers.flatMap((answer) => answer.missing),
+        ...(candidates.length > 0 ? { candidates } : {}),
+        ...(restrictions.length > 0 ? { restrictions } : {}),
       };
     },
   };
@@ -291,6 +318,8 @@ export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promi
       return {
         anchors: answer?.anchors ?? [],
         missing: answer?.missing ?? [],
+        ...(answer?.candidates?.length ? { candidates: answer.candidates } : {}),
+        ...(answer?.restrictions?.length ? { restrictions: answer.restrictions } : {}),
         unconfigured: answer?.[unconfigured] ?? null,
       };
     } catch (error) {
@@ -332,7 +361,7 @@ export async function certificateAnchorsFor(trust: TrustPort, use: TrustUse): Pr
   const separate = use === 'timestamps' && trust.timestampAnchors !== undefined;
   const member = separate ? 'timestampAnchors()' : 'anchors()';
   // A port with timestamp anchors of their own keeps its two lists apart.
-  const uses: readonly TrustUse[] = trust.timestampAnchors ? [use] : BOTH;
+  const uses: readonly TrustUse[] = trust.timestampAnchors ? [use] : EVERY_USE;
   let certificates: Uint8Array[];
   try {
     certificates = separate ? await trust.timestampAnchors!() : await trust.anchors();

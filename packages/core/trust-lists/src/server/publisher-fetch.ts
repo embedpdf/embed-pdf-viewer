@@ -1,6 +1,6 @@
 /**
- * Fetching the European Union's lists on a server, straight from their publishers, for
- * `readEuTrustedLists()`. It goes where the route goes, with the same limits, but keeps
+ * Fetching the European Union's lists and Adobe's files on a server, straight from their
+ * publishers, for `readEuTrustedLists()` and `readAdobeTrustList()`. It goes where the route goes, with the same limits, but keeps
  * nothing: each list is fetched when asked for, and what the publisher sent is returned for
  * the caller to check.
  */
@@ -10,6 +10,7 @@ import { checkListOfLists } from '../eu/check';
 import { LIST_OF_LISTS, parseListName } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import {
+  ADOBE_ADDRESSES,
   LIST_OF_LISTS_ADDRESS,
   pivotFileAddress,
   schemeUrisOf,
@@ -33,7 +34,7 @@ export interface PublisherFetchOptions {
 /**
  * Gets a list by its name from its publisher. A country's list is fetched from the address the
  * list of lists gives, checked; a pivot file from the address the list of lists names, in the
- * Commission's directory.
+ * Commission's directory; one of Adobe's files from Adobe's server.
  */
 export function publisherFetch(
   options: PublisherFetchOptions = {},
@@ -52,6 +53,7 @@ export function publisherFetch(
   const get = async (list: string): Promise<Uint8Array> => {
     const asked = parseListName(list);
     if (!asked || asked.digest) throw new Error(`there is no list named ${list}`);
+    if (asked.kind === 'adobe') return fetchPublic(ADOBE_ADDRESSES[asked.list], fetchOptions);
     if (asked.kind === 'list-of-lists') return fetchListOfLists();
     const bytes = await (listOfListsBytes ?? fetchListOfLists());
     if (asked.kind === 'pivot') {

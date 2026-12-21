@@ -1286,8 +1286,8 @@ The shortest `trust` is a list of certificates (DER bytes):
 const trust = { anchors: async () => [companyRoot] };
 ```
 
-Each one vouches for every signer under it and for every timestamp authority under it. With
-[`timestampAnchors`](#the-timestamp) next to it, `anchors` is for signers only. A certificate
+Each one vouches for signers, document certifiers and timestamp authorities. With
+[`timestampAnchors`](#the-timestamp) next to it, `anchors` covers signers and certifiers only. A certificate
 you list can be a root, or a certificate that a root issued: a path may end at either.
 
 ### Say what a certificate is for
@@ -1298,7 +1298,7 @@ you list can be a root, or a certificate that a root issued: a path may end at e
 import { trustedCertificates } from '@embedpdf/core-signature';
 
 const trust = trustedCertificates([
-  { certificate: companyRoot, uses: ['signatures'] },
+  { certificate: companyRoot, uses: ['signatures', 'certification'] },
   {
     certificate: timestampRoot,
     uses: ['timestamps'],
@@ -1310,11 +1310,16 @@ const trust = trustedCertificates([
 | Entry         | What it is                                                      | Left out               |
 | :------------ | :-------------------------------------------------------------- | :--------------------- |
 | `certificate` | The certificate you trust (DER).                                |                        |
-| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both. | Both                   |
+| `uses`        | Any combination of `'signatures'`, `'certification'` and `'timestamps'`. | All three              |
 | `signers`     | The only certificates (DER) that may have signed under it.      | Any                    |
 | `name`        | What a verdict calls this source, in `trustedThrough`.          | The certificate's name |
 
 An entry whose `certificate` can't be read fails right there, with `InvalidArg`.
+
+If you set `uses: ['signatures']`, ordinary signatures can be trusted while a
+[document certification](#certify-a-document) from the same signer returns
+`'untrusted'` with `'outside-limits'`. Include `'certification'` to trust both.
+The signed revision determines which signature certified the document.
 
 ### Only your own seal
 
@@ -1385,6 +1390,9 @@ It checks who signed each list, loads only the countries a signature needs, and 
 fresh. [Trusted lists](/docs/engine/forms/trust-lists) has how to fetch them through your
 server, what counts as trusted, and what a verdict says. From the same lists, a verdict also
 says whether a signature is a [qualified](/docs/engine/forms/qualified-status) one.
+
+You can also use [Adobe's lists](/docs/engine/forms/trust-lists#adobes-lists) as a trust source.
+For qualified status, keep the EU source in `combineTrust()`.
 
 ### Compatibility with certificate lists
 
@@ -1520,20 +1528,26 @@ such code would read a certificate you trust for one signer as one you trust for
 
 | Request       | What it is                                                                                                                                   |
 | :------------ | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `use`         | What is being judged: `'signatures'` or `'timestamps'`.                                                                                      |
+| `use`         | One of `'signatures'`, `'certification'` or `'timestamps'`.                                                                                      |
 | `at`          | The time it is judged at (ISO 8601).                                                                                                         |
 | `atKind`      | How `at` was set: `'timestamp'` for the time of a trusted timestamp, or a `validationTime` of that kind you passed; `'now'` for the present. |
 | `check`       | The same object for every request of one `validateSignatures()` call. It carries nothing to read.                                            |
 | `certificate` | The certificate that signed (DER).                                                                                                           |
 | `candidates`  | Every other certificate at hand (DER): the signature's, the file's, and any fetched since.                                                   |
 
-It answers with `anchors`, and with `missing`: the sources that
-[couldn't answer](#when-a-source-cant-answer). Each anchor says:
+Return `anchors` and any [missing sources](#when-a-source-cant-answer) in `missing`.
+A source can also return two optional arrays.
+
+- `candidates` supplies intermediate certificates (DER) missing from the PDF.
+- `restrictions` applies the limits below to paths through a listed key. To supply an
+  intermediate and limit its use, include it in both arrays.
+
+Only an `anchor` can establish trust at the end of a path.
 
 | Anchor        | What it is                                                                    | Left out |
 | :------------ | :---------------------------------------------------------------------------- | :------- |
 | `certificate` | The certificate (DER).                                                        |          |
-| `uses`        | What it may vouch for: `'signatures'`, `'timestamps'`, or both.               |          |
+| `uses`        | Any combination of `'signatures'`, `'certification'` and `'timestamps'`.               |          |
 | `source`      | Where it comes from: `{ kind: 'app', name }` for a source of yours.           |          |
 | `signers`     | The only certificates (DER) that may have signed under it.                    | Any      |
 | `policies`    | Only a certificate issued under one of these policies (OIDs) counts.          | Any      |

@@ -1,12 +1,12 @@
 ---
 title: Trusted lists
-description: Add EU trusted lists to PDF signature checks, fetch them through your server, and handle unavailable or expired lists.
+description: Use EU or Adobe trust lists to check PDF signatures and handle unavailable or expired lists.
 ---
 
 # Trusted lists
 
 Use `@embedpdf/core-trust-lists` to check signers and timestamp authorities against the
-European Union's trusted lists. This is opt-in. The viewer and engine make no list requests
+European Union's trusted lists or [Adobe's lists](#adobes-lists). This is opt-in. The viewer and engine make no list requests
 until you configure a trust source.
 
 ```sh
@@ -48,7 +48,7 @@ replace the fetch call in `fetchTrustList` above with the following line. Use th
 const response = await fetch(`${baseUrl}/v1/trust-lists/${list}`);
 ```
 
-The relay accepts public list names without a document token. If your deployment
+The built-in CloudPDF relay serves EU lists and accepts public list names without a document token. If your deployment
 doesn't offer this route, use the server route below.
 
 </Engine>
@@ -372,3 +372,120 @@ certificates. Use `lists.files` to serve the same files from your own route.
 | `refreshSeconds`          | How often a kept list is checked for a newer one.                                           | 86400      |
 | `outOfDateAllowed`        | Keep a national list past its next update for a time a trusted timestamp proves.            | `false`    |
 | `publishers`              | More certificates (DER) allowed to sign the list of lists.                                  | None       |
+
+## Adobe's lists
+
+`adobeTrustLists()` reads the Adobe Approved Trust List (`adobe/approved`) and
+Adobe's copy of the EU lists (`adobe/eu`). Each file is a certified PDF with the list
+attached. Use a local engine to read it, or send the browser a checked snapshot.
+
+### Fetch Adobe's files
+
+Enable Adobe's files on your [server route](#fetch-the-lists). Without the `adobe`
+option the route returns `404` for these names.
+
+```ts
+import { trustListRoute } from '@embedpdf/core-trust-lists/server';
+
+export const GET = trustListRoute({
+  adobe: { engine: () => import('@embedpdf/engine').then((module) => module.createLocalEngine()) },
+});
+```
+
+In the browser, reuse `fetchTrustList` from the first example. Install
+`@embedpdf/engine` wherever you create a local engine.
+
+```ts
+import { validateSignatures } from '@embedpdf/core-signature';
+import { adobeTrustLists } from '@embedpdf/core-trust-lists/adobe';
+
+const trust = adobeTrustLists({
+  fetch: fetchTrustList,
+  engine: () => import('@embedpdf/engine').then((module) => module.createLocalEngine()),
+  lists: ['adobe/approved'],
+});
+
+const [result] = await validateSignatures(doc, { trust });
+console.log(result.trustedThrough, result.trustGaps);
+```
+
+Omit `lists` to use both files. The factory creates a separate engine for each file
+and the library destroys it after reading. If you pass an existing engine, you manage its
+lifetime. A dedicated engine keeps these files separate from your open documents.
+
+- `trustedThrough.kind` identifies the source as `'adobe-approved'` or `'adobe-eu'`.
+  An entry must have the root flag to establish trust. [Document certifications](/docs/engine/forms/signatures#certify-a-document)
+  also require permission for certified documents. Policy limits apply to intermediates too.
+- Use `combineTrust()` with `euTrustedLists()` if you also need service history or
+  [qualified status](/docs/engine/forms/qualified-status).
+- Check `trustGaps` for unavailable, expired or unreadable files. The library checks the
+  publisher and file identity and refuses files over 16 MiB. By default, it checks for
+  updates daily and accepts a file for up to 30 days after signing.
+
+### Adobe's files, checked on your server
+
+Use `publisherFetch()` on your server and check each file before serving its snapshot.
+
+```ts
+// On the server, on a schedule
+import { readAdobeTrustList } from '@embedpdf/core-trust-lists/adobe';
+import { publisherFetch } from '@embedpdf/core-trust-lists/server';
+import { createLocalEngine } from '@embedpdf/engine';
+
+const fetchFromPublisher = publisherFetch();
+for (const list of ['adobe/approved', 'adobe/eu'] as const) {
+  const snapshot = await readAdobeTrustList(await fetchFromPublisher(list), { list, engine: () => createLocalEngine() });
+  if (snapshot.failed.length) throw new Error(`Could not check ${list}`);
+  await files.write(`trust/${list}.json`, JSON.stringify(snapshot));
+}
+```
+
+```ts
+// In the browser
+import { trustList } from '@embedpdf/core-trust-lists';
+
+const trust = trustList(
+  (list) => fetch(`/trust/${list}.json`).then((response) => response.json()),
+  { lists: ['adobe/approved', 'adobe/eu'] },
+);
+```
+
+Only load snapshots from a server you trust. See [Checked on your server](#checked-on-your-server)
+for the difference between a snapshot and the original file.
+
+### Try Adobe's lists without the network
+
+`createTestAdobeTrustList()` makes a file in Adobe's shape, certified with a test key, so your
+tests and examples need no network:
+
+```ts
+import { createTestCertificateAuthority } from '@embedpdf/core-signature';
+import { adobeTrustLists, createTestAdobeTrustList } from '@embedpdf/core-trust-lists/adobe';
+import { createLocalEngine } from '@embedpdf/engine';
+
+const engine = createLocalEngine();
+const authority = await createTestCertificateAuthority();
+const file = await createTestAdobeTrustList({
+  engine,
+  entries: [{ certificate: authority.certificate, certifiedDocuments: true }],
+});
+
+const trust = adobeTrustLists({
+  fetch: file.fetch,
+  engine,
+  lists: [file.list],
+  publishers: file.publishers,
+});
+```
+
+### Adobe's options
+
+| `adobeTrustLists()` option | What it is                                                                             | Default           |
+| :------------------------- | :------------------------------------------------------------------------------------- | :---------------- |
+| `fetch`                    | Gets a file by its name: `(list) => Promise<Uint8Array>`.                              |                   |
+| `engine`                   | The engine a file is opened with, or a function that makes one for each file it reads. |                   |
+| `lists`                    | Which files: `'adobe/approved'`, `'adobe/eu'`.                                         | Both              |
+| `cache`                    | Where files are kept between checks, see [The cache](#the-cache).                      | In memory         |
+| `refreshSeconds`           | How often a kept file is checked for a newer one.                                      | 86400             |
+| `maxAgeSeconds`            | How long after Adobe signed it a file counts.                                          | 2592000 (30 days) |
+| `publishers`               | More certificates (DER) that may sign Adobe's files.                                   | None              |

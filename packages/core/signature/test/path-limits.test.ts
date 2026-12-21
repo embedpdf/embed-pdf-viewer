@@ -532,6 +532,19 @@ describe('what the file offers', () => {
       `more than ${MAX_OFFERED_CERTIFICATES} certificates are offered for its path: too many to check`,
     );
     expect(asked).not.toHaveBeenCalled();
+
+    // A trust source can supply a missing intermediate, subject to the same limit.
+    const extra = junk('Another issuer', 'Nobody');
+    const withCandidate: TrustPort = {
+      ...port,
+      trustAnchors: async (request) => ({
+        ...(await port.trustAnchors!(request)),
+        candidates: [extra],
+      }),
+    };
+    const combined = await validateChainAmong(cms, withCandidate, { kind: 'now' }, offered);
+    expect(combined.status).toBe('unknown');
+    expect(combined.reason).toBe(past.reason);
   });
 
   test('a chain of names as long as the limit is followed by an index, not by comparing every pair', async () => {

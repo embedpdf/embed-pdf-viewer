@@ -1,21 +1,34 @@
 /**
  * When a kept list is asked for again. Refreshing and running out are two clocks: a list is
- * checked for a newer one on a schedule of its own, and one past its next update, or one that
- * failed to load, is asked for again soon, though not on every check.
+ * checked for a newer one on a schedule of its own, and one that has run out, or one that failed
+ * to load, is asked for again soon, though not on every check.
  */
 import type { HeldList } from './port';
 import type { TrustListRecord } from './snapshot';
 
 export const DAY_SECONDS = 24 * 3600;
 
-/** How soon a list that failed to load, or is past its next update, is asked for again. */
+/** How long after Adobe signed it one of Adobe's files counts, by default: 30 days. */
+export const ADOBE_MAX_AGE_SECONDS = 30 * DAY_SECONDS;
+
+/** How soon a list that failed to load, or has run out, is asked for again. */
 export const RETRY_SECONDS = 60;
 
-/** Whether a held list is to be asked for again, the last time having been `askedAt` (ms). */
-export function isDue(held: HeldList | null, askedAt: number, refreshSeconds: number): boolean {
+/**
+ * Whether a held list is to be asked for again, the last time having been `askedAt` (ms).
+ * `maxAgeSeconds` is how long one of Adobe's files counts.
+ */
+export function isDue(
+  held: HeldList | null,
+  askedAt: number,
+  refreshSeconds: number,
+  maxAgeSeconds = ADOBE_MAX_AGE_SECONDS,
+): boolean {
   const now = Date.now();
   if (!held) return true;
-  if (!held.record || isPastNextUpdate(held.record)) return now - askedAt >= RETRY_SECONDS * 1000;
+  if (!held.record || hasRunOut(held.record, maxAgeSeconds)) {
+    return now - askedAt >= RETRY_SECONDS * 1000;
+  }
   // A refresh time later than now is nobody's to give, such as a cache entry's that was written
   // to put refreshes off: it counts as no refresh at all.
   const refreshed = Date.parse(held.record.refreshedAt);
@@ -23,8 +36,20 @@ export function isDue(held: HeldList | null, askedAt: number, refreshSeconds: nu
   return now - last >= refreshSeconds * 1000;
 }
 
-export function isPastNextUpdate(record: TrustListRecord): boolean {
-  return record.nextUpdate !== null && Date.now() >= Date.parse(record.nextUpdate);
+/**
+ * When `record` runs out (ISO 8601), or null when it doesn't: one of the EU's lists at its next
+ * update, one of Adobe's files, which gives none, `maxAgeSeconds` after Adobe signed it.
+ */
+export function runsOutAt(record: TrustListRecord, maxAgeSeconds: number): string | null {
+  if (record.source.kind === 'adobe-approved' || record.source.kind === 'adobe-eu') {
+    return new Date(Date.parse(record.issuedAt) + maxAgeSeconds * 1000).toISOString();
+  }
+  return record.nextUpdate;
+}
+
+export function hasRunOut(record: TrustListRecord, maxAgeSeconds: number): boolean {
+  const end = runsOutAt(record, maxAgeSeconds);
+  return end !== null && Date.now() >= Date.parse(end);
 }
 
 /** Whether `left` is an older list than `right`: a lower number, or issued earlier. */

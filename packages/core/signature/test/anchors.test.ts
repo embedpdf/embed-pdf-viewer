@@ -36,6 +36,7 @@ import {
   type TrustPort,
   type TrustRequest,
   type TrustSourceGap,
+  type TrustUse,
   type ValidationTime,
 } from '../src/index';
 import {
@@ -97,6 +98,49 @@ function listPort(
   };
 }
 
+const latin1 = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
+
+/** The body of object `number` as the last revision of `text` writes it. */
+function latestObject(text: string, number: string): string {
+  const bodies = [
+    ...text.matchAll(new RegExp(`(?:^|\\s)${number} 0 obj\\s*([\\s\\S]*?)endobj`, 'g')),
+  ];
+  return bodies[bodies.length - 1]![1]!;
+}
+
+/** `bytes` with one more revision, unsigned, that writes `objects` (by number) again. */
+function withLaterRevision(bytes: Uint8Array, objects: Record<string, string>): Uint8Array {
+  const text = latin1(bytes);
+  const last = (pattern: RegExp) => [...text.matchAll(pattern)].pop()![1]!;
+  let out = text.endsWith('\n') ? text : `${text}\n`;
+  let table = 'xref\n0 1\n0000000000 65535 f \n';
+  for (const [number, body] of Object.entries(objects)) {
+    table += `${number} 1\n${String(out.length).padStart(10, '0')} 00000 n \n`;
+    out += `${number} 0 obj\n${body.trim()}\nendobj\n`;
+  }
+  const at = out.length;
+  out +=
+    `${table}trailer\n<< /Size ${last(/\/Size (\d+)/g)} /Root ${last(/\/Root (\d+) 0 R/g)} 0 R` +
+    ` /Prev ${last(/startxref\s+(\d+)/g)} >>\nstartxref\n${at}\n%%EOF\n`;
+  return Uint8Array.from(out, (character) => character.charCodeAt(0));
+}
+
+/** `doc`, its signatures answered by `changed` where it says, and by `doc` elsewhere. */
+function withSignatures(
+  doc: DocumentHandle,
+  changed: Partial<Record<keyof DocumentHandle['signatures'], () => Promise<unknown>>>,
+): DocumentHandle {
+  const signatures = new Proxy(doc.signatures, {
+    get: (target, key) =>
+      key in changed
+        ? changed[key as keyof typeof changed]
+        : (Reflect.get(target, key) as (...args: unknown[]) => unknown).bind(target),
+  });
+  return new Proxy(doc, {
+    get: (target, key) => (key === 'signatures' ? signatures : Reflect.get(target, key)),
+  });
+}
+
 const gapOf = (name: string, reason: TrustSourceGap['reason']): TrustSourceGap => ({
   source: { kind: 'other', name },
   reason,
@@ -104,7 +148,7 @@ const gapOf = (name: string, reason: TrustSourceGap['reason']): TrustSourceGap =
 });
 
 describe('trustedCertificates()', () => {
-  test('an entry vouches for both uses, named after its certificate, unless it says otherwise', async () => {
+  test('an entry vouches for every use, named after its certificate, unless it says otherwise', async () => {
     const root = await createAuthorityRoot('Acme root');
     const port = trustedCertificates([
       { certificate: root.certificate },
@@ -120,7 +164,10 @@ describe('trustedCertificates()', () => {
     });
     expect(answer.missing).toEqual([]);
     expect(answer.anchors.map(({ uses, source }) => ({ uses, source }))).toEqual([
-      { uses: ['signatures', 'timestamps'], source: { kind: 'app', name: 'Acme root' } },
+      {
+        uses: ['signatures', 'certification', 'timestamps'],
+        source: { kind: 'app', name: 'Acme root' },
+      },
       { uses: ['timestamps'], source: { kind: 'app', name: 'Acme time' } },
     ]);
   });
@@ -646,6 +693,20 @@ describe('paths', () => {
     expect(await evaluate(past)).toMatchObject(refused);
     expect(await evaluate(current, { ...past, uses: ['signatures'] })).toMatchObject(refused);
     expect(await evaluate(current, { ...past, signers: [] })).toMatchObject(refused);
+    // A restriction on this key cannot supply the missing trust record at issuance.
+    const limited = listPort('clock', [current]);
+    const restricted = await validateTimestampAuthority({
+      token: check.token!,
+      trust: {
+        ...limited,
+        trustAnchors: async (request) => ({
+          ...(await limited.trustAnchors!(request)),
+          restrictions: [{ ...past, source: { kind: 'app', name: 'past limits' } }],
+        }),
+      },
+      genTime,
+    });
+    expect(restricted).toMatchObject(refused);
     expect(await evaluate(current, past)).toMatchObject({ status: 'trusted' });
   });
 
@@ -1000,6 +1061,255 @@ describe('in a signed document', () => {
         trustGaps: [],
         path: null,
         summary: 'valid-untrusted',
+      });
+    });
+  });
+
+  describe('a certification', () => {
+    async function certified<T>(body: (doc: DocumentHandle) => Promise<T>): Promise<T> {
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes });
+      try {
+        await sign(doc, {
+          field,
+          key: sealKey,
+          certify: { permission: 2 },
+          timestampAuthority: stamping,
+        });
+        return await body(doc);
+      } finally {
+        await doc.close();
+      }
+    }
+
+    test('is judged for certification, and nothing else vouches for it', async () => {
+      await certified(async (doc) => {
+        const signersOnly = list();
+        const [refused] = await validateSignatures(doc, { trust: signersOnly });
+        expect(refused).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'outside-limits',
+          trustReason: '"a list" is not trusted for certification',
+          summary: 'valid-untrusted',
+        });
+        expect(refused!.timestamp).toMatchObject({ trust: 'trusted' });
+        expect(signersOnly.requests.map((request) => request.use)).toContain('certification');
+        expect(signersOnly.requests.map((request) => request.use)).not.toContain('signatures');
+
+        const certifiers = listPort('a list', [
+          { certificate: der(root), uses: ['certification'] },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]);
+        const uses = new Set<string>();
+        const [trusted] = await validateSignatures(doc, {
+          trust: {
+            ...certifiers,
+            qualification: async ({ use }) => {
+              uses.add(use);
+              throw new Error('no qualification data');
+            },
+          },
+        });
+        expect(trusted).toMatchObject({ trust: 'trusted', summary: 'valid' });
+        expect(uses).toEqual(new Set(['signatures', 'timestamps']));
+      });
+      // The same signer's approval signature is not a certification.
+      await sealed(async (doc) => {
+        const [approval] = await validateSignatures(doc, { trust: list() });
+        expect(approval).toMatchObject({ trust: 'trusted', summary: 'valid' });
+      });
+    });
+
+    test('is the one the revision it seals names, whatever a later revision says', async () => {
+      const judged = async (file: Uint8Array, trust: TrustPort) => {
+        const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes: file });
+        try {
+          return (await validateSignatures(doc, { trust }))[0]!;
+        } finally {
+          await doc.close();
+        }
+      };
+      const certifiers = () =>
+        listPort('a list', [
+          { certificate: der(root), uses: ['certification'] },
+          { certificate: clock.certificate, uses: ['timestamps'] },
+        ]);
+
+      // A later revision drops the catalog's word, or the signature's own DocMDP reference.
+      const signed = await certified((doc) => doc.download());
+      const text = latin1(signed);
+      const catalogNumber = [...text.matchAll(/\/Root (\d+) 0 R/g)].pop()![1]!;
+      const catalog = latestObject(text, catalogNumber);
+      const signatureNumber = /\/DocMDP (\d+) 0 R/.exec(catalog)![1]!;
+      const dictionary = latestObject(text, signatureNumber);
+      for (const [number, before, after] of [
+        [catalogNumber, catalog, catalog.replace(/\/Perms\s*<<[^>]*>>/, '')],
+        [signatureNumber, dictionary, dictionary.replace(/\/Reference\s*\[[\s\S]*?\]/, '')],
+      ] as const) {
+        expect(after).not.toBe(before);
+        const later = { [number]: after };
+        expect(await judged(withLaterRevision(signed, later), list())).toMatchObject({
+          trust: 'untrusted',
+          trustProblem: 'outside-limits',
+          trustReason: '"a list" is not trusted for certification',
+        });
+        expect(await judged(withLaterRevision(signed, later), certifiers())).toMatchObject({
+          trust: 'trusted',
+        });
+      }
+
+      // A later revision names an approval signature as the certification.
+      const approval = await sealed((doc) => doc.download());
+      const approvalText = latin1(approval);
+      const approvalCatalog = latestObject(approvalText, catalogNumber);
+      const approvalSignature = [
+        ...approvalText.matchAll(/(\d+) 0 obj\s*<<(?:(?!endobj)[\s\S])*?\/ByteRange/g),
+      ].pop()![1]!;
+      const namingCatalog = approvalCatalog.replace(
+        /\/Type\s*\/Catalog/,
+        `/Type/Catalog/Perms<</DocMDP ${approvalSignature} 0 R>>`,
+      );
+      expect(namingCatalog).not.toBe(approvalCatalog);
+      const named = withLaterRevision(approval, { [catalogNumber]: namingCatalog });
+      expect(await judged(named, certifiers())).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'outside-limits',
+        trustReason: '"a list" is not trusted for signatures',
+      });
+      expect(await judged(named, list())).toMatchObject({ trust: 'trusted' });
+    });
+
+    test('is never a later signature, whose revision only inherits it', async () => {
+      const doc = await engine.open(
+        { kind: 'bytes', id: `anchors-${opened++}`, bytes },
+        { scope: ['*'] },
+      );
+      let file: Uint8Array;
+      try {
+        const page = (await doc.pages.list()).pages[0]!;
+        await doc.forms.create({
+          kind: 'signature',
+          name: 'second',
+          widget: { page: page.ref, rect: { x: 300, y: 600, width: 100, height: 30 } },
+        } as never);
+        await sign(doc, {
+          field,
+          key: sealKey,
+          certify: { permission: 2 },
+          timestampAuthority: stamping,
+        });
+        await sign(doc, {
+          field: { kind: 'fqn', name: 'second' },
+          key: sealKey,
+          timestampAuthority: stamping,
+        });
+        file = await doc.download();
+      } finally {
+        await doc.close();
+      }
+      // One more revision after the approval, so that it seals one before the last.
+      const text = latin1(file);
+      const catalogNumber = [...text.matchAll(/\/Root (\d+) 0 R/g)].pop()![1]!;
+      const later = withLaterRevision(file, {
+        [catalogNumber]: latestObject(text, catalogNumber),
+      });
+      const reopened = await engine.open({
+        kind: 'bytes',
+        id: `anchors-${opened++}`,
+        bytes: later,
+      });
+      try {
+        const verdicts = await validateSignatures(reopened, {
+          trust: listPort('a list', [
+            { certificate: der(root), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdicts.map((verdict) => verdict.signature.revisionIndex)).toEqual([1, 2]);
+        expect(verdicts.map((verdict) => [verdict.trust, verdict.trustReason])).toEqual([
+          ['trusted', undefined],
+          ['untrusted', '"a list" is not trusted for signatures'],
+        ]);
+      } finally {
+        await reopened.close();
+      }
+    });
+
+    test('needs a DocMDP reference, also when the catalog of the revision it seals names it', async () => {
+      await sealed(async (doc) => {
+        const named = withSignatures(doc, {
+          list: async () => {
+            const snapshot = await doc.signatures.list();
+            const [only] = snapshot.signatures;
+            expect(only).toMatchObject({ docMdp: null, revisionIndex: 1 });
+            return { ...snapshot, signatures: [{ ...only!, catalogCertification: true }] };
+          },
+        });
+        const [verdict] = await validateSignatures(named, {
+          trust: listPort('a list', [
+            { certificate: der(root), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdict).toMatchObject({
+          trust: 'untrusted',
+          trustReason: '"a list" is not trusted for signatures',
+        });
+      });
+    });
+
+    test("when the revision it seals can't be read, is the one its own dictionary says", async () => {
+      const signed = await certified((doc) => doc.download());
+      const text = latin1(signed);
+      const signatureNumber = /\/DocMDP (\d+) 0 R/.exec(text)![1]!;
+      const dictionary = latestObject(text, signatureNumber);
+      const without = dictionary.replace(/\/Reference\s*\[[\s\S]*?\]/, '');
+      expect(without).not.toBe(dictionary);
+      // The catalog still names the signature; its dictionary no longer carries the reference.
+      const file = withLaterRevision(signed, { [signatureNumber]: without });
+      const doc = await engine.open({ kind: 'bytes', id: `anchors-${opened++}`, bytes: file });
+      try {
+        const unread = withSignatures(doc, {
+          analyze: async () => {
+            throw new Error('the revision cannot be read');
+          },
+        });
+        expect((await doc.signatures.list()).signatures[0]).toMatchObject({
+          catalogCertification: true,
+          docMdp: null,
+        });
+        const [verdict] = await validateSignatures(unread, { trust: list() });
+        expect(verdict).toMatchObject({ trust: 'trusted' });
+      } finally {
+        await doc.close();
+      }
+    });
+
+    test('an entry without uses, and a port of the older kind, vouch for it', async () => {
+      await certified(async (doc) => {
+        for (const trust of [
+          trustedCertificates([
+            { certificate: der(root) },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+          older(der(root), der(issuing)),
+          { anchors: async () => [der(root), clock.certificate] },
+        ]) {
+          const [verdict] = await validateSignatures(doc, { trust });
+          expect(verdict).toMatchObject({ trust: 'trusted', summary: 'valid' });
+        }
+      });
+    });
+
+    test('a certifier trusted as it is must have signed itself', async () => {
+      await certified(async (doc) => {
+        const [verdict] = await validateSignatures(doc, {
+          trust: trustedCertificates([
+            { certificate: der(seal), uses: ['certification'] },
+            { certificate: clock.certificate, uses: ['timestamps'] },
+          ]),
+        });
+        expect(verdict).toMatchObject({ trust: 'untrusted', trustProblem: 'no-path' });
+        expect(verdict!.trustReason).toContain('trust its issuer');
       });
     });
   });
@@ -1503,5 +1813,171 @@ describe('certificates that turn up later', () => {
     ]);
     expect(found).toMatchObject({ status: 'trusted', trustedThrough: { name: 'a list' } });
     expect(list.requests.map((request) => request.candidates.length)).toEqual([0, 1]);
+  });
+});
+
+describe('certificates a source names without trusting them', () => {
+  /** A source that answers with `anchors` and with `candidates`. */
+  const naming = (anchors: Uint8Array[], candidates: Uint8Array[]): TrustPort => ({
+    anchors: async () => [],
+    trustAnchors: async () => ({
+      anchors: anchors.map((certificate) => ({
+        certificate,
+        uses: ['signatures'],
+        source: { kind: 'other', name: 'a list' },
+      })),
+      missing: [],
+      candidates,
+    }),
+  });
+
+  test('one can be on the way to an anchor the signature does not reach alone', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    expect(await validateChain(cms, naming([root.certificate], []))).toMatchObject({
+      status: 'untrusted',
+      problem: 'no-path',
+    });
+    const verdict = await validateChain(
+      cms,
+      naming([root.certificate], [intermediate.certificate]),
+    );
+    expect(verdict).toMatchObject({ status: 'trusted', trustedThrough: { name: 'a list' } });
+    expect(hexes(verdict.path)).toEqual(
+      hexes([signer.certificate, intermediate.certificate, root.certificate]),
+    );
+  });
+
+  test('one ends no path, also when it signed itself', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer, [intermediate.certificate]);
+    expect(
+      await validateChain(cms, naming([], [intermediate.certificate, root.certificate])),
+    ).toMatchObject({ status: 'untrusted', problem: 'no-path' });
+  });
+
+  test('another source can name it, and one that cannot be read is left out', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    const trust = combineTrust(
+      naming([], [new Uint8Array([1, 2, 3]), intermediate.certificate]),
+      naming([root.certificate], []),
+    );
+    expect(await validateChain(cms, trust)).toMatchObject({ status: 'trusted' });
+    expect(
+      (
+        await trust.trustAnchors!({
+          use: 'signatures',
+          at: new Date().toISOString(),
+          atKind: 'now',
+          check: {},
+          certificate: signer.certificate,
+          candidates: [],
+        })
+      ).candidates,
+    ).toHaveLength(2);
+  });
+
+  test('a restriction holds every path through its key, and ends none', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    const restricting = (uses: TrustUse[], anchors = [root.certificate]): TrustPort => ({
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: anchors.map((certificate) => ({
+          certificate,
+          uses: ['signatures'],
+          source: { kind: 'other', name: 'a list' },
+        })),
+        missing: [],
+        candidates: [intermediate.certificate],
+        restrictions: [
+          {
+            certificate: intermediate.certificate,
+            uses,
+            source: { kind: 'other', name: 'the intermediate on a list' },
+          },
+        ],
+      }),
+    });
+    expect(await validateChain(cms, restricting(['timestamps']))).toMatchObject({
+      status: 'untrusted',
+      problem: 'outside-limits',
+      reason: '"the intermediate on a list" is not trusted for signatures',
+    });
+    expect(await validateChain(cms, restricting(['signatures']))).toMatchObject({
+      status: 'trusted',
+      trustedThrough: { name: 'a list' },
+    });
+    expect(await validateChain(cms, restricting(['signatures'], []))).toMatchObject({
+      status: 'untrusted',
+      problem: 'no-path',
+    });
+    const anchorOnly = naming([root.certificate], [intermediate.certificate]);
+    for (const trust of [
+      combineTrust(anchorOnly, restricting(['timestamps'], [])),
+      combineTrust(restricting(['timestamps'], []), anchorOnly),
+    ]) {
+      expect(await validateChain(cms, trust)).toMatchObject({
+        status: 'untrusted',
+        problem: 'outside-limits',
+      });
+    }
+  });
+
+  test('a restriction that cannot be read is a gap', async () => {
+    const root = await createAuthorityRoot('a root');
+    const signer = await createIdentity({ commonName: 'the signer', issuer: root });
+    const trust: TrustPort = {
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: [
+          {
+            certificate: root.certificate,
+            uses: ['signatures'],
+            source: { kind: 'app', name: 'ours' },
+          },
+        ],
+        missing: [],
+        restrictions: [
+          {
+            certificate: new Uint8Array([1, 2, 3]),
+            uses: [],
+            source: { kind: 'other', name: 'a list' },
+          },
+        ],
+      }),
+    };
+    const verdict = await validateChain(await signatureBy(signer), trust);
+    expect(verdict).toMatchObject({ status: 'trusted' });
+    expect(verdict.gaps).toEqual([
+      expect.objectContaining({
+        source: { kind: 'other', name: 'a list' },
+        reason: 'not-understood',
+      }),
+    ]);
+  });
+
+  test('the issuer of one that is not at hand can be fetched', async () => {
+    const root = await createAuthorityRoot('a root');
+    const middle = await createAuthorityRoot('a middle authority', root);
+    const intermediate = await createAuthorityRoot('an intermediate', middle);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const verdict = await validateChain(
+      await signatureBy(signer),
+      naming([root.certificate], [intermediate.certificate]),
+    );
+    expect(verdict).toMatchObject({ status: 'untrusted', problem: 'no-path' });
+    expect(hexes(verdict.withoutIssuer ? [verdict.withoutIssuer] : null)).toEqual(
+      hexes([intermediate.certificate]),
+    );
   });
 });

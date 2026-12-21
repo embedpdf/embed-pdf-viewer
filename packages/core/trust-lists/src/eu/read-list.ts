@@ -124,6 +124,7 @@ export async function readList(
       ? childrenNamed(one(information, TSL, 'SchemeInformationURI'), TSL, 'URI').map(value)
       : [],
     services: isListOfLists ? [] : servicesOf(root),
+    identities: [],
   };
 }
 

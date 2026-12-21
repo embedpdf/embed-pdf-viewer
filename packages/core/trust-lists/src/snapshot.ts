@@ -8,7 +8,10 @@ import type { TrustSource, TrustSourceGap } from '@embedpdf/core-signature';
 export interface TrustListSnapshot {
   /** The shape's version. A reader refuses one it doesn't know. */
   version: 1;
-  /** One record for each list that was read: the list of lists, and each national list. */
+  /**
+   * One record for each list that was read: the list of lists, each national list, and each of
+   * Adobe's files.
+   */
   lists: readonly TrustListRecord[];
   /** The lists that were asked for and couldn't be read, with why. */
   failed: readonly TrustListFailure[];
@@ -24,7 +27,7 @@ export interface TrustListFailure {
 }
 
 export interface TrustListRecord {
-  /** The list's name: `'eu/list-of-lists'`, or a country's, such as `'eu/DE'`. */
+  /** The list's name: `'eu/list-of-lists'`, a country's, such as `'eu/DE'`, or `'adobe/approved'`. */
   list: string;
   source: { kind: TrustSource['kind']; name: string; country: string | null };
   /**
@@ -33,8 +36,9 @@ export interface TrustListRecord {
    */
   publisher: { name: string; sha256: string; notBefore: string; notAfter: string };
   /**
-   * From the list itself (ISO 8601). `nextUpdate` is null when the list gives none, and at most
-   * six months after `issuedAt`, as the format allows: a later one is read as that.
+   * From the list itself (ISO 8601): for one of Adobe's files, the time in Adobe's signature.
+   * `nextUpdate` is null when the list gives none, and at most six months after `issuedAt`, as
+   * the format allows: a later one is read as that.
    */
   issuedAt: string;
   nextUpdate: string | null;
@@ -48,8 +52,31 @@ export interface TrustListRecord {
   pointers: readonly TrustListPointer[];
   /** Where the scheme is described: the list of lists names its publishers' sets here. */
   schemeInformationUris: readonly string[];
-  /** What the list says, service by service. */
+  /** What the list says, service by service. Empty for Adobe's files. */
   services: readonly TrustServiceRecord[];
+  /** What one of Adobe's files says, entry by entry. Empty for the EU's lists. */
+  identities: readonly TrustedIdentityRecord[];
+}
+
+/**
+ * An entry of one of Adobe's files that adds a certificate (`TrustedIdentities/Identity`). An
+ * entry that takes one away is left out, and so is every entry for the certificate it takes.
+ */
+export interface TrustedIdentityRecord {
+  /** DER, base64. */
+  certificate: string;
+  /** A path may end at it (`Root`). */
+  root: boolean;
+  /** It may vouch for a certified document's certifier (`CertifiedDocuments`). */
+  certifiedDocuments: boolean;
+  /** The policies (OIDs) a certificate under it must be issued under. Empty: any. */
+  certificatePolicies: readonly string[];
+  /** Only the signer's certificate must name one of them, not every one on the way. */
+  nonExplicitProcessing: boolean;
+  /** The country the entry names, as Adobe writes it, or null. */
+  country: string | null;
+  /** What this version couldn't read in the entry. An entry with anything here vouches for nobody. */
+  notUnderstood: readonly string[];
 }
 
 /** One list the list of lists names. */

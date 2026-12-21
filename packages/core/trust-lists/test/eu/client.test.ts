@@ -544,6 +544,30 @@ describe('the cache', () => {
     expect(server.asked).toContain('eu/EE');
   });
 
+  test('a copy it keeps in place of the one fetched is never held when its check fails', async () => {
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl()],
+        ['eu/EE', await estonianList(1, [authority.certificate])],
+      ]),
+    );
+    const forged = await writeTestList({
+      signer: await createTestListSigner('Someone else'),
+      territory: 'EE',
+      sequence: 9,
+      services: [service(other.certificate)],
+    });
+    const held = memoryTrustListCache();
+    const cache: TrustListCache = {
+      read: async () => null,
+      keepNewer: async (copy) =>
+        copy.list === 'eu/EE' ? { ...copy, bytes: forged, sequence: 9 } : held.keepNewer(copy),
+    };
+    const port = euTrustedLists({ ...server, cache });
+    expect(await trusts(port, signer)).toBe(true);
+    expect(await trusts(port, otherSigner)).toBe(false);
+  });
+
   test('a newer list another page kept wins over the one this page fetched', async () => {
     const files = new Map([
       ['eu/list-of-lists', await lotl()],

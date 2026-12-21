@@ -5,11 +5,12 @@
 import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 import { describe, expect, test } from 'vitest';
-import { createTestCertificateAuthority, generateSigningKeyPair } from '@embedpdf/core-signature';
+import { generateSigningKeyPair } from '@embedpdf/core-signature';
 
 import { toArrayBuffer, toHex } from '../src/bytes';
 import { certificateFactsOf, certificateName, readsInFull } from '../src/certificates';
 import { derChildrenOf, derElementAt } from '../src/der';
+import { testAuthority, testSignerUnder } from './helpers/authorities';
 
 type Value = asn1js.Utf8String | asn1js.PrintableString | asn1js.BmpString;
 
@@ -52,19 +53,22 @@ const authorityKey = (bytes: number[]) =>
 
 describe('the facts of a certificate', () => {
   test('are those a full parse finds: its key, and the SHA-1 of the key without an identifier', async () => {
-    const root = await createTestCertificateAuthority({ commonName: 'A root' });
-    const signer = await root.issueSigner({ commonName: 'Ada Lovelace' });
+    const root = await testAuthority('A root');
+    const signer = await testSignerUnder(root, { commonName: 'Ada Lovelace' });
     const parsed = pkijs.Certificate.fromBER(toArrayBuffer(root.certificate));
     const key = parsed.subjectPublicKeyInfo.subjectPublicKey.valueBlock.valueHexView;
     const facts = await certificateFactsOf(root.certificate);
     expect(facts).toEqual({
       subject: '2.5.4.3=a root',
       issuer: '2.5.4.3=a root',
+      looseSubject: '2.5.4.3=aroot',
+      looseIssuer: '2.5.4.3=aroot',
       subjectCountry: null,
       issuerCountry: null,
       keyIdentifier: toHex(new Uint8Array(await crypto.subtle.digest('SHA-1', toArrayBuffer(key)))),
       authorityKeyIdentifier: null,
       publicKey: toHex(new Uint8Array(parsed.subjectPublicKeyInfo.toSchema().toBER(false))),
+      keyBits: toHex(key),
     });
     expect((await certificateFactsOf(signer.certificate)).issuer).toBe(facts.subject);
   });
@@ -113,6 +117,34 @@ describe('the facts of a certificate', () => {
   });
 });
 
+describe('the loose key of a name', () => {
+  const named = (commonName: string) =>
+    certificateWith({ name: [['2.5.4.3', new asn1js.Utf8String({ value: commonName })]] });
+
+  test('groups equivalent spellings and some distinct names for candidate lookup', async () => {
+    for (const [left, right] of [
+      ['Restricted C\u00adA', 'Restricted CA'],
+      ['Ab\u0640c Root', 'Abc Root'],
+      ['Caf\u00e9 Root', 'Cafe\u0301 Root'],
+      ['  A   LISTED root', 'a listed root'],
+    ]) {
+      const [leftDer, rightDer] = await Promise.all([named(left!), named(right!)]);
+      const subjectOf = (der: Uint8Array) => pkijs.Certificate.fromBER(toArrayBuffer(der)).subject;
+      expect(subjectOf(leftDer).isEqual(subjectOf(rightDer)), left).toBe(true);
+      const [leftFacts, rightFacts] = await Promise.all([
+        certificateFactsOf(leftDer),
+        certificateFactsOf(rightDer),
+      ]);
+      expect(leftFacts.looseSubject, left).toBe(rightFacts.looseSubject);
+    }
+    const [soft, plain] = await Promise.all([
+      certificateFactsOf(await named('Restricted C\u00adA')),
+      certificateFactsOf(await named('Restricted CA')),
+    ]);
+    expect(soft.subject).not.toBe(plain.subject);
+  });
+});
+
 describe('a certificate refused', () => {
   test.each([
     ['bytes after it', (der: Uint8Array) => new Uint8Array([...der, 0])],
@@ -126,12 +158,12 @@ describe('a certificate refused', () => {
       (der: Uint8Array) => withTag(der, [0, 4, 0], 0x30),
     ],
   ])('with %s', async (_, change) => {
-    const root = await createTestCertificateAuthority({ commonName: 'A root' });
+    const root = await testAuthority('A root');
     await expect(certificateFactsOf(change(root.certificate))).rejects.toThrow();
   });
 
   test('also when the facts can be read, if a full parse cannot: its name still read', async () => {
-    const root = await createTestCertificateAuthority({ commonName: 'A root' });
+    const root = await testAuthority('A root');
     const sorted = withTag(root.certificate, [1, 0], 0x02);
     expect(readsInFull(root.certificate)).toBe(true);
     expect(readsInFull(sorted)).toBe(false);

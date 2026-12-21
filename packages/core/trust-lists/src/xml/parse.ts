@@ -2,7 +2,7 @@
  * A narrow XML parser for trusted lists: well-formed XML 1.0 with namespaces, in UTF-8, and
  * nothing a trusted list doesn't use. It refuses a document type (so no entity is ever
  * expanded), a processing instruction other than the declaration, a CDATA section, and a
- * comment anywhere but before the root or directly under it. It needs no DOM, so it runs the
+ * comment where the caller doesn't allow one. It needs no DOM, so it runs the
  * same on a page, in a worker and in Node, and gives the canonical form one tree to work from.
  */
 
@@ -127,6 +127,8 @@ interface Options {
   limits?: Partial<XmlLimits>;
   /** Allow a comment before the root and directly under it, where a real list has them. */
   commentsAroundRoot?: boolean;
+  /** Allow a comment before the root and inside any element, where Adobe's lists have them. */
+  commentsInElements?: boolean;
 }
 
 /** Parse `bytes`, or throw {@link XmlRefused} with what was found. */
@@ -145,7 +147,10 @@ export function parseXml(bytes: Uint8Array, options: Options = {}): XmlDocument 
   text = text.replace(/\r\n?/g, '\n');
   if (NOT_A_CHARACTER.test(text))
     throw new XmlRefused('the document holds a character XML forbids');
-  return new Parser(text, limits, options.commentsAroundRoot ?? false).document();
+  return new Parser(text, limits, {
+    aroundRoot: options.commentsAroundRoot ?? false,
+    inElements: options.commentsInElements ?? false,
+  }).document();
 }
 
 /** What an element without attributes, declarations or children shares with every other. */
@@ -161,7 +166,7 @@ class Parser {
   constructor(
     private readonly text: string,
     private readonly limits: XmlLimits,
-    private readonly commentsAroundRoot: boolean,
+    private readonly comments: { aroundRoot: boolean; inElements: boolean },
   ) {}
 
   document(): XmlDocument {
@@ -200,7 +205,8 @@ class Parser {
     for (;;) {
       this.skipSpace();
       if (this.text.startsWith('<!--', this.at)) {
-        if (!this.commentsAroundRoot || where === 'after') this.fail('a comment outside the root');
+        const allowed = this.comments.aroundRoot || this.comments.inElements;
+        if (!allowed || where === 'after') this.fail('a comment outside the root');
         this.comment();
       } else if (this.text.startsWith('<!DOCTYPE', this.at)) {
         this.fail('a document type declaration');
@@ -315,7 +321,8 @@ class Parser {
         return element;
       }
       if (this.text.startsWith('<!--', this.at)) {
-        if (!this.commentsAroundRoot || parent !== null) this.fail(`a comment inside <${name}>`);
+        const allowed = this.comments.inElements || (this.comments.aroundRoot && parent === null);
+        if (!allowed) this.fail(`a comment inside <${name}>`);
         flush();
         this.comment();
         children.push({ kind: 'comment' });

@@ -6,6 +6,16 @@ import type { TrustListPointer, TrustListRecord } from './snapshot';
 
 export const LIST_OF_LISTS = 'eu/list-of-lists';
 
+/** Adobe's two files: the Adobe Approved Trust List, and Adobe's copy of the EU's lists. */
+export const ADOBE_LISTS = ['adobe/approved', 'adobe/eu'] as const;
+
+/** The name of one of Adobe's files. */
+export type AdobeTrustListName = (typeof ADOBE_LISTS)[number];
+
+export function isAdobeList(list: string): list is AdobeTrustListName {
+  return (ADOBE_LISTS as readonly string[]).includes(list);
+}
+
 /** The name of a territory's list, as the lists write the territory: `'eu/DE'`, `'eu/EL'`. */
 export function territoryList(territory: string): string {
   return `eu/${territory}`;
@@ -28,7 +38,12 @@ export function parseListName(
   | { kind: 'list-of-lists'; list: string; digest: boolean }
   | { kind: 'territory'; list: string; territory: string; digest: boolean }
   | { kind: 'pivot'; list: string; sequence: number; digest: boolean }
+  | { kind: 'adobe'; list: AdobeTrustListName; digest: boolean }
   | null {
+  const adobe = /^(adobe\/(?:approved|eu))(\.sha256)?$/.exec(name);
+  if (adobe) {
+    return { kind: 'adobe', list: adobe[1] as AdobeTrustListName, digest: adobe[2] !== undefined };
+  }
   const match = /^eu\/(list-of-lists|[A-Z]{2}|pivot-([1-9]\d{0,8}))(\.sha256)?$/.exec(name);
   if (!match) return null;
   const digest = match[3] !== undefined;

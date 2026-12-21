@@ -8,6 +8,7 @@ import {
   type TrustAnchors,
   type TrustProblem,
   type TrustRequest,
+  type TrustRestriction,
   type TrustSource,
   type TrustSourceGap,
   type TrustUse,
@@ -168,7 +169,9 @@ export interface ChainJudgement {
  * Build and validate the certificate path from the CMS's signer to one
  * of the port's anchors at `at`. No port or only empty bare certificate lists
  * give `unknown`. An explicit empty `trustAnchors()` answer gives `untrusted`, and so does a
- * signer whose certificate isn't made for signing documents, whatever the anchors say.
+ * signer whose certificate isn't made for signing documents, whatever the anchors say. The
+ * signer is judged for `signatures`; `validateSignatures()` judges a document's certification
+ * for `certification`.
  */
 export async function validateChain(
   cms: Uint8Array | ParsedCmsInternal,
@@ -194,7 +197,8 @@ export async function validateChain(
  * validation data holds, so a path can be built from the file when the CMS leaves an issuer
  * out. They are candidates and nothing more: a path still has to end at an anchor.
  * `trustCheck` is the object every request of this check carries to the port; without one,
- * the call is a check of its own.
+ * the call is a check of its own. `use` is `certification` for a document's certification, and
+ * `signatures` for any other signature.
  */
 export async function validateChainAmong(
   cms: Uint8Array | ParsedCmsInternal,
@@ -203,6 +207,7 @@ export async function validateChainAmong(
   known: readonly pkijs.Certificate[],
   checks: SignatureChecks = new SignatureChecks(),
   trustCheck: object = {},
+  use: Exclude<TrustUse, 'timestamps'> = 'signatures',
 ): Promise<ChainJudgement> {
   if (!trust) return unconfigured('no trust anchors configured');
   ensureEngine();
@@ -212,7 +217,7 @@ export async function validateChainAmong(
   } catch (error) {
     // No certificate to ask about. A port of the older kind that has no anchors still says so.
     if (!trust.trustAnchors) {
-      const answer = await certificateAnchorsFor(trust, 'signatures');
+      const answer = await certificateAnchorsFor(trust, use);
       if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
       if (answer.missing.length) return unavailable(answer.missing);
     }
@@ -226,7 +231,7 @@ export async function validateChainAmong(
     trustCheck,
     at: timeOf(at),
     atKind: at.kind,
-    use: 'signatures',
+    use,
     checks,
     refusal: () => {
       const purpose = signingPurposeProblem(signer);
@@ -442,6 +447,15 @@ async function judgeCertificate(input: {
   });
   if (answer.unconfigured !== null) return unconfigured(answer.unconfigured);
   const gaps = [...answer.missing];
+  const passable = answer.candidates?.length
+    ? othersThan(targetDer, [...others, ...readable(answer.candidates)])
+    : others;
+  if (passable.length > MAX_OFFERED_CERTIFICATES) {
+    return beyondLimits(
+      `more than ${MAX_OFFERED_CERTIFICATES} certificates are offered for its path: too many to check`,
+      gaps,
+    );
+  }
 
   const anchors: { anchor: TrustAnchor; certificate: pkijs.Certificate }[] = [];
   for (const anchor of answer.anchors) {
@@ -455,17 +469,35 @@ async function judgeCertificate(input: {
       });
     }
   }
+  const restrictions: { anchor: TrustRestriction; certificate: pkijs.Certificate }[] = [];
+  for (const restriction of answer.restrictions ?? []) {
+    try {
+      restrictions.push({
+        anchor: restriction,
+        certificate: certificateFromDer(restriction.certificate),
+      });
+    } catch (error) {
+      gaps.push({
+        source: restriction.source,
+        reason: 'not-understood',
+        detail: `a certificate it limits paths through can't be read: ${(error as Error).message}`,
+      });
+    }
+  }
 
   // An issuing anchor can also be an intermediate. Its limits follow its key.
-  const listedByKey = byPublicKey(anchors);
+  const anchorsByKey = byPublicKey(anchors);
+  const listedByKey = restrictions.length
+    ? byPublicKey([...anchors, ...restrictions])
+    : anchorsByKey;
   const supplied = anchors.map(({ certificate }) => certificate);
-  const lookup = new OfferedCertificates([...supplied, ...others]);
+  const lookup = new OfferedCertificates([...supplied, ...passable]);
   const reached = lookup.reachedFrom(target);
   const issuers = supplied
     .filter((certificate) => reached.has(certificate))
     .sort((a, b) => derOrder(certDer(a), certDer(b)));
   const offered = new OfferedCertificates(
-    othersThan(targetDer, [...others, ...issuers]),
+    othersThan(targetDer, [...passable, ...issuers]),
     new Set(issuers),
   );
   // Who issued whom is the same whichever anchor a path ends at: it is found once.
@@ -503,7 +535,7 @@ async function judgeCertificate(input: {
       if (!outside && issued) {
         // A list can have separate records at issuance and validation. The same DER
         // anchor must vouch for this path under all the limits of a record at each date.
-        const records = listedByKey.get(publicKeyOf(certificate))!;
+        const records = anchorsByKey.get(publicKeyOf(certificate))!;
         if (
           !records.some(
             (record) =>
@@ -558,7 +590,7 @@ async function judgeCertificate(input: {
     // cannot establish a time, so there is no reason to fetch its issuer.
     return {
       ...refused(refusal.problem, refusal.reason, missing),
-      ...(use === 'signatures' ? withoutIssuer : {}),
+      ...(use !== 'timestamps' ? withoutIssuer : {}),
     };
   }
   if (missing.length > 0) return { ...unavailable(missing), ...withoutIssuer };
@@ -654,7 +686,7 @@ async function attemptPath(input: {
     const graph = await input.graph();
     return validatePath({ target, anchor, next: graph.pathTo(target, anchor), at });
   }
-  const signer = input.use === 'signatures';
+  const signer = input.use !== 'timestamps';
   if (signer && !(await signedItself(target, checks))) {
     return {
       held: false,
@@ -822,6 +854,19 @@ function within(period: { from: string; until: string | null }, at: Date): boole
   const from = Date.parse(period.from);
   const until = period.until === null ? Infinity : Date.parse(period.until);
   return from <= at.getTime() && at.getTime() < until;
+}
+
+/** The certificates among `ders` that can be read. */
+function readable(ders: readonly Uint8Array[]): pkijs.Certificate[] {
+  const certificates: pkijs.Certificate[] = [];
+  for (const der of ders) {
+    try {
+      certificates.push(certificateFromDer(der));
+    } catch {
+      // A certificate that can't be read can't be on a path.
+    }
+  }
+  return certificates;
 }
 
 /** The candidates, each once, without `target`: a certificate may be offered twice. */

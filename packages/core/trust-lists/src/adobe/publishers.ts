@@ -1,0 +1,43 @@
+/**
+ * Who may sign Adobe's files. Adobe signs both with one certificate of its Certified Document
+ * Services, issued by `Adobe CDS CA` under Adobe's root certificate. That root issues
+ * certificates to many companies, so the certificate itself is what a release carries, and a file
+ * signed by any other is refused.
+ */
+
+/**
+ * "Adobe Certified Document Service Program", issued by `Adobe CDS CA`, valid from September 12
+ * 2024 to September 12 2027 (DER, base64). Its SHA-256 is
+ * a271ca184b86de77724fcbba244afccf1da42f2281dbfef992dc1f4823603921.
+ */
+export const PINNED_PUBLISHERS: readonly string[] = [
+  [
+    'MIIHWzCCBUOgAwIBAgIQdamoIiDfr+sxwV9/z2es7TANBgkqhkiG9w0BAQsFADBoMQswCQYDVQQGEwJVUzEjMCEGA1UEChMa',
+    'QWRvYmUgU3lzdGVtcyBJbmNvcnBvcmF0ZWQxHTAbBgNVBAsTFEFkb2JlIFRydXN0IFNlcnZpY2VzMRUwEwYDVQQDEwxBZG9i',
+    'ZSBDRFMgQ0EwHhcNMjQwOTEyMDAwMDAwWhcNMjcwOTEyMjM1OTU5WjCBtTExMC8GA1UEAwwoQWRvYmUgQ2VydGlmaWVkIERv',
+    'Y3VtZW50IFNlcnZpY2UgUHJvZ3JhbTETMBEGA1UECgwKQWRvYmUgSW5jLjESMBAGA1UECwwJQWRvYmUgQ0RTMSIwIAYJKoZI',
+    'hvcNAQkBFhNhZG9iZS1jZHNAYWRvYmUuY29tMQswCQYDVQQGEwJVUzETMBEGA1UECAwKQ2FsaWZvcm5pYTERMA8GA1UEBwwI',
+    'U2FuIEpvc2UwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQC9wliLD/zYNfZEqU0oiX5pJC2Nm5vI9I+q8Dc7bxUi',
+    'TO7bdbQ21gZbMzgZCwr9waXnktiQ2KsnRdECCO6jRQY+QGjg7AZHPc0P3rLYKTBIgMFI5DNRosYCiaPfHdHY08EfVEuPWh3j',
+    'uf4gAVVpICVVetGIkj6hwfumPYkEgb19JCjPBx13jxP8q6XnISWos5Lu6jod5NFiLAzX7jR8OdPG7S7Boi51FNeOwhkUK0q8',
+    'eyaZSZAKqFzkcFREHhP6IeoaFPMS1ZxdF5yFD1CMufvjpM7lleIOtYxWQSgCdq6Rel2O4ZmDzY4wRfhgId60ncx+6dbLkPPY',
+    '4bcjQ2bpbxgXAgMBAAGjggKxMIICrTAMBgNVHRMBAf8EAjAAMAsGA1UdDwQEAwIGwDAUBgNVHSUEDTALBgkqhkiG9y8BAQUw',
+    'HQYDVR0OBBYEFDn/Si5dTusSYVgQ6YtKUwG+YYLqMIHkBgNVHSAEgdwwgdkwgdYGCSqGSIb3LwECATCByDA2BggrBgEFBQcC',
+    'ARYqaHR0cHM6Ly93d3cuYWRvYmUuY29tL21pc2MvcGtpL2Nkc19jcC5odG1sMIGNBggrBgEFBQcCAjCBgAx+VGhlIGNlcnRp',
+    'ZmljYXRlIGhhcyBiZWVuIGlzc3VlZCBpbiBjb25mb3JtYW5jZSB3aXRoIHRoZSBDZXJ0aWZpY2F0ZSBQb2xpY3kgZm91bmQg',
+    'YXQgaHR0cHM6Ly93d3cuYWRvYmUuY29tL21pc2MvcGtpL2Nkc19jcC5odG1sMF0GA1UdHwRWMFQwUqBQoE6GTGh0dHA6Ly9w',
+    'a2ktY3JsLnN5bWF1dGguY29tL2NhX2RiOTViODhkOWE3NGQ2ZWFmMWMwMTNlOTYyNzg5ZDU0L0xhdGVzdENSTC5jcmwwNwYI',
+    'KwYBBQUHAQEEKzApMCcGCCsGAQUFBzABhhtodHRwOi8vcGtpLW9jc3Auc3ltYXV0aC5jb20wHwYDVR0jBBgwFoAU0cwIVKJ6',
+    'zoLeTbJWovh50Y2eG9cwPAYKKoZIhvcvAQEJAQQuMCwCAQGGJ2h0dHA6Ly9hZG9iZS10aW1lc3RhbXAuZ2VvdHJ1c3QuY29t',
+    'L3RzYTATBgoqhkiG9y8BAQkCBAUwAwIBATAtBgpghkgBhvhFARADBB8wHQYTYIZIAYb4RQEQAQIFAQGE29frLhYGNTg3MjQx',
+    'MDkGCmCGSAGG+EUBEAUEKzApAgEAFiRhSFIwY0hNNkx5OXdhMmt0Y21FdWMzbHRZWFYwYUM1amIyMD0wDQYJKoZIhvcNAQEL',
+    'BQADggIBAAfJzkAdHxjk62cShpoy8Rv+x737yCq3gmS+qjTEWbehbzgUi61iWHf8u00L47LYCv4/XMiVeyEViv3jd4XtmDkC',
+    'PV61NQdT9ToKTGWrC+CW0RmWtXknIU7DnIFy9ltUgHhOB2R9ufVilcB9VZ37hPG5qnQAc9/k40RRC2BqWZ1KuH1zOnM9UnuK',
+    'bGxg5lMspsAew5K8RBvryLtb0Nzc5TbD9FPOIkrTxMABmcKLs+L+us727Rh2FbzDh8gcrFfhIgCk61xlAdz9dq7FETdm50PI',
+    'NvvGX5iaoijE1BWTC8+9wvQUf9prpszTFtjKZa6do7t2qAQFneFdFgvENrTBeFDnGmjbiLrUC3KcBncRWnVcfo0/SMfBN7qI',
+    'Dj8NGTTaVP/yGIE5ybGJnl089aHgMR4XOspn/pqw0L4YnxzqQdN/w99aBTOtzOkDYsPQ0B9RclEZOcOG79OwNJ7mbC5DJYCF',
+    'KloW6RyICDfCFm+drABkmvw6/HOlIPukX4HYApAGF1XExCMZpX3qjXbYg0Qs2WarpxRG9VW2G20g3mxL2aZfxnIU0WKskfvK',
+    'i0yICGNjBRME8JNb2TiTErGlDeYawBNg+4ttFshlgZv5wDTt0rSwFd6wFEqs+XxFZer1MUmoocOCR1nR0YBPnW9SY6585MOi',
+    'dnSmWT3QxOoqWc0uqm64',
+  ].join(''),
+];

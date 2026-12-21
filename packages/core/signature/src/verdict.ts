@@ -1,4 +1,5 @@
 import type {
+  ChangeAnalysis,
   DigestAlgorithm,
   DocumentHandle,
   Signature,
@@ -289,9 +290,30 @@ export async function validateWithPool(
   const snapshot = await doc.signatures.list();
   const trust = options.trust ?? null;
   const pool = proposed ?? (await readValidationPool(doc, 'validate'));
+  const until = options.until ?? 'persisted';
+  // One analysis of each signature for each `until`: what it says of the revision a signature
+  // seals is the same either way, and reading the signature asks for it too.
+  const analyses = new Map<string, Promise<ChangeAnalysis>>();
+  const analysisOf = (signature: Signature, basis: 'persisted' | 'working-copy') => {
+    const key = `${signature.index} ${basis}`;
+    let analysis = analyses.get(key);
+    if (!analysis) {
+      analysis = Promise.resolve(
+        doc.signatures.analyze({ since: { signatureIndex: signature.index }, until: basis }),
+      );
+      // Each reader handles a failure itself.
+      analysis.catch(() => undefined);
+      analyses.set(key, analysis);
+    }
+    return analysis;
+  };
   const readings: Reading[] = [];
   for (const signature of snapshot.signatures) {
-    if (signature.signed) readings.push(await read(doc, snapshot, signature, pool));
+    if (signature.signed) {
+      readings.push(
+        await read(doc, snapshot, signature, pool, (signed) => analysisOf(signed, until)),
+      );
+    }
   }
 
   // Long-term validation always speaks for the times the timestamps prove, so that judgement
@@ -320,18 +342,13 @@ export async function validateWithPool(
   for (const reading of readings) {
     const judgement = judged.judgements.get(reading)!;
     const proof = atTimestamps.judgements.get(reading)!;
-    const modifications = await modificationsOf(
-      doc,
-      snapshot,
-      reading.signature,
-      options.until ?? 'persisted',
-    );
+    const modifications = await modificationsOf(snapshot, reading.signature, until, analysisOf);
     // Unsaved edits reach a verdict through `modifications` only: the sealed bytes, the
     // certificate, the trust in it and its revocation are the loaded file's either way. So the
     // loaded file's own summary takes one more analysis, and only when such edits were judged.
     const persisted =
       modifications.basis === 'working-copy'
-        ? await modificationsOf(doc, snapshot, reading.signature, 'persisted')
+        ? await modificationsOf(snapshot, reading.signature, 'persisted', analysisOf)
         : modifications;
     const summaryWith = (changes: ModificationsVerdict): SignatureVerdict['summary'] => {
       if (
@@ -456,10 +473,13 @@ export async function verifyTimestampToken(input: {
  * A signature that seals the last revision is `unchanged` without analysis.
  */
 async function modificationsOf(
-  doc: DocumentHandle,
   snapshot: SignatureSnapshot,
   signature: Signature,
   until: 'persisted' | 'working-copy',
+  analysisOf: (
+    signature: Signature,
+    until: 'persisted' | 'working-copy',
+  ) => Promise<ChangeAnalysis>,
 ): Promise<SignatureVerdict['modifications']> {
   if (signature.revisionIndex === null) {
     return {
@@ -476,10 +496,7 @@ async function modificationsOf(
   try {
     // The analysis reports its own basis: `persisted` when there were no
     // unsaved edits to include, even when the working copy was asked for.
-    const analysis = await doc.signatures.analyze({
-      since: { signatureIndex: signature.index },
-      until,
-    });
+    const analysis = await analysisOf(signature, until);
     // The explanation comes from the verdict that counts, never from a step
     // the final state has since undone.
     const primary = analysis.current.primary;

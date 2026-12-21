@@ -42,6 +42,7 @@ const ALLOWED_HOSTS = [
   /^uri\.etsi\.org$/, // trusted-list identifiers (ETSI TS 119 612), compared and never fetched
   /^eur-lex\.europa\.eu$/, // Official Journal notices a trusted list names, compared and never fetched
   /^ec\.europa\.eu$/, // the EU's list of lists, fetched only by core-trust-lists/server on the app's server
+  /^trustlist\.adobe\.com$/, // Adobe's trust lists, fetched only by core-trust-lists/server on the app's server
 ];
 
 const SOURCE = /\.(?:[cm]?[jt]sx?)$/;
