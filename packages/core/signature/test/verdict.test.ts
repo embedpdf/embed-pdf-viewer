@@ -534,6 +534,93 @@ describe('reading timestamps', () => {
       });
     });
 
+    test('a later timestamped signature proves an earlier revision, including its expired timestamp', async () => {
+      const lapsed = await createTimestampAuthorityIdentity('old clock', undefined, {
+        notBefore: daysAgo(40),
+        notAfter: daysAgo(15),
+      });
+      const original = daysAgo(20);
+      const later = daysAgo(18);
+      const trust = trusting(expiredSigner.certificate, authority.certificate, lapsed.certificate);
+      await withDocument(async (doc) => {
+        await sign(doc, {
+          field,
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(lapsed, { genTime: original }),
+        });
+        const [alone] = await validateSignatures(doc, { trust });
+        expect(alone!.timestamp!.summary).toBe('valid-untrusted');
+
+        const page = (await doc.pages.list()).pages[0]!;
+        await doc.forms.create({
+          kind: 'signature',
+          name: 'approval',
+          widget: { page: page.ref, rect: { x: 300, y: 600, width: 100, height: 30 } },
+        } as never);
+        await sign(doc, {
+          field: { kind: 'fqn', name: 'approval' },
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(authority, { genTime: later }),
+        });
+        const [first, second] = await validateSignatures(doc, { trust });
+        expect(second!.summary).toBe('valid');
+        expect(first).toMatchObject({
+          summary: 'valid',
+          validationTime: { kind: 'timestamp', stampedAt: original.toISOString() },
+          timestamp: {
+            summary: 'valid',
+            validationTime: { kind: 'timestamp', stampedAt: later.toISOString() },
+          },
+          longTerm: { documentTimestampedAt: null },
+        });
+        const [now] = await validateSignatures(doc, { trust, validationTime: { kind: 'now' } });
+        expect(now!.timestamp!.summary).toBe('valid-untrusted');
+        const [missing] = await validateSignatures(doc, {
+          trust: trusting(expiredSigner.certificate, lapsed.certificate),
+        });
+        expect(missing!.timestamp!.summary).toBe('valid-untrusted');
+
+        // The timestamp on the approval still verifies, but the approval no longer covers these bytes.
+        const copy = new Uint8Array(await doc.download());
+        const [, , offset, length] = first!.signature.byteRange!;
+        const start = offset + length;
+        const part = copy.subarray(start, second!.signature.byteRange![1]);
+        const space = new TextDecoder('latin1').decode(part).indexOf(' 0 obj');
+        expect(space).toBeGreaterThan(0);
+        part[space] = 9; // A tab instead of a space, preserving the PDF structure.
+        const changed = await engine.open({
+          kind: 'bytes',
+          id: `changed-${opened++}`,
+          bytes: copy,
+        });
+        try {
+          const [earlier, broken] = await validateSignatures(changed, { trust });
+          expect(broken).toMatchObject({ integrity: 'invalid', timestamp: { summary: 'valid' } });
+          expect(earlier!.timestamp!.summary).toBe('valid-untrusted');
+        } finally {
+          await changed.close();
+        }
+      });
+    });
+
+    test('a covering timestamp cannot prove a token dated after it', async () => {
+      await withDocument(async (doc) => {
+        await sign(doc, {
+          field,
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(authority, { genTime: daysAgo(18) }),
+        });
+        await stampDocument(doc, 'earlier', authorityOf(authority, { genTime: daysAgo(20) }));
+        const [verdict] = await validateSignatures(doc, {
+          trust: trusting(expiredSigner.certificate, authority.certificate),
+        });
+        expect(verdict!.timestamp).toMatchObject({
+          summary: 'valid-untrusted',
+          trustProblem: 'outside-dates',
+        });
+      });
+    });
+
     test('two document timestamps: each certificate at the earliest one after what it signed', async () => {
       await withDocument(async (doc) => {
         const lapsed = await createTimestampAuthorityIdentity('a lapsed authority', undefined, {

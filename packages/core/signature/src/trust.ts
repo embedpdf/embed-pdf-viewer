@@ -26,6 +26,11 @@ import {
   SignatureChecks,
   signedItself,
 } from './issuers';
+import {
+  isQualificationTime,
+  type QualificationAnswer,
+  type QualificationRequest,
+} from './qualification';
 
 /**
  * Where trust comes from. The engine has no opinion: an application
@@ -54,6 +59,14 @@ export interface TrustPort {
    * source that couldn't answer.
    */
   trustAnchors?(request: TrustRequest): Promise<TrustAnchors>;
+  /**
+   * What the EU's trusted lists make of a certificate: whether it was qualified, for what, and
+   * where its key was, or whether a timestamp authority was a qualified one (ETSI TS 119 615).
+   * A source that isn't such a list leaves it out, and a verdict's `qualification` is `null`
+   * when no source has it. It is asked for each signature and each timestamp, apart from trust
+   * and whatever trust says. A port that throws or rejects is a source that couldn't answer.
+   */
+  qualification?(request: QualificationRequest): Promise<QualificationAnswer>;
 }
 
 /**
@@ -260,8 +273,15 @@ export async function validateTimestampAuthority(input: {
     at: timeOf(at),
     atKind: at.kind,
     use: 'timestamps',
+    stampedAt: genTime,
     checks: input.checks ?? new SignatureChecks(),
     refusal: () => {
+      if (at.kind === 'timestamp' && genTime > timeOf(at)) {
+        return {
+          problem: 'outside-dates',
+          reason: 'the token is dated after the proof that covers it',
+        };
+      }
       const purpose = timestampingPurposeProblem(authority);
       if (purpose) return { problem: 'not-for-timestamping', reason: purpose };
       if (!validAt(authority, genTime)) {
@@ -396,6 +416,8 @@ async function judgeCertificate(input: {
   at: Date;
   atKind: TrustRequest['atKind'];
   use: TrustUse;
+  /** A timestamp service must also have counted when it issued the token. */
+  stampedAt?: Date;
   /** Checks already made in the same validation, and how many more may be. */
   checks: SignatureChecks;
   /** Why the certificate can't be trusted whatever the anchors say, or null. */
@@ -474,9 +496,25 @@ async function judgeCertificate(input: {
         failures.push(attempt);
         continue;
       }
-      const outside =
+      let outside =
         limitProblem(anchor, attempt.chain, use, at) ??
         passedLimitProblem(listedByKey, attempt.chain, use, at);
+      const issued = input.stampedAt;
+      if (!outside && issued) {
+        // A list can have separate records at issuance and validation. The same DER
+        // anchor must vouch for this path under all the limits of a record at each date.
+        const records = listedByKey.get(publicKeyOf(certificate))!;
+        if (
+          !records.some(
+            (record) =>
+              bytesEqual(record.certificate, anchor.certificate) &&
+              !limitProblem(record, attempt.chain, use, issued),
+          )
+        ) {
+          outside = limitProblem(anchor, attempt.chain, use, issued);
+        }
+        outside ??= passedLimitProblem(listedByKey, attempt.chain, use, issued);
+      }
       if (outside) {
         failures.push({ held: false, problem: 'outside-limits', reason: outside });
         continue;
@@ -869,6 +907,86 @@ async function validatePath(input: {
   } catch (error) {
     return { held: false, problem: 'other', reason: (error as Error).message };
   }
+}
+
+/**
+ * Does a path lead from `certificate` to `anchor`, valid at `at` (RFC 5280)? Signatures, names,
+ * dates and constraints are checked; whether a certificate was withdrawn is not asked. `anchor`
+ * counts by its name and its key, as a trust anchor does (RFC 5280, 6.1.1 (d)): its own dates,
+ * and whether it says it is an authority, aren't checked. `intermediates` are the certificates the
+ * path may pass through. All are DER. Resolves to the path, `certificate` first and `anchor` last,
+ * or `null` for an invalid time, an unreadable certificate or no path. A readable certificate
+ * identical to the anchor is a path of one. Exceeding the path search limits rejects the request.
+ */
+export async function validateCertificatePath(input: {
+  certificate: Uint8Array;
+  anchor: Uint8Array;
+  intermediates?: readonly Uint8Array[];
+  /** ISO 8601. */
+  at: string;
+}): Promise<Uint8Array[] | null> {
+  ensureEngine();
+  if (!isQualificationTime(input.at)) return null;
+  let target: pkijs.Certificate;
+  let anchor: pkijs.Certificate;
+  const others: pkijs.Certificate[] = [];
+  try {
+    target = certificateFromDer(input.certificate);
+    if (bytesEqual(input.certificate, input.anchor)) return [input.certificate];
+    anchor = nameAndKeyOf(certificateFromDer(input.anchor));
+    for (const der of input.intermediates ?? []) {
+      if (bytesEqual(der, input.certificate) || bytesEqual(der, input.anchor)) continue;
+      others.push(certificateFromDer(der));
+    }
+  } catch {
+    return null;
+  }
+  if (others.length > MAX_OFFERED_CERTIFICATES) {
+    throw new SearchLimitReached(`more than ${MAX_OFFERED_CERTIFICATES} intermediate certificates`);
+  }
+  const offered = new OfferedCertificates([...others, anchor], new Set([anchor]));
+  const graph = await IssuerGraph.of(target, offered, new SignatureChecks());
+  const attempt = await validatePath({
+    target,
+    anchor,
+    next: graph.pathTo(target, anchor),
+    at: new Date(input.at),
+  });
+  return attempt.held ? [...attempt.path.slice(0, -1), input.anchor] : null;
+}
+
+/**
+ * A trust anchor made of `certificate`'s name, key and key identifier alone: an authority that
+ * issued itself, valid at any time, for a path validator that only takes certificates as anchors.
+ * It is never written anywhere, and its signature is never checked.
+ */
+function nameAndKeyOf(certificate: pkijs.Certificate): pkijs.Certificate {
+  const keyIdentifier = certificate.extensions?.find(
+    (extension) => extension.extnID === OID.subjectKeyIdentifier,
+  );
+  const anchor = new pkijs.Certificate({
+    version: 2,
+    serialNumber: certificate.serialNumber,
+    signature: certificate.signature,
+    issuer: certificate.subject,
+    subject: certificate.subject,
+    notBefore: new pkijs.Time({ type: 1, value: new Date(Date.UTC(1950, 0, 1)) }),
+    notAfter: new pkijs.Time({ type: 1, value: new Date(Date.UTC(9999, 11, 31, 23, 59, 59)) }),
+    subjectPublicKeyInfo: certificate.subjectPublicKeyInfo,
+    extensions: [
+      new pkijs.Extension({
+        extnID: OID.basicConstraints,
+        critical: true,
+        extnValue: new pkijs.BasicConstraints({ cA: true }).toSchema().toBER(false),
+        parsedValue: new pkijs.BasicConstraints({ cA: true }),
+      }),
+      ...(keyIdentifier ? [keyIdentifier] : []),
+    ],
+    signatureAlgorithm: certificate.signatureAlgorithm,
+    signatureValue: certificate.signatureValue,
+  });
+  anchor.tbsView = new Uint8Array(anchor.encodeTBS().toBER(false));
+  return anchor;
 }
 
 /**

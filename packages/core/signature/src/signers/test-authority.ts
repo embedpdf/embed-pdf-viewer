@@ -63,6 +63,92 @@ const NON_REPUDIATION = 1;
 const KEY_CERT_SIGN = 5;
 const CRL_SIGN = 6;
 
+/**
+ * What a test certificate states about itself as a qualified certificate (ETSI EN 319 412-5),
+ * for testing qualified status.
+ */
+export interface TestQcStatements {
+  /** `QcCompliance`: it is a qualified certificate. */
+  compliance?: boolean;
+  /** `QcType`: what it is for, by name, or by OID for a type that has no name here. */
+  types?: readonly ('signatures' | 'seals' | 'websites' | `${number}.${number}.${string}`)[];
+  /** `QcSSCD`: its key is in a qualified signature creation device. */
+  qscd?: boolean;
+  /** `QcCClegislation`: the countries (two letters) under whose law it is qualified. */
+  legislation?: readonly string[];
+}
+
+const QC_STATEMENTS = '1.3.6.1.5.5.7.1.3';
+const QC_COMPLIANCE = '0.4.0.1862.1.1';
+const QC_SSCD = '0.4.0.1862.1.4';
+const QC_TYPE = '0.4.0.1862.1.6';
+const QC_LEGISLATION = '0.4.0.1862.1.7';
+const QC_TYPES = {
+  signatures: '0.4.0.1862.1.6.1',
+  seals: '0.4.0.1862.1.6.2',
+  websites: '0.4.0.1862.1.6.3',
+};
+
+/** The `qcStatements` extension (RFC 3739) with the statements `statements` names. */
+function qcStatementsExtension(statements: TestQcStatements): pkijs.Extension {
+  const statement = (id: string, info?: asn1js.AsnType) =>
+    new asn1js.Sequence({
+      value: [new asn1js.ObjectIdentifier({ value: id }), ...(info ? [info] : [])],
+    });
+  const value: asn1js.AsnType[] = [];
+  if (statements.compliance) value.push(statement(QC_COMPLIANCE));
+  if (statements.qscd) value.push(statement(QC_SSCD));
+  if (statements.types?.length) {
+    value.push(
+      statement(
+        QC_TYPE,
+        new asn1js.Sequence({
+          value: statements.types.map(
+            (type) =>
+              new asn1js.ObjectIdentifier({
+                value: Object.prototype.hasOwnProperty.call(QC_TYPES, type)
+                  ? QC_TYPES[type as keyof typeof QC_TYPES]
+                  : type,
+              }),
+          ),
+        }),
+      ),
+    );
+  }
+  if (statements.legislation?.length) {
+    value.push(
+      statement(
+        QC_LEGISLATION,
+        new asn1js.Sequence({
+          value: statements.legislation.map(
+            (country) => new asn1js.PrintableString({ value: country }),
+          ),
+        }),
+      ),
+    );
+  }
+  return new pkijs.Extension({
+    extnID: QC_STATEMENTS,
+    critical: false,
+    extnValue: new asn1js.Sequence({ value }).toBER(false),
+  });
+}
+
+/** The certificate policies extension naming `policies` (OIDs). */
+function policiesExtension(policies: readonly string[]): pkijs.Extension {
+  const value = new pkijs.CertificatePolicies({
+    certificatePolicies: policies.map(
+      (policyIdentifier) => new pkijs.PolicyInformation({ policyIdentifier }),
+    ),
+  });
+  return new pkijs.Extension({
+    extnID: OID.certificatePolicies,
+    critical: false,
+    extnValue: value.toSchema().toBER(false),
+    parsedValue: value,
+  });
+}
+
 export interface TestCertificateAddresses {
   ocsp?: string;
   crl?: string;
@@ -81,6 +167,12 @@ export async function issueCertificate(input: {
   commonName: string;
   /** The country in the certificate's name (two letters), when it names one. */
   country?: string;
+  /** The organization in the certificate's name, when it names one. */
+  organization?: string;
+  /** What it states about itself as a qualified certificate. */
+  qcStatements?: TestQcStatements;
+  /** The certificate policies (OIDs) it is issued under. */
+  policies?: readonly string[];
   publicKey: CryptoKey;
   /** Who issues it. Without one the certificate signs itself, with `privateKey`. */
   issuer?: Issuer;
@@ -102,6 +194,14 @@ export async function issueCertificate(input: {
       new pkijs.AttributeTypeAndValue({
         type: OID.countryName,
         value: new asn1js.PrintableString({ value: input.country }),
+      }),
+    );
+  }
+  if (input.organization) {
+    certificate.subject.typesAndValues.push(
+      new pkijs.AttributeTypeAndValue({
+        type: OID.organizationName,
+        value: new asn1js.Utf8String({ value: input.organization }),
       }),
     );
   }
@@ -157,6 +257,8 @@ export async function issueCertificate(input: {
     );
   }
   certificate.extensions.push(...revocationExtensionsOf(input.addresses));
+  if (input.qcStatements) certificate.extensions.push(qcStatementsExtension(input.qcStatements));
+  if (input.policies?.length) certificate.extensions.push(policiesExtension(input.policies));
   await certificate.subjectPublicKeyInfo.importKey(input.publicKey);
   const signingKey = input.issuer?.privateKey ?? input.privateKey;
   if (!signingKey) throw new Error('a self-signed certificate needs its own private key');
@@ -375,6 +477,10 @@ export interface TestCertificateAuthority {
    */
   issueSigner(options?: {
     commonName?: string;
+    /** What the certificate states about itself as a qualified certificate (EN 319 412-5). */
+    qcStatements?: TestQcStatements;
+    /** The certificate policies (OIDs) it is issued under. */
+    policies?: readonly string[];
     algorithm?: 'RSA-PKCS1-v1_5' | 'RSA-PSS' | 'ECDSA';
     hash?: 'sha256' | 'sha384' | 'sha512';
     /**
@@ -384,6 +490,17 @@ export interface TestCertificateAuthority {
      */
     unrevocable?: Unrevocable;
   }): Promise<TestSigner>;
+  /**
+   * Issue an authority under this one, as a root issues the authority that issues signers: its
+   * certificate is this one's, a path from what it issues passes through this one, and this one
+   * answers for it and can withdraw it. Its addresses are its own, under `sub.` of this one's host.
+   */
+  issueAuthority(options?: {
+    commonName?: string;
+    country?: string;
+    /** The organization in the authority's name: the issuer's of every certificate it issues. */
+    organization?: string;
+  }): Promise<TestCertificateAuthority>;
   /** The authority's answers, from memory: what a real one serves at the addresses it names. */
   readonly revocation: RevocationSource;
   /** Withdraw a certificate this authority issued, as of `at` (now by default). */
@@ -402,7 +519,31 @@ export interface TestCertificateAuthority {
  * its answers are dated by it, so an answer is never from before the responder's certificate.
  */
 export async function createTestCertificateAuthority(
-  options: { commonName?: string; country?: string; url?: string; now?: () => Date } = {},
+  options: {
+    commonName?: string;
+    country?: string;
+    /** The organization in the authority's name: the issuer's of every certificate it issues. */
+    organization?: string;
+    url?: string;
+    now?: () => Date;
+  } = {},
+): Promise<TestCertificateAuthority> {
+  return testAuthority(options, null);
+}
+
+/** The authority above one {@link TestCertificateAuthority.issueAuthority} issues. */
+interface Parent {
+  issuer: Issuer;
+  addresses: TestCertificateAddresses;
+  /** Its certificate, then the ones above it, as DER. */
+  chain: readonly Uint8Array[];
+  /** Answer for `certificate` and let it be withdrawn. */
+  adopt(certificate: pkijs.Certificate): void;
+}
+
+async function testAuthority(
+  options: Parameters<typeof createTestCertificateAuthority>[0] & object,
+  parent: Parent | null,
 ): Promise<TestCertificateAuthority> {
   ensureEngine();
   const now = options.now ?? (() => new Date());
@@ -421,12 +562,16 @@ export async function createTestCertificateAuthority(
       kind: 'authority',
       commonName,
       ...(options.country ? { country: options.country } : {}),
+      ...(options.organization ? { organization: options.organization } : {}),
       publicKey: rootKeys.publicKey,
-      privateKey: rootKeys.privateKey,
+      ...(parent
+        ? { issuer: parent.issuer, addresses: parent.addresses }
+        : { privateKey: rootKeys.privateKey }),
       ...dates(),
     }),
     privateKey: rootKeys.privateKey,
   };
+  parent?.adopt(root.certificate);
   const responderKeys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
   const responder: Issuer = {
     certificate: await issueCertificate({
@@ -441,6 +586,7 @@ export async function createTestCertificateAuthority(
   const der = (certificate: pkijs.Certificate) =>
     new Uint8Array(certificate.toSchema(true).toBER(false));
   const rootDer = der(root.certificate);
+  const chain = [rootDer, ...(parent?.chain ?? [])];
 
   const issued: pkijs.Certificate[] = [];
   /** The ones issued as certificates that can't be withdrawn: `revoke()` refuses them. */
@@ -512,6 +658,8 @@ export async function createTestCertificateAuthority(
         // What can't be withdrawn has nowhere to ask about it.
         addresses: unrevocable ? { issuer: addresses.issuer } : addresses,
         ...(unrevocable ? { unrevocable } : {}),
+        ...(signerOptions.qcStatements ? { qcStatements: signerOptions.qcStatements } : {}),
+        ...(signerOptions.policies ? { policies: signerOptions.policies } : {}),
         ...dates(),
       });
       issued.push(certificate);
@@ -519,10 +667,27 @@ export async function createTestCertificateAuthority(
       const leaf = der(certificate);
       const signer = webCryptoSigner({
         privateKey: keys.privateKey,
-        certificateChain: [leaf, rootDer],
+        certificateChain: [leaf, ...chain],
         hash,
       });
       return { ...signer, certificate: leaf, privateKey: keys.privateKey };
+    },
+    issueAuthority(authorityOptions = {}) {
+      return testAuthority(
+        {
+          commonName: authorityOptions.commonName ?? `${commonName} (issuing)`,
+          ...(authorityOptions.country ? { country: authorityOptions.country } : {}),
+          ...(authorityOptions.organization ? { organization: authorityOptions.organization } : {}),
+          url: url.replace('://', '://sub.'),
+          now,
+        },
+        {
+          issuer: root,
+          addresses,
+          chain,
+          adopt: (certificate) => issued.push(certificate),
+        },
+      );
     },
     revocation: { fetch: answer },
     revoke(signer, revokeOptions = {}) {

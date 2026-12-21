@@ -8,6 +8,13 @@ import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
 
 import { ensureEngine } from './cms/engine';
 import { certificateFromDer } from './cms/parse';
+import {
+  agreedQualification,
+  failedQualification,
+  isQualificationAnswer,
+  type QualificationAnswer,
+  type QualificationRequest,
+} from './qualification';
 import { holderNameOf } from './signers/self-signed';
 import type { TrustPort } from './trust';
 
@@ -222,12 +229,29 @@ type CombinedAnswer = TrustAnchors & { [unconfigured]?: string };
  * source a verdict names when several vouch. A port that fails is a gap, and the others still
  * answer.
  *
+ * It has `qualification` when one of the ports has it. The answers of those ports that agree
+ * count once; two that differ decide nothing, so there too the order decides nothing.
+ *
  * Its `anchors()` and `timestampAnchors()` return nothing, as {@link trustedCertificates}'s do.
  */
 export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
+  const qualifying = ports.filter((port) => port.qualification !== undefined);
   return {
     anchors: async () => [],
     timestampAnchors: async () => [],
+    ...(qualifying.length > 0
+      ? {
+          qualification: async (request: QualificationRequest) => {
+            const answers = await Promise.all(
+              qualifying.map((port) => qualificationFor(port, request)),
+            );
+            return agreedQualification(
+              request,
+              answers.filter((answer): answer is QualificationAnswer => answer !== null),
+            );
+          },
+        }
+      : {}),
     trustAnchors: async (request): Promise<CombinedAnswer> => {
       const answers = await Promise.all(ports.map((port) => anchorsFor(port, request)));
       if (answers.every((answer) => answer.unconfigured !== null)) {
@@ -274,6 +298,33 @@ export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promi
     }
   }
   return certificateAnchorsFor(trust, request.use);
+}
+
+/**
+ * Ask `trust` what the EU's lists make of a certificate. Null when the port has no
+ * `qualification`. A port that throws or rejects, answers for the other use, or answers with
+ * something that isn't an answer, decides nothing and is a gap. It never rejects.
+ */
+export async function qualificationFor(
+  trust: TrustPort,
+  request: QualificationRequest,
+): Promise<QualificationAnswer | null> {
+  if (!trust.qualification) return null;
+  try {
+    const answer = await trust.qualification(request);
+    if (answer?.use !== request.use) {
+      return failedQualification(request, `qualification() answered for ${String(answer?.use)}`);
+    }
+    if (!isQualificationAnswer(answer, request.use)) {
+      return failedQualification(
+        request,
+        'qualification() returned a malformed or inconsistent answer',
+      );
+    }
+    return answer;
+  } catch (error) {
+    return failedQualification(request, messageOf(error));
+  }
 }
 
 /** A bare list can be requested even when there is no readable signer certificate. */

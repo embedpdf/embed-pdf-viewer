@@ -530,6 +530,10 @@ authority.revoke(key);
 `'no-rev-avail'` uses the other extension. A signature made with it reads `'good'` and
 long-term validation enabled with no answer in the file.
 
+`issueAuthority()` issues an authority under it, as a root issues the authority that issues
+signers: a path from what that one issues passes through it to the first, which answers for it
+and can withdraw it. Each answers at its own addresses.
+
 ## Sign in two steps
 
 When the key is somewhere else (a signing service, a hardware key, another device), sign in two
@@ -925,6 +929,7 @@ for timestamps only, an issuer for your own seal only, and several sources toget
 | `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read     |
 | `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one         |
 | `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)               |
+| `qualification`         | Is it a qualified signature in EU law?         | See [Qualified status](/docs/engine/forms/qualified-status)     |
 
 `summary` is `'invalid'` only on proof: bytes that changed, a signature that doesn't match, a
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
@@ -1062,21 +1067,22 @@ for (const result of results) {
 }
 ```
 
-| Field                  | What it is                                                                                              |
-| :--------------------- | :------------------------------------------------------------------------------------------------------ |
-| `summary`              | `'valid'`, `'valid-untrusted'`, `'invalid'` or `'indeterminate'`, as for a signature.                   |
-| `stampedAt`            | The time the authority vouches for: the signature existed by then. `null` when the token can't be read. |
-| `authorityName`        | Who vouches for the time: the name in the authority's certificate, or `null` when it has none.          |
-| `authorityCertificate` | The authority's certificate (DER), or `null` when it can't be found.                                    |
-| `cryptography`         | Whether the token checks out and stamps this signature.                                                 |
-| `trust`, `trustReason` | Whether the authority's certificate leads to one you trust and may issue timestamps, and why not.       |
-| `trustedThrough`       | The source that vouches for the authority, or `null`. See [Why, and why not](#why-and-why-not).         |
-| `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                             |
-| `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
-| `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
-| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                               |
-| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                 |
-| `validationTime`       | When the authority's certificate was judged.                                                            |
+| Field                  | What it is                                                                                                                |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `summary`              | `'valid'`, `'valid-untrusted'`, `'invalid'` or `'indeterminate'`, as for a signature.                                     |
+| `stampedAt`            | The time the authority vouches for: the signature existed by then. `null` when the token can't be read.                   |
+| `authorityName`        | Who vouches for the time: the name in the authority's certificate, or `null` when it has none.                            |
+| `authorityCertificate` | The authority's certificate (DER), or `null` when it can't be found.                                                      |
+| `cryptography`         | Whether the token checks out and stamps this signature.                                                                   |
+| `trust`, `trustReason` | Whether the authority's certificate leads to one you trust and may issue timestamps, and why not.                         |
+| `trustedThrough`       | The source that vouches for the authority, or `null`. See [Why, and why not](#why-and-why-not).                           |
+| `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                                               |
+| `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                                      |
+| `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.                         |
+| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                                                 |
+| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                                   |
+| `validationTime`       | When the authority's certificate was judged.                                                                              |
+| `qualification`        | Whether it is a qualified timestamp in EU law: see [Qualified status](/docs/engine/forms/qualified-status#the-timestamp). |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
 
@@ -1101,16 +1107,14 @@ moment. It is the latest the document can have been signed.
 
 ### The time a signature is judged at
 
-A certificate is good for a while: it expires, and its issuer can withdraw it. What counts for
-a signature is whether the certificate was good when it signed, and a timestamp you trust
-proves when that was. So each certificate is judged at the earliest trusted timestamp that
-covers what it signed, as Acrobat judges it:
+By default, a signer is checked at the earliest trusted timestamp that covers the
+signature. This can be its own timestamp, a later [document timestamp](#document-timestamps)
+or a later timestamped signature that covers the entire earlier revision. For that last
+case, the file must contain enough evidence to verify the later signer and timestamp.
 
-- **A signer's certificate**, at the signature's own timestamp or at a
-  [document timestamp](#document-timestamps) added after it, whichever is earlier.
-- **A timestamp authority's certificate**, at a document timestamp added after its token. The
-  last timestamp in the file has nothing after it, so its authority is judged now.
-- **With no trusted timestamp to go by**, now.
+A timestamp cannot prove its own age. Its authority is checked at the earliest time
+another timestamp proves the token existed. Without a trusted time, the check uses
+the current date.
 
 A signature whose signer's certificate has expired since still reads `'valid'`, when a
 timestamp you trust shows it was signed in time. Without one it is judged now, and reads
@@ -1226,7 +1230,7 @@ longTerm.documentTimestampedAt; // '2026-11-14T21:29:30.387Z'
 | Field                   | What it is                                                                                                                                                                                                                                       |
 | :---------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enabled`               | A timestamp you trust covers the signature, its signer was trusted then, and the file holds a good answer for every certificate: the signer's and the timestamp authority's. What Acrobat calls "LTV enabled".                                   |
-| `provenAt`              | The time the signature is proven to have existed by, which it is judged at: the earliest timestamp you trust that covers the signature, its own or a document timestamp added after it. `null` when there is none.                               |
+| `provenAt`              | The earliest trusted time covering the signature, or `null` when there is none.                                                                                                                                                                  |
 | `expiresAt`             | When the proof the file carries by itself runs out: the day the certificate of the last timestamp covering the signature expires. The signature doesn't become invalid then; the proof of when it was made gets weaker. `null` when not enabled. |
 | `documentTimestampedAt` | The time of the last document timestamp you trust that was added after the signature, or `null` when none covers it.                                                                                                                             |
 | `missing`               | What stands in the way, one entry per certificate: its name in `certificate` and a `reason`, as in [All or nothing](#all-or-nothing). Empty when enabled.                                                                                        |
@@ -1379,7 +1383,8 @@ const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
 
 It checks who signed each list, loads only the countries a signature needs, and keeps the lists
 fresh. [Trusted lists](/docs/engine/forms/trust-lists) has how to fetch them through your
-server, what counts as trusted, and what a verdict says.
+server, what counts as trusted, and what a verdict says. From the same lists, a verdict also
+says whether a signature is a [qualified](/docs/engine/forms/qualified-status) one.
 
 ### Compatibility with certificate lists
 

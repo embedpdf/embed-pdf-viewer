@@ -122,12 +122,21 @@ export function appendSignedExistingField(
   });
 }
 
-function appendWholeRevisionSignature(signed: Uint8Array, valueNum: number, objects: Objects): Uint8Array {
+export function appendWholeRevisionSignature(
+  signed: Uint8Array,
+  valueNum: number,
+  objects: Objects,
+  kind: 'signature' | 'timestamp' = 'signature',
+): Uint8Array {
+  const header =
+    kind === 'timestamp'
+      ? '/Type /DocTimeStamp /Filter /Adobe.PPKLite /SubFilter /ETSI.RFC3161'
+      : '/Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached';
   let text = latin1(
     append(signed, {
       ...objects,
       [valueNum]:
-        '<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /ByteRange [0 0000000000 0000000000 0000000000] /Contents <3003020101' +
+        `<< ${header} /ByteRange [0 0000000000 0000000000 0000000000] /Contents <3003020101` +
         '0'.repeat(100) +
         '> >>',
     }),

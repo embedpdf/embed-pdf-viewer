@@ -14,6 +14,7 @@ import type {
   RevisionHealth,
   RevisionStructure,
   SignatureSnapshot,
+  StepInput,
   UnwrittenObject,
 } from '@embedpdf/engine-core/runtime';
 import {
@@ -224,7 +225,7 @@ export class SignatureAnalyzer {
       // The two revisions that decide the verdict: the sealed one and the
       // judged one, opened as their own prefix documents from the target's
       // bytes (the judged one is the target when it is the last revision).
-      // Nothing in between is opened for the net state.
+      // A timestamp may need its own pair as evidence for the net state below.
       const pair = new CloseStack();
       let before: RevisionStructure;
       let after: RevisionStructure;
@@ -250,7 +251,7 @@ export class SignatureAnalyzer {
         sinceSignature === null ? null : (before.signatures[sinceSignature] ?? null);
       const restrictions = restrictionsFor(before, judgedSignature);
       const levelOverride = input.exploratoryLevel as ModificationLevel | undefined;
-      const net = evaluateStep({
+      const netInput: StepInput = {
         older: sinceRevision,
         newer: untilRevision,
         changes,
@@ -260,7 +261,41 @@ export class SignatureAnalyzer {
         health,
         restrictions: { level: restrictions.level, locks: restrictions.locks },
         levelOverride,
-      });
+      };
+      let net = evaluateStep(netInput);
+      if (net.verdict === 'forbidden' && untilRevision - sinceRevision > 1) {
+        // Only a timestamp strictly inside the window can supply missing evidence.
+        // Read at most one extra pair, even in a file with many timestamps.
+        let at = sinceRevision;
+        for (const sig of after.signatures) {
+          if (
+            sig.kind === 'timestamp' &&
+            sig.coverage === 'whole-revision' &&
+            sig.revisionIndex !== null &&
+            sig.revisionIndex > at &&
+            sig.revisionIndex < untilRevision
+          )
+            at = sig.revisionIndex;
+        }
+        if (at > sinceRevision) {
+          const pair = new CloseStack();
+          try {
+            const from = this.openPrefix(target, revisions, at - 1, pair);
+            const to = this.openPrefix(target, revisions, at, pair);
+            const prior = readStructure(this.runtime, from);
+            const stamped = readStructure(this.runtime, to);
+            net = evaluateStep(netInput, {
+              older: at - 1,
+              newer: at,
+              before: prior,
+              after: stamped,
+              ...this.compare(from, to, prior, stamped),
+            });
+          } finally {
+            pair.close();
+          }
+        }
+      }
 
       // A certification's window is also replayed revision by revision
       // (corpus v3/82-83): an intermediate violation invalidates it even

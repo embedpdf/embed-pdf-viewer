@@ -13,9 +13,9 @@ const SERVICE_INFORMATION = 'http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/
 
 export const QUALIFIED_CERTIFICATES = `${SERVICE_TYPE}CA/QC`;
 export const QUALIFIED_TIMESTAMPS = `${SERVICE_TYPE}TSA/QTST`;
-const GRANTED = `${STATUS}granted`;
-const FOR_SIGNATURES = `${SERVICE_INFORMATION}ForeSignatures`;
-const FOR_SEALS = `${SERVICE_INFORMATION}ForeSeals`;
+export const GRANTED = `${STATUS}granted`;
+export const FOR_SIGNATURES = `${SERVICE_INFORMATION}ForeSignatures`;
+export const FOR_SEALS = `${SERVICE_INFORMATION}ForeSeals`;
 
 /**
  * The moment the rules of Regulation (EU) No 910/2014 took over from those of Directive
@@ -30,6 +30,16 @@ export const REGULATION_APPLIES_FROM = '2016-06-30T22:00:00.000Z';
  */
 const COUNTED_BEFORE_REGULATION = new Set(
   ['undersupervision', 'supervisionincessation', 'accredited'].map(
+    (status) => `${STATUS}${status}`,
+  ),
+);
+
+/**
+ * The statuses under the Directive that say supervision or accreditation ended: those the
+ * procedure for qualified status names as not qualified before the moment.
+ */
+export const ENDED = new Set(
+  ['supervisionceased', 'supervisionrevoked', 'accreditationceased', 'accreditationrevoked'].map(
     (status) => `${STATUS}${status}`,
   ),
 );

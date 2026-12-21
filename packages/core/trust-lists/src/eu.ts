@@ -45,5 +45,7 @@ export {
   createTestTrustList,
   type TestTrustList,
   type TestTrustedService,
+  type TestCriteria,
+  type TestQualification,
   type TestTrustedServiceRecord,
 } from './eu/test-list';

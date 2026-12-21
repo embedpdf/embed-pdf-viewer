@@ -123,6 +123,11 @@ export interface SignatureSettings {
    */
   readonly revocation: RevocationSource | null;
   /**
+   * Ask for missing issuer certificates and revocation answers when checking signatures,
+   * including on open. Requires `trust`. Answers are used for that check only. Off by default.
+   */
+  readonly validationRevocation?: RevocationSource | null;
+  /**
    * Add a document timestamp after the validation data, from `timestampAuthority`: proof that
    * the data was in the file by then.
    */
@@ -150,6 +155,7 @@ export const SIGNATURE_DEFAULTS: SignatureSettings = {
   mode: null,
   timestampAuthority: null,
   revocation: null,
+  validationRevocation: null,
   documentTimestamp: false,
   trust: null,
   timestampTrust: null,
@@ -614,7 +620,7 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
    * Check every signature again and resolve the verdicts. Unsaved changes
    * count, so the verdict is the one the downloaded file will get;
    * `until: 'persisted'` checks the file as it was opened. Only a check that applies
-   * to the current working copy and trust updates the viewer and fires `onValidated`.
+   * to the current working copy and validation settings updates the viewer and fires `onValidated`.
    */
   validate(options?: SignatureValidateOptions): Promise<readonly SignatureVerdict[]>;
   /** Check one signed field. Rejects `not-found` for an unsigned or unknown field. */

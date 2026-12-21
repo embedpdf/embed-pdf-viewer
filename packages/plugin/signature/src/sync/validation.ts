@@ -10,7 +10,7 @@
  * `onValidated` events. A new background check cancels its predecessor. Manual checks
  * can run side by side and publish independently while their inputs are current.
  *
- * A document or trust change invalidates the verdicts immediately. Only the new check waits
+ * A change to the document or validation settings invalidates the verdicts immediately. Only the new check waits
  * for edits to pause. A manual check still resolves for its caller if its inputs change,
  * but its results cannot update the session or fire `onValidated`.
  */
@@ -37,7 +37,7 @@ export function createValidation(
   const settings = ctx.settings();
   /** The plugin's own judgements. */
   const background = ctx.latest('validation');
-  /** Counts changes to the document and trust, including edits during the debounce interval. */
+  /** Counts changes to the document and validation settings, including edits during the debounce interval. */
   let inputVersion = 0;
   /** Every judgement in progress, including those requested by a caller. */
   let running = 0;
@@ -52,7 +52,7 @@ export function createValidation(
   /** The judgement, or `null` when the engine can't judge signatures. Publishes nothing. */
   const judge = async (options: SignatureValidateOptions): Promise<Judgement | null> => {
     if (!ctx.doc.signatures) return null;
-    const trust = settings.get().trust;
+    const { trust, validationRevocation } = settings.get();
     // Request the validator only when a signature needs checking.
     const { documentVerdict, validateSignatures } = await whileWanted(
       options.signal,
@@ -62,6 +62,24 @@ export function createValidation(
       options.signal,
       validateSignatures(ctx.doc, {
         trust,
+        revocation:
+          validationRevocation && trust
+            ? {
+                async fetch(request) {
+                  // A check may still be waiting for a reply when the app disables lookups.
+                  // Do not let it start another request through the previous source.
+                  if (
+                    options.signal?.aborted ||
+                    !ctx.isOpen() ||
+                    settings.get().validationRevocation !== validationRevocation ||
+                    settings.get().trust !== trust
+                  ) {
+                    throw new Error('signature validation settings changed or the check ended');
+                  }
+                  return validationRevocation.fetch(request);
+                },
+              }
+            : null,
         validationTime: options.validationTime,
         until: options.until ?? 'working-copy',
       }),
@@ -164,10 +182,10 @@ export function createValidation(
         validateInBackground();
       });
     },
-    /** A trust change replaces a running check, a previous verdict or a failed first check. */
+    /** A change of trust or validation source replaces a running check, a previous verdict or a failed first check. */
     connect(): void {
       ctx.listen(settings.api.onSettingsChanged, ({ changedKeys }) => {
-        if (!changedKeys.includes('trust')) return;
+        if (!changedKeys.includes('trust') && !changedKeys.includes('validationRevocation')) return;
         const state = ctx.state.get();
         if (
           state.verdicts === null &&

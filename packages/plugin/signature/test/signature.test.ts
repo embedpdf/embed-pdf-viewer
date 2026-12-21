@@ -23,6 +23,7 @@ import {
   personalSigner,
   profileFor,
   remoteSigner,
+  sign as signDocument,
   trustedCertificates,
   type CmsSigner,
   type TestSigner,
@@ -159,7 +160,14 @@ function makeSignature(
     settings: {
       defaults: SIGNATURE_DEFAULTS,
       registered: config,
-      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
+      whole: [
+        'signingKey',
+        'timestampAuthority',
+        'revocation',
+        'validationRevocation',
+        'trust',
+        'timestampTrust',
+      ],
     },
     documentId: 'doc-1',
     doc,
@@ -2228,6 +2236,55 @@ describe('validation data', () => {
       throw new Error('nobody answers');
     },
   };
+
+  it('checks a signed file on open when the app provides a validation source', async () => {
+    const doc = await openDoc();
+    try {
+      const { ca, signer, trust } = await setUp();
+      await signDocument(doc, { field: SIG, key: signer });
+      const { signature } = makeSignature(doc, { trust, validationRevocation: ca.revocation });
+      await new Promise<void>((resolve) => signature.onValidated(() => resolve()));
+      expect(signature.getVerdict(SIG)).toMatchObject({ summary: 'valid', revocation: 'good' });
+      expect(signature.canAddValidationInfo()).toBe(false);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  it('uses only the opt-in validation source for a signed file and leaves the file untouched', async () => {
+    const doc = await openDoc();
+    try {
+      const { ca, signer, trust } = await setUp();
+      await signDocument(doc, { field: SIG, key: signer });
+      const signing = { fetch: vi.fn(ca.revocation.fetch.bind(ca.revocation)) };
+      const reading = { fetch: vi.fn(ca.revocation.fetch.bind(ca.revocation)) };
+      const { signature } = makeSignature(doc, { trust, revocation: signing });
+      const check = async () => (await signature.validate())[0]!;
+      expect((await check()).revocation).toBe('unknown');
+      expect(signing.fetch).not.toHaveBeenCalled();
+
+      signature.updateSettings({ validationRevocation: reading, revocation: null });
+      expect(signature.canAddValidationInfo()).toBe(false);
+      expect((await check()).revocation).toBe('good');
+      expect(reading.fetch).toHaveBeenCalled();
+      expect(signing.fetch).not.toHaveBeenCalled();
+      expect(await doc.signatures.getValidationInfo()).toMatchObject({
+        certificates: [],
+        ocspResponses: [],
+        crls: [],
+      });
+
+      signature.updateSettings({ validationRevocation: silent });
+      expect((await check()).revocation).toBe('unknown');
+      ca.revoke(signer, { at: new Date(Date.now() - 60_000), reason: 'key-compromise' });
+      signature.updateSettings({ validationRevocation: reading });
+      expect(await check()).toMatchObject({ revocation: 'revoked', summary: 'invalid' });
+      signature.updateSettings({ validationRevocation: null });
+      expect((await check()).revocation).toBe('unknown');
+    } finally {
+      await doc.close();
+    }
+  });
 
   it('follows a seal when `revocation` is set, and the verdict reads enabled', async () => {
     const doc = await openDoc();
