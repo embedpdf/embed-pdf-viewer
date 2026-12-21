@@ -7,7 +7,7 @@ export function SignatureList() {
     <ul>
       {signatures.map((sig) => (
         <li key={sig.fieldName}>
-          {sig.fieldName}: {sig.verdict?.summary ?? 'checking…'}
+          {sig.fieldName}: {sig.verdict?.shownSummary ?? 'checking…'}
         </li>
       ))}
     </ul>

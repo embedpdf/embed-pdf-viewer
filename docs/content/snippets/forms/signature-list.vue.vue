@@ -7,7 +7,7 @@ const { signatures } = useSignatureState();
 <template>
   <ul>
     <li v-for="sig in signatures" :key="sig.fieldName">
-      {{ sig.fieldName }}: {{ sig.verdict?.summary ?? 'checking…' }}
+      {{ sig.fieldName }}: {{ sig.verdict?.shownSummary ?? 'checking…' }}
     </li>
   </ul>
 </template>

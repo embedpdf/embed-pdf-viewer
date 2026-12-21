@@ -6,6 +6,6 @@
 
 <ul>
   {#each state.signatures as sig (sig.fieldName)}
-    <li>{sig.fieldName}: {sig.verdict?.summary ?? 'checking…'}</li>
+    <li>{sig.fieldName}: {sig.verdict?.shownSummary ?? 'checking…'}</li>
   {/each}
 </ul>

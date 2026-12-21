@@ -29,7 +29,7 @@
     if (!verdict) return 'Signed, checking…';
     const valid = verdict.summary === 'valid' && verdict.persistedSummary === 'valid';
     const label = valid ? 'Signed by' : 'Certificate holder';
-    return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.summary}`;
+    return `${label} ${verdict.signerName ?? 'unknown'}: ${verdict.shownSummary}`;
   };
 
   // The signer starts: the app fills in what it knows, their name and today's date.

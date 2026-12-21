@@ -171,6 +171,30 @@ plugin's](/docs/headless/forms/signatures#settings).
 
 ## Check signatures
 
+The viewer checks every signature when the document opens, and again after every change.
+
+### The line above the page
+
+A document with signatures has one line above the page, under the toolbar, where Acrobat has its
+bar. It says what the signatures and document timestamps add up to, in the viewer's language:
+"Signed, all signatures are valid", "At least one signature is invalid", and so on. It says what
+the headline of the worst signature says, so it never contradicts a signature's panel: after an
+unsaved change that a signature forbids, it reads "Signed and valid, invalid once saved", and a
+document that was opened invalid reads invalid whatever is unsaved.
+
+- **Certified by**, before it, names the certificate's holder when the document is certified and
+  the certification is valid, by the rule of **Signed by** below.
+- When something follows the last signature that the signatures allow, such as a filled-in
+  field or a comment, the line says so.
+- **Signatures** opens the signatures panel, with every signature and its headline.
+
+The line is the `signatures` bar of the [layout](../customize/layout), and the
+`signatures.checking` [feature](turning-off#every-feature) turns it off.
+`viewer.get('signature').getDocumentVerdict()` gives you the same answer from code: see [The
+whole document](/docs/headless/forms/signatures#the-whole-document).
+
+### One signature
+
 A click on a signed field shows its verdict: whether the document is unchanged since it was
 signed, whether the signature is valid, whether you trust the signer, and what changed since. It
 offers the signed revision as a download. For a signature with a timestamp, it shows the
