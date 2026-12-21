@@ -798,6 +798,19 @@ export const defaultCommands: CommandDefinition[] = [
         commandContext.tryGet(StampToken) != null && commandContext.tryGet(SignatureToken) != null,
     ),
   },
+  // The line above the page (`{ custom: 'signature-status' }`): it shows while the document has
+  // signatures, and opens their panel, which needs the stamp plugin too.
+  {
+    id: 'signature:status',
+    labelKey: 'panels.signatures',
+    icon: 'signature',
+    categories: ['signatures.checking'],
+    ...togglesPanel('signatures'),
+    enabled: (commandContext) =>
+      commandContext.tryGet(CommandsToken)?.hasCommand(panelCommandOf('signatures')) ?? false,
+    visible: (commandContext) =>
+      (commandContext.tryGet(SignatureToken)?.listSignatures().length ?? 0) > 0,
+  },
   // Image — the click-then-pick placement: click the spot, the file dialog
   // opens (narrowed to rasters), the picture lands where you clicked. The
   // tool itself is a `stamp` preset registered in viewer.tsx.

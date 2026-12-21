@@ -178,6 +178,18 @@ export const DEFAULT_LAYOUT: LayoutData = {
         style,
       ],
     },
+    // What the document's signatures add up to, as Acrobat's bar above the page: along main,
+    // after the mode bars, while the document has signatures.
+    signatures: {
+      place: { with: 'main' },
+      start: [
+        {
+          id: 'status',
+          items: [{ custom: 'signature-status', command: 'signature:status', grow: true }],
+          importance: 5,
+        },
+      ],
+    },
     // ── over the pages ────────────────────────────────────────────────────────
     // The page number and its arrows are one: none of them moves into "More".
     pager: {

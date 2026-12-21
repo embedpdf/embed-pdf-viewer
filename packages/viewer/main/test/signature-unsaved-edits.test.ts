@@ -9,6 +9,10 @@
  * signature is valid in the opened file and in the file a save would write, and "Certificate
  * holder" in every other case, so it never says more than the headline above it.
  *
+ * The line above the page says the same for the whole document, and says when something the
+ * signature allows follows it. It names who certified a certified document, opens the
+ * signatures panel, says when a check is still to come, and goes with `signatures.checking`.
+ *
  * Runs against the built snippet (`pnpm build` first).
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -47,7 +51,8 @@ const MARK = readFileSync(
  * The viewer over the signature fixture, signing with a key a throwaway certificate authority
  * issued to "Test signer". The app trusts that authority unless `?trust=none`. With
  * `?withdrawn` it opens {@link withdrawnFixture} instead, and trusts the authority that
- * signed that one.
+ * signed that one. `?certify` lets the first signature certify, and `?checking=off` turns the
+ * `signatures.checking` feature off.
  */
 const page = `<!doctype html><html><head><meta charset="utf-8">
 <title>unsaved edits and signatures</title>
@@ -72,9 +77,11 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
     target: '#viewer',
     src: withdrawn ? '/withdrawn.pdf' : bytes('${SIGNATURE_FIELD}'),
     theme: 'light',
+    ...(query.get('checking') === 'off' ? { features: { 'signatures.checking': false } } : {}),
     plugins: {
       signature: {
         signingKey: signer,
+        allowCertify: query.has('certify'),
         ...(query.get('trust') === 'none' ? {} : { trust: { anchors: async () => [trusted] } }),
       },
     },
@@ -130,15 +137,20 @@ async function withdrawnFixture(): Promise<{ pdf: Buffer; authority: Buffer }> {
 
 const BREAK_NOTICE = 'This change will invalidate sig when the document is saved.';
 
-/** Sign the field and check it. */
-const sign = (tab: Page): Promise<void> =>
+/** Sign the field and check it; with `certify`, the signature certifies the document. */
+const sign = (tab: Page, certify = false): Promise<void> =>
   tab.evaluate(
-    async ({ field, name }) => {
+    async ({ field, name, certify }) => {
       const signature = window.element.viewer.get('signature');
-      await signature.sign({ field, mark: window.mark, signer: { name } });
+      await signature.sign({
+        field,
+        mark: window.mark,
+        signer: { name },
+        ...(certify ? { certify: { permission: 2 } } : {}),
+      });
       await signature.validate();
     },
-    { field: FIELD, name: STATED_NAME },
+    { field: FIELD, name: STATED_NAME, certify },
   );
 
 /** An unsaved edit an approval signature permits: a comment. Then check again. */
@@ -270,6 +282,38 @@ const headlines = async (tab: Page): Promise<{ inspector: Headline; panel: Headl
   };
 };
 
+/** The line above the page: which headline it shows, and its words in order; `null` when it's not there. */
+const bar = async (tab: Page): Promise<{ kind: string; words: string[] } | null> => {
+  await frames(tab);
+  return tab.evaluate(() => {
+    const line = window.element.shadowRoot!.querySelector('[data-epdf-document-verdict]');
+    if (!line) return null;
+    const words = line.querySelector(':scope > span');
+    return {
+      kind: line.getAttribute('data-epdf-document-verdict')!,
+      words: [...(words?.children ?? [])].map((part) => part.textContent ?? ''),
+    };
+  });
+};
+
+/** The line's words for each headline, as the tests reach them. */
+const LINE = {
+  valid: { kind: 'valid', words: ['Signed, all signatures are valid'] },
+  validChanged: {
+    kind: 'valid',
+    words: ['Signed, all signatures are valid', 'Changed after the last signature, as allowed'],
+  },
+  validUnchecked: {
+    kind: 'valid-unchecked',
+    words: ['Signed, at least one signer is not checked'],
+  },
+  invalid: { kind: 'invalid', words: ['At least one signature is invalid'] },
+  invalidOnceSaved: {
+    kind: 'invalid-once-saved',
+    words: ['Signed and valid, invalid once saved'],
+  },
+} as const;
+
 const viewerText = (tab: Page): Promise<string> =>
   tab.evaluate(() => window.element.shadowRoot!.textContent ?? '');
 
@@ -337,9 +381,12 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
 
     it('a valid signature and an unsaved edit it forbids: valid, invalid once saved', async () => {
       const tab = await open();
+      // Nothing signed: no line above the page.
+      expect(await bar(tab)).toBeNull();
       await sign(tab);
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
       expect(await nameRow(tab)).toEqual(SIGNED_BY);
+      expect(await bar(tab)).toEqual(LINE.valid);
 
       // A comment is allowed: the signature stays valid.
       await addComment(tab);
@@ -351,6 +398,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
       expect(await nameRow(tab)).toEqual(SIGNED_BY);
+      // The comment follows the signature, which allows it.
+      expect(await bar(tab)).toEqual(LINE.validChanged);
 
       await addField(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -362,6 +411,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'working-copy',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalidOnceSaved));
+      expect(await bar(tab)).toEqual(LINE.invalidOnceSaved);
       // The file a save would write is not valid: the name is the certificate holder's again.
       expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
       // The panel says which signature the edit breaks, as Acrobat warns.
@@ -374,6 +424,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       await sign(tab);
       // With no `trust`, nothing checked the signer.
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.validUnchecked));
+      expect(await bar(tab)).toEqual(LINE.validUnchecked);
       expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
 
       await addField(tab);
@@ -442,6 +493,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
       expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
+      // Saved, the document is invalid in the file.
+      expect(await bar(tab)).toEqual(LINE.invalid);
 
       await addComment(tab);
       expect(await factsOf(tab)).toMatchObject({
@@ -451,6 +504,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         modifications: 'forbidden',
         basis: 'working-copy',
       });
+      expect(await bar(tab)).toEqual(LINE.invalid);
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
       expect(await viewerText(tab)).not.toContain(BREAK_NOTICE);
       await tab.close();
@@ -475,6 +529,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
         basis: 'working-copy',
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
+      expect(await bar(tab)).toEqual(LINE.invalid);
       // `summary` alone is `valid` here. The name needs the loaded file's answer as well, or it
       // would read "Signed by" under an "Invalid" headline.
       expect(await nameRow(tab)).toEqual(CERTIFICATE_HOLDER);
@@ -508,6 +563,59 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
       expect(await viewerText(tab)).not.toContain(BREAK_NOTICE);
       await tab.close();
+    });
+
+    it('the line above the page names who certified, and opens the signatures panel', async () => {
+      const tab = await open('?certify');
+      await sign(tab, true);
+      expect(await bar(tab)).toEqual({
+        kind: 'valid',
+        words: ['Certified by Test signer', 'Signed, all signatures are valid'],
+      });
+      const panelOpen = () =>
+        tab.evaluate(() => window.element.viewer.get('shell').isOpen('signatures'));
+      expect(await panelOpen()).toBe(false);
+      await tab.evaluate(() => {
+        const line = window.element.shadowRoot!.querySelector('[data-epdf-document-verdict]')!;
+        const button = [...line.querySelectorAll('button')].find(
+          (each) => each.textContent === 'Signatures',
+        );
+        button!.click();
+      });
+      await frames(tab);
+      expect(await panelOpen()).toBe(true);
+      await tab.close();
+    });
+
+    it('the line above the page says a check is still to come, and goes with signatures.checking', async () => {
+      const tab = await open();
+      await sign(tab);
+      expect(await bar(tab)).toEqual(LINE.valid);
+      // An edit hides the verdict at once; the check waits for edits to pause.
+      await tab.evaluate(() =>
+        window.element.viewer.get('annotation').create(0, {
+          subtype: 'text',
+          rect: { x: 40, y: 40, width: 20, height: 20 },
+          contents: 'Looks good to us.',
+        }),
+      );
+      expect(await bar(tab)).toEqual({ kind: 'checking', words: ['Validating…'] });
+      await tab.waitForFunction(
+        () =>
+          window.element
+            .shadowRoot!.querySelector('[data-epdf-document-verdict]')
+            ?.getAttribute('data-epdf-document-verdict') === 'valid',
+        undefined,
+        { timeout: 20_000 },
+      );
+      expect(await bar(tab)).toEqual(LINE.validChanged);
+      await tab.close();
+
+      const off = await open('?checking=off');
+      await sign(off);
+      expect(await headlines(off)).toEqual(inBoth(SHOWN.valid));
+      expect(await bar(off)).toBeNull();
+      await off.close();
     });
   },
 );

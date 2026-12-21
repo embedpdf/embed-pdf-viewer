@@ -27,6 +27,7 @@ import { AttachmentsCount } from './attachments-count';
 import { OutlineFilterField } from './outline-filter';
 import { PageNumber } from './page-number';
 import { QuickStamps } from './quick-stamps';
+import { SignatureStatus } from './signature-status';
 import { ViewOnlyLabel } from './view-only';
 import { ShellToken } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
@@ -493,6 +494,8 @@ export function AppToolbar({
     // The outline panel's filter field and the attachments panel's count, in their panels' bars.
     'outline-filter': (variant) => <OutlineFilterField variant={variant} />,
     'attachments-count': () => <AttachmentsCount />,
+    // The line above the page; a vertical bar draws its icon alone.
+    'signature-status': () => <SignatureStatus compact={vertical} />,
   };
   // Every other one is yours, slotted in, so the measurement layer can't hold it: its socket is
   // measured where it renders.
