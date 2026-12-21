@@ -12,4 +12,5 @@ export {
 } from './server/revocation-route';
 export { timestampRoute, type TimestampRouteOptions } from './server/timestamp-route';
 export { forbiddenAddress, runtimeLookup, type HostLookup } from './server/public-address';
+export { AddressRefused, pinnedFetch } from './server/pinned-fetch';
 export type { RevocationRouteRequest } from './revocation/http-source';

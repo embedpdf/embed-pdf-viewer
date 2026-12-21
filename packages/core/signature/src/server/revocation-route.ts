@@ -8,6 +8,7 @@ import { validationInfoEntryProblem } from '@embedpdf/engine-core/runtime';
 
 import type { RevocationRouteRequest } from '../revocation/http-source';
 import type { RevocationRequest } from '../revocation/source';
+import { AddressRefused, pinnedFetch } from './pinned-fetch';
 import { forbiddenAddress, runtimeLookup, type HostLookup } from './public-address';
 
 /** Where a route keeps answers between calls. */
@@ -18,7 +19,11 @@ export interface RevocationRouteCache {
 }
 
 export interface RevocationRouteOptions {
-  /** The `fetch` the authorities are called with. Default: the global one. */
+  /**
+   * The `fetch` the authorities are called with. Default: the runtime's own HTTP client,
+   * connected to an address `lookup` gave and found public, where it has one (Node, Bun, Deno);
+   * the global `fetch` elsewhere, or with `lookup: null`.
+   */
   fetch?: typeof globalThis.fetch;
   /**
    * Resolves a host name to its addresses, so a name that leads to a private address is
@@ -72,9 +77,11 @@ const MAX_KEPT_SECONDS = 7 * 24 * 3600;
  * object of the kind asked for, so nobody can read a web page through the route. Answers are
  * kept for as long as their authority's own cache headers allow.
  *
- * One thing it does not close: a name is resolved once for the check and again for the call,
- * so a name that changes its answer in between is not caught. Where that matters, keep the
- * server it runs on from reaching your private network.
+ * By default it connects to the address its check found, so a name that answers with a public
+ * address for the check and a private one for the call is caught too. With a `fetch` of your
+ * own, with `lookup: null`, or on a runtime without its own HTTP client, such as a worker at the
+ * edge, the call resolves the name again itself. A worker at the edge can't reach a private
+ * network to begin with; elsewhere, where that matters, keep the server from reaching yours.
  *
  * It answers `200` with the authority's bytes, and otherwise JSON `{ reason, message }`:
  * `400` for a request it cannot read, `403` for an address it does not ask, `422` for an
@@ -89,6 +96,11 @@ export function revocationRoute(
   let lookup: Promise<HostLookup | null> | null = null;
   const lookupOf = () =>
     (lookup ??= options.lookup === undefined ? runtimeLookup() : Promise.resolve(options.lookup));
+  let pinned: Promise<typeof globalThis.fetch> | null = null;
+  const callOf = () =>
+    (pinned ??= lookupOf().then(async (names) =>
+      names ? ((await pinnedFetch(names)) ?? globalThis.fetch) : globalThis.fetch,
+    ));
 
   return async (request) => {
     if (request.method !== 'POST') return refuse(405, 'bad-request', 'send a POST');
@@ -100,7 +112,7 @@ export function revocationRoute(
     if (kept) return answer(question.kind, kept);
 
     let url = new URL(question.url);
-    const call = options.fetch ?? globalThis.fetch;
+    const call = options.fetch ?? (await callOf());
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     try {
@@ -122,6 +134,7 @@ export function revocationRoute(
             signal: timeout.signal,
           });
         } catch (error) {
+          if (error instanceof AddressRefused) return refuse(403, 'not-allowed', error.message);
           return refuse(
             504,
             'no-answer',

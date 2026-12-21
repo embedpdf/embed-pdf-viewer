@@ -5,22 +5,20 @@
  * the caller to check.
  */
 import type { HostLookup } from '@embedpdf/core-signature/server';
-import { runtimeLookup } from '@embedpdf/core-signature/server';
 
 import { checkListOfLists } from '../eu/check';
 import { LIST_OF_LISTS, parseListName } from '../names';
 import type { TrustListRecord } from '../snapshot';
-import { DEFAULT_LIMITS } from '../xml/parse';
 import {
   LIST_OF_LISTS_ADDRESS,
   pivotFileAddress,
   schemeUrisOf,
   territoryAddress,
 } from './addresses';
-import { fetchPublic, type PublicFetchOptions } from './fetch-public';
+import { fetchPublic, publicFetchOptionsOf } from './fetch-public';
 
 export interface PublisherFetchOptions {
-  /** The `fetch` the publishers are called with. Default: the global one. */
+  /** The `fetch` the publishers are called with. Default: as for `trustListRoute()`. */
   fetch?: typeof globalThis.fetch;
   /** Resolves a host name, as for `trustListRoute()`. Default: the runtime's resolver. */
   lookup?: HostLookup | null;
@@ -40,14 +38,7 @@ export interface PublisherFetchOptions {
 export function publisherFetch(
   options: PublisherFetchOptions = {},
 ): (list: string) => Promise<Uint8Array> {
-  let lookup: Promise<HostLookup | null> | null = null;
-  const fetchOptions: PublicFetchOptions = {
-    fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
-    lookup: () =>
-      (lookup ??= options.lookup === undefined ? runtimeLookup() : Promise.resolve(options.lookup)),
-    maxBytes: options.maxBytes ?? DEFAULT_LIMITS.maxBytes,
-    timeoutMs: options.timeoutMs ?? 30_000,
-  };
+  const fetchOptions = publicFetchOptionsOf(options);
   /** The last list of lists fetched, and that list checked, for the addresses it gives. */
   let listOfListsBytes: Promise<Uint8Array> | null = null;
   let listOfLists: Promise<TrustListRecord> | null = null;

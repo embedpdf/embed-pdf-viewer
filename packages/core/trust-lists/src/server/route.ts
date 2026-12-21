@@ -4,14 +4,16 @@
  * route decides where it goes; the page checks every list again.
  */
 import type { HostLookup } from '@embedpdf/core-signature/server';
-import { runtimeLookup } from '@embedpdf/core-signature/server';
 
-import { DEFAULT_LIMITS } from '../xml/parse';
-import { RelayRefusal } from './fetch-public';
+import { publicFetchOptionsOf, RelayRefusal } from './fetch-public';
 import { createRelay, type TrustListRouteCache } from './relay';
 
 export interface TrustListRouteOptions {
-  /** The `fetch` the publishers are called with. Default: the global one. */
+  /**
+   * The `fetch` the publishers are called with. Default: the runtime's own HTTP client,
+   * connected to an address `lookup` gave and found public, where it has one (Node, Bun, Deno);
+   * the global `fetch` elsewhere, or with `lookup: null`.
+   */
   fetch?: typeof globalThis.fetch;
   /**
    * Resolves a host name to its addresses, so a name that leads to a private address is
@@ -78,13 +80,8 @@ export function trustListRoute(
 }
 
 function relayOf(options: TrustListRouteOptions) {
-  let lookup: Promise<HostLookup | null> | null = null;
   return createRelay({
-    fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
-    lookup: () =>
-      (lookup ??= options.lookup === undefined ? runtimeLookup() : Promise.resolve(options.lookup)),
-    maxBytes: options.maxBytes ?? DEFAULT_LIMITS.maxBytes,
-    timeoutMs: options.timeoutMs ?? 30_000,
+    ...publicFetchOptionsOf(options),
     publishers: options.publishers ?? [],
     refreshSeconds: options.refreshSeconds ?? 3600,
     cache: options.cache ?? null,
