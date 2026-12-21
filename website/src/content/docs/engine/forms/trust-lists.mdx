@@ -42,23 +42,16 @@ and send the browser a snapshot.
 
 <Engine cloud>
 
-**The CloudPDF server has this route.** It answers the same names under `/v1/trust-lists/`, so
-your page needs no route of its own. Point `fetch` at the server the engine talks to: CloudPDF
-SaaS, or the `baseUrl` you gave the engine:
+**Using a self-hosted CloudPDF server?** If you [enable the relay](/docs/server/configuration/trust-lists),
+replace the fetch call in `fetchTrustList` above with the following line. Use the same
+`baseUrl` as your cloud engine, without a trailing slash.
 
 ```ts
-async function fetchTrustList(list: string): Promise<Uint8Array> {
-  const response = await fetch(`https://engine.cloudpdf.com/v1/trust-lists/${list}`);
-  if (!response.ok) throw new Error(`${list}: ${response.status}`);
-  return new Uint8Array(await response.arrayBuffer());
-}
+const response = await fetch(`${baseUrl}/v1/trust-lists/${list}`);
 ```
 
-It is the route below, run by the server, and it answers the same way. It needs no token: the
-lists are public, and a request names a list, never a document. It answers each visitor's
-address up to 120 times a minute, and after that `429` with `Retry-After` until the minute is
-over. On a server you run yourself it is off until you turn it on: see
-[Trusted lists](/docs/server/configuration/trust-lists).
+The relay accepts public list names without a document token. If your deployment
+doesn't offer this route, use the server route below.
 
 </Engine>
 

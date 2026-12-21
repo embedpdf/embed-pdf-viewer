@@ -139,7 +139,7 @@ See [Modules](/docs/server/configuration/modules).
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `CLOUDPDF_TRUST_LISTS` | off | `1` relays the European Union's trusted lists to the pages that check signatures, by name, at `/v1/trust-lists/`. Public, and limited per visitor's address. |
+| `CLOUDPDF_TRUST_LISTS` | off | Set to `1` to enable the public EU trust list relay at `/v1/trust-lists/`. Requests are limited per client IP. |
 
 See [Trusted lists](/docs/server/configuration/trust-lists).
 

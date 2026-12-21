@@ -1,99 +1,63 @@
 ---
 title: Trusted lists
-description: Relay the European Union's trusted lists to the pages that check signatures, so they need no route of their own.
+description: Enable the EU trusted list relay on a self-hosted CloudPDF server and configure access for browsers.
 ---
-
-import { Callout } from '@/components/docs/callout';
 
 # Trusted lists
 
-A page that checks signatures against the European Union's trusted lists has to fetch them, and
-the publishers' servers don't let a web page read them. The server can fetch them for the page:
-
-```http
-GET /v1/trust-lists/eu/list-of-lists
-GET /v1/trust-lists/eu/DE
-GET /v1/trust-lists/eu/DE.sha256
-```
-
-The path ends in a list's name, the one a check asks for. The page side is on
-[Trusted lists](/docs/engine/forms/trust-lists#fetch-the-lists): the app points
-`euTrustedLists({ fetch })` at this route.
-
-The server relays the lists and judges nothing. The page checks every list again, believes it
-only because of its publisher's signature, and validates the signatures itself.
+If your app checks PDF signatures against the EU trusted lists, your CloudPDF server
+can fetch the lists for the browser. The browser verifies the publisher's signature
+on each list and checks the PDF locally.
 
 ## Turn it on
 
-The route is off until you set:
+The relay is **off by default**. Set this environment variable and restart the server.
 
 ```sh
 CLOUDPDF_TRUST_LISTS=1
 ```
 
-Off, the server doesn't mount it. It is off by default because it answers without a token and
-makes the server call addresses outside your network.
+If you start the server with `buildApp()`, pass `trustLists: true` or supply
+[`trustListRoute()` options](/docs/engine/forms/trust-lists#fetch-the-lists) as `trustLists`.
+For a browser on another origin, include its origin in `CLOUDPDF_CORS_ORIGINS`.
 
-## What it does
+Verify the route with your server's base URL, then [connect your app](/docs/engine/forms/trust-lists#fetch-the-lists).
 
-- **It answers by name, never by address.** A request can't name an address. The server takes
-  each country's address from a list of lists whose signature it checked, a file the list of
-  lists names as an older signer's from that list's own directory, and the list of lists itself
-  from where the last one that checked says it is: at first, the European Commission's address.
-- **It calls public addresses only**, also after a redirect, and connects to the address it
-  checked, so a name can't lead it somewhere else in between. It gives a publisher 30 seconds to
-  answer and reads at most 16 MiB of a list.
-- **It checks each list as the page will.** It keeps the last good one, never gives one up for an
-  older one, and fetches each list it holds again once an hour. A list it couldn't get, it asks
-  for again after a minute, not on every request.
-- **It learns which lists are asked for**, and so which countries the signers and timestamp
-  authorities your users check are from. It never sees a certificate, a signature or a document.
+```sh
+curl -I https://pdf.example.com/v1/trust-lists/eu/list-of-lists
+```
 
-It answers as the route on [Trusted lists](/docs/engine/forms/trust-lists#fetch-the-lists) does:
-`200` with the list, or with the list's SHA-256 as text for a name that ends in `.sha256`, and
-otherwise a status with JSON `{ reason, message }`. A list it holds a good copy of is served
-instead of a refusal.
+A working relay returns `200`. Use `GET` for the XML or append `.sha256` to a list name
+for its digest. National lists use names such as `eu/DE`.
 
-The message says only the reason, in the same words each time. What went wrong, such as a
-publisher's status, a connection error or why a list failed its check, goes to the server's log
-as `trust list refused`, with the list, the status, the reason and the detail: at `warn` when the
-publisher or its list is at fault (a `5xx`), and at `info` for a request the route can't answer
-(a `4xx`).
+## Access and limits
 
-## Who may call it
+- The route accepts requests without a token. It stays available in restricted read-only
+  mode, including after license expiry. If the license allows no access, the server returns
+  `403` with `error.code` set to `LicenseInvalid`.
+- Each server instance allows 120 requests per minute per client IP. Behind a load
+  balancer, configure `CLOUDPDF_TRUST_PROXY` for your trusted proxies and confirm the
+  server sees individual client addresses before enabling the relay. Otherwise visitors
+  can share one limit.
+- The relay sees which countries the browser requests. A list request carries no PDF,
+  document ID or signer certificate. You can [preload a fixed set of countries](/docs/engine/forms/trust-lists#which-lists-a-check-loads).
 
-The lists are public, so the route takes no token, and a request names a list and never a
-document. It is behind your license, as every route is.
+## Publisher access and caching
 
-It answers each visitor's address up to 120 times a minute, and after that `429` with
-`Retry-After` until the minute is over. A check asks for the list of lists and a few countries,
-and a page that loads every list asks for 32. Behind a load balancer, set `CLOUDPDF_TRUST_PROXY`,
-so the server sees your visitors' addresses and not the balancer's: without it, every visitor
-shares the balancer's budget.
+Allow outbound requests to the European Commission's list of lists at
+`https://ec.europa.eu/tools/lotl/eu-lotl.xml` and the publisher addresses it names.
+Some publishers use HTTP. The relay checks the signed lists and follows redirects
+only to public addresses. The default timeout is 30 seconds and the size limit is 16 MiB.
 
-A page on another origin reaches the route as it reaches the rest of the server:
-`CLOUDPDF_CORS_ORIGINS` decides, for this route as for every other.
+Each instance caches verified lists in memory, about 35 MiB for all countries. It
+refreshes on demand after an hour. If a publisher is unavailable, the relay can serve
+a previously verified copy. Without one it waits a minute before retrying the publisher.
+The browser applies its own [freshness rules](/docs/engine/forms/trust-lists#fresh-lists).
 
-## Where it calls
+## Troubleshooting
 
-The list of lists comes from `https://ec.europa.eu/tools/lotl/eu-lotl.xml`, or from where a
-newer one that checked says it now is, and each country's list from the address the list of
-lists gives for it, on each member state's own server. A
-firewall that limits where the server may call has to allow them. A list the server can't reach
-reads as a gap in the page, for the signers whose list it is, and never fails a check.
-
-<Callout type="info">
-  One country publishes its list at a plain `http` address. The server fetches it: what makes a
-  list trusted is its signature, which the page checks, not how it travelled.
-</Callout>
-
-## With several instances
-
-Each instance fetches the lists and keeps them in its own memory: at most one fetch of each list
-an hour per instance, and one a minute of a list it couldn't get. Once pages have asked for
-every country's list, that is about 35 MiB per instance at the lists' sizes today, nearly all of
-it the lists themselves. A page that asks for a few countries costs far less. Nothing is shared
-between instances, and nothing is written to your database or your storage. An instance that
-starts while a publisher is down answers that list with an error, and asks again each minute
-until the publisher answers. A page that kept the list keeps using it until its next update is
-due.
+| Response | What to check |
+| --- | --- |
+| `401` | Check that the relay is enabled on the server at your base URL. |
+| `429` | Wait the number of seconds in `Retry-After`. The JSON body has `error.code` set to `TooManyRequests` and an `error.message`. |
+| `400`, `404`, `502`, `504` | Read `reason` and `message` in the [relay response](/docs/engine/forms/trust-lists#fetch-the-lists). Search the server log for `trust list refused` for the publisher status or verification failure. |
