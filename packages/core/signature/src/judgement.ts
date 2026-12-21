@@ -22,6 +22,7 @@ import { pathsRevocation, summarizeRevocation, type ValidationPool } from './rev
 import { certificateCommonName } from './signers/self-signed';
 import {
   appliedValidationTime,
+  beyondLimits,
   timeOf,
   validateChainAmong,
   validateTimestampAuthority,
@@ -139,15 +140,20 @@ export async function judge(
         ? timestampTime(reliesOn.genTime)
         : NOW
       : appliedValidationTime(requested as ValidationTime);
-    const chain: ChainJudgement = reading.internal
-      ? await validateChainAmong(reading.internal, trust, at, pool.certificates)
-      : // Nothing to judge: the signature's certificates can't be read.
-        { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
+    let chain: ChainJudgement;
+    if (pool.storeLimit !== null) {
+      chain = beyondLimits(pool.storeLimit);
+    } else if (reading.internal) {
+      chain = await validateChainAmong(reading.internal, trust, at, pool.certificates, pool.checks);
+    } else {
+      // Nothing to judge: the signature's certificates can't be read.
+      chain = { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
+    }
     // Asked along every path that holds, also for a signer refused for its own certificate.
     const revocation =
       chain.paths.length > 0
         ? revocationOf(await pathsRevocation(pool, chain.paths, timeOf(at)), at)
-        : { status: 'unknown' as const, answered: false, reason: NO_ISSUER };
+        : { status: 'unknown' as const, answered: false, reason: pool.storeLimit ?? NO_ISSUER };
     judgements.set(reading, {
       trust: chain.status,
       trustReason: chain.reason,
@@ -435,13 +441,16 @@ export async function judgeToken(
     gaps: [],
     paths: [],
   };
-  if (check.token && check.info) {
+  if (pool.storeLimit !== null) {
+    authority = beyondLimits(pool.storeLimit);
+  } else if (check.token && check.info) {
     authority = await validateTimestampAuthority({
       token: check.token,
       certificates: [...certificates, ...pool.certificates],
       trust,
       at,
       genTime: check.info.genTime,
+      checks: pool.checks,
     });
   }
   const status = authority.status;
@@ -453,7 +462,9 @@ export async function judgeToken(
     : {
         status: 'unknown' as const,
         answered: false,
-        reason: 'the authority is not trusted, so there is no issuer to check an answer against',
+        reason:
+          pool.storeLimit ??
+          'the authority is not trusted, so there is no issuer to check an answer against',
       };
   const facts: TimestampFacts = {
     cryptography: check.verdict,

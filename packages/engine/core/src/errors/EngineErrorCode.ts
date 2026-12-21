@@ -83,8 +83,9 @@ export const EngineErrorCode = {
   ProtectedDocument: 'ProtectedDocument',
   /**
    * A payload passed one of its limits: an annotation bundle's bytes,
-   * counts or image pixels. Nothing was read past the limit and nothing was
-   * written. `details` has the `limit`, its `max` and the `value` found.
+   * counts or image pixels, or a security store's entries of one kind.
+   * Nothing was read past the limit and nothing was written. `details` has
+   * the `limit`, its `max` and the `value` found.
    */
   PayloadTooLarge: 'PayloadTooLarge',
   /**

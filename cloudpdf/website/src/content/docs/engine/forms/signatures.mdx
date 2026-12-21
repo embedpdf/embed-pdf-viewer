@@ -934,10 +934,9 @@ what you trust that anchor for, and was within its dates
 [at the time the signature is judged at](#the-time-a-signature-is-judged-at). Whether it was
 withdrawn is a separate answer, in [`revocation`](#revocation).
 
-`'valid-untrusted'` covers two cases, and a reader should hear which one it is. `trust` is
-`'untrusted'` when your sources answered and none vouches for the signer, or when the signer's
-certificate isn't made for signing. It is `'unknown'` when nothing was checked: there is no
-`trust`, or a source that might have vouched couldn't answer. Say "signer not trusted" for the first, and "signer not checked" for the second:
+When `summary` is `'valid-untrusted'`, use `trust` to choose a label. `'untrusted'` means the
+signer didn't meet your trust requirements. `'unknown'` means the engine couldn't determine
+whether to trust the signer.
 
 ```ts
 const label =
@@ -1757,10 +1756,10 @@ await doc.signatures.addValidationInfo({
 `getValidationInfo()` reads the document as it is now, so an entry you added and haven't saved
 yet is among them.
 
-`doc.signatures.addValidationInfo()` checks only that each entry is one DER object of at most
-16 MiB, and stores nothing the file already holds. It returns `added`, the number of new entries
-of each kind. An entry that fails the check, such as a certificate still in PEM text, fails the
-call with `InvalidArg`; `details.field` names it, as in `certificates[1]`, and nothing is stored.
+`doc.signatures.addValidationInfo()` requires each entry to be a single DER object of at most
+16 MiB. It skips duplicates and returns the number of new entries of each kind in `added`.
+If an entry fails this check, the call fails with `InvalidArg` and stores nothing.
+`details.field` identifies the entry, for example `certificates[1]`.
 
 It is a change like any other: it is in the file you next save, as a revision after the
 signatures, and a signature or timestamp made after it seals it in. It can't be undone, and

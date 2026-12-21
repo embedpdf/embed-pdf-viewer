@@ -1,9 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createLocalEngine } from '@embedpdf/engine';
-import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
+import {
+  EngineError,
+  EngineErrorCode,
+  type DocumentHandle,
+  type Engine,
+} from '@embedpdf/engine-core/runtime';
 
 import { timestampTokenAttribute } from '../src/cms/attach';
 import { OID } from '../src/cms/oids';
@@ -11,6 +16,7 @@ import { parseCmsInternal } from '../src/cms/parse';
 import { addUnsignedAttribute } from '../src/cms/splice';
 import { signatureValueOf } from '../src/cms/verify-timestamp';
 import {
+  addValidationInfo,
   buildDetachedCms,
   createTestSigner,
   createTestTimestampAuthority,
@@ -113,9 +119,61 @@ describe('reading timestamps', () => {
     });
   }
 
-  const trusting = (signer: Uint8Array, ...authorities: Uint8Array[]): TrustPort => ({
-    anchors: async () => [signer],
-    timestampAnchors: async () => authorities,
+  const trusting = (signer: Uint8Array, ...authorities: Uint8Array[]) =>
+    ({
+      anchors: async () => [signer],
+      timestampAnchors: async () => authorities,
+    }) satisfies TrustPort;
+
+  test('a store past its limit leaves the signer and both kinds of timestamp unchecked', async () => {
+    await withDocument(async (doc) => {
+      const signer = await createTestSigner();
+      const stamper = await createTestTimestampAuthority();
+      await sign(doc, { field, key: signer, timestampAuthority: stamper });
+      await stampDocument(doc, 'document stamp', stamper);
+      const trust = trusting(signer.certificate, stamper.certificate);
+      const before = await validateSignatures(doc, { trust });
+      expect(before.map((verdict) => verdict.summary)).toEqual(['valid', 'valid']);
+      const reason = "the document's security store exceeds the limit of 2000 entries for crls";
+      const read = vi.spyOn(doc.signatures, 'getValidationInfo').mockImplementation(() => {
+        throw new EngineError(EngineErrorCode.PayloadTooLarge, reason, {
+          details: { limit: 'crls', max: 2000, value: 2001 },
+        });
+      });
+      const anchors = vi.spyOn(trust, 'anchors');
+      const timestamps = vi.spyOn(trust, 'timestampAnchors');
+      const fetch = vi.fn(async () => new Uint8Array());
+      try {
+        const verdicts = await validateSignatures(doc, { trust, revocation: { fetch } });
+        expect(verdicts).toHaveLength(2);
+        const unchecked = {
+          summary: 'valid-untrusted',
+          trust: 'unknown',
+          trustProblem: 'other',
+          trustReason: reason,
+          revocation: 'unknown',
+          revocationAnswered: false,
+          trustedThrough: null,
+          validationTime: { kind: 'now' },
+        };
+        for (const verdict of verdicts) {
+          expect(verdict).toMatchObject({ ...unchecked, path: null, longTerm: { enabled: false } });
+          expect(verdict.timestamp).toMatchObject(unchecked);
+        }
+        await expect(
+          addValidationInfo(doc, { trust, partial: true, revocation: { fetch } }),
+        ).rejects.toMatchObject({
+          code: EngineErrorCode.PayloadTooLarge,
+        });
+        expect(anchors).not.toHaveBeenCalled();
+        expect(timestamps).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+        anchors.mockRestore();
+        timestamps.mockRestore();
+      }
+    });
   });
 
   describe("a signature's timestamp", () => {
