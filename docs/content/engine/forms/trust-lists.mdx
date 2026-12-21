@@ -500,6 +500,11 @@ engine. `engine` is an engine you already have, or a function that makes one: th
 called each time a file is read, and its engine is destroyed once the file is read. An engine
 you pass stays yours. It is a local engine, so that the file is checked where your code runs.
 
+Pass a function, as above, rather than the engine your viewer shows documents with. A file is
+opened before its signature can be checked, so a file from a route or a cache is bytes nobody
+has vouched for yet. In an engine of its own, a file made to break the engine or to fill its
+memory breaks only that engine, and the documents your viewer shows are never beside it.
+
 Nothing loads before the first signature is checked: the engine, the code that reads a file, and
 the files. `lists` says which of the two files are read:
 
@@ -536,14 +541,15 @@ code says so.
 
 ### How a file is checked
 
-A file is believed because of Adobe's signature, whoever served it:
+A file is believed because of Adobe's signature, whoever served it. One over 16 MiB is refused
+before an engine opens it. Then:
 
 1. **Adobe signed it.** The file's signature is checked with
    [`validateSignatures()`](/docs/engine/forms/signatures#check-the-signatures), as of now. The
    certificate that signed must be the one Adobe signs its lists with, byte for byte, which this
-   package carries, and the file must hold the certificate that issued it. That issuer is the
-   one asked whether Adobe's certificate was withdrawn. A path to Adobe's root certificate is not
-   enough: that root issues certificates to many companies.
+   package carries, and the file must hold the certificate that issued it. A path to Adobe's
+   root certificate is not enough: that root issues certificates to many companies. No answer on
+   whether Adobe's certificate was withdrawn is needed, and none is fetched.
 2. **Nothing was added.** The signature must be the file's
    [certification](/docs/engine/forms/signatures#certify-a-document), the only signature in it,
    and cover the file to its last byte.
@@ -561,8 +567,10 @@ A file is believed because of Adobe's signature, whoever served it:
 
 A file that fails any of these is a [gap](#when-a-file-cant-be-used), never a trusted source.
 
-The certificate Adobe signs its files with runs until September 12 2027. A release of this
-package carries the next one. Until you have it, you can pass it yourself:
+The certificate Adobe signs its files with runs until September 12 2027, so before then you need
+a release of this package that carries Adobe's next one. A file signed with another certificate
+is refused as `'not-authentic'`, and so is every file once that date has passed. Until you have
+the release, you can pass the next certificate yourself:
 
 ```ts
 adobeTrustLists({ fetch: fetchTrustList, engine, publishers: [newCertificate] });
@@ -623,6 +631,11 @@ the signature covers.
   `'source-out-of-date'`.
 - **A file never goes back.** One that Adobe signed earlier than the one already kept is
   refused, and the kept one stays. The same [cache](#the-cache) keeps them between visits.
+- **Without a cache that lasts, a page keeps nothing from its last visit.** The default cache is
+  in memory, so a route, or whoever stands in for it, can serve a page the older of two files
+  Adobe signed, until it is `maxAgeSeconds` old. A certificate Adobe took away in the newer one
+  then still counts on that page. `indexedDbTrustListCache()` keeps the newest file a page has
+  seen.
 - **One check, one version.** Every signature and timestamp of one `validateSignatures()` call
   is judged against the same version of each file, also when a refresh lands while it runs.
 - **A file past `maxAgeSeconds` counts for no time.** Adobe's files carry no history, so there is
@@ -653,7 +666,7 @@ A file that can't be used gives one gap, in `trustGaps`, the way a
 | `'not-loaded'`     | The file couldn't be fetched, or `engine` failed to make an engine to read it with.                                                                                                                   |
 | `'out-of-date'`    | It is older than `maxAgeSeconds`, and no newer one could be fetched.                                                                                                                                  |
 | `'not-authentic'`  | Its signature doesn't hold, another certificate signed it, it isn't the file's only certification, something follows it, it is older than the file kept, or its entries say it is Adobe's other file. |
-| `'not-understood'` | It isn't a PDF, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                                              |
+| `'not-understood'` | It isn't a PDF, it is over 16 MiB, its attachment is missing, too large, or not in the shape Adobe writes, or, for one entry, the entry holds what this version can't read.                           |
 | `'other'`          | The signature carries more certificates than this version looks up, or one it can't look up: see [What counts as trusted](#what-counts-as-trusted).                                                   |
 
 ### Adobe's files, checked on your server

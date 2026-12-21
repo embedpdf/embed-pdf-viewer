@@ -29,6 +29,8 @@ export type AdobeTrustListEngine = LocalEngine | (() => LocalEngine | Promise<Lo
 /** The attachment that holds the list, and the largest one read. */
 const ATTACHMENT = 'SecuritySettings.xml';
 const MAX_ATTACHMENT_BYTES = DEFAULT_LIMITS.maxBytes;
+/** The largest file opened: the most the route serves by default. */
+const MAX_FILE_BYTES = DEFAULT_LIMITS.maxBytes;
 
 export interface CheckAdobeTrustListOptions {
   list: AdobeTrustListName;
@@ -40,12 +42,16 @@ export interface CheckAdobeTrustListOptions {
 
 /**
  * The record of `bytes`, checked as one of Adobe's files. Throws {@link ListRefused} for a file
- * that fails a check, and {@link ListNotLoaded} when there is no engine to read it with.
+ * that fails a check, and {@link ListNotLoaded} when there is no engine to read it with. A file
+ * over the size the route serves is refused before an engine opens it.
  */
 export async function checkAdobeTrustList(
   bytes: Uint8Array,
   options: CheckAdobeTrustListOptions,
 ): Promise<TrustListRecord> {
+  if (bytes.length > MAX_FILE_BYTES) {
+    throw new ListRefused('not-understood', `the file is over ${MAX_FILE_BYTES} bytes`);
+  }
   const sha256 = await sha256Of(bytes);
   return withEngine(options.engine, async (engine) => {
     let doc: DocumentHandle;

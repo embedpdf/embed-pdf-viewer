@@ -274,6 +274,37 @@ describe('the engine', () => {
     ).rejects.toBeInstanceOf(ListNotLoaded);
   });
 
+  test('a file over 16 MiB is refused before an engine is made or opens it', async () => {
+    let made = 0;
+    const factory = () => {
+      made++;
+      return engine;
+    };
+    const large = new Uint8Array(16 * 1024 * 1024 + 1);
+    expect(await refusal(large, { engine: factory })).toEqual([
+      'not-understood',
+      'the file is over 16777216 bytes',
+    ]);
+    expect(made).toBe(0);
+    const opened: Parameters<LocalEngine['open']>[] = [];
+    const watched = new Proxy(engine, {
+      get: (target, key) =>
+        key === 'open'
+          ? (...args: Parameters<LocalEngine['open']>) => {
+              opened.push(args);
+              return target.open(...args);
+            }
+          : Reflect.get(target, key),
+    });
+    expect((await refusal(large, { engine: watched }))[0]).toBe('not-understood');
+    expect(opened).toEqual([]);
+    // At the limit, the file is opened.
+    expect((await refusal(new Uint8Array(16 * 1024 * 1024), { engine: watched }))[1]).toContain(
+      'not a PDF',
+    );
+    expect(opened).toHaveLength(1);
+  });
+
   test('bytes that are not a PDF', async () => {
     expect((await refusal(new TextEncoder().encode('<SecuritySettings/>')))[0]).toBe(
       'not-understood',
