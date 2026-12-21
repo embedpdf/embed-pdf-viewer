@@ -136,7 +136,9 @@ certificate:
    whose name and key are its own. Each counts with its record in force at that time. The path
    may pass through the certificates the signature carries and through those the list gives: a
    file that leaves out the authority between the certificate and a listed root still meets the
-   root's record.
+   root's record. A listed certificate counts by its name and key, as a trust anchor does: its
+   own dates, and whether it says it is an authority, don't count, so a renewal with the same key
+   meets the certificates issued before it.
 3. **Three answers, one for each kind.** A record counts for a kind when it says it is for
    signatures, for seals or for websites. A withdrawn record makes the certificate not qualified
    for that kind.
@@ -263,7 +265,8 @@ problem, warnings, gaps }`, each as in the verdict. The code that judges the sig
 signature's or the token's own answer.
 
 `validateCertificatePath()` checks the path a list's procedure needs, from a listed certificate
-to the one judged, at a time, with no question about withdrawal:
+to the one judged, at a time, with no question about withdrawal. The listed certificate counts by
+its name and key alone:
 
 ```ts
 import { validateCertificatePath } from '@embedpdf/core-signature';

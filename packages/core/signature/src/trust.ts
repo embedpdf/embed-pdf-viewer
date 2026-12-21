@@ -882,10 +882,12 @@ async function validatePath(input: {
 
 /**
  * Does a path lead from `certificate` to `anchor`, valid at `at` (RFC 5280)? Signatures, names,
- * dates and constraints are checked; whether a certificate was withdrawn is not asked.
- * `intermediates` are the certificates the path may pass through. All are DER. Resolves to the
- * path, `certificate` first and `anchor` last, or `null` when none holds or a certificate can't
- * be read. A `certificate` that is `anchor`, byte for byte, is a path of one.
+ * dates and constraints are checked; whether a certificate was withdrawn is not asked. `anchor`
+ * counts by its name and its key, as a trust anchor does (RFC 5280, 6.1.1 (d)): its own dates,
+ * and whether it says it is an authority, aren't checked. `intermediates` are the certificates the
+ * path may pass through. All are DER. Resolves to the path, `certificate` first and `anchor` last,
+ * or `null` when none holds or a certificate can't be read. A `certificate` that is `anchor`, byte
+ * for byte, is a path of one.
  */
 export async function validateCertificatePath(input: {
   certificate: Uint8Array;
@@ -901,9 +903,10 @@ export async function validateCertificatePath(input: {
   const others: pkijs.Certificate[] = [];
   try {
     target = certificateFromDer(input.certificate);
-    anchor = certificateFromDer(input.anchor);
+    anchor = nameAndKeyOf(certificateFromDer(input.anchor));
     for (const der of input.intermediates ?? []) {
-      if (!bytesEqual(der, input.certificate)) others.push(certificateFromDer(der));
+      if (bytesEqual(der, input.certificate) || bytesEqual(der, input.anchor)) continue;
+      others.push(certificateFromDer(der));
     }
   } catch {
     return null;
@@ -919,7 +922,41 @@ export async function validateCertificatePath(input: {
     next: graph.pathTo(target, anchor),
     at: new Date(input.at),
   });
-  return attempt.held ? attempt.path : null;
+  return attempt.held ? [...attempt.path.slice(0, -1), input.anchor] : null;
+}
+
+/**
+ * A trust anchor made of `certificate`'s name, key and key identifier alone: an authority that
+ * issued itself, valid at any time, for a path validator that only takes certificates as anchors.
+ * It is never written anywhere, and its signature is never checked.
+ */
+function nameAndKeyOf(certificate: pkijs.Certificate): pkijs.Certificate {
+  const keyIdentifier = certificate.extensions?.find(
+    (extension) => extension.extnID === OID.subjectKeyIdentifier,
+  );
+  const anchor = new pkijs.Certificate({
+    version: 2,
+    serialNumber: certificate.serialNumber,
+    signature: certificate.signature,
+    issuer: certificate.subject,
+    subject: certificate.subject,
+    notBefore: new pkijs.Time({ type: 1, value: new Date(Date.UTC(1950, 0, 1)) }),
+    notAfter: new pkijs.Time({ type: 1, value: new Date(Date.UTC(9999, 11, 31, 23, 59, 59)) }),
+    subjectPublicKeyInfo: certificate.subjectPublicKeyInfo,
+    extensions: [
+      new pkijs.Extension({
+        extnID: OID.basicConstraints,
+        critical: true,
+        extnValue: new pkijs.BasicConstraints({ cA: true }).toSchema().toBER(false),
+        parsedValue: new pkijs.BasicConstraints({ cA: true }),
+      }),
+      ...(keyIdentifier ? [keyIdentifier] : []),
+    ],
+    signatureAlgorithm: certificate.signatureAlgorithm,
+    signatureValue: certificate.signatureValue,
+  });
+  anchor.tbsView = new Uint8Array(anchor.encodeTBS().toBER(false));
+  return anchor;
 }
 
 /**

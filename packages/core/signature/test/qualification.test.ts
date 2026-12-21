@@ -16,6 +16,7 @@ import {
   createTestCertificateAuthority,
   createTestSigner,
   createTestTimestampAuthority,
+  generateSigningKeyPair,
   sign,
   validateCertificatePath,
   validateSignatures,
@@ -34,6 +35,7 @@ import {
   signatureQualificationOf,
   timestampQualificationOf,
 } from '../src/qualification';
+import { issueCertificate } from '../src/signers/test-authority';
 import { createAuthorityRoot, createTimestampAuthorityIdentity } from './helpers/pki';
 import { buildTestToken } from './helpers/tokens';
 
@@ -418,6 +420,66 @@ describe('validateCertificatePath()', () => {
         certificate: new Uint8Array([1, 2, 3]),
         anchor: authority.certificate,
         at: now,
+      }),
+    ).toBeNull();
+  });
+
+  test("the anchor counts by its name and key: its own dates and whether it says it is an authority don't", async () => {
+    const DAY = 24 * 3600 * 1000;
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+    const keys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', true);
+    const der = (certificate: { toSchema(full: boolean): { toBER(): ArrayBuffer } }) =>
+      new Uint8Array(certificate.toSchema(true).toBER());
+    /** A certificate of the one name and key, as `kind`, valid as given. */
+    const listed = (kind: 'authority' | 'signer', notBefore: Date, notAfter: Date) =>
+      issueCertificate({
+        kind,
+        commonName: 'Listed authority',
+        country: 'EE',
+        publicKey: keys.publicKey,
+        privateKey: keys.privateKey,
+        notBefore,
+        notAfter,
+      });
+    const original = await listed('authority', ago(2000), ago(-2000));
+    const signerKeys = await generateSigningKeyPair('ECDSA', 'sha256', true);
+    const signer = der(
+      await issueCertificate({
+        kind: 'signer',
+        commonName: 'Ada',
+        publicKey: signerKeys.publicKey,
+        issuer: { certificate: original, privateKey: keys.privateKey },
+        notBefore: ago(100),
+        notAfter: ago(-300),
+      }),
+    );
+    const issuedAt = new Date(ago(100).getTime() + 1000).toISOString();
+    const now = new Date().toISOString();
+    const anchors = {
+      'a renewal valid only since after the signer was issued': await listed(
+        'authority',
+        ago(10),
+        ago(-2000),
+      ),
+      'one that ran out before': await listed('authority', ago(2000), ago(200)),
+      'one that says it is no authority': await listed('signer', ago(2000), ago(-2000)),
+    };
+    for (const [label, anchor] of Object.entries(anchors)) {
+      for (const at of [issuedAt, now]) {
+        const path = await validateCertificatePath({
+          certificate: signer,
+          anchor: der(anchor),
+          at,
+        });
+        expect(path, `${label}, at ${at}`).toEqual([signer, der(anchor)]);
+      }
+    }
+    // The certificate judged is still held to its own dates.
+    expect(
+      await validateCertificatePath({
+        certificate: signer,
+        anchor: der(original),
+        at: ago(200).toISOString(),
       }),
     ).toBeNull();
   });
