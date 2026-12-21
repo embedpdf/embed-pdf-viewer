@@ -56,11 +56,11 @@ result.signature; // the new signature, as list() returns it
 
 `key` is what signs the digest, one of:
 
-| Key                                                 | Use it when                                                               |
-| :-------------------------------------------------- | :------------------------------------------------------------------------ |
-| `webCryptoSigner({ privateKey, certificateChain })` | You hold a WebCrypto key and its certificates (DER, the signer's first).  |
-| `remoteSigner({ sign })`                            | A signing service or HSM turns a digest into a finished signature (CMS).  |
-| `createTestSigner()`                                | Tests and demos: a throwaway key with a self-signed certificate.          |
+| Key                                                 | Use it when                                                              |
+| :-------------------------------------------------- | :----------------------------------------------------------------------- |
+| `webCryptoSigner({ privateKey, certificateChain })` | You hold a WebCrypto key and its certificates (DER, the signer's first). |
+| `remoteSigner({ sign })`                            | A signing service or HSM turns a digest into a finished signature (CMS). |
+| `createTestSigner()`                                | Tests and demos: a throwaway key with a self-signed certificate.         |
 
 A signing service that holds the key for you fits the first two; see
 [Sign with a signing service](#sign-with-a-signing-service).
@@ -161,10 +161,7 @@ signature can still be judged after the signer's certificate has expired.
 Pass `timestampAuthority` to `sign()`:
 
 ```ts
-import {
-  httpTimestampAuthority,
-  sign,
-} from '@embedpdf/core-signature';
+import { httpTimestampAuthority, sign } from '@embedpdf/core-signature';
 
 const timestampAuthority = httpTimestampAuthority({
   url: '/api/timestamp',
@@ -252,9 +249,7 @@ authority, and a source that names only that one is the tightest:
 ```ts
 import { trustedCertificates } from '@embedpdf/core-signature';
 
-const timestampTrust = trustedCertificates([
-  { certificate: authorityRoot, uses: ['timestamps'] },
-]);
+const timestampTrust = trustedCertificates([{ certificate: authorityRoot, uses: ['timestamps'] }]);
 ```
 
 Anything but `'trusted'` refuses the signing, so a source that
@@ -309,11 +304,7 @@ the file exists, with no network. Acrobat calls such a signature "LTV enabled".
 `addValidationInfo()` does that, once the signature is made:
 
 ```ts
-import {
-  addValidationInfo,
-  httpRevocationSource,
-  sign,
-} from '@embedpdf/core-signature';
+import { addValidationInfo, httpRevocationSource, sign } from '@embedpdf/core-signature';
 
 const revocation = httpRevocationSource({
   url: '/api/revocation',
@@ -349,14 +340,14 @@ nobody can forge one, and the store itself needs no signature.
 One exception: after a [certification](#certify-a-document) at level `1`, nothing may follow, so
 `addValidationInfo()` fails with `ProtectedDocument`. Certify at level `2` instead.
 
-| Option        | What it is                                                               | Default         |
-| :------------ | :----------------------------------------------------------------------- | :-------------- |
-| `trust`       | The certificates you trust, as for [checking](#check-the-signatures).    |                 |
-| `revocation`  | Where the answers come from.                                             | none            |
-| `known`       | Answers and certificates you already have.                               | none            |
-| `fields`      | The signature fields to cover.                                           | every signature |
-| `partial`     | Store what there is when something is missing.                           | `false`         |
-| `maxCrlBytes` | The largest list of withdrawn certificates to store.                     | 1 MiB           |
+| Option        | What it is                                                            | Default         |
+| :------------ | :-------------------------------------------------------------------- | :-------------- |
+| `trust`       | The certificates you trust, as for [checking](#check-the-signatures). |                 |
+| `revocation`  | Where the answers come from.                                          | none            |
+| `known`       | Answers and certificates you already have.                            | none            |
+| `fields`      | The signature fields to cover.                                        | every signature |
+| `partial`     | Store what there is when something is missing.                        | `false`         |
+| `maxCrlBytes` | The largest list of withdrawn certificates to store.                  | 1 MiB           |
 
 It returns what it added and what a reader now sees:
 
@@ -384,12 +375,12 @@ already in the file, so you can call it again later.
 - **`SignatureRefused`: an answer is missing, or it is bad news.** `details.reason` says which,
   `details.certificate` names the certificate, and `details.field` the signature.
 
-| `reason`         | What happened                                                                                                             |
-| :--------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| `'revoked'`      | A certificate was withdrawn by the time of the signature's timestamp.                                                     |
+| `reason`         | What happened                                                                                                               |
+| :--------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| `'revoked'`      | A certificate was withdrawn by the time of the signature's timestamp.                                                       |
 | `'no-answer'`    | No answer that checks out: the certificate names no address, its issuer doesn't know it, or its list is over `maxCrlBytes`. |
-| `'no-timestamp'` | The signature has no timestamp you trust.                                                                                 |
-| `'untrusted'`    | The signer doesn't lead to a certificate in `trust`.                                                                      |
+| `'no-timestamp'` | The signature has no timestamp you trust.                                                                                   |
+| `'untrusted'`    | The signer doesn't lead to a certificate in `trust`.                                                                        |
 
 With `partial: true` it stores what it could get and doesn't fail for what is missing.
 `verdicts` then says [what each signature lacks](#long-term-validation). Use it for a document
@@ -418,13 +409,13 @@ The route learns which certificate is asked about, and nothing about the documen
 always sign with the same certificate, the answers are the same for every document, and the
 route keeps them for as long as their issuer says they may be kept.
 
-| Option      | What it is                                                                         | Default                 |
-| :---------- | :--------------------------------------------------------------------------------- | :---------------------- |
-| `maxBytes`  | The largest answer it passes on.                                                   | 2 MiB                   |
-| `timeoutMs` | How long an issuer may take.                                                       | `10000`                 |
-| `cache`     | Where it keeps answers: an object with `get` and `set`, or `false` for none.       | The process's memory    |
-| `lookup`    | Resolves a name to its addresses, to refuse a name that leads to a private one.    | The runtime's resolver  |
-| `fetch`     | The `fetch` it calls issuers with.                                                 | The global one          |
+| Option      | What it is                                                                      | Default                |
+| :---------- | :------------------------------------------------------------------------------ | :--------------------- |
+| `maxBytes`  | The largest answer it passes on.                                                | 2 MiB                  |
+| `timeoutMs` | How long an issuer may take.                                                    | `10000`                |
+| `cache`     | Where it keeps answers: an object with `get` and `set`, or `false` for none.    | The process's memory   |
+| `lookup`    | Resolves a name to its addresses, to refuse a name that leads to a private one. | The runtime's resolver |
+| `fetch`     | The `fetch` it calls issuers with.                                              | The global one         |
 
 A list larger than `maxBytes` never reaches the page, so raise it together with
 [`maxCrlBytes`](#keep-a-signature-checkable-for-years).
@@ -433,6 +424,20 @@ The route checks the address a name leads to, and then calls the name. A name th
 answer in between is not caught. Where that matters, keep the server the route runs on from
 reaching your private network. On a runtime with no resolver, such as a worker at the edge,
 names are taken at their word; such a runtime can't reach a private network to begin with.
+
+A route of your own that calls addresses it wasn't given can make the same check.
+`forbiddenAddress(url, lookup)` resolves with why the route may not call `url`, or `null` when it
+may, and `runtimeLookup()` with the runtime's resolver, or `null` where there is none:
+
+```ts
+import { forbiddenAddress, runtimeLookup } from '@embedpdf/core-signature/server';
+
+const lookup = await runtimeLookup();
+const forbidden = await forbiddenAddress(new URL(address), lookup);
+if (forbidden) throw new Error(forbidden);
+```
+
+Check every redirect the same way before you follow it.
 
 `httpRevocationSource()` takes the same `url`, `headers`, `fetch`, `timeoutMs` and `retries` as
 [`httpTimestampAuthority()`](#authority-options), and tries again only when no answer came.
@@ -533,10 +538,7 @@ const prepared = await doc.signatures.prepare({
 
 // prepared.digest is the fingerprint to sign,
 // with prepared.algorithm ('sha256').
-const cms = await mySigningService.sign(
-  prepared.digest,
-  prepared.algorithm,
-);
+const cms = await mySigningService.sign(prepared.digest, prepared.algorithm);
 
 const result = await completeSignature(doc, { prepared, cms });
 ```
@@ -557,10 +559,7 @@ const prepared = await doc.signatures.prepare({
   field,
   contentsSizeBytes: 16384,
 });
-const cms = await mySigningService.sign(
-  prepared.digest,
-  prepared.algorithm,
-);
+const cms = await mySigningService.sign(prepared.digest, prepared.algorithm);
 
 await completeSignature(doc, {
   prepared,
@@ -640,8 +639,7 @@ working out its fingerprint. The same holds for what a timestamp authority recei
 import { remoteSigner, sign } from '@embedpdf/core-signature';
 
 const key = remoteSigner({
-  sign: ({ digest, algorithm, subFilter }) =>
-    signingService.sign(digest, algorithm, subFilter),
+  sign: ({ digest, algorithm, subFilter }) => signingService.sign(digest, algorithm, subFilter),
   maxCmsBytes: 12_000,
 });
 
@@ -661,11 +659,7 @@ When the service takes its time, for example because a person approves on their 
 API's `signHash` works this way). That is a key you describe yourself:
 
 ```ts
-import {
-  ecdsaRawFromDer,
-  sign,
-  type RawSigner,
-} from '@embedpdf/core-signature';
+import { ecdsaRawFromDer, sign, type RawSigner } from '@embedpdf/core-signature';
 
 const key: RawSigner = {
   kind: 'raw',
@@ -674,9 +668,7 @@ const key: RawSigner = {
   algorithm: 'ECDSA',
   hash: 'sha256',
   async sign(signedAttributes) {
-    const hash = new Uint8Array(
-      await crypto.subtle.digest('SHA-256', signedAttributes),
-    );
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', signedAttributes));
     const der = await signingService.signHash(hash);
     return ecdsaRawFromDer(der, 'P-256');
   },
@@ -702,11 +694,11 @@ The first signature in a document can certify it: the signer says which changes 
 await sign(doc, { field, key, certify: { permission: 2 } });
 ```
 
-| `permission` | What may change afterwards                                      |
-| :----------- | :-------------------------------------------------------------- |
-| `1`          | Nothing.                                                        |
-| `2`          | Filling in the form and signing.                                |
-| `3`          | Filling in the form, signing and adding or changing comments.   |
+| `permission` | What may change afterwards                                    |
+| :----------- | :------------------------------------------------------------ |
+| `1`          | Nothing.                                                      |
+| `2`          | Filling in the form and signing.                              |
+| `3`          | Filling in the form, signing and adding or changing comments. |
 
 From the moment it completes, the engine refuses what the certification forbids, with
 `ProtectedDocument`: every level refuses page changes, new or changed fields, attachments and
@@ -904,25 +896,25 @@ for (const result of results) {
 [Whom you trust](#whom-you-trust) has the other ways to say it: a certificate for signers or
 for timestamps only, an issuer for your own seal only, and several sources together.
 
-| Field                   | What it answers                                | Values                                                         |
-| :---------------------- | :--------------------------------------------- | :------------------------------------------------------------- |
-| `integrity`             | Are the signed bytes unchanged?                | `'valid'`, `'invalid'`, `'indeterminate'`                      |
-| `cryptography`          | Does the signature match its own certificate?  | `'valid'`, `'invalid'`, `'unsupported'`                        |
-| `trust`                 | Does the certificate lead to one you trust?    | `'trusted'`, `'untrusted'`, `'unknown'`                        |
+| Field                   | What it answers                                | Values                                                          |
+| :---------------------- | :--------------------------------------------- | :-------------------------------------------------------------- |
+| `integrity`             | Are the signed bytes unchanged?                | `'valid'`, `'invalid'`, `'indeterminate'`                       |
+| `cryptography`          | Does the signature match its own certificate?  | `'valid'`, `'invalid'`, `'unsupported'`                         |
+| `trust`                 | Does the certificate lead to one you trust?    | `'trusted'`, `'untrusted'`, `'unknown'`                         |
 | `trustedThrough`        | Which of your sources vouches for it?          | See [Why, and why not](#why-and-why-not); `null` unless trusted |
 | `path`                  | Through which certificates?                    | See [Why, and why not](#why-and-why-not); `null` unless trusted |
 | `trustProblem`          | Why isn't it trusted?                          | See [Why, and why not](#why-and-why-not); `null` when trusted   |
-| `trustGaps`             | Which sources couldn't answer?                 | See [When a source can't answer](#when-a-source-cant-answer)   |
-| `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)            |
-| `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                             |
-| `revocationAnswered`    | Did a revocation answer contribute?            | `true` or `false`                                              |
-| `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'` |
-| `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                        |
-| `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)     |
+| `trustGaps`             | Which sources couldn't answer?                 | See [When a source can't answer](#when-a-source-cant-answer)    |
+| `modifications.verdict` | What changed after signing, and is it allowed? | See [What changed](#what-changed-since-a-signature)             |
+| `revocation`            | Was a certificate withdrawn?                   | `'good'`, `'revoked'`, `'unknown'`                              |
+| `revocationAnswered`    | Did a revocation answer contribute?            | `true` or `false`                                               |
+| `summary`               | All of the above together.                     | `'valid'`, `'valid-untrusted'`, `'invalid'`, `'indeterminate'`  |
+| `persistedSummary`      | `summary`, for the saved file alone.           | See [Before you save](#before-you-save)                         |
+| `invalidationPredicted` | Would a save invalidate it?                    | `true` or `false`; see [Before you save](#before-you-save)      |
 | `shownSummary`          | Which label should I show?                     | See [Before you save](#before-you-save)                         |
-| `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read    |
-| `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one        |
-| `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)              |
+| `signerName`            | Whose certificate signed?                      | See [Who signed](#who-signed); `null` when it can't be read     |
+| `timestamp`             | When was it signed, by a clock you trust?      | See [The timestamp](#the-timestamp); `null` without one         |
+| `longTerm`              | Can it be checked from the file alone?         | See [Long-term validation](#long-term-validation)               |
 
 `summary` is `'invalid'` only on proof: bytes that changed, a signature that doesn't match, a
 change the signature forbids, or a certificate that was withdrawn. When something can't be established, it's `'indeterminate'`.
@@ -977,8 +969,7 @@ is valid. A `summary` of `'valid'` already means that you trust the certificate,
 changed that the signature forbids, and that the certificate wasn't withdrawn:
 
 ```ts
-const label =
-  result.summary === 'valid' ? 'Signed by' : 'Certificate holder';
+const label = result.summary === 'valid' ? 'Signed by' : 'Certificate holder';
 
 console.log(`${label}: ${result.signerName}`);
 ```
@@ -992,9 +983,7 @@ answer, and the name needs both. An unsaved change can take back what made the s
 invalid: `summary` is `'valid'` then, and the file is still the changed one.
 
 ```ts
-const valid =
-  result.summary === 'valid' &&
-  result.persistedSummary === 'valid';
+const valid = result.summary === 'valid' && result.persistedSummary === 'valid';
 
 const label = valid ? 'Signed by' : 'Certificate holder';
 ```
@@ -1075,8 +1064,8 @@ for (const result of results) {
 | `path`                 | The certificates that were checked (DER), the authority's first, or `null`.                             |
 | `trustProblem`         | Why the authority isn't trusted, as a value to branch on, or `null`.                                    |
 | `trustGaps`            | The sources that [couldn't answer](#when-a-source-cant-answer). Empty when every source answered.       |
-| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                              |
-| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                |
+| `revocation`           | Whether a certificate on the authority's path was withdrawn at that time.                               |
+| `revocationAnswered`   | Whether a revocation answer contributed to that result.                                                 |
 | `validationTime`       | When the authority's certificate was judged.                                                            |
 
 `stampedAt` is the time the token itself carries, where RFC 3161 calls it `genTime`.
@@ -1142,10 +1131,10 @@ const results = await validateSignatures(doc, {
 `revocation` says whether a certificate between the signer and your anchor was withdrawn, at the
 time the signature is judged:
 
-| Value       | Meaning                                                                                                                                      |
-| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
-| `'good'`    | Every certificate has an answer that checks out, and none was withdrawn.                                                                     |
-| `'revoked'` | An answer that checks out says one was withdrawn by then. `summary` is `'invalid'`, and `revocationReason` names the certificate.            |
+| Value       | Meaning                                                                                                                                                                    |
+| :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'good'`    | Every certificate has an answer that checks out, and none was withdrawn.                                                                                                   |
+| `'revoked'` | An answer that checks out says one was withdrawn by then. `summary` is `'invalid'`, and `revocationReason` names the certificate.                                          |
 | `'unknown'` | Some certificate has no answer, or the signer doesn't lead to a certificate you trust for it, so there is no issuer to check an answer against. `summary` stays as it was. |
 
 The answers come from the file: what
@@ -1388,13 +1377,13 @@ server, what counts as trusted, and what a verdict says.
 You can keep implementing `anchors()` and `timestampAnchors()`. The following results can
 change even if your code stays the same.
 
-| What your source supplies | What to expect |
-| :--- | :--- |
-| An issued signer and its issuer | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal). |
-| An unreadable certificate | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`. |
-| An issuing authority and its root | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
-| A root before a closer issuer | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path. |
-| A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`. |
+| What your source supplies                                                 | What to expect                                                                                                                                                                                                                       |
+| :------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An issued signer and its issuer                                           | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal).                                                   |
+| An unreadable certificate                                                 | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`.                                    |
+| An issuing authority and its root                                         | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
+| A root before a closer issuer                                             | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path.                                                                         |
+| A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`.                                                                                     |
 
 When a source throws or rejects, read `status`, `problem` and `gaps` on `validateChain()`.
 The corresponding fields on `validateSignatures()` results are `trust`, `trustProblem` and
@@ -1438,17 +1427,17 @@ lists has the `kind` `'eu-trusted-list'`, with its country, provider and service
 
 `trustProblem` is one of:
 
-| Value                    | `trust`       | What happened                                                                                         |
-| :----------------------- | :------------ | :---------------------------------------------------------------------------------------------------- |
-| `'none-configured'`      | `'unknown'`   | There is no `trust`, or one written with `anchors` alone gives no certificate for this.               |
-| `'source-unavailable'`   | `'unknown'`   | Nothing vouches, and a source that might have [couldn't answer](#when-a-source-cant-answer).          |
-| `'source-out-of-date'`   | `'unknown'`   | Nothing vouches, and every source that couldn't answer is out of date.                                |
-| `'no-path'`              | `'untrusted'` | The certificate doesn't lead to one you trust.                                                        |
-| `'outside-dates'`        | `'untrusted'` | A certificate on the way was outside its dates at the time it is judged at.                           |
-| `'outside-limits'`       | `'untrusted'` | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`.      |
-| `'not-for-timestamping'` | `'untrusted'` | A timestamp authority's certificate isn't made for timestamping and nothing else.                     |
-| `'not-for-signing'`      | `'untrusted'` | The signer's certificate isn't made for signing documents, such as a web server's.                    |
-| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                   |
+| Value                    | `trust`                      | What happened                                                                                    |
+| :----------------------- | :--------------------------- | :----------------------------------------------------------------------------------------------- |
+| `'none-configured'`      | `'unknown'`                  | There is no `trust`, or one written with `anchors` alone gives no certificate for this.          |
+| `'source-unavailable'`   | `'unknown'`                  | Nothing vouches, and a source that might have [couldn't answer](#when-a-source-cant-answer).     |
+| `'source-out-of-date'`   | `'unknown'`                  | Nothing vouches, and every source that couldn't answer is out of date.                           |
+| `'no-path'`              | `'untrusted'`                | The certificate doesn't lead to one you trust.                                                   |
+| `'outside-dates'`        | `'untrusted'`                | A certificate on the way was outside its dates at the time it is judged at.                      |
+| `'outside-limits'`       | `'untrusted'`                | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`. |
+| `'not-for-timestamping'` | `'untrusted'`                | A timestamp authority's certificate isn't made for timestamping and nothing else.                |
+| `'not-for-signing'`      | `'untrusted'`                | The signer's certificate isn't made for signing documents, such as a web server's.               |
+| `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                             |
 
 A `trust` with `trustAnchors` that gives no certificate for this has answered: nothing it holds
 could matter, and the signer is `'untrusted'`, with `'no-path'`.
