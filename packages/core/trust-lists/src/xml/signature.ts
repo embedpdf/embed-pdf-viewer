@@ -1,7 +1,7 @@
 /**
- * The check of the signature on a trusted list. The law fixes how a list is signed (ETSI TS
- * 119 612 §5.7 and Annex B, with Implementing Decision (EU) 2025/2164): one enveloped XAdES
- * signature, the last child of the root, over the whole document in exclusive canonical form,
+ * The check of the signature on a trusted list. The law fixes how a list is signed
+ * (ETSI TS 119 612 §5.7 and Annex B, with Implementing Decision (EU) 2025/2164): one enveloped
+ * XAdES signature, the last child of the root, over the whole document in exclusive canonical form,
  * carrying the one certificate that signed. Anything else is refused, whatever an XML signature
  * would allow: the signature is found by its place and never by a search, the key is the one an
  * allowed certificate holds, and the certificate inside the document is only compared with it.

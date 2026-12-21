@@ -35,7 +35,7 @@ function write(
     element.declarations.size > 0
       ? new Map([...parentScope, ...element.declarations])
       : parentScope;
-  // Exclusive canonicalization renders only the namespaces this element visibly uses (§3).
+  // It renders only the namespaces this element visibly uses (Exclusive XML Canonicalization §3).
   const used = new Set<string>([element.prefix ?? '']);
   for (const attribute of element.attributes) {
     if (attribute.prefix && attribute.prefix !== 'xml') used.add(attribute.prefix);

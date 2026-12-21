@@ -16,7 +16,8 @@ const own = (input: string) => input.includes('packages/core/trust-lists/');
 
 async function bundle(code: string): Promise<{ metafile: Metafile; entry: string }> {
   const result = await build({
-    stdin: { contents: code, resolveDir: root, loader: 'ts' },
+    // Plain JavaScript: an import of a name that isn't exported fails, as in an app.
+    stdin: { contents: code, resolveDir: root, loader: 'js' },
     // Inputs are named from the repository's root, so each says which package it is from.
     absWorkingDir: resolve(root, '..', '..', '..'),
     bundle: true,
@@ -56,7 +57,7 @@ describe("an app's bundle", () => {
   test('naming its own certificates holds nothing of this package', async () => {
     const { metafile } = await bundle(`
       import { trustedCertificates, validateChain } from '@embedpdf/core-signature';
-      export const check = (cms: Uint8Array, mine: Uint8Array[]) =>
+      export const check = (cms, mine) =>
         validateChain(cms, trustedCertificates(mine));
     `);
     expect(allInputs(metafile).filter(own)).toEqual([]);
@@ -64,7 +65,8 @@ describe("an app's bundle", () => {
 
   test('reading the EU’s lists holds nothing of the server entry', async () => {
     const { metafile } = await bundle(`
-      import { euTrustedLists, indexedDbTrustListCache } from './src/eu';
+      import { indexedDbTrustListCache } from './src';
+      import { euTrustedLists } from './src/eu';
       export const trust = euTrustedLists({
         fetch: async (list) => new Uint8Array(await (await fetch('/api/trust-list/' + list)).arrayBuffer()),
       });
