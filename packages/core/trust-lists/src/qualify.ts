@@ -22,6 +22,7 @@ import {
 
 import { readable, selects, unreadIdentifiers } from './criteria';
 import {
+  couldVouchFor,
   ENDED,
   FOR_SEALS,
   FOR_SIGNATURES,
@@ -153,6 +154,20 @@ export async function qualify(input: {
     return undecided(request, 'list-not-understood', [...found.missing, gap], facts.notBefore);
   }
   const index = await indexOf(found.list);
+  // A service of the kind asked that holds a certificate this version can't read could have
+  // issued any certificate: nothing of that kind from the list is decided.
+  const unreadable = index.unreadable.filter((service) => couldVouchFor(service, request.use));
+  if (unreadable.length > 0) {
+    const gaps = unreadable.map(
+      (service): TrustSourceGap => ({
+        source: serviceSource(found.list!, service, service.records[0]!, input.publisherChecked),
+        reason: 'not-understood',
+        detail:
+          "the service holds a certificate this version can't read, which could have issued this one",
+      }),
+    );
+    return undecided(request, 'list-not-understood', [...found.missing, ...gaps], facts.notBefore);
+  }
   const candidates = await candidatesOf(index, request, found.facts);
   const selected = upThroughList(index, candidates.selected);
   const context: Context = {

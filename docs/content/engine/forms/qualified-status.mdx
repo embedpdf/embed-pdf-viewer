@@ -190,6 +190,11 @@ them can make an answer more qualified than the procedure does.
   service whose record in force picks certificates by one is `'unknown'` for the certificates whose
   path it ends, with the problem `'list-not-understood'` and a gap that names the identifier. The
   rest of the list still answers.
+- **A listed certificate this version can't read.** Of a certificate it can't read, it can't be
+  told what it issued. A service of the kind asked (qualified certificates for a signer,
+  qualified timestamps for a timestamp) that holds one makes every answer of that kind from its
+  list `'unknown'`, with the problem `'list-not-understood'` and a gap that names the service. A
+  check of trust reads such a service as a gap too.
 - **Several kinds in the certificate.** A certificate should state one `QcType` (EN 319 412-5,
   4.2.3). One that states several is undecided unless the list settles it, as the standard's
   tables say, and gives a warning. A `QcType` this version can't read could be any kind, so beside

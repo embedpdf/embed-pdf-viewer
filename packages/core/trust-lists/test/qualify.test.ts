@@ -852,6 +852,47 @@ describe('which services a certificate matches', () => {
     });
   });
 
+  describe("a listed certificate this version can't read", () => {
+    const unreadable = (type: TestTrustedService['type']): TestTrustedService => ({
+      country: 'EE',
+      provider: 'Another provider',
+      name: 'Unreadable',
+      type,
+      certificate: new Uint8Array([0x30, 0x03, 0x02, 0x01, 0x07]),
+    });
+
+    test('in a service of the kind asked: undecided, beside a service that answers', async () => {
+      const certificate = (await signer({ compliance: true, qscd: true })).certificate;
+      const port = await portOver([qualified(), unreadable('CA/QC')]);
+      expect(await askSigner(port, certificate)).toMatchObject({
+        certificate: { forSignatures: 'unknown', forSeals: 'unknown', forWebsites: 'unknown' },
+        device: null,
+        problem: 'list-not-understood',
+        gaps: [
+          {
+            source: {
+              kind: 'eu-trusted-list',
+              provider: 'Another provider',
+              service: 'Unreadable',
+            },
+            reason: 'not-understood',
+          },
+        ],
+      });
+    });
+
+    test('in a service of another kind: the answer stands', async () => {
+      const certificate = (await signer({ compliance: true, qscd: true })).certificate;
+      const port = await portOver([qualified(), unreadable('TSA/QTST')]);
+      expect(await askSigner(port, certificate)).toMatchObject({
+        certificate: { forSignatures: 'qualified' },
+        device: 'qualified',
+        problem: null,
+        gaps: [],
+      });
+    });
+  });
+
   test('a history out of order, whatever record it would put in force: undecided', async () => {
     const certificate = (await plain()).certificate;
     const year = 365 * 24 * 3600 * 1000;
