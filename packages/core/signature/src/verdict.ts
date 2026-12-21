@@ -15,6 +15,7 @@ import {
   type LongTermVerdict,
   type RevocationVerdict,
 } from './long-term';
+import { shownSummaryOf } from './document-verdict';
 import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
@@ -90,9 +91,10 @@ export type TimestampVerdict = TimestampFacts &
  * Acrobat reports ("signature valid", "signer unknown", "document changed,
  * changes allowed") and the shape a UI can explain.
  *
- * `persistedSummary` and `invalidationPredicted` add no fact. The first is the summary again,
- * for the loaded file alone. The second is derived from the two summaries and answers one
- * question, whether a save would invalidate the signature. It is not the verdict as a boolean.
+ * `persistedSummary`, `invalidationPredicted` and `shownSummary` add no fact. The first is the
+ * summary again, for the loaded file alone. The other two are derived from the two summaries:
+ * whether a save would invalidate the signature, which is not the verdict as a boolean, and the
+ * answer to show.
  */
 export interface SignatureVerdict {
   signature: Signature;
@@ -177,6 +179,14 @@ export interface SignatureVerdict {
    * in the loaded file, whatever is unsaved, and whenever only the loaded file was judged.
    */
   invalidationPredicted: boolean;
+  /**
+   * The answer to show: the worse of `summary` and `persistedSummary`, so it never reads better
+   * than the loaded file. A signature that holds in the loaded file and that a save would
+   * invalidate keeps the loaded file's answer, `valid` or `valid-untrusted`, and
+   * `invalidationPredicted` says the rest. Derived from the two summaries and nothing else, and
+   * equal to `summary` whenever only the loaded file was judged.
+   */
+  shownSummary: SignatureVerdict['summary'];
   cms: ParsedCms | null;
   /**
    * The signature's timestamp: for a signature, the token it carries (the earliest one that is
@@ -332,6 +342,7 @@ export async function validateWithPool(
       summary,
       persistedSummary,
       invalidationPredicted: summary === 'invalid' && persistedSummary !== 'invalid',
+      shownSummary: shownSummaryOf(summary, persistedSummary),
       cms: reading.cms,
       timestamp: judgement.timestamp,
       longTerm: findings.verdict,

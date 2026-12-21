@@ -99,6 +99,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'valid',
         invalidationPredicted: false,
+        shownSummary: 'valid',
         modifications: { verdict: 'permitted', basis: 'working-copy' },
       });
     });
@@ -112,6 +113,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'valid',
         invalidationPredicted: true,
+        shownSummary: 'valid',
         integrity: 'valid',
         modifications: { verdict: 'forbidden', basis: 'working-copy' },
       });
@@ -122,6 +124,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'valid-untrusted',
         invalidationPredicted: true,
+        shownSummary: 'valid-untrusted',
       });
 
       // The loaded bytes alone: the edit is not part of the question, and the two agree.
@@ -130,6 +133,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'valid',
         invalidationPredicted: false,
+        shownSummary: 'valid',
         modifications: { verdict: 'unchanged', basis: 'persisted' },
       });
     });
@@ -146,6 +150,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'invalid',
       };
       expect((await validateSignatures(doc, { trust, ...workingCopy }))[0]).toMatchObject({
@@ -178,6 +183,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'valid',
       };
       expect((await validateSignatures(doc, { trust, ...workingCopy }))[0]).toMatchObject({
@@ -208,6 +214,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'valid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         modifications: { verdict: 'permitted', basis: 'working-copy', undone: true },
       });
     });
@@ -233,6 +240,7 @@ describe('unsaved edits and the loaded file', () => {
         summary: 'invalid',
         persistedSummary: 'invalid',
         invalidationPredicted: false,
+        shownSummary: 'invalid',
         integrity: 'valid',
         trust: 'trusted',
         revocation: 'revoked',
@@ -271,6 +279,7 @@ describe('unsaved edits and the loaded file', () => {
           summary: 'invalid',
           persistedSummary: 'valid',
           invalidationPredicted: true,
+          shownSummary: 'valid',
           modifications: { verdict: 'forbidden', basis: 'working-copy' },
         });
       }
