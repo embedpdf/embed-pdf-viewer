@@ -1,0 +1,397 @@
+---
+title: Trusted lists
+description: Trust the signers and timestamp authorities the European Union's member states supervise, from the lists they publish, checked where they come from, kept fresh, and loaded only for the countries a signature needs.
+---
+
+{/* Generated from docs/content — edit there, then `pnpm docs:sync`. */}
+
+# Trusted lists
+
+Every member state of the European Union publishes a list of the trust services it supervises:
+the certificate authorities that issue qualified certificates, the timestamp authorities, and
+when each of them was granted that status. The European Commission publishes the list of those
+lists. `@embedpdf/core-trust-lists` reads them, checks who signed each one, and answers
+[`trust`](/docs/engine/forms/signatures#whom-you-trust) with the services on them:
+
+```ts
+import { combineTrust, validateSignatures } from '@embedpdf/core-signature';
+import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
+
+const [result] = await validateSignatures(doc, { trust });
+result.trust; // 'trusted'
+result.trustedThrough;
+// { kind: 'eu-trusted-list', name: 'SK ID Solutions AS (EU trusted list, EE)',
+//   country: 'EE', provider: 'SK ID Solutions AS', service: 'EID-SK 2016', … }
+```
+
+Nothing is trusted until you add a list: the engine, the plugin and the viewer ship none. A list
+is fetched while your app runs and never comes inside a release, because it changes on any day.
+A release carries only the certificates allowed to sign the list of lists.
+
+## Fetch the lists
+
+The publishers' servers don't let a web page read their lists (they send no CORS header), so a
+page fetches them through a route on your server. `fetch` asks for a list by its name, never by
+an address:
+
+```ts
+async function fetchTrustList(list: string): Promise<Uint8Array> {
+  const response = await fetch(`/api/trust-list/${list}`);
+  if (!response.ok) throw new Error(`${list}: ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+```
+
+The names are `eu/list-of-lists`, a country's list such as `eu/DE`, a file the list of lists
+names as an older signer's (`eu/pivot-341`), and each of those with `.sha256` after it, a small
+file that says whether the list changed. Reject when you have nothing: a list that can't be
+fetched is a [gap](#when-a-list-cant-be-used), never a reason to fail the check.
+
+The route, on any server that speaks the Fetch API, here in Next.js at
+`app/api/trust-list/[...list]/route.ts`:
+
+```ts
+import { trustListRoute } from '@embedpdf/core-trust-lists/server';
+
+export const GET = trustListRoute();
+```
+
+It answers the last two parts of the request's path, so it works under any prefix. It decides
+itself where it goes: it takes the addresses from a list of lists whose signature it checked,
+asks only public addresses (also after a redirect), and refuses a name it doesn't know. It
+checks every list it fetches as the page will, keeps the last good one, and fetches again on a
+schedule of its own (`refreshSeconds`, an hour by default), because the publishers' own cache
+headers run from "never keep this" to 180 days.
+
+The route doesn't protect the answer: the page checks every list again, and believes one only
+because of its publisher's signature. Where the bytes came from (your route, a cache, your own
+server) doesn't matter.
+
+**What the route learns.** It sees which lists are asked for, and so which countries the
+signers and timestamp authorities your app checks are from. It never sees a certificate, a
+signature or a document. To keep even that from it, load your countries up front, or all of
+them (`countries`, [below](#which-lists-a-check-loads)).
+
+| Option           | What it is                                                                                  | Default             |
+| :--------------- | :------------------------------------------------------------------------------------------ | :------------------ |
+| `fetch`          | The `fetch` the publishers are called with.                                                 | The global one      |
+| `lookup`         | Resolves a host name, so a name that leads to a private address is refused. `null` takes names at their word. | The runtime's resolver |
+| `maxBytes`       | The largest list it reads.                                                                  | 32 MiB              |
+| `timeoutMs`      | How long a publisher may take.                                                              | 30000               |
+| `refreshSeconds` | How often a list it holds is fetched again.                                                 | 3600                |
+| `publishers`     | More certificates (DER) allowed to sign the list of lists, see [Publishers](#publishers).   | None                |
+| `cache`          | Where it keeps the lists, for a server with several processes: `{ get(key), set(key, bytes) }`. | In memory       |
+
+It answers `200` with the list (or the digest as text), and otherwise JSON `{ reason, message }`:
+`400` for a name it doesn't know, `404` for a country the list of lists doesn't name, `502` when
+a publisher answered with an error or with a list that fails its check, and `504` when it didn't
+answer.
+
+## Which lists a check loads
+
+A check loads the list of lists and the few national lists the signature needs, not all 31:
+
+| What is looked up                  | Whose list                                               |
+| :--------------------------------- | :------------------------------------------------------- |
+| The certificate that signed        | The country in the name of the certificate's _issuer_    |
+| A timestamp authority's            | The country in the authority's _own_ name                |
+
+So a signature from Estonia with a timestamp from France loads `eu/EE` and `eu/FR`. That is the
+EU's own procedure (ETSI TS 119 615). Certificates write Greece as `GR` and the United Kingdom
+as `GB`; the lists write `EL` and `UK`, and a check asks for those.
+
+`countries` changes what is loaded:
+
+```ts
+euTrustedLists({ fetch: fetchTrustList, countries: ['EE', 'LV', 'LT'] });
+euTrustedLists({ fetch: fetchTrustList, countries: 'all' });
+```
+
+| `countries`         | What is loaded                                                                                        |
+| :------------------ | :---------------------------------------------------------------------------------------------------- |
+| `'needed'`          | The default: the lists each check needs, when it needs them.                                         |
+| A list of countries | Those, on the first check, and nothing else. A signer from another country reads `'unknown'`, with a `'not-loaded'` gap that names its list. |
+| `'all'`             | Every list, on the first check: about 33 MB the first time, and after that only the lists that change. |
+
+Nothing loads before the first signature is checked. The code that reads lists is fetched then
+too, so a page that never checks a signature doesn't download it.
+
+## Fresh lists
+
+A list says when it was issued and when it will be replaced at the latest: up to six months
+later. A newer one can come on any day before that. So there are two clocks:
+
+- **A kept list is checked for a newer one** every `refreshSeconds`, once a day by default. The
+  `.sha256` file says whether it changed, so most of these fetch a few bytes. A check that
+  finds a list due waits for the refresh.
+- **A list past its next update is a gap.** Once a refresh was tried and failed, its services
+  don't count, and a signer only it could vouch for reads `'unknown'`, with
+  `'source-out-of-date'`. A list that was fine and can't be refreshed keeps working until then:
+  the last good one is never thrown away for a failed fetch.
+
+`outOfDateAllowed: true` keeps a national list past its next update for one case: a signature
+whose time a trusted timestamp proves, and that time lies before that next update. The verdict
+lists the list in `trustGaps` as `'out-of-date'`. It never counts for the time the PDF claims,
+or for a signature judged at the present time. The list of lists past its next update is always
+a gap, as the EU's procedure says.
+
+**A list never goes back.** Every list has a number that only goes up. A list with a lower
+number than one already kept is refused, and the kept one stays. That needs a cache that
+outlives the page.
+
+### The cache
+
+`cache` keeps the lists between visits, so a page doesn't fetch 6 MB for Germany every time:
+
+```ts
+import { indexedDbTrustListCache } from '@embedpdf/core-trust-lists';
+
+const trust = euTrustedLists({
+  fetch: fetchTrustList,
+  cache: indexedDbTrustListCache(),
+});
+```
+
+`indexedDbTrustListCache(name?)` keeps them in the browser, in the IndexedDB database `name`
+(`'embedpdf-trust-lists'` by default). `memoryTrustListCache()` keeps them for as long as the
+page is open, and is the default. A cache of your own has two members:
+
+```ts
+import type { TrustListCache, TrustListCopy } from '@embedpdf/core-trust-lists';
+
+const cache: TrustListCache = {
+  read: async (list) => (await store.get(list)) ?? null,
+  keepNewer: (copy) => store.transaction(async (held) => {
+    const kept = held.get(copy.list);
+    if (kept && isNewer(kept, copy)) return kept;
+    held.put(copy.list, copy);
+    return copy;
+  }),
+};
+```
+
+`keepNewer(copy)` keeps the newer of the copy it holds and the one it is given, in one step, and
+resolves with the one it kept. One step matters: two tabs that each read the old number and then
+write would let the later write win, whichever list is newer. In IndexedDB that step is one
+`readwrite` transaction. A copy is newer when its `sequence` is higher, then when its `issuedAt`
+is later, then when its `refreshedAt` is.
+
+| `TrustListCopy` | What it is                                                         |
+| :-------------- | :----------------------------------------------------------------- |
+| `list`          | The list's name, such as `'eu/DE'`.                                |
+| `bytes`         | The list, as it was fetched. It is checked again each time it is used. |
+| `sequence`      | The list's own number. `null` when it has none.                    |
+| `issuedAt`      | When the list was issued (ISO 8601).                               |
+| `refreshedAt`   | When it was last fetched and found current (ISO 8601).             |
+
+**What none of this can do.** A valid signature doesn't say that a newer list exists. A route
+can keep serving a list that hasn't run out, and a page that starts with an empty cache can't
+tell. So for up to six months, a provider that was withdrawn can still read as trusted there.
+The cache narrows that to what the page saw before. The verdict says how fresh its list is
+(`issuedAt` and `refreshedAt` on `trustedThrough`), so an app that cares can set its own limit.
+
+## What counts as trusted
+
+A list names services, and each service has dated records: what it is, what it is for, and its
+status from a given time. Each record becomes one trusted certificate, for its own period:
+
+- **A service that issues qualified certificates** (`CA/QC`) vouches for signers in a record
+  whose status is granted and that says the service is for signatures or for seals. A record
+  that is only for website certificates vouches for nobody here.
+- **A record from before July 1 2016**, when that rule didn't exist yet, counts for signatures
+  without saying what it is for, unless its status says supervision or accreditation ended or
+  was revoked. A signature judged after that moment needs the record in force then to say
+  signatures or seals, also when its certificate was issued before.
+- **A qualified timestamp service** (`TSA/QTST`) vouches for timestamp authorities, in a record
+  whose status is granted. A certificate service counts for timestamps only with an entry of its
+  own.
+- **The other kinds of service** a country lists vouch for nobody.
+
+The time a record's status started, up to the next record, is the period in which its
+certificate counts. A signature is judged at its [timestamp](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at)
+when it has a trusted one, so a provider withdrawn since still vouches for a signature it made
+while it was granted.
+
+- **A listed certificate can be the timestamp authority's own.** The EU's procedure counts it
+  when its name and its key are the entry's, also when the bytes differ, as for a certificate
+  issued again with the same key. That match is made here and nowhere else: a certificate you
+  list yourself with `trustedCertificates()` counts only byte for byte.
+- **A record with a restriction this version doesn't read** (a critical extension it doesn't
+  know) vouches for nobody. A signer only it could vouch for reads `'unknown'`, with a
+  `'not-understood'` gap that names the service.
+
+Whether a signature is qualified in EU law is a different question, and a trusted signer
+doesn't answer it.
+
+## What the verdict says
+
+A signer trusted through a list has a `trustedThrough` of the kind `'eu-trusted-list'`:
+
+| Field              | What it is                                                                   |
+| :----------------- | :--------------------------------------------------------------------------- |
+| `name`             | The provider and the country, to show as it is.                              |
+| `country`          | The country of the list, as the lists write it (`'EL'` for Greece).          |
+| `provider`         | The provider's name, in English when the list gives one.                     |
+| `service`          | The service's name, in English when the list gives one.                      |
+| `serviceType`      | What the service is, as the list says it (a URI).                            |
+| `publisherChecked` | Whether this code checked the list's signature. `false` for a [snapshot your server served](#checked-on-your-server). |
+| `issuedAt`         | When the list was issued (ISO 8601).                                         |
+| `refreshedAt`      | When it was last fetched and found current (ISO 8601).                       |
+
+### When a list can't be used
+
+A list that can't be used gives one gap, in `trustGaps`, with a source of the kind `'other'`
+named after it, such as `'EU trusted list (DE)'` or `'EU list of trusted lists'`:
+
+| `reason`           | What happened                                                                            |
+| :----------------- | :--------------------------------------------------------------------------------------- |
+| `'not-loaded'`     | The list couldn't be fetched, or `countries` leaves it out.                              |
+| `'out-of-date'`    | It is past its next update, and no newer one could be fetched.                           |
+| `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it signed it.           |
+| `'not-understood'` | It is signed in a way this version doesn't check, or, for one service, it carries a restriction this version doesn't read. |
+
+A gap for the list of lists stands for every country. A gap for a country's list stands only for
+signers whose list it is. Another source can still vouch, and `trust` is then `'trusted'`, with
+the gap listed.
+
+## Checked on your server
+
+The page can also get lists your server already checked, as data:
+
+```ts
+// On the server, on a schedule
+import { readEuTrustedLists } from '@embedpdf/core-trust-lists/eu';
+import { publisherFetch } from '@embedpdf/core-trust-lists/server';
+
+const snapshot = await readEuTrustedLists({ fetch: publisherFetch() });
+for (const record of snapshot.lists) {
+  await files.write(`trust/${record.list}.json`, JSON.stringify({ version: 1, lists: [record] }));
+}
+```
+
+```ts
+// In the browser
+import { trustList } from '@embedpdf/core-trust-lists';
+
+const trust = trustList((list) => fetch(`/trust/${list}.json`).then((response) => response.json()));
+```
+
+`readEuTrustedLists()` checks each list as `euTrustedLists()` does, and returns what they say as
+a `TrustListSnapshot`: plain JSON, one record for each list. `publisherFetch()` is the fetch the
+route uses, straight from the publishers, for a server. `trustList()` answers `trust` from a
+snapshot, or from a function that returns the snapshot for a list by its name, and takes the
+same `countries`, `refreshSeconds` and `outOfDateAllowed`. Serve one file per list: Germany's is
+2 MB, Cyprus's 21 KB.
+
+A snapshot carries no signature of its own. Serving one, your server vouches for it as it vouches
+for your code, and the verdict says so with `publisherChecked: false`.
+
+| `readEuTrustedLists()` option | What it is                                                      | Default |
+| :---------------------------- | :-------------------------------------------------------------- | :------ |
+| `fetch`                       | Gets a list by its name, as for `euTrustedLists()`.             |         |
+| `countries`                   | `'all'`, or the countries to read.                              | `'all'` |
+| `publishers`                  | More certificates allowed to sign the list of lists.            | None    |
+
+A list that can't be read is left out of `lists`, and named in `failed`, with the same reasons as
+a gap.
+
+## How a list is checked
+
+The law fixes how a list is signed: one signature inside the document, as the last child of its
+root, over the whole document, with one certificate. The check allows that shape and refuses
+everything else:
+
+- exactly one signature, where the law puts it, over the whole document and over its own
+  properties, with the two transforms the law names;
+- the five algorithms the lists use: RSA with SHA-256 or SHA-512, RSA-PSS with SHA-256, and
+  ECDSA with SHA-256 or SHA-512;
+- the key is that of a certificate allowed to sign the list. The certificate inside the document
+  is only compared with it, byte for byte;
+- no document type, no processing instruction, and a comment only before the list or directly
+  under its root. A value is read as its whole text;
+- what the list says is read from the bytes that were checked, by its place in the document.
+
+A list that fails any of these is a gap, never a trusted source. The cryptography is the
+browser's or the runtime's own (WebCrypto), and the package reads the XML itself, with limits on
+size and depth: no XML library is loaded, and the same code runs on a page, in a worker and in
+Node.
+
+### Publishers
+
+The list of lists must be signed by one of the six certificates the European Commission
+published in the Official Journal (C/2026/1944), which the package carries. A country's list
+must be signed by one of the certificates the list of lists gives for that country.
+
+The Commission replaces its certificates by publishing a new set, and keeps the old one working
+for at least 15 days. The list of lists names each set through its "pivot" files, and a check
+follows them, each signed by a certificate the one before it names. So a page with a cache, and
+a route, keep working across a change. A new release of this package carries the new set. Until
+you have it, you can pass the new certificates yourself:
+
+```ts
+euTrustedLists({ fetch: fetchTrustList, publishers: [newCertificate] });
+```
+
+## Try it without the network
+
+`createTestTrustList()` makes a list of lists and national lists, signed with test keys, so your
+tests and examples need no network:
+
+```ts
+import {
+  createTestCertificateAuthority,
+  createTestTimestampAuthority,
+} from '@embedpdf/core-signature';
+import { createTestTrustList, euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+const authority = await createTestCertificateAuthority({ country: 'EE' });
+const timestampAuthority = await createTestTimestampAuthority({ country: 'FR' });
+const lists = await createTestTrustList({
+  services: [
+    {
+      country: 'EE',
+      provider: 'Test provider',
+      type: 'CA/QC',
+      certificate: authority.certificate,
+    },
+    {
+      country: 'FR',
+      provider: 'Test timestamps',
+      type: 'TSA/QTST',
+      certificate: timestampAuthority.certificate,
+    },
+  ],
+});
+
+const trust = euTrustedLists({
+  fetch: lists.fetch,
+  publishers: lists.publishers,
+});
+```
+
+| Service       | What it is                                                                         | Left out                     |
+| :------------ | :--------------------------------------------------------------------------------- | :--------------------------- |
+| `country`     | The list it is on, as the lists write it (`'EL'`, `'UK'`).                         |                              |
+| `provider`    | The provider's name.                                                               |                              |
+| `name`        | The service's name.                                                                | The certificate's name       |
+| `type`        | `'CA/QC'`, `'TSA/QTST'`, or another service type (a URI).                          |                              |
+| `certificate` | The service's certificate (DER).                                                   |                              |
+| `records`     | Its dated records, oldest first: `{ from, status?, for? }`, with `for` naming `'signatures'`, `'seals'` or `'websites'`. | One granted record from 2016-07-01, for signatures and seals |
+
+`country` puts the country in the authority's own name, which is how a check picks the list:
+the signer's issuer's country, and a timestamp authority's own. `lists.fetch` answers the list
+names, `lists.publishers` is the certificate that signed the list of lists, and `lists.files`
+holds every file by its name, to serve from a route of your own.
+
+## Options
+
+| `euTrustedLists()` option | What it is                                                                       | Default            |
+| :------------------------ | :------------------------------------------------------------------------------- | :----------------- |
+| `fetch`                   | Gets a list by its name: `(list) => Promise<Uint8Array>`.                        |                    |
+| `cache`                   | Where lists are kept between checks, see [The cache](#the-cache).                | In memory          |
+| `countries`               | `'needed'`, a list of countries, or `'all'`, see [Which lists](#which-lists-a-check-loads). | `'needed'` |
+| `refreshSeconds`          | How often a kept list is checked for a newer one.                                | 86400              |
+| `outOfDateAllowed`        | Keep a national list past its next update for a time a trusted timestamp proves. | `false`            |
+| `publishers`              | More certificates (DER) allowed to sign the list of lists.                       | None               |
