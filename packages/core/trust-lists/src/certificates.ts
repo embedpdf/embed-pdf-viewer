@@ -302,11 +302,8 @@ function nameKey(name: readonly NameAttribute[]): string {
 }
 
 /**
- * A name as a key that no comparison a path makes is looser than: each attribute's type, and its
- * text with case, accents, characters a comparison may skip (a soft hyphen) and every character
- * that isn't a letter or a digit folded away. A path links names as equal that differ in white
- * space, case or skipped characters, and each of those gives the same key. A value that isn't
- * text is its bytes.
+ * A broad lookup key for Adobe's lists. An index hit only adds a candidate. The core
+ * validator still compares the issuer and subject using its own normalized names.
  */
 function looseNameKey(name: readonly NameAttribute[]): string {
   return name

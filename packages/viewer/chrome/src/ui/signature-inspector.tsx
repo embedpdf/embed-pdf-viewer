@@ -12,8 +12,9 @@
  * overlay so `<Anchored>` can project onto the page.
  *
  * Under the signer's answer: the source that vouches for a trusted signer,
+ * a qualified electronic signature or seal when the EU's lists make it one,
  * each source that couldn't answer, and the certificates from the signer's
- * to the one trusted. After an edit or trust change, the popover shows "Validating…"
+ * to the one trusted. A qualified timestamp says so under its time. After an edit or trust change, the popover shows "Validating…"
  * until the result arrives, or offers a retry if the check fails.
  */
 import { useEffect, useState } from 'react';
@@ -64,6 +65,11 @@ const CRYPTOGRAPHY_KEYS: Record<SignatureVerdict['cryptography'], string> = {
   valid: 'demo.cryptographyValid',
   invalid: 'demo.cryptographyInvalid',
   unsupported: 'demo.cryptographyUnsupported',
+};
+/** The line a qualified signature gets, by its kind. Nothing shows for any other answer. */
+const QUALIFIED_KEYS: Record<'signature' | 'seal', string> = {
+  signature: 'demo.qualifiedSignature',
+  seal: 'demo.qualifiedSeal',
 };
 const TRUST_KEYS: Record<SignatureVerdict['trust'], string> = {
   trusted: 'demo.trustTrusted',
@@ -213,6 +219,11 @@ export function SignatureInspector() {
     return key ? t(key) : '—';
   };
   const modifications = verdict?.modifications.verdict ?? null;
+  const qualification = verdict?.qualification ?? null;
+  const qualifiedKey =
+    qualification?.signature === 'qualified' && qualification.kind
+      ? QUALIFIED_KEYS[qualification.kind]
+      : null;
   // The time an authority vouches for, beside the one the signer claims: toned by whether the
   // token holds and its authority is trusted. The authority's name shows under it when both do.
   const timestamp = verdict?.timestamp ?? null;
@@ -275,6 +286,11 @@ export function SignatureInspector() {
               {timestampAuthority ? (
                 <span className="text-fg-muted block">{timestampAuthority}</span>
               ) : null}
+              {timestamp.qualification?.timestamp === 'qualified' ? (
+                <span className="block text-green-600" data-timestamp-qualified>
+                  {t('demo.qualifiedTimestamp')}
+                </span>
+              ) : null}
             </span>
           </div>
         ) : null}
@@ -303,6 +319,14 @@ export function SignatureInspector() {
             ) : null}
           </span>
         </div>
+        {qualifiedKey ? (
+          <p
+            className="text-end text-xs text-green-600"
+            data-signature-qualified={verdict!.qualification!.kind}
+          >
+            {t(qualifiedKey)}
+          </p>
+        ) : null}
         {(verdict?.trustGaps ?? []).map((gap, index) => (
           <p key={index} className="text-xs text-amber-600" data-signature-trust-gap>
             {t('demo.trustGap', { params: { source: gap.source.name } })}

@@ -58,6 +58,7 @@
     "@cloudpdf/contract": "workspace:*",
     "@embedpdf/core-fonts": "workspace:*",
     "@embedpdf/core-signature": "workspace:*",
+    "@embedpdf/core-trust-lists": "workspace:*",
     "@embedpdf/default-fallback-fonts": "workspace:*",
     "@embedpdf/engine-core": "workspace:*",
     "@embedpdf/engine-runtime": "workspace:*",

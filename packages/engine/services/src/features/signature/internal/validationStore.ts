@@ -3,9 +3,10 @@ import {
   EngineErrorCode,
   VALIDATION_INFO_KINDS,
   type ValidationInfo,
+  type ValidationInfoCounts,
   type ValidationInfoKind,
 } from '@embedpdf/engine-core/runtime';
-import { NULL_PTR, type PdfRuntimeModule, type Ptr } from '@embedpdf/engine-runtime';
+import type { PdfRuntimeModule, Ptr } from '@embedpdf/engine-runtime';
 
 import { withScratch } from '../../../runtime/memory/scratch';
 
@@ -17,37 +18,86 @@ const KIND_CODE: Record<ValidationInfoKind, number> = {
 };
 
 /**
- * Every entry of the document's security store, as stored: each kind's list,
- * then what only the store's index names, each stream once. It reads
- * `docPtr` as it is now, an entry added and not yet saved included.
+ * The most entries of one kind read from a document's security store. Real stores hold a few
+ * dozen. Each entry is found by walking the store from its start, so reading them all grows with
+ * the square of their count. A partial read could miss a withdrawal or let a write add an
+ * entry the document already holds.
  */
-export function readValidationStore(runtime: PdfRuntimeModule, docPtr: Ptr): ValidationInfo {
-  const out: ValidationInfo = { certificates: [], ocspResponses: [], crls: [] };
-  for (const kind of VALIDATION_INFO_KINDS) out[kind] = readKind(runtime, docPtr, kind);
-  return out;
+const MAX_ENTRIES_PER_KIND = 2000;
+
+/** The same limit applies to what the document holds and what a write would leave in it. */
+export function checkStoreCount(kind: ValidationInfoKind, count: number): void {
+  if (count > MAX_ENTRIES_PER_KIND) {
+    throw new EngineError(
+      EngineErrorCode.PayloadTooLarge,
+      `the document's security store exceeds the limit of ${MAX_ENTRIES_PER_KIND} entries for ${kind}`,
+      { details: { limit: kind, max: MAX_ENTRIES_PER_KIND, value: count } },
+    );
+  }
 }
 
-function readKind(runtime: PdfRuntimeModule, docPtr: Ptr, kind: ValidationInfoKind): Uint8Array[] {
+/** The buffer a read starts with: it holds any certificate and most answers whole. */
+const FIRST_BUFFER_BYTES = 64 * 1024;
+
+/**
+ * Every entry of the document's security store, as stored: each kind's list,
+ * then what only the store's index names, each stream once. Count every kind before decoding
+ * any entries. The counts include streams that cannot be decoded, since a write leaves them
+ * in the store too.
+ */
+export function readValidationStore(
+  runtime: PdfRuntimeModule,
+  docPtr: Ptr,
+): {
+  entries: ValidationInfo;
+  counts: ValidationInfoCounts;
+} {
+  const counts: ValidationInfoCounts = { certificates: 0, ocspResponses: 0, crls: 0 };
+  for (const kind of VALIDATION_INFO_KINDS) {
+    counts[kind] = runtime.fn.EPDFDss_GetCount(docPtr, KIND_CODE[kind]);
+    checkStoreCount(kind, counts[kind]);
+  }
+  const entries: ValidationInfo = { certificates: [], ocspResponses: [], crls: [] };
+  for (const kind of VALIDATION_INFO_KINDS) {
+    if (counts[kind] > 0) entries[kind] = readKind(runtime, docPtr, kind, counts[kind]);
+  }
+  return { entries, counts };
+}
+
+function readKind(
+  runtime: PdfRuntimeModule,
+  docPtr: Ptr,
+  kind: ValidationInfoKind,
+  count: number,
+): Uint8Array[] {
   const { fn, mem } = runtime;
-  const count = fn.EPDFDss_GetCount(docPtr, KIND_CODE[kind]);
   const entries: Uint8Array[] = [];
-  for (let index = 0; index < count; index++) {
-    const length = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, NULL_PTR, 0);
-    // A stream whose data can't be decoded reads as nothing: there is no entry to hand on.
-    if (length <= 0) continue;
-    entries.push(
-      withScratch(mem, length, (buffer) => {
-        const written = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, length);
+  let capacity = FIRST_BUFFER_BYTES;
+  let buffer: Ptr | null = mem.alloc(capacity);
+  try {
+    for (let index = 0; index < count; index++) {
+      // An entry that fits is read in one call: the store is walked once, the entry decoded once.
+      const length = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, capacity);
+      // A stream whose data can't be decoded reads as nothing: there is no entry to hand on.
+      if (length <= 0) continue;
+      if (length > capacity) {
+        mem.free(buffer);
+        buffer = null;
+        capacity = length;
+        buffer = mem.alloc(capacity);
+        const written = fn.EPDFDss_GetData(docPtr, KIND_CODE[kind], index, buffer, capacity);
         if (written !== length) {
           throw new EngineError(
             EngineErrorCode.Unknown,
             `failed to read entry ${index} of the document's ${kind}`,
           );
         }
-        // A copy: the scratch buffer is freed when this returns.
-        return new Uint8Array(mem.readBytes(buffer, length));
-      }),
-    );
+      }
+      // A copy: the buffer is reused and freed.
+      entries.push(new Uint8Array(mem.readBytes(buffer, length)));
+    }
+  } finally {
+    if (buffer !== null) mem.free(buffer);
   }
   return entries;
 }

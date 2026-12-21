@@ -81,7 +81,7 @@ export async function addValidationInfo(
   await doc.signatures.addValidationInfo({});
 
   const snapshot = await doc.signatures.list();
-  const pool = await readValidationPool(doc);
+  const pool = await readValidationPool(doc, 'collect');
   const readings: Reading[] = [];
   for (const signature of snapshot.signatures) {
     if (signature.signed) readings.push(await read(doc, snapshot, signature, pool));
@@ -141,7 +141,7 @@ export async function addValidationInfo(
   }
   // A reader sees the store before the CMS, and none of the unused answers or certificates
   // we fetched. A port can offer different anchors once it sees the proposed certificates.
-  const proposed = await readValidationPool(doc);
+  const proposed = await readValidationPool(doc, 'collect');
   for (const der of store.certificates.values()) proposed.addCertificate(der);
   for (const der of store.ocspResponses.values()) proposed.addAnswer('ocsp', der);
   for (const der of store.crls.values()) proposed.addAnswer('crl', der);

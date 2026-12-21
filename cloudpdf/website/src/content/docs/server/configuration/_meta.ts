@@ -6,6 +6,7 @@ export default {
   imports: 'Imports',
   fonts: 'Fonts',
   modules: 'Modules',
+  'trust-lists': 'Trusted lists',
   authentication: 'Authentication',
   adapters: 'CDN, KMS & secrets',
 };

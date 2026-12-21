@@ -466,10 +466,13 @@ The plugin checks the signatures when the document opens, and again after every 
 detailed report of what changed since a signature, rule by rule, use `signature.analyzeChanges()`.
 
 `'valid'` means the signer's certificate is within its dates and leads to one you trust.
-Whether it was withdrawn is in `verdict.revocation`: `'good'`, `'revoked'` or `'unknown'`, read
-from the answers the file holds. Proof of a withdrawal makes the summary `'invalid'`, and
-`'unknown'` never changes it. The plugin asks nobody when it checks, so opening a document
-doesn't tell a certificate authority who is reading it.
+Check `verdict.revocation` for `'good'`, `'revoked'` or `'unknown'`. Proof of a withdrawal makes
+the summary `'invalid'`. A missing answer leaves it unchanged.
+
+By default, the plugin uses the revocation evidence in the file. Set `validationRevocation`
+to a source such as `httpRevocationSource({ url: '/api/revocation' })` to fetch missing
+evidence during checks, including on open. The source can learn which certificates you
+check. These lookups leave the PDF unchanged.
 
 ### Whom you trust
 
@@ -506,22 +509,30 @@ verdict.trustGaps; // the sources that couldn't answer
   the second.
 - **A source that fails doesn't fail the check.** The verdicts still come, with the source in
   `trustGaps`, and the answer may change once it is back.
-- **Edits and changes to `trust` trigger a new check.** The plugin marks results pending
-  immediately, even when the first check failed. Rapid edits share one check after a short
-  pause. Changing `trust` checks again at once. A manual `validate()` still resolves for its
-  caller, but only a check of the current document and trust can publish verdicts or fire
-  `onValidated`. Keep previous verdicts hidden while `hasPendingVerdicts()` is true.
+- **Edits mark results pending immediately.** Rapid edits share one check after a short
+  pause. Changing `trust` or `validationRevocation` checks again at once. A manual
+  `validate()` still resolves for its caller, but only a check of the current document and
+  settings can publish verdicts or fire `onValidated`. Keep previous verdicts hidden while
+  `hasPendingVerdicts()` is true.
 - **Retry a failed check.** If the validator fails with no current verdicts,
   `hasValidationFailed()` becomes true. Keep old results hidden and offer `validate()` again.
   A successful check clears both flags. An unavailable trust source produces a gap and a
   verdict, so it does not set the failure flag.
 
+### The whole document
+
+Use `signature.getDocumentVerdict()` for one status across all signatures and timestamps.
+It returns `null` before the first check or when nothing is signed.
+
 ```ts
-const shown = signature.hasValidationFailed()
+const verdict = signature.getDocumentVerdict();
+const label = signature.hasValidationFailed()
   ? 'Validation failed'
   : signature.hasPendingVerdicts()
     ? 'Checking…'
-    : verdict.summary;
+    : verdict?.invalidationPredicted
+      ? 'Invalid on save'
+      : verdict?.shownSummary;
 ```
 
 ### Who signed
@@ -616,19 +627,8 @@ plugin warns you the moment a change would do that, as Acrobat does:
 
 <Snippet name="forms/break-warning" />
 
-The event fires once, when the change is made. To say the same next to the signature for as long
-as the change stays, read its verdict:
-
-```ts
-const showWarning = verdict.invalidationPredicted;
-```
-
-It comes from the verdict's two answers: `summary` is what the downloaded file will say, and
-`persistedSummary` is what the file said when it was opened. When only `summary` is `'invalid'`,
-the signature still holds in the file, the changes made in the viewer would break it, and
-`invalidationPredicted` is `true`. A signature that is `'invalid'` in both was already invalid
-when the file was opened: no change is to blame, `invalidationPredicted` is `false`, and the
-event doesn't fire for it.
+The event fires once. To keep the warning visible until the user undoes the edit, read
+`invalidationPredicted` on the [signature or document verdict](/docs/engine/forms/signatures#before-you-save).
 
 `signature.getProtection()` tells you what the document's signatures allow, before anyone tries. A
 signer who wants to rule out more, such as comments, certifies the document to allow form filling
@@ -693,6 +693,7 @@ Everything `useSignature()` gives you.
 | `validateField(field)`                                    | Checks one signed field and resolves its verdict                                                                                          |
 | `addValidationInfo(field?)`                               | Asks whether a signed field's certificates were good at its timestamp, stores the answers in the file, and adds a document timestamp when `documentTimestamp` is set. Without `field`, for every signature. Resolves `{ added, documentTimestamp }`. [Whether it can be checked for years](#whether-it-can-be-checked-for-years) |
 | `getVerdict(field)`, `listVerdicts()`                     | One signed field's verdict from the last check, or every verdict; `null` before the first check. [Check the signatures](#check-the-signatures) |
+| `getDocumentVerdict()`                                    | The [whole document's verdict](#the-whole-document) from the last check |
 | `hasPendingVerdicts()`                                    | Whether the document or trust changed and a current result is still needed. [Whom you trust](#whom-you-trust) |
 | `hasValidationFailed()`                                   | Whether a check failed with no current verdicts. Call `validate()` to retry. [Whom you trust](#whom-you-trust) |
 | `getSignature(field)`                                     | One signature field's facts, signed or not, such as `fieldName`, `signed` and `signer`, or `null`                                         |
@@ -719,6 +720,7 @@ cancel it.
 | Field        | What it is                                                                                              | Read once           |
 | :----------- | :------------------------------------------------------------------------------------------------------ | :------------------ |
 | `signatures` | The signed fields, in document order, each with its `verdict` once checked                              | `listSignatures()`  |
+| `documentVerdict` | The [whole document's verdict](#the-whole-document) or `null` | `getDocumentVerdict()` |
 | `protection` | What the document's signatures allow, or `null` before they're read                                     | `getProtection()`   |
 | `target`     | The field the next mark goes to, or `null`                                                              | `getTarget()`       |
 | `busy`       | Whether a signing or a fill is running                                                                  | `isBusy()`          |
@@ -737,7 +739,8 @@ Set them when you register the plugin, and change them while the app runs with
 | :------------- | :--------------------------------------------------------------------- | :------------------------------ |
 | `signingKey`   | The signer, or a function that returns one when someone signs          | none                            |
 | `timestampAuthority` | The timestamp authority: every signature the plugin seals carries its timestamp | none           |
-| `revocation`   | Where revocation answers come from: every signature the plugin seals gets its validation data right after. Needs `trust` | none |
+| `revocation`   | Fetch and store validation data when signing or calling `addValidationInfo()`. Needs `trust` | none |
+| `validationRevocation` | Fetch missing issuer certificates and revocation answers when checking signatures. Needs `trust` | none |
 | `documentTimestamp` | Add a document timestamp after the validation data. Needs `timestampAuthority` | `false`           |
 | `mode`         | What a mark does in a field: `'sign'`, `'visual'`, `'finish'` or `'ask'` | `'sign'` with a key, else `'visual'` |
 | `trust`        | The certificates you trust: for checking signatures, and for the timestamps you seal | none              |
@@ -752,7 +755,7 @@ Set them when you register the plugin, and change them while the app runs with
 | :------------------------ | :--------------------------------------------------- | :-------------------------- |
 | `onSigned`                | A field was signed, whoever signed it                | `field`, `result`, `origin` |
 | `onFilled`, `onCleared`   | A mark was drawn into a field, or put into an image field; or removed | `field`                     |
-| `onValidated`             | Current signature verdicts were published             | `verdicts`                  |
+| `onValidated`             | Current signature verdicts were published             | `verdicts`, `documentVerdict` |
 | `onProtectionChanged`     | What the signatures allow changed                    | `protection`                |
 | `onInvalidationPredicted` | A change would break a signature once saved          | `field`, `detail`           |
 | `onTargetChanged`         | A field became the target, or the target was cleared | `field` (`null` when cleared) |
@@ -785,10 +788,8 @@ one the user may sign is still unsigned.
 
 ### Which bytes are checked
 
-The plugin checks the document as it is in the viewer, with changes that haven't been downloaded yet,
-so the verdict is the one the downloaded file will get. `validate({ until: 'persisted' })` checks the
-file as it was opened. Either way, `verdict.persistedSummary` is the summary of the file as it was
-opened: see [Warn before an edit breaks a signature](#warn-before-an-edit-breaks-a-signature).
+By default, `validate()` includes unsaved changes. Use `validate({ until: 'persisted' })`
+to check the file as opened. This leaves warnings about unsaved edits in place.
 
 ### The signed bytes
 

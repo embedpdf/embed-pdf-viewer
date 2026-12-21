@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { reload } from '@embedpdf/core';
-import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, SignatureVerdict } from '@embedpdf/core-signature';
 import type {
   DocumentEvent,
   EventOrigin,
@@ -63,7 +63,13 @@ describe('session transitions', () => {
     const state = initialSignatureModel();
     expect(setBusy(state, false)).toBe(state);
     expect(setTarget(state, null)).toBe(state);
-    expect(setVerdicts(state, null)).toBe(state);
+    expect(setVerdicts(state, null, null)).toBe(state);
+    // The whole document's verdict is part of what was published.
+    const judged = [verdict(0, 'valid')];
+    const published = setVerdicts(state, judged, null);
+    expect(setVerdicts(published, judged, null)).toBe(published);
+    const document = { summary: 'valid' } as unknown as DocumentVerdict;
+    expect(setVerdicts(published, judged, document).documentVerdict).toBe(document);
     const targeted = setTarget(state, field);
     expect(targeted.target).toBe(field);
     // The same field by another ref object is no change.

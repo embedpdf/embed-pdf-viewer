@@ -6,35 +6,40 @@ Trusted lists for EmbedPDF's signature checks: the European Union's own lists an
 
 ## Trusted lists
 
-Every member state of the European Union publishes a list of the trust services it supervises:
-the certificate authorities that issue qualified certificates, the timestamp authorities, and
-when each of them was granted that status. The European Commission publishes the list of those
-lists. `@embedpdf/core-trust-lists` reads them, checks who signed each one, and answers
-[`trust`](https://www.embedpdf.com/docs/engine/forms/signatures#whom-you-trust) with the services on them:
+Use `@embedpdf/core-trust-lists` to check signers and timestamp authorities against the
+European Union's trusted lists or [Adobe's lists](https://www.embedpdf.com/docs/engine/forms/trust-lists#adobes-lists). This is opt-in. The viewer and engine make no list requests
+until you configure a trust source.
 
-```ts
-import { combineTrust, validateSignatures } from '@embedpdf/core-signature';
-import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
-
-const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
-
-const [result] = await validateSignatures(doc, { trust });
-result.trust; // 'trusted'
-result.trustedThrough;
-// { kind: 'eu-trusted-list', name: 'SK ID Solutions AS (EU trusted list, EE)',
-//   country: 'EE', provider: 'SK ID Solutions AS', service: 'EID-SK 2016', … }
+```sh
+npm install @embedpdf/core-trust-lists @embedpdf/core-signature
 ```
 
-It reads the two lists Acrobat trusts as well, which Adobe publishes: see
-[Adobe's lists](https://www.embedpdf.com/docs/engine/forms/trust-lists#adobes-lists).
+In a browser, point `fetch` at [a route on your server](https://www.embedpdf.com/docs/engine/forms/trust-lists#fetch-the-lists). Create the trust
+source once and reuse it across documents so it can keep verified lists between checks.
 
-Nothing is trusted until you add a list: the engine, the plugin and the viewer ship none. A list
-is fetched while your app runs and never comes inside a release, because it changes on any day.
-A release carries only the certificates allowed to sign the lists.
+```ts
+import { validateSignatures } from '@embedpdf/core-signature';
+import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+async function fetchTrustList(list: string): Promise<Uint8Array> {
+  const response = await fetch(`/api/trust-list/${list}`);
+  if (!response.ok) throw new Error(`${list}: ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+const trust = euTrustedLists({ fetch: fetchTrustList });
+for (const result of await validateSignatures(doc, { trust })) {
+  console.log(result.trust, result.trustedThrough, result.trustGaps);
+}
+```
+
+To keep your own certificates as well, pass [`combineTrust(own, trust)`](https://www.embedpdf.com/docs/engine/forms/signatures#several-sources)
+from `@embedpdf/core-signature`. You can also [check the lists on your server](https://www.embedpdf.com/docs/engine/forms/trust-lists#checked-on-your-server)
+and send the browser a snapshot.
 
 ## Documentation
 
-- [Trusted lists](https://www.embedpdf.com/docs/engine/forms/trust-lists): Trust the signers and timestamp authorities the European Union's member states supervise, and those Adobe lists for Acrobat, from the lists they publish, checked where they come from, kept fresh, and loaded only for what a signature needs.
+- [Trusted lists](https://www.embedpdf.com/docs/engine/forms/trust-lists): Use EU or Adobe trust lists to check PDF signatures and handle unavailable or expired lists.
 
 ## License
 

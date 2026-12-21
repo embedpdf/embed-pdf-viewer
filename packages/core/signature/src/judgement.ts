@@ -13,7 +13,13 @@ import type {
 import type * as pkijs from 'pkijs';
 
 import { bytesEqual } from './cms/engine';
-import { CmsError, parseCmsInternal, type ParsedCms, type ParsedCmsInternal } from './cms/parse';
+import {
+  certDer,
+  CmsError,
+  parseCmsInternal,
+  type ParsedCms,
+  type ParsedCmsInternal,
+} from './cms/parse';
 import { verifyCmsSignature, type CryptographyVerdict } from './cms/verify';
 import { checkTimestampToken, signatureValueOf, type TimestampCheck } from './cms/verify-timestamp';
 import type {
@@ -22,11 +28,18 @@ import type {
   ProvenTime,
   RevocationVerdict,
 } from './long-term';
-import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
+import {
+  qualificationFor,
+  type TrustProblem,
+  type TrustSource,
+  type TrustSourceGap,
+} from './anchors';
+import { timestampQualificationOf, type TimestampQualification } from './qualification';
 import { pathsRevocation, summarizeRevocation, type ValidationPool } from './revocation/pool';
 import { certificateCommonName } from './signers/self-signed';
 import {
   appliedValidationTime,
+  beyondLimits,
   timeOf,
   validateChainAmong,
   validateTimestampAuthority,
@@ -63,79 +76,70 @@ export async function judge(
   trustCheck: object,
 ): Promise<Judged> {
   const earliest = requested.kind === 'earliest-timestamp';
-  /** The document timestamps trusted so far, with the revision each one sealed. */
   const proven: ProvenDocumentTimestamp[] = [];
-  /** The earliest trusted document timestamp added after `revisionIndex`. */
-  const coveredBy = (revisionIndex: number | null): ProvenDocumentTimestamp | null => {
-    if (!earliest || revisionIndex === null) return null;
-    return proven
-      .filter((stamp) => stamp.revisionIndex > revisionIndex)
-      .reduce<ProvenDocumentTimestamp | null>(
-        (first, stamp) => (!first || stamp.genTime < first.genTime ? stamp : first),
-        null,
-      );
-  };
-
-  // Document timestamps first, from the last one back: a later one vouches for an earlier one's
-  // authority, and the last has nothing after it.
+  // A timestamp on a signature covers its value. Only a verified, certificate-bound
+  // signature can extend that proof to the revision bytes before its /Contents.
+  const proofs: { time: ProvenTime; revision: number; prefix: number }[] = [];
   const judgements = new Map<Reading, Judgement>();
-  const documentTimestamps = readings
-    .filter((reading) => reading.kind === 'timestamp')
-    .sort((a, b) => (b.signature.revisionIndex ?? -1) - (a.signature.revisionIndex ?? -1));
-  for (const reading of documentTimestamps) {
-    const covered = coveredBy(reading.signature.revisionIndex);
-    const at = covered ? timestampTime(covered.genTime) : NOW;
-    const token = reading.token
-      ? await judgeToken(reading.token, trust, at, pool, trustCheck)
-      : null;
-    const timestamp = token?.verdict ?? null;
-    const revisionIndex = reading.signature.revisionIndex;
-    const time = token && reading.integrity === 'valid' ? provenTimeOf(token) : null;
-    if (time && revisionIndex !== null) proven.push({ ...time, revisionIndex });
-    judgements.set(reading, {
-      trust: timestamp?.trust ?? 'unknown',
-      trustReason: timestamp?.trustReason ?? undefined,
-      trustProblem: timestamp ? timestamp.trustProblem : 'other',
-      trustedThrough: timestamp?.trustedThrough ?? null,
-      trustGaps: timestamp ? [...timestamp.trustGaps] : [],
-      validationTime: at,
-      path: token?.path ?? null,
-      held: token?.held ?? [],
-      revocation: timestamp?.revocation ?? 'unknown',
-      revocationAnswered: timestamp?.revocationAnswered ?? false,
-      revocationReason: timestamp?.revocationReason ?? undefined,
-      timestamp,
-      reliesOn: time,
-      // A sound token over these bytes whose authority isn't trusted proves no time to you.
-      withoutTime:
-        timestamp && reading.integrity === 'valid' && timestamp.cryptography === 'valid'
-          ? 'untrusted'
-          : 'no-timestamp',
-      timestampPath: null,
-      timestampHeld: [],
-      withoutIssuer: token?.withoutIssuer ? [token.withoutIssuer] : [],
-    });
-  }
+  const newestFirst = [...readings].sort(
+    (a, b) => (b.signature.revisionIndex ?? -1) - (a.signature.revisionIndex ?? -1),
+  );
+  for (const reading of newestFirst) {
+    const { revisionIndex, byteRange } = reading.signature;
+    let covered: ProvenTime | null = null;
+    if (earliest && revisionIndex !== null && byteRange) {
+      const end = byteRange[2] + byteRange[3];
+      for (const proof of proofs) {
+        if (proof.revision <= revisionIndex || proof.prefix < end) continue;
+        if (!covered || proof.time.genTime < covered.genTime) covered = proof.time;
+      }
+    }
+    if (reading.kind === 'timestamp') {
+      const at = covered ? timestampTime(covered.genTime) : NOW;
+      const token = reading.token
+        ? await judgeToken(reading.token, trust, covered, pool, trustCheck)
+        : null;
+      const timestamp = token?.verdict ?? null;
+      const time = token && reading.integrity === 'valid' ? provenTimeOf(token) : null;
+      if (time && revisionIndex !== null && byteRange && byteRange[0] === 0) {
+        proven.push({ ...time, revisionIndex });
+        proofs.push({ time, revision: revisionIndex, prefix: byteRange[1] });
+      }
+      judgements.set(reading, {
+        trust: timestamp?.trust ?? 'unknown',
+        trustReason: timestamp?.trustReason ?? undefined,
+        trustProblem: timestamp ? timestamp.trustProblem : 'other',
+        trustedThrough: timestamp?.trustedThrough ?? null,
+        trustGaps: timestamp ? [...timestamp.trustGaps] : [],
+        validationTime: at,
+        path: token?.path ?? null,
+        held: token?.held ?? [],
+        revocation: timestamp?.revocation ?? 'unknown',
+        revocationAnswered: timestamp?.revocationAnswered ?? false,
+        revocationReason: timestamp?.revocationReason ?? undefined,
+        timestamp,
+        reliesOn: time,
+        // A sound token over these bytes whose authority isn't trusted proves no time to you.
+        withoutTime:
+          timestamp && reading.integrity === 'valid' && timestamp.cryptography === 'valid'
+            ? 'untrusted'
+            : 'no-timestamp',
+        timestampPath: null,
+        timestampHeld: [],
+        withoutIssuer: token?.withoutIssuer ? [token.withoutIssuer] : [],
+      });
+      continue;
+    }
 
-  for (const reading of readings) {
-    if (reading.kind === 'timestamp') continue;
-    const covered = coveredBy(reading.signature.revisionIndex);
     const tokens: JudgedToken[] = [];
     for (const check of reading.tokens) {
       tokens.push(
-        await judgeToken(
-          check,
-          trust,
-          covered ? timestampTime(covered.genTime) : NOW,
-          pool,
-          trustCheck,
-          reading.internal?.certificates,
-        ),
+        await judgeToken(check, trust, covered, pool, trustCheck, reading.internal?.certificates),
       );
     }
     const own = earliestValid(tokens);
     const timestamp = (own ?? tokens[0])?.verdict ?? null;
-    // The earlier of the signature's own timestamp and a document timestamp added after it.
+    // A signature's own timestamp or the earliest proof covering its entire revision.
     const ownTime = own ? provenTimeOf(own) : null;
     const reliesOn = earliest
       ? ownTime && covered
@@ -149,18 +153,29 @@ export async function judge(
         ? timestampTime(reliesOn.genTime)
         : NOW
       : appliedValidationTime(requested as ValidationTime);
-    // A document's certification is judged for what a certifier is trusted for.
-    const use = reading.certification ? 'certification' : 'signatures';
-    const chain: ChainJudgement = reading.internal
-      ? await validateChainAmong(reading.internal, trust, at, pool.certificates, trustCheck, use)
-      : // Nothing to judge: the signature's certificates can't be read.
-        { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
+    let chain: ChainJudgement;
+    if (pool.storeLimit !== null) {
+      chain = beyondLimits(pool.storeLimit);
+    } else if (reading.internal) {
+      chain = await validateChainAmong(
+        reading.internal,
+        trust,
+        at,
+        pool.certificates,
+        pool.checks,
+        trustCheck,
+        reading.certification ? 'certification' : 'signatures',
+      );
+    } else {
+      // Nothing to judge: the signature's certificates can't be read.
+      chain = { status: 'unknown', problem: 'other', trustedThrough: null, gaps: [], paths: [] };
+    }
     // Asked along every path that holds, also for a signer refused for its own certificate.
     const revocation =
       chain.paths.length > 0
         ? revocationOf(await pathsRevocation(pool, chain.paths, timeOf(at)), at)
-        : { status: 'unknown' as const, answered: false, reason: NO_ISSUER };
-    judgements.set(reading, {
+        : { status: 'unknown' as const, answered: false, reason: pool.storeLimit ?? NO_ISSUER };
+    const judgement: Judgement = {
       trust: chain.status,
       trustReason: chain.reason,
       trustProblem: chain.problem,
@@ -181,9 +196,62 @@ export async function judge(
         ...(chain.withoutIssuer ? [chain.withoutIssuer] : []),
         ...tokens.flatMap((token) => (token.withoutIssuer ? [token.withoutIssuer] : [])),
       ],
-    });
+    };
+    judgements.set(reading, judgement);
+    if (
+      revisionIndex !== null &&
+      byteRange &&
+      byteRange[0] === 0 &&
+      ownTime &&
+      ownTime === reliesOn &&
+      (await provesRevision(reading, judgement, ownTime, pool))
+    ) {
+      proofs.push({ time: ownTime, revision: revisionIndex, prefix: byteRange[1] });
+    }
   }
   return { judgements, documentTimestamps: proven };
+}
+
+/** A signature timestamp proves earlier bytes only through the signed digest and certificate. */
+async function provesRevision(
+  reading: Reading,
+  judgement: Judgement,
+  time: ProvenTime,
+  pool: ValidationPool,
+): Promise<boolean> {
+  const { internal, integrity, cryptography } = reading;
+  if (!internal || integrity !== 'valid' || cryptography !== 'valid') return false;
+  if (
+    internal.digestAlgorithm === 'sha1' ||
+    !internal.bindings.some((b) => b.version === 2 && b.algorithm && b.algorithm !== 'sha1')
+  )
+    return false;
+  if (
+    !judgement.timestamp ||
+    !time.revocationChecked ||
+    Date.parse(time.genTime) > Date.now() ||
+    judgement.trust !== 'trusted' ||
+    judgement.revocation !== 'good'
+  )
+    return false;
+
+  // Only extend the proof to other revisions if the file itself supplies the answers.
+  const signer = await pathsRevocation(
+    pool,
+    judgement.held,
+    timeOf(judgement.validationTime),
+    'file',
+  );
+  const clock = await pathsRevocation(
+    pool,
+    time.held,
+    timeOf(judgement.timestamp.validationTime),
+    'file',
+  );
+  return (
+    !!signer.rows?.every((row) => row.status === 'good') &&
+    !!clock.rows?.every((row) => row.status === 'good')
+  );
 }
 
 const NO_ISSUER = 'the signer is not trusted, so there is no issuer to check an answer against';
@@ -297,6 +365,8 @@ export interface Judgement {
 /** A timestamp token judged, with its authority's validated path when the authority is trusted. */
 export interface JudgedToken {
   verdict: TimestampVerdict;
+  /** Includes the evidence for the timestamp that established the validation time. */
+  revocationChecked: boolean;
   path: Uint8Array[] | null;
   /** Every path of the authority that holds, `path` first. */
   held: HeldPath[];
@@ -310,6 +380,7 @@ function provenTimeOf(token: JudgedToken): ProvenTime | null {
   if (verdict.summary !== 'valid' || !path) return null;
   return {
     genTime: verdict.stampedAt,
+    revocationChecked: token.revocationChecked,
     path,
     held,
     authorityCertificate: verdict.authorityCertificate,
@@ -467,15 +538,16 @@ async function readDocumentTimestamp(
   return reading;
 }
 
-/** A checked token, with its authority judged at `at`: its trust, and whether it was withdrawn. */
+/** Judge the authority at the earliest independent proof of the token, or now. */
 export async function judgeToken(
   check: TimestampCheck,
   trust: TrustPort | null,
-  at: AppliedValidationTime,
+  covered: ProvenTime | null,
   pool: ValidationPool,
   trustCheck: object,
   certificates: pkijs.Certificate[] = [],
 ): Promise<JudgedToken> {
+  const at = covered ? timestampTime(covered.genTime) : NOW;
   const genTime = check.info ? check.info.genTime.toISOString() : null;
   const authorityCertificate = check.token ? check.token.parsed.signerCertificate : null;
   // A token that can't be read far enough has no authority to judge.
@@ -487,7 +559,9 @@ export async function judgeToken(
     gaps: [],
     paths: [],
   };
-  if (check.token && check.info) {
+  if (pool.storeLimit !== null) {
+    authority = beyondLimits(pool.storeLimit);
+  } else if (check.token && check.info) {
     authority = await validateTimestampAuthority({
       token: check.token,
       certificates: [...certificates, ...pool.certificates],
@@ -495,6 +569,7 @@ export async function judgeToken(
       trustCheck,
       at,
       genTime: check.info.genTime,
+      checks: pool.checks,
     });
   }
   const status = authority.status;
@@ -506,8 +581,24 @@ export async function judgeToken(
     : {
         status: 'unknown' as const,
         answered: false,
-        reason: 'the authority is not trusted, so there is no issuer to check an answer against',
+        reason:
+          pool.storeLimit ??
+          'the authority is not trusted, so there is no issuer to check an answer against',
       };
+  // Proof that the authority's certificate was withdrawn by the time it is judged at.
+  const revoked = status === 'trusted' && revocation.status === 'revoked';
+  const sound =
+    check.verdict === 'valid' && !revoked && genTime !== null && authorityCertificate !== null;
+  const summary: TimestampVerdict['summary'] = sound
+    ? status === 'trusted'
+      ? 'valid'
+      : 'valid-untrusted'
+    : check.verdict === 'invalid' || revoked
+      ? 'invalid'
+      : 'indeterminate';
+  // A valid token can establish a time for trust even when its authority's revocation is unknown.
+  // Qualification needs evidence for every timestamp that establishes that time.
+  const revocationChecked = revocation.status === 'good' && (covered?.revocationChecked ?? true);
   const facts: TimestampFacts = {
     cryptography: check.verdict,
     trust: status,
@@ -521,17 +612,26 @@ export async function judgeToken(
     revocationAnswered: revocation.answered,
     revocationReason: revocation.reason,
     authorityName: authorityCertificate ? certificateCommonName(authorityCertificate) : null,
+    qualification: await authorityQualification(
+      trust,
+      trustCheck,
+      check,
+      at,
+      certificates,
+      pool,
+      summary,
+      revocationChecked ? 'good' : 'unknown',
+    ),
   };
-  // Proof that the authority's certificate was withdrawn by the time it is judged at.
-  const revoked = status === 'trusted' && revocation.status === 'revoked';
-  if (check.verdict === 'valid' && !revoked && genTime !== null && authorityCertificate !== null) {
+  if (sound) {
     return {
       verdict: {
         ...facts,
-        summary: status === 'trusted' ? 'valid' : 'valid-untrusted',
+        summary: summary as 'valid' | 'valid-untrusted',
         stampedAt: genTime,
         authorityCertificate,
       },
+      revocationChecked,
       path,
       held,
       withoutIssuer,
@@ -540,14 +640,49 @@ export async function judgeToken(
   return {
     verdict: {
       ...facts,
-      summary: check.verdict === 'invalid' || revoked ? 'invalid' : 'indeterminate',
+      summary: summary as 'invalid' | 'indeterminate',
       stampedAt: genTime,
       authorityCertificate,
     },
+    revocationChecked,
     path,
     held,
     withoutIssuer,
   };
+}
+
+/**
+ * What the EU's lists make of a token's authority, asked at the time the authority is judged and
+ * at the token's own time, with the certificates trust had. Null without a source that answers,
+ * and for a token without an authority's certificate or a time.
+ */
+async function authorityQualification(
+  trust: TrustPort | null,
+  trustCheck: object,
+  check: TimestampCheck,
+  at: AppliedValidationTime,
+  certificates: pkijs.Certificate[],
+  pool: ValidationPool,
+  summary: TimestampVerdict['summary'],
+  revocation: RevocationVerdict,
+): Promise<TimestampQualification | null> {
+  if (!trust?.qualification || !check.token || !check.info) return null;
+  const authority = check.token.parsed.signerCertificate;
+  const candidates = [...check.token.certificates, ...certificates, ...pool.certificates]
+    .map(certDer)
+    .filter((der) => !bytesEqual(der, authority));
+  const answer = await qualificationFor(trust, {
+    use: 'timestamps',
+    at: timeOf(at).toISOString(),
+    atKind: at.kind,
+    check: trustCheck,
+    certificate: authority,
+    candidates,
+    stampedAt: check.info.genTime.toISOString(),
+  });
+  return answer?.use === 'timestamps'
+    ? timestampQualificationOf(answer, summary, revocation)
+    : null;
 }
 
 function timestampTime(stampedAt: string): AppliedValidationTime {

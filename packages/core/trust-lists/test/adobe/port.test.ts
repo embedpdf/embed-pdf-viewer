@@ -408,17 +408,17 @@ describe('every entry a path passes, however the signature makes it', () => {
     });
   }
 
-  test('a name a path links loosely is found, and its entry holds the path', async () => {
+  test('equivalent Unicode issuer names retain the listed certification restriction', async () => {
     const listed = await testAuthority('A listed root');
-    const restricted = await testAuthority('Restricted CA', { issuer: listed });
+    const restricted = await testAuthority('Restr\u00edcted CA', { issuer: listed });
     const port = (
       await portOver([
         { certificate: listed.certificate, certifiedDocuments: true },
         { certificate: restricted.certificate, root: false, certifiedDocuments: false },
       ])
     ).port;
-    // A soft hyphen in the issuer's name, which a path's comparison of names skips.
-    const issuerName = 'Restricted C\u00adA';
+    // The same name in decomposed form. The path compares prepared text in NFC.
+    const issuerName = 'Restri\u0301cted CA';
     const bridge = uncheckedCertificate({
       commonName: issuerName,
       issuerName: 'A listed root',
@@ -438,7 +438,7 @@ describe('every entry a path passes, however the signature makes it', () => {
       carries: [
         restricted.certificate,
         uncheckedCertificate({
-          commonName: 'Restricted CA',
+          commonName: 'Restr\u00edcted CA',
           issuerName: 'A listed root',
           keySeed: 8,
         }),
@@ -448,6 +448,23 @@ describe('every entry a path passes, however the signature makes it', () => {
       trust: 'untrusted',
       trustProblem: 'outside-limits',
     });
+  });
+
+  test('a loose Adobe lookup cannot make distinct issuer names match on a path', async () => {
+    const root = await testAuthority('A listed root');
+    const issuer = await testAuthority('Restricted CA', { issuer: root });
+    const { port } = await portOver([
+      { certificate: root.certificate, certifiedDocuments: true },
+      { certificate: issuer.certificate, root: false, certifiedDocuments: false },
+    ]);
+    // The lookup ignores a soft hyphen. The core issuer comparison preserves it.
+    for (const carries of [[], [issuer.certificate]]) {
+      const signer = await testSignerUnder(issuer, { issuerName: 'Restricted C\u00adA', carries });
+      expect(await verdictOf(await signedBy(signer), port)).toMatchObject({
+        trust: 'untrusted',
+        trustProblem: 'no-path',
+      });
+    }
   });
 
   test('a chain of any length under an entry is held to it', async () => {

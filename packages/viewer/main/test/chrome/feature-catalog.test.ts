@@ -55,12 +55,15 @@ const namesIn = (cell: string): string[] =>
 const TREE = FEATURE_PARTS as Readonly<Record<string, readonly string[]>>;
 
 /**
- * What an "On from the start" cell says starts off: nothing (`yes`), the whole feature (`no`), or
- * every part but the one it names (`` `.filling` only ``, or `Filling only`).
+ * What an "On from the start" cell says starts off: nothing (`yes`), the whole feature (`no`), an
+ * explicit part (`` `.statusBar` off ``), or every part but the one it names (`` `.filling` only ``, or `Filling only`).
  */
 function startsOffPerPage(feature: string, cell: string): string[] {
   if (cell === 'yes') return [];
   if (cell === 'no') return [feature];
+  if (cell.endsWith(' off')) {
+    return namesIn(cell).map((part) => feature + part);
+  }
   const only = /^`?\.?(\w+)`? only$/i.exec(cell)?.[1]?.toLowerCase();
   if (only === undefined) throw new Error(`${feature}: "${cell}" says neither yes, no or one part`);
   return TREE[feature]!.filter((part) => part !== only).map((part) => `${feature}.${part}`);

@@ -20,7 +20,7 @@ export const FEATURE_PARTS = {
   stamps: [],
   comments: ['writing'],
   forms: ['filling', 'building'],
-  signatures: ['signing', 'checking'],
+  signatures: ['signing', 'checking', 'statusBar'],
   redaction: [],
   measurement: [],
   pages: [],
@@ -53,6 +53,7 @@ export type Features = { readonly [Name in Feature]?: boolean } & {
 /** The features and parts that start off: on once `features` turns them on. */
 export const START_OFF_FEATURES: readonly Feature[] = [
   'forms.building',
+  'signatures.statusBar',
   'redaction',
   'measurement',
   'snapshots',
@@ -230,6 +231,9 @@ function featuresOffOf(
       (entry): entry is [string, boolean] => typeof entry[1] === 'boolean',
     ),
   );
+  // Existing embeds can enable signatures as a group. Adding a bar changes the page area,
+  // so only an explicit request for the bar itself can turn it on.
+  if (features?.['signatures.statusBar'] !== true) read([['signatures.statusBar', false]]);
   read(off(readOnlyFeaturesOf(readOnly)));
   // In the tree's order, the built-in features first.
   return [...tree.keys(), ...states.keys()]

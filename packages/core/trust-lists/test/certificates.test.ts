@@ -121,7 +121,7 @@ describe('the loose key of a name', () => {
   const named = (commonName: string) =>
     certificateWith({ name: [['2.5.4.3', new asn1js.Utf8String({ value: commonName })]] });
 
-  test('is one for every two names a path links, where the exact key may be two', async () => {
+  test('groups equivalent spellings and some distinct names for candidate lookup', async () => {
     for (const [left, right] of [
       ['Restricted C\u00adA', 'Restricted CA'],
       ['Ab\u0640c Root', 'Abc Root'],

@@ -1,6 +1,7 @@
 import { TextDecoder } from 'node:util';
 
 import { adminOperations, adminWirePaths } from '@cloudpdf/contract';
+import type { TrustListRouteOptions } from '@embedpdf/core-trust-lists/server';
 import {
   DEFAULT_BUNDLE_LIMITS,
   EngineError,
@@ -89,6 +90,7 @@ import { registerPageRoutes } from '../routes/pages';
 import { registerRedactionRoutes } from '../routes/redactions';
 import { registerSearchRoutes } from '../routes/search';
 import { registerSignatureRoutes } from '../routes/signatures';
+import { registerTrustListRoutes, TRUST_LISTS_ROUTE } from '../routes/trust-lists';
 import { readCgroupMemory } from '../runtime/cgroup-memory';
 import { EngineHostClient } from '../runtime/EngineHostClient';
 import type { EnginePool } from '../runtime/EnginePool';
@@ -227,12 +229,10 @@ export interface BuildAppOptions {
   /** Async import worker idle-poll interval; tests shrink it. Default 1s. */
   importWorkerPollMs?: number;
   /**
-   * Fastify `trustProxy` passthrough. Required for `request.ip` (and thus
-   * the auth-failure limiter) to see real client addresses when the server
-   * runs behind a load balancer / reverse proxy: `true` trusts
-   * `X-Forwarded-For` from the direct peer, a number trusts that many hops,
-   * a string/array trusts specific proxy addresses or CIDRs. Leave unset
-   * when clients connect directly.
+   * Controls how `request.ip` resolves client addresses for per-IP limits.
+   * A number trusts that many hops from the server. A string or array selects
+   * trusted proxy IPs or CIDRs. `true` trusts the entire forwarded chain.
+   * Leave unset when clients connect directly.
    */
   trustProxy?: boolean | number | string | string[];
   /**
@@ -389,6 +389,14 @@ export interface BuildAppOptions {
    * network/cluster, like any /metrics.
    */
   metrics?: boolean;
+  /**
+   * Relay the European Union's trusted lists, by name, to the pages that check signatures:
+   * `GET /v1/trust-lists/{list}` (`CLOUDPDF_TRUST_LISTS=1`). Public, behind the license gate, and
+   * limited per visitor's address. `true` builds the relay with its defaults; an object is what
+   * `trustListRoute()` is built with. Off by default: it answers without a token and makes the
+   * server call addresses outside its network.
+   */
+  trustLists?: boolean | TrustListRouteOptions;
   /**
    * Engine plane placement. `inline` (default): PDFium worker threads in
    * this process — a native crash costs the process. `host`: a
@@ -813,14 +821,16 @@ async function buildAppUnchecked(opts: LicensedAppOptions): Promise<AppBundle> {
     ...(apiAuthTokens.length > 0 ? { apiAuthTokens } : {}),
     ...(opts.authFailureLimit !== undefined ? { authFailureLimit: opts.authFailureLimit } : {}),
     ...(suspendedTenantsGuard ? { suspendedTenants: suspendedTenantsGuard } : {}),
-    // The exchange is the one public v1 surface: the grant row is the
-    // authorization, and the route carries its own limiters. /metrics
-    // joins it when enabled (network-level protection, like any
-    // Prometheus target).
+    // Two public v1 surfaces, each with its own limiter: the exchange,
+    // where the grant row is the authorization, and, when enabled, the
+    // trust-list relay, which serves public lists by name and names no
+    // document. /metrics joins them when enabled (network-level
+    // protection, like any Prometheus target).
     ...((): { publicPaths?: string[] } => {
       const publicPaths = [
         ...(signer && opts.db && opts.objectStore ? [adminWirePaths.grantSessions] : []),
         ...(opts.metrics === true ? ['/metrics'] : []),
+        ...(opts.trustLists ? [TRUST_LISTS_ROUTE] : []),
       ];
       return publicPaths.length > 0 ? { publicPaths } : {};
     })(),
@@ -1101,6 +1111,11 @@ async function buildAppUnchecked(opts: LicensedAppOptions): Promise<AppBundle> {
       return { modules };
     },
   });
+  if (opts.trustLists) {
+    await registerTrustListRoutes(app, {
+      relay: opts.trustLists === true ? {} : opts.trustLists,
+    });
+  }
 
   // Drift detection at boot. Production deployments should supply
   // `expectedMigrations` — if the DB has a checksum mismatch or an

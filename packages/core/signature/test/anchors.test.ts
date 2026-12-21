@@ -666,6 +666,50 @@ describe('paths', () => {
     );
   });
 
+  test('a service trusted today cannot vouch for a token issued before its first period', async () => {
+    const authority = await createTimestampAuthorityIdentity('listed later', undefined, {
+      notBefore: daysAgo(30),
+    });
+    const genTime = daysAgo(20);
+    const token = await buildTestToken({ digest, authority: authority.signer, genTime });
+    const check = await checkTimestampToken({ token, stamped });
+    const current = {
+      certificate: authority.certificate,
+      uses: ['timestamps'] as const,
+      periods: [{ from: daysAgo(1).toISOString(), until: null }],
+    };
+    const past = {
+      ...current,
+      periods: [{ from: daysAgo(25).toISOString(), until: daysAgo(10).toISOString() }],
+    };
+    const evaluate = (...records: Omit<TrustAnchor, 'source'>[]) =>
+      validateTimestampAuthority({
+        token: check.token!,
+        trust: listPort('clock', records),
+        genTime,
+      });
+    const refused = { status: 'untrusted', problem: 'outside-limits' };
+    expect(await evaluate(current)).toMatchObject(refused);
+    expect(await evaluate(past)).toMatchObject(refused);
+    expect(await evaluate(current, { ...past, uses: ['signatures'] })).toMatchObject(refused);
+    expect(await evaluate(current, { ...past, signers: [] })).toMatchObject(refused);
+    // A restriction on this key cannot supply the missing trust record at issuance.
+    const limited = listPort('clock', [current]);
+    const restricted = await validateTimestampAuthority({
+      token: check.token!,
+      trust: {
+        ...limited,
+        trustAnchors: async (request) => ({
+          ...(await limited.trustAnchors!(request)),
+          restrictions: [{ ...past, source: { kind: 'app', name: 'past limits' } }],
+        }),
+      },
+      genTime,
+    });
+    expect(restricted).toMatchObject(refused);
+    expect(await evaluate(current, past)).toMatchObject({ status: 'trusted' });
+  });
+
   test("a timestamp authority's own certificate as an anchor is a path of one", async () => {
     const authority = await createTimestampAuthorityIdentity('our clock');
     const verdict = await authorityTrust(
@@ -1055,8 +1099,18 @@ describe('in a signed document', () => {
           { certificate: der(root), uses: ['certification'] },
           { certificate: clock.certificate, uses: ['timestamps'] },
         ]);
-        const [trusted] = await validateSignatures(doc, { trust: certifiers });
+        const uses = new Set<string>();
+        const [trusted] = await validateSignatures(doc, {
+          trust: {
+            ...certifiers,
+            qualification: async ({ use }) => {
+              uses.add(use);
+              throw new Error('no qualification data');
+            },
+          },
+        });
         expect(trusted).toMatchObject({ trust: 'trusted', summary: 'valid' });
+        expect(uses).toEqual(new Set(['signatures', 'timestamps']));
       });
       // The same signer's approval signature is not a certification.
       await sealed(async (doc) => {
@@ -1663,6 +1717,52 @@ describe('in a signed document', () => {
         expect(verdict!.revocationReason).toMatch(/^"our issuing authority" was withdrawn/);
       }
     });
+  });
+
+  test('a timestamped approval can prove an earlier signature only with good revocation evidence', async () => {
+    const approval = await issued('signer', 'approver', issuing);
+    const key = webCryptoSigner({
+      privateKey: approval.privateKey,
+      certificateChain: [der(approval), der(issuing)],
+    });
+    const trust = older(der(issuing), der(root));
+    for (const withdrawn of [null, approval, seal]) {
+      const doc = await engine.open({ kind: 'bytes', id: `proof-${opened++}`, bytes });
+      try {
+        await sign(doc, { field, key: sealKey });
+        const page = (await doc.pages.list()).pages[0]!;
+        await doc.forms.create({
+          kind: 'signature',
+          name: 'approval',
+          widget: { page: page.ref, rect: { x: 300, y: 600, width: 100, height: 30 } },
+        } as never);
+        await sign(doc, {
+          field: { kind: 'fqn', name: 'approval' },
+          key,
+          timestampAuthority: stamping,
+        });
+        const [unproven] = await validateSignatures(doc, { trust });
+        expect(unproven!.validationTime.kind).toBe('now');
+
+        await doc.signatures.addValidationInfo({
+          crls: [await listOf(issuing, withdrawn ? [{ of: withdrawn, at: after(-HOUR) }] : [])],
+        });
+        const [original, later] = await validateSignatures(doc, { trust });
+        if (withdrawn === approval) {
+          expect(later!.revocation).toBe('revoked');
+          expect(original!.validationTime.kind).toBe('now');
+        } else {
+          expect(original!.validationTime).toMatchObject({
+            kind: 'timestamp',
+            stampedAt: SIGNED.toISOString(),
+          });
+          expect(original!.revocation).toBe(withdrawn ? 'revoked' : 'good');
+          expect(original!.summary).toBe(withdrawn ? 'invalid' : 'valid');
+        }
+      } finally {
+        await doc.close();
+      }
+    }
   });
 
   test('only our seal: withdrawn before the trusted timestamp, and after it', async () => {

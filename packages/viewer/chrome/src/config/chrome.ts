@@ -178,6 +178,17 @@ export const DEFAULT_LAYOUT: LayoutData = {
         style,
       ],
     },
+    // Opt-in signature status, along main after the mode bars.
+    signatures: {
+      place: { with: 'main' },
+      start: [
+        {
+          id: 'status',
+          items: [{ custom: 'signature-status', command: 'signature:status', grow: true }],
+          importance: 5,
+        },
+      ],
+    },
     // ── over the pages ────────────────────────────────────────────────────────
     // The page number and its arrows are one: none of them moves into "More".
     pager: {

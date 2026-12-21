@@ -412,6 +412,28 @@ describe('a newer set of publishers', () => {
 });
 
 describe('the cache', () => {
+  test.each(['read', 'keepNewer'] as const)(
+    'still uses a verified list if %s throws before returning a promise',
+    async (method) => {
+      const server = await relay(
+        new Map([
+          ['eu/list-of-lists', await lotl()],
+          ['eu/EE', await estonianList(5, [authority.certificate])],
+        ]),
+      );
+      const cache: TrustListCache = {
+        ...noCache,
+        [method]: () => {
+          throw new Error('storage unavailable');
+        },
+      };
+      const port = euTrustedLists({ ...server, cache });
+      expect(await trusts(port, signer)).toBe(true);
+      expect(await trusts(port, signer)).toBe(true);
+      expect(server.asked.filter((list) => list === 'eu/EE')).toHaveLength(1);
+    },
+  );
+
   test('gives up a newer copy that no longer checks for the list that does', async () => {
     const cache = memoryTrustListCache();
     const first = await relay(

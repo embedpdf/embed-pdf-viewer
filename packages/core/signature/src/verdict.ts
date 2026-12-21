@@ -6,22 +6,48 @@ import type {
   SignatureSnapshot,
 } from '@embedpdf/engine-core/runtime';
 
-import type { ParsedCms } from './cms/parse';
+import { bytesEqual } from './cms/engine';
+import { certDer, type ParsedCms } from './cms/parse';
 import type { CryptographyVerdict } from './cms/verify';
 import { checkTimestampToken } from './cms/verify-timestamp';
-import { EARLIEST, judge, judgeToken, longTermInputOf, NOW, read, type Reading } from './judgement';
+import {
+  EARLIEST,
+  judge,
+  judgeToken,
+  longTermInputOf,
+  read,
+  type Judgement,
+  type Reading,
+} from './judgement';
 import {
   longTermFindings,
   type LongTermFindings,
   type LongTermVerdict,
   type RevocationVerdict,
 } from './long-term';
+import { shownSummaryOf } from './document-verdict';
 import { DEFAULT_MAX_CRL_BYTES, fillPool } from './revocation/fill';
 import { readValidationPool, ValidationPool } from './revocation/pool';
 import type { RevocationSource } from './revocation/source';
 import { holderNameOf } from './signers/self-signed';
-import type { TrustProblem, TrustSource, TrustSourceGap } from './anchors';
-import type { AppliedValidationTime, TrustPort, TrustStatus, ValidationTime } from './trust';
+import {
+  qualificationFor,
+  type TrustProblem,
+  type TrustSource,
+  type TrustSourceGap,
+} from './anchors';
+import {
+  signatureQualificationOf,
+  type SignatureQualification,
+  type TimestampQualification,
+} from './qualification';
+import {
+  timeOf,
+  type AppliedValidationTime,
+  type TrustPort,
+  type TrustStatus,
+  type ValidationTime,
+} from './trust';
 
 export type IntegrityVerdict = 'valid' | 'invalid' | 'indeterminate';
 export type ModificationsVerdict = 'unchanged' | 'permitted' | 'forbidden' | 'indeterminate';
@@ -62,6 +88,11 @@ export interface TimestampFacts {
    * certificate has none, or wasn't found.
    */
   readonly authorityName: string | null;
+  /**
+   * Whether it is a qualified electronic timestamp in EU law, from the EU's trusted lists.
+   * `null` when no source of `trust` can answer it.
+   */
+  readonly qualification: TimestampQualification | null;
 }
 
 /**
@@ -91,9 +122,10 @@ export type TimestampVerdict = TimestampFacts &
  * Acrobat reports ("signature valid", "signer unknown", "document changed,
  * changes allowed") and the shape a UI can explain.
  *
- * `persistedSummary` and `invalidationPredicted` add no fact. The first is the summary again,
- * for the loaded file alone. The second is derived from the two summaries and answers one
- * question, whether a save would invalidate the signature. It is not the verdict as a boolean.
+ * `persistedSummary`, `invalidationPredicted` and `shownSummary` add no fact. The first is the
+ * summary again, for the loaded file alone. The other two are derived from the two summaries:
+ * whether a save would invalidate the signature, which is not the verdict as a boolean, and the
+ * answer to show.
  */
 export interface SignatureVerdict {
   signature: Signature;
@@ -178,6 +210,14 @@ export interface SignatureVerdict {
    * in the loaded file, whatever is unsaved, and whenever only the loaded file was judged.
    */
   invalidationPredicted: boolean;
+  /**
+   * The answer to show: the worse of `summary` and `persistedSummary`, so it never reads better
+   * than the loaded file. A signature that holds in the loaded file and that a save would
+   * invalidate keeps the loaded file's answer, `valid` or `valid-untrusted`, and
+   * `invalidationPredicted` says the rest. Derived from the two summaries and nothing else, and
+   * equal to `summary` whenever only the loaded file was judged.
+   */
+  shownSummary: SignatureVerdict['summary'];
   cms: ParsedCms | null;
   /**
    * The signature's timestamp: for a signature, the token it carries (the earliest one that is
@@ -191,19 +231,23 @@ export interface SignatureVerdict {
    * speaks for the time a timestamp proves, whatever `validationTime` is.
    */
   longTerm: LongTermVerdict;
+  /**
+   * Whether it is a qualified electronic signature or seal in EU law, from the EU's trusted
+   * lists, with its certificate, its device and the signature kept apart. Worked out whatever
+   * source vouches for the signer, and never read by `trust` or `summary`. `null` when no source
+   * of `trust` can answer it, and for a document timestamp, whose token's is in `timestamp`.
+   */
+  qualification: SignatureQualification | null;
 }
 
 export interface ValidateSignaturesOptions {
   trust?: TrustPort | null;
   /**
    * When certificates are judged. By default, and with `{ kind: 'earliest-timestamp' }`, each
-   * certificate is judged at the earliest trusted timestamp that covers what it signed: a
-   * signer's at its signature's own timestamp or at a document timestamp added later, a
-   * timestamp authority's at a document timestamp added later, and now when there is none.
-   * That is the time a reader such as Acrobat judges at: a certificate that expired or was
-   * withdrawn after it signed was still good when it signed. `{ kind: 'now' }` judges every
-   * certificate as of now. Revocation is judged at the same time, from the answers the file
-   * holds.
+   * certificate is judged at the earliest trusted timestamp covering what it signed.
+   * A later document timestamp or a verified timestamped signature can cover an earlier
+   * revision. A timestamp cannot establish its own age. Without proof, or with
+   * `{ kind: 'now' }`, certificates are judged as of now.
    */
   validationTime?: ValidationTime | { kind: 'earliest-timestamp' };
   /**
@@ -245,7 +289,7 @@ export async function validateWithPool(
   if (!doc.signatures) throw new Error('this engine does not implement signatures');
   const snapshot = await doc.signatures.list();
   const trust = options.trust ?? null;
-  const pool = proposed ?? (await readValidationPool(doc));
+  const pool = proposed ?? (await readValidationPool(doc, 'validate'));
   const until = options.until ?? 'persisted';
   // One analysis of each signature for each `until`: what it says of the revision a signature
   // seals is the same either way, and reading the signature asks for it too.
@@ -277,7 +321,7 @@ export async function validateWithPool(
   const requested = options.validationTime ?? EARLIEST;
   // Every request this call makes to the port carries this one object.
   const trustCheck = {};
-  if (options.revocation && trust) {
+  if (options.revocation && trust && pool.storeLimit === null) {
     await fillPool({
       readings,
       trust,
@@ -352,12 +396,52 @@ export async function validateWithPool(
       summary,
       persistedSummary,
       invalidationPredicted: summary === 'invalid' && persistedSummary !== 'invalid',
+      shownSummary: shownSummaryOf(summary, persistedSummary),
       cms: reading.cms,
       timestamp: judgement.timestamp,
       longTerm: findings.verdict,
+      qualification: await signerQualification(trust, trustCheck, reading, judgement, pool, [
+        summary,
+        persistedSummary,
+      ]),
     });
   }
   return verdicts;
+}
+
+/**
+ * What the EU's lists make of a signature, asked at the time its certificate was judged with the
+ * same certificates trust had. Null without a source that answers, and for a document timestamp.
+ */
+async function signerQualification(
+  trust: TrustPort | null,
+  trustCheck: object,
+  reading: Reading,
+  judgement: Judgement,
+  pool: ValidationPool,
+  summaries: readonly [SignatureVerdict['summary'], SignatureVerdict['summary']],
+): Promise<SignatureQualification | null> {
+  if (!trust?.qualification || reading.kind === 'timestamp' || !reading.internal) return null;
+  const signer = certDer(reading.internal.signerCertificate);
+  const candidates = [...reading.internal.certificates, ...pool.certificates]
+    .map(certDer)
+    .filter((der) => !bytesEqual(der, signer));
+  const answer = await qualificationFor(trust, {
+    use: 'signatures',
+    at: timeOf(judgement.validationTime).toISOString(),
+    atKind: judgement.validationTime.kind,
+    check: trustCheck,
+    certificate: signer,
+    candidates,
+    stampedAt: null,
+  });
+  if (answer?.use !== 'signatures') return null;
+  const { reliesOn, revocation } = judgement;
+  return signatureQualificationOf(
+    answer,
+    summaries,
+    reliesOn && !reliesOn.revocationChecked ? 'unknown' : revocation,
+  );
 }
 
 /**
@@ -379,7 +463,7 @@ export async function verifyTimestampToken(input: {
   // A token on its own has no document: the only answers are the ones it carries itself.
   const pool = new ValidationPool();
   if (check.token) pool.addCarried(check.token.certificates, check.token.revocation);
-  return (await judgeToken(check, input.trust ?? null, NOW, pool, {})).verdict;
+  return (await judgeToken(check, input.trust ?? null, null, pool, {})).verdict;
 }
 
 /**

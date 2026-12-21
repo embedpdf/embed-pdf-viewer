@@ -226,6 +226,9 @@ importers:
       '@embedpdf/core-signature':
         specifier: workspace:*
         version: link:../../packages/core/signature
+      '@embedpdf/core-trust-lists':
+        specifier: workspace:*
+        version: link:../../packages/core/trust-lists
       '@embedpdf/default-fallback-fonts':
         specifier: workspace:*
         version: link:../../packages/default-fallback-fonts

@@ -798,6 +798,9 @@ export const de: Locale = {
       trustUntrusted: 'Nicht vertrauenswürdig',
       trustUnknown: 'Nicht geprüft',
       trustGap: '{source} konnte nicht verwendet werden. Die Antwort kann sich ändern.',
+      qualifiedSignature: 'Qualifizierte elektronische Signatur',
+      qualifiedSeal: 'Qualifiziertes elektronisches Siegel',
+      qualifiedTimestamp: 'Qualifizierter Zeitstempel',
       inspectShowCertificates: 'Zertifikate anzeigen',
       inspectHideCertificates: 'Zertifikate ausblenden',
       inspectChanges: 'Änderungen seitdem',
@@ -807,6 +810,16 @@ export const de: Locale = {
       verdictValidUnchecked: 'Gültig, Unterzeichner nicht geprüft',
       verdictInvalid: 'Ungültig – nach dem Unterschreiben geändert',
       verdictWillInvalidate: 'Gültig, nach dem Speichern ungültig',
+      documentVerdictValid: 'Unterschrieben, alle Unterschriften sind gültig',
+      documentVerdictValidUntrusted:
+        'Unterschrieben, mindestens ein Unterzeichner ist nicht vertrauenswürdig',
+      documentVerdictValidUnchecked:
+        'Unterschrieben, mindestens ein Unterzeichner ist nicht geprüft',
+      documentVerdictInvalid: 'Mindestens eine Unterschrift ist ungültig',
+      documentVerdictWillInvalidate: 'Unterschrieben und gültig, nach dem Speichern ungültig',
+      documentVerdictIndeterminate: 'Mindestens eine Unterschrift konnte nicht überprüft werden',
+      documentCertifiedBy: 'Zertifiziert von {name}',
+      documentChangedAsAllowed: 'Nach der letzten Unterschrift geändert, wie zulässig',
       signaturesInvalidating:
         'Diese Änderung macht {field} beim Speichern des Dokuments ungültig. Machen Sie sie rückgängig, um die Unterschrift zu erhalten.',
       verdictIndeterminate: 'Konnte nicht überprüft werden',

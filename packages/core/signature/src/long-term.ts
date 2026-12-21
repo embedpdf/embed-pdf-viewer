@@ -63,6 +63,8 @@ export interface LongTermVerdict {
 /** A timestamp whose token verifies and whose authority is trusted: a time that is proven. */
 export interface ProvenTime {
   genTime: string;
+  /** Revocation was checked for this authority and every timestamp that vouches for it. */
+  revocationChecked: boolean;
   /** The authority's validated path, anchor last. */
   path: Uint8Array[];
   /** Every path of the authority that holds, `path` first. */

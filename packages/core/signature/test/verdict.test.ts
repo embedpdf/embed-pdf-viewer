@@ -1,9 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createLocalEngine } from '@embedpdf/engine';
-import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
+import {
+  EngineError,
+  EngineErrorCode,
+  type DocumentHandle,
+  type Engine,
+} from '@embedpdf/engine-core/runtime';
 
 import { timestampTokenAttribute } from '../src/cms/attach';
 import { OID } from '../src/cms/oids';
@@ -11,6 +16,7 @@ import { parseCmsInternal } from '../src/cms/parse';
 import { addUnsignedAttribute } from '../src/cms/splice';
 import { signatureValueOf } from '../src/cms/verify-timestamp';
 import {
+  addValidationInfo,
   buildDetachedCms,
   createTestSigner,
   createTestTimestampAuthority,
@@ -113,9 +119,61 @@ describe('reading timestamps', () => {
     });
   }
 
-  const trusting = (signer: Uint8Array, ...authorities: Uint8Array[]): TrustPort => ({
-    anchors: async () => [signer],
-    timestampAnchors: async () => authorities,
+  const trusting = (signer: Uint8Array, ...authorities: Uint8Array[]) =>
+    ({
+      anchors: async () => [signer],
+      timestampAnchors: async () => authorities,
+    }) satisfies TrustPort;
+
+  test('a store past its limit leaves the signer and both kinds of timestamp unchecked', async () => {
+    await withDocument(async (doc) => {
+      const signer = await createTestSigner();
+      const stamper = await createTestTimestampAuthority();
+      await sign(doc, { field, key: signer, timestampAuthority: stamper });
+      await stampDocument(doc, 'document stamp', stamper);
+      const trust = trusting(signer.certificate, stamper.certificate);
+      const before = await validateSignatures(doc, { trust });
+      expect(before.map((verdict) => verdict.summary)).toEqual(['valid', 'valid']);
+      const reason = "the document's security store exceeds the limit of 2000 entries for crls";
+      const read = vi.spyOn(doc.signatures, 'getValidationInfo').mockImplementation(() => {
+        throw new EngineError(EngineErrorCode.PayloadTooLarge, reason, {
+          details: { limit: 'crls', max: 2000, value: 2001 },
+        });
+      });
+      const anchors = vi.spyOn(trust, 'anchors');
+      const timestamps = vi.spyOn(trust, 'timestampAnchors');
+      const fetch = vi.fn(async () => new Uint8Array());
+      try {
+        const verdicts = await validateSignatures(doc, { trust, revocation: { fetch } });
+        expect(verdicts).toHaveLength(2);
+        const unchecked = {
+          summary: 'valid-untrusted',
+          trust: 'unknown',
+          trustProblem: 'other',
+          trustReason: reason,
+          revocation: 'unknown',
+          revocationAnswered: false,
+          trustedThrough: null,
+          validationTime: { kind: 'now' },
+        };
+        for (const verdict of verdicts) {
+          expect(verdict).toMatchObject({ ...unchecked, path: null, longTerm: { enabled: false } });
+          expect(verdict.timestamp).toMatchObject(unchecked);
+        }
+        await expect(
+          addValidationInfo(doc, { trust, partial: true, revocation: { fetch } }),
+        ).rejects.toMatchObject({
+          code: EngineErrorCode.PayloadTooLarge,
+        });
+        expect(anchors).not.toHaveBeenCalled();
+        expect(timestamps).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+      } finally {
+        read.mockRestore();
+        anchors.mockRestore();
+        timestamps.mockRestore();
+      }
+    });
   });
 
   describe("a signature's timestamp", () => {
@@ -472,6 +530,93 @@ describe('reading timestamps', () => {
           trust: 'trusted',
           summary: 'valid',
           validationTime: { kind: 'timestamp', stampedAt: ownStamp.toISOString() },
+        });
+      });
+    });
+
+    test('a later timestamped signature proves an earlier revision, including its expired timestamp', async () => {
+      const lapsed = await createTimestampAuthorityIdentity('old clock', undefined, {
+        notBefore: daysAgo(40),
+        notAfter: daysAgo(15),
+      });
+      const original = daysAgo(20);
+      const later = daysAgo(18);
+      const trust = trusting(expiredSigner.certificate, authority.certificate, lapsed.certificate);
+      await withDocument(async (doc) => {
+        await sign(doc, {
+          field,
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(lapsed, { genTime: original }),
+        });
+        const [alone] = await validateSignatures(doc, { trust });
+        expect(alone!.timestamp!.summary).toBe('valid-untrusted');
+
+        const page = (await doc.pages.list()).pages[0]!;
+        await doc.forms.create({
+          kind: 'signature',
+          name: 'approval',
+          widget: { page: page.ref, rect: { x: 300, y: 600, width: 100, height: 30 } },
+        } as never);
+        await sign(doc, {
+          field: { kind: 'fqn', name: 'approval' },
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(authority, { genTime: later }),
+        });
+        const [first, second] = await validateSignatures(doc, { trust });
+        expect(second!.summary).toBe('valid');
+        expect(first).toMatchObject({
+          summary: 'valid',
+          validationTime: { kind: 'timestamp', stampedAt: original.toISOString() },
+          timestamp: {
+            summary: 'valid',
+            validationTime: { kind: 'timestamp', stampedAt: later.toISOString() },
+          },
+          longTerm: { documentTimestampedAt: null },
+        });
+        const [now] = await validateSignatures(doc, { trust, validationTime: { kind: 'now' } });
+        expect(now!.timestamp!.summary).toBe('valid-untrusted');
+        const [missing] = await validateSignatures(doc, {
+          trust: trusting(expiredSigner.certificate, lapsed.certificate),
+        });
+        expect(missing!.timestamp!.summary).toBe('valid-untrusted');
+
+        // The timestamp on the approval still verifies, but the approval no longer covers these bytes.
+        const copy = new Uint8Array(await doc.download());
+        const [, , offset, length] = first!.signature.byteRange!;
+        const start = offset + length;
+        const part = copy.subarray(start, second!.signature.byteRange![1]);
+        const space = new TextDecoder('latin1').decode(part).indexOf(' 0 obj');
+        expect(space).toBeGreaterThan(0);
+        part[space] = 9; // A tab instead of a space, preserving the PDF structure.
+        const changed = await engine.open({
+          kind: 'bytes',
+          id: `changed-${opened++}`,
+          bytes: copy,
+        });
+        try {
+          const [earlier, broken] = await validateSignatures(changed, { trust });
+          expect(broken).toMatchObject({ integrity: 'invalid', timestamp: { summary: 'valid' } });
+          expect(earlier!.timestamp!.summary).toBe('valid-untrusted');
+        } finally {
+          await changed.close();
+        }
+      });
+    });
+
+    test('a covering timestamp cannot prove a token dated after it', async () => {
+      await withDocument(async (doc) => {
+        await sign(doc, {
+          field,
+          key: expiredSigner.signer,
+          timestampAuthority: authorityOf(authority, { genTime: daysAgo(18) }),
+        });
+        await stampDocument(doc, 'earlier', authorityOf(authority, { genTime: daysAgo(20) }));
+        const [verdict] = await validateSignatures(doc, {
+          trust: trusting(expiredSigner.certificate, authority.certificate),
+        });
+        expect(verdict!.timestamp).toMatchObject({
+          summary: 'valid-untrusted',
+          trustProblem: 'outside-dates',
         });
       });
     });

@@ -6,7 +6,7 @@
  * document closed, nor once the document or `trust` changed after it started.
  */
 import { createTestContext, manualClock, type TestContext } from '@embedpdf/core/testing';
-import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, RevocationSource, SignatureVerdict } from '@embedpdf/core-signature';
 import type { DocumentHandle } from '@embedpdf/engine-core/runtime';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ import { createValidation } from '../../src/sync/validation';
 
 /** The judgements started, in order; each ends when the test settles it. */
 const judgements: {
+  revocation: RevocationSource | null;
   resolve: (verdicts: readonly SignatureVerdict[]) => void;
   reject: (error: unknown) => void;
 }[] = [];
@@ -25,9 +26,9 @@ const judgements: {
 // don't both get this stand-in, so the cases start their calls a tick apart.
 vi.mock('@embedpdf/core-signature', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@embedpdf/core-signature')>()),
-  validateSignatures: () =>
+  validateSignatures: (_doc: unknown, options: { revocation: RevocationSource | null }) =>
     new Promise((resolve, reject) => {
-      judgements.push({ resolve, reject });
+      judgements.push({ resolve, reject, revocation: options.revocation });
     }),
 }));
 
@@ -37,7 +38,8 @@ const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdi
     summary,
     persistedSummary: summary,
     invalidationPredicted: false,
-    signature: { index: 0, field: { kind: 'fqn', name: 'sig' } },
+    shownSummary: summary,
+    signature: { index: 0, revisionIndex: 1, field: { kind: 'fqn', name: 'sig' } },
     modifications: { verdict: 'unchanged', basis: 'working-copy', detail: null },
   } as unknown as SignatureVerdict,
 ];
@@ -50,6 +52,8 @@ let time: ReturnType<typeof manualClock>;
 let events: ReturnType<typeof createEvents>;
 let validation: ReturnType<typeof createValidation>;
 let published: (readonly SignatureVerdict[])[];
+/** The whole document's verdict each `onValidated` carried. */
+let publishedDocuments: (DocumentVerdict | null)[];
 let logged: ReturnType<typeof vi.spyOn>;
 
 // Loaded once, so the plugin's own import of it is answered at once in every case.
@@ -66,13 +70,24 @@ beforeEach(() => {
     state: initialSignatureModel(),
     settings: {
       defaults: SIGNATURE_DEFAULTS,
-      whole: ['signingKey', 'timestampAuthority', 'revocation', 'trust', 'timestampTrust'],
+      whole: [
+        'signingKey',
+        'timestampAuthority',
+        'revocation',
+        'validationRevocation',
+        'trust',
+        'timestampTrust',
+      ],
     },
     doc: { signatures: {} as DocumentHandle['signatures'] },
   });
   events = createEvents(ctx);
   published = [];
-  events.validated.on(({ verdicts: list }) => published.push(list));
+  publishedDocuments = [];
+  events.validated.on(({ verdicts: list, documentVerdict }) => {
+    published.push(list);
+    publishedDocuments.push(documentVerdict);
+  });
   validation = createValidation(ctx, { events });
   validation.connect();
 });
@@ -81,7 +96,7 @@ afterEach(async () => {
   logged.mockRestore();
 });
 
-it('a complete settings object can omit the separate timestamp trust', () => {
+it('a complete settings object can omit timestamp trust and validation lookups', () => {
   const settings: SignatureSettings = {
     signingKey: null,
     mode: null,
@@ -93,6 +108,35 @@ it('a complete settings object can omit the separate timestamp trust', () => {
   };
   ctx.settings().api.updateSettings(settings);
   expect(ctx.settings().get().timestampTrust).toBeNull();
+  expect(ctx.settings().get().validationRevocation).toBeNull();
+});
+
+it('rechecks when validation lookups change and drops a late answer after opt-out', async () => {
+  validation.validateNow();
+  await flush();
+  judgements[0]!.resolve(verdicts('valid-untrusted'));
+  await flush();
+  const source = { fetch: vi.fn(async () => new Uint8Array()) };
+  ctx.settings().api.updateSettings({ revocation: source });
+  await flush();
+  expect(judgements).toHaveLength(1);
+  const trust = { anchors: async () => [] };
+  ctx.settings().api.updateSettings({ trust, validationRevocation: source });
+  await flush();
+  expect(ctx.state.get().verdictsPending).toBe(true);
+  ctx.settings().api.updateSettings({ validationRevocation: null });
+  await flush();
+  expect(judgements).toHaveLength(3);
+  expect(judgements[2]!.revocation).toBeNull();
+  await expect(
+    judgements[1]!.revocation!.fetch({ kind: 'crl', url: 'https://issuer.example/list' }),
+  ).rejects.toThrow();
+  expect(source.fetch).not.toHaveBeenCalled();
+  judgements[2]!.resolve(verdicts('valid-untrusted'));
+  await flush();
+  judgements[1]!.resolve(verdicts('valid'));
+  await flush();
+  expect(published).toEqual([verdicts('valid-untrusted'), verdicts('valid-untrusted')]);
 });
 
 describe("the plugin's own judgements", () => {
@@ -148,6 +192,51 @@ describe("the plugin's own judgements", () => {
   });
 });
 
+describe("the whole document's verdict", () => {
+  it('is made from the verdicts, published with them and sent with onValidated', async () => {
+    expect(ctx.state.get().documentVerdict).toBeNull();
+    validation.validateNow();
+    await flush();
+    const judged = verdicts('indeterminate');
+    judgements[0]!.resolve(judged);
+    await flush();
+
+    const document = ctx.state.get().documentVerdict;
+    expect(document).toMatchObject({
+      summary: 'indeterminate',
+      shownSummary: 'indeterminate',
+      decidedBy: judged[0],
+      coverage: { last: judged[0] },
+    });
+    expect(publishedDocuments).toEqual([document]);
+  });
+
+  it('is null for a document with nothing signed', async () => {
+    validation.validateNow();
+    await flush();
+    judgements[0]!.resolve([]);
+    await flush();
+
+    expect(ctx.state.get().verdicts).toEqual([]);
+    expect(ctx.state.get().documentVerdict).toBeNull();
+    expect(publishedDocuments).toEqual([null]);
+  });
+
+  it('follows the newer verdicts when the older judgement ends last', async () => {
+    validation.validateNow();
+    await flush();
+    validation.validateNow();
+    await flush();
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    judgements[0]!.resolve(verdicts('invalid'));
+    await flush();
+
+    expect(ctx.state.get().documentVerdict?.summary).toBe('valid');
+    expect(publishedDocuments.map((document) => document?.summary)).toEqual(['valid']);
+  });
+});
+
 describe('the judgements a caller asks for', () => {
   it("resolve with their own verdicts and publish them, whatever the plugin's own do meanwhile", async () => {
     const asked = validation.validate();
@@ -177,6 +266,38 @@ describe('the judgements a caller asks for', () => {
     await expect(first).resolves.toEqual(verdicts('invalid'));
 
     expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
+  });
+
+  it('a failed saved-file check leaves the pending working-copy check alone', async () => {
+    validation.revalidateSoon();
+    const saved = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[0]!.reject(new Error('could not check the opened file'));
+    await expect(saved).rejects.toThrow('could not check the opened file');
+    expect(ctx.state.get()).toMatchObject({ validationFailed: false, verdictsPending: true });
+    expect(published).toEqual([]);
+  });
+
+  it('a saved-file check cannot settle a pending edit or clear its failure', async () => {
+    validation.revalidateSoon();
+    const saved = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await expect(saved).resolves.toEqual(verdicts('valid'));
+    expect(ctx.state.get()).toMatchObject({ verdictsPending: true, documentVerdict: null });
+
+    validation.validateNow();
+    await flush();
+    judgements[1]!.reject(new Error('check failed'));
+    await flush();
+    expect(ctx.state.get().validationFailed).toBe(true);
+
+    const second = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[2]!.resolve(verdicts('valid'));
+    await second;
+    expect(ctx.state.get()).toMatchObject({ validationFailed: true, verdictsPending: true });
+    expect(published).toEqual([]);
   });
 
   it('reject instance-closed at once and publish nothing when the document closes first', async () => {

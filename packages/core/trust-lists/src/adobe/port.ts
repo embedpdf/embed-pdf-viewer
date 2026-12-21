@@ -160,7 +160,7 @@ interface Reached {
  * limits; and a gap for each entry this version can't read that a path could have passed.
  *
  * The way up starts at every certificate at hand and looks each one up in both files, by its
- * key and by its issuer's loose name, which is how a path finds an issuer, and goes on from each
+ * key and by its issuer's loose name, and goes on from each
  * entry it finds, past one with the root mark too. A certificate a path passes is then held to every
  * listing of its key, whichever file and name it has. Each lookup is made once, so the way up
  * takes as long as the certificates and entries it finds.

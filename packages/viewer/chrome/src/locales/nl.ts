@@ -795,6 +795,9 @@ export const nl: Locale = {
       trustUntrusted: 'Niet vertrouwd',
       trustUnknown: 'Niet gecontroleerd',
       trustGap: '{source} kon niet worden gebruikt. Het antwoord kan nog veranderen.',
+      qualifiedSignature: 'Gekwalificeerde elektronische handtekening',
+      qualifiedSeal: 'Gekwalificeerd elektronisch zegel',
+      qualifiedTimestamp: 'Gekwalificeerd tijdstempel',
       inspectShowCertificates: 'Certificaten tonen',
       inspectHideCertificates: 'Certificaten verbergen',
       inspectChanges: 'Wijzigingen sindsdien',
@@ -804,6 +807,16 @@ export const nl: Locale = {
       verdictValidUnchecked: 'Geldig, ondertekenaar niet gecontroleerd',
       verdictInvalid: 'Ongeldig – gewijzigd na ondertekening',
       verdictWillInvalidate: 'Geldig, ongeldig na opslaan',
+      documentVerdictValid: 'Ondertekend, alle handtekeningen zijn geldig',
+      documentVerdictValidUntrusted:
+        'Ondertekend, ten minste één ondertekenaar wordt niet vertrouwd',
+      documentVerdictValidUnchecked:
+        'Ondertekend, ten minste één ondertekenaar is niet gecontroleerd',
+      documentVerdictInvalid: 'Ten minste één handtekening is ongeldig',
+      documentVerdictWillInvalidate: 'Ondertekend en geldig, ongeldig na opslaan',
+      documentVerdictIndeterminate: 'Ten minste één handtekening kan niet worden geverifieerd',
+      documentCertifiedBy: 'Gecertificeerd door {name}',
+      documentChangedAsAllowed: 'Gewijzigd na de laatste handtekening, zoals toegestaan',
       signaturesInvalidating:
         'Door deze wijziging wordt {field} ongeldig wanneer het document wordt opgeslagen. Maak de wijziging ongedaan om de handtekening te behouden.',
       verdictIndeterminate: 'Kan niet worden geverifieerd',

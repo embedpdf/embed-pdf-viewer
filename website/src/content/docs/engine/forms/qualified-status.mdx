@@ -1,0 +1,102 @@
+---
+title: Qualified status
+description: Read the qualified status of a PDF signature, electronic seal or timestamp and handle inconclusive checks.
+---
+
+{/* Generated from docs/content — edit there, then `pnpm docs:sync`. */}
+
+# Qualified status
+
+Use `qualification.signature` to decide whether to label a signature or seal as qualified.
+A trusted signer can still have an ordinary signature. Checking qualification leaves
+`trust` and `summary` unchanged.
+
+Set up [EU trusted lists](/docs/engine/forms/trust-lists) once, then reuse the source across
+documents. The example uses the [list relay](/docs/engine/forms/trust-lists#fetch-the-lists)
+from that guide.
+
+```ts
+import { validateSignatures } from '@embedpdf/core-signature';
+import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+const trust = euTrustedLists({
+  async fetch(list) {
+    const response = await fetch(`/api/trust-list/${list}`);
+    if (!response.ok) throw new Error(`Could not load ${list}`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+});
+
+for (const result of await validateSignatures(doc, { trust })) {
+  const q = result.qualification;
+  if (q?.signature === 'qualified') {
+    console.log(q.kind === 'seal' ? 'Qualified electronic seal' : 'Qualified electronic signature');
+  } else if (q?.signature === 'unknown') {
+    console.log('Could not determine qualification', q.problem, q.gaps);
+  }
+
+  if (result.timestamp?.qualification?.timestamp === 'qualified') {
+    console.log('Qualified timestamp');
+  }
+}
+```
+
+## Read the result
+
+| `qualification.signature` | What to show                                                                |
+| :------------------------ | :-------------------------------------------------------------------------- |
+| `'qualified'`             | Use `kind` to distinguish a person's signature from an organization's seal. |
+| `'not-qualified'`         | Omit the qualified label. Check `summary` separately for validity.          |
+| `'unknown'`               | The check was inconclusive. Inspect `problem` and `gaps`.                   |
+
+`qualification` itself is `null` when none of your sources implements the check or the
+entry is a document timestamp. If you [combine sources](/docs/engine/forms/signatures#several-sources),
+the EU lists can answer even when your own certificates establish trust.
+
+A qualified signature needs both `summary` and `persistedSummary` to be `'valid'` and
+`revocation` to be `'good'`. Its certificate must qualify for the same use at issuance
+and at the [time of validation](/docs/engine/forms/signatures#the-time-a-signature-is-judged-at).
+The signing key must also be in a qualified device. If a timestamp establishes the
+validation time, each timestamp authority used to prove that time needs good revocation
+evidence too.
+
+- `certificate.forSignatures`, `forSeals` and `forWebsites` describe the certificate.
+  Compare `certificate.whenIssued` with `certificate.whenJudged` if the results differ.
+  `certificate.services` identifies the matching services.
+- `device` describes the signing device. It is `null` when neither signature nor seal
+  qualification could be established for the certificate.
+- `problem` gives the reason for the result. `gaps` identifies unavailable lists.
+  `warnings` provides additional detail without changing the result.
+
+For `revocation-not-checked`, check the PDF's embedded evidence or supply a
+[revocation source](/docs/engine/forms/signatures#revocation). For `provider-name-differs`,
+the issuer's organization or timestamp authority's organization did not match the listed
+provider's names or trade names. The result stays `'unknown'`.
+
+## The timestamp
+
+Read `result.timestamp?.qualification?.timestamp` for both signature timestamps and
+standalone document timestamps. A qualified token needs a valid timestamp, good revocation
+evidence and a qualified authority. Compare `whenStamped` and `whenJudged` on the timestamp's
+qualification to see how the authority was assessed at each time.
+
+## Custom sources
+
+A [trust source](/docs/engine/forms/signatures#a-source-of-your-own) can implement
+`TrustPort.qualification(request)`. Return a `SignerQualificationAnswer` for `'signatures'`
+or an `AuthorityQualificationAnswer` for `'timestamps'`. A definite result must agree
+with both time checks. Conflicting certificate uses or malformed answers leave the source
+unavailable (`problem` is `source-unavailable`). When sources give different decisions, the result is
+`'unknown'` with `sources-disagree`.
+
+Use `validateCertificatePath({ certificate, anchor, intermediates, at })` from
+`@embedpdf/core-signature` to check a path at an ISO 8601 time. It takes DER bytes
+and returns the path in certificate-to-anchor order or `null` if there is no valid path.
+Exceeding the path search limits rejects the promise. Check revocation separately.
+
+For offline tests, pair [`createTestTrustList()`](/docs/engine/forms/trust-lists#try-it-without-the-network)
+with `createTestCertificateAuthority({ country: 'EE', organization: 'Test provider' })`.
+Use the same provider name on the list and pass
+`qcStatements: { compliance: true, types: ['signatures'], qscd: true }` to `issueSigner()`.
+
+The EU procedure is described in [ETSI TS 119 615](https://www.etsi.org/deliver/etsi_ts/119600_119699/119615/01.04.01_60/ts_119615v010401p.pdf).

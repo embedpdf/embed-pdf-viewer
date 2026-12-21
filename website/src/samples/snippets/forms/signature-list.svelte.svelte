@@ -6,6 +6,11 @@
 
 <ul>
   {#each state.signatures as sig (sig.fieldName)}
-    <li>{sig.fieldName}: {sig.verdict?.summary ?? 'checking…'}</li>
+    <li>
+      {sig.fieldName}: {state.validationFailed ? 'Validation failed'
+        : state.verdictsPending ? 'Checking…'
+        : sig.verdict?.invalidationPredicted ? 'Invalid on save'
+        : sig.verdict?.shownSummary ?? 'Checking…'}
+    </li>
   {/each}
 </ul>

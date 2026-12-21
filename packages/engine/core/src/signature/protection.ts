@@ -33,8 +33,12 @@ import type {
  * on the field changed and all of the drawing new, keeps an earlier approval
  * signature (Acrobat: "not modified") and a certification that allows form
  * filling (Acrobat: "permitted by the Certifying party").
+ *
+ * Version 7 recognizes equivalent catalog and resource dictionaries and the
+ * extension declaration accompanying a document timestamp. Version 8 checks
+ * their original revision when a later update adds validation data.
  */
-export const SIGNATURE_POLICY_VERSION = 6;
+export const SIGNATURE_POLICY_VERSION = 8;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted

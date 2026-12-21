@@ -1916,3 +1916,262 @@ describe("evaluateStep: a push button's image is filling in", () => {
     expect(notPermitted(step)).toContain('unexplained 91 85:MK/I');
   });
 });
+
+describe('document timestamp revisions', () => {
+  const extensions = '<</ESIC <</BaseVersion /1.7/ExtensionLevel 1>>>>';
+  const resources = '<</Font 41 0 R/ProcSet [/PDF /Text]>>';
+  const original = '<</Type /Catalog/Pages 2 0 R/AcroForm 10 0 R>>';
+  const copy = original.slice(0, -2) + '/DSS 91 0 R/Extensions ' + extensions + '>>';
+  const stamp = signature(1, 31, {
+    kind: 'timestamp',
+    subFilter: 'ETSI.RFC3161',
+    revisionIndex: 2,
+  });
+  const after = structure({
+    fields: [
+      ...structure().fields,
+      { objectNumber: 31, name: 'sig1', kind: 'signature', widgets: [31] },
+    ],
+    signatures: [signature(0, 30), stamp],
+  });
+  const kept = (objectNumber: number, text: string): UnwrittenObject => ({
+    objectNumber,
+    value: parsePdfValue(text),
+    read: 'ok',
+  });
+  function timestampStep(
+    options: {
+      ext?: string;
+      direct?: string;
+      alias?: boolean;
+      relocation?: boolean;
+      catalog?: string;
+      fields?: string;
+      resources?: string;
+      missing?: boolean;
+      ordinary?: boolean;
+      extra?: ObjectChange[];
+      rect?: string;
+      action?: string;
+      certification?: boolean;
+    } = {},
+  ) {
+    const { ext, relocation, missing } = options;
+    const root = relocation ? 90 : 1;
+    const newer = {
+      ...after,
+      root,
+      signatures: options.ordinary
+        ? [signature(0, 30), signature(1, 31, { revisionIndex: 2 })]
+        : after.signatures,
+    };
+    const before = options.certification
+      ? structure({ signatures: [signature(0, 30, { docMdp: 1, catalogCertification: true })] })
+      : structure();
+    const changes = [
+      change(
+        3,
+        {
+          old: '<</Annots [21 0 R 30 0 R]/Resources 40 0 R>>',
+          new:
+            '<</Annots [21 0 R 30 0 R 31 0 R]/Resources ' +
+            (options.resources ? 42 : 40) +
+            ' 0 R>>',
+        },
+        { old: [edge(2, 'Kids/[0]')], new: [edge(2, 'Kids/[0]'), edge(31, 'P')] },
+      ),
+      change(
+        10,
+        {
+          old: '<</Fields [20 0 R 30 0 R]>>',
+          new: '<</Fields [' + (options.fields ?? '20 0 R 30 0 R 31 0 R') + ']>>',
+        },
+        { old: [edge(1, 'AcroForm')], new: [edge(root, 'AcroForm')] },
+      ),
+      change(
+        31,
+        {
+          old: null,
+          new:
+            '<</Type /Annot/Subtype /Widget/FT /Sig/T (sig1)/P 3 0 R/Rect ' +
+            (options.rect ?? '[0 0 0 0]') +
+            '/F 132/V 32 0 R' +
+            (options.action ?? '') +
+            '>>',
+        },
+        { new: [edge(3, 'Annots/[2]'), edge(10, 'Fields/[2]')] },
+      ),
+      change(
+        32,
+        { old: null, new: '<</Type /DocTimeStamp/SubFilter /ETSI.RFC3161>>' },
+        { new: [edge(31, 'V')] },
+      ),
+    ];
+    if (options.resources)
+      changes.push(
+        change(
+          42,
+          { old: null, new: options.resources },
+          { new: [edge(3, 'Resources'), ...(options.alias ? [edge(9, 'Other')] : [])] },
+        ),
+      );
+    if (options.direct) {
+      changes.push(
+        change(
+          1,
+          { old: original, new: original.slice(0, -2) + '/Extensions ' + options.direct + '>>' },
+          { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+        ),
+      );
+    }
+    if (ext) {
+      changes.push(
+        change(
+          1,
+          { old: original, new: original.slice(0, -2) + '/Extensions 60 0 R>>' },
+          { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+        ),
+        change(
+          60,
+          { old: null, new: ext },
+          { new: [edge(1, 'Extensions'), ...(options.alias ? [edge(9, 'Other')] : [])] },
+        ),
+      );
+    }
+    if (relocation) {
+      changes.push(
+        change(0, { old: '<</Root 1 0 R>>', new: '<</Root 90 0 R>>' }, {}),
+        change(
+          90,
+          {
+            old: null,
+            new: options.catalog ?? copy,
+          },
+          { new: [edge(0, 'Root'), ...(options.alias ? [edge(9, 'Other')] : [])] },
+        ),
+        change(91, { old: null, new: '<</Certs []>>' }, { new: [edge(90, 'DSS')] }),
+      );
+    }
+    changes.push(...(options.extra ?? []));
+    const needed = unwrittenObjectsToRead({ before, after: newer, changes });
+    const unwritten = missing
+      ? []
+      : [kept(1, original), kept(40, resources)].filter((item) =>
+          needed.includes(item.objectNumber),
+        );
+    return { older: 1, newer: 2, before, after: newer, changes, unwritten };
+  }
+
+  const inspect = (options: Parameters<typeof timestampStep>[0]) =>
+    evaluateStep(timestampStep(options)).verdict;
+
+  test('a later validation store update preserves the timestamp revision evidence', () => {
+    for (const options of [
+      { ext: extensions },
+      { resources },
+      { relocation: true, fields: '31 0 R 20 0 R 30 0 R' },
+    ]) {
+      const stamp = timestampStep(options);
+      const final = timestampStep(options);
+      final.newer = 3;
+      const store = final.changes.find((c) => c.objectNumber === 91);
+      if (store) {
+        store.value.new = parsePdfValue('<</Certs []/CRLs [92 0 R]>>');
+        final.changes.push(
+          change(92, { old: null, new: 'stream(4,abcd)<<>>' }, { new: [edge(91, 'CRLs/[0]')] }),
+        );
+      }
+      expect(evaluateStep(final).verdict).toBe('forbidden');
+      expect(evaluateStep(final, stamp).verdict, JSON.stringify(options)).toBe('permitted');
+      expect(evaluateStep(final, timestampStep({ ...options, ordinary: true })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({ ...options, rect: '[1 1 5 5]' })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({ ...options, action: '/A 8 0 R' })).verdict).toBe(
+        'forbidden',
+      );
+      expect(evaluateStep(final, timestampStep({})).verdict).toBe('forbidden');
+      const changed = timestampStep(options);
+      changed.newer = 3;
+      const page = changed.changes.find((c) => c.objectNumber === 3)!;
+      page.value.new = parsePdfValue(page.raw.new!.slice(0, -2) + '/Contents 7 0 R>>');
+      expect(evaluateStep(changed, stamp).verdict).toBe('forbidden');
+      const missing = timestampStep(options);
+      missing.changes.find((c) => c.objectNumber === 32)!.value.truncated = true;
+      expect(evaluateStep(final, missing).verdict).not.toBe('permitted');
+    }
+  });
+
+  test('existing inline extension declarations remain permitted', () => {
+    for (const name of ['ADBE', 'ESIC']) {
+      expect(inspect({ direct: '<</' + name + ' <</BaseVersion /1.7/ExtensionLevel 5>>>>' })).toBe(
+        'permitted',
+      );
+    }
+  });
+
+  test('a private indirect ESIC declaration for a document timestamp', () => {
+    expect(inspect({ ext: extensions })).toBe('permitted');
+    for (const ext of [
+      '<</ESIC <</BaseVersion /1.7/ExtensionLevel 2>>>>',
+      '<</ESIC <</BaseVersion /1.7/ExtensionLevel 1/Other true>>>>',
+      '<</ESIC 99 0 R>>',
+      '<</Other <<>>>>',
+    ])
+      expect(inspect({ ext })).toBe('forbidden');
+    expect(inspect({ ext: extensions, alias: true })).toBe('forbidden');
+    expect(inspect({ ext: extensions, ordinary: true })).toBe('forbidden');
+  });
+
+  test('a new object with the same page resources, including the same child references', () => {
+    expect(inspect({ resources })).toBe('permitted');
+    expect(inspect({ resources, missing: true })).not.toBe('permitted');
+    expect(inspect({ resources: resources.replace('41', '51') })).toBe('forbidden');
+    expect(inspect({ resources, alias: true })).toBe('forbidden');
+    expect(
+      inspect({
+        resources,
+        extra: [
+          change(
+            41,
+            { old: '<</Font 5 0 R>>', new: '<</Font 6 0 R>>' },
+            { old: [edge(3, 'Resources/Font', [40])], new: [edge(42, 'Font')] },
+          ),
+        ],
+      }),
+    ).toBe('forbidden');
+    expect(inspect({ resources, certification: true })).toBe('forbidden');
+    expect(inspect({ resources, ordinary: true })).toBe('forbidden');
+  });
+
+  test('a replacement catalog preserves its entries and the order of all existing fields', () => {
+    const relocation = { relocation: true, fields: '31 0 R 20 0 R 30 0 R' };
+    expect(inspect(relocation)).toBe('permitted');
+    for (const fields of [
+      '31 0 R 30 0 R 20 0 R',
+      '31 0 R 30 0 R',
+      '31 0 R 31 0 R 20 0 R 30 0 R',
+      '31 0 R 20 0 R 30 0 R 1',
+    ])
+      expect(inspect({ ...relocation, fields })).toBe('forbidden');
+    for (const catalog of [
+      copy.replace('Pages 2', 'Pages 5'),
+      copy.slice(0, -2) + '/OpenAction 8 0 R>>',
+      copy.replace(extensions, '<</Unknown 7>>'),
+      copy.slice(0, -2) + '/Perms <</DocMDP 32 0 R>>>>',
+      copy.replace('/DSS 91 0 R', ''),
+    ])
+      expect(inspect({ ...relocation, catalog })).toBe('forbidden');
+    for (const opts of [
+      { ordinary: true },
+      { rect: '[1 1 10 10]' },
+      { alias: true },
+      { action: '/A 99 0 R' },
+      { certification: true },
+      { missing: true },
+    ])
+      expect(inspect({ ...relocation, ...opts })).not.toBe('permitted');
+  });
+});

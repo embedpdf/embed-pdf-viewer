@@ -10,7 +10,11 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { PdfRuntimeModule } from '@embedpdf/engine-runtime';
 
-import { addToValidationStore, readValidationStore } from './internal/validationStore';
+import {
+  addToValidationStore,
+  checkStoreCount,
+  readValidationStore,
+} from './internal/validationStore';
 import type { DocumentSession } from '../../document-session/DocumentSession';
 import { throwIfAborted } from '../../shared/abort';
 import { bytesEqual } from '../../shared/bytesEqual';
@@ -40,16 +44,24 @@ export class ValidationInfoMutator {
     }
 
     const docPtr = this.session.requireDocPtr();
-    const held = readValidationStore(this.runtime, docPtr);
+    const { entries: held, counts } = readValidationStore(this.runtime, docPtr);
+    const pending: ValidationInfo = { certificates: [], ocspResponses: [], crls: [] };
     const added: ValidationInfoCounts = { certificates: 0, ocspResponses: 0, crls: 0 };
     for (const kind of VALIDATION_INFO_KINDS) {
       for (const entry of input[kind] ?? []) {
         throwIfAborted(signal);
         if (holds(held, kind, entry)) continue;
-        addToValidationStore(this.runtime, docPtr, kind, entry);
-        // The next entry is compared with this one too: a call that names an entry twice stores it once.
+        checkStoreCount(kind, counts[kind] + pending[kind].length + 1);
         held[kind].push(entry);
-        added[kind] += 1;
+        pending[kind].push(entry);
+      }
+      added[kind] = pending[kind].length;
+    }
+    // Every kind must fit before the first write, including a batch that spans several kinds.
+    for (const kind of VALIDATION_INFO_KINDS) {
+      for (const entry of pending[kind]) {
+        throwIfAborted(signal);
+        addToValidationStore(this.runtime, docPtr, kind, entry);
       }
     }
     return {

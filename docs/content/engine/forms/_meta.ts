@@ -4,5 +4,6 @@ export default {
   'import-export': 'Import & export',
   signatures: 'Digital signatures',
   'trust-lists': 'Trusted lists',
+  'qualified-status': 'Qualified status',
   groups: 'Signers and groups',
 };

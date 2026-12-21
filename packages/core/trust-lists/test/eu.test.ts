@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
   buildDetachedCms,
+  combineTrust,
   createTestCertificateAuthority,
+  trustedCertificates,
   validateChain,
   type TestSigner,
 } from '@embedpdf/core-signature';
@@ -49,6 +51,28 @@ describe('a signer under a service on a trusted list', () => {
       publisherChecked: true,
     });
     expect(verdict.gaps).toEqual([]);
+  });
+
+  test('an EU authority respects a restriction the app placed on the signing key', async () => {
+    const authority = await createTestCertificateAuthority({ country: 'EE' });
+    const signer = await authority.issueSigner();
+    const cms = await signatureBy(signer, [authority.certificate]);
+    const lists = await createTestTrustList({
+      services: [
+        { country: 'EE', provider: 'Estonian', type: 'CA/QC', certificate: authority.certificate },
+      ],
+    });
+    const eu = euTrustedLists({ fetch: lists.fetch, publishers: lists.publishers });
+    const own = trustedCertificates([{ certificate: signer.certificate, uses: ['timestamps'] }]);
+
+    expect((await validateChain(cms, eu)).status).toBe('trusted');
+    for (const trust of [combineTrust(own, eu), combineTrust(eu, own)]) {
+      expect(await validateChain(cms, trust)).toMatchObject({
+        status: 'untrusted',
+        problem: 'outside-limits',
+        gaps: [],
+      });
+    }
   });
 
   test('from another country than its issuer is looked up on its issuer’s list', async () => {

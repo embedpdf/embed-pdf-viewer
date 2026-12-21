@@ -33,6 +33,7 @@ and nothing else changes. Every change returns a new layout, so changes chain:
 | :-- | :-- | :-- |
 | `main` | `top` | The document menu, thumbnails, view menu, zoom and tools; the mode tabs in the middle; search and comments at the end |
 | `annotate`, `shapes`, `insert`, `form`, `redact`, `measure` | Along `main`, one at a time | The tools of the mode whose tab is selected. Form, Redact and Measure have a tab once their [features](../features/turning-off) are on. |
+| `signatures` | Along `main`, after the mode bars | Optional [signature status bar](../features/forms-and-signatures#check-signatures) |
 | `pager` | Floating at the bottom | The page number between the previous and next page buttons; nothing for a document of one page |
 | `selection` | Over selected text | Copy, highlight, underline, strike out |
 | `annotation` | Over selected annotations | Comment, style, delete |
@@ -340,6 +341,7 @@ built-in menu as it is: `menus: { zoom: defaultLayout.toJSON().menus.zoom }`.
 | `form` | `fields`, `choices`, `buttons`, `signatures`, `history` |
 | `redact` | `redact`, `style`, `history` |
 | `measure` | `measure`, `scale`, `style` |
+| `signatures` | `status` |
 | `pager` | `pages` |
 | `selection` | `selection` |
 | `annotation` | `actions`, `danger` |
@@ -359,8 +361,9 @@ to type a page, and both numbers while a spread fits across the view: "2–3 / 1
 document of one page), `{ custom: 'quick-stamps' }` (the stamps
 bar of the Insert mode), `{ custom: 'measurement-scale' }` (the scale of the Measure mode),
 `{ custom: 'view-only' }` (the [View only](../features/turning-off#read-only) label, which the
-default layout leaves out), `{ custom: 'outline-filter' }` (the outline's filter field, in its panel's bar) and
-`{ custom: 'attachments-count' }` (how many files the document carries).
+default layout leaves out), `{ custom: 'outline-filter' }` (the outline's filter field, in its panel's bar),
+`{ custom: 'attachments-count' }` (how many files the document carries) and
+`{ custom: 'signature-status' }` (the optional signature status bar).
 
 **Buttons**: every command, listed with what it does on [Buttons & commands](commands#every-built-in-command).
 

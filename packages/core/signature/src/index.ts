@@ -32,7 +32,22 @@ export {
   type TrustSourceGap,
   type TrustUse,
 } from './anchors';
+export type {
+  AuthorityAt,
+  AuthorityQualificationAnswer,
+  CertificateQualification,
+  QualificationAnswer,
+  QualificationProblem,
+  QualificationRequest,
+  QualificationWarning,
+  QualifiedFor,
+  QualifiedStatus,
+  SignatureQualification,
+  SignerQualificationAnswer,
+  TimestampQualification,
+} from './qualification';
 export {
+  validateCertificatePath,
   validateChain,
   type AppliedValidationTime,
   type TrustPort,
@@ -58,6 +73,7 @@ export {
   type TimestampVerdict,
   type ValidateSignaturesOptions,
 } from './verdict';
+export { documentVerdict, type DocumentCoverage, type DocumentVerdict } from './document-verdict';
 export type {
   LongTermGap,
   LongTermGapReason,
@@ -95,6 +111,7 @@ export {
 export {
   createTestCertificateAuthority,
   type TestCertificateAuthority,
+  type TestQcStatements,
   type Unrevocable,
 } from './signers/test-authority';
 export type { RevocationReason } from './revocation/answer';

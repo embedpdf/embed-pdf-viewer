@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
  * tests that open the Form, Redact or Measure tab, or take a snapshot.
  */
 export const EVERY_FEATURE =
-  "{ measurement: true, redaction: true, 'forms.building': true, snapshots: true }";
+  "{ measurement: true, redaction: true, 'forms.building': true, snapshots: true, 'signatures.statusBar': true }";
 
 /** The built artifact the tests load. */
 export const dist = resolve(here, '..', '..', 'dist');
