@@ -435,6 +435,47 @@ describe('the cache', () => {
     expect((await cache.read('eu/EE'))?.sequence).toBe(5);
   });
 
+  describe('an entry whose stored fields say it is newer than it is', () => {
+    const FAR = '9999-12-31T00:00:00.000Z';
+    /** A cache holding Estonia's genuine list number 1, stored as number 99999 from the year 9999. */
+    const hostile = async () => {
+      const cache = memoryTrustListCache();
+      await cache.keepNewer({
+        list: 'eu/EE',
+        bytes: await estonianList(1, [authority.certificate]),
+        sequence: 99999,
+        issuedAt: FAR,
+        refreshedAt: FAR,
+      });
+      return cache;
+    };
+
+    test('is refreshed all the same', async () => {
+      const cache = await hostile();
+      const server = await relay(
+        new Map([
+          ['eu/list-of-lists', await lotl()],
+          ['eu/EE', await estonianList(2, [other.certificate])],
+        ]),
+      );
+      const port = euTrustedLists({ ...server, cache });
+      expect(await trusts(port, otherSigner)).toBe(true);
+      expect(await trusts(port, signer)).toBe(false);
+    });
+
+    test('is replaced by the newer list, which the cache then holds', async () => {
+      const cache = await hostile();
+      const server = await relay(
+        new Map([
+          ['eu/list-of-lists', await lotl()],
+          ['eu/EE', await estonianList(2, [other.certificate])],
+        ]),
+      );
+      await trusts(euTrustedLists({ ...server, cache }), otherSigner);
+      expect((await cache.read('eu/EE'))?.sequence).toBe(2);
+    });
+  });
+
   test('lets a second page check without fetching', async () => {
     const cache = memoryTrustListCache();
     const server = await relay(

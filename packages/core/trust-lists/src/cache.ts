@@ -2,7 +2,8 @@
  * Where fetched lists are kept between checks and between visits. A list never goes back: the
  * cache keeps the newer of what it holds and what it is given, in one step, so two pages that
  * write at once can't put an older list over a newer one. A copy that no longer checks, or one
- * that isn't a copy at all, holds nothing back.
+ * that isn't a copy at all, holds nothing back. What a copy says beside its bytes is the cache's
+ * word only: the page reads which list is newer from the lists, checked.
  */
 import { bytesEqual } from './bytes';
 

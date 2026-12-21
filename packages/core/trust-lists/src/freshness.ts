@@ -16,7 +16,11 @@ export function isDue(held: HeldList | null, askedAt: number, refreshSeconds: nu
   const now = Date.now();
   if (!held) return true;
   if (!held.record || isPastNextUpdate(held.record)) return now - askedAt >= RETRY_SECONDS * 1000;
-  return now - Math.max(askedAt, Date.parse(held.record.refreshedAt)) >= refreshSeconds * 1000;
+  // A refresh time later than now is nobody's to give, such as a cache entry's that was written
+  // to put refreshes off: it counts as no refresh at all.
+  const refreshed = Date.parse(held.record.refreshedAt);
+  const last = refreshed > now ? askedAt : Math.max(askedAt, refreshed);
+  return now - last >= refreshSeconds * 1000;
 }
 
 export function isPastNextUpdate(record: TrustListRecord): boolean {
