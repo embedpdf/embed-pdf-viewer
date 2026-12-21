@@ -69,9 +69,22 @@ export function createValidation(
     return { verdicts, documentVerdict: documentVerdict(verdicts) };
   };
 
-  /** Publish only while the document and trust used for the check are current. */
+  // A check of the opened file can answer its caller while edits are pending, but only
+  // the working copy can settle them. A download clears the dirty flag without replacing
+  // the opened file, so also check which bytes the current verdicts describe.
+  const canPublish = (until: SignatureValidateOptions['until'], judgedUnder: number): boolean => {
+    if (judgedUnder !== inputVersion) return false;
+    if (until !== 'persisted') return true;
+    const { verdicts, verdictsPending, validationFailed } = ctx.state.get();
+    return (
+      !verdictsPending &&
+      !validationFailed &&
+      !ctx.document()?.hasUnsavedChanges &&
+      !verdicts?.some((verdict) => verdict.modifications.basis === 'working-copy')
+    );
+  };
+
   const publish = (judgement: Judgement, judgedUnder: number): void => {
-    if (judgedUnder !== inputVersion) return;
     ctx.state.update(setVerdicts, judgement.verdicts, judgement.documentVerdict);
     // A subscriber can change the inputs or close the document as the verdicts land.
     if (ctx.isOpen() && judgedUnder === inputVersion) validated.emit(judgement);
@@ -96,10 +109,10 @@ export function createValidation(
           'the document closed during validate()',
         );
       }
-      commit(() => publish(judgement, judgedUnder));
+      if (canPublish(options.until, judgedUnder)) commit(() => publish(judgement, judgedUnder));
       return judgement.verdicts;
     } catch (error) {
-      if (!cancelled(error) && ctx.isOpen() && judgedUnder === inputVersion) {
+      if (!cancelled(error) && ctx.isOpen() && canPublish(options.until, judgedUnder)) {
         commit(() => ctx.state.update(markValidationFailed));
       }
       throw error;

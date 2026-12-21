@@ -613,8 +613,8 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   /**
    * Check every signature again and resolve the verdicts. Unsaved changes
    * count, so the verdict is the one the downloaded file will get;
-   * `until: 'persisted'` checks the file as it was opened. The caller still receives
-   * its verdicts if the document or trust changes, but only a current check fires `onValidated`.
+   * `until: 'persisted'` checks the file as it was opened. Only a check that applies
+   * to the current working copy and trust updates the viewer and fires `onValidated`.
    */
   validate(options?: SignatureValidateOptions): Promise<readonly SignatureVerdict[]>;
   /** Check one signed field. Rejects `not-found` for an unsigned or unknown field. */

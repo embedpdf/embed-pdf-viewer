@@ -2084,7 +2084,11 @@ describe('judging what a save would write', () => {
       expect(events.filter((event) => event.type === 'invalidating')).toHaveLength(1);
 
       // The loaded bytes still say valid: that is what a file on disk says.
+      const current = signature.getDocumentVerdict();
+      expect(current?.invalidationPredicted).toBe(true);
       const persisted = await signature.validate({ until: 'persisted' });
+      expect(signature.getDocumentVerdict()).toBe(current);
+      expect(signature.getVerdict(SIG)?.invalidationPredicted).toBe(true);
       expect(persisted[0]!.summary).toBe('valid');
       expect(persisted[0]!.modifications.basis).toBe('persisted');
       // The working-copy verdict says so itself, beside what a save would write.

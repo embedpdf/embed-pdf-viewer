@@ -231,6 +231,38 @@ describe('the judgements a caller asks for', () => {
     expect(published).toEqual([verdicts('valid'), verdicts('invalid')]);
   });
 
+  it('a failed saved-file check leaves the pending working-copy check alone', async () => {
+    validation.revalidateSoon();
+    const saved = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[0]!.reject(new Error('could not check the opened file'));
+    await expect(saved).rejects.toThrow('could not check the opened file');
+    expect(ctx.state.get()).toMatchObject({ validationFailed: false, verdictsPending: true });
+    expect(published).toEqual([]);
+  });
+
+  it('a saved-file check cannot settle a pending edit or clear its failure', async () => {
+    validation.revalidateSoon();
+    const saved = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[0]!.resolve(verdicts('valid'));
+    await expect(saved).resolves.toEqual(verdicts('valid'));
+    expect(ctx.state.get()).toMatchObject({ verdictsPending: true, documentVerdict: null });
+
+    validation.validateNow();
+    await flush();
+    judgements[1]!.reject(new Error('check failed'));
+    await flush();
+    expect(ctx.state.get().validationFailed).toBe(true);
+
+    const second = validation.validate({ until: 'persisted' });
+    await flush();
+    judgements[2]!.resolve(verdicts('valid'));
+    await second;
+    expect(ctx.state.get()).toMatchObject({ validationFailed: true, verdictsPending: true });
+    expect(published).toEqual([]);
+  });
+
   it('reject instance-closed at once and publish nothing when the document closes first', async () => {
     const asked = validation.validate();
     await flush();
