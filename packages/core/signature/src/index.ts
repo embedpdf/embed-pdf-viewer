@@ -110,6 +110,7 @@ export {
 export {
   createTestCertificateAuthority,
   type TestCertificateAuthority,
+  type TestQcStatements,
   type Unrevocable,
 } from './signers/test-authority';
 export type { RevocationReason } from './revocation/answer';
