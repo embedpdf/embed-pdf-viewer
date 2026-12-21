@@ -11,6 +11,7 @@ import { certificateFromDer } from './cms/parse';
 import {
   agreedQualification,
   failedQualification,
+  isQualificationAnswer,
   type QualificationAnswer,
   type QualificationRequest,
 } from './qualification';
@@ -301,8 +302,8 @@ export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promi
 
 /**
  * Ask `trust` what the EU's lists make of a certificate. Null when the port has no
- * `qualification`. A port that throws or rejects, or answers for the other use, decides nothing
- * and is a gap. It never rejects.
+ * `qualification`. A port that throws or rejects, answers for the other use, or answers with
+ * something that isn't an answer, decides nothing and is a gap. It never rejects.
  */
 export async function qualificationFor(
   trust: TrustPort,
@@ -313,6 +314,9 @@ export async function qualificationFor(
     const answer = await trust.qualification(request);
     if (answer?.use !== request.use) {
       return failedQualification(request, `qualification() answered for ${String(answer?.use)}`);
+    }
+    if (!isQualificationAnswer(answer, request.use)) {
+      return failedQualification(request, 'qualification() answered with the wrong shape');
     }
     return answer;
   } catch (error) {

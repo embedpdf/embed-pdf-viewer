@@ -373,6 +373,56 @@ describe('several sources', () => {
     expect(await qualificationFor({ anchors: async () => [] }, signerRequest)).toBeNull();
   });
 
+  test('a source that answers with the wrong shape is a gap, never a rejection', async () => {
+    const good = signerAnswer();
+    const malformed: unknown[] = [
+      { ...good, certificate: undefined },
+      { ...good, certificate: { ...good.certificate, forSignatures: 'yes' } },
+      { ...good, certificate: { ...good.certificate, whenJudged: undefined } },
+      { ...good, certificate: { ...good.certificate, whenIssued: { at: 'soon' } } },
+      { ...good, certificate: { ...good.certificate, services: 'all' } },
+      { ...good, device: 'maybe' },
+      { ...good, problem: 7 },
+      { ...good, warnings: [1] },
+      { ...good, gaps: [{ reason: 'other' }] },
+    ];
+    for (const answer of malformed) {
+      const port: TrustPort = {
+        anchors: async () => [],
+        qualification: async () => answer as QualificationAnswer,
+      };
+      expect(await qualificationFor(port, signerRequest)).toMatchObject({
+        certificate: { forSignatures: 'unknown' },
+        device: null,
+        problem: 'source-unavailable',
+        gaps: [{ source: { kind: 'app', name: 'qualification()' } }],
+      });
+    }
+    const stamp = authorityAnswer('qualified');
+    const timestampRequest: QualificationRequest = { ...signerRequest, use: 'timestamps' };
+    for (const answer of [
+      { ...stamp, authority: 'yes' },
+      { ...stamp, whenStamped: null },
+      { ...stamp, services: undefined },
+    ]) {
+      const port: TrustPort = {
+        anchors: async () => [],
+        qualification: async () => answer as QualificationAnswer,
+      };
+      expect(await qualificationFor(port, timestampRequest)).toMatchObject({
+        authority: 'unknown',
+        problem: 'source-unavailable',
+      });
+    }
+    // A problem or a warning this version doesn't know still fits.
+    const newer = { ...good, problem: 'newer-problem', warnings: ['newer-warning'] };
+    const port: TrustPort = {
+      anchors: async () => [],
+      qualification: async () => newer as unknown as QualificationAnswer,
+    };
+    expect(await qualificationFor(port, signerRequest)).toBe(newer);
+  });
+
   test('combineTrust() answers only when one of its sources can', async () => {
     const plain: TrustPort = { anchors: async () => [] };
     expect(combineTrust(plain, plain).qualification).toBeUndefined();
@@ -768,6 +818,21 @@ describe('in the verdict', () => {
         summary: 'valid',
         persistedSummary: 'invalid',
         qualification: { signature: 'not-qualified', problem: 'signature-invalid' },
+      });
+    });
+  });
+
+  test('a source that answers with the wrong shape leaves the verdict whole', async () => {
+    await withDocument(await signedFile(), async (doc) => {
+      const [verdict] = await validateSignatures(doc, {
+        trust: {
+          anchors: async () => [signer.certificate],
+          qualification: async () => ({ use: 'signatures' }) as unknown as QualificationAnswer,
+        },
+      });
+      expect(verdict).toMatchObject({
+        summary: 'valid',
+        qualification: { signature: 'unknown', problem: 'source-unavailable' },
       });
     });
   });

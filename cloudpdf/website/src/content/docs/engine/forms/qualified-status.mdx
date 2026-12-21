@@ -262,7 +262,11 @@ with one more field:
 For a signer it answers with `{ use: 'signatures', certificate, device, problem, warnings, gaps }`,
 and for a timestamp with `{ use: 'timestamps', authority, whenJudged, whenStamped, services,
 problem, warnings, gaps }`, each as in the verdict. The code that judges the signature adds the
-signature's or the token's own answer.
+signature's or the token's own answer. A source that throws, answers for the other use, or
+answers with another shape (a status that isn't one of the three, a time that isn't one, a list
+that isn't a list) decides nothing: its answer is `'unknown'` with the problem
+`'source-unavailable'` and a gap, and validation goes on. A `problem` or a warning this version
+doesn't know still fits.
 
 `validateCertificatePath()` checks the path a list's procedure needs, from a listed certificate
 to the one judged, at a time, with no question about withdrawal. The listed certificate counts by

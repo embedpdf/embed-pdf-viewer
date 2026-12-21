@@ -266,6 +266,63 @@ export function timestampQualificationOf(
   };
 }
 
+const STATUSES: ReadonlySet<unknown> = new Set(['qualified', 'not-qualified', 'unknown']);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+const isStatus = (value: unknown) => STATUSES.has(value);
+const isTime = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+const isListOf = (value: unknown, each: (item: unknown) => boolean) =>
+  Array.isArray(value) && value.every(each);
+const isSource = (value: unknown) =>
+  isObject(value) && typeof value.kind === 'string' && typeof value.name === 'string';
+const isGap = (value: unknown) =>
+  isObject(value) &&
+  isSource(value.source) &&
+  typeof value.reason === 'string' &&
+  (value.detail === null || typeof value.detail === 'string');
+const isQualifiedFor = (value: unknown) =>
+  isObject(value) &&
+  isTime(value.at) &&
+  isStatus(value.forSignatures) &&
+  isStatus(value.forSeals) &&
+  isStatus(value.forWebsites);
+const isAuthorityAt = (value: unknown) =>
+  isObject(value) && isTime(value.at) && isStatus(value.authority);
+
+/**
+ * Whether `answer` has the shape of an answer for `use`: every status one of the three, every
+ * time a time, every list a list. A `problem` or a warning this version doesn't know still fits:
+ * each is read as `other`.
+ */
+export function isQualificationAnswer(answer: unknown, use: QualificationRequest['use']): boolean {
+  if (!isObject(answer) || answer.use !== use) return false;
+  const common =
+    (answer.problem === null || typeof answer.problem === 'string') &&
+    isListOf(answer.warnings, (warning) => typeof warning === 'string') &&
+    isListOf(answer.gaps, isGap);
+  if (!common) return false;
+  if (use === 'timestamps') {
+    return (
+      isStatus(answer.authority) &&
+      isAuthorityAt(answer.whenJudged) &&
+      isAuthorityAt(answer.whenStamped) &&
+      isListOf(answer.services, isSource)
+    );
+  }
+  const { certificate } = answer;
+  return (
+    isObject(certificate) &&
+    isStatus(certificate.forSignatures) &&
+    isStatus(certificate.forSeals) &&
+    isStatus(certificate.forWebsites) &&
+    isQualifiedFor(certificate.whenJudged) &&
+    isQualifiedFor(certificate.whenIssued) &&
+    isListOf(certificate.services, isSource) &&
+    (answer.device === null || isStatus(answer.device))
+  );
+}
+
 /** What a source that failed answers: nothing known, and a gap named after the member. */
 export function failedQualification(
   request: QualificationRequest,
