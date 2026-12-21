@@ -13,6 +13,7 @@ import type {
 } from '@embedpdf/core';
 import type {
   CmsSigner,
+  DocumentVerdict,
   RevocationSource,
   SignatureVerdict,
   SignerPort,
@@ -60,6 +61,8 @@ export type {
 export type {
   AppliedValidationTime,
   CmsSigner,
+  DocumentCoverage,
+  DocumentVerdict,
   HttpRevocationSourceOptions,
   HttpTimestampAuthorityOptions,
   LongTermGap,
@@ -377,6 +380,8 @@ export interface SignatureClearedEvent {
 }
 export interface SignatureValidatedEvent {
   readonly verdicts: readonly SignatureVerdict[];
+  /** The whole document's verdict, made from `verdicts`; `null` for a document with nothing signed. */
+  readonly documentVerdict: DocumentVerdict | null;
 }
 export interface SignatureProtectionChangedEvent {
   readonly protection: DocumentProtection;
@@ -432,6 +437,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   listVerdicts(): readonly SignatureVerdict[] | null;
   /** One signed field's verdict from the last check, or `null`. */
   getVerdict(field: SignatureFieldAddress): SignatureVerdict | null;
+  /**
+   * The whole document's verdict from the last check, made from its verdicts: the line a PDF
+   * app leads with. `null` before the first check and for a document with nothing signed.
+   */
+  getDocumentVerdict(): DocumentVerdict | null;
   /**
    * Whether a document or trust change is awaiting current verdicts. Keep any previous
    * verdicts hidden until a check succeeds, including when a retry is needed.

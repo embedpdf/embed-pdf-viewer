@@ -6,7 +6,7 @@
  * document closed, nor once the document or `trust` changed after it started.
  */
 import { createTestContext, manualClock, type TestContext } from '@embedpdf/core/testing';
-import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, SignatureVerdict } from '@embedpdf/core-signature';
 import type { DocumentHandle } from '@embedpdf/engine-core/runtime';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -37,7 +37,8 @@ const verdicts = (summary: SignatureVerdict['summary']): readonly SignatureVerdi
     summary,
     persistedSummary: summary,
     invalidationPredicted: false,
-    signature: { index: 0, field: { kind: 'fqn', name: 'sig' } },
+    shownSummary: summary,
+    signature: { index: 0, revisionIndex: 1, field: { kind: 'fqn', name: 'sig' } },
     modifications: { verdict: 'unchanged', basis: 'working-copy', detail: null },
   } as unknown as SignatureVerdict,
 ];
@@ -50,6 +51,8 @@ let time: ReturnType<typeof manualClock>;
 let events: ReturnType<typeof createEvents>;
 let validation: ReturnType<typeof createValidation>;
 let published: (readonly SignatureVerdict[])[];
+/** The whole document's verdict each `onValidated` carried. */
+let publishedDocuments: (DocumentVerdict | null)[];
 let logged: ReturnType<typeof vi.spyOn>;
 
 // Loaded once, so the plugin's own import of it is answered at once in every case.
@@ -72,7 +75,11 @@ beforeEach(() => {
   });
   events = createEvents(ctx);
   published = [];
-  events.validated.on(({ verdicts: list }) => published.push(list));
+  publishedDocuments = [];
+  events.validated.on(({ verdicts: list, documentVerdict }) => {
+    published.push(list);
+    publishedDocuments.push(documentVerdict);
+  });
   validation = createValidation(ctx, { events });
   validation.connect();
 });
@@ -145,6 +152,51 @@ describe("the plugin's own judgements", () => {
 
     expect(logged).toHaveBeenCalledWith('[signature] validation failed:', expect.anything());
     expect(ctx.state.get().verdicts).toBeNull();
+  });
+});
+
+describe("the whole document's verdict", () => {
+  it('is made from the verdicts, published with them and sent with onValidated', async () => {
+    expect(ctx.state.get().documentVerdict).toBeNull();
+    validation.validateNow();
+    await flush();
+    const judged = verdicts('indeterminate');
+    judgements[0]!.resolve(judged);
+    await flush();
+
+    const document = ctx.state.get().documentVerdict;
+    expect(document).toMatchObject({
+      summary: 'indeterminate',
+      shownSummary: 'indeterminate',
+      decidedBy: judged[0],
+      coverage: { last: judged[0] },
+    });
+    expect(publishedDocuments).toEqual([document]);
+  });
+
+  it('is null for a document with nothing signed', async () => {
+    validation.validateNow();
+    await flush();
+    judgements[0]!.resolve([]);
+    await flush();
+
+    expect(ctx.state.get().verdicts).toEqual([]);
+    expect(ctx.state.get().documentVerdict).toBeNull();
+    expect(publishedDocuments).toEqual([null]);
+  });
+
+  it('follows the newer verdicts when the older judgement ends last', async () => {
+    validation.validateNow();
+    await flush();
+    validation.validateNow();
+    await flush();
+    judgements[1]!.resolve(verdicts('valid'));
+    await flush();
+    judgements[0]!.resolve(verdicts('invalid'));
+    await flush();
+
+    expect(ctx.state.get().documentVerdict?.summary).toBe('valid');
+    expect(publishedDocuments.map((document) => document?.summary)).toEqual(['valid']);
   });
 });
 

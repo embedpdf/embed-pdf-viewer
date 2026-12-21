@@ -6,7 +6,7 @@
  * document events with {@link foldSignatureEvent}.
  */
 import { reload, type MirrorReload } from '@embedpdf/core';
-import type { SignatureVerdict } from '@embedpdf/core-signature';
+import type { DocumentVerdict, SignatureVerdict } from '@embedpdf/core-signature';
 import type {
   DocumentEvent,
   FormFieldRef,
@@ -19,6 +19,8 @@ import type { SignaturePending } from './contract';
 export interface SignatureModel {
   /** The last validation; null until one ran. */
   readonly verdicts: readonly SignatureVerdict[] | null;
+  /** The whole document's verdict from the last validation; null until one ran and when nothing is signed. */
+  readonly documentVerdict: DocumentVerdict | null;
   /** A document or trust change still needs current verdicts, even if the first check failed. */
   readonly verdictsPending: boolean;
   /** A check failed before any verdicts for the current document and trust could be published. */
@@ -31,6 +33,7 @@ export interface SignatureModel {
 
 export const initialSignatureModel = (): SignatureModel => ({
   verdicts: null,
+  documentVerdict: null,
   verdictsPending: false,
   validationFailed: false,
   target: null,
@@ -46,14 +49,21 @@ export const sameFieldRef = (left: FormFieldRef, right: FormFieldRef): boolean =
 
 // ── transitions ──
 
-/** Publishing current verdicts clears any pending or failed check. */
+/**
+ * Publishing current verdicts, with the whole document's verdict made from them, clears any
+ * pending or failed check.
+ */
 export function setVerdicts(
   state: SignatureModel,
   verdicts: readonly SignatureVerdict[] | null,
+  documentVerdict: DocumentVerdict | null,
 ): SignatureModel {
-  return state.verdicts === verdicts && !state.verdictsPending && !state.validationFailed
+  return state.verdicts === verdicts &&
+    state.documentVerdict === documentVerdict &&
+    !state.verdictsPending &&
+    !state.validationFailed
     ? state
-    : { ...state, verdicts, verdictsPending: false, validationFailed: false };
+    : { ...state, verdicts, documentVerdict, verdictsPending: false, validationFailed: false };
 }
 
 /** A change invalidates the previous check, including a failure with no saved verdicts. */
