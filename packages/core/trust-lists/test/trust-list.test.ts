@@ -128,6 +128,26 @@ describe('a snapshot read on a server', () => {
     ]);
   });
 
+  test('a list whose signer the list of lists no longer names is a gap', async () => {
+    const stale: TrustListSnapshot = {
+      ...snapshot,
+      lists: snapshot.lists.map((list) =>
+        list.list === 'eu/EE'
+          ? { ...list, publisher: { ...list.publisher, sha256: '0'.repeat(64) } }
+          : list,
+      ),
+    };
+    const verdict = await verdictFor(trustList(stale), signer, estonian);
+    expect(verdict.status).toBe('unknown');
+    expect(verdict.gaps).toMatchObject([
+      {
+        source: { kind: 'trust-list', list: 'eu/EE' },
+        reason: 'not-authentic',
+        detail: 'the list of lists no longer names the certificate that signed this list',
+      },
+    ]);
+  });
+
   test('of another version is refused', () => {
     expect(() => readSnapshot({ ...snapshot, version: 2 })).toThrow(/version 2/);
     expect(() => trustList({ ...snapshot, version: 2 } as unknown as TrustListSnapshot)).toThrow();
