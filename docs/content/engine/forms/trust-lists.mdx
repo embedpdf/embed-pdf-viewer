@@ -58,7 +58,8 @@ export const GET = trustListRoute();
 
 It answers the last two parts of the request's path, so it works under any prefix. It decides
 itself where it goes: it takes a country's address from a list of lists whose signature it
-checked, and a pivot file's from the Commission's own directory. It asks only public addresses
+checked, a pivot file's from the directory of the list of lists, and the list of lists itself
+from where the last one that checked says it is. It asks only public addresses
 (also after a redirect), and refuses a name it doesn't know. It checks the list of lists and
 each country's list as the page will, keeps the last good one, never gives one up for an older
 one, and fetches again on a schedule of its own (`refreshSeconds`, an hour by default), because
@@ -359,7 +360,12 @@ follows them, each signed by a certificate the one before it names. A list that 
 set is checked only that way, also when an older certificate signed it. So a page with a cache,
 and a route, keep working across a change. The list of lists and each pivot file must also name
 the certificate that signed it among the publishers it gives for itself (ETSI TS 119 615,
-clause 4.1.4). A new release of this package carries the new set. Until
+clause 4.1.4).
+
+Once a list that checked has led to a newer set, a page and a route start there: a later list
+must name the newest pivot file or notice that led there, and is checked from that set, never
+again from an older one. A list that doesn't name it is a `'not-authentic'` gap, and the list
+held stays. A page starts again from the pinned set, and from the list it kept, when it loads. A new release of this package carries the new set. Until
 you have it, you can pass the new certificates yourself:
 
 ```ts

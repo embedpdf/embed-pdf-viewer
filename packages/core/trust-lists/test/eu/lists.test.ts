@@ -1,7 +1,14 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 
 import { toBase64 } from '../../src/bytes';
-import { checkListOfLists, checkNationalList, newerPivots } from '../../src/eu/check';
+import {
+  authenticateListOfLists,
+  checkListOfLists,
+  checkNationalList,
+  newerPivots,
+  pinnedPublisherSet,
+  type PublisherSet,
+} from '../../src/eu/check';
 import { PINNED_JOURNAL } from '../../src/eu/publishers';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE, readList } from '../../src/eu/read-list';
 import {
@@ -319,6 +326,72 @@ describe('a newer set of publishers', () => {
     expect(await reason(check(list, [publisher.certificate], async () => file))).toBe(
       'not-authentic',
     );
+  });
+
+  test('a list that doesn’t name the pinned notice is not authentic', async () => {
+    const list = await listOfLists({ schemeInformationUris: ['https://example.org/notice'] });
+    expect(await reason(check(list))).toBe('not-authentic');
+  });
+
+  describe('the set a list that checked leads to', () => {
+    const NEWER_NOTICE = 'https://eur-lex.europa.eu/eli/C/2027/1/oj';
+    const from = (bytes: Uint8Array, set: PublisherSet, fetch = noFetch) =>
+      authenticateListOfLists(bytes, { set, fetch, refreshedAt: NOW });
+
+    test('starts at the newest pivot file it names, and a later list is checked from there', async () => {
+      const newer = await createTestListSigner('Newer publisher');
+      const file = await pivot(401, publisher, newer);
+      const first = await from(
+        await listOfLists({
+          signer: newer,
+          sequence: 2,
+          schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+        }),
+        pinnedPublisherSet([publisher.certificate]),
+        async () => file,
+      );
+      expect(first.set.uri).toBe(pivotAddress(401));
+      expect(first.set.signers).toEqual([publisher.certificate, newer.certificate]);
+
+      // Later lists start there: one that names it is checked without the pivot file, and one
+      // signed by the older set, naming only the pinned notice, goes back and is refused.
+      const later = await listOfLists({
+        signer: newer,
+        sequence: 3,
+        schemeInformationUris: [pivotAddress(401), PINNED_JOURNAL],
+      });
+      expect((await from(later, first.set)).record.sequence).toBe(3);
+      const older = await listOfLists({ sequence: 999 });
+      expect(await reason(from(older, first.set))).toBe('not-authentic');
+      expect((await from(older, pinnedPublisherSet([publisher.certificate]))).record.sequence).toBe(
+        999,
+      );
+    });
+
+    test('at a newer notice, starts there, with the set of the pivot file after it', async () => {
+      const newer = await createTestListSigner('Newer publisher');
+      const file = await pivot(401, publisher, newer);
+      const first = await from(
+        await listOfLists({
+          signer: newer,
+          schemeInformationUris: [NEWER_NOTICE, pivotAddress(401), PINNED_JOURNAL],
+        }),
+        pinnedPublisherSet([publisher.certificate]),
+        async () => file,
+      );
+      expect(first.set).toEqual({
+        uri: NEWER_NOTICE,
+        signers: [publisher.certificate, newer.certificate],
+      });
+      // A later list that names only the newer notice is checked from its set.
+      const later = await listOfLists({ signer: newer, schemeInformationUris: [NEWER_NOTICE] });
+      expect((await from(later, first.set)).record.publisher.name).toBe('Newer publisher');
+    });
+
+    test('stays where it was when the list names nothing newer', async () => {
+      const set = pinnedPublisherSet([publisher.certificate]);
+      expect((await from(await listOfLists(), set)).set).toBe(set);
+    });
   });
 
   test('pivots named after the pinned notice are older sets, and never followed', async () => {

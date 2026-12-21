@@ -1,7 +1,8 @@
 /**
  * Where a server fetches each list from. The list of lists is at the address the Commission
- * publishes; a country's list at the address a checked list of lists gives for it; a pivot
- * file at an address the list of lists names, in the Commission's own directory only.
+ * publishes, or where a checked one says it now is; a country's list at the address a checked
+ * list of lists gives for it; a pivot file at an address the list of lists names, in the list of
+ * lists' own directory only.
  */
 import { pivotAddress } from '../eu/check';
 import { TSL } from '../eu/read-list';
@@ -13,8 +14,10 @@ import { RelayRefusal } from './fetch-public';
 /** The list of lists, as the Commission publishes it. */
 export const LIST_OF_LISTS_ADDRESS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
 
-/** Where the pivot files are: the Commission's directory, next to the list of lists. */
-const PIVOT_DIRECTORY = LIST_OF_LISTS_ADDRESS.slice(0, LIST_OF_LISTS_ADDRESS.lastIndexOf('/') + 1);
+/** The directory an address is in, up to its last `/`: where the pivot files are, next to the list of lists. */
+export function directoryOf(address: string): string {
+  return address.slice(0, address.lastIndexOf('/') + 1);
+}
 
 /** The address of `territory`'s list, from a checked list of lists. */
 export function territoryAddress(
@@ -31,17 +34,21 @@ export function territoryAddress(
 }
 
 /**
- * The address of pivot file `sequence` among `uris`, the scheme addresses of a list of lists.
- * They may be read from one not checked yet: the pivot files are what it is checked through,
- * and each is checked itself.
+ * The address of pivot file `sequence` among `uris`, the scheme addresses of a list of lists, in
+ * `directory`, the list of lists' own. They may be read from one not checked yet: the pivot
+ * files are what it is checked through, and each is checked itself.
  */
-export function pivotFileAddress(uris: readonly string[], sequence: number): string {
+export function pivotFileAddress(
+  uris: readonly string[],
+  sequence: number,
+  directory = directoryOf(LIST_OF_LISTS_ADDRESS),
+): string {
   const address = pivotAddress(uris, sequence);
-  if (!address?.startsWith(PIVOT_DIRECTORY)) {
+  if (!address?.startsWith(directory)) {
     throw new RelayRefusal(
       404,
       'not-listed',
-      `the list of lists names no pivot file ${sequence} in the Commission's directory`,
+      `the list of lists names no pivot file ${sequence} in its own directory`,
     );
   }
   return address;

@@ -8,6 +8,7 @@ import {
 
 import { memoryTrustListCache, type TrustListCache } from '../../src/cache';
 import { euTrustedLists } from '../../src/eu';
+import { PINNED_JOURNAL } from '../../src/eu/publishers';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../../src/eu/read-list';
 import {
   createTestListSigner,
@@ -350,6 +351,63 @@ describe('a kept list that no longer checks', () => {
     vi.setSystemTime(Date.now() + 2 * DAY);
     expect(await trusts(port, signer)).toBe(false);
     expect(await trusts(port, otherSigner)).toBe(true);
+  });
+});
+
+describe('a newer set of publishers', () => {
+  test('once followed, is never given up for a list from an older set', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const newer = await createTestListSigner('Newer publisher');
+    const PIVOT = 'https://ec.europa.eu/tools/lotl/eu-lotl-pivot-401.xml';
+    const listOfLists = (
+      by: TestListSigner,
+      sequence: number,
+      uris: string[],
+      estonia: TestListSigner,
+    ) =>
+      writeTestList({
+        signer: by,
+        territory: 'EU',
+        sequence,
+        schemeInformationUris: uris,
+        pointers: [
+          { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [by.certificate] },
+          { territory: 'EE', type: NATIONAL_LIST_TYPE, signers: [estonia.certificate] },
+        ],
+      });
+    const pivot = await writeTestList({
+      signer: publisher,
+      territory: 'EU',
+      sequence: 401,
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: [publisher.certificate, newer.certificate],
+        },
+      ],
+    });
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await listOfLists(newer, 2, [PIVOT, PINNED_JOURNAL], national)],
+        ['eu/pivot-401', pivot],
+        ['eu/EE', await estonianList(1, [authority.certificate])],
+      ]),
+    );
+    const port = euTrustedLists({ ...server, cache: noCache });
+    expect(await trusts(port, signer)).toBe(true);
+
+    // A list signed by the older set, which names only the pinned notice, and a higher number.
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await listOfLists(publisher, 999, [PINNED_JOURNAL], successor)],
+        ['eu/pivot-401', pivot],
+        ['eu/EE', await estonianList(5, [other.certificate], successor)],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    expect(await trusts(port, signer)).toBe(true);
+    expect(await trusts(port, otherSigner)).toBe(false);
   });
 });
 

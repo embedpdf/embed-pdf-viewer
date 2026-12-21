@@ -6,12 +6,13 @@
  * reads, never the whole record.
  */
 import { sha256Of } from '../bytes';
-import { checkListOfLists, checkNationalList } from '../eu/check';
+import { authenticateListOfLists, checkNationalList, pinnedPublisherSet } from '../eu/check';
 import { isOlderList, messageOf, RETRY_SECONDS } from '../freshness';
 import { LIST_OF_LISTS, parseListName, pivotList } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { ListRefused } from '../xml/signature';
 import {
+  directoryOf,
   LIST_OF_LISTS_ADDRESS,
   pivotFileAddress,
   schemeUrisOf,
@@ -72,6 +73,11 @@ export function createRelay(options: RelayOptions): Relay {
   const pending = new Map<string, Promise<Held>>();
   /** A list that could not be had, with when (ms): asked again after a wait, not on each request. */
   const failed = new Map<string, { error: unknown; at: number }>();
+  /**
+   * Where the publishers of the list of lists start. Once a list that checked led to a newer
+   * set, every later list is checked from there, never again from an older set.
+   */
+  let publishers = pinnedPublisherSet(options.publishers);
 
   const list = (name: string): Promise<Held> => {
     const kept = held.get(name);
@@ -166,18 +172,21 @@ export function createRelay(options: RelayOptions): Relay {
     const now = new Date().toISOString();
     if (asked.kind === 'list-of-lists') {
       const pivots = new Map<string, Uint8Array>();
-      const record = await checkListOfLists(bytes, {
-        publishers: options.publishers,
+      const directory = directoryOf(listOfListsAddress());
+      const checked = await authenticateListOfLists(bytes, {
+        set: publishers,
         refreshedAt: now,
-        // The pivot files leading to a newer set, from the Commission's directory only.
+        // The pivot files leading to a newer set, from the list of lists' own directory only.
         fetch: async (pivot) => {
           const sequence = Number(pivot.slice('eu/pivot-'.length));
-          const address = pivotFileAddress(schemeUrisOf(bytes), sequence);
+          const address = pivotFileAddress(schemeUrisOf(bytes), sequence, directory);
           const pivotBytes = await fetchPublic(address, options);
           pivots.set(pivotList(sequence), pivotBytes);
           return pivotBytes;
         },
       });
+      publishers = checked.set;
+      const record = checked.record;
       // The pivot files the list was checked through passed their own check on the way.
       for (const [pivot, pivotBytes] of pivots) {
         held.set(pivot, { bytes: pivotBytes, facts: null, fetchedAt: Date.now() });
@@ -201,12 +210,29 @@ export function createRelay(options: RelayOptions): Relay {
     return facts!;
   };
 
+  /**
+   * Where the list of lists is: where the last one that checked says it is (PRO-4.1.4-16), or
+   * where the Commission publishes it.
+   */
+  const listOfListsAddress = (): string => {
+    const own = held
+      .get(LIST_OF_LISTS)
+      ?.facts?.pointers.find((pointer) => pointer.list === LIST_OF_LISTS);
+    return own && URL.canParse(own.address) && new URL(own.address).protocol === 'https:'
+      ? own.address
+      : LIST_OF_LISTS_ADDRESS;
+  };
+
   const addressOf = async (name: string): Promise<string> => {
     const asked = parseListName(name)!;
-    if (asked.kind === 'list-of-lists') return LIST_OF_LISTS_ADDRESS;
+    if (asked.kind === 'list-of-lists') return listOfListsAddress();
     const listOfLists = await checkedListOfLists();
     if (asked.kind === 'territory') return territoryAddress(listOfLists, asked.territory);
-    return pivotFileAddress(listOfLists.schemeInformationUris, asked.sequence);
+    return pivotFileAddress(
+      listOfLists.schemeInformationUris,
+      asked.sequence,
+      directoryOf(listOfListsAddress()),
+    );
   };
 
   return {
