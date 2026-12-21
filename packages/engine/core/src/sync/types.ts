@@ -195,6 +195,11 @@ export type SyncDropReason =
 export interface SyncDrop {
   readonly record: SyncRecord;
   readonly reason: SyncDropReason;
+  /**
+   * The `author.identity.userId` from the original `apply()`, or `null` for trusted input.
+   * A later call can report the refusal once the annotation arrives.
+   */
+  readonly authorId: string | null;
 }
 
 /**
