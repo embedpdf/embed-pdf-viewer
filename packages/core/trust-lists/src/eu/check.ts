@@ -60,9 +60,9 @@ export async function checkListOfLists(
  * Check `bytes` as the list of lists from `set` (ETSI TS 119 615, clause 4.1.4), and give the
  * set it leads to: the newest notice or pivot file it names before `set`'s own address, with the
  * certificates that pivot file names, or `set` itself. A list that doesn't name `set`'s address
- * goes back to an older set, and is refused (PRO-4.1.4-03); one that names pivot files before it
- * is checked only through them (PRO-4.1.4-11): each is signed by the set the one before it
- * names, and names its signer in its own set. Which files they are is read before the list is
+ * goes back to an older set, and is refused; one that names pivot files before it is checked
+ * only through them: each is signed by the set the one before it names, and names its signer in
+ * its own set. Which files they are is read before the list is
  * checked: each is checked itself before it counts.
  */
 export async function authenticateListOfLists(
@@ -122,7 +122,8 @@ export async function authenticateListOfLists(
 }
 
 /**
- * The set a checked list of lists leads to (PRO-4.1.4-17): at the newest pivot file it names
+ * The set a checked list of lists leads to, as clause 4.1.4 moves it: at the newest pivot file it
+ * names
  * before `start`, with that file's certificates; at a newer notice, with the certificates of the
  * pivot file after it, or the same ones when none comes before `start`; else the same set.
  */
@@ -169,7 +170,7 @@ function signedByValid(record: TrustListRecord, what: string): void {
 
 /**
  * The certificates a list of lists names for itself (base64), which must hold the one that
- * signed it (PRO-4.1.4-10 for the list of lists, PRO-4.1.4-11 g for a pivot file).
+ * signed it, for the list of lists and for each pivot file alike (clause 4.1.4).
  */
 async function ownSet(record: TrustListRecord, what: string): Promise<readonly string[]> {
   const own = record.pointers.find((pointer) => pointer.list === LIST_OF_LISTS);

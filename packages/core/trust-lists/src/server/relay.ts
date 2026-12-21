@@ -211,8 +211,8 @@ export function createRelay(options: RelayOptions): Relay {
   };
 
   /**
-   * Where the list of lists is: where the last one that checked says it is (PRO-4.1.4-16), or
-   * where the Commission publishes it.
+   * Where the list of lists is: where the last one that checked says it is (ETSI TS 119 615,
+   * clause 4.1.4), or where the Commission publishes it.
    */
   const listOfListsAddress = (): string => {
     const own = held
