@@ -198,7 +198,7 @@ describe('a history out of order', () => {
     expect(misorderedRecord(value)?.from).toBe('2018-01-01T00:00:00.000Z');
   });
 
-  test('two records with the same start give no period at all', () => {
+  test('two history records with the same start give no period at all', () => {
     const value = recordsOf(
       record('2019-01-01', 'granted', { for: ['ForeSignatures'] }),
       record('2018-01-01', 'granted', { for: ['ForeSignatures'] }),
@@ -206,6 +206,19 @@ describe('a history out of order', () => {
     );
     expect(periods(value)).toEqual([]);
     expect(misorderedRecord(value)?.status).toBe(`${STATUS}withdrawn`);
+  });
+
+  test('the newest history record may start when the current entry does, and is never in force', () => {
+    const value = recordsOf(
+      record('2018-01-01', 'granted', { for: ['ForeSignatures'] }),
+      record('2018-01-01', 'granted', { for: ['ForeSeals'] }),
+      record('2010-01-01', 'undersupervision'),
+    );
+    expect(misorderedRecord(value)).toBeNull();
+    expect(periods(value)).toEqual([
+      ['signatures', [{ from: '2018-01-01T00:00:00.000Z', until: null }]],
+      ['signatures', [{ from: '2010-01-01T00:00:00.000Z', until: CUTOFF }]],
+    ]);
   });
 
   test('newest first is in order', () => {
