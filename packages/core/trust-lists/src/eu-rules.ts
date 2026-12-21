@@ -100,7 +100,7 @@ function recordPeriods(
  * The first record of `service` that doesn't start before the one listed above it, or null.
  * The list gives the current entry first, then its history, newest first; a service whose
  * history is out of order, or has two records with the same start, vouches for nobody, and is
- * never sorted (ETSI TS 119 615, PRO-4.3.4-03A).
+ * never sorted (ETSI TS 119 615, clause 4.3.4).
  */
 export function misorderedRecord(service: TrustServiceRecord): TrustServiceStatusRecord | null {
   for (let index = 1; index < service.records.length; index++) {

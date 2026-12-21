@@ -128,8 +128,8 @@ export async function readList(
 }
 
 /**
- * The latest next update a list may give: six months after it was issued (ETSI TS 119 612
- * §5.3.15), on the same day of the month, or the month's last day when it has no such day.
+ * The latest next update a list may give: six months after it was issued (ETSI TS 119 612,
+ * clause 5.3.15), on the same day of the month, or the month's last day when it has no such day.
  */
 export function sixMonthsAfter(time: string): string {
   const date = new Date(time);
