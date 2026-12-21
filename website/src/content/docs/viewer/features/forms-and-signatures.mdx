@@ -245,6 +245,18 @@ const trust = trustedCertificates([
 [Whom you trust](/docs/engine/forms/signatures#whom-you-trust) has every way to write `trust`,
 and `combineTrust()` for several sources. Both come from your viewer package.
 
+The viewer ships no list of certificates. To trust the signers on the European Union's lists,
+add them from their own package, next to your own:
+
+```js
+import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
+```
+
+[Trusted lists](/docs/engine/forms/trust-lists) has the route the lists are fetched through, and
+what the **Signer** line then names.
+
 After an edit or a change to `trust`, both panels hide previous results and show
 "Validating…". Edits in quick succession share one check after a short pause. Changing
 `trust` starts a check immediately, even if the first check failed. If validation fails,

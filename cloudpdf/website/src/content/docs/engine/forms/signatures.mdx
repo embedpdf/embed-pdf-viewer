@@ -1368,6 +1368,23 @@ const trust = combineTrust(own, partners);
   first source whose path holds. Put your own first, and a signature made with your seal says
   so, also when a wider source has the root above it.
 
+### The European Union's lists
+
+The member states of the European Union each publish a list of the certificate authorities and
+timestamp authorities they supervise. `euTrustedLists()` from `@embedpdf/core-trust-lists/eu`
+is a source over those lists, next to your own:
+
+```ts
+import { combineTrust } from '@embedpdf/core-signature';
+import { euTrustedLists } from '@embedpdf/core-trust-lists/eu';
+
+const trust = combineTrust(own, euTrustedLists({ fetch: fetchTrustList }));
+```
+
+It checks who signed each list, loads only the countries a signature needs, and keeps the lists
+fresh. [Trusted lists](/docs/engine/forms/trust-lists) has how to fetch them through your
+server, what counts as trusted, and what a verdict says.
+
 ### Compatibility with certificate lists
 
 You can keep implementing `anchors()` and `timestampAnchors()`. The following results can
@@ -1416,8 +1433,10 @@ A signer's certificate that is itself one you trust, and signed itself, is in `p
 row: as the signer's and as the one you trust. Show it once.
 
 A source you wrote with `anchors` or `trustedCertificates()` has the `kind` `'app'`. Its `name`
-is the one you gave it, or else the name in the certificate. Every source has a `name` you can
-show without knowing its kind, and a kind you don't know reads as `'other'`.
+is the one you gave it, or else the name in the certificate. A service on the European Union's
+lists has the `kind` `'eu-trusted-list'`, with its country, provider and service
+([Trusted lists](/docs/engine/forms/trust-lists#what-the-verdict-says)). Every source has a
+`name` you can show without knowing its kind, and a kind you don't know reads as `'other'`.
 
 `trustProblem` is one of:
 
