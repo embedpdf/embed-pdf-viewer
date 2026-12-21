@@ -2,18 +2,20 @@
 
 Offline comparison on 2026-12-21 with DSS 6.5.2 and the default EmbedPDF validation time.
 **The results differ.** DSS reported 5 `QESIG` results in 56 signatures and 13 passing
-`QTSA` results in 64 timestamps. EmbedPDF gave no qualified labels. It returned 46
-`not-qualified` and 9 `unknown` signatures, plus 46 `not-qualified` and 17 `unknown`
+`QTSA` results in 64 timestamps. EmbedPDF gave no qualified labels. It returned 43
+`not-qualified` and 12 `unknown` signatures, plus 46 `not-qualified` and 17 `unknown`
 timestamps. It returned no qualification for the remaining signature and timestamp
 in `Signature-P-HU_NET-2.pdf`.
 
-- The PDF change check reports a forbidden edit in three `QESIG` files. The reported
-  differences involve an `OpenAction` reference in `Signature-P-DE_SCI-4.pdf`, catalog
-  `Extensions` in `Signature-P-HU_MIC-3.pdf` and a changed catalog reference in the
-  trailer of `pades-ocsp-sign-cert.pdf`.
-- For `Signature-P-HU_POL-3.pdf` and `Signature-P-SK-6.pdf`, the timestamp authorities
-  fall outside their validity dates. EmbedPDF evaluates the signers at the current time
-  and finds different certificate uses at issuance and validation.
+- All five `QESIG` signatures now have permitted PDF revisions and unknown
+  qualification. The three previously rejected changes were a copy of the page
+  resources (DE SCI 4), an indirect ESIC declaration (HU MIC 3) and a catalog copy
+  with an inserted timestamp field (`pades-ocsp-sign-cert.pdf`).
+- DE SCI 4, HU MIC 3, HU POL 3 and the first signature in SK 6 lack an independent
+  proof of time before their timestamp certificates expired. The German responder
+  also lacks direct delegation from the signer's issuer. The Slovak token predates
+  the listed service period. In `pades-ocsp-sign-cert.pdf` the signature is valid,
+  but the last timestamp lacks a current revocation answer.
 - In `Signature-P-HU_MIC-1.pdf`, DSS could not establish the signer's revocation status
   because the evidence issuer's certificate had expired. EmbedPDF lacks current
   revocation evidence for the timestamp authority that proves the signing time.
@@ -36,10 +38,10 @@ all DSS tokens. A dash means there was no result to count. The EmbedPDF columns 
 | `PAdESWithCrossCertificateOCSP.pdf`                                       | `INDETERMINATE_QESIG`             | `times-disagree`                  | 0/1            | `not-listed`                                  |
 | `Signature-P-BG_BOR-1.pdf`                                                | `INDETERMINATE_ADESIG`            | `times-disagree`                  | 0/1            | `not-listed`                                  |
 | `Signature-P-BG_BOR-2.pdf`                                                | `NA`                              | `not-listed`                      | 0/2            | 2 × `not-listed`                              |
-| `Signature-P-DE_SCI-4.pdf`                                                | `QESIG`                           | `signature-invalid`               | 1/2            | 2 × `not-granted`                             |
+| `Signature-P-DE_SCI-4.pdf`                                                | `QESIG`                           | `times-disagree`                  | 1/2            | 2 × `not-granted`                             |
 | `Signature-P-FR_CS-5.pdf`                                                 | `NA`                              | `not-listed`                      | 0/3            | 3 × `not-listed`                              |
 | `Signature-P-HU_MIC-1.pdf`                                                | `INDETERMINATE_QESIG`             | `revocation-not-checked`          | 1/1            | `revocation-not-checked`                      |
-| `Signature-P-HU_MIC-3.pdf`                                                | `QESIG`                           | `signature-invalid`               | 0/2            | 2 × `not-granted`                             |
+| `Signature-P-HU_MIC-3.pdf`                                                | `QESIG`                           | `times-disagree`                  | 0/2            | 2 × `not-granted`                             |
 | `Signature-P-HU_NET-2.pdf`                                                | `NOT_ADES_QC_QSCD`                | —                                 | 1/1            | —                                             |
 | `Signature-P-HU_POL-3.pdf`                                                | `QESIG`                           | `times-disagree`                  | 1/2            | 2 × `not-granted`                             |
 | `Signature-P-HU_POL-7.pdf`                                                | 2 × `ADESEAL_QC`                  | 2 × `device-not-qualified`        | 4/4            | 4 × `revocation-not-checked`                  |
@@ -54,7 +56,7 @@ all DSS tokens. A dash means there was no result to count. The EmbedPDF columns 
 | `lt-short.pdf`                                                            | 24 × `NA`                         | 24 × `not-listed`                 | 0/24           | 24 × `not-listed`                             |
 | `pades-5-signatures-and-1-document-timestamp.pdf`                         | 3 × `NOT_ADES`, 2 × `NOT_ADES_QC` | 5 × `signature-invalid`           | 1/3            | `signature-not-checked`, 2 × `times-disagree` |
 | `pades-lt-extended-dss.pdf`                                               | `INDETERMINATE_QESIG`, `NA`       | `not-listed`, `signature-invalid` | 1/2            | `not-listed`, `revocation-not-checked`        |
-| `pades-ocsp-sign-cert.pdf`                                                | `QESIG`                           | `signature-invalid`               | 2/2            | `not-granted`, `times-disagree`               |
+| `pades-ocsp-sign-cert.pdf`                                                | `QESIG`                           | `revocation-not-checked`          | 2/2            | `not-granted`, `times-disagree`               |
 | `pdf-self-issued-ocsp.pdf`                                                | `NA`                              | `not-listed`                      | 0/2            | 2 × `not-listed`                              |
 | `self-issued-qesig.pdf`                                                   | `INDETERMINATE_QESIG`             | `not-listed`                      | —              | —                                             |
 
