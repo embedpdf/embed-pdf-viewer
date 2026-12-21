@@ -2,11 +2,11 @@
  * Where a server fetches each list from. The list of lists is at the address the Commission
  * publishes, or where a checked one says it now is; a country's list at the address a checked
  * list of lists gives for it; a pivot file at an address the list of lists names, in the list of
- * lists' own directory only.
+ * lists' own directory only. Adobe's files are at the addresses Acrobat fetches them from.
  */
 import { pivotAddress } from '../eu/check';
 import { TSL } from '../eu/read-list';
-import { LIST_OF_LISTS, territoryPointers } from '../names';
+import { LIST_OF_LISTS, territoryPointers, type AdobeTrustListName } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { childrenNamed, parseXml, textOf } from '../xml/parse';
 import { RelayRefusal } from './fetch-public';
@@ -18,6 +18,12 @@ export const LIST_OF_LISTS_ADDRESS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xm
 export function directoryOf(address: string): string {
   return address.slice(0, address.lastIndexOf('/') + 1);
 }
+
+/** Adobe's files, where Adobe publishes them. */
+export const ADOBE_ADDRESSES: Readonly<Record<AdobeTrustListName, string>> = {
+  'adobe/approved': 'https://trustlist.adobe.com/tl12.acrobatsecuritysettings',
+  'adobe/eu': 'https://trustlist.adobe.com/eutl12.acrobatsecuritysettings',
+};
 
 /** The address of `territory`'s list, from a checked list of lists. */
 export function territoryAddress(

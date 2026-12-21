@@ -1,10 +1,12 @@
 /**
  * What the route serves: the European Union's lists by name, fetched from the addresses a
- * checked list of lists gives, checked as a page checks them, and refreshed on a schedule of
- * the relay's own. The last good list is served when a newer one can't be had, and a list is
- * never replaced by an older one. Of a checked list it keeps the bytes and the few facts it
- * reads, never the whole record.
+ * checked list of lists gives, and Adobe's files, when the app gives an engine to check them
+ * with. Each is checked as a page checks it, and refreshed on a schedule of the relay's own. The
+ * last good list is served when a newer one can't be had, and a list is never replaced by an
+ * older one. Of a checked list it keeps the bytes and the few facts it reads, never the whole
+ * record.
  */
+import type { AdobeTrustListEngine } from '../adobe/check';
 import { sha256Of } from '../bytes';
 import { authenticateListOfLists, checkNationalList, pinnedPublisherSet } from '../eu/check';
 import { isOlderList, messageOf, RETRY_SECONDS } from '../freshness';
@@ -12,6 +14,7 @@ import { LIST_OF_LISTS, parseListName, pivotList } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { ListRefused } from '../xml/signature';
 import {
+  ADOBE_ADDRESSES,
   directoryOf,
   LIST_OF_LISTS_ADDRESS,
   pivotFileAddress,
@@ -27,10 +30,20 @@ export interface TrustListRouteCache {
   set(key: string, bytes: Uint8Array): Promise<void> | void;
 }
 
+/** What the relay checks Adobe's files with. */
+export interface TrustListRouteAdobeOptions {
+  /** The engine a file is opened with, or a function that makes one for each file it reads. */
+  engine: AdobeTrustListEngine;
+  /** More certificates (DER) that may sign Adobe's files. */
+  publishers?: readonly Uint8Array[];
+}
+
 export interface RelayOptions extends PublicFetchOptions {
   publishers: readonly Uint8Array[];
   refreshSeconds: number;
   cache: TrustListRouteCache | null;
+  /** Null: Adobe's files aren't served. */
+  adobe: TrustListRouteAdobeOptions | null;
 }
 
 /**
@@ -170,6 +183,20 @@ export function createRelay(options: RelayOptions): Relay {
   const check = async (name: string, bytes: Uint8Array): Promise<KeptFacts | null> => {
     const asked = parseListName(name)!;
     const now = new Date().toISOString();
+    if (asked.kind === 'adobe') {
+      const [{ checkAdobeTrustList }, { adobePublishers }] = await Promise.all([
+        import('../adobe/check'),
+        import('../adobe/client'),
+      ]);
+      return keptFactsOf(
+        await checkAdobeTrustList(bytes, {
+          list: asked.list,
+          engine: options.adobe!.engine,
+          publishers: adobePublishers(options.adobe!.publishers ?? []),
+          refreshedAt: now,
+        }),
+      );
+    }
     if (asked.kind === 'list-of-lists') {
       const pivots = new Map<string, Uint8Array>();
       const directory = directoryOf(listOfListsAddress());
@@ -225,6 +252,7 @@ export function createRelay(options: RelayOptions): Relay {
 
   const addressOf = async (name: string): Promise<string> => {
     const asked = parseListName(name)!;
+    if (asked.kind === 'adobe') return ADOBE_ADDRESSES[asked.list];
     if (asked.kind === 'list-of-lists') return listOfListsAddress();
     const listOfLists = await checkedListOfLists();
     if (asked.kind === 'territory') return territoryAddress(listOfLists, asked.territory);
@@ -239,6 +267,13 @@ export function createRelay(options: RelayOptions): Relay {
     get: async (name) => {
       const asked = parseListName(name);
       if (!asked) throw new RelayRefusal(400, 'bad-request', `there is no list named ${name}`);
+      if (asked.kind === 'adobe' && !options.adobe) {
+        throw new RelayRefusal(
+          404,
+          'not-listed',
+          `this route doesn't serve Adobe's files: give it an engine to check them with`,
+        );
+      }
       const { bytes } = await list(asked.list);
       return asked.digest ? new TextEncoder().encode(await sha256Of(bytes)) : bytes;
     },

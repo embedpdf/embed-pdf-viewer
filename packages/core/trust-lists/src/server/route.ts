@@ -1,13 +1,13 @@
 /**
- * The route a page fetches the European Union's lists through. The publishers' servers don't
- * let a web page read their lists, so the page asks a route of its app's own, by name. The
- * route decides where it goes; the page checks every list again.
+ * The route a page fetches the European Union's lists and Adobe's files through. The
+ * publishers' servers don't let a web page read their lists, so the page asks a route of its
+ * app's own, by name. The route decides where it goes; the page checks every list again.
  */
 import type { HostLookup } from '@embedpdf/core-signature/server';
 
 import { messageOf } from '../freshness';
 import { publicFetchOptionsOf, RelayRefusal, type TrustListRouteRefusal } from './fetch-public';
-import { createRelay, type TrustListRouteCache } from './relay';
+import { createRelay, type TrustListRouteAdobeOptions, type TrustListRouteCache } from './relay';
 
 export interface TrustListRouteOptions {
   /**
@@ -39,6 +39,11 @@ export interface TrustListRouteOptions {
    * status, a connection error, why a list failed its check. The caller gets only the reason.
    */
   onRefusal?: (refusal: TrustListRouteRefusalDetail) => void;
+  /**
+   * Serve Adobe's files too, checked with this engine as a page checks them. Without it the
+   * route answers `404` for their names, and never fetches them.
+   */
+  adobe?: TrustListRouteAdobeOptions;
 }
 
 /** A refusal of the route, as `onRefusal` is told it. */
@@ -54,7 +59,7 @@ export interface TrustListRouteRefusalDetail {
 /** What the caller is told for each reason: the same words whatever went wrong. */
 const MESSAGES: Record<TrustListRouteRefusal, string> = {
   'bad-request': 'the route answers a GET for a list by its name',
-  'not-listed': 'the list of lists names no such list',
+  'not-listed': 'the route serves no such list',
   'not-allowed': 'the list is at an address the route does not call',
   'upstream-status': 'the publisher answered with an error',
   'too-large': 'the list is larger than the route reads',
@@ -63,6 +68,8 @@ const MESSAGES: Record<TrustListRouteRefusal, string> = {
 };
 
 const LIST_TYPE = 'application/vnd.etsi.tsl+xml';
+/** Adobe's files are PDFs; served as bytes to read, never to show. */
+const ADOBE_FILE_TYPE = 'application/octet-stream';
 
 /**
  * A route for `euTrustedLists()`, for any server that speaks the Fetch API:
@@ -71,14 +78,15 @@ const LIST_TYPE = 'application/vnd.etsi.tsl+xml';
  * export const GET = trustListRoute();
  * ```
  *
- * It answers the last two parts of the request's path (`eu/DE`, `eu/DE.sha256`), so it works
- * under any prefix, with `200` and the list, or the list's SHA-256 as hex text. Otherwise it
- * answers JSON `{ reason, message }`: `400` for a name it doesn't know, `404` for a list the
- * list of lists doesn't name, `405` for a request that isn't a `GET`, `502` when a publisher
- * answered with an error or with a list that fails its check, and `504` when it didn't answer.
- * The message is the same for each reason; what went wrong goes to `onRefusal`.
- * A list it holds a good copy of is served instead of a refusal, and a list it couldn't get is
- * asked for again after a minute, not on every request.
+ * It answers the last two parts of the request's path (`eu/DE`, `eu/DE.sha256`,
+ * `adobe/approved`), so it works under any prefix, with `200` and the list, or the list's
+ * SHA-256 as hex text. Otherwise it answers JSON `{ reason, message }`: `400` for a name it
+ * doesn't know, `404` for a list the list of lists doesn't name, or one of Adobe's files without
+ * `adobe`, `405` for a request that isn't a `GET`, `502` when a publisher answered with an error
+ * or with a list that fails its check, and `504` when it didn't answer. The message is the same
+ * for each reason; what went wrong goes to `onRefusal`. A list it holds a good copy of is served
+ * instead of a refusal, and a list it couldn't get is asked for again after a minute, not on
+ * every request.
  */
 export function trustListRoute(
   options: TrustListRouteOptions = {},
@@ -110,7 +118,11 @@ export function trustListRoute(
       return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), {
         status: 200,
         headers: {
-          'content-type': name.endsWith('.sha256') ? 'text/plain; charset=utf-8' : LIST_TYPE,
+          'content-type': name.endsWith('.sha256')
+            ? 'text/plain; charset=utf-8'
+            : name.startsWith('adobe/')
+              ? ADOBE_FILE_TYPE
+              : LIST_TYPE,
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
         },
@@ -128,5 +140,6 @@ function relayOf(options: TrustListRouteOptions) {
     publishers: options.publishers ?? [],
     refreshSeconds: options.refreshSeconds ?? 3600,
     cache: options.cache ?? null,
+    adobe: options.adobe ?? null,
   });
 }

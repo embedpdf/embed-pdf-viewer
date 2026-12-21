@@ -38,7 +38,12 @@ export function parseListName(
   | { kind: 'list-of-lists'; list: string; digest: boolean }
   | { kind: 'territory'; list: string; territory: string; digest: boolean }
   | { kind: 'pivot'; list: string; sequence: number; digest: boolean }
+  | { kind: 'adobe'; list: AdobeTrustListName; digest: boolean }
   | null {
+  const adobe = /^(adobe\/(?:approved|eu))(\.sha256)?$/.exec(name);
+  if (adobe) {
+    return { kind: 'adobe', list: adobe[1] as AdobeTrustListName, digest: adobe[2] !== undefined };
+  }
   const match = /^eu\/(list-of-lists|[A-Z]{2}|pivot-([1-9]\d{0,8}))(\.sha256)?$/.exec(name);
   if (!match) return null;
   const digest = match[3] !== undefined;
