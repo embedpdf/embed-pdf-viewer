@@ -70,8 +70,8 @@ const CRL_SIGN = 6;
 export interface TestQcStatements {
   /** `QcCompliance`: it is a qualified certificate. */
   compliance?: boolean;
-  /** `QcType`: what it is for. */
-  types?: readonly ('signatures' | 'seals' | 'websites')[];
+  /** `QcType`: what it is for, by name, or by OID for a type that has no name here. */
+  types?: readonly ('signatures' | 'seals' | 'websites' | `${number}.${number}.${string}`)[];
   /** `QcSSCD`: its key is in a qualified signature creation device. */
   qscd?: boolean;
   /** `QcCClegislation`: the countries (two letters) under whose law it is qualified. */
@@ -104,7 +104,12 @@ function qcStatementsExtension(statements: TestQcStatements): pkijs.Extension {
         QC_TYPE,
         new asn1js.Sequence({
           value: statements.types.map(
-            (type) => new asn1js.ObjectIdentifier({ value: QC_TYPES[type] }),
+            (type) =>
+              new asn1js.ObjectIdentifier({
+                value: Object.hasOwn(QC_TYPES, type)
+                  ? QC_TYPES[type as keyof typeof QC_TYPES]
+                  : type,
+              }),
           ),
         }),
       ),

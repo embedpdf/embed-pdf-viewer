@@ -357,7 +357,7 @@ function contradicts(kind: QualifiedKind, qualifiers: ReadonlySet<Qualifier>): b
  * yes, then the certificate's `QcCompliance` decides. Its kinds: the record's type qualifier for
  * this kind, then the certificate's `QcType`, which is signatures when it states `QcCompliance`
  * and no type. A certificate qualified for this kind and no other is qualified for it; with no
- * kind or several it can't be told.
+ * kind, several, or one this version can't read, it can't be told.
  */
 function tablesOneToThree(
   facts: QualifiedFacts,
@@ -368,9 +368,14 @@ function tablesOneToThree(
     ? false
     : qualifiers.has('QCStatement') || facts.compliance;
   if (!qualified) return { status: 'not-qualified', problem: 'not-a-qualified-certificate' };
-  const types: readonly QualifiedKind[] = qualifiers.has(TYPE_QUALIFIER[kind])
+  const typed = qualifiers.has(TYPE_QUALIFIER[kind]);
+  // A type this version can't read could be any kind, unless the record names this one.
+  if (!typed && facts.typeCount > facts.types.length) {
+    return { status: 'unknown', problem: 'certificate-inconsistent' };
+  }
+  const types: readonly QualifiedKind[] = typed
     ? [kind]
-    : facts.types.length > 0 || facts.typeCount > 0
+    : facts.typeCount > 0
       ? facts.types
       : facts.compliance
         ? ['signatures']

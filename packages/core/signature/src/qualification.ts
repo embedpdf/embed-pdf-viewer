@@ -27,8 +27,8 @@ export type QualifiedStatus = 'qualified' | 'not-qualified' | 'unknown';
  * - `source-out-of-date`: the same, and every list that couldn't be used has run out.
  * - `list-inconsistent`: the list contradicts itself.
  * - `list-not-understood`: a record or a qualifier this version can't read could decide it.
- * - `certificate-inconsistent`: qualified, but the certificate states no kind or several, and the
- *   list doesn't settle it.
+ * - `certificate-inconsistent`: qualified, but the certificate states no kind, several, or one
+ *   this version can't read, and the list doesn't settle it.
  * - `kinds-conflict`: qualified for two kinds at once.
  * - `times-disagree`: the answers at the two times differ.
  * - `sources-disagree`: two sources answer differently.

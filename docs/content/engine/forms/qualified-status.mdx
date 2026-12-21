@@ -190,7 +190,8 @@ them can make an answer more qualified than the procedure does.
   rest of the list still answers.
 - **Several kinds in the certificate.** A certificate should state one `QcType` (EN 319 412-5,
   4.2.3). One that states several is undecided unless the list settles it, as the standard's
-  tables say, and gives a warning.
+  tables say, and gives a warning. A `QcType` this version can't read could be any kind, so beside
+  one it can read it makes the answer undecided too, unless the record names the kind.
 
 ## Why not
 
@@ -210,7 +211,7 @@ as `'other'`.
 | `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                                                                             |
 | `'list-inconsistent'`           | `'unknown'`       | The list contradicts itself: two statuses, two providers, records out of order, qualifiers that can't go together.                                      |
 | `'list-not-understood'`         | `'unknown'`       | A record, a qualifier or an identifier this version can't read could decide it, or the list holds criteria it can't read.                               |
-| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.                                                               |
+| `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind, several, or one this version can't read, and the list doesn't settle it.                                 |
 | `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                                                                                        |
 | `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                                                                                    |
 | `'sources-disagree'`            | `'unknown'`       | Two of your sources answer differently: see [Several sources](#several-sources).                                                                        |

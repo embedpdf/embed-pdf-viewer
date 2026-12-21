@@ -328,6 +328,24 @@ describe('Table 4: one kind at most', () => {
     expect(answer.warnings).toEqual(expect.arrayContaining(['kind-unknown', 'several-types']));
   });
 
+  test("a type this version can't read: undecided, unless the record names the kind", async () => {
+    const UNKNOWN_TYPE = '0.4.0.1862.1.6.9';
+    const both = (await signer({ compliance: true, types: ['signatures', UNKNOWN_TYPE] }))
+      .certificate;
+    const alone = (await signer({ compliance: true, types: [UNKNOWN_TYPE] })).certificate;
+    const plain = await portOver([qualified({ records: [record(['signatures', 'seals'])] })]);
+    for (const certificate of [both, alone]) {
+      expect(await askSigner(plain, certificate)).toMatchObject({
+        certificate: { forSignatures: 'unknown', forSeals: 'unknown' },
+        problem: 'certificate-inconsistent',
+      });
+    }
+    const named = await portOver([
+      qualified({ records: [record(['signatures'], [{ qualifiers: ['QCForESig'] }])] }),
+    ]);
+    expect((await askSigner(named, both)).certificate.forSignatures).toBe('qualified');
+  });
+
   test('one kind in the certificate: no warning', async () => {
     const certificate = (await signer({ compliance: true, types: ['signatures'] })).certificate;
     const port = await portOver([qualified({ records: [record(['signatures', 'seals'])] })]);
