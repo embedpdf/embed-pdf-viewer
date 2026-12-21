@@ -560,6 +560,26 @@ describe('what the file offers', () => {
     expect(compared.mock.calls.length).toBeLessThan(count);
   });
 
+  test.each(['NFC', 'NFD'] as const)(
+    'an issuer name in %s matches its other Unicode form',
+    async (form) => {
+      const name = 'Café';
+      const anchor = await anchorNamed(name.normalize(form));
+      const signerKeys = await keys();
+      const signer = await issue({
+        subject: 'A signer',
+        issuer: name.normalize(form === 'NFC' ? 'NFD' : 'NFC'),
+        publicKey: signerKeys.publicKey,
+        signingKey: anchor.keys.privateKey,
+      });
+      const cms = await signatureBy({ certificate: signer, privateKey: signerKeys.privateKey });
+      const verdict = await validateChain(cms, trusting(anchor));
+      expect(verdict.status).toBe('trusted');
+      expect(verdict.path).toEqual([signer, anchor.certificate]);
+      expect(verdict.withoutIssuer).toBeUndefined();
+    },
+  );
+
   test('names are the same after string preparation: case and runs of spaces', async () => {
     const anchor = await anchorNamed('Prepared  Anchor');
     const signerKeys = await keys();

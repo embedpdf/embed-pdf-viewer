@@ -22,6 +22,9 @@ export interface PooledAnswer extends RevocationAnswer {
 }
 
 export class ValidationPool {
+  /** A store too large to read leaves every path unchecked, even if the CMS carries a chain. */
+  constructor(readonly storeLimit: string | null = null) {}
+
   private readonly certificateByDer = new Map<
     string,
     { certificate: pkijs.Certificate; inFile: boolean }
@@ -106,9 +109,13 @@ export class ValidationPool {
 /**
  * The pool of a document: what its validation data holds (its security store), read as the
  * document is now. What its signatures carry themselves is added by the caller, as each CMS is
- * read. An engine that can't read validation data offers none.
+ * read. An engine that can't read validation data offers none. An oversized store stops
+ * collection. Validation can still check the signed bytes and report why trust is unknown.
  */
-export async function readValidationPool(doc: DocumentHandle): Promise<ValidationPool> {
+export async function readValidationPool(
+  doc: DocumentHandle,
+  purpose: 'validate' | 'collect',
+): Promise<ValidationPool> {
   const pool = new ValidationPool();
   if (typeof doc.signatures?.getValidationInfo !== 'function') return pool;
   try {
@@ -117,6 +124,9 @@ export async function readValidationPool(doc: DocumentHandle): Promise<Validatio
     for (const der of stored.ocspResponses) pool.addAnswer('ocsp', der);
     for (const der of stored.crls) pool.addAnswer('crl', der);
   } catch (error) {
+    if (purpose === 'validate' && EngineError.is(error, EngineErrorCode.PayloadTooLarge)) {
+      return new ValidationPool(error.message);
+    }
     if (!EngineError.is(error, EngineErrorCode.NotImplemented)) throw error;
   }
   return pool;

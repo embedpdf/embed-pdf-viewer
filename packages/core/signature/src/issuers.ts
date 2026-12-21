@@ -253,8 +253,8 @@ export async function signedItself(
 
 /**
  * Are two names the same? Attribute by attribute, in order: the same type, and the same text
- * after PKI.js's string preparation (trimmed, runs of spaces made one, lower case), or, for a
- * value that isn't text, the same bytes.
+ * after PKI.js's string preparation and Unicode normalization, or, for a value that isn't text,
+ * the same bytes.
  */
 export function sameName(
   left: pkijs.RelativeDistinguishedNames,
@@ -290,10 +290,12 @@ const NAME_KEYS = new WeakMap<pkijs.RelativeDistinguishedNames, string>();
 function nameKey(name: pkijs.RelativeDistinguishedNames): string {
   let key = NAME_KEYS.get(name);
   if (key === undefined) {
+    // PKI.js compares prepared text by collation. Normalize equivalent spellings of an
+    // accented name so that composed and decomposed forms also share an index entry.
     key = JSON.stringify(
       name.typesAndValues.map(({ type, value }) =>
         TEXT_KINDS.has((value.constructor as typeof asn1js.BaseBlock).blockName())
-          ? [type, 'text', pkijs.stringPrep(String(value.valueBlock.value))]
+          ? [type, 'text', pkijs.stringPrep(String(value.valueBlock.value)).normalize('NFC')]
           : [type, 'bytes', toHex(new Uint8Array(value.valueBeforeDecodeView))],
       ),
     );

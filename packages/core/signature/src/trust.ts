@@ -543,7 +543,7 @@ function unavailable(missing: TrustSourceGap[]): ChainJudgement {
  * The search stopped at one of its limits, set by what a file offers: nothing is known about
  * the certificate, and the reason says which limit.
  */
-function beyondLimits(reason: string, gaps: TrustSourceGap[]): ChainJudgement {
+export function beyondLimits(reason: string, gaps: TrustSourceGap[] = []): ChainJudgement {
   return { status: 'unknown', reason, problem: 'other', trustedThrough: null, gaps, paths: [] };
 }
 

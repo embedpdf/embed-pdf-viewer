@@ -244,7 +244,7 @@ export async function validateWithPool(
   if (!doc.signatures) throw new Error('this engine does not implement signatures');
   const snapshot = await doc.signatures.list();
   const trust = options.trust ?? null;
-  const pool = proposed ?? (await readValidationPool(doc));
+  const pool = proposed ?? (await readValidationPool(doc, 'validate'));
   const readings: Reading[] = [];
   for (const signature of snapshot.signatures) {
     if (signature.signed) readings.push(await read(doc, snapshot, signature, pool));
@@ -253,7 +253,7 @@ export async function validateWithPool(
   // Long-term validation always speaks for the times the timestamps prove, so that judgement
   // is made whatever was asked for. It is the answer too unless another time was asked for.
   const requested = options.validationTime ?? EARLIEST;
-  if (options.revocation && trust) {
+  if (options.revocation && trust && pool.storeLimit === null) {
     await fillPool({
       readings,
       trust,
