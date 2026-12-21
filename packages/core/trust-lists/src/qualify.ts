@@ -34,7 +34,9 @@ import {
   candidatesOf,
   certificatesOf,
   indexOf,
+  listSource,
   serviceSource,
+  textIn,
   type ListedCertificate,
   type ListFor,
   type ListIndex,
@@ -139,6 +141,15 @@ export async function qualify(input: {
       facts.notBefore,
     );
   }
+  const unread = unreadCriteria(found.list);
+  if (unread !== null) {
+    const gap: TrustSourceGap = {
+      source: listSource(found.list.list),
+      reason: 'not-understood',
+      detail: unread,
+    };
+    return undecided(request, 'list-not-understood', [...found.missing, gap], facts.notBefore);
+  }
   const index = await indexOf(found.list);
   const { selected, sameHolder } = await candidatesOf(index, request, found.facts);
   const context: Context = {
@@ -156,6 +167,29 @@ export async function qualify(input: {
   return request.use === 'signatures'
     ? qualifySigner(context, found.clip)
     : qualifyAuthority(context, found.clip);
+}
+
+const unreadCriteriaByList = new WeakMap<TrustListRecord, string | null>();
+
+/**
+ * Where `list` holds criteria this version can't read, in any record of any service, marked
+ * critical or not; null when it holds none. Such a list answers nothing about qualified status:
+ * the EU's reference implementation can't load it at all, so no answer from it here may be more
+ * qualified than `unknown`.
+ */
+function unreadCriteria(list: TrustListRecord): string | null {
+  if (unreadCriteriaByList.has(list)) return unreadCriteriaByList.get(list)!;
+  let found: string | null = null;
+  search: for (const service of list.services) {
+    for (const record of service.records) {
+      if (record.qualifications.some((qualification) => !readable(qualification.criteria))) {
+        found = `the record of ${textIn(record.names)} from ${record.from} holds criteria this version can't read`;
+        break search;
+      }
+    }
+  }
+  unreadCriteriaByList.set(list, found);
+  return found;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -503,31 +537,15 @@ async function matchesAt(
   }
   const providers = new Set(matches.map((match) => JSON.stringify(match.entry.service.provider)));
   if (providers.size > 1) return { matches, problem: 'list-inconsistent' };
-  let unread = false;
-  for (const match of matches) {
-    const parts = unreadParts(match.record);
-    if (parts.length === 0) continue;
-    unread = true;
+  const unread = matches.filter((match) => match.record.notUnderstood.length > 0);
+  for (const match of unread) {
     addGap(
       context,
       match,
-      `the record from ${match.record.from} carries ${parts.join(', ')}, which this version doesn't read`,
+      `the record from ${match.record.from} carries ${match.record.notUnderstood.join(', ')}, which this version doesn't read`,
     );
   }
-  return { matches, problem: unread ? 'list-not-understood' : null };
-}
-
-/**
- * The parts of a record this version can't read. Qualifications whose criteria it can't read
- * count whether or not their extension is marked critical: the EU's reference implementation
- * can't load a list that holds such criteria at all, so no reading of them here may answer more
- * than `unknown`.
- */
-function unreadParts(record: Match['record']): string[] {
-  const parts = [...record.notUnderstood];
-  const qualifications = record.qualifications.some((each) => !readable(each.criteria));
-  if (qualifications && !parts.includes('Qualifications')) parts.push('Qualifications');
-  return parts;
+  return { matches, problem: unread.length > 0 ? 'list-not-understood' : null };
 }
 
 /**
@@ -583,7 +601,7 @@ function applying(context: Context, matches: readonly Match[]): Set<Qualifier> |
   let unknown = false;
   for (const match of matches) {
     for (const qualification of match.record.qualifications) {
-      // A record with criteria this version can't read is undecided before it gets here.
+      // A list with criteria this version can't read is undecided before it gets here.
       const { criteria } = qualification;
       if (!readable(criteria) || !selects(criteria, context.facts)) continue;
       for (const uri of qualification.qualifiers) {

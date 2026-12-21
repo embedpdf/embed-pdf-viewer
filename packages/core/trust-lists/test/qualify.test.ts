@@ -918,9 +918,9 @@ describe('what a record picks, and what this version reads', () => {
       expect(answer).toMatchObject({
         certificate: { forSignatures: 'unknown' },
         problem: 'list-not-understood',
-        gaps: [{ reason: 'not-understood', source: { kind: 'eu-trusted-list', country: 'EE' } }],
+        gaps: [{ reason: 'not-understood', source: { kind: 'trust-list', list: 'eu/EE' } }],
       });
-      expect(answer.gaps[0]!.detail).toContain('Qualifications');
+      expect(answer.gaps[0]!.detail).toContain("criteria this version can't read");
     });
 
     test(`a key usage bit this version doesn't know, ${marked}, also in a nested list: undecided`, async () => {
@@ -936,7 +936,7 @@ describe('what a record picks, and what this version reads', () => {
           certificate: { forSignatures: 'unknown' },
           problem: 'list-not-understood',
         });
-        expect(answer.gaps[0]!.detail).toContain('Qualifications');
+        expect(answer.gaps[0]!.detail).toContain("criteria this version can't read");
       }
     });
 
@@ -967,26 +967,49 @@ describe('what a record picks, and what this version reads', () => {
     });
   }
 
-  test("criteria this version can't read on a service that doesn't match change nothing", async () => {
+  test("criteria this version can't read anywhere in the list: it answers nothing, and trust is as it was", async () => {
     const other = await createTestCertificateAuthority({
       country: 'EE',
       organization: 'Test provider',
     });
     const criteria = { keyUsage: [[{ name: 'futureUse', value: false }]] };
-    const port = await portOver([
-      qualified({ records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'] }])] }),
-      qualified({
-        name: 'Another service',
-        certificate: other.certificate,
-        records: [record(['signatures'], [{ qualifiers: ['QCNoQSCD'], criteria }])],
-      }),
-    ]);
-    expect(await askSigner(port, (await signer({ compliance: true })).certificate)).toMatchObject({
-      certificate: { forSignatures: 'qualified' },
-      device: 'qualified',
-      problem: null,
-      gaps: [],
-    });
+    const unreadable = { qualifiers: ['QCNoQSCD'], criteria };
+    const certificate = (await signer({ compliance: true })).certificate;
+    // In the record in force of another service, or in an old record of another service.
+    for (const records of [
+      [record(['signatures'], [unreadable])],
+      [
+        record(['signatures'], [unreadable], { from: '2016-07-01T00:00:00Z' }),
+        record(['signatures'], [], { from: '2017-01-01T00:00:00Z' }),
+      ],
+    ]) {
+      const port = await portOver([
+        qualified({ records: [record(['signatures'], [{ qualifiers: ['QCWithQSCD'] }])] }),
+        qualified({ name: 'Another service', certificate: other.certificate, records }),
+      ]);
+      const answer = await askSigner(port, certificate);
+      expect(answer).toMatchObject({
+        certificate: { forSignatures: 'unknown', forSeals: 'unknown', forWebsites: 'unknown' },
+        device: null,
+        problem: 'list-not-understood',
+        gaps: [{ reason: 'not-understood', source: { kind: 'trust-list', list: 'eu/EE' } }],
+      });
+      expect(answer.gaps[0]!.detail).toContain('Another service');
+      const trusted = await port.trustAnchors!({
+        use: 'signatures',
+        at: new Date().toISOString(),
+        atKind: 'now',
+        check: {},
+        certificate,
+        candidates: [],
+      });
+      // Trust still offers the readable service's certificate, with no gap.
+      const hex = (der: Uint8Array) => Buffer.from(der).toString('hex');
+      expect(trusted.anchors.map((anchor) => hex(anchor.certificate))).toContain(
+        hex(authority.certificate),
+      );
+      expect(trusted.missing).toEqual([]);
+    }
   });
 
   test("a certificate under another country's law claims nothing, and a list can still say it is qualified", async () => {

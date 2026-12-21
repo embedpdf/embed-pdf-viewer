@@ -168,10 +168,11 @@ them can make an answer more qualified than the procedure does.
   marked critical: it could mean anything.
 - **Criteria this version can't read.** A record's qualifications pick certificates by criteria:
   key usage, policies, attributes of the subject's name, extended key usage. One of a kind this
-  version doesn't know, or a key usage bit by a name it doesn't know, makes every answer that
-  record decides `'unknown'`, with the problem `'list-not-understood'` and a gap, also when the
-  extension isn't marked critical. The EU's own validator can't load a list that holds such
-  criteria at all, so no reading of them here may answer more.
+  version doesn't know, or a key usage bit by a name it doesn't know, anywhere in a national list,
+  makes every answer from that list `'unknown'`, with the problem `'list-not-understood'` and a gap
+  that names the list, also when the extension isn't marked critical. The EU's own validator can't
+  load such a list at all, so no answer from it here may be more qualified. Trust isn't changed by
+  this: [Trusted lists](/docs/engine/forms/trust-lists) says what such a record means there.
 - **Several kinds in the certificate.** A certificate should state one `QcType` (EN 319 412-5,
   4.2.3). One that states several is undecided unless the list settles it, as the standard's
   tables say, and gives a warning.
@@ -192,7 +193,7 @@ as `'other'`.
 | `'source-unavailable'`          | `'unknown'`       | A list it needs couldn't be used: see `gaps`.                                                                      |
 | `'source-out-of-date'`          | `'unknown'`       | The same, and every list that couldn't be used has run out.                                                        |
 | `'list-inconsistent'`           | `'unknown'`       | The list contradicts itself: two statuses, two providers, records out of order, qualifiers that can't go together. |
-| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it.                                                   |
+| `'list-not-understood'`         | `'unknown'`       | A record or a qualifier this version can't read could decide it, or the list holds criteria it can't read.         |
 | `'certificate-inconsistent'`    | `'unknown'`       | Qualified, but the certificate states no kind or several, and the list doesn't settle it.                          |
 | `'kinds-conflict'`              | `'unknown'`       | Qualified for two kinds at once.                                                                                   |
 | `'times-disagree'`              | `'unknown'`       | The answers at the two times differ.                                                                               |
