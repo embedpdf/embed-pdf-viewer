@@ -123,7 +123,10 @@ the qualified timestamp services (`TSA/QTST`), each with dated records of its st
 certificate:
 
 1. **The list** is the country in the certificate's issuer, for a signer, and in the authority's
-   own name, for a timestamp. It is the list trust loads, so qualification loads nothing more.
+   own name, for a timestamp. It is the list trust loads, in the same version for one
+   `validateSignatures()` call, so qualification loads nothing more. A list past its next update
+   counts only as it does for [trust](/docs/engine/forms/trust-lists): with `outOfDateAllowed`,
+   for a time a trusted timestamp proves.
 2. **The services** are those whose listed certificate ends a valid path to it at that time, or
    whose name and key are its own. Each counts with its record in force at that time.
 3. **Three answers, one for each kind.** A record counts for a kind when it says it is for
@@ -151,7 +154,7 @@ not claiming it. A list can still say it is qualified.
 
 ### Where it departs from the standard
 
-EmbedPDF follows ETSI TS 119 615 v1.4.1, clause by clause, in three places differently. None of
+EmbedPDF follows ETSI TS 119 615 v1.4.1, clause by clause, in four places differently. None of
 them can make an answer more qualified than the procedure does.
 
 - **The provider's name.** The standard asks the organization in the certificate's issuer to be
@@ -163,7 +166,14 @@ them can make an answer more qualified than the procedure does.
 - **A qualifier this version doesn't know.** The standard fails the device check for one in a
   critical extension and only warns for one in an extension that isn't. Here any qualifier this
   version doesn't know, in a record that picks the certificate, makes the answer `'unknown'`, with
-  the problem `'list-not-understood'` and a gap that names it: it could mean anything.
+  the problem `'list-not-understood'` and a gap that names it and says whether its extension is
+  marked critical: it could mean anything.
+- **Criteria this version can't read.** A record's qualifications pick certificates by criteria:
+  key usage, policies, attributes of the subject's name, extended key usage. One of a kind this
+  version doesn't know, or a key usage bit by a name it doesn't know, makes every answer that
+  record decides `'unknown'`, with the problem `'list-not-understood'` and a gap, also when the
+  extension isn't marked critical. The EU's own validator can't load a list that holds such
+  criteria at all, so no reading of them here may answer more.
 - **Several kinds in the certificate.** A certificate should state one `QcType` (EN 319 412-5,
   4.2.3). One that states several is undecided unless the list settles it, as the standard's
   tables say, and gives a warning.
