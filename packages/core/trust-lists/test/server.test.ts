@@ -10,7 +10,7 @@ import {
 import { sha256Of } from '../src/bytes';
 import { euTrustedLists, readEuTrustedLists } from '../src/eu';
 import { PINNED_JOURNAL } from '../src/eu/publishers';
-import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../src/eu/read-list';
+import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE, readList } from '../src/eu/read-list';
 import {
   createTestListSigner,
   writeTestList,
@@ -18,6 +18,7 @@ import {
   type TestTrustedService,
 } from '../src/eu/test-list';
 import { publisherFetch, trustListRoute, type TrustListRouteOptions } from '../src/server';
+import { keptFactsOf } from '../src/server/relay';
 
 const LOTL = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
 const ESTONIA = 'https://trusted-list.example/EE.xml';
@@ -375,6 +376,42 @@ describe('the route', () => {
 
     kept.set('eu/EE', new TextEncoder().encode('<not-a-list/>'));
     expect((await routeOver(down, { cache })('eu/EE')).status).toBe(502);
+  });
+});
+
+describe('what the route keeps', () => {
+  test('of a checked list, only the facts it reads beside the bytes', async () => {
+    const now = new Date().toISOString();
+    const lotl = await readList(
+      await listOfLists(),
+      {
+        list: 'eu/list-of-lists',
+        type: LIST_OF_LISTS_TYPE,
+        territory: 'EU',
+        signers: [publisher.certificate],
+      },
+      now,
+    );
+    const estonia = await readList(
+      await estonianList(3),
+      { list: 'eu/EE', type: NATIONAL_LIST_TYPE, territory: 'EE', signers: [national.certificate] },
+      now,
+    );
+    // Its age, and for the list of lists where the others are: never the services.
+    const kept = keptFactsOf(lotl);
+    expect(kept).toStrictEqual({
+      sequence: lotl.sequence,
+      issuedAt: lotl.issuedAt,
+      pointers: lotl.pointers,
+      schemeInformationUris: lotl.schemeInformationUris,
+    });
+    expect(kept.pointers).not.toBe(lotl.pointers);
+    expect(keptFactsOf(estonia)).toStrictEqual({
+      sequence: 3,
+      issuedAt: estonia.issuedAt,
+      pointers: [],
+      schemeInformationUris: [],
+    });
   });
 });
 

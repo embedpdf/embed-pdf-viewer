@@ -17,7 +17,10 @@ export const LIST_OF_LISTS_ADDRESS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xm
 const PIVOT_DIRECTORY = LIST_OF_LISTS_ADDRESS.slice(0, LIST_OF_LISTS_ADDRESS.lastIndexOf('/') + 1);
 
 /** The address of `territory`'s list, from a checked list of lists. */
-export function territoryAddress(listOfLists: TrustListRecord, territory: string): string {
+export function territoryAddress(
+  listOfLists: Pick<TrustListRecord, 'pointers'>,
+  territory: string,
+): string {
   const pointer = listOfLists.pointers.find(
     (candidate) => candidate.territory === territory && candidate.list !== LIST_OF_LISTS,
   );

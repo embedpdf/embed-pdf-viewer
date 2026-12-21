@@ -24,7 +24,10 @@ export function isPastNextUpdate(record: TrustListRecord): boolean {
 }
 
 /** Whether `left` is an older list than `right`: a lower number, or issued earlier. */
-export function isOlderList(left: TrustListRecord, right: TrustListRecord): boolean {
+export function isOlderList(
+  left: Pick<TrustListRecord, 'sequence' | 'issuedAt'>,
+  right: Pick<TrustListRecord, 'sequence' | 'issuedAt'>,
+): boolean {
   if (left.sequence !== null && right.sequence !== null && left.sequence !== right.sequence) {
     return left.sequence < right.sequence;
   }
