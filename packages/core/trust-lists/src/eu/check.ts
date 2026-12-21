@@ -5,6 +5,7 @@
  * certificates the list of lists gives for it.
  */
 import { fromBase64, sha256Of } from '../bytes';
+import { validityProblem } from '../certificates';
 import { LIST_OF_LISTS, pivotList } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { parseXml, childrenNamed, textOf } from '../xml/parse';
@@ -111,6 +112,7 @@ export async function authenticateListOfLists(
   }
   const record = await readList(bytes, expected(LIST_OF_LISTS, signers), options.refreshedAt);
   await ownSet(record, 'the list of lists');
+  signedByValid(record, 'the list of lists');
   return { record, set: setAfter(uris, start, options.set, pivotSets) };
 }
 
@@ -146,6 +148,18 @@ function isNotice(uri: string): boolean {
   if (!URL.canParse(uri)) return false;
   const url = new URL(uri);
   return url.protocol === 'https:' && url.pathname.length > 1 && !url.pathname.endsWith('.xml');
+}
+
+/**
+ * Refuses a list in use, the list of lists or a country's, whose signer isn't valid now. A pivot
+ * file isn't one: it only names a set, so a set's signer that has expired since still leads to
+ * the next. This is stricter than ETSI TS 119 615, which checks a list's signature without the
+ * certificate's validity.
+ */
+function signedByValid(record: TrustListRecord, what: string): void {
+  const problem = validityProblem(record.publisher);
+  if (problem)
+    throw new ListRefused('not-authentic', `the certificate that signed ${what} ${problem}`);
 }
 
 /**
@@ -223,9 +237,11 @@ export async function checkNationalList(
   if (!pointer) {
     throw new ListRefused('not-authentic', `the list of lists names no list for ${territory}`);
   }
-  return readList(
+  const record = await readList(
     bytes,
     { list: pointer.list, type: pointer.type, territory, signers: pointer.signers.map(fromBase64) },
     refreshedAt,
   );
+  signedByValid(record, `${territory}'s list`);
+  return record;
 }

@@ -116,13 +116,21 @@ export async function testTrustListOf(
 /** A key that signs test lists, and its certificate. */
 export type TestListSigner = XmlSigner;
 
-export async function createTestListSigner(commonName: string): Promise<TestListSigner> {
+/**
+ * A test list signer. Its certificate is valid from a day ago for `validityDays` from now
+ * (default a year): a negative number gives one that has expired.
+ */
+export async function createTestListSigner(
+  commonName: string,
+  options: { validityDays?: number } = {},
+): Promise<TestListSigner> {
   const keys = await generateSigningKeyPair('RSA-PKCS1-v1_5', 'sha256', false);
   const certificate = await selfSignedCertificate({
     publicKey: keys.publicKey,
     privateKey: keys.privateKey,
     commonName,
     hash: 'sha256',
+    validityDays: options.validityDays,
   });
   return { certificate, privateKey: keys.privateKey };
 }

@@ -275,7 +275,7 @@ such as `'EU trusted list (DE)'` or `'EU list of trusted lists'`:
 | :----------------- | :------------------------------------------------------------------------------------------------------------------------- |
 | `'not-loaded'`     | The list couldn't be fetched, or `countries` leaves it out.                                                                |
 | `'out-of-date'`    | It is past its next update, and no newer one could be fetched.                                                             |
-| `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it signed it.                                             |
+| `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it, or not valid now, signed it.                          |
 | `'not-understood'` | It is signed in a way this version doesn't check, or, for one service, it carries a restriction this version doesn't read. |
 
 A country's list is used only while the list of lists names the certificate that signed it. A
@@ -361,6 +361,13 @@ set is checked only that way, also when an older certificate signed it. So a pag
 and a route, keep working across a change. The list of lists and each pivot file must also name
 the certificate that signed it among the publishers it gives for itself (ETSI TS 119 615,
 clause 4.1.4).
+
+The list of lists and each country's list are used only while the certificate that signed them
+is valid. One signed by a certificate that has expired, or isn't valid yet, is a
+`'not-authentic'` gap, also a list held since it was read. This is stricter than the EU's
+procedure (ETSI TS 119 615), which checks the signature without the certificate's validity, and
+it is what the Commission's own DSS library does. A pivot file is the one exception: it only
+names the next set, which a certificate that has expired since still leads to.
 
 Once a list that checked has led to a newer set, a page and a route start there: a later list
 must name the newest pivot file or notice that led there, and is checked from that set, never

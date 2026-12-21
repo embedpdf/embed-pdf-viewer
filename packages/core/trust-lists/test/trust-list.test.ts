@@ -148,6 +148,32 @@ describe('a snapshot read on a server', () => {
     ]);
   });
 
+  test.each([
+    ['the list of lists', 'eu/list-of-lists', 'EU list of trusted lists'],
+    ["a country's list", 'eu/EE', 'EU trusted list (EE)'],
+  ])(
+    '%s whose signer’s certificate has run out since it was read is a gap',
+    async (_, list, name) => {
+      const expired: TrustListSnapshot = {
+        ...snapshot,
+        lists: snapshot.lists.map((record) =>
+          record.list === list
+            ? { ...record, publisher: { ...record.publisher, notAfter: '2026-01-01T00:00:00Z' } }
+            : record,
+        ),
+      };
+      const verdict = await verdictFor(trustList(expired), signer, estonian);
+      expect(verdict.status).toBe('unknown');
+      expect(verdict.gaps).toMatchObject([
+        {
+          source: { kind: 'trust-list', name, list },
+          reason: 'not-authentic',
+          detail: 'the certificate that signed this list expired at 2026-01-01T00:00:00.000Z',
+        },
+      ]);
+    },
+  );
+
   test('of another version is refused', () => {
     expect(() => readSnapshot({ ...snapshot, version: 2 })).toThrow(/version 2/);
     expect(() => trustList({ ...snapshot, version: 2 } as unknown as TrustListSnapshot)).toThrow();
