@@ -24,6 +24,7 @@ import { hasRunOut, runsOutAt } from '../freshness';
 import type { AdobeTrustListName } from '../names';
 import type { HeldList } from '../port';
 import type { TrustedIdentityRecord, TrustListFailure, TrustListRecord } from '../snapshot';
+import { versionsByCheck } from '../versions';
 
 /** What a gap or a verdict calls each file. */
 export const ADOBE_LIST_NAMES: Readonly<Record<AdobeTrustListName, string>> = {
@@ -86,13 +87,15 @@ const MAX_STEPS = 8;
 
 /** The port over `book`'s files that `options.lists` names. */
 export function adobePort(book: AdobeBook, options: AdobePortOptions): TrustPort {
+  /** The version of each file a check was answered from, for as long as the check lives. */
+  const heldFor = versionsByCheck();
   return {
     anchors: async () => [],
     timestampAnchors: async () => [],
     trustAnchors: async (request: TrustRequest): Promise<TrustAnchors> => {
       const answers = await Promise.all(
         options.lists.map(async (list): Promise<TrustAnchors> => {
-          const held = await book.file(list);
+          const held = await heldFor(request.check, list, () => book.file(list));
           if (held.failure) return { anchors: [], missing: [fileGapOf(held.failure)] };
           if (hasRunOut(held.record, options.maxAgeSeconds)) {
             return { anchors: [], missing: [outOfDate(held.record, options.maxAgeSeconds)] };
@@ -336,8 +339,9 @@ function entrySource(
 /** The source a gap about a whole file names. */
 export function fileSource(list: string): TrustSource {
   return {
-    kind: 'other',
+    kind: 'trust-list',
     name: ADOBE_LIST_NAMES[list as AdobeTrustListName] ?? list,
+    list,
   };
 }
 

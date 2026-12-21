@@ -47,6 +47,8 @@ const askFor = (
   port.trustAnchors!({
     use: 'signatures',
     at: new Date().toISOString(),
+    atKind: 'now',
+    check: {},
     candidates: [],
     ...request,
   });
@@ -433,7 +435,11 @@ function withBrokenAlgorithm(der: Uint8Array): Uint8Array {
 
 describe("a file that can't be used", () => {
   const fileGap = (name: string, reason: string) => ({
-    source: { kind: 'other', name },
+    source: {
+      kind: 'trust-list',
+      name,
+      list: name === 'Adobe EU Trusted Lists' ? 'adobe/eu' : 'adobe/approved',
+    },
     reason,
     detail: expect.any(String),
   });
@@ -554,6 +560,44 @@ describe('a newer file', () => {
     ]);
     expect(next).toBe(3);
   });
+
+  test('answers one check from one version, also when a newer one lands during it', async () => {
+    const publisher = await createTestAdobePublisher();
+    const other = await testAuthority('Another root');
+    const fileOf = (certificate: Uint8Array, hoursAgo: number) =>
+      writeTestAdobeFile({
+        engine,
+        signer: publisher,
+        attachments: [
+          {
+            name: 'SecuritySettings.xml',
+            data: securitySettingsOf([{ certificate }], 'adobe/approved'),
+          },
+        ],
+        signedAt: new Date(Date.now() - hoursAgo * 3600 * 1000),
+      });
+    const served = [await fileOf(root.certificate, 2), await fileOf(other.certificate, 1)];
+    let next = 0;
+    const port = adobeTrustLists({
+      fetch: async (list) => {
+        if (list.endsWith('.sha256')) throw new Error('no digest');
+        return served[Math.min(next++, served.length - 1)]!;
+      },
+      engine,
+      lists: ['adobe/approved'],
+      publishers: [publisher.certificate],
+      refreshSeconds: 0,
+    });
+    const underOther = await testSignerUnder(other);
+    const check = {};
+    const trusted = async (certificate: Uint8Array, within: object) =>
+      (await askFor(port, { certificate, check: within })).anchors.length > 0;
+    expect(await trusted(signer.certificate, check)).toBe(true);
+    // A refresh is due on every request; the check keeps the file its first request got.
+    expect(await trusted(underOther.certificate, check)).toBe(false);
+    expect(await trusted(signer.certificate, check)).toBe(true);
+    expect(await trusted(underOther.certificate, {})).toBe(true);
+  });
 });
 
 describe('Adobe’s files checked on a server', () => {
@@ -612,7 +656,7 @@ describe('Adobe’s files checked on a server', () => {
     const port = trustList(snapshot, { lists: ['adobe/eu'], maxAgeSeconds: 3600 });
     expect((await askFor(port, { certificate: signer.certificate })).missing).toEqual([
       {
-        source: { kind: 'other', name: 'Adobe EU Trusted Lists' },
+        source: { kind: 'trust-list', name: 'Adobe EU Trusted Lists', list: 'adobe/eu' },
         reason: 'out-of-date',
         detail: expect.any(String),
       },

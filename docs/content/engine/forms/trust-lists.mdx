@@ -611,6 +611,10 @@ the signature covers.
   `'source-out-of-date'`.
 - **A file never goes back.** One that Adobe signed earlier than the one already kept is
   refused, and the kept one stays. The same [cache](#the-cache) keeps them between visits.
+- **One check, one version.** Every signature and timestamp of one `validateSignatures()` call
+  is judged against the same version of each file, also when a refresh lands while it runs.
+- **A file past `maxAgeSeconds` counts for no time.** Adobe's files carry no history, so there is
+  no `outOfDateAllowed` for them, not even for a time a timestamp proves.
 
 ### What Adobe's verdict says
 
@@ -628,7 +632,8 @@ A signer trusted through one of Adobe's files has a `trustedThrough` of the kind
 ### When a file can't be used
 
 A file that can't be used gives one gap, in `trustGaps`, the way a
-[list does](#when-a-list-cant-be-used), named `'Adobe Approved Trust List'` or
+[list does](#when-a-list-cant-be-used): a source of the kind `'trust-list'`, whose `list` is
+`'adobe/approved'` or `'adobe/eu'` and whose `name` is `'Adobe Approved Trust List'` or
 `'Adobe EU Trusted Lists'`. It stands for every signer the file could have vouched for.
 
 | `reason`           | What happened                                                                                                                                               |

@@ -33,6 +33,7 @@ import type {
   TrustServiceRecord,
   TrustServiceStatusRecord,
 } from './snapshot';
+import { versionsByCheck } from './versions';
 
 /** What the options of every list port share. */
 export interface TrustListOptions {
@@ -115,20 +116,7 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
     : null;
   let preloaded = false;
   /** The version of each list a check was answered from, by list name, for as long as it lives. */
-  const versions = new WeakMap<object, Map<string, Promise<HeldList>>>();
-  const heldFor = (check: object, list: string, load: () => Promise<HeldList>) => {
-    let held = versions.get(check);
-    if (!held) {
-      held = new Map();
-      versions.set(check, held);
-    }
-    let version = held.get(list);
-    if (!version) {
-      version = load();
-      held.set(list, version);
-    }
-    return version;
-  };
+  const heldFor = versionsByCheck();
 
   /** Start loading every list the options name up front, without waiting for any. */
   const preload = (listOfLists: TrustListRecord) => {
