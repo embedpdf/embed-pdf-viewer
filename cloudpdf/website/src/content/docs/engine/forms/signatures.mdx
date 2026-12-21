@@ -1354,16 +1354,15 @@ import { combineTrust } from '@embedpdf/core-signature';
 const trust = combineTrust(own, partners);
 ```
 
-- **Nothing is merged.** Each certificate keeps its own source, uses and limits. The same
-  certificate from two sources is two statements, and a limit on one never loosens the other.
-- **The answer doesn't depend on the order.** A signer is `'trusted'` when a path holds to any
-  certificate you trust, within that one's limits. Every such path counts for
-  [`revocation`](#revocation) and for [long-term validation](#long-term-validation): a
-  withdrawal on any of them is a withdrawal, and without one the best answered path decides.
-  So adding a source never hides a withdrawal that another source shows.
-- **The order decides which source is named.** `trustedThrough` and `path` are those of the
-  first source whose path holds. Put your own first, and a signature made with your seal says
-  so, also when a wider source has the root above it.
+A path must respect the limits on each listed key it uses, including the signer's key
+and those of intermediate issuers. For example, trusting the root cannot turn a timestamps-only issuer
+into a signing authority. The limits follow the issuer's key even if its name changes.
+
+At the end of a path, each source can establish trust independently. List your own
+source first if you want it named in `trustedThrough` and `path` when several paths
+qualify. Every qualifying path counts for [revocation](#revocation) and
+[long-term validation](#long-term-validation). A confirmed revocation on any of them
+takes precedence.
 
 ### The European Union's lists
 
@@ -1391,7 +1390,7 @@ change even if your code stays the same.
 | :------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An issued signer and its issuer                                           | The issuer can establish trust even if the signer appears first. Listing the signer alone still fails. To restrict the issuer to that signer, [pin the seal](#only-your-own-seal).                                                   |
 | An unreadable certificate                                                 | It leaves a `'not-understood'` gap. Alone it gives `'unknown'`. A working path still gives `'trusted'` with the gap. `trustedCertificates()` rejects invalid input immediately with `InvalidArg`.                                    |
-| An issuing authority and its root                                         | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. Each endpoint retains its own limits. |
+| An issuing authority and its root                                         | The issuer can serve as an intermediate even when absent from the PDF. A proven withdrawal of the issuer on the root path can make the signature `'invalid'` and disable long-term validation. The issuer's limits still apply on that path. |
 | A root before a closer issuer                                             | `validateChain().path` now ends at the first anchor with a valid path, even when another path is shorter. Reordering the sources changes the displayed path.                                                                         |
 | A signer whose certificate isn't made for signing, such as a web server's | It is `'untrusted'`, with `'not-for-signing'`, where it was `'trusted'`, and a good signature reads `'valid-untrusted'` where it read `'valid'`.                                                                                     |
 
@@ -1446,7 +1445,7 @@ as `'other'`.
 | `'source-out-of-date'`   | `'unknown'`                  | Nothing vouches, and every source that couldn't answer is out of date.                           |
 | `'no-path'`              | `'untrusted'`                | The certificate doesn't lead to one you trust.                                                   |
 | `'outside-dates'`        | `'untrusted'`                | A certificate on the way was outside its dates at the time it is judged at.                      |
-| `'outside-limits'`       | `'untrusted'`                | It leads to one you trust, but not within that one's `uses`, `signers`, `policies` or `periods`. |
+| `'outside-limits'`       | `'untrusted'`                | A certificate on the path falls outside the listed `uses`, `signers`, `policies` or `periods`. |
 | `'not-for-timestamping'` | `'untrusted'`                | A timestamp authority's certificate isn't made for timestamping and nothing else.                |
 | `'not-for-signing'`      | `'untrusted'`                | The signer's certificate isn't made for signing documents, such as a web server's.               |
 | `'other'`                | `'untrusted'` or `'unknown'` | Anything else, such as a signature whose certificates can't be read.                             |
@@ -1541,7 +1540,8 @@ It answers with `anchors`, and with `missing`: the sources that
   your anchor can arrive in a later request, among its `candidates`. Don't conclude from the
   first request that you have nothing.
 - **Answer with everything, or with what could matter.** A source with a handful of anchors
-  can ignore the request. A large one uses it to answer with the few that could end this path.
+  can ignore the request. If you filter a large list, include the entries that restrict the
+  signer and intermediate keys as well as those that could end the path.
 - **One check can be answered from one version.** A source that changes while a check runs,
   such as a list that is refreshed, can keep what it used for a `check` and answer that
   check's later requests from it. Keep it in a `WeakMap` keyed by `check`, so it goes with the
