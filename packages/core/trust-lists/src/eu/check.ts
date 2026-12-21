@@ -62,8 +62,8 @@ export async function checkListOfLists(
  * certificates that pivot file names, or `set` itself. A list that doesn't name `set`'s address
  * goes back to an older set, and is refused; one that names pivot files before it is checked
  * only through them: each is signed by the set the one before it names, and names its signer in
- * its own set. Which files they are is read before the list is
- * checked: each is checked itself before it counts.
+ * its own set. Which files they are is read before the list is checked: each is checked itself
+ * before it counts.
  */
 export async function authenticateListOfLists(
   bytes: Uint8Array,
