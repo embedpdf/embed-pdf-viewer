@@ -9,7 +9,7 @@ import type { TrustListRecord } from './snapshot';
 export const DAY_SECONDS = 24 * 3600;
 
 /** How soon a list that failed to load, or is past its next update, is asked for again. */
-const RETRY_SECONDS = 60;
+export const RETRY_SECONDS = 60;
 
 /** Whether a held list is to be asked for again, the last time having been `askedAt` (ms). */
 export function isDue(held: HeldList | null, askedAt: number, refreshSeconds: number): boolean {

@@ -97,7 +97,8 @@ It answers `200` with the list (or the digest as text), and otherwise JSON `{ re
 | `504`  | `no-answer`       | The publisher didn't answer within `timeoutMs`.                  |
 
 Each refusal comes only when the route holds no good copy of that list: one it holds is served
-instead, until a newer one checks.
+instead, until a newer one checks. A list it couldn't get is asked for again after a minute, not
+on every request.
 
 ## Which lists a check loads
 

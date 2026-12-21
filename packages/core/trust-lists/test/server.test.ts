@@ -353,6 +353,29 @@ describe('the route', () => {
     expect(new Uint8Array(await (await get('eu/EE')).arrayBuffer())).toEqual(newer);
   });
 
+  test.each([
+    ['answered with an error', () => new Response('down', { status: 503 })],
+    ['sent a list that fails its check', () => new Response('<not-a-list/>', { status: 200 })],
+  ])('waits a minute before it asks again a publisher that %s', async (_name, answer) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const network = publishers(
+      new Map<string, Answer>([
+        [LOTL, await listOfLists()],
+        [ESTONIA, async () => answer()],
+      ]),
+    );
+    const get = routeOver(network);
+    expect((await get('eu/EE')).status).toBe(502);
+    expect((await get('eu/EE')).status).toBe(502);
+    vi.setSystemTime(Date.now() + 59_000);
+    expect((await get('eu/EE')).status).toBe(502);
+    expect(network.asked.filter((address) => address === ESTONIA)).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 1_000);
+    network.answers.set(ESTONIA, await estonianList());
+    expect((await get('eu/EE')).status).toBe(200);
+    expect(network.asked.filter((address) => address === ESTONIA)).toHaveLength(2);
+  });
+
   test('gives a new process the lists another kept, checked again', async () => {
     const kept = new Map<string, Uint8Array>();
     const cache = {

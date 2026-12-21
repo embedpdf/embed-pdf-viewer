@@ -7,7 +7,7 @@
  */
 import { sha256Of } from '../bytes';
 import { checkListOfLists, checkNationalList } from '../eu/check';
-import { isOlderList, messageOf } from '../freshness';
+import { isOlderList, messageOf, RETRY_SECONDS } from '../freshness';
 import { LIST_OF_LISTS, parseListName, pivotList } from '../names';
 import type { TrustListRecord } from '../snapshot';
 import { ListRefused } from '../xml/signature';
@@ -70,11 +70,17 @@ export interface Relay {
 export function createRelay(options: RelayOptions): Relay {
   const held = new Map<string, Held>();
   const pending = new Map<string, Promise<Held>>();
+  /** A list that could not be had, with when (ms): asked again after a wait, not on each request. */
+  const failed = new Map<string, { error: unknown; at: number }>();
 
   const list = (name: string): Promise<Held> => {
     const kept = held.get(name);
     if (kept && Date.now() - kept.fetchedAt < options.refreshSeconds * 1000) {
       return Promise.resolve(kept);
+    }
+    const failure = failed.get(name);
+    if (!kept && failure && Date.now() - failure.at < RETRY_SECONDS * 1000) {
+      return Promise.reject(failure.error);
     }
     let promise = pending.get(name);
     if (!promise) {
@@ -95,6 +101,7 @@ export function createRelay(options: RelayOptions): Relay {
         return kept;
       }
       held.set(name, fresh);
+      failed.delete(name);
       await options.cache?.set(name, fresh.bytes);
       return fresh;
     } catch (error) {
@@ -104,6 +111,7 @@ export function createRelay(options: RelayOptions): Relay {
         held.set(name, kept);
         return kept;
       }
+      failed.set(name, { error, at: Date.now() });
       throw error;
     }
   };
