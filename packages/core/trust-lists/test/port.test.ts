@@ -463,6 +463,16 @@ describe('a list past its next update', () => {
     expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
   });
 
+  test('allowed, still a gap for a time a timestamp proves after its next update', async () => {
+    const answer = await askFor(await outOfDatePort({ outOfDateAllowed: true }), {
+      certificate: signer.certificate,
+      at: iso(Date.now() - 0.5 * 3600 * 1000),
+      atKind: 'timestamp',
+    });
+    expect(answer.anchors).toEqual([]);
+    expect(answer.missing.map((gap) => gap.reason)).toEqual(['out-of-date']);
+  });
+
   test('allowed, still a gap for an earlier time no timestamp proves', async () => {
     const answer = await askFor(await outOfDatePort({ outOfDateAllowed: true }), {
       certificate: signer.certificate,
