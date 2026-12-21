@@ -20,7 +20,7 @@ import {
   type TrustSourceGap,
 } from '@embedpdf/core-signature';
 
-import { readable, selects } from './criteria';
+import { readable, selects, unreadIdentifiers } from './criteria';
 import {
   ENDED,
   FOR_SEALS,
@@ -173,9 +173,10 @@ const unreadCriteriaByList = new WeakMap<TrustListRecord, string | null>();
 
 /**
  * Where `list` holds criteria this version can't read, in any record of any service, marked
- * critical or not; null when it holds none. Such a list answers nothing about qualified status:
- * the EU's reference implementation can't load it at all, so no answer from it here may be more
- * qualified than `unknown`.
+ * critical or not: a criterion of a kind it doesn't know, or a key usage bit by a name it doesn't
+ * know. Null when it holds none. Such a list answers nothing about qualified status: the EU's
+ * reference implementation can't load it at all, so no answer from it here may be more qualified
+ * than `unknown`.
  */
 function unreadCriteria(list: TrustListRecord): string | null {
   if (unreadCriteriaByList.has(list)) return unreadCriteriaByList.get(list)!;
@@ -512,7 +513,8 @@ async function authorityAt(
  * The services of `type` whose record in force at `at` lists a certificate that ends a valid
  * path to the one judged at `at`, or that has its name and key. A list that names them from two
  * providers, or whose history is out of order, can't be read for this; a record this version
- * can't read makes the services undecided, with a gap that names it.
+ * can't read, or whose criteria name an identifier that is no OID, makes the services undecided,
+ * with a gap that names it.
  */
 async function matchesAt(
   context: Context,
@@ -537,15 +539,33 @@ async function matchesAt(
   }
   const providers = new Set(matches.map((match) => JSON.stringify(match.entry.service.provider)));
   if (providers.size > 1) return { matches, problem: 'list-inconsistent' };
-  const unread = matches.filter((match) => match.record.notUnderstood.length > 0);
-  for (const match of unread) {
-    addGap(
-      context,
-      match,
-      `the record from ${match.record.from} carries ${match.record.notUnderstood.join(', ')}, which this version doesn't read`,
+  let unread = false;
+  for (const match of matches) {
+    const { record } = match;
+    if (record.notUnderstood.length > 0) {
+      unread = true;
+      addGap(
+        context,
+        match,
+        `the record from ${record.from} carries ${record.notUnderstood.join(', ')}, which this version doesn't read`,
+      );
+    }
+    const identifiers = new Set(
+      record.qualifications.flatMap((each) =>
+        readable(each.criteria) ? unreadIdentifiers(each.criteria) : [],
+      ),
     );
+    if (identifiers.size > 0) {
+      unread = true;
+      const named = [...identifiers].map((identifier) => `"${identifier}"`).join(', ');
+      addGap(
+        context,
+        match,
+        `the record from ${record.from} picks certificates by ${named}, which is no identifier this version can read`,
+      );
+    }
   }
-  return { matches, problem: unread.length > 0 ? 'list-not-understood' : null };
+  return { matches, problem: unread ? 'list-not-understood' : null };
 }
 
 /**

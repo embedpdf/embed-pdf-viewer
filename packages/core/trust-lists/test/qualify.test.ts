@@ -17,7 +17,7 @@ import {
 } from '@embedpdf/core-signature';
 
 import { trustList } from '../src';
-import { selects } from '../src/criteria';
+import { oidIn, selects, unreadIdentifiers } from '../src/criteria';
 import { euTrustedLists, readEuTrustedLists } from '../src/eu';
 import { LIST_OF_LISTS_TYPE, NATIONAL_LIST_TYPE } from '../src/eu/read-list';
 import {
@@ -25,6 +25,7 @@ import {
   createTestTrustList,
   testTrustListOf,
   writeTestList,
+  type TestCriteria,
   type TestQualification,
   type TestTrustedService,
   type TestTrustedServiceRecord,
@@ -967,6 +968,80 @@ describe('what a record picks, and what this version reads', () => {
     });
   }
 
+  test('an identifier written with a leading oid: is that OID', async () => {
+    const certificate = (await signer({ compliance: true, qscd: true }, ['1.2.3'])).certificate;
+    for (const qualifier of ['QCForLegalPerson', 'NotQualified', 'QCNoQSCD']) {
+      const answers = [];
+      for (const policy of ['1.2.3', 'oid:1.2.3', 'OID:1.2.3']) {
+        const criteria = { assert: 'atLeastOne' as const, policies: [[policy]] };
+        const port = await portOver([
+          qualified({
+            records: [record(['signatures', 'seals'], [{ qualifiers: [qualifier], criteria }])],
+          }),
+        ]);
+        const answer = await askSigner(port, certificate);
+        answers.push([
+          answer.certificate.forSignatures,
+          answer.certificate.forSeals,
+          answer.device,
+        ]);
+        expect(answer.gaps).toEqual([]);
+      }
+      expect(answers[1]).toEqual(answers[0]);
+      expect(answers[2]).toEqual(answers[0]);
+      // The qualifier counted: none of them leaves a qualified signature in a qualified device.
+      expect(answers[0]).not.toEqual(['qualified', 'not-qualified', 'qualified']);
+    }
+  });
+
+  test('an identifier that is no OID: the service that names it is undecided, the rest of the list answers', async () => {
+    const other = await createTestCertificateAuthority({
+      country: 'EE',
+      organization: 'Test provider',
+    });
+    const elsewhere = (
+      await other.issueSigner({
+        algorithm: 'ECDSA',
+        qcStatements: { compliance: true, qscd: true },
+      })
+    ).certificate;
+    const certificate = (await signer({ compliance: true, qscd: true }, ['1.2.3'])).certificate;
+    const writings: TestCriteria[] = [
+      { assert: 'atLeastOne', policies: [['1.2.3.']] },
+      {
+        assert: 'atLeastOne',
+        policies: [['http://uri.etsi.org/TrstSvc/Svctype/RemoteQSigCDManagement/Q']],
+      },
+      { extendedKeyUsage: [['1.3.6.1.5.5.7.3.4.']] },
+      { subjectAttributes: [['urn:oid:2.5.4.']] },
+      { nested: [{ policies: [['1.2.3.']] }] },
+    ];
+    for (const criteria of writings) {
+      const port = await portOver([
+        qualified({
+          records: [record(['signatures'], [{ qualifiers: ['QCQSCDManagedOnBehalf'], criteria }])],
+        }),
+        qualified({
+          name: 'Another service',
+          certificate: other.certificate,
+          records: [record(['signatures'])],
+        }),
+      ]);
+      const answer = await askSigner(port, certificate);
+      expect(answer).toMatchObject({
+        certificate: { forSignatures: 'unknown' },
+        problem: 'list-not-understood',
+        gaps: [{ reason: 'not-understood', source: { kind: 'eu-trusted-list', country: 'EE' } }],
+      });
+      expect(answer.gaps[0]!.detail).toContain('no identifier this version can read');
+      expect(await askSigner(port, elsewhere)).toMatchObject({
+        certificate: { forSignatures: 'qualified' },
+        device: 'qualified',
+        gaps: [],
+      });
+    }
+  });
+
   test("criteria this version can't read anywhere in the list: it answers nothing, and trust is as it was", async () => {
     const other = await createTestCertificateAuthority({
       country: 'EE',
@@ -1469,6 +1544,26 @@ describe('criteria', () => {
     expect(selects(criteria({ subjectAttributes: [['2.5.4.10']] }), facts)).toBe(false);
     expect(selects(criteria({ extendedKeyUsage: [['1.3.6.1.5.5.7.3.4']] }), facts)).toBe(true);
     expect(selects(criteria({ extendedKeyUsage: [['1.3.6.1.5.5.7.3.1']] }), facts)).toBe(false);
+  });
+
+  test('an identifier is an OID, also with a leading oid:; anything else is named by no certificate', () => {
+    expect(selects(criteria({ policies: [['oid:1.1', 'OID:1.2']] }), facts)).toBe(true);
+    expect(selects(criteria({ extendedKeyUsage: [['oid:1.3.6.1.5.5.7.3.4']] }), facts)).toBe(true);
+    expect(selects(criteria({ subjectAttributes: [['oid:2.5.4.3']] }), facts)).toBe(true);
+    for (const text of ['1.1.', 'urn:oid:1.1', 'oid:', 'x1.1', '1.01']) {
+      expect(selects(criteria({ policies: [[text]] }), facts)).toBe(false);
+      expect(oidIn(text)).toBeNull();
+    }
+    expect(
+      unreadIdentifiers(
+        criteria({
+          policies: [['1.1', '1.1.']],
+          subjectAttributes: [['oid:2.5.4.3']],
+          extendedKeyUsage: [['1.3.6.']],
+          nested: [criteria({ policies: [['x']] })],
+        }),
+      ),
+    ).toEqual(['1.1.', '1.3.6.', 'x']);
   });
 
   test('all, at least one, none; nested lists; empty lists', () => {

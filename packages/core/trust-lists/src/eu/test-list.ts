@@ -28,7 +28,11 @@ const ADDITIONAL_TYPES = 'http://uri.etsi.org/02231/v2/additionaltypes#';
 export interface TestCriteria {
   /** How the criteria combine. Default `'all'`. */
   assert?: 'all' | 'atLeastOne' | 'none';
-  /** Each a set of key usage bits a certificate must have as given, by name (`'nonRepudiation'`). */
+  /**
+   * Each a set of key usage bits a certificate must have as given, by name (`'nonRepudiation'`).
+   * The identifiers of the other criteria are OIDs, written as `urn:oid:` URNs; any other text is
+   * written as it is, as some lists do.
+   */
   keyUsage?: readonly (readonly { name: string; value: boolean }[])[];
   /** Each a set of policies (OIDs) a certificate must all name. */
   policies?: readonly (readonly string[])[];
@@ -331,8 +335,9 @@ function qualificationXml(qualification: TestQualification): string {
 }
 
 function criteriaXml(criteria: TestCriteria): string {
-  const identifier = (oid: string) =>
-    `<xades:Identifier xmlns:xades="${XADES}">urn:oid:${escape(oid)}</xades:Identifier>`;
+  // An OID as a URN, as most lists write one; anything else as it is given.
+  const identifier = (text: string) =>
+    `<xades:Identifier xmlns:xades="${XADES}">${/^[0-2](\.\d+)+$/.test(text) ? 'urn:oid:' : ''}${escape(text)}</xades:Identifier>`;
   const other = [
     ...(criteria.subjectAttributes ?? []).map(
       (set) =>
