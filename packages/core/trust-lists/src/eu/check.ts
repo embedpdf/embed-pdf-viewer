@@ -76,6 +76,11 @@ export async function authenticateListOfLists(
     signers,
   });
   const uris = schemeInformationUris(bytes);
+  if (uris === null) {
+    // Not a list at all: reading it says why.
+    await readList(bytes, expected(LIST_OF_LISTS, options.set.signers), options.refreshedAt);
+    throw new ListRefused('not-understood', 'the document is not a trusted list');
+  }
   const start = uris.indexOf(options.set.uri);
   if (start < 0) {
     throw new ListRefused(
@@ -187,7 +192,7 @@ async function ownSet(record: TrustListRecord, what: string): Promise<readonly s
  * the package pins. None when the pinned notice isn't named at all.
  */
 export function newerPivots(bytes: Uint8Array): number[] {
-  const uris = schemeInformationUris(bytes);
+  const uris = schemeInformationUris(bytes) ?? [];
   const pinned = uris.indexOf(PINNED_JOURNAL);
   return pinned < 0 ? [] : pivotsBefore(uris, pinned);
 }
@@ -202,16 +207,20 @@ function pivotsBefore(uris: readonly string[], end: number): number[] {
   return pivots;
 }
 
-/** The scheme's addresses a list of lists names, read without checking it. */
-function schemeInformationUris(bytes: Uint8Array): string[] {
+/**
+ * The scheme's addresses a list of lists names, read without checking it. Null for a document
+ * that can't be read as a trusted list.
+ */
+function schemeInformationUris(bytes: Uint8Array): string[] | null {
   try {
     const root = parseXml(bytes, { commentsAroundRoot: true }).root;
+    if (root.namespace !== TSL || root.localName !== 'TrustServiceStatusList') return null;
     const information = childrenNamed(root, TSL, 'SchemeInformation')[0];
     const holder = information && childrenNamed(information, TSL, 'SchemeInformationURI')[0];
     if (!holder) return [];
     return childrenNamed(holder, TSL, 'URI').map((uri) => (textOf(uri) ?? '').trim());
   } catch {
-    return [];
+    return null;
   }
 }
 
