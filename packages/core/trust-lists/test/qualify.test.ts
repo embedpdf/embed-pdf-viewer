@@ -893,6 +893,42 @@ describe('which services a certificate matches', () => {
     });
   });
 
+  test('a current entry that starts when its newest history record does: the current entry counts', async () => {
+    const certificate = (await plain()).certificate;
+    const port = await portOver([
+      qualified({
+        // Oldest first: the last is the current entry.
+        records: [
+          record(['signatures'], [], { from: '2018-01-01T00:00:00Z' }),
+          record(['signatures'], [], { from: '2020-01-01T00:00:00Z', status: 'withdrawn' }),
+          record(['signatures'], [], { from: '2020-01-01T00:00:00Z' }),
+        ],
+      }),
+    ]);
+    // Qualified, from the current entry; the certificate states no qualified device.
+    expect(await askSigner(port, certificate)).toMatchObject({
+      certificate: { forSignatures: 'qualified' },
+      problem: 'device-not-qualified',
+    });
+  });
+
+  test('two history records that start at once: undecided', async () => {
+    const certificate = (await plain()).certificate;
+    const port = await portOver([
+      qualified({
+        records: [
+          record(['signatures'], [], { from: '2018-01-01T00:00:00Z', status: 'withdrawn' }),
+          record(['signatures'], [], { from: '2018-01-01T00:00:00Z' }),
+          record(['signatures'], [], { from: '2020-01-01T00:00:00Z' }),
+        ],
+      }),
+    ]);
+    expect(await askSigner(port, certificate)).toMatchObject({
+      certificate: { forSignatures: 'unknown' },
+      problem: 'list-inconsistent',
+    });
+  });
+
   test('a history out of order, whatever record it would put in force: undecided', async () => {
     const certificate = (await plain()).certificate;
     const year = 365 * 24 * 3600 * 1000;

@@ -138,7 +138,10 @@ certificate:
    file that leaves out the authority between the certificate and a listed root still meets the
    root's record. A listed certificate counts by its name and key, as a trust anchor does: its
    own dates, and whether it says it is an authority, don't count, so a renewal with the same key
-   meets the certificates issued before it.
+   meets the certificates issued before it. A service whose records are out of order, by the
+   same rule as for [trust](/docs/engine/forms/trust-lists), makes the answer `'unknown'` with the
+   problem `'list-inconsistent'`, whichever record it would put in force: the newest history
+   record may start when the current entry does, two history records may not.
 3. **Three answers, one for each kind.** A record counts for a kind when it says it is for
    signatures, for seals or for websites. A withdrawn record makes the certificate not qualified
    for that kind.

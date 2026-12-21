@@ -27,6 +27,7 @@ import {
   FOR_SEALS,
   FOR_SIGNATURES,
   GRANTED,
+  misorderedRecord,
   QUALIFIED_CERTIFICATES,
   QUALIFIED_TIMESTAMPS,
   REGULATION_APPLIES_FROM,
@@ -579,7 +580,7 @@ async function matchesAt(
     if (seen.has(entry.service)) continue;
     // A history out of order can't say which record was in force (PRO-4.3.4-03A): checked
     // before any record is picked, for every service whose certificate ends the path.
-    if (!inOrder(entry.service)) {
+    if (misorderedRecord(entry.service)) {
       if (context.sameHolder.has(entry) || (await pathHolds(context, entry, at))) {
         disordered = true;
       }
@@ -633,13 +634,6 @@ async function matchesAt(
 function inForce(service: TrustServiceRecord, at: string): number | null {
   const position = service.records.findIndex((record) => record.from <= at);
   return position === -1 ? null : position;
-}
-
-/** Whether a service's records are newest first, each starting before the one after it. */
-function inOrder(service: TrustServiceRecord): boolean {
-  return service.records.every(
-    (record, position) => position === 0 || record.from < service.records[position - 1]!.from,
-  );
 }
 
 /** Whether a path leads from `entry`'s certificate to the one judged, valid at `at`. */
