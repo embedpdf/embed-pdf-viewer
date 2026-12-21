@@ -99,11 +99,22 @@ describe('the parser refuses what no trusted list holds', () => {
     refused(deep);
     const many = `<a ${Array.from({ length: 65 }, (_, i) => `x${i}="1"`).join(' ')}/>`;
     refused(many);
-    expect(() =>
-      parseXml(bytes('<a>xxxxxxxxxx</a>'), {
-        limits: { maxBytes: 8, maxDepth: 64, maxAttributes: 64 },
-      }),
-    ).toThrow(XmlRefused);
+    expect(() => parseXml(bytes('<a>xxxxxxxxxx</a>'), { limits: { maxBytes: 8 } })).toThrow(
+      XmlRefused,
+    );
+  });
+
+  test('more elements than its limit, however small each is', () => {
+    expect(parse(`<r>${'<a/>'.repeat(249_999)}</r>`).elements).toBe(250_000);
+    expect(() => parse(`<r>${'<a/>'.repeat(250_000)}</r>`)).toThrow(/more than 250000 elements/);
+  });
+
+  test('more attributes in all than its limit, however few each element carries', () => {
+    const element = `<a ${Array.from({ length: 50 }, (_, i) => `x${i}=""`).join(' ')}/>`;
+    expect(parse(`<r>${element.repeat(2_500)}</r>`).elements).toBe(2_501);
+    expect(() => parse(`<r x="">${element.repeat(2_500)}</r>`)).toThrow(
+      /more than 125000 attributes in all/,
+    );
   });
 });
 
