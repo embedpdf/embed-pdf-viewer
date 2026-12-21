@@ -133,7 +133,10 @@ certificate:
    counts only as it does for [trust](/docs/engine/forms/trust-lists): with `outOfDateAllowed`,
    for a time a trusted timestamp proves.
 2. **The services** are those whose listed certificate ends a valid path to it at that time, or
-   whose name and key are its own. Each counts with its record in force at that time.
+   whose name and key are its own. Each counts with its record in force at that time. The path
+   may pass through the certificates the signature carries and through those the list gives: a
+   file that leaves out the authority between the certificate and a listed root still meets the
+   root's record.
 3. **Three answers, one for each kind.** A record counts for a kind when it says it is for
    signatures, for seals or for websites. A withdrawn record makes the certificate not qualified
    for that kind.

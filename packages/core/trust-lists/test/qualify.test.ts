@@ -728,6 +728,52 @@ describe('which services a certificate matches', () => {
     expect((await askSigner(port, own.certificate)).certificate.forSignatures).toBe('qualified');
   });
 
+  test('an authority the file leaves out, that the list gives: the record above it still counts', async () => {
+    const root = await createTestCertificateAuthority({
+      commonName: 'Root',
+      country: 'EE',
+      organization: 'Test provider',
+    });
+    const issuing = await root.issueAuthority({ country: 'EE', organization: 'Test provider' });
+    const certificate = (
+      await issuing.issueSigner({
+        algorithm: 'ECDSA',
+        qcStatements: { compliance: true, types: ['signatures'], qscd: true },
+      })
+    ).certificate;
+    const rootRecords = {
+      'says NotQualified': [record(['signatures'], [{ qualifiers: ['NotQualified'] }])],
+      'is withdrawn': [record(['signatures'], [], { status: 'withdrawn' })],
+    };
+    for (const [label, records] of Object.entries(rootRecords)) {
+      const port = await portOver([
+        qualified({ name: 'Root service', certificate: root.certificate, records }),
+        qualified({
+          name: 'Issuing service',
+          certificate: issuing.certificate,
+          records: [record(['signatures'])],
+        }),
+      ]);
+      const at = new Date().toISOString();
+      const carried = await askSigner(port, certificate, {
+        at,
+        candidates: [issuing.certificate, root.certificate],
+      });
+      const leftOut = await askSigner(port, certificate, { at, candidates: [] });
+      expect(carried.certificate.forSignatures, label).not.toBe('qualified');
+      const decided = (answer: SignerQualificationAnswer) => ({
+        ...answer.certificate,
+        services: answer.certificate.services
+          .map((each) => ('service' in each ? each.service : each.name))
+          .sort(),
+        device: answer.device,
+        problem: answer.problem,
+      });
+      expect(decided(leftOut), label).toEqual(decided(carried));
+      expect(decided(leftOut).services).toEqual(['Issuing service', 'Root service']);
+    }
+  });
+
   test('a withdrawn service: not granted', async () => {
     const certificate = (await plain()).certificate;
     const port = await portOver([

@@ -105,6 +105,8 @@ interface Context {
   facts: QualifiedFacts;
   selected: Set<ListedCertificate>;
   sameHolder: Set<ListedCertificate>;
+  /** What a path may pass through: the certificates that came with the one judged, and the list's. */
+  intermediates: readonly Uint8Array[];
   warnings: Set<QualificationWarning>;
   gaps: Map<string, TrustSourceGap>;
   paths: Map<string, Promise<boolean>>;
@@ -151,7 +153,8 @@ export async function qualify(input: {
     return undecided(request, 'list-not-understood', [...found.missing, gap], facts.notBefore);
   }
   const index = await indexOf(found.list);
-  const { selected, sameHolder } = await candidatesOf(index, request, found.facts);
+  const candidates = await candidatesOf(index, request, found.facts);
+  const selected = upThroughList(index, candidates.selected);
   const context: Context = {
     request,
     list: found.list,
@@ -159,7 +162,8 @@ export async function qualify(input: {
     publisherChecked: input.publisherChecked,
     facts,
     selected,
-    sameHolder,
+    sameHolder: candidates.sameHolder,
+    intermediates: [...request.candidates, ...[...selected].map((entry) => entry.der)],
     warnings: new Set(),
     gaps: new Map(found.missing.map((gap) => [JSON.stringify(gap), gap])),
     paths: new Map(),
@@ -167,6 +171,33 @@ export async function qualify(input: {
   return request.use === 'signatures'
     ? qualifySigner(context, found.clip)
     : qualifyAuthority(context, found.clip);
+}
+
+/**
+ * `selected` with every listed certificate that could have issued one of them, and so on up.
+ * The certificates that came with the one judged aren't signed: one a file leaves out, the list
+ * may still give, and every listed certificate whose key anchors a valid path counts
+ * (PRO-4.3.4-03), so leaving one out can't hide the record of the authority above it.
+ */
+function upThroughList(
+  index: ListIndex,
+  selected: ReadonlySet<ListedCertificate>,
+): Set<ListedCertificate> {
+  const reached = new Set(selected);
+  const next = [...selected];
+  for (let entry = next.pop(); entry; entry = next.pop()) {
+    const { issuer, authorityKeyIdentifier } = entry.facts;
+    const above = [
+      ...(index.bySubject.get(issuer) ?? []),
+      ...(authorityKeyIdentifier ? (index.byKeyIdentifier.get(authorityKeyIdentifier) ?? []) : []),
+    ];
+    for (const issuing of above) {
+      if (reached.has(issuing)) continue;
+      reached.add(issuing);
+      next.push(issuing);
+    }
+  }
+  return reached;
 }
 
 const unreadCriteriaByList = new WeakMap<TrustListRecord, string | null>();
@@ -592,7 +623,7 @@ function pathHolds(context: Context, entry: ListedCertificate, at: string): Prom
     holds = validateCertificatePath({
       certificate: context.request.certificate,
       anchor: entry.der,
-      intermediates: context.request.candidates,
+      intermediates: context.intermediates,
       at,
     }).then((path) => path !== null);
     context.paths.set(key, holds);
