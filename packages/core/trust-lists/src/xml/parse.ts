@@ -92,6 +92,24 @@ const PREDEFINED: Readonly<Record<string, string>> = {
   apos: "'",
 };
 
+/**
+ * The namespaces in scope at an element: those it declares, then the scope of the element it is
+ * in. A lookup walks up at most as many links as the document is deep.
+ */
+interface Scope {
+  readonly declarations: ReadonlyMap<string, string>;
+  readonly parent: Scope | null;
+}
+
+/** The namespace `prefix` is bound to in `scope` (`''` for the default), or undefined. */
+function namespaceIn(scope: Scope, prefix: string): string | undefined {
+  for (let link: Scope | null = scope; link; link = link.parent) {
+    const namespace = link.declarations.get(prefix);
+    if (namespace !== undefined) return namespace;
+  }
+  return undefined;
+}
+
 interface Options {
   limits?: Partial<XmlLimits>;
   /** Allow a comment before the root and directly under it, where a real list has them. */
@@ -131,7 +149,11 @@ class Parser {
     this.declaration();
     this.misc('before');
     if (!this.text.startsWith('<', this.at)) this.fail('there is no root element');
-    const root = this.element(null, new Map([['xml', XML_NAMESPACE]]), 1);
+    const root = this.element(
+      null,
+      { declarations: new Map([['xml', XML_NAMESPACE]]), parent: null },
+      1,
+    );
     this.misc('after');
     if (this.at !== this.text.length) this.fail('something follows the root element');
     return { root, elements: this.elements };
@@ -171,11 +193,7 @@ class Parser {
     }
   }
 
-  private element(
-    parent: XmlElement | null,
-    scope: Map<string, string>,
-    depth: number,
-  ): XmlElement {
+  private element(parent: XmlElement | null, scope: Scope, depth: number): XmlElement {
     if (depth > this.limits.maxDepth) this.fail(`an element deeper than ${this.limits.maxDepth}`);
     this.elements++;
     this.at++; // '<'
@@ -220,7 +238,8 @@ class Parser {
         declarations.set(prefix, attribute.value);
       }
     }
-    const inScope = declarations.size > 0 ? new Map([...scope, ...declarations]) : scope;
+    // An element that declares a namespace links its own to the scope it is in: nothing is copied.
+    const inScope = declarations.size > 0 ? { declarations, parent: scope } : scope;
     const split = this.qualified(name, inScope, true);
     const attributes: XmlAttribute[] = [];
     const seen = new Set<string>();
@@ -291,19 +310,23 @@ class Parser {
   /** A prefixed name, split and resolved. An element without a prefix takes the default namespace. */
   private qualified(
     name: string,
-    scope: Map<string, string>,
+    scope: Scope,
     isElement: boolean,
   ): { prefix: string | null; localName: string; namespace: string | null } {
     const colon = name.indexOf(':');
     if (colon < 0) {
       if (!NC_NAME.test(name)) this.fail(`the name ${name} is not a name`);
-      return { prefix: null, localName: name, namespace: isElement ? scope.get('') || null : null };
+      return {
+        prefix: null,
+        localName: name,
+        namespace: isElement ? namespaceIn(scope, '') || null : null,
+      };
     }
     const prefix = name.slice(0, colon);
     const localName = name.slice(colon + 1);
     if (!NC_NAME.test(prefix) || !NC_NAME.test(localName))
       this.fail(`the name ${name} is not a name`);
-    const namespace = scope.get(prefix);
+    const namespace = namespaceIn(scope, prefix);
     if (namespace === undefined) this.fail(`the prefix ${prefix} is not declared`);
     return { prefix, localName, namespace };
   }

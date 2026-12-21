@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { canonicalize } from '../../src/xml/canonical';
 import { elementChildren, parseXml } from '../../src/xml/parse';
 import '../helpers/reference';
+import { mapSetsDuring, nestedNamespaces } from '../helpers/xml-load';
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const ours = (text: string) => decode(canonicalize(parseXml(new TextEncoder().encode(text)).root));
@@ -31,6 +32,8 @@ const documents = {
   'a prefix declared again lower down with the same URI':
     '<p:root xmlns:p="urn:p"><p:a xmlns:p="urn:p"><p:b/></p:a></p:root>',
   'non-ASCII text': '<root name="Société">Ελληνικά ✓</root>',
+  'a prefix bound to another URI lower down, and back':
+    '<p:root xmlns:p="urn:1"><p:a xmlns:p="urn:2"><p:b xmlns:p="urn:1"/></p:a><p:c/></p:root>',
 };
 
 describe('our canonical form is the reference’s', () => {
@@ -56,5 +59,14 @@ describe('our canonical form is the reference’s', () => {
     );
     const drop = elementChildren(root)[1]!;
     expect(decode(canonicalize(root, drop))).toBe('<root><keep></keep><keep></keep></root>');
+  });
+});
+
+describe('the work of the canonical form grows with the document', () => {
+  test('an element that declares or renders a namespace copies none of those above it', () => {
+    const text = nestedNamespaces(256 * 1024);
+    const { root } = parseXml(new TextEncoder().encode(text));
+    const sets = mapSetsDuring(() => canonicalize(root));
+    expect(sets).toBeLessThan(text.length / 8);
   });
 });
