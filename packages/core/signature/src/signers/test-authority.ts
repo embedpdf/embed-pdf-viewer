@@ -106,7 +106,7 @@ function qcStatementsExtension(statements: TestQcStatements): pkijs.Extension {
           value: statements.types.map(
             (type) =>
               new asn1js.ObjectIdentifier({
-                value: Object.hasOwn(QC_TYPES, type)
+                value: Object.prototype.hasOwnProperty.call(QC_TYPES, type)
                   ? QC_TYPES[type as keyof typeof QC_TYPES]
                   : type,
               }),
