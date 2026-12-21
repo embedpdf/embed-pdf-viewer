@@ -281,7 +281,6 @@ async function qualifySigner(
           : combined.signatures.problem;
   }
   const services = sourcesOf(context, [...judged.matches, ...issued.matches]);
-  if (services.length > 0) checkProviderName(context, judged.matches, facts.issuerOrganization);
   // A certificate states one kind (EN 319 412-5, 4.2.3).
   if (facts.typeCount > 1) context.warnings.add('several-types');
 
@@ -509,7 +508,7 @@ async function qualifyAuthority(
   context: Context,
   clip: string | null,
 ): Promise<AuthorityQualificationAnswer> {
-  const { request, facts } = context;
+  const { request } = context;
   const stampedAt = request.stampedAt ?? request.at;
   const judged = await authorityAt(context, request.at, clip);
   const stamped = await authorityAt(context, stampedAt, clip);
@@ -518,7 +517,6 @@ async function qualifyAuthority(
   const problem =
     authority === 'qualified' ? null : agree ? judged.answer.problem : 'times-disagree';
   const services = sourcesOf(context, [...judged.matches, ...stamped.matches]);
-  if (services.length > 0) checkProviderName(context, judged.matches, facts.subjectOrganization);
   return {
     use: 'timestamps',
     authority,
@@ -598,6 +596,19 @@ async function matchesAt(
   if (disordered) return { matches, problem: 'list-inconsistent' };
   const providers = new Set(matches.map((match) => JSON.stringify(match.entry.service.provider)));
   if (providers.size > 1) return { matches, problem: 'list-inconsistent' };
+  // Compare the issuer for a signer and the subject for a timestamp (PRO-4.4.4-06, PRO-4.6.4-08).
+  const provider = matches[0]?.entry.service.provider;
+  const organization =
+    type === QUALIFIED_CERTIFICATES
+      ? context.facts.issuerOrganization
+      : context.facts.subjectOrganization;
+  if (provider && organization !== null) {
+    const expected = folded(organization);
+    const names = [...provider.names, ...provider.tradeNames];
+    if (!names.some((name) => folded(name.value) === expected)) {
+      return { matches, problem: 'provider-name-differs' };
+    }
+  }
   let unread = false;
   for (const match of matches) {
     const { record } = match;
@@ -706,22 +717,6 @@ function addGap(context: Context, match: Match, detail: string): void {
     detail,
   };
   context.gaps.set(JSON.stringify(gap), gap);
-}
-
-/**
- * The provider's names against the organization in the certificate's issuer, or in a timestamp
- * authority's own name (PRO-4.4.4-06, PRO-4.6.4-08). A name that differs is a warning and
- * changes no answer: the path from the listed key already ties the certificate to the service.
- */
-function checkProviderName(
-  context: Context,
-  matches: readonly Match[],
-  organization: string | null,
-): void {
-  if (organization === null || matches.length === 0) return;
-  const { provider } = matches[0]!.entry.service;
-  const names = [...provider.names, ...provider.tradeNames].map((name) => folded(name.value));
-  if (!names.includes(folded(organization))) context.warnings.add('provider-name-differs');
 }
 
 /** A name with its case and runs of white space folded. */

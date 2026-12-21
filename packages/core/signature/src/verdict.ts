@@ -14,7 +14,6 @@ import {
   judge,
   judgeToken,
   longTermInputOf,
-  NOW,
   read,
   type Judgement,
   type Reading,
@@ -422,9 +421,13 @@ async function signerQualification(
     candidates,
     stampedAt: null,
   });
-  return answer?.use === 'signatures'
-    ? signatureQualificationOf(answer, summaries, judgement.revocation)
-    : null;
+  if (answer?.use !== 'signatures') return null;
+  const { reliesOn, revocation } = judgement;
+  return signatureQualificationOf(
+    answer,
+    summaries,
+    reliesOn && !reliesOn.revocationChecked ? 'unknown' : revocation,
+  );
 }
 
 /**
@@ -446,7 +449,7 @@ export async function verifyTimestampToken(input: {
   // A token on its own has no document: the only answers are the ones it carries itself.
   const pool = new ValidationPool();
   if (check.token) pool.addCarried(check.token.certificates, check.token.revocation);
-  return (await judgeToken(check, input.trust ?? null, NOW, pool, {})).verdict;
+  return (await judgeToken(check, input.trust ?? null, null, pool, {})).verdict;
 }
 
 /**

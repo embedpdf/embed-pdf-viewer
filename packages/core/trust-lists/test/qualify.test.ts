@@ -948,18 +948,25 @@ describe('which services a certificate matches', () => {
     });
   });
 
-  test("the provider's name: a warning when the issuer's organization is none of them", async () => {
+  test('a different provider leaves qualification unknown at both times', async () => {
     const certificate = (await plain()).certificate;
     const named = async (provider: string) =>
       askSigner(
         await portOver([qualified({ provider, records: [record(['signatures'])] })]),
         certificate,
       );
-    expect((await named('Test provider')).warnings).toEqual([]);
-    expect((await named('  test   PROVIDER ')).warnings).toEqual([]);
-    const other = await named('Test provider B.V.');
-    expect(other.certificate.forSignatures).toBe('qualified');
-    expect(other.warnings).toEqual(['provider-name-differs']);
+    expect((await named('Test provider')).certificate.forSignatures).toBe('qualified');
+    expect((await named('  test   PROVIDER ')).certificate.forSignatures).toBe('qualified');
+    expect(await named('Test provider B.V.')).toMatchObject({
+      certificate: {
+        forSignatures: 'unknown',
+        whenIssued: { forSignatures: 'unknown' },
+        whenJudged: { forSignatures: 'unknown' },
+      },
+      device: null,
+      problem: 'provider-name-differs',
+      warnings: [],
+    });
 
     // An issuer that names no organization: nothing to compare.
     const unnamed = await createTestCertificateAuthority({ country: 'EE' });
@@ -971,9 +978,16 @@ describe('which services a certificate matches', () => {
       }),
     ]);
     const issued = (
-      await unnamed.issueSigner({ algorithm: 'ECDSA', qcStatements: { compliance: true } })
+      await unnamed.issueSigner({
+        algorithm: 'ECDSA',
+        qcStatements: { compliance: true, qscd: true },
+      })
     ).certificate;
-    expect((await askSigner(port, issued)).warnings).toEqual([]);
+    expect(await askSigner(port, issued)).toMatchObject({
+      certificate: { forSignatures: 'qualified' },
+      problem: null,
+      warnings: [],
+    });
   });
 });
 
@@ -1562,6 +1576,20 @@ describe('a timestamp authority', () => {
     type: 'TSA/QTST',
     certificate,
     ...(records ? { records } : {}),
+  });
+
+  test('a timestamp service must match the organization in the subject', async () => {
+    const unit = await createTestCertificateAuthority({
+      country: 'EE',
+      organization: 'Other provider',
+    });
+    const port = await portOver([tsa(unit.certificate)]);
+    expect(await askAuthority(port, unit.certificate)).toMatchObject({
+      authority: 'unknown',
+      whenJudged: { authority: 'unknown' },
+      whenStamped: { authority: 'unknown' },
+      problem: 'provider-name-differs',
+    });
   });
 
   test('a granted qualified timestamp service, at both times', async () => {

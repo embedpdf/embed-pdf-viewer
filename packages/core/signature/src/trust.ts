@@ -26,7 +26,11 @@ import {
   SignatureChecks,
   signedItself,
 } from './issuers';
-import type { QualificationAnswer, QualificationRequest } from './qualification';
+import {
+  isQualificationTime,
+  type QualificationAnswer,
+  type QualificationRequest,
+} from './qualification';
 
 /**
  * Where trust comes from. The engine has no opinion: an application
@@ -886,8 +890,8 @@ async function validatePath(input: {
  * counts by its name and its key, as a trust anchor does (RFC 5280, 6.1.1 (d)): its own dates,
  * and whether it says it is an authority, aren't checked. `intermediates` are the certificates the
  * path may pass through. All are DER. Resolves to the path, `certificate` first and `anchor` last,
- * or `null` when none holds or a certificate can't be read. A `certificate` that is `anchor`, byte
- * for byte, is a path of one.
+ * or `null` for an invalid time, an unreadable certificate or no path. A readable certificate
+ * identical to the anchor is a path of one. Exceeding the path search limits rejects the request.
  */
 export async function validateCertificatePath(input: {
   certificate: Uint8Array;
@@ -897,12 +901,13 @@ export async function validateCertificatePath(input: {
   at: string;
 }): Promise<Uint8Array[] | null> {
   ensureEngine();
-  if (bytesEqual(input.certificate, input.anchor)) return [input.certificate];
+  if (!isQualificationTime(input.at)) return null;
   let target: pkijs.Certificate;
   let anchor: pkijs.Certificate;
   const others: pkijs.Certificate[] = [];
   try {
     target = certificateFromDer(input.certificate);
+    if (bytesEqual(input.certificate, input.anchor)) return [input.certificate];
     anchor = nameAndKeyOf(certificateFromDer(input.anchor));
     for (const der of input.intermediates ?? []) {
       if (bytesEqual(der, input.certificate) || bytesEqual(der, input.anchor)) continue;

@@ -316,7 +316,10 @@ export async function qualificationFor(
       return failedQualification(request, `qualification() answered for ${String(answer?.use)}`);
     }
     if (!isQualificationAnswer(answer, request.use)) {
-      return failedQualification(request, 'qualification() answered with the wrong shape');
+      return failedQualification(
+        request,
+        'qualification() returned a malformed or inconsistent answer',
+      );
     }
     return answer;
   } catch (error) {

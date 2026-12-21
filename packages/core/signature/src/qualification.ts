@@ -21,10 +21,12 @@ export type QualifiedStatus = 'qualified' | 'not-qualified' | 'unknown';
  * - `device-not-qualified`: a qualified certificate whose key was not in a qualified device.
  * - `signature-invalid`: the signature, or a timestamp's token, is invalid.
  * - `signature-not-checked`: it is neither invalid nor valid: indeterminate, or not trusted.
- * - `revocation-not-checked`: valid, but no answer says the certificates of its path, or of
- *   the timestamp authority's, were not withdrawn at the time it is judged at.
+ * - `revocation-not-checked`: missing evidence for the signer's path or an authority whose
+ *   timestamp established the validation time.
  * - `source-unavailable`: a list it needs couldn't be used.
  * - `source-out-of-date`: the same, and every list that couldn't be used has run out.
+ * - `provider-name-differs`: the organization in the certificate's issuer (a timestamp
+ *   authority's own) is none of the provider's names.
  * - `list-inconsistent`: the list contradicts itself.
  * - `list-not-understood`: a record or a qualifier this version can't read could decide it.
  * - `certificate-inconsistent`: qualified, but the certificate states no kind, several, or one
@@ -45,6 +47,7 @@ export type QualificationProblem =
   | 'source-unavailable'
   | 'source-out-of-date'
   | 'list-inconsistent'
+  | 'provider-name-differs'
   | 'list-not-understood'
   | 'certificate-inconsistent'
   | 'kinds-conflict'
@@ -56,15 +59,12 @@ export type QualificationProblem =
  * What doesn't fit and changes no answer. Read a value you don't know as `other`.
  *
  * - `service-listed-twice`: two listed services with the same status end the path.
- * - `provider-name-differs`: the organization in the certificate's issuer (a timestamp
- *   authority's own) is none of the provider's names.
  * - `several-types`: the certificate states more than one kind.
  * - `kind-unknown`: qualified for one kind, while the answer for another is `unknown`.
  * - `other`: anything else.
  */
 export type QualificationWarning =
   | 'service-listed-twice'
-  | 'provider-name-differs'
   | 'several-types'
   | 'kind-unknown'
   | 'other';
@@ -271,7 +271,18 @@ const STATUSES: ReadonlySet<unknown> = new Set(['qualified', 'not-qualified', 'u
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 const isStatus = (value: unknown) => STATUSES.has(value);
-const isTime = (value: unknown) => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+
+/** A calendar date or a timestamp with a time zone. Date.parse alone normalizes February 30. */
+export function isQualificationTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const date =
+    /^(\d{4}-\d{2}-\d{2})(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))?$/.exec(
+      value,
+    )?.[1];
+  if (!date || !Number.isFinite(Date.parse(value))) return false;
+  return new Date(date).toISOString().slice(0, 10) === date;
+}
+
 const isListOf = (value: unknown, each: (item: unknown) => boolean) =>
   Array.isArray(value) && value.every(each);
 const isSource = (value: unknown) =>
@@ -283,19 +294,41 @@ const isGap = (value: unknown) =>
   (value.detail === null || typeof value.detail === 'string');
 const isQualifiedFor = (value: unknown) =>
   isObject(value) &&
-  isTime(value.at) &&
+  isQualificationTime(value.at) &&
   isStatus(value.forSignatures) &&
   isStatus(value.forSeals) &&
   isStatus(value.forWebsites);
 const isAuthorityAt = (value: unknown) =>
-  isObject(value) && isTime(value.at) && isStatus(value.authority);
+  isObject(value) && isQualificationTime(value.at) && isStatus(value.authority);
 
-/**
- * Whether `answer` has the shape of an answer for `use`: every status one of the three, every
- * time a time, every list a list. A `problem` or a warning this version doesn't know still fits:
- * each is read as `other`.
- */
+const CERTIFICATE_USES = ['forSignatures', 'forSeals', 'forWebsites'] as const;
+type Kinds = Pick<QualifiedFor, (typeof CERTIFICATE_USES)[number]>;
+
+function consistent(status: QualifiedStatus, first: QualifiedStatus, second: QualifiedStatus) {
+  return status === 'unknown' || (status === first && status === second);
+}
+
+/** A source may decline to decide, but a definite answer must hold at both times. */
 export function isQualificationAnswer(answer: unknown, use: QualificationRequest['use']): boolean {
+  if (!hasQualificationShape(answer, use)) return false;
+  if (answer.use === 'timestamps') {
+    return consistent(answer.authority, answer.whenJudged.authority, answer.whenStamped.authority);
+  }
+  const { certificate } = answer;
+  const { whenJudged, whenIssued } = certificate;
+  const singleKind = (kinds: Kinds) =>
+    CERTIFICATE_USES.filter((key) => kinds[key] === 'qualified').length <= 1;
+  return (
+    [certificate, whenJudged, whenIssued].every(singleKind) &&
+    CERTIFICATE_USES.every((key) => consistent(certificate[key], whenJudged[key], whenIssued[key]))
+  );
+}
+
+/** Unknown problem and warning codes are allowed for forward compatibility. */
+function hasQualificationShape(
+  answer: unknown,
+  use: QualificationRequest['use'],
+): answer is QualificationAnswer {
   if (!isObject(answer) || answer.use !== use) return false;
   const common =
     (answer.problem === null || typeof answer.problem === 'string') &&
@@ -425,18 +458,19 @@ export function agreedQualification(
   return { ...first, services, warnings, gaps };
 }
 
-/** The part of an answer that decides, as one string to compare. */
+// Compare only the decision fields, in a fixed order and at the same instants.
 function decisionOf(answer: QualificationAnswer): string {
   if (answer.use === 'timestamps') {
-    return JSON.stringify([answer.authority, answer.whenJudged, answer.whenStamped]);
+    const at = (time: AuthorityAt) => [Date.parse(time.at), time.authority];
+    return JSON.stringify([answer.authority, at(answer.whenJudged), at(answer.whenStamped)]);
   }
   const { certificate } = answer;
+  const kinds = (value: Kinds) => CERTIFICATE_USES.map((key) => value[key]);
+  const at = (time: QualifiedFor) => [Date.parse(time.at), ...kinds(time)];
   return JSON.stringify([
-    certificate.forSignatures,
-    certificate.forSeals,
-    certificate.forWebsites,
-    certificate.whenJudged,
-    certificate.whenIssued,
+    kinds(certificate),
+    at(certificate.whenJudged),
+    at(certificate.whenIssued),
     answer.device,
   ]);
 }

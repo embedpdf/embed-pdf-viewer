@@ -21,6 +21,7 @@ import {
   validateCertificatePath,
   validateSignatures,
   type AuthorityQualificationAnswer,
+  type CmsSigner,
   type QualificationAnswer,
   type QualificationRequest,
   type QualifiedStatus,
@@ -297,6 +298,34 @@ describe('several sources', () => {
     expect(agreed.warnings).toEqual(['service-listed-twice', 'several-types']);
   });
 
+  test('equivalent decisions agree across property order and time offsets', () => {
+    const signer = signerAnswer();
+    const { certificate } = signer;
+    const { at, forWebsites, forSeals, forSignatures } = certificate.whenJudged;
+    const other = {
+      ...signer,
+      certificate: {
+        ...certificate,
+        whenJudged: { forWebsites, forSeals, forSignatures, at },
+        whenIssued: { ...certificate.whenIssued, at: '2024-01-01T01:00:00+01:00' },
+      },
+    };
+    const stamp = authorityAnswer('qualified');
+    const second = { ...stamp, whenStamped: { authority: stamp.authority, at: AT } };
+    const request: QualificationRequest = { ...signerRequest, use: 'timestamps', stampedAt: AT };
+    expect(agreedQualification(signerRequest, [signer, other])).toEqual(signer);
+    expect(agreedQualification(request, [stamp, second])).toEqual(stamp);
+    expect(
+      agreedQualification(request, [
+        stamp,
+        {
+          ...second,
+          whenStamped: { ...second.whenStamped, at: ISSUED },
+        },
+      ]),
+    ).toMatchObject({ problem: 'sources-disagree' });
+  });
+
   test('two that differ decide nothing, in either order', () => {
     const qualified = signerAnswer();
     const not = signerAnswer({ forSignatures: 'not-qualified', device: null });
@@ -380,6 +409,13 @@ describe('several sources', () => {
       { ...good, certificate: { ...good.certificate, forSignatures: 'yes' } },
       { ...good, certificate: { ...good.certificate, whenJudged: undefined } },
       { ...good, certificate: { ...good.certificate, whenIssued: { at: 'soon' } } },
+      {
+        ...good,
+        certificate: {
+          ...good.certificate,
+          whenIssued: { ...good.certificate.whenIssued, at: '2025-02-30T00:00:00Z' },
+        },
+      },
       { ...good, certificate: { ...good.certificate, services: 'all' } },
       { ...good, device: 'maybe' },
       { ...good, problem: 7 },
@@ -423,6 +459,45 @@ describe('several sources', () => {
     expect(await qualificationFor(port, signerRequest)).toBe(newer);
   });
 
+  test('a source cannot qualify conflicting kinds or override either time', async () => {
+    const signer = signerAnswer();
+    const { certificate } = signer;
+    const stamp = authorityAnswer('qualified');
+    const conflicting: QualificationAnswer[] = [
+      signerAnswer({ forSeals: 'qualified' }),
+      signerAnswer({ forWebsites: 'qualified' }),
+      {
+        ...signer,
+        certificate: {
+          ...certificate,
+          whenIssued: { ...certificate.whenIssued, forSignatures: 'not-qualified' },
+        },
+      },
+      {
+        ...signer,
+        certificate: {
+          ...certificate,
+          whenJudged: { ...certificate.whenJudged, forSeals: 'qualified' },
+        },
+      },
+      { ...stamp, whenStamped: { at: AT, authority: 'unknown' } },
+      { ...stamp, whenJudged: { at: AT, authority: 'not-qualified' } },
+    ];
+    for (const answer of conflicting) {
+      const port: TrustPort = { anchors: async () => [], qualification: async () => answer };
+      const result = await qualificationFor(port, { ...signerRequest, use: answer.use });
+      expect(result).toMatchObject({
+        problem: 'source-unavailable',
+        gaps: [{ reason: 'not-loaded' }],
+      });
+      if (result?.use === 'signatures') {
+        expect(result.certificate.forSignatures).toBe('unknown');
+      } else {
+        expect(result?.authority).toBe('unknown');
+      }
+    }
+  });
+
   test('combineTrust() answers only when one of its sources can', async () => {
     const plain: TrustPort = { anchors: async () => [] };
     expect(combineTrust(plain, plain).qualification).toBeUndefined();
@@ -436,6 +511,26 @@ describe('several sources', () => {
 });
 
 describe('validateCertificatePath()', () => {
+  test('a direct match still requires a readable certificate', async () => {
+    const bytes = Uint8Array.of(1, 2, 3);
+    expect(
+      await validateCertificatePath({ certificate: bytes, anchor: bytes.slice(), at: AT }),
+    ).toBeNull();
+    const { certificate } = await createTestCertificateAuthority();
+    expect(
+      await validateCertificatePath({ certificate, anchor: certificate.slice(), at: AT }),
+    ).toEqual([certificate]);
+  });
+
+  test('invalid validation times cannot produce a path', async () => {
+    const ca = await createTestCertificateAuthority();
+    const { certificate } = await ca.issueSigner();
+    for (const at of ['not-a-date', '2025-02-30T00:00:00Z', '']) {
+      expect(await validateCertificatePath({ certificate, anchor: ca.certificate, at })).toBeNull();
+      expect(await validateCertificatePath({ certificate, anchor: certificate, at })).toBeNull();
+    }
+  });
+
   test('a path from the listed certificate to the one judged, at a time', async () => {
     const authority = await createTestCertificateAuthority({ commonName: 'listed' });
     const signer = await authority.issueSigner({ commonName: 'Ada' });
@@ -722,6 +817,55 @@ describe('in the verdict', () => {
       });
     });
   });
+
+  test.each(['signature', 'document', 'chain'])(
+    'qualification needs revocation evidence for the %s timestamp that proves the time',
+    async (mode) => {
+      const root = await createAuthorityRoot('Timestamp root');
+      const issued = await createTimestampAuthorityIdentity('Issued authority', root);
+      const direct = await createTestTimestampAuthority();
+      const authority: CmsSigner = {
+        kind: 'cms',
+        sign: ({ digest, algorithm }) =>
+          buildTestToken({ digest, hash: algorithm, authority: issued.signer }),
+      };
+      const trust: TrustPort = {
+        anchors: async () => [signer.certificate],
+        timestampAnchors: async () => [root.certificate, direct.certificate],
+        qualification: async ({ use }) =>
+          use === 'signatures' ? signerAnswer() : authorityAnswer('qualified'),
+      };
+      const file = await withDocument(base, async (doc) => {
+        await sign(doc, {
+          field: FIELD,
+          key: signer,
+          timestampAuthority:
+            mode === 'signature' ? authority : mode === 'chain' ? direct : undefined,
+        });
+        if (mode !== 'signature') await sign(doc, { kind: 'timestamp', key: authority });
+        return new Uint8Array(await doc.download());
+      });
+      await withDocument(file, async (doc) => {
+        const [signature] = await validateSignatures(doc, { trust });
+        expect(signature).toMatchObject({
+          summary: 'valid',
+          revocation: 'good',
+          validationTime: { kind: 'timestamp' },
+          qualification: { signature: 'unknown', problem: 'revocation-not-checked' },
+        });
+        if (mode === 'chain') {
+          expect(signature!.timestamp).toMatchObject({
+            summary: 'valid',
+            revocation: 'good',
+            qualification: { timestamp: 'unknown', problem: 'revocation-not-checked' },
+          });
+        }
+        // When judging the signer now, no timestamp establishes the validation time.
+        const [now] = await validateSignatures(doc, { trust, validationTime: { kind: 'now' } });
+        expect(now!.qualification?.signature).toBe('qualified');
+      });
+    },
+  );
 
   test('a document timestamp from an authority an issuer certified: qualified only with an answer about it', async () => {
     const root = await createAuthorityRoot('the timestamp root');
