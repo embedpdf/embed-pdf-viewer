@@ -14,13 +14,14 @@ import type {
   TrustSourceGap,
 } from '@embedpdf/core-signature';
 
-import { fromBase64, toHex } from './bytes';
+import { fromBase64, sha256Of, toHex } from './bytes';
 import { certificateFactsOf, type CertificateFacts } from './certificates';
 import { countingRecords, unreadRecords, type Period } from './eu-rules';
 import { LIST_OF_LISTS, territoryOf } from './names';
 import type {
   LocalizedText,
   TrustListFailure,
+  TrustListPointer,
   TrustListRecord,
   TrustServiceRecord,
   TrustServiceStatusRecord,
@@ -73,6 +74,29 @@ interface ListIndex {
 
 /** Each list's index, by its services: a record refreshed with the same bytes shares them. */
 const indexes = new WeakMap<readonly TrustServiceRecord[], Promise<ListIndex>>();
+
+/** The SHA-256 (hex) of each certificate a pointer allows to sign its list. */
+const allowedSigners = new WeakMap<TrustListPointer, Promise<Set<string>>>();
+
+/**
+ * Whether `listOfLists` names the certificate that signed `list` among those allowed to sign it.
+ * A list is used only while it does: the list of lists may since have dropped that certificate.
+ */
+export async function signerNamed(
+  listOfLists: Pick<TrustListRecord, 'pointers'>,
+  list: TrustListRecord,
+): Promise<boolean> {
+  const pointer = listOfLists.pointers.find((candidate) => candidate.list === list.list);
+  if (!pointer) return false;
+  let digests = allowedSigners.get(pointer);
+  if (!digests) {
+    digests = Promise.all(pointer.signers.map((signer) => sha256Of(fromBase64(signer)))).then(
+      (found) => new Set(found),
+    );
+    allowedSigners.set(pointer, digests);
+  }
+  return (await digests).has(list.publisher.sha256);
+}
 
 /** The port over `book`. */
 export function listPort(book: ListBook, options: TrustListOptions = {}): TrustPort {
@@ -147,6 +171,18 @@ export function listPort(book: ListBook, options: TrustListOptions = {}): TrustP
       );
       if (national.failure) return { anchors: [], missing: [gapOf(national.failure)] };
       const list = national.record;
+      if (!(await signerNamed(listOfLists, list))) {
+        return {
+          anchors: [],
+          missing: [
+            {
+              source: listSource(pointer.list),
+              reason: 'not-authentic',
+              detail: 'the list of lists no longer names the certificate that signed this list',
+            },
+          ],
+        };
+      }
       const missing: TrustSourceGap[] = [];
       let clip: string | null = null;
       if (isPast(list.nextUpdate)) {

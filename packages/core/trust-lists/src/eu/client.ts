@@ -6,7 +6,7 @@
 import type { TrustListCache, TrustListCopy } from '../cache';
 import { isDue, isOlderList, messageOf } from '../freshness';
 import { digestList, LIST_OF_LISTS, territoryList } from '../names';
-import type { HeldList, ListBook } from '../port';
+import { signerNamed, type HeldList, type ListBook } from '../port';
 import type { TrustListFailure, TrustListRecord } from '../snapshot';
 import { ListRefused } from '../xml/signature';
 import { checkListOfLists, checkNationalList, type ListFetch } from './check';
@@ -155,9 +155,19 @@ export function euBook(options: EuBookOptions): ListBook {
           refreshedAt,
         }),
       ),
-    territory: (territory, listOfLists) =>
-      get(territoryList(territory), (bytes, refreshedAt) =>
+    territory: async (territory, listOfLists) => {
+      const list = territoryList(territory);
+      const state = states.get(list);
+      // A list held is used only while the list of lists still names the certificate that
+      // signed it. Otherwise it is dropped, and fetched again now.
+      if (state?.held && !(await signerNamed(listOfLists, state.held.record))) {
+        state.held = null;
+        state.failure = null;
+        state.askedAt = 0;
+      }
+      return get(list, (bytes, refreshedAt) =>
         checkNationalList(bytes, listOfLists, territory, refreshedAt),
-      ),
+      );
+    },
   };
 }

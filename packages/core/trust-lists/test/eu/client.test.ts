@@ -17,7 +17,8 @@ import {
   type TestTrustedService,
 } from '../../src/eu/test-list';
 
-const DAY = 24 * 3600 * 1000;
+const HOUR = 3600 * 1000;
+const DAY = 24 * HOUR;
 
 let authority: TestCertificateAuthority;
 let other: TestCertificateAuthority;
@@ -25,13 +26,15 @@ let signer: TestSigner;
 let otherSigner: TestSigner;
 let publisher: TestListSigner;
 let national: TestListSigner;
+let successor: TestListSigner;
 
 beforeAll(async () => {
-  [authority, other, publisher, national] = await Promise.all([
+  [authority, other, publisher, national, successor] = await Promise.all([
     createTestCertificateAuthority({ country: 'EE' }),
     createTestCertificateAuthority({ country: 'EE', commonName: 'Second CA' }),
     createTestListSigner('Test list of lists'),
     createTestListSigner('Test national list'),
+    createTestListSigner('Next test national list'),
   ]);
   signer = await authority.issueSigner();
   otherSigner = await other.issueSigner();
@@ -48,23 +51,34 @@ const service = (certificate: Uint8Array): TestTrustedService => ({
   certificate,
 });
 
-const lotl = () =>
+const lotl = (
+  input: { sequence?: number; nextUpdate?: string; estonia?: Uint8Array[]; type?: string } = {},
+) =>
   writeTestList({
     signer: publisher,
     territory: 'EU',
+    sequence: input.sequence,
+    nextUpdate: input.nextUpdate,
     pointers: [
       { territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [publisher.certificate] },
-      { territory: 'EE', type: NATIONAL_LIST_TYPE, signers: [national.certificate] },
+      {
+        territory: 'EE',
+        type: input.type ?? NATIONAL_LIST_TYPE,
+        signers: input.estonia ?? [national.certificate],
+      },
     ],
   });
 
-const estonianList = (sequence: number, certificates: Uint8Array[]) =>
+const estonianList = (sequence: number, certificates: Uint8Array[], by = national) =>
   writeTestList({
-    signer: national,
+    signer: by,
     territory: 'EE',
     sequence,
     services: certificates.map(service),
   });
+
+/** A cache that keeps nothing, so a test sees only what a port holds in memory. */
+const noCache: TrustListCache = { read: async () => null, keepNewer: async (copy) => copy };
 
 /** A relay serving `files`, which a test can change, and what it was asked for. */
 async function relay(files: Map<string, Uint8Array>) {
@@ -234,6 +248,31 @@ describe('a kept list', () => {
     await server.serve(new Map());
     vi.setSystemTime(Date.now() + 2 * DAY);
     expect(await trusts(port, signer)).toBe(true);
+  });
+});
+
+describe('a list of lists that drops the certificate a kept list was signed with', () => {
+  test('drops that list at once and fetches it again, before it is due', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const server = await relay(
+      new Map([
+        ['eu/list-of-lists', await lotl({ nextUpdate: new Date(Date.now() + HOUR).toISOString() })],
+        ['eu/EE', await estonianList(999, [authority.certificate])],
+      ]),
+    );
+    const port = euTrustedLists({ ...server, cache: noCache });
+    expect(await trusts(port, signer)).toBe(true);
+
+    // The certificate that signed Estonia's list is replaced; the list of lists is fetched again.
+    await server.serve(
+      new Map([
+        ['eu/list-of-lists', await lotl({ sequence: 2, estonia: [successor.certificate] })],
+        ['eu/EE', await estonianList(5, [other.certificate], successor)],
+      ]),
+    );
+    vi.setSystemTime(Date.now() + 2 * HOUR);
+    expect(await trusts(port, signer)).toBe(false);
+    expect(await trusts(port, otherSigner)).toBe(true);
   });
 });
 

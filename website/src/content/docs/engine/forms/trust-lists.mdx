@@ -272,6 +272,10 @@ such as `'EU trusted list (DE)'` or `'EU list of trusted lists'`:
 | `'not-authentic'`  | Its signature doesn't hold, or a certificate not allowed to sign it signed it.                                             |
 | `'not-understood'` | It is signed in a way this version doesn't check, or, for one service, it carries a restriction this version doesn't read. |
 
+A country's list is used only while the list of lists names the certificate that signed it. A
+list of lists that drops that certificate drops the list at once, kept or not, and the list is
+fetched again; until one checks, it is a `'not-authentic'` gap.
+
 A gap for the list of lists stands for every country. A gap for a country's list stands only for
 signers whose list it is. Another source can still vouch, and `trust` is then `'trusted'`, with
 the gap listed.
