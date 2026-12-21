@@ -25,6 +25,15 @@ in `Signature-P-HU_NET-2.pdf`.
   device. A passing `QTSA` result describes the authority. EmbedPDF also requires
   revocation evidence for the token and the timestamps it relies on.
 
+## Additional evidence
+
+In a separate run, supplying the Microsec issuer CRL (`rootca2009.crl`, 2026-12-21)
+qualified the signature in `pades-ocsp-sign-cert.pdf`. Saving that CRL in a new revision
+and reopening the PDF gave the same result. The other four signatures remained unknown.
+
+DSS qualified only that same signature when we limited timestamp anchors to their certificate
+validity periods. The table below keeps the original DSS defaults and embedded evidence.
+
 ## Inputs and results
 
 Paths are relative to [DSS's validation fixtures](https://github.com/esig/dss/tree/9f3af8f2ca672b8948e0a3ee8687e53adf9f5c33/dss-pades/src/test/resources/validation).
