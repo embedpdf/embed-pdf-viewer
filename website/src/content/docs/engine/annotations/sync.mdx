@@ -113,15 +113,46 @@ there: a user who may only edit their own annotations can't delete Bob's through
 Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
 each annotation.
 
-`apply()` returns what happened to each annotation in the change:
+`apply()` reports what happened to the records it processed, including earlier records
+that were waiting for an ownership check.
 
 - `applied`: it's in the document now.
 - `superseded`: this device already had it, or something newer.
-- `waiting`: it needs something that hasn't arrived, such as the note a reply belongs to. It
-  shows up by itself when that arrives.
+- `waiting`: it needs something that hasn't arrived, such as the note a reply belongs to.
+  When that arrives, the engine checks whether it can apply the waiting record.
 - `dropped`: it was left out, and `reason` says why, for example because the author isn't allowed
   to make that change. Only `waiting-full` is worth trying again: see
   [size limits](#size-limits).
+
+Each entry in `dropped` includes the original `record`, a `reason` and an `authorId`.
+Use `authorId` to identify the sender. It comes from `author.identity.userId` on the
+call that supplied that record. It is `null` if that call had no `author`.
+
+For example, Carol tries to delete Ben's note before your device has received the
+note. Your device waits until it knows who owns the note. If Carol may delete only
+her own notes, the call that brings in Ben's note reports the refused deletion with
+Carol's ID. This holds even if a trusted snapshot supplies Ben's note.
+
+```ts
+import { encodeSyncKey } from '@embedpdf/engine';
+
+const { dropped } = await sync.apply(change, { author });
+for (const { record, reason, authorId } of dropped) {
+  if (reason === 'permission-denied') {
+    console.warn('Change refused', {
+      authorId,
+      annotationId: encodeSyncKey(record.key),
+    });
+  }
+}
+```
+
+`record.key` identifies the annotation across copies of this file, even for a deletion.
+To find it in the open document, use `await sync.refOf(record.key)`. That returns `null`
+when the annotation isn't visible. A malformed key may itself be why a record was refused.
+
+Check every entry before retrying a message with `waiting-full`. The same result can
+include a permanent refusal for an earlier record that won't appear again on retry.
 
 ### Save and load
 
