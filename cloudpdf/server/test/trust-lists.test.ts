@@ -1,5 +1,3 @@
-import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
 import {
   buildDetachedCms,
   createTestCertificateAuthority,
@@ -18,6 +16,8 @@ import type {
   TrustListRouteOptions,
   TrustListRouteRefusalDetail,
 } from '@embedpdf/core-trust-lists/server';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 
 import { buildAppForTesting, type AppBundle } from '../src/app/buildApp';
 import type { LicenseGate } from '../src/licensing/LicenseRuntime';
@@ -31,7 +31,7 @@ import { registerTrustListRoutes, type TrustListRouteDeps } from '../src/routes/
  * `fetch` over the test lists; nothing here reaches the network.
  */
 
-const SECRET = 'trust-lists-test-secret';
+const SECRET = 'trust-lists-test-secret-at-least-32-bytes';
 const LIST_OF_LISTS = 'https://ec.europa.eu/tools/lotl/eu-lotl.xml';
 /** Where the test list of lists says Estonia's list is. */
 const ESTONIA = 'https://trusted-list.example/EE.xml';
@@ -275,6 +275,9 @@ describe('its limit', () => {
     const over = await from('203.0.113.7');
     expect(over.statusCode).toBe(429);
     expect(Number(over.headers['retry-after'])).toBeGreaterThan(0);
+    expect(over.json()).toEqual({
+      error: { code: 'TooManyRequests', message: expect.any(String) },
+    });
 
     expect((await from('198.51.100.20')).statusCode).toBe(200);
   });
@@ -340,7 +343,25 @@ describe('the server', () => {
     expect(response.statusCode).toBe(200);
   });
 
-  test('answers nothing without a valid license, and calls nobody', async () => {
+  test('still fetches signed lists when an expired license allows restricted reads', async () => {
+    const restricted: LicenseGate = {
+      getStatus: () => ({
+        ...createValidTestLicenseGate().getStatus(),
+        access: 'restricted',
+        code: 'LICENSE_EXPIRED',
+        message: 'renewal required',
+      }),
+    };
+    const network = publishers();
+    const bundle = await server({ licenseGate: restricted, trustLists: relayOver(network) });
+    const response = await get(bundle.app, 'eu/EE');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['x-cloudpdf-license-status']).toBe('LICENSE_EXPIRED');
+    expect(new Uint8Array(response.rawPayload)).toEqual(lists.files.get('eu/EE'));
+    expect(network.asked).toEqual([LIST_OF_LISTS, ESTONIA]);
+  });
+
+  test('refuses before calling a publisher when the license allows no access', async () => {
     const refused: LicenseGate = {
       getStatus: () => ({
         ...createValidTestLicenseGate().getStatus(),
