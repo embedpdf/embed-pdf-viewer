@@ -355,8 +355,11 @@ must be signed by one of the certificates the list of lists gives for that count
 
 The Commission replaces its certificates by publishing a new set, and keeps the old one working
 for at least 15 days. The list of lists names each set through its "pivot" files, and a check
-follows them, each signed by a certificate the one before it names. So a page with a cache, and
-a route, keep working across a change. A new release of this package carries the new set. Until
+follows them, each signed by a certificate the one before it names. A list that names a newer
+set is checked only that way, also when an older certificate signed it. So a page with a cache,
+and a route, keep working across a change. The list of lists and each pivot file must also name
+the certificate that signed it among the publishers it gives for itself (ETSI TS 119 615,
+clause 4.1.4). A new release of this package carries the new set. Until
 you have it, you can pass the new certificates yourself:
 
 ```ts

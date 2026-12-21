@@ -66,7 +66,7 @@ const listOfLists = (
       {
         territory: 'EU',
         type: LIST_OF_LISTS_TYPE,
-        signers: [publisher.certificate],
+        signers: [(input.signer ?? publisher).certificate],
         address: LOTL,
       },
       {
@@ -489,7 +489,13 @@ describe('a newer set of publishers', () => {
       signer: publisher,
       territory: 'EU',
       sequence: 401,
-      pointers: [{ territory: 'EU', type: LIST_OF_LISTS_TYPE, signers: [newer.certificate] }],
+      pointers: [
+        {
+          territory: 'EU',
+          type: LIST_OF_LISTS_TYPE,
+          signers: [publisher.certificate, newer.certificate],
+        },
+      ],
     });
     const network = publishers(
       new Map([
