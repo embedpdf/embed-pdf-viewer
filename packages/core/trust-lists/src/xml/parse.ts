@@ -69,10 +69,11 @@ export interface XmlLimits {
  * Limits with a wide margin over the largest real documents: Germany's list, of 6.5 MB, holds
  * 47,021 elements and 12,034 attributes, its namespace declarations included, and Adobe's
  * settings file of the EU's lists, of 10.1 MB, holds 75,201 elements and no attributes. A tree
- * of 250,000 empty elements takes some 32 MB to hold.
+ * of 250,000 empty elements takes some 32 MB to hold. A document of more than 16 MiB is refused
+ * before it is read.
  */
 export const DEFAULT_LIMITS: XmlLimits = {
-  maxBytes: 32 * 1024 * 1024,
+  maxBytes: 16 * 1024 * 1024,
   maxDepth: 64,
   maxAttributes: 64,
   maxElements: 250_000,

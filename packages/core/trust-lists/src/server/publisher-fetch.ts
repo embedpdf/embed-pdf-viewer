@@ -24,7 +24,7 @@ export interface PublisherFetchOptions {
   fetch?: typeof globalThis.fetch;
   /** Resolves a host name, as for `trustListRoute()`. Default: the runtime's resolver. */
   lookup?: HostLookup | null;
-  /** The largest list it reads, in bytes. Default 32 MiB. */
+  /** The largest list it reads, in bytes. Default 16 MiB. */
   maxBytes?: number;
   /** How long a publisher may take, in milliseconds. Default 30000. */
   timeoutMs?: number;
