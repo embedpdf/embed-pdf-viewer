@@ -84,6 +84,14 @@ export interface TrustAnchor {
   periods?: readonly { from: string; until: string | null }[];
 }
 
+/**
+ * A certificate a source lists without trusting it to end a path, such as an authority a list
+ * names below a root it trusts. Every path through a certificate with the same public key is
+ * held to its uses and limits, as it is to every anchor it passes. Its fields are an anchor's,
+ * read the same way.
+ */
+export type TrustRestriction = TrustAnchor;
+
 /** What a port is asked, for one signature or one timestamp. */
 export interface TrustRequest {
   /** What is being judged. */
@@ -121,6 +129,12 @@ export interface TrustAnchors {
    * without trusting it on its own. One that can't be read is left out.
    */
   candidates?: Uint8Array[];
+  /**
+   * Certificates the source lists with limits, which end no path: a path through any
+   * certificate with the same public key is held to them. One that can't be read is a gap. A
+   * restriction is no candidate: a certificate a path may also pass through goes in both.
+   */
+  restrictions?: TrustRestriction[];
 }
 
 /**
@@ -247,10 +261,12 @@ export function combineTrust(...ports: readonly TrustPort[]): TrustPort {
         };
       }
       const candidates = answers.flatMap((answer) => answer.candidates ?? []);
+      const restrictions = answers.flatMap((answer) => answer.restrictions ?? []);
       return {
         anchors: answers.flatMap((answer) => answer.anchors),
         missing: answers.flatMap((answer) => answer.missing),
         ...(candidates.length > 0 ? { candidates } : {}),
+        ...(restrictions.length > 0 ? { restrictions } : {}),
       };
     },
   };
@@ -279,6 +295,7 @@ export async function anchorsFor(trust: TrustPort, request: TrustRequest): Promi
         anchors: answer?.anchors ?? [],
         missing: answer?.missing ?? [],
         ...(answer?.candidates?.length ? { candidates: answer.candidates } : {}),
+        ...(answer?.restrictions?.length ? { restrictions: answer.restrictions } : {}),
         unconfigured: answer?.[unconfigured] ?? null,
       };
     } catch (error) {

@@ -1561,7 +1561,11 @@ such code would read a certificate you trust for one signer as one you trust for
 It answers with `anchors`, and with `missing`: the sources that
 [couldn't answer](#when-a-source-cant-answer). It can also answer with `candidates`: more
 certificates (DER) a path may pass through, that end none. A list that names an authority
-without trusting it on its own gives it there. Each anchor says:
+without trusting it on its own gives it there. And it can answer with `restrictions`: the
+certificates it lists with limits that end no path, each with an anchor's fields. A path
+through any certificate with the same public key is held to them, as it is to every anchor it
+passes. An authority a list trusts only below a root, within limits of its own, goes in both.
+Each anchor says:
 
 | Anchor        | What it is                                                                    | Left out |
 | :------------ | :---------------------------------------------------------------------------- | :------- |
@@ -1579,6 +1583,10 @@ without trusting it on its own gives it there. Each anchor says:
   first request that you have nothing.
 - **Answer with everything, or with what could matter.** A source with a handful of anchors
   can ignore the request. A large one uses it to answer with the few that could end this path.
+- **What could matter includes every limit on the way.** A path is held to each anchor and
+  restriction with the public key of a certificate on it. So a source that picks also gives
+  every entry with the key of the certificate that signed, of each of the `candidates`, and of
+  each certificate it answers with.
 - **One check can be answered from one version.** A source that changes while a check runs,
   such as a list that is refreshed, can keep what it used for a `check` and answer that
   check's later requests from it. Keep it in a `WeakMap` keyed by `check`, so it goes with the

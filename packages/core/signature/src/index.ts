@@ -24,6 +24,7 @@ export {
   type FromAList,
   type TrustAnchor,
   type TrustAnchors,
+  type TrustRestriction,
   type TrustedCertificate,
   type TrustProblem,
   type TrustRequest,

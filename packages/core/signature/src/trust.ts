@@ -8,6 +8,7 @@ import {
   type TrustAnchors,
   type TrustProblem,
   type TrustRequest,
+  type TrustRestriction,
   type TrustSource,
   type TrustSourceGap,
   type TrustUse,
@@ -371,9 +372,9 @@ type Attempt =
 
 /**
  * Judge `target` against every anchor `trust` gives that could end its path. Each anchor whose
- * path holds within its use and limits, and those of every anchor with the same key as a
- * certificate the path passes, gives a path, in the order of the anchors; the first is the one a
- * verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
+ * path holds within its use and limits, and those of every anchor and restriction with the same
+ * key as a certificate the path passes, gives a path, in the order of the anchors; the first is
+ * the one a verdict names. Nothing vouching and a source missing is `unknown`; nothing vouching
  * and every source answering is `untrusted`, with the most specific reason any anchor gave.
  *
  * A `refusal` makes it `untrusted` whatever the anchors say. The paths are still searched, so the
@@ -419,11 +420,26 @@ async function judgeCertificate(input: {
       });
     }
   }
+  const restrictions: { anchor: TrustRestriction; certificate: pkijs.Certificate }[] = [];
+  for (const restriction of answer.restrictions ?? []) {
+    try {
+      restrictions.push({
+        anchor: restriction,
+        certificate: certificateFromDer(restriction.certificate),
+      });
+    } catch (error) {
+      gaps.push({
+        source: restriction.source,
+        reason: 'not-understood',
+        detail: `a certificate it limits paths through can't be read: ${(error as Error).message}`,
+      });
+    }
+  }
 
   // An issuing anchor is also a candidate on the way to another anchor. Only the endpoint
   // vouches for that path. Keep source order for display and a stable order for issuer lookup.
   const supplied = anchors.map(({ certificate }) => certificate);
-  const listedByKey = byPublicKey(anchors);
+  const listedByKey = byPublicKey([...anchors, ...restrictions]);
   const reached = reachedFrom(target, [...passable, ...supplied]);
   const issuers = supplied
     .filter((certificate) => reached.has(certificate))

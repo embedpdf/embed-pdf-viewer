@@ -36,6 +36,7 @@ import {
   type TrustPort,
   type TrustRequest,
   type TrustSourceGap,
+  type TrustUse,
   type ValidationTime,
 } from '../src/index';
 import {
@@ -1573,6 +1574,88 @@ describe('certificates a source names without trusting them', () => {
         })
       ).candidates,
     ).toHaveLength(2);
+  });
+
+  test('a restriction holds every path through its key, and ends none', async () => {
+    const root = await createAuthorityRoot('a root');
+    const intermediate = await createAuthorityRoot('an intermediate', root);
+    const signer = await createIdentity({ commonName: 'the signer', issuer: intermediate });
+    const cms = await signatureBy(signer);
+    const restricting = (uses: TrustUse[], anchors = [root.certificate]): TrustPort => ({
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: anchors.map((certificate) => ({
+          certificate,
+          uses: ['signatures'],
+          source: { kind: 'other', name: 'a list' },
+        })),
+        missing: [],
+        candidates: [intermediate.certificate],
+        restrictions: [
+          {
+            certificate: intermediate.certificate,
+            uses,
+            source: { kind: 'other', name: 'the intermediate on a list' },
+          },
+        ],
+      }),
+    });
+    expect(await validateChain(cms, restricting(['timestamps']))).toMatchObject({
+      status: 'untrusted',
+      problem: 'outside-limits',
+      reason: '"the intermediate on a list" is not trusted for signatures',
+    });
+    expect(await validateChain(cms, restricting(['signatures']))).toMatchObject({
+      status: 'trusted',
+      trustedThrough: { name: 'a list' },
+    });
+    expect(await validateChain(cms, restricting(['signatures'], []))).toMatchObject({
+      status: 'untrusted',
+      problem: 'no-path',
+    });
+    const anchorOnly = naming([root.certificate], [intermediate.certificate]);
+    for (const trust of [
+      combineTrust(anchorOnly, restricting(['timestamps'], [])),
+      combineTrust(restricting(['timestamps'], []), anchorOnly),
+    ]) {
+      expect(await validateChain(cms, trust)).toMatchObject({
+        status: 'untrusted',
+        problem: 'outside-limits',
+      });
+    }
+  });
+
+  test('a restriction that cannot be read is a gap', async () => {
+    const root = await createAuthorityRoot('a root');
+    const signer = await createIdentity({ commonName: 'the signer', issuer: root });
+    const trust: TrustPort = {
+      anchors: async () => [],
+      trustAnchors: async () => ({
+        anchors: [
+          {
+            certificate: root.certificate,
+            uses: ['signatures'],
+            source: { kind: 'app', name: 'ours' },
+          },
+        ],
+        missing: [],
+        restrictions: [
+          {
+            certificate: new Uint8Array([1, 2, 3]),
+            uses: [],
+            source: { kind: 'other', name: 'a list' },
+          },
+        ],
+      }),
+    };
+    const verdict = await validateChain(await signatureBy(signer), trust);
+    expect(verdict).toMatchObject({ status: 'trusted' });
+    expect(verdict.gaps).toEqual([
+      expect.objectContaining({
+        source: { kind: 'other', name: 'a list' },
+        reason: 'not-understood',
+      }),
+    ]);
   });
 
   test('the issuer of one that is not at hand can be fetched', async () => {
