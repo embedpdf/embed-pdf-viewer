@@ -1,5 +1,37 @@
 # @embedpdf/viewer-chrome
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1281](https://github.com/embedpdf/embed-pdf-viewer/pull/1281) by [@bobsingor](https://github.com/bobsingor) – Enable the optional signature status bar with `features: { 'signatures.statusBar': true }`.
+  It shows the document verdict and warns when saving would invalidate a signature.
+  Existing viewers keep their layout, including those with `signatures: true`.
+
+- [#1270](https://github.com/embedpdf/embed-pdf-viewer/pull/1270) by [@bobsingor](https://github.com/bobsingor) – The signature panel's "Signed by" row now shows the name in the signer's certificate, and only when the signature is valid: you trust the signer, the document has no change the signature forbids, and the certificate wasn't withdrawn. Before, it showed the name the PDF states, for every signature.
+
+  In every other case the row reads "Certificate holder": a signer you don't trust or that couldn't be checked, a document changed after signing, a withdrawn certificate. The name the PDF states has a row of its own, "Name stated in PDF", shown when it differs from the certificate's name or when the certificate can't be read. A document timestamp follows the same rule: its row reads "Timestamp authority" when the timestamp is valid, and "Certificate holder" in every other case. The authority's name under a signature's own "Timestamp" row follows it too: it shows only when that timestamp is valid, and the time shows in every case. The new rows add three keys to `strings`, in all 15 languages: `demo.inspectCertificateHolder`, `demo.inspectStatedName` and `demo.inspectTimestampAuthority`.
+
+- [#1273](https://github.com/embedpdf/embed-pdf-viewer/pull/1273) by [@bobsingor](https://github.com/bobsingor) – The signature panels now say "Valid, signer not checked" for a valid signature whose signer couldn't be checked, where they said "Valid, signer not trusted". That is a signature with no `trust`, or one a source of it couldn't answer for. "Valid, signer not trusted" stays for a signer your sources answered for and none vouches for.
+
+  The signature details popover translates the document, signature and signer results. It names the source that vouches for a trusted signer, lists sources that could not answer and offers "Show certificates". "Not revoked" appears only when a revocation answer contributed to the result. Self-signed and exempt certificates can require no answer.
+
+  Both panels show "Validating…" after an edit or a change to `trust`, even if the first check failed. If validation fails, they keep earlier results hidden and offer "Try again".
+
+  `trustedCertificates()` and `combineTrust()` are exported with the signers, with the `TrustedCertificate` type. The new `strings` keys in all 15 languages are `demo.signaturesValidationFailed`, `demo.signaturesRetry`, `demo.verdictValidUnchecked`, `demo.integrityValid`, `demo.integrityInvalid`, `demo.integrityIndeterminate`, `demo.cryptographyValid`, `demo.cryptographyInvalid`, `demo.cryptographyUnsupported`, `demo.trustTrusted`, `demo.trustUntrusted`, `demo.trustUnknown`, `demo.trustGap`, `demo.inspectShowCertificates` and `demo.inspectHideCertificates`.
+
+- [#1282](https://github.com/embedpdf/embed-pdf-viewer/pull/1282) by [@bobsingor](https://github.com/bobsingor) – The signature panel now labels qualified electronic signatures, seals and timestamps when a configured trust source confirms qualification and the required evidence is available. Other signatures keep their existing display.
+
+### Patch Changes
+
+- [#1271](https://github.com/embedpdf/embed-pdf-viewer/pull/1271) by [@bobsingor](https://github.com/bobsingor) – Fix the signature panels calling an invalid signature "Valid, invalid once saved" after any unsaved edit. That headline now shows only when the signature holds in the opened file and an unsaved edit would invalidate it.
+
+  A signature with changed signed bytes, a forbidden change saved in the file or a withdrawn certificate reads as invalid, in red, with or without unsaved edits. The panels never read better than the opened file: a signature that is invalid in it reads as invalid also when an unsaved edit takes back what made it invalid.
+
+  The "Signed by" row follows both answers too. It reads "Signed by" only when the signature is valid in the opened file and in the file a save would write, and "Certificate holder" in every other case: while an unsaved edit would invalidate the signature, and while one takes back what made the opened file invalid. A document timestamp's "Timestamp authority" row follows the same rule.
+
+  The signature details popover now shows "Valid, invalid once saved" in amber, as the side panel does.
+
 ## 3.8.0
 
 ### Minor Changes

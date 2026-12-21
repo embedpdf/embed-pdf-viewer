@@ -1,5 +1,19 @@
 # @embedpdf/engine-runtime
 
+## 3.9.0
+
+### Minor Changes
+
+- [#1272](https://github.com/embedpdf/embed-pdf-viewer/pull/1272) by [@bobsingor](https://github.com/bobsingor) – A PDF that ends at `%%EOF` with no line ending is now saved and signed correctly. An update appended to such a file starts on a line of its own. Before, its first object followed the marker directly (`%%EOF12 0 obj`), the saved file read as having no revisions, and signing failed with "the sealed bytes do not carry a whole-revision signature on the field".
+
+  Files saved that way by an earlier release read with their revisions again and can be signed. A signature whose byte range stops at `%%EOF`, before the line ending that follows it, reads as covering its whole revision.
+
+  `PdfFunctions` gains `FPDF_SetEntropySource`, upstream PDFium's call that sets where a save takes its random bytes (keys, salts, IVs and `/ID`). With none set they come from the system's secure random source, as before.
+
+### Patch Changes
+
+- [#1215](https://github.com/embedpdf/embed-pdf-viewer/pull/1215) by [@NginxL](https://github.com/NginxL) – Preserve 64-bit integer binding types when generating native functions on Linux.
+
 ## 3.8.0
 
 ## 3.7.0

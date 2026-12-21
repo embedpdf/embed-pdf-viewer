@@ -1,5 +1,15 @@
 # @embedpdf/engine-services
 
+## 3.9.0
+
+### Patch Changes
+
+- [#1282](https://github.com/embedpdf/embed-pdf-viewer/pull/1282) by [@bobsingor](https://github.com/bobsingor) – Read the revision that added a document timestamp when verifying changes after a later validation data update.
+
+- [#1261](https://github.com/embedpdf/embed-pdf-viewer/pull/1261) by [@bobsingor](https://github.com/bobsingor) – Speed up remote annotation updates on pages with many comments. Individual edits and edits applied together can read the annotation being updated without repeatedly reading the whole page.
+
+- [#1280](https://github.com/embedpdf/embed-pdf-viewer/pull/1280) by [@bobsingor](https://github.com/bobsingor) – Reading or writing a document's security store now fails with `PayloadTooLarge` if it holds or would hold more than 2,000 certificates, OCSP responses or CRLs of any one kind. Reads return no partial data. Writes count only new entries and refuse the whole batch before making changes if any kind would exceed the limit.
+
 ## 3.8.0
 
 ### Patch Changes
