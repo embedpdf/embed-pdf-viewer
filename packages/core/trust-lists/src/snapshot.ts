@@ -29,7 +29,10 @@ export interface TrustListRecord {
   source: { kind: TrustSource['kind']; name: string; country: string | null };
   /** Who signed it: the certificate's name, and the SHA-256 of the certificate (hex). */
   publisher: { name: string; sha256: string };
-  /** From the list itself (ISO 8601). `nextUpdate` is null when the list gives none. */
+  /**
+   * From the list itself (ISO 8601). `nextUpdate` is null when the list gives none, and at most
+   * six months after `issuedAt`, as the format allows: a later one is read as that.
+   */
   issuedAt: string;
   nextUpdate: string | null;
   /** The list's own counter, which never goes down. Null when the list has none. */

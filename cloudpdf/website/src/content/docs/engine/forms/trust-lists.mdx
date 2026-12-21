@@ -134,7 +134,8 @@ too, so a page that never checks a signature doesn't download it.
 ## Fresh lists
 
 A list says when it was issued and when it will be replaced at the latest: up to six months
-later. A newer one can come on any day before that. So there are two clocks:
+later, as the format allows, and a later date is read as six months. A newer one can come on any
+day before that. So there are two clocks:
 
 - **A kept list is checked for a newer one** every `refreshSeconds`, once a day by default. The
   `.sha256` file says whether it changed, so most of these fetch a few bytes. A check that
@@ -202,13 +203,13 @@ The page then calls `keepNewer(copy, replacing)` again, with that copy as `repla
 is the one held (the same list, numbers, times and bytes), `copy` replaces it, newer or not. An
 entry that isn't a copy at all, such as one cut short, is replaced too, and read as none.
 
-| `TrustListCopy` | What it is                                                             |
-| :-------------- | :--------------------------------------------------------------------- |
-| `list`          | The list's name, such as `'eu/DE'`.                                    |
+| `TrustListCopy` | What it is                                                                             |
+| :-------------- | :------------------------------------------------------------------------------------- |
+| `list`          | The list's name, such as `'eu/DE'`.                                                    |
 | `bytes`         | The list, as it was fetched. It is checked again when it is read, and at each refresh. |
-| `sequence`      | The list's own number. `null` when it has none.                        |
-| `issuedAt`      | When the list was issued (ISO 8601).                                   |
-| `refreshedAt`   | When it was last fetched and found current (ISO 8601).                 |
+| `sequence`      | The list's own number. `null` when it has none.                                        |
+| `issuedAt`      | When the list was issued (ISO 8601).                                                   |
+| `refreshedAt`   | When it was last fetched and found current (ISO 8601).                                 |
 
 **What none of this can do.** A valid signature doesn't say that a newer list exists. A route
 can keep serving a list that hasn't run out, and a page that starts with an empty cache can't
