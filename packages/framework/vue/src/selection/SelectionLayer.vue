@@ -39,10 +39,11 @@ const accent = useViewerSettings((settings) => settings.accent);
 // Warm this page's text geometry as soon as it's on screen, so the first press
 // can hit-test without waiting for the engine. Without permission to select
 // text nothing loads, and nothing is drawn.
+// It is held while the page is shown: the plugin lets go of pages nothing holds.
 watch(
   [selection, () => page.value.ref],
-  ([lens, pageRef]) => {
-    if (lens) void lens.ensureLoaded(pageRef);
+  ([lens, pageRef], _previous, onCleanup) => {
+    if (lens) onCleanup(lens.hold(pageRef));
   },
   { immediate: true },
 );

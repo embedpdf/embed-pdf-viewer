@@ -17,6 +17,14 @@ export interface SelectionHostCapability extends SelectionCapability {
    *  (nothing requested) without `doc.text.select` or for an unknown page. A
    *  failed read resolves too — the layer simply has nothing to paint. */
   ensureLoaded(page: PageRef): Promise<void>;
+  /**
+   * Warm a page's text geometry, as {@link ensureLoaded} does, and keep it
+   * loaded until the returned function runs. For the layer that shows the
+   * page, held while it shows it: of the pages nothing holds, the plugin
+   * keeps only the few used last (`KEPT_TEXT_LAYOUTS`), so a long document's
+   * geometry does not stay in memory page after page.
+   */
+  hold(page: PageRef): () => void;
   /** Whether the page's text geometry is loaded and current. */
   isLoaded(page: PageRef): boolean;
   /** Is a page-space point on (or near) text? Drives the I-beam cursor. */
