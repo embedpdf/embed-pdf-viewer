@@ -87,6 +87,11 @@ describe('the strict reader of DER', () => {
     ['an IA5 text beyond ASCII', '160180', /no text of universal type 22/],
     ['a BMP text of an odd number of bytes', '1e0141', /no text of universal type 30/],
     ['half of a surrogate pair in a BMP text', '1e02d800', /no text of universal type 30/],
+    [
+      'a BMP text with an emoji, a pair of surrogates',
+      '1e04d83dde00',
+      /no text of universal type 30/,
+    ],
     ['the end of contents', '0000', /universal type 0, which has no rule/],
     ['a real', '0901ff', /universal type 9, which has no rule/],
     ['a teletex text', '140141', /universal type 20, which has no rule/],

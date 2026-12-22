@@ -883,12 +883,12 @@ function runSigningTests(
     }
   });
 
-  test('sign: the field made takes a free name, however many are taken', async () => {
+  test('sign: the field made takes a name nothing in the form has', async () => {
     if (!supported()) return;
     const doc = await openLocal(engineOf(), opts, fx());
     try {
       // By fields of any kind, and by a group of fields that has no field of that name itself.
-      for (let number = 1; number <= 130; number++) {
+      for (let number = 1; number <= 20; number++) {
         await doc.forms.create(
           number % 10 === 0
             ? { kind: 'signature', name: `Signature${number}` }
@@ -896,7 +896,7 @@ function runSigningTests(
         );
       }
       const prepared = await doc.signatures.prepare({});
-      expect(prepared.field).toEqual({ kind: 'fqn', name: 'Signature131' });
+      expect(prepared.field).toEqual({ kind: 'fqn', name: 'Signature21' });
       await doc.signatures.cancel(prepared.signingId);
     } finally {
       await doc.close();

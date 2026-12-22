@@ -289,6 +289,8 @@ describe('what is read back', () => {
       });
     expect(textOf('13022b31')).toBe('+1');
     expect(textOf('1e0400480069')).toBe('Hi');
+    // Not a BMPString, strictly, but other software writes them: read, and never written here.
+    expect(textOf('1e04d83dde00')).toBe('😀');
     expect(textOf('0c01e9')).toBeNull();
     expect(textOf('1601e9')).toBeNull();
     expect(textOf('0c0161', '0c0162')).toBeNull();

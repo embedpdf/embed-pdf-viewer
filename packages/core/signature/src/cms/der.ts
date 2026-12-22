@@ -45,8 +45,8 @@ const CONTENT_RULES: Readonly<Record<number, ContentRule>> = {
   // UTCTime and GeneralizedTime.
   23: timeRule(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/),
   24: timeRule(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.\d*[1-9])?Z$/),
-  // BMPString.
-  30: textRule(30),
+  // BMPString: two bytes a character, so none that takes a surrogate pair.
+  30: textRule(30, /^[^\ud800-\udfff]*$/),
 };
 
 function booleanProblem(content: Uint8Array): string | null {

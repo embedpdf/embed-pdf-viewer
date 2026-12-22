@@ -16,10 +16,10 @@ const NAME_PREFIX: Record<SignatureKind, string> = {
   timestamp: 'Timestamp',
 };
 /**
- * How many names are tried before the document's fields are counted, and beyond that count: an
- * empty group holds a name and is no field.
+ * How many names are tried. Each try looks through the form, which anyone may have made: without
+ * a limit, a large one could keep the engine busy for as long as it likes.
  */
-const SPARE_NAMES = 64;
+const MAX_NAMES = 1000;
 
 /**
  * Make the field a signing with no field of its own goes in, on `docPtr`: a signature field with
@@ -27,9 +27,7 @@ const SPARE_NAMES = 64;
  * locked. That is how Acrobat and pyHanko make the field of a document timestamp: it shows
  * nowhere and nothing can move it.
  *
- * A name is taken by a field, or by a group of fields (`Signature1.date`), and each is refused.
- * One field takes one name at most, so a form with `fieldCount()` fields has a free one within
- * as many tries. Counting reads the whole form, so it is asked for only when that is needed.
+ * A name is taken by a field of any kind, or by a group of fields (`Signature1.date`).
  *
  * It is written straight to the document it is given, which is a signing candidate: the live
  * document gets the field when the signing completes, in the same revision as the signature.
@@ -38,10 +36,9 @@ export function createSigningField(
   runtime: PdfRuntimeModule,
   docPtr: Ptr,
   kind: SignatureKind,
-  fieldCount: () => number,
 ): { fieldObjectNumber: number; name: string } {
   const { fn, mem } = runtime;
-  for (let number = 1; number <= SPARE_NAMES || number <= fieldCount() + SPARE_NAMES; number++) {
+  for (let number = 1; number <= MAX_NAMES; number++) {
     const name = `${NAME_PREFIX[kind]}${number}`;
     const namePtr = mem.writeU16String(name);
     let fieldObjectNumber: number;
@@ -82,7 +79,7 @@ export function createSigningField(
   }
   throw new EngineError(
     EngineErrorCode.SignatureRefused,
-    `the engine could not make a field for the ${kind}: the document refused every name for it`,
+    `the engine could not make a field for the ${kind}: the document refused ${MAX_NAMES} names for it`,
   );
 }
 
