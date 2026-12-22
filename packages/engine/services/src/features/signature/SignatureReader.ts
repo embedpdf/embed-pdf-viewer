@@ -64,8 +64,12 @@ export class SignatureReader {
 
   /** The protection alone, for the open probe and the form write guard. */
   readProtection(): DocumentProtection {
-    const model = acquireSignatureModel(this.runtime, this.session);
-    return deriveProtection(readSignaturesFromModel(this.runtime, model));
+    return deriveProtection(this.readSignatures());
+  }
+
+  /** Every signature field, signed or not, in the order of its index. */
+  readSignatures(): Signature[] {
+    return readSignaturesFromModel(this.runtime, acquireSignatureModel(this.runtime, this.session));
   }
 
   /** The DER `/Contents` of a signed field, padding stripped. */

@@ -7,7 +7,7 @@ import { isLocalDocument, type LocalDocumentHandle } from '../engine/LocalDocume
 import { EngineError } from '../errors/EngineError';
 import { EngineErrorCode } from '../errors/EngineErrorCode';
 import { EVERY_PERMISSION } from './fixtureScope';
-import type { SignaturePrepareInput } from '../signature/types';
+import type { FieldLockSpec, SignaturePrepareInput } from '../signature/types';
 
 export interface SignatureConformanceFixtures {
   /** A form with no signature fields at all. */
@@ -827,29 +827,159 @@ function runSigningTests(
     }
   });
 
-  test('sign: only a document timestamp may leave the field out, and it takes doc.sign', async () => {
+  /** Prepare with `input` and complete: the signature it made. */
+  async function signed(doc: DocumentHandle, input: SignaturePrepareInput) {
+    const prepared = await doc.signatures.prepare(input);
+    return (
+      await doc.signatures.complete({
+        signingId: prepared.signingId,
+        cms: FAKE_CMS,
+        expectedVersion: prepared.expectedVersion,
+      })
+    ).signature;
+  }
+
+  /** The judgement of everything that came after the signature at `signatureIndex`. */
+  const verdictSince = async (doc: DocumentHandle, signatureIndex: number) =>
+    (await doc.signatures.analyze({ since: { signatureIndex } })).verdict;
+
+  test('sign: a signature needs no field either; the engine makes one that shows nowhere', async () => {
+    if (!supported()) return;
+    const doc = await openLocal(engineOf(), opts, fx());
+    const names = async () => (await doc.forms.list()).fields.map((field) => field.name);
+    try {
+      const before = await names();
+      const cancelled = await doc.signatures.prepare({ signer: { name: 'Acme Ltd' } });
+      expect(cancelled.subFilter).toBe('ETSI.CAdES.detached');
+      expect(cancelled.field).toEqual({ kind: 'fqn', name: 'Signature1' });
+      await doc.signatures.cancel(cancelled.signingId);
+      expect(await names()).toEqual(before);
+
+      const seal = await signed(doc, { signer: { name: 'Acme Ltd' } });
+      expect(seal).toMatchObject({
+        fieldName: 'Signature1',
+        kind: 'signature',
+        signed: true,
+        coverage: 'whole-revision',
+        // One revision holds the field and the signature.
+        revisionIndex: 1,
+      });
+      expect(seal.signer.name).toBe('Acme Ltd');
+      const form = await doc.forms.list();
+      const widget = form.widgets.find(
+        (entry) =>
+          entry.ref.kind === 'objectNumber' && entry.ref.objectNumber === seal.widget!.objectNumber,
+      )!;
+      expect(widget.rect).toMatchObject({ width: 0, height: 0 });
+      expect(widget).toMatchObject({ print: true, locked: true, hidden: false });
+
+      // The next one gets the next name, and a document timestamp one of its own.
+      expect((await signed(doc, {})).fieldName).toBe('Signature2');
+      expect((await signed(doc, { kind: 'timestamp' })).fieldName).toBe('Timestamp1');
+      expect(await names()).toEqual([...before, 'Signature1', 'Signature2', 'Timestamp1']);
+      expect(await verdictSince(doc, seal.index)).toBe('permitted');
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('sign: the field made takes a free name, however many are taken', async () => {
+    if (!supported()) return;
+    const doc = await openLocal(engineOf(), opts, fx());
+    try {
+      await doc.forms.create({ kind: 'text', name: 'Signature1' });
+      for (let number = 2; number <= 70; number++) {
+        await doc.forms.create({ kind: 'signature', name: `Signature${number}` });
+      }
+      const prepared = await doc.signatures.prepare({});
+      expect(prepared.field).toEqual({ kind: 'fqn', name: 'Signature71' });
+      await doc.signatures.cancel(prepared.signingId);
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('sign: a certification that allows signing refuses a new field and takes a seal', async () => {
+    if (!supported()) return;
+    const doc = await openLocal(engineOf(), opts, opts.fixtures.certified);
+    try {
+      expect(await caughtCode(() => doc.forms.create({ kind: 'signature', name: 'seal' }))).toBe(
+        EngineErrorCode.ProtectedDocument,
+      );
+      const seal = await signed(doc, {});
+      expect(seal.signed).toBe(true);
+      expect(await verdictSince(doc, 0)).toBe('permitted');
+    } finally {
+      await doc.close();
+    }
+  });
+
+  test('sign: a document is certified with no field, and sealed after that', async () => {
+    if (!supported()) return;
+    for (const permission of [2, 3] as const) {
+      const doc = await openLocal(engineOf(), opts, fx());
+      try {
+        const certified = await signed(doc, { certify: { permission } });
+        expect(certified).toMatchObject({ fieldName: 'Signature1', docMdp: permission });
+        expect((await doc.signatures.list()).protection.certification).toEqual({
+          signatureIndex: certified.index,
+          permission,
+        });
+        expect((await signed(doc, {})).fieldName).toBe('Signature2');
+        expect(await verdictSince(doc, certified.index)).toBe('permitted');
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
+  test('sign: a field an earlier signature locked is refused, and so is one made after it', async () => {
+    if (!supported()) return;
+    const refusal = async (doc: DocumentHandle, input: SignaturePrepareInput) => {
+      try {
+        const prepared = await doc.signatures.prepare(input);
+        await doc.signatures.cancel(prepared.signingId);
+        return null;
+      } catch (error) {
+        const { code, details } = error as EngineError;
+        return { code, details };
+      }
+    };
+    const locks: { lock: FieldLockSpec; everyNewField: boolean }[] = [
+      { lock: { action: 'all', fields: [] }, everyNewField: true },
+      { lock: { action: 'exclude', fields: [fx().fieldName] }, everyNewField: true },
+      { lock: { action: 'include', fields: ['other'] }, everyNewField: false },
+    ];
+    for (const { lock, everyNewField } of locks) {
+      const doc = await openLocal(engineOf(), opts, fx());
+      try {
+        await doc.forms.create({ kind: 'signature', name: 'other' });
+        const first = await signed(doc, { field: sigRef(), lock });
+        const locked = {
+          code: EngineErrorCode.SignatureRefused,
+          details: { lockedBy: { signatureIndex: first.index, source: 'fieldmdp' } },
+        };
+        expect(await refusal(doc, { field: { kind: 'fqn', name: 'other' } })).toEqual(locked);
+        expect(await refusal(doc, {})).toEqual(everyNewField ? locked : null);
+        expect(await refusal(doc, { kind: 'timestamp' })).toEqual(everyNewField ? locked : null);
+      } finally {
+        await doc.close();
+      }
+    }
+  });
+
+  test('sign: a signing with no field carries no mark, and takes doc.sign', async () => {
     if (!supported()) return;
     const engine = engineOf();
     const doc = await openLocal(engine, opts, fx());
+    const kinds = ['signature', 'timestamp'] as const;
     try {
-      // A signature is made in a field someone chose.
-      let caught: unknown;
-      try {
-        await doc.signatures.prepare({});
-      } catch (error) {
-        caught = error;
-      }
-      expect(EngineError.is(caught, EngineErrorCode.InvalidArg)).toBe(true);
-      expect((caught as EngineError).details).toMatchObject({ field: 'field' });
       // A field of no size shows nowhere: there is nothing to draw an appearance in.
-      expect(
-        await caughtCode(async () =>
-          doc.signatures.prepare({
-            kind: 'timestamp',
-            appearance: { pdf: await opts.fixtures.artwork.bytes() },
-          }),
-        ),
-      ).toBe(EngineErrorCode.SignatureRefused);
+      const pdf = await opts.fixtures.artwork.bytes();
+      for (const kind of kinds) {
+        const code = await caughtCode(() => doc.signatures.prepare({ kind, appearance: { pdf } }));
+        expect({ kind, code }).toEqual({ kind, code: EngineErrorCode.SignatureRefused });
+      }
       expect((await doc.signatures.list()).signatures).toHaveLength(1);
     } finally {
       await doc.close();
@@ -861,9 +991,10 @@ function runSigningTests(
       { scope: ['doc.open', 'doc.forms.read', 'fields:sign:group=buyer'], identity: {} },
     );
     try {
-      expect(await caughtCode(() => signer.signatures.prepare({ kind: 'timestamp' }))).toBe(
-        EngineErrorCode.Forbidden,
-      );
+      for (const kind of kinds) {
+        const code = await caughtCode(() => signer.signatures.prepare({ kind }));
+        expect({ kind, code }).toEqual({ kind, code: EngineErrorCode.Forbidden });
+      }
     } finally {
       await signer.close();
     }
@@ -871,9 +1002,10 @@ function runSigningTests(
     if (!certified) return;
     const sealed = await open(engine, opts, certified);
     try {
-      expect(await caughtCode(() => sealed.signatures.prepare({ kind: 'timestamp' }))).toBe(
-        EngineErrorCode.ProtectedDocument,
-      );
+      for (const kind of kinds) {
+        const code = await caughtCode(() => sealed.signatures.prepare({ kind }));
+        expect({ kind, code }).toEqual({ kind, code: EngineErrorCode.ProtectedDocument });
+      }
     } finally {
       await sealed.close();
     }

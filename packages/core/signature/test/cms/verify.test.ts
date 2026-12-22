@@ -4,10 +4,11 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, test } from 'vitest';
 
+import { derProblem } from '../../src/cms/der';
 import { OID } from '../../src/cms/oids';
 import { verifyCmsSignature } from '../../src/cms/verify';
 import { verifyForCompletion } from '../../src/index';
-import { derProblem, signedAttributesAsSet } from '../helpers/der';
+import { signedAttributesAsSet } from '../helpers/der';
 import { createIdentity } from '../helpers/pki';
 import { buildTestSignature } from '../helpers/tokens';
 

@@ -1,6 +1,7 @@
 import * as asn1js from 'asn1js';
 import { describe, expect, test } from 'vitest';
 
+import { derProblem } from '../src/cms/der';
 import { OID } from '../src/cms/oids';
 import { certificateFromDer, parseCmsInternal } from '../src/cms/parse';
 import { x509Time } from '../src/cms/time';
@@ -13,7 +14,7 @@ import {
   verifyForCompletion,
   type RawSigner,
 } from '../src/index';
-import { derProblem, signedAttributesAsSet } from './helpers/der';
+import { signedAttributesAsSet } from './helpers/der';
 import { createIdentity } from './helpers/pki';
 
 const digest = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff);

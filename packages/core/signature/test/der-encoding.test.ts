@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import { attachSignatureTimestamp } from '../src/cms/attach';
 import { buildDetachedCms } from '../src/cms/build';
+import { derProblem } from '../src/cms/der';
 import { randomPositiveInteger, toArrayBuffer } from '../src/cms/engine';
 import { OID } from '../src/cms/oids';
 import { certificateFromDer, readCmsParts } from '../src/cms/parse';
@@ -19,12 +20,12 @@ import {
   createTestTimestampAuthority,
 } from '../src/index';
 import { buildOcspRequest } from '../src/revocation/request';
-import { derProblem, signedAttributesAsSet } from './helpers/der';
+import { signedAttributesAsSet } from './helpers/der';
 
 const digest = new Uint8Array(32).map((_, i) => (i * 11 + 5) & 0xff);
 const AUTHORITY = 'http://test-authority.example';
 
-describe('the strict reader these tests use', () => {
+describe('the strict reader of DER', () => {
   const problemOf = (...bytes: number[]) => derProblem(new Uint8Array(bytes));
 
   test('takes DER', () => {

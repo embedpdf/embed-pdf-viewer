@@ -33,9 +33,17 @@ export const API_VERSION: string = apiVersionOf(version);
 /**
  * The version long-term validation arrived in on the wire: the routes that
  * read and store a document's validation data, their kind of audit row, and
- * a prepare with no field. A client uses none of them with an older server.
+ * a document timestamp prepared with no field. A client uses none of them with
+ * an older server.
  */
 export const VALIDATION_INFO_SINCE = '3.3';
+
+/**
+ * The version a signature may be prepared with no field in, on the wire. An
+ * older server makes a field for a document timestamp only
+ * ({@link VALIDATION_INFO_SINCE}), so a client doesn't ask it to.
+ */
+export const SIGNATURE_WITHOUT_FIELD_SINCE = '3.10';
 
 /**
  * The version a signature field's mark may be a PNG or a JPEG in, and may be

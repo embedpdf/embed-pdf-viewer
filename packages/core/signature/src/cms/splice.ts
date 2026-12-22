@@ -92,7 +92,8 @@ function encodeLength(length: number): Uint8Array {
   return new Uint8Array([0x80 | octets.length, ...octets]);
 }
 
-function concat(...parts: Uint8Array[]): Uint8Array {
+/** `parts`, one after the other. */
+export function concat(...parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
   let at = 0;
   for (const part of parts) {

@@ -1,8 +1,9 @@
-import type { DigestAlgorithm } from '@embedpdf/engine-core/runtime';
+import { EngineError, EngineErrorCode, type DigestAlgorithm } from '@embedpdf/engine-core/runtime';
 import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 
-import { ensureEngine, toArrayBuffer } from './engine';
+import { claimsAttributeDer, type ClaimedAttribute } from './claims';
+import { bytesEqual, ensureEngine, toArrayBuffer } from './engine';
 import { DIGEST_LENGTH, OID, OID_BY_DIGEST } from './oids';
 import { derOrder } from './splice';
 import { cmsTime } from './time';
@@ -23,6 +24,11 @@ export interface RawSigner {
   readonly certificateChain: Uint8Array[];
   readonly algorithm: RawSignatureAlgorithm;
   readonly hash: Exclude<DigestAlgorithm, 'sha1'>;
+  /**
+   * Facts the holder of this key states. They become part of what is signed, and
+   * `ParsedCms.claimedAttributes` gives them back. For `'ETSI.CAdES.detached'` only.
+   */
+  readonly claimedAttributes?: readonly ClaimedAttribute[];
   sign(signedAttributesDer: Uint8Array): Promise<Uint8Array>;
 }
 
@@ -54,8 +60,9 @@ export function signedAttributesOf(
 /**
  * Build a detached CMS SignedData around a raw signature: content-type,
  * message-digest, and for CAdES-B the ESS signing-certificate-v2 attribute;
- * the signer's certificate chain; one SignerInfo identified by issuer and
- * serial number.
+ * what the signer states, when it states something; the signer's certificate
+ * chain; one SignerInfo identified by issuer and serial number. Throws
+ * `InvalidArg` for `claimedAttributes` that can't be written.
  */
 export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Uint8Array> {
   const engine = ensureEngine();
@@ -80,6 +87,9 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
   return draft.withSignature(raw);
 }
 
+/** What a CMS holds of its signer before the signer has signed. */
+type DraftSigner = Pick<RawSigner, 'certificateChain' | 'algorithm' | 'claimedAttributes'>;
+
 /**
  * The size of the CMS {@link buildDetachedCms} makes for `signer` with a raw signature of
  * `signatureLength` bytes. Nothing is signed or hashed: the sizes don't depend on the values.
@@ -87,7 +97,7 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
 export function detachedCmsSize(input: {
   hash: Exclude<DigestAlgorithm, 'sha1'>;
   profile: SignatureProfile;
-  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signer: DraftSigner;
   signatureLength: number;
   signingTime?: string;
 }): number {
@@ -109,7 +119,7 @@ function draftCms(input: {
   digest: Uint8Array;
   hash: Exclude<DigestAlgorithm, 'sha1'>;
   profile: SignatureProfile;
-  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signer: DraftSigner;
   signingTime?: string;
   certificateHash: Uint8Array | null;
 }): { signerInfo: pkijs.SignerInfo; withSignature(raw: Uint8Array): Uint8Array } {
@@ -161,6 +171,9 @@ function draftCms(input: {
     );
   }
 
+  const claims = claimsAttribute(input.signer.claimedAttributes, input.profile);
+  if (claims) attributes.push(claims);
+
   const digestAlgorithm = new pkijs.AlgorithmIdentifier({ algorithmId: OID_BY_DIGEST[input.hash] });
   const signerInfo = new pkijs.SignerInfo({
     version: 1,
@@ -193,6 +206,33 @@ function draftCms(input: {
       return new Uint8Array(contentInfo.toSchema().toBER(false));
     },
   };
+}
+
+/**
+ * The signed attribute that states `claims`, or `null` when there are none. Throws `InvalidArg`
+ * for claims that can't be written, or that `profile` has no place for.
+ */
+export function claimsAttribute(
+  claims: readonly ClaimedAttribute[] | undefined,
+  profile: SignatureProfile,
+): pkijs.Attribute | null {
+  const der = claimsAttributeDer(claims);
+  if (!der) return null;
+  const invalid = (message: string) =>
+    new EngineError(EngineErrorCode.InvalidArg, message, {
+      details: { field: 'claimedAttributes' },
+    });
+  if (profile !== 'cades-b') {
+    throw invalid("`claimedAttributes` need the subFilter 'ETSI.CAdES.detached'");
+  }
+  const parsed = asn1js.fromBER(toArrayBuffer(der));
+  const attribute =
+    parsed.offset === -1 ? null : new pkijs.Attribute({ schema: parsed.result as asn1js.Sequence });
+  // PKI.js encodes the attribute again when it is signed: what is signed must be what was given.
+  if (!attribute || !bytesEqual(new Uint8Array(attribute.toSchema().toBER(false)), der)) {
+    throw invalid('a value in `claimedAttributes` has a type that cannot be written');
+  }
+  return attribute;
 }
 
 /** A raw signature as a SignerInfo carries it (ECDSA `r || s` becomes DER). */

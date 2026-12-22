@@ -5,14 +5,18 @@ import type {
   SignatureCancelResult,
   SignatureCompleteInput,
   SignatureCompleteResult,
+  Signature,
   SignaturePrepareInput,
   SignaturePrepared,
 } from '@embedpdf/engine-core/runtime';
 import {
   authorizeCapability,
   authorizeFieldWrite,
+  deriveProtection,
   EngineError,
   EngineErrorCode,
+  fieldLockFor,
+  fieldSignatureLockOf,
   signatureAppearanceBytes,
   toPageRef,
   type ChangeAuthority,
@@ -29,7 +33,7 @@ import {
 import { DrawingIndex } from '../../document-session/DrawingIndex';
 import { bakeWidgetAppearance } from './internal/appearance';
 import { assertSealedSignature, type SealExpectation } from './internal/sealCheck';
-import { createTimestampField } from './internal/timestampField';
+import { createSigningField } from './internal/signingField';
 import { disposeSignatureModel } from './internal/signatureModelCache';
 import { DIGEST_CODE, SignatureReader } from './SignatureReader';
 import type { DocumentSession } from '../../document-session/DocumentSession';
@@ -146,9 +150,9 @@ export class SignatureMutator {
    * group, and the fields anyone fills in that hold a value; a field that
    * carries its own `/Lock` signs with that lock alone.
    *
-   * A document timestamp may name no field: one is made for it on the
-   * candidate, so it joins the document with the timestamp, in one revision.
-   * That takes `doc.sign` itself, not the right to sign a group's fields.
+   * With no field named, one is made on the candidate, so it joins the
+   * document with the signature, in one revision. That takes `doc.sign`
+   * itself, not the right to sign a group's fields.
    */
   prepare(input: SignaturePrepareInput, authority: ChangeAuthority): SignaturePrepared {
     if (this.session.pendingSigning) {
@@ -157,21 +161,14 @@ export class SignatureMutator {
         `a signing is pending (${this.session.pendingSigning.prepared.signingId}); complete or cancel it first`,
       );
     }
-    if (!input.field && (input.kind ?? 'signature') !== 'timestamp') {
-      throw new EngineError(
-        EngineErrorCode.InvalidArg,
-        "a signature needs a `field`: only a document timestamp (`kind: 'timestamp'`) can be given one by the engine",
-        { details: { field: 'field' } },
-      );
-    }
     const reader = new SignatureReader(this.runtime, this.session);
     // Null: the field is made on the candidate, below.
     const field = input.field ? reader.resolveField(input.field) : null;
     const groupId = field
       ? groupOfField(this.runtime, this.session, field.fieldObjectNumber)
       : null;
-    // A timestamp with no field is the document's to sign, not a group's: a caller whose
-    // signing is narrowed to a group's fields still adds it, when they hold `doc.sign`.
+    // A signing with no field is the document's, not a group's: a caller whose signing is
+    // narrowed to a group's fields still makes it, when they hold `doc.sign`.
     if (field) authorizeFieldWrite(authority, groupId, 'sign');
     else authorizeCapability(authority, 'doc.sign');
     const lock: FieldLockSpec | undefined =
@@ -188,7 +185,7 @@ export class SignatureMutator {
         EngineErrorCode.SignatureRefused,
         field
           ? 'the signature field has no widget to carry an appearance'
-          : 'a timestamp with a field of its own shows nowhere, so it carries no appearance',
+          : 'a signing with no `field` shows nowhere, so it carries no appearance',
       );
     }
     const algorithm: Exclude<DigestAlgorithm, 'sha1'> = input.digest ?? 'sha256';
@@ -215,6 +212,8 @@ export class SignatureMutator {
         `contentsSize must be an integer in [${MIN_CONTENTS_SIZE}, ${MAX_CONTENTS_SIZE}]`,
       );
     }
+    const signatures = reader.readSignatures();
+    if (field) assertNotLocked(signatures, signatures[field.index]!.fieldName);
     const expectedVersion = this.session.versionRef(reader.version().sha256);
 
     const signingId = generateUuid();
@@ -226,7 +225,15 @@ export class SignatureMutator {
       const candidate = this.openCandidate(signingId, stack);
       stack.push(() => candidate.close());
 
-      const made = field ? null : createTimestampField(this.runtime, candidate.docPtr);
+      const made = field
+        ? null
+        : createSigningField(
+            this.runtime,
+            candidate.docPtr,
+            kind,
+            new Set(signatures.map((signature) => signature.fieldName)),
+          );
+      if (made) assertNotLocked(signatures, made.name);
       const fieldObjectNumber = field ? field.fieldObjectNumber : made!.fieldObjectNumber;
       const signer = input.signer;
       const valueObjNum = this.callPrepare(candidate.docPtr, fieldObjectNumber, {
@@ -321,7 +328,7 @@ export class SignatureMutator {
       }
       throw new EngineError(EngineErrorCode.NotFound, `no pending signing '${input.signingId}'`);
     }
-    // The right `prepare` took: the document's for a field made for a timestamp, else the field's.
+    // The right `prepare` took: the document's for a field made for the signing, else the field's.
     if (pending.madeField) {
       authorizeCapability(authority, 'doc.sign');
     } else {
@@ -627,6 +634,21 @@ export class SignatureMutator {
       (s) => s.signed && s.byteRange !== null && s.byteRange[2] + s.byteRange[3] > baseSize,
     );
   }
+}
+
+/**
+ * Refuse to sign the field called `fieldName` when a signature locked it. The runtime refuses it
+ * too, and can't say why. A lock on names (`all`, or `exclude`) also covers a field made after it.
+ */
+function assertNotLocked(signatures: readonly Signature[], fieldName: string): void {
+  const lockedBy = fieldSignatureLockOf(fieldLockFor(deriveProtection(signatures), fieldName));
+  if (!lockedBy) return;
+  const { fieldName: locker } = signatures[lockedBy.signatureIndex]!;
+  throw new EngineError(
+    EngineErrorCode.SignatureRefused,
+    `the signature in "${locker}" locked the field "${fieldName}", so it can't be signed`,
+    { details: { lockedBy } },
+  );
 }
 
 function sameVersion(a: DocumentVersionRef, b: DocumentVersionRef): boolean {

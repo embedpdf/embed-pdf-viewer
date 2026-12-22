@@ -125,8 +125,8 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
     input: SignaturePrepareInput,
     options?: WriteOptions,
   ): AbortablePromise<SignaturePrepared> {
-    // The job checks that the handle may sign this field (its group). A timestamp with no
-    // field gets one made for it, which takes the right to sign the document itself.
+    // The job checks that the handle may sign this field (its group). With no field, one is
+    // made, which takes the right to sign the document itself.
     const rejected =
       this.gate(input.field ? 'sign-some-field' : 'doc.sign') ??
       (input.certify ? this.gate('doc.sign.certify') : null);
@@ -158,7 +158,7 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
       },
     });
     return this.await(submission, 'signatures.prepare', (payload) => {
-      // The field that was named, or the one the engine made for a timestamp.
+      // The field that was named, or the one the engine made.
       const field = input.field ?? payload.result.field;
       if (!field) {
         throw new EngineError(EngineErrorCode.Unknown, 'the prepared signing names no field');

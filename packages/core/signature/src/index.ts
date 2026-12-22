@@ -4,6 +4,16 @@
 // consumer compiling this package from source needs no DOM lib of its own.
 export type { ParsedCms } from './cms/parse';
 export { CmsError, parseDetachedCms } from './cms/parse';
+export {
+  claimedBytes,
+  claimedBytesOf,
+  claimedEmailAddress,
+  claimedText,
+  claimedTextOf,
+  EMAIL_ADDRESS_OID,
+  type ClaimedAttribute,
+  type ClaimedAttributesProblem,
+} from './cms/claims';
 export { verifyCmsSignature, type CryptographyVerdict } from './cms/verify';
 export {
   buildDetachedCms,

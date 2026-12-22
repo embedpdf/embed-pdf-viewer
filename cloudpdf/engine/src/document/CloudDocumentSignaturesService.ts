@@ -13,6 +13,7 @@ import {
   type SignatureCancelResult,
   type SignatureCompleteInput,
   type SignatureCompleteResult,
+  type SignatureKind,
   type SignaturePrepareInput,
   type SignaturePrepared,
   type SignatureSnapshot,
@@ -26,6 +27,7 @@ import {
   SignatureCompleteResultSchema,
   SignaturePreparedWireSchema,
   SignatureSnapshotSchema,
+  SIGNATURE_WITHOUT_FIELD_SINCE,
   VALIDATION_INFO_SINCE,
   ValidationInfoAddResultSchema,
   ValidationInfoWireSchema,
@@ -61,8 +63,9 @@ import { serverLacks } from '../transport/serverVersion';
  *
  * Validation data (the certificates, OCSP responses and CRLs the file holds
  * for its signatures) is a layer read pinned by `docVersion` and a write
- * with a route of its own. Both, and a prepare with no field, arrived in
- * `VALIDATION_INFO_SINCE`: an older server is never sent them
+ * with a route of its own. Both, and a document timestamp prepared with no
+ * field, arrived in `VALIDATION_INFO_SINCE`, and a signature with none in
+ * `SIGNATURE_WITHOUT_FIELD_SINCE`: an older server is never sent them
  * (docs/conventions/api-evolution.md).
  */
 export class CloudDocumentSignaturesService implements DocumentSignaturesService {
@@ -210,8 +213,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
   ): AbortablePromise<SignaturePrepared> {
     const rejected = this.closedRejection();
     if (rejected) return rejected;
-    // An older server requires the field: it makes none for a document timestamp.
-    const lacking = input.field ? null : this.serverLacks('a document timestamp with no `field`');
+    const lacking = input.field ? null : this.serverLacksMadeField(input.kind ?? 'signature');
     if (lacking) return AbortablePromise.rejectReason(lacking);
     return AbortablePromise.run<SignaturePrepared>(async (signal) => {
       const opId = opIdOf(options);
@@ -236,7 +238,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
         // Prepare is a layer write (layerVersion, working, docVersion moved)
         // that returns no mutation envelope: refresh, don't guess.
         await this.manifest.refresh(signal);
-        // The field asked for, or the one the engine made for a document timestamp.
+        // The field asked for, or the one the engine made.
         const field = input.field ?? prepared.field;
         if (!field) {
           throw new EngineError(
@@ -379,6 +381,17 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
   /** The refusal of something that arrived with validation data, on a server older than that. */
   private serverLacks(feature: string): EngineError | null {
     return serverLacks(this.http.serverVersion, feature, VALIDATION_INFO_SINCE);
+  }
+
+  /** The refusal of a prepare with no field, on a server that makes none for this kind. */
+  private serverLacksMadeField(kind: SignatureKind): EngineError | null {
+    return kind === 'timestamp'
+      ? this.serverLacks('a document timestamp with no `field`')
+      : serverLacks(
+          this.http.serverVersion,
+          'a signature with no `field`',
+          SIGNATURE_WITHOUT_FIELD_SINCE,
+        );
   }
 
   /** Version routes address a field by its fully qualified name; an object-number ref is resolved through the snapshot. */

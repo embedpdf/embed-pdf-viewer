@@ -4,14 +4,15 @@
  * client. Validation data is stored through a route of its own and read
  * pinned at the document version, another session on the layer hears of it,
  * the signature package's `addValidationInfo()` runs unchanged over it, a
- * document timestamp needs no field, and an older server is never sent any
- * of it.
+ * signature and a document timestamp need no field, and an older server is
+ * never sent any of it.
  */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   addValidationInfo,
+  claimedEmailAddress,
   createTestCertificateAuthority,
   createTestSigner,
   createTestTimestampAuthority,
@@ -20,6 +21,7 @@ import {
 } from '@embedpdf/core-signature';
 import type { DocumentEvent } from '@embedpdf/engine-core/runtime';
 import { EngineErrorCode } from '@embedpdf/engine-core/runtime';
+import { SIGNATURE_WITHOUT_FIELD_SINCE } from '@embedpdf/engine-core/wire';
 import { cloudEngine } from '../src/index';
 import {
   buildDbSeededFixture,
@@ -71,6 +73,20 @@ async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_00
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 25));
   }
+}
+
+/** A fetch through which the server says it is `version`, recording what it was sent. */
+function serverSaying(version: string): { sent: string[]; fetchFn: typeof fetch } {
+  const sent: string[] = [];
+  const fetchFn: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
+    const response = await fetch(input, init);
+    const headers = new Headers(response.headers);
+    headers.set('EmbedPDF-Server-Version', version);
+    return new Response(response.body, { status: response.status, headers });
+  };
+  return { sent, fetchFn };
 }
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
@@ -215,20 +231,82 @@ describe('validation data (cloud SDK, real runtime)', () => {
     }
   });
 
+  test('a seal with no field: facts of its own, on a document certified without one', async () => {
+    const docId = 'cloud-seal-without-field';
+    await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
+    const { engine, doc } = await open(docId);
+    try {
+      const key = await createTestSigner({ commonName: 'Acme Ltd' });
+      const trust = { anchors: async () => [key.certificate] };
+      const certified = await sign(doc, { key, certify: { permission: 2 } });
+      expect(certified.signature).toMatchObject({ fieldName: 'Signature1', docMdp: 2 });
+      // From here on a new field is refused, and a seal is not.
+      await expect(doc.forms.create({ kind: 'signature', name: 'seal' })).rejects.toMatchObject({
+        code: EngineErrorCode.ProtectedDocument,
+      });
+      const claimedAttributes = [claimedEmailAddress('ada@example.com')];
+      const seal = await sign(doc, { key: { ...key, claimedAttributes } });
+      expect(seal.signature).toMatchObject({ fieldName: 'Signature2', kind: 'signature' });
+
+      const verdicts = await validateSignatures(doc, { trust });
+      const byName = new Map(verdicts.map((verdict) => [verdict.signature.fieldName, verdict]));
+      expect(byName.get('Signature1')).toMatchObject({
+        summary: 'valid',
+        modifications: { verdict: 'permitted' },
+      });
+      expect(byName.get('Signature2')).toMatchObject({
+        summary: 'valid',
+        cms: { claimedAttributes, claimedAttributesProblem: null },
+      });
+    } finally {
+      await doc.close();
+      await engine.destroy();
+    }
+  });
+
+  test('a seal after a signature that locked every field says which one locked it', async () => {
+    const docId = 'cloud-seal-locked';
+    await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
+    const { engine, doc } = await open(docId);
+    try {
+      const key = await createTestSigner({ commonName: 'Ada' });
+      const lock = { action: 'all', fields: [] } as const;
+      const { signature } = await sign(doc, { field: FIELD, key, lock });
+      await expect(sign(doc, { key })).rejects.toMatchObject({
+        code: EngineErrorCode.SignatureRefused,
+        details: { lockedBy: { signatureIndex: signature.index, source: 'fieldmdp' } },
+      });
+    } finally {
+      await doc.close();
+      await engine.destroy();
+    }
+  });
+
+  test('a server that makes a field for a timestamp only is not asked for a seal', async () => {
+    const docId = 'cloud-seal-older-server';
+    await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
+    // Older than this build and than a signature with no field, newer than a timestamp with none.
+    const { sent, fetchFn } = serverSaying('3.8');
+    const { engine, doc } = await open(docId, fetchFn);
+    try {
+      await expect(doc.signatures.prepare({})).rejects.toMatchObject({
+        code: EngineErrorCode.NotImplemented,
+        details: { needs: SIGNATURE_WITHOUT_FIELD_SINCE, serverVersion: '3.8' },
+      });
+      expect(sent.filter((request) => request.endsWith('/signatures/prepare'))).toEqual([]);
+      const prepared = await doc.signatures.prepare({ kind: 'timestamp' });
+      await doc.signatures.cancel(prepared.signingId);
+    } finally {
+      await doc.close();
+      await engine.destroy();
+    }
+  });
+
   test('an older server is never sent them, and the refusal names both versions', async () => {
     const docId = 'cloud-validation-info-older-server';
     await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
-    // A fetch through which the server says it is 3.1, recording what it was sent.
-    const sent: string[] = [];
-    const olderServer: typeof fetch = async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
-      const response = await fetch(input, init);
-      const headers = new Headers(response.headers);
-      headers.set('EmbedPDF-Server-Version', '3.1');
-      return new Response(response.body, { status: response.status, headers });
-    };
-    const { engine, doc } = await open(docId, olderServer);
+    const { sent, fetchFn } = serverSaying('3.1');
+    const { engine, doc } = await open(docId, fetchFn);
     try {
       const refusal = {
         code: EngineErrorCode.NotImplemented,

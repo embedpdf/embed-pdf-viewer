@@ -2,6 +2,7 @@ import type { DigestAlgorithm } from '@embedpdf/engine-core/runtime';
 import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 
+import { readClaims, type ClaimedAttribute, type ClaimedAttributesProblem } from './claims';
 import { bytesEqual, toArrayBuffer } from './engine';
 import { CmsError } from './error';
 import { DIGEST_BY_OID, OID } from './oids';
@@ -23,6 +24,13 @@ export interface ParsedCms {
   signingCertificateV2: boolean;
   /** DER of the first RFC 3161 timestamp token carried as an unsigned attribute, when present. */
   timestampToken: Uint8Array | null;
+  /**
+   * What the holder of the key stated, from the signed attributes. It is that holder's word and
+   * nothing more. Empty when nothing was stated, and when it can't be read.
+   */
+  claimedAttributes: readonly ClaimedAttribute[];
+  /** Why {@link claimedAttributes} can't be read; `null` when there is no problem. */
+  claimedAttributesProblem: ClaimedAttributesProblem | null;
 }
 
 export { CmsError };
@@ -116,6 +124,7 @@ export function parseCmsInternal(
 export function withSignerCertificate(parts: CmsParts): ParsedCmsInternal | null {
   const signerCertificate = parts.signerCertificate;
   if (!signerCertificate) return null;
+  const signedAttributes = parts.signerInfo.signedAttrs?.attributes ?? [];
   return {
     ...parts,
     signerCertificate,
@@ -128,6 +137,12 @@ export function withSignerCertificate(parts: CmsParts): ParsedCmsInternal | null
       signatureAlgorithm: parts.signerInfo.signatureAlgorithm.algorithmId,
       signingCertificateV2: parts.bindings.some((binding) => binding.version === 2),
       timestampToken: parts.timestampTokens[0] ?? null,
+      ...readClaims(
+        signedAttributes
+          .filter((attribute) => attribute.type === OID.signerAttributesV2)
+          // PKI.js leaves `values` out when the set is empty.
+          .map((attribute) => ((attribute.values ?? []) as asn1js.AsnType[]).map(encodingOf)),
+      ),
     },
   };
 }

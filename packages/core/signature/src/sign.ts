@@ -9,7 +9,12 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import { attachSignatureTimestamp, requireTrustedAuthority } from './cms/attach';
-import { buildDetachedCms, type RawSigner, type SignatureProfile } from './cms/build';
+import {
+  buildDetachedCms,
+  claimsAttribute,
+  type RawSigner,
+  type SignatureProfile,
+} from './cms/build';
 import { checkTimestampToken } from './cms/verify-timestamp';
 import { verifyForCompletion, type CompletionProfile } from './gate';
 import { signingRefused } from './refusal';
@@ -111,6 +116,9 @@ export function profileFor(subFilter: SignatureSubFilter | 'ETSI.RFC3161'): Comp
  * CMS key without a `maxCmsBytes` gets that too. A room given that a raw key's signature can't
  * fit is refused before anything is prepared, with `SignatureRefused` and `details.reason:
  * 'too-large'`, as a signature that turns out too large is refused after the key signed.
+ *
+ * `claimedAttributes` the key can't state are refused with `InvalidArg`, also before anything is
+ * prepared.
  */
 export async function sign(
   doc: DocumentHandle,
@@ -128,6 +136,7 @@ export async function sign(
   assertTimestampOptions(timestamp, timestampAuthority, timestampTrust);
   const subFilter = timestamp ? 'ETSI.RFC3161' : (rest.subFilter ?? 'ETSI.CAdES.detached');
   const profile = profileFor(subFilter);
+  assertClaims(key, profile);
   const contentsSizeBytes = roomFor({
     key,
     profile,
@@ -192,6 +201,22 @@ export async function completeSignature(
     }
     throw error;
   }
+}
+
+/** Refuse claims that can't be written, before anything is prepared for them. */
+function assertClaims(key: SignerPort, profile: CompletionProfile): void {
+  if (key.kind === 'raw') {
+    if (profile !== 'timestamp') claimsAttribute(key.claimedAttributes, profile);
+    return;
+  }
+  // The type has no such member; an app that adds one must not find out from a signed file.
+  const { claimedAttributes } = key as { claimedAttributes?: RawSigner['claimedAttributes'] };
+  if (!claimedAttributes?.length) return;
+  throw new EngineError(
+    EngineErrorCode.InvalidArg,
+    'a CMS key returns a finished signature, so `claimedAttributes` can only be stated where that is built',
+    { details: { field: 'claimedAttributes' } },
+  );
 }
 
 /** A timestamp can't be nested in a timestamp, and trust without an authority would judge nothing. */
