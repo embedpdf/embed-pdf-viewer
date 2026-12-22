@@ -743,6 +743,14 @@ await sign(doc, {
 covers the fields in its group: `'invoice'` locks `invoice.total` too. Once signed, writing a
 locked field fails with `ProtectedDocument`, and an import skips it.
 
+**A lock counts for fields added later too.** A signature and a
+[document timestamp](#document-timestamps) each need a field, so after `'all'` nobody can sign or
+timestamp the document any more, and after `'exclude'` only in a field you named. This engine
+refuses it with `SignatureRefused`. When another app adds one, the signature that locked reads
+[`'forbidden'`](#what-changed-since-a-signature), and Acrobat reports it as invalid. If someone
+signs or timestamps after you, use `'include'` with the fields to lock.
+[Validation data](#keep-a-signature-checkable-for-years) needs no field and can always follow.
+
 Each field a signature locked says which one: `lockedBy` is the signature's index in
 `signatures.list()` and what covers the field, its FieldMDP (`'fieldmdp'`) or the signed field's
 own `/Lock` (`'lock'`); `null` for a field nothing locked. It says so whether or not the field is
@@ -1727,6 +1735,8 @@ signatures), and `downloadRevision(index)` returns the file exactly as it was at
   wherever filling in is, after an approval signature and after a certification for form filling.
   A field a signature locked stays forbidden, and so does a change to the button's caption,
   colors or `layout`, which is design.
+- A new signature field, for a signature or a document timestamp, is permitted wherever filling in
+  is, unless the signature [locked](#lock-fields) its name.
 - A mark drawn into an unsigned signature field (`setSignatureAppearance()`) is permitted at the
   same levels: see [Signature fields and their look](#signature-fields-and-their-look).
 - The rules follow what Acrobat reports.
@@ -1762,7 +1772,8 @@ the timestamp, under a name no other field has, such as `Timestamp1`;
 `result.signature.fieldName` says which. Pass `field` to use one of your own.
 
 After a [certification](#certify-a-document) at level `1` a document timestamp is refused, with
-`ProtectedDocument`, like every other change.
+`ProtectedDocument`, like every other change. After a signature that [locked](#lock-fields)
+every field it is refused with `SignatureRefused`, because the timestamp needs a field.
 
 A key you hold can't make one, so `sign()` fails with `InvalidArg`. In two steps, the `cms` is
 the authority's token over `prepared.digest`.

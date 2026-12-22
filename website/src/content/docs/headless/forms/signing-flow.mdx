@@ -228,8 +228,8 @@ groups, `finish()` locks every field in no group that holds a value, the day of 
 them. What's still empty stays open, and so does every other signature field: a second person
 fills in the rest and signs theirs, and both signatures hold.
 
-To lock everything, say so. The other signature fields are locked then too, so nobody signs
-after it:
+To lock everything, say so. That covers the other signature fields and any added later, so nobody
+signs or timestamps the document after it:
 
 ```ts
 await signature.finish({ lock: { action: 'all', fields: [] } });

@@ -1687,6 +1687,219 @@ describe("evaluateStep: a page whose /Annots is an object of its own (Acrobat's 
   });
 });
 
+describe('evaluateStep: a comment, and what it points at (fixtures `signature-later-changes`)', () => {
+  const kids = edge(2, 'Kids/[0]');
+  /** The page, as its own comment names it: object 40, listed second, holds `/P 3 0 R`. */
+  const throughComment = edge(3, 'Annots/[1]/P', [40]);
+  const page = (old: string, next: string) =>
+    change(3, { old, new: next }, { old: [kids, throughComment], new: [kids, throughComment] });
+  const approval = structure();
+  const judge = (changes: ObjectChange[], before = approval, after = before) =>
+    evaluateStep({ older: 1, newer: 2, changes, before, after });
+  const forbidden = (step: ReturnType<typeof judge>) =>
+    step.findings.filter((f) => f.verdict === 'forbidden');
+
+  test("a page is not its own comment's: turned or cropped, it stays a page change", () => {
+    for (const key of ['/Rotate 180', '/CropBox [0 0 612 400]']) {
+      const step = judge([
+        page('<</Annots [21 0 R 40 0 R]>>', `<</Annots [21 0 R 40 0 R]${key}>>`),
+      ]);
+      expect(step.verdict).toBe('forbidden');
+      expect(step.findings.filter((f) => f.rule === 'annotation')).toEqual([]);
+    }
+  });
+
+  test('a new signature field on that page is permitted after a P=2 certification', () => {
+    const certified = signature(0, 30, { docMdp: 2, catalogCertification: true });
+    const before = structure({ signatures: [certified] });
+    const after = structure({
+      fields: [
+        ...before.fields,
+        { objectNumber: 60, name: 'Signature1', kind: 'signature', widgets: [60] },
+      ],
+      signatures: [certified],
+    });
+    const step = judge(
+      [
+        page('<</Annots [21 0 R 40 0 R]>>', '<</Annots [21 0 R 40 0 R 60 0 R]>>'),
+        change(
+          10,
+          { old: '<</Fields [20 0 R 30 0 R]>>', new: '<</Fields [20 0 R 30 0 R 60 0 R]>>' },
+          { old: [edge(1, 'AcroForm')], new: [edge(1, 'AcroForm')] },
+        ),
+        change(
+          60,
+          { old: null, new: '<</FT /Sig/P 3 0 R/Rect [0 0 0 0]/Subtype /Widget/T (Signature1)>>' },
+          { new: [edge(10, 'Fields/[2]'), edge(3, 'Annots/[2]')] },
+        ),
+      ],
+      before,
+      after,
+    );
+    expect(forbidden(step)).toEqual([]);
+    expect(step.verdict).toBe('permitted');
+  });
+
+  test('what only a comment uses changes with it; what the page uses too does not', () => {
+    const inComment = edge(3, 'Annots/[1]/BS', [40]);
+    const border = change(
+      41,
+      { old: '<</W 1>>', new: '<</W 3>>' },
+      { old: [inComment], new: [inComment] },
+    );
+    expect(judge([border]).verdict).toBe('permitted');
+
+    const drawn = edge(3, 'Annots/[1]/AP/N/Resources/Font/F1', [40, 42]);
+    const onPage = edge(3, 'Resources/Font/F1');
+    const font = { old: '<</BaseFont /Helvetica>>', new: '<</BaseFont /Symbol>>' };
+    const shared = judge([change(43, font, { old: [drawn, onPage], new: [drawn, onPage] })]);
+    expect(shared.verdict).toBe('forbidden');
+    expect(forbidden(shared).map((f) => f.rule)).toContain('unexplained');
+  });
+
+  test("a font of the form's that a comment draws in too: allowed where both uses are", () => {
+    const inForm = edge(10, 'DR/Font/Helv');
+    const drawn = edge(3, 'Annots/[1]/AP/N/Resources/Font/Helv', [40, 42]);
+    const inAcroForm = edge(1, 'AcroForm');
+    const changes = [
+      change(
+        10,
+        {
+          old: '<</DR <</Font <</Helv 43 0 R>>>>>>',
+          new: '<</DR <</Font <</Helv 43 0 R>>>>/Q 0>>',
+        },
+        { old: [inAcroForm], new: [inAcroForm] },
+      ),
+      change(
+        43,
+        { old: '<</BaseFont /Helvetica>>', new: '<</BaseFont /Helvetica/LastChar 255>>' },
+        { old: [inForm, drawn], new: [inForm, drawn] },
+      ),
+    ];
+    expect(judge(changes).verdict).toBe('permitted');
+    // Form filling alone does not reach into a comment.
+    const certified = structure({
+      signatures: [signature(0, 30, { docMdp: 2, catalogCertification: true })],
+    });
+    expect(judge(changes, certified).verdict).toBe('forbidden');
+  });
+
+  test('listing an object among the comments explains none of its other uses', () => {
+    const onPage = edge(3, 'Resources/Font/F1');
+    const step = judge([
+      page('<</Annots [21 0 R 40 0 R]>>', '<</Annots [21 0 R 40 0 R 43 0 R]>>'),
+      change(
+        43,
+        { old: '<</BaseFont /Helvetica>>', new: '<</BaseFont /Symbol>>' },
+        { old: [onPage], new: [onPage, edge(3, 'Annots/[2]')] },
+      ),
+    ]);
+    expect(step.verdict).toBe('forbidden');
+    expect(forbidden(step)).toEqual([
+      expect.objectContaining({ objectNumber: 43, edge: '3:Resources/Font/F1' }),
+      expect.objectContaining({ objectNumber: 43, edge: '3:Resources/Font/F1' }),
+    ]);
+  });
+
+  test("a changed comment keeps its place in a tagged document, and its popup's way back to it", () => {
+    const uses = [
+      edge(3, 'Annots/[1]'),
+      edge(3, 'Annots/[2]/Parent', [44]),
+      edge(1, 'StructTreeRoot/K/…/K/[0]/Obj', [70, 71, 72]),
+    ];
+    const comment = {
+      old: '<</C [0 0 1]/Subtype /Square>>',
+      new: '<</C [1 0 0]/Subtype /Square>>',
+    };
+    expect(judge([change(40, comment, { old: uses, new: uses })]).verdict).toBe('permitted');
+    // The same, where the page's list is an object of its own that this step wrote as well.
+    const listed = [edge(90, '[1]'), edge(90, '[2]/Parent', [44])];
+    const inPage = edge(3, 'Annots');
+    const step = judge([
+      change(40, comment, { old: listed, new: listed }),
+      change(
+        90,
+        { old: '[21 0 R 40 0 R 44 0 R]', new: '[21 0 R 40 0 R 44 0 R 45 0 R]' },
+        { old: [inPage], new: [inPage] },
+      ),
+      change(45, { old: null, new: '<</Subtype /Circle>>' }, { new: [edge(90, '[3]')] }),
+    ]);
+    expect(forbidden(step)).toEqual([]);
+    expect(step.verdict).toBe('permitted');
+  });
+});
+
+describe('evaluateStep: a signature field added under a lock (fixtures `signature-later-changes`)', () => {
+  /** `Seal` is added and signed after signature 0, which locks `lock`. */
+  function sealed(lock: Signature['fieldMdp'], written = true) {
+    const first = signature(0, 30, { fieldMdp: lock });
+    const before = structure({ signatures: [first] });
+    const after = structure({
+      fields: [
+        ...before.fields,
+        { objectNumber: 60, name: 'Seal', kind: 'signature', widgets: [60] },
+      ],
+      signatures: [
+        first,
+        ...(written ? [signature(1, 60, { fieldName: 'Seal', revisionIndex: 2 })] : []),
+      ],
+    });
+    const annots = written ? '[21 0 R 60 0 R]' : '[21 0 R]';
+    const changes = [
+      change(
+        10,
+        { old: '<</Fields [20 0 R 30 0 R]>>', new: '<</Fields [20 0 R 30 0 R 60 0 R]>>' },
+        { old: [edge(1, 'AcroForm')], new: [edge(1, 'AcroForm')] },
+      ),
+      ...(written
+        ? [
+            change(
+              3,
+              { old: '<</Annots [21 0 R]>>', new: `<</Annots ${annots}>>` },
+              { old: [edge(2, 'Kids/[0]')], new: [edge(2, 'Kids/[0]')] },
+            ),
+            change(
+              60,
+              { old: null, new: '<</FT /Sig/Subtype /Widget/T (Seal)/V 61 0 R>>' },
+              { new: [edge(10, 'Fields/[2]'), edge(3, 'Annots/[1]')] },
+            ),
+            change(61, { old: null, new: '<</Type /Sig>>' }, { new: [edge(60, 'V')] }),
+          ]
+        : []),
+    ];
+    return evaluateStep({ older: 1, newer: 2, changes, before, after });
+  }
+
+  test.each([
+    [{ action: 'all' as const, fields: [] }],
+    [{ action: 'exclude' as const, fields: ['name'] }],
+    [{ action: 'include' as const, fields: ['Seal'] }],
+  ])('%o covers the new field: forbidden, with one cause', (lock) => {
+    const step = sealed(lock);
+    expect(step.verdict).toBe('forbidden');
+    expect(step.findings.filter((f) => f.verdict !== 'permitted')).toEqual([
+      expect.objectContaining({ rule: 'field-lock', verdict: 'forbidden', objectNumber: 60 }),
+    ]);
+  });
+
+  test.each([
+    [{ action: 'exclude' as const, fields: ['Seal'] }],
+    [{ action: 'include' as const, fields: ['name'] }],
+  ])('%o does not cover it: permitted', (lock) => {
+    expect(sealed(lock).verdict).toBe('permitted');
+  });
+
+  test('an object the signed revision held becomes a field: forbidden, though nothing wrote it', () => {
+    expect(sealed({ action: 'include', fields: ['name'] }, false).verdict).toBe('permitted');
+    const step = sealed({ action: 'all', fields: [] }, false);
+    expect(step.verdict).toBe('forbidden');
+    expect(step.findings.find((f) => f.verdict === 'forbidden')).toMatchObject({
+      rule: 'field-lock',
+      objectNumber: 60,
+    });
+  });
+});
+
 describe('restrictionsFor: a document timestamp after a certification that allows no changes', () => {
   const timestamp = signature(1, 31, {
     kind: 'timestamp',
