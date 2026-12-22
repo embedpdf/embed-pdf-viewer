@@ -152,6 +152,7 @@ export function annotationHarness(options: AnnotationHarnessOptions = {}) {
     hasTool: () => false,
     getActiveTool: () => ({ id: activeToolId, cursor: 'default', enables: new Set<string>() }),
     getActiveToolId: () => activeToolId,
+    getDefaultToolId: () => 'pointer',
     onToolChanged: toolChanged.on,
   };
 
