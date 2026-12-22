@@ -37,8 +37,13 @@ import type {
  * Version 7 recognizes equivalent catalog and resource dictionaries and the
  * extension declaration accompanying a document timestamp. Version 8 checks
  * their original revision when a later update adds validation data.
+ *
+ * Version 9 adds the Acrobat observations in `fixtures/signature-later-changes`.
+ * A lock covers the names of signature fields that are added later. An object a
+ * comment points at is judged as part of the comment only when nothing else
+ * uses it: a page is not its own comment's.
  */
-export const SIGNATURE_POLICY_VERSION = 8;
+export const SIGNATURE_POLICY_VERSION = 9;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted

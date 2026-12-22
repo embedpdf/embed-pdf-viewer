@@ -1,0 +1,354 @@
+{
+  "schemaVersion": 1,
+  "observer": {
+    "application": "Adobe Acrobat Pro",
+    "build": "26.003.22210",
+    "os": "macOS",
+    "observedAt": "2026-12-22",
+    "method": "Acrobat JavaScript: signatureValidate(), signatureInfo(). The test roots were trusted for signed and certified documents.",
+    "status": {
+      "4": "valid and trusted",
+      "2": "invalid"
+    }
+  },
+  "cases": [
+    {
+      "file": "lock-all+timestamp.pdf",
+      "sha256": "29622a779ee2b85423f6506c8e9b6cdad73a16fed7145634efb531b804c4ff6c",
+      "byteLength": 30801,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field. Then pyHanko added a document timestamp.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "Timestamp-0f6a91c7-4c72-4c4c-bbae-7f4fb1def03c",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Timestamp Authority. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all+invisible-seal.pdf",
+      "sha256": "880027757e8894dd807136efb00fa5bf11bd0d7612533004ed5cfc7059c7948c",
+      "byteLength": 29843,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field. Then pyHanko signed in a new field without a box.",
+      "signatures": [
+        {
+          "field": "Seal",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all+visible-signature.pdf",
+      "sha256": "5e29f2bf5d73390255155f671bb06f38bd48569d475591725fc090e4a875be38",
+      "byteLength": 31435,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field. Then pyHanko signed in a new field with a box.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "Visible",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all+existing-field.pdf",
+      "sha256": "810848288cd5b5834f3376be0bc4a0cbc58cee20921db2199f4ea736b56ecbef",
+      "byteLength": 31102,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field. Then pyHanko signed in the field that was already there.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureTwo",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all+validation-data.pdf",
+      "sha256": "c87964a9eccd3b6dc8e0856c8d49f8de0abd2d3ca458daa219431cc0441f69f2",
+      "byteLength": 44351,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field, and timestamped. Then EmbedPDF added validation data, and no field.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "pyhanko-lock-all+timestamp.pdf",
+      "sha256": "b836c16726fdf3f555a3a41b281270440fbee34bf3eb4cc11a48866f44311f19",
+      "byteLength": 30207,
+      "made": "The compatibility corpus's document, signed by pyHanko with a lock on every field. Then pyHanko added a document timestamp.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "Timestamp-1f3eafa8-d3d1-4e45-886c-74dd7c865c63",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Timestamp Authority. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all-but-another+seal.pdf",
+      "sha256": "05f18d243f4b96bafd9358db5b1ff4cab08e64a89814c81c7a632194cd11c6e3",
+      "byteLength": 29678,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field but \"ValueOne\". Then pyHanko signed in the new field \"Seal\".",
+      "signatures": [
+        {
+          "field": "Seal",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-all-but-the-seal+seal.pdf",
+      "sha256": "6986b02484cf74844361dd85e1fd136f4e44716d203df34a79b89eee88be4de9",
+      "byteLength": 29877,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on every field but \"Seal\", which was not there yet. Then pyHanko signed in the new field \"Seal\".",
+      "signatures": [
+        {
+          "field": "Seal",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-the-seal+seal.pdf",
+      "sha256": "5903b4639b14ff751941ab920e1d713c71ba221a6156ba127b24235a34a0dbfa",
+      "byteLength": 29286,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on \"Seal\" alone, which was not there yet. Then pyHanko signed in the new field \"Seal\".",
+      "signatures": [
+        {
+          "field": "Seal",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "lock-another+seal.pdf",
+      "sha256": "06aa0a992ccc05bf42c97e342571e64f7288e004564b13aedb7a21860fe4874b",
+      "byteLength": 29499,
+      "made": "The compatibility corpus's document, signed by EmbedPDF with a lock on \"ValueOne\" alone. Then pyHanko signed in the new field \"Seal\".",
+      "signatures": [
+        {
+          "field": "Seal",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+seal.pdf",
+      "sha256": "6be1659db0f3437b2695de9052a4fcaa660f2ba552dad655bd3925c78a2ead7c",
+      "byteLength": 37901,
+      "made": "The compatibility corpus's document, certified by EmbedPDF for form filling (P=2). Then EmbedPDF signed in a new field without a box.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The document has not been modified since this signature was applied. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+seal+long-term.pdf",
+      "sha256": "1081ac0a4066c2a17918fcc82bd3596f65b23b8d83c3404e7f6a255a42f3a581",
+      "byteLength": 94692,
+      "made": "The compatibility corpus's document, certified by EmbedPDF for form filling (P=2). Then EmbedPDF signed in a new field without a box, and added validation data and a document timestamp.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is valid."
+        },
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity is valid."
+        },
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Timestamp Authority. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+long-term.pdf",
+      "sha256": "4779d7c65a0379d666da37205cd3de0f81e600452d3822ce92f254c8ed4f11a5",
+      "byteLength": 60995,
+      "made": "The compatibility corpus's document, certified by EmbedPDF for form filling (P=2). Then validation data and a document timestamp by EmbedPDF.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity is valid."
+        },
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Timestamp Authority. The document has not been modified since this signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+moved-field.pdf",
+      "sha256": "a80a1dd40a46dfb2629f073f2d6dd7566fc7d1b276ea7abf6c8ca78c14ad0645",
+      "byteLength": 21012,
+      "made": "The compatibility corpus's document, certified by EmbedPDF for form filling (P=2). Then a field moved.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Document certification is INVALID. The Document has been altered or corrupted since the Certification was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "comment+page-rotated.pdf",
+      "sha256": "495c95cdb6b06b3a0ed656b1992e984765fde4e84cae5e2fb6f8a05f71807635",
+      "byteLength": 20728,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). Then its page, which has a comment, was rotated.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "no-comment+page-rotated.pdf",
+      "sha256": "749acdd7895827ff1dd08b917b1d0d131b93f00575058b1e41194123378faaa9",
+      "byteLength": 20714,
+      "made": "The same document without the comment, signed and then rotated.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "comment+page-cropped.pdf",
+      "sha256": "ea3c3802237544f358c76033a6279566732c5861b9dedd97f2c5fda32261e4c7",
+      "byteLength": 20741,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). Then its page, which has a comment, was cropped.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "comment+page-content-swapped.pdf",
+      "sha256": "e030b371e4ea418ce79d9516f6433ae9dd951d31362a10ed330602da7222c767",
+      "byteLength": 20884,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). Its page has a comment. Then the page was pointed at another content stream that was already in the file.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "drawn-comment+page-font-changed.pdf",
+      "sha256": "e82ae1ced9a3ed636f00d586ec9edd5fd236a92c8840cc359848781c177691e3",
+      "byteLength": 20824,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). The comment draws text in the font the page uses. Then that font became another one.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "comment+page-font-changed-and-listed.pdf",
+      "sha256": "4c8ab160725c1f63b02162dd58714795f9bc15955fad1b7be6faec69a258c51b",
+      "byteLength": 20813,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). Then the page's font became another one, and the page listed it among its annotations.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is valid."
+        }
+      ]
+    },
+    {
+      "file": "comment-recoloured.pdf",
+      "sha256": "20885c402d61cfe1e1da35cb0460f6aab6aec5aa7c9d6891860cde31b14b5a89",
+      "byteLength": 20679,
+      "made": "The compatibility corpus's document, signed by pyHanko (approval). Then the comment changed color.",
+      "signatures": [
+        {
+          "field": "SignatureOne",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF PUBLIC TEST KEY ONLY. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is valid."
+        }
+      ]
+    }
+  ]
+}

@@ -1529,28 +1529,50 @@ function ruleAnnotation(ctx: StepContext): void {
     return sub?.t === 'name' && sub.v === 'Widget';
   };
   const holders = annotsHolders(ctx);
-  const annots: ObjectChange[] = [];
-  for (const c of ctx.changes) {
-    if (c.kind !== 'dictionary' || ctx.isIdentical(c)) continue;
-    // Listed by a page: in the array inside the page, or in the page's list
-    // object.
-    const onPage = [...c.usage.old, ...c.usage.new].some(
-      (e) =>
-        (pages.has(e.parent) && e.label.startsWith('Annots/')) ||
-        (holders.has(e.parent) && /^\[\d+\]$/.test(e.label)),
-    );
-    if (onPage && !isWidget(c)) annots.push(c);
-  }
-  if (annots.length === 0) {
-    // Pages whose /Annots changed without a known annotation are judged below.
-  }
+  // From a page's list, which is an array inside the page or an object of its
+  // own: `Annots/[2]` or `[2]` names a comment. A longer path, `Annots/[2]/BS`,
+  // goes on through a comment this step left alone.
+  const pathInList = (e: ObjectReferrer): string | null => {
+    if (holders.has(e.parent)) return e.label;
+    return pages.has(e.parent) && e.label.startsWith('Annots/')
+      ? e.label.slice('Annots/'.length)
+      : null;
+  };
+  const isListed = (e: ObjectReferrer): boolean => /^\[\d+\]$/.test(pathInList(e) ?? '');
+  const isInList = (e: ObjectReferrer): boolean => pathInList(e) !== null;
+  const candidates = ctx.changes.filter(
+    (c) => c.kind === 'dictionary' && !ctx.isIdentical(c) && !isWidget(c),
+  );
+  const listed = new Set(
+    candidates
+      .filter((c) => SIDES.some((side) => c.usage[side].some(isListed)))
+      .map((c) => c.objectNumber),
+  );
+  const roots = new Set([ctx.input.before.root, ctx.input.after.root]);
+  const isCommentUse = (e: ObjectReferrer): boolean =>
+    isInList(e) ||
+    listed.has(e.parent) ||
+    (roots.has(e.parent) && e.label.startsWith('StructTreeRoot/'));
+  // What a comment points at changes with it only when every other use of it
+  // was allowed by its own rule, as in `claimSubtree`. A comment names its
+  // page (`/P`), and may draw in a font the page draws in: those stay the
+  // page's (fixtures `signature-later-changes`). An object whose every use is
+  // explained already, a page that gained a signature field, is not asked again.
+  const changesWithComment = (c: ObjectChange): boolean =>
+    SIDES.some((side) => c.usage[side].some((e) => isInList(e) && !ctx.isClaimed(c, side, e))) &&
+    SIDES.every((side) => c.usage[side].every((e) => isCommentUse(e) || ctx.isAllowed(c, side, e)));
+  const annots = candidates.filter((c) => listed.has(c.objectNumber) || changesWithComment(c));
   if (!ctx.allows('annotate')) {
     for (const c of annots) ctx.forbidden(c, rule, `annotation change under level '${ctx.level}'`);
     return;
   }
   const parents = new Set<number>();
   for (const c of annots) {
-    ctx.claimAll(c, rule);
+    // Only as a comment: listing an object among the comments explains none
+    // of its other uses.
+    for (const side of SIDES) {
+      for (const e of c.usage[side]) if (isCommentUse(e)) ctx.claimEdge(c, side, e, rule);
+    }
     ctx.permitted(c, rule, `${c.change} annotation`);
     parents.add(c.objectNumber);
   }
@@ -1621,11 +1643,33 @@ function ruleAnnotation(ctx: StepContext): void {
   }
 }
 
+/**
+ * The fields a signature locked: nothing about one may change, and no
+ * signature field may be added under a name the lock covers. A lock on every
+ * field so also ends signing and document timestamps, which each need a field.
+ * Validation data needs none. Acrobat reports the locking signature as invalid
+ * for a new field of either kind, with a box or without, under "all",
+ * "include" and "exclude", and keeps it valid for a name outside the lock
+ * (fixtures `signature-later-changes`).
+ */
 function ruleFieldLock(ctx: StepContext): void {
   if (ctx.locks.length === 0) return;
-  const lockedFields = ctx.input.before.fields.filter((f) =>
-    ctx.locks.some((l) => lockCovers(l.spec, f.name)),
-  );
+  const isLocked = (f: RevisionField) => ctx.locks.some((l) => lockCovers(l.spec, f.name));
+  for (const n of newSignatureFields(ctx)) {
+    const field = ctx.after.fieldByObj.get(n)!;
+    if (!isLocked(field)) continue;
+    const detail = `signature field "${field.name}" was added, and a signature locks that name`;
+    const c = ctx.byNum.get(n);
+    if (c) {
+      ctx.locked.add(n);
+      ctx.forbidden(c, 'field-lock', detail);
+    } else {
+      // An object the signed revision already held became a field: the form
+      // gained it, and nothing wrote it.
+      ctx.findings.push({ rule: 'field-lock', verdict: 'forbidden', objectNumber: n, detail });
+    }
+  }
+  const lockedFields = ctx.input.before.fields.filter(isLocked);
   const lockedObjects = new Set<number>();
   for (const f of lockedFields) {
     lockedObjects.add(f.objectNumber);
