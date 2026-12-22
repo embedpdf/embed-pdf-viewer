@@ -31,6 +31,7 @@ import {
   scratchPath,
 } from './internal/candidateStore';
 import { DrawingIndex } from '../../document-session/DrawingIndex';
+import { acquireFormModel } from '../forms/internal/formModelCache';
 import { bakeWidgetAppearance } from './internal/appearance';
 import { assertSealedSignature, type SealExpectation } from './internal/sealCheck';
 import { createSigningField } from './internal/signingField';
@@ -227,11 +228,8 @@ export class SignatureMutator {
 
       const made = field
         ? null
-        : createSigningField(
-            this.runtime,
-            candidate.docPtr,
-            kind,
-            new Set(signatures.map((signature) => signature.fieldName)),
+        : createSigningField(this.runtime, candidate.docPtr, kind, () =>
+            this.runtime.fn.EPDFForm_CountFields(acquireFormModel(this.runtime, this.session)),
           );
       if (made) assertNotLocked(signatures, made.name);
       const fieldObjectNumber = field ? field.fieldObjectNumber : made!.fieldObjectNumber;

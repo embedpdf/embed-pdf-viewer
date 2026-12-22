@@ -15,8 +15,11 @@ const NAME_PREFIX: Record<SignatureKind, string> = {
   signature: 'Signature',
   timestamp: 'Timestamp',
 };
-/** How many names the document may refuse before giving up. */
-const MAX_REFUSED_NAMES = 64;
+/**
+ * How many names are tried before the document's fields are counted, and beyond that count: an
+ * empty group holds a name and is no field.
+ */
+const SPARE_NAMES = 64;
 
 /**
  * Make the field a signing with no field of its own goes in, on `docPtr`: a signature field with
@@ -24,8 +27,9 @@ const MAX_REFUSED_NAMES = 64;
  * locked. That is how Acrobat and pyHanko make the field of a document timestamp: it shows
  * nowhere and nothing can move it.
  *
- * `taken` holds the names of the signature fields already there. They are passed over: a form
- * may have any number of fields named `Signature1`, `Signature2` and so on.
+ * A name is taken by a field, or by a group of fields (`Signature1.date`), and each is refused.
+ * One field takes one name at most, so a form with `fieldCount()` fields has a free one within
+ * as many tries. Counting reads the whole form, so it is asked for only when that is needed.
  *
  * It is written straight to the document it is given, which is a signing candidate: the live
  * document gets the field when the signing completes, in the same revision as the signature.
@@ -34,12 +38,11 @@ export function createSigningField(
   runtime: PdfRuntimeModule,
   docPtr: Ptr,
   kind: SignatureKind,
-  taken: ReadonlySet<string>,
+  fieldCount: () => number,
 ): { fieldObjectNumber: number; name: string } {
   const { fn, mem } = runtime;
-  for (let number = 1, refused = 0; refused < MAX_REFUSED_NAMES; number++) {
+  for (let number = 1; number <= SPARE_NAMES || number <= fieldCount() + SPARE_NAMES; number++) {
     const name = `${NAME_PREFIX[kind]}${number}`;
-    if (taken.has(name)) continue;
     const namePtr = mem.writeU16String(name);
     let fieldObjectNumber: number;
     try {
@@ -48,10 +51,7 @@ export function createSigningField(
     } finally {
       mem.free(namePtr);
     }
-    if (fieldObjectNumber <= 0) {
-      refused++;
-      continue;
-    }
+    if (fieldObjectNumber <= 0) continue;
 
     const annotPtr = fn.EPDFPage_CreateAnnotRaw(docPtr, 0, WIDGET_SUBTYPE, 0);
     if (annotPtr === NULL_PTR) {
@@ -82,7 +82,7 @@ export function createSigningField(
   }
   throw new EngineError(
     EngineErrorCode.SignatureRefused,
-    `the engine could not make a field for the ${kind}: the document refused ${MAX_REFUSED_NAMES} names for it`,
+    `the engine could not make a field for the ${kind}: the document refused every name for it`,
   );
 }
 

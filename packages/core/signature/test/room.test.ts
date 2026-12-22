@@ -95,20 +95,27 @@ describe('the room a raw key is measured for', () => {
         const size = cms.byteLength;
         const longest = size + shortOfLongest(cms, key);
         expect(
-          refusalOf({ key: signer, profile: 'cades-b', contentsSizeBytes: longest - 1 }),
+          refusalOf({
+            key: signer,
+            claims: null,
+            profile: 'cades-b',
+            contentsSizeBytes: longest - 1,
+          }),
         ).toMatchObject({
           code: EngineErrorCode.SignatureRefused,
           details: { reason: 'too-large' },
         });
-        expect(roomFor({ key: signer, profile: 'cades-b', contentsSizeBytes: longest })).toBe(
-          longest,
-        );
+        expect(
+          roomFor({ key: signer, claims: null, profile: 'cades-b', contentsSizeBytes: longest }),
+        ).toBe(longest);
 
         // Small chains keep the defaults: the engine's, and 16384 with an authority.
         expect(size + 10240 + 64).toBeLessThanOrEqual(16384);
-        expect(roomFor({ key: signer, profile: 'cades-b' })).toBeUndefined();
+        expect(roomFor({ key: signer, claims: null, profile: 'cades-b' })).toBeUndefined();
         const timestampAuthority: CmsSigner = { kind: 'cms', sign: vi.fn() };
-        expect(roomFor({ key: signer, profile: 'cades-b', timestampAuthority })).toBe(16384);
+        expect(roomFor({ key: signer, claims: null, profile: 'cades-b', timestampAuthority })).toBe(
+          16384,
+        );
       }
     }, 60_000);
   }
@@ -117,15 +124,15 @@ describe('the room a raw key is measured for', () => {
     const signer = await chainOf(4, undefined, 2500);
     const size = await cmsSizeOf(signer);
     expect(size).toBeGreaterThan(8192);
-    expect(roomFor({ key: signer, profile: 'cades-b' })).toBe(roundedUp(size));
+    expect(roomFor({ key: signer, claims: null, profile: 'cades-b' })).toBe(roundedUp(size));
     const authority: CmsSigner = { kind: 'cms', sign: vi.fn() };
-    expect(roomFor({ key: signer, profile: 'cades-b', timestampAuthority: authority })).toBe(
-      roundedUp(size + 10240 + 64),
-    );
+    expect(
+      roomFor({ key: signer, claims: null, profile: 'cades-b', timestampAuthority: authority }),
+    ).toBe(roundedUp(size + 10240 + 64));
     const declaring = { ...authority, maxCmsBytes: 3000 };
-    expect(roomFor({ key: signer, profile: 'cades-b', timestampAuthority: declaring })).toBe(
-      roundedUp(size + 3000 + 64),
-    );
+    expect(
+      roomFor({ key: signer, claims: null, profile: 'cades-b', timestampAuthority: declaring }),
+    ).toBe(roundedUp(size + 3000 + 64));
     expect(authority.sign).not.toHaveBeenCalled();
   }, 60_000);
 
@@ -139,11 +146,16 @@ describe('the room a raw key is measured for', () => {
       signingTime: new Date().toISOString(),
     });
     expect(
-      refusalOf({ key: signer, profile: 'pkcs7', contentsSizeBytes: cms.byteLength - 1 }),
+      refusalOf({
+        key: signer,
+        claims: null,
+        profile: 'pkcs7',
+        contentsSizeBytes: cms.byteLength - 1,
+      }),
     ).toMatchObject({ details: { reason: 'too-large' } });
-    expect(roomFor({ key: signer, profile: 'pkcs7', contentsSizeBytes: cms.byteLength })).toBe(
-      cms.byteLength,
-    );
+    expect(
+      roomFor({ key: signer, claims: null, profile: 'pkcs7', contentsSizeBytes: cms.byteLength }),
+    ).toBe(cms.byteLength);
   });
 });
 

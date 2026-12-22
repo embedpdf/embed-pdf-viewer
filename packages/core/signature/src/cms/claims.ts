@@ -17,6 +17,7 @@ import { derProblem } from './der';
 import { CmsError } from './error';
 import { OID } from './oids';
 import { childrenOf, concat, derOrder, encodeElement, readElement } from './splice';
+import { decodeText, TEXT_ENCODINGS } from './text';
 
 /** One fact the holder of a key states inside a signature: what kind it is, and its value or values. */
 export interface ClaimedAttribute {
@@ -99,25 +100,11 @@ export function claimedBytes(oid: string, bytes: Uint8Array): ClaimedAttribute {
   return { oid, values: [encodeElement(OCTET_STRING, bytes)] };
 }
 
-/** The encodings of the ASN.1 texts, by their tag. */
-const TEXT_ENCODINGS: Readonly<Record<number, 'ascii' | 'utf-8' | 'utf-16be'>> = {
-  [UTF8_STRING]: 'utf-8',
-  // NumericString, PrintableString, IA5String and VisibleString.
-  0x12: 'ascii',
-  0x13: 'ascii',
-  [IA5_STRING]: 'ascii',
-  0x1a: 'ascii',
-  // BMPString.
-  0x1e: 'utf-16be',
-};
-
 /** The text a fact states, or `null` when it doesn't state exactly one text. */
 export function claimedTextOf(attribute: ClaimedAttribute): string | null {
   const value = onlyValueOf(attribute);
   const encoding = value && TEXT_ENCODINGS[value.tag];
-  if (!encoding) return null;
-  if (encoding === 'ascii' && value.content.some((octet) => octet > 0x7f)) return null;
-  return decodeText(encoding === 'ascii' ? 'utf-8' : encoding, value.content);
+  return encoding ? decodeText(encoding, value.content) : null;
 }
 
 /** The bytes a fact states, or `null` when it doesn't state exactly one value of bytes. */
@@ -138,15 +125,6 @@ function onlyValueOf(attribute: ClaimedAttribute): { tag: number; content: Uint8
   } catch (error) {
     if (error instanceof CmsError) return null;
     throw error;
-  }
-}
-
-/** `null` for bytes that aren't this encoding. A byte order mark is part of the text. */
-function decodeText(encoding: 'utf-8' | 'utf-16be', bytes: Uint8Array): string | null {
-  try {
-    return new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return null;
   }
 }
 
@@ -260,13 +238,13 @@ function objectIdentifier(oid: string, field: string): Uint8Array {
     ? oid.split('.').map(BigInt)
     : [];
   // Under the roots 0 and 1 the second number goes up to 39: the two share the first octets.
-  if (root === undefined || second === undefined || (root < 2n && second > 39n)) {
+  if (root === undefined || second === undefined || (root < BigInt(2) && second > BigInt(39))) {
     throw invalid(`'${oid}' is not an object identifier such as '1.2.840.113549.1.9.1'`, field);
   }
-  const octets = [root * 40n + second, ...rest].flatMap((number) => {
-    const groups = [Number(number & 0x7fn)];
-    for (let left = number >> 7n; left > 0n; left >>= 7n) {
-      groups.unshift(Number(left & 0x7fn) | 0x80);
+  const octets = [root * BigInt(40) + second, ...rest].flatMap((number) => {
+    const groups = [Number(number & BigInt(0x7f))];
+    for (let left = number >> BigInt(7); left > BigInt(0); left >>= BigInt(7)) {
+      groups.unshift(Number(left & BigInt(0x7f)) | 0x80);
     }
     return groups;
   });
@@ -279,20 +257,20 @@ function dottedIdentifier(content: Uint8Array): string {
   const malformed = () => new CmsError('malformed', 'an object identifier is not one');
   if (content.byteLength > LONGEST_IDENTIFIER) throw malformed();
   const numbers: bigint[] = [];
-  let number = 0n;
+  let number = BigInt(0);
   let started = false;
   for (const octet of content) {
     // A number that starts with an empty group of bits has a shorter form.
     if (!started && octet === 0x80) throw malformed();
-    number = (number << 7n) | BigInt(octet & 0x7f);
+    number = (number << BigInt(7)) | BigInt(octet & 0x7f);
     started = (octet & 0x80) !== 0;
     if (!started) {
       numbers.push(number);
-      number = 0n;
+      number = BigInt(0);
     }
   }
   const [first, ...rest] = numbers;
   if (started || first === undefined) throw malformed();
-  const root = first < 80n ? first / 40n : 2n;
-  return [root, first - root * 40n, ...rest].join('.');
+  const root = first < BigInt(80) ? first / BigInt(40) : BigInt(2);
+  return [root, first - root * BigInt(40), ...rest].join('.');
 }

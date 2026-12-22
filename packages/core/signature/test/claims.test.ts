@@ -17,9 +17,11 @@ import {
   createTestCertificateAuthority,
   createTestTimestampAuthority,
   EMAIL_ADDRESS_OID,
+  parseDetachedCms,
   remoteSigner,
   sign,
   validateSignatures,
+  type ClaimedAttribute,
   type RawSigner,
   type SignerPort,
   type TestCertificateAuthority,
@@ -145,6 +147,59 @@ describe('facts stated inside a signature', () => {
       expect(keySigns).not.toHaveBeenCalled();
       expect((await doc.signatures.list()).signatures[0]!.signed).toBe(false);
     });
+  });
+
+  test('are the ones given when the signing started, whatever happens to them after', async () => {
+    const alice = () => claimedEmailAddress('alice@example.com');
+    const bob = () => claimedEmailAddress('bob@example.com');
+    type Changeable = { claimedAttributes: ClaimedAttribute[] };
+    const changes: Record<string, (key: Changeable) => void> = {
+      'another list': (key) => void (key.claimedAttributes = [bob()]),
+      'another claim in the list': (key) => void (key.claimedAttributes[0] = bob()),
+      'other bytes in a value': (key) =>
+        void key.claimedAttributes[0]!.values[0]!.set(new TextEncoder().encode('mallo'), 2),
+      'an empty list': (key) => void (key.claimedAttributes.length = 0),
+      'a claim that cannot be written': (key) =>
+        void (key.claimedAttributes[0] = { oid: 'x', values: [] }),
+    };
+    for (const [what, change] of Object.entries(changes)) {
+      await withDocument(async (doc) => {
+        const key = { ...signer, claimedAttributes: [alice()] };
+        const signing = sign(doc, { field, key });
+        change(key);
+        await signing;
+        const [signature] = await validateSignatures(doc, { trust });
+        expect(signature!.cms!.claimedAttributes, what).toEqual([alice()]);
+      });
+      await withDocument(async (doc) => {
+        const key = { ...signer, claimedAttributes: [alice()] };
+        await sign(doc, { field, key, afterPrepare: () => change(key) });
+        const [signature] = await validateSignatures(doc, { trust });
+        expect(signature!.cms!.claimedAttributes, `${what}, once prepared`).toEqual([alice()]);
+      });
+      const key = { ...signer, claimedAttributes: [alice()] };
+      const building = buildDetachedCms({
+        digest: new Uint8Array(32),
+        hash: signer.hash,
+        profile: 'cades-b',
+        signer: key,
+      });
+      change(key);
+      expect(parseDetachedCms(await building).claimedAttributes, what).toEqual([alice()]);
+    }
+  });
+
+  test('do not mix when one key signs two documents at once', async () => {
+    const key: { -readonly [K in keyof RawSigner]: RawSigner[K] } = { ...signer };
+    const signedFor = (email: string) =>
+      withDocument(async (doc) => {
+        key.claimedAttributes = [claimedEmailAddress(email)];
+        await sign(doc, { field, key });
+        const [signature] = await validateSignatures(doc, { trust });
+        return signature!.cms!.claimedAttributes.map(claimedTextOf);
+      });
+    const emails = ['alice@example.com', 'bob@example.com', 'carol@example.com'];
+    expect(await Promise.all(emails.map(signedFor))).toEqual(emails.map((email) => [email]));
   });
 
   test('can be stated by a server that builds the signature from the digest alone', async () => {

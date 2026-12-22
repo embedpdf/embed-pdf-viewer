@@ -215,6 +215,11 @@ describe('what is refused', () => {
     ['an integer with a spare byte', '02020001'],
     ['a set out of order', '3106040102040101'],
     ['a text built of parts', '2c030c0161'],
+    ['a text that is not UTF-8', '0c01ff'],
+    ['such a text inside a sequence', '30030c01ff'],
+    ['an object identifier of no bytes', '0600'],
+    ['a time that is not one', '170141'],
+    ['a type nobody checks', '140141'],
   ])('a value that is not one DER element: %s', async (_, bytes) => {
     const claim = { oid: UUID_OID, values: [value, new Uint8Array(Buffer.from(bytes, 'hex'))] };
     expect(await refusedField(() => cmsWith([claim]))).toBe('claimedAttributes[0].values[1]');

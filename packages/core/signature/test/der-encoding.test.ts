@@ -50,6 +50,85 @@ describe('the strict reader of DER', () => {
     expect(problemOf(0x04, 0x02, 0x61)).toMatch(/past the end/);
   });
 
+  const problemOfHex = (hex: string) => derProblem(new Uint8Array(Buffer.from(hex, 'hex')));
+  const text = (type: number, value: string) =>
+    problemOf(type, value.length, ...[...value].map((character) => character.charCodeAt(0)));
+
+  test.each([
+    ['a bit string of no bits', '030100'],
+    ['a bit string with 4 unused bits', '030204f0'],
+    ['an octet string of any bytes', '0402ff00'],
+    ['a null', '0500'],
+    ['an object identifier', '06032a8148'],
+    ['an enumerated value', '0a0101'],
+    ['a UTF-8 text', '0c02c3ab'],
+    ['a relative object identifier', '0d028148'],
+    ['a BMP text', '1e020041'],
+    ['a value under a tag of its own', '800141'],
+  ])('takes %s', (_, hex) => {
+    expect(problemOfHex(hex)).toBeNull();
+  });
+
+  test.each([
+    ['a bit string of no bytes', '0300', /count of unused bits/],
+    ['a bit string with 8 unused bits', '03020800', /count of unused bits/],
+    ['a bit string with unused bits of nothing', '030101', /count of unused bits/],
+    ['a bit string with an unused bit that is set', '030204ff', /unused bit that is set/],
+    ['a null with content', '050100', /null with content/],
+    ['an integer of no bytes', '0200', /integer of no bytes/],
+    ['an object identifier of no bytes', '0600', /identifier of no bytes/],
+    ['an object identifier that stops early', '06022a81', /stops inside a number/],
+    ['an object identifier with a spare byte', '06032a8001', /spare leading byte/],
+    ['a relative object identifier of no bytes', '0d00', /identifier of no bytes/],
+    ['an enumerated value of no bytes', '0a00', /integer of no bytes/],
+    ['an enumerated value with a spare byte', '0a020001', /spare leading byte/],
+    ['a text that is not UTF-8', '0c01ff', /no text of universal type 12/],
+    ['half of a surrogate pair in UTF-8', '0c03eda080', /no text of universal type 12/],
+    ['an IA5 text beyond ASCII', '160180', /no text of universal type 22/],
+    ['a BMP text of an odd number of bytes', '1e0141', /no text of universal type 30/],
+    ['half of a surrogate pair in a BMP text', '1e02d800', /no text of universal type 30/],
+    ['the end of contents', '0000', /universal type 0, which has no rule/],
+    ['a real', '0901ff', /universal type 9, which has no rule/],
+    ['a teletex text', '140141', /universal type 20, which has no rule/],
+    ['an external value built of members', '2803020101', /type 8 built of parts/],
+    ['a tag with a spare byte', '9f802200', /tag with a spare leading byte/],
+  ])('refuses %s', (_, hex, problem) => {
+    expect(problemOfHex(hex)).toMatch(problem);
+  });
+
+  test('a text holds the characters of its type only', () => {
+    expect(text(0x12, '0123 456')).toBeNull();
+    expect(text(0x12, '12a')).toMatch(/universal type 18/);
+    expect(text(0x13, "Ada (O'Neil), +1.5/2-3: ok=?")).toBeNull();
+    expect(text(0x13, 'ada@example.com')).toMatch(/universal type 19/);
+    expect(text(0x1a, 'ada@example.com ~')).toBeNull();
+    expect(text(0x1a, 'a\tb')).toMatch(/universal type 26/);
+    expect(text(0x16, 'ada@example.com\t')).toBeNull();
+  });
+
+  test('a time is one that exists, to the second and in UTC', () => {
+    for (const right of ['261222235959Z', '240229000000Z', '500101000000Z']) {
+      expect(text(0x17, right), right).toBeNull();
+    }
+    for (const right of ['20261222235959Z', '19000228000000Z', '20261222235959.5Z']) {
+      expect(text(0x18, right), right).toBeNull();
+    }
+    for (const wrong of [
+      ...['', 'A', '2612222359Z', '261222235959', '261222235959+0100'],
+      ...['261322000000Z', '260230000000Z', '261222240000Z', '261222236000Z', '261222235960Z'],
+    ]) {
+      expect(text(0x17, wrong), wrong).toMatch(/time that is not one/);
+    }
+    for (const wrong of [
+      '19000229000000Z',
+      '20261222235959.50Z',
+      '20261222235959.Z',
+      '261222235959Z',
+    ]) {
+      expect(text(0x18, wrong), wrong).toMatch(/time that is not one/);
+    }
+  });
+
   test('refuses what PKI.js makes of a content handed to its constructor', () => {
     const content = new pkijs.EncapsulatedContentInfo({
       eContentType: OID.tstInfo,

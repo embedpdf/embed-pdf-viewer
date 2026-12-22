@@ -794,8 +794,8 @@ await sign(doc, {
 - **They need `'ETSI.CAdES.detached'`,** the default `subFilter`.
 
 A fact that can't be written fails with `InvalidArg`, before anything is prepared or signed: an
-OID that isn't one, the same OID twice, an empty text or no bytes, or an email address outside
-ASCII.
+OID that isn't one, the same OID twice, an empty text or no bytes, an email address outside
+ASCII, or a value of your own that isn't DER.
 
 They are written as the claimed attributes of `signer-attributes-v2` (ETSI EN 319 122-1
 §5.2.6.1), in the order you give them. For a type the helpers don't have, pass

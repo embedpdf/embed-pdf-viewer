@@ -887,12 +887,16 @@ function runSigningTests(
     if (!supported()) return;
     const doc = await openLocal(engineOf(), opts, fx());
     try {
-      await doc.forms.create({ kind: 'text', name: 'Signature1' });
-      for (let number = 2; number <= 70; number++) {
-        await doc.forms.create({ kind: 'signature', name: `Signature${number}` });
+      // By fields of any kind, and by a group of fields that has no field of that name itself.
+      for (let number = 1; number <= 130; number++) {
+        await doc.forms.create(
+          number % 10 === 0
+            ? { kind: 'signature', name: `Signature${number}` }
+            : { kind: 'text', name: `Signature${number}${number % 2 === 0 ? '.date' : ''}` },
+        );
       }
       const prepared = await doc.signatures.prepare({});
-      expect(prepared.field).toEqual({ kind: 'fqn', name: 'Signature71' });
+      expect(prepared.field).toEqual({ kind: 'fqn', name: 'Signature131' });
       await doc.signatures.cancel(prepared.signingId);
     } finally {
       await doc.close();

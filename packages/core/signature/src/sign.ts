@@ -7,10 +7,11 @@ import type {
   SignaturePrepared,
   SignatureSubFilter,
 } from '@embedpdf/engine-core/runtime';
+import type * as pkijs from 'pkijs';
 
 import { attachSignatureTimestamp, requireTrustedAuthority } from './cms/attach';
 import {
-  buildDetachedCms,
+  buildCmsStating,
   claimsAttribute,
   type RawSigner,
   type SignatureProfile,
@@ -136,9 +137,10 @@ export async function sign(
   assertTimestampOptions(timestamp, timestampAuthority, timestampTrust);
   const subFilter = timestamp ? 'ETSI.RFC3161' : (rest.subFilter ?? 'ETSI.CAdES.detached');
   const profile = profileFor(subFilter);
-  assertClaims(key, profile);
+  const claims = claimsOf(key, profile);
   const contentsSizeBytes = roomFor({
     key,
+    claims,
     profile,
     timestampAuthority,
     contentsSizeBytes: rest.contentsSizeBytes,
@@ -151,7 +153,7 @@ export async function sign(
   });
   try {
     await afterPrepare?.(prepared);
-    const cms = await cmsFor(key, prepared, subFilter, profile);
+    const cms = await cmsFor(key, claims, prepared, subFilter, profile);
     return await completePrepared(doc, { prepared, cms, timestampAuthority, timestampTrust });
   } catch (error) {
     await doc.signatures.cancel(prepared.signingId).catch(() => undefined);
@@ -203,15 +205,18 @@ export async function completeSignature(
   }
 }
 
-/** Refuse claims that can't be written, before anything is prepared for them. */
-function assertClaims(key: SignerPort, profile: CompletionProfile): void {
+/**
+ * What a key states in its signature, encoded, or `null` for nothing. Throws `InvalidArg` for
+ * claims it can't state. `sign()` takes them once, before anything is prepared for them, so what
+ * is signed is what was checked.
+ */
+function claimsOf(key: SignerPort, profile: CompletionProfile): pkijs.Attribute | null {
   if (key.kind === 'raw') {
-    if (profile !== 'timestamp') claimsAttribute(key.claimedAttributes, profile);
-    return;
+    return profile === 'timestamp' ? null : claimsAttribute(key.claimedAttributes, profile);
   }
   // The type has no such member; an app that adds one must not find out from a signed file.
   const { claimedAttributes } = key as { claimedAttributes?: RawSigner['claimedAttributes'] };
-  if (!claimedAttributes?.length) return;
+  if (!claimedAttributes?.length) return null;
   throw new EngineError(
     EngineErrorCode.InvalidArg,
     'a CMS key returns a finished signature, so `claimedAttributes` can only be stated where that is built',
@@ -290,6 +295,7 @@ async function completePrepared(
 /** The key's answer for the prepared digest: a service's CMS, or one built here around a raw signature. */
 async function cmsFor(
   key: SignerPort,
+  claims: pkijs.Attribute | null,
   prepared: SignaturePrepared,
   subFilter: SignatureSubFilter | 'ETSI.RFC3161',
   profile: CompletionProfile,
@@ -300,7 +306,7 @@ async function cmsFor(
   if (profile === 'timestamp') {
     throw new EngineError(EngineErrorCode.InvalidArg, 'a raw key cannot make a timestamp token');
   }
-  return buildDetachedCms({
+  return buildCmsStating(claims, {
     digest: prepared.digest,
     hash: prepared.algorithm,
     profile,
