@@ -9,6 +9,8 @@ export const OID = {
   /** ESS signing-certificate: binds the signer's certificate by its SHA-1 hash (RFC 2634). */
   signingCertificate: '1.2.840.113549.1.9.16.2.12',
   signingCertificateV2: '1.2.840.113549.1.9.16.2.47',
+  /** ETSI `signer-attributes-v2`: what the holder of the key states (EN 319 122-1). */
+  signerAttributesV2: '0.4.0.19122.1.1',
   timestampToken: '1.2.840.113549.1.9.16.2.14',
   /** id-ct-TSTInfo: the content of an RFC 3161 timestamp token. */
   tstInfo: '1.2.840.113549.1.9.16.1.4',

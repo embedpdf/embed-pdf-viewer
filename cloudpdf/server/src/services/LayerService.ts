@@ -3185,7 +3185,7 @@ export class LayerService {
     input: {
       docId: string;
       layerName: string;
-      /** Without a `field`, for a document timestamp: the engine makes the field on the candidate. */
+      /** Without a `field`, the engine makes one on the candidate. */
       input: SignaturePrepareInput;
       /** Who signs and their grants: the worker checks the field is theirs to sign. */
       authority: ChangeAuthority;

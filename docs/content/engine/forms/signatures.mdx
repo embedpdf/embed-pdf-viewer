@@ -77,7 +77,7 @@ and `afterPrepare` for [a last check](#a-last-check-before-the-key-signs):
 
 | Option              | What it is                                                                        | Default                                                     |
 | :------------------ | :-------------------------------------------------------------------------------- | :---------------------------------------------------------- |
-| `field`             | The signature field to sign. It must not be signed yet.                           |                                                             |
+| `field`             | The signature field to sign. It must not be signed yet.                           | [one that shows nowhere](#seal-a-document-without-a-field)  |
 | `kind`              | `'signature'`, or `'timestamp'` for a [document timestamp](#document-timestamps). | `'signature'`                                               |
 | `signer`            | `{ name, reason, location, contactInfo, signedAt }`, written into the signature.  | none; `signedAt` now                                        |
 | `appearance`        | The mark the field's box shows: a PNG, a JPEG or a one-page PDF.                  | none                                                        |
@@ -698,6 +698,135 @@ await sign(doc, { field, key, timestampAuthority });
 
 The service's timestamp authority is an `httpTimestampAuthority()` with its address.
 
+### Build the signature on your own server
+
+When your own server holds the key, it can build the whole signature from the digest. The page
+sends the digest, and gets a finished signature back:
+
+```ts
+// On the server.
+import { buildDetachedCms, webCryptoSigner } from '@embedpdf/core-signature';
+
+const key = webCryptoSigner({ privateKey, certificateChain });
+
+export function signDigest(digest: Uint8Array): Promise<Uint8Array> {
+  return buildDetachedCms({
+    digest,
+    hash: 'sha256',
+    profile: 'cades-b',
+    signer: key,
+  });
+}
+```
+
+```ts
+// In the page.
+import { remoteSigner, sign } from '@embedpdf/core-signature';
+
+const key = remoteSigner({
+  async sign({ digest }) {
+    const response = await fetch('/sign', { method: 'POST', body: digest });
+    if (!response.ok) throw new Error('The server did not sign');
+    return new Uint8Array(await response.arrayBuffer());
+  },
+});
+
+await sign(doc, { field, key });
+```
+
+The document never leaves the page, and the server decides everything the signature says besides
+the digest: its certificates, and [the facts it states](#state-facts-in-a-signature). The digest
+tells the server nothing about the document, so your server vouches for what it states, and not
+for what the document says.
+
+`buildDetachedCms()` needs a key with the same `hash` as the digest. `'cades-b'` is the profile
+for `'ETSI.CAdES.detached'`, the default `subFilter`; `'pkcs7'` is the one for
+`'adbe.pkcs7.detached'`.
+
+## State facts in a signature
+
+The name and the reason in a signature are written by whoever has the document open. The holder
+of the key never sees them. What the key holder can vouch for goes somewhere else: inside the part
+of the signature that the key signs. Your server can state there that it checked someone's email
+address, or the fingerprint of a record it keeps.
+
+`claimedAttributes` on the key takes those facts:
+
+```ts
+import { claimedBytes, claimedEmailAddress, claimedText, sign } from '@embedpdf/core-signature';
+
+await sign(doc, {
+  field,
+  key: {
+    ...key,
+    claimedAttributes: [
+      claimedEmailAddress('ada@example.com'),
+      claimedText('2.25.329800735698586629295641978511506172918', 'Finance'),
+      claimedBytes('2.25.268013497524874630210986470583029481552', recordSha256),
+    ],
+  },
+});
+```
+
+| Helper                       | What it states                                                       |
+| :--------------------------- | :------------------------------------------------------------------- |
+| `claimedEmailAddress(email)` | An email address, the way other software knows it. ASCII only.       |
+| `claimedText(oid, text)`     | A text of your own kind, such as a department or an employee number. |
+| `claimedBytes(oid, bytes)`   | Bytes of your own kind, such as a fingerprint.                       |
+
+- **Everyone who has the PDF can read them.** They can't be taken out later either. State the
+  fingerprint of a record rather than the record.
+- **Each kind of fact has an OID,** a number that tells it apart from every other kind. You can
+  make one from a UUID, and need to register it nowhere:
+
+  ```ts
+  const uuid = crypto.randomUUID();
+  const oid = `2.25.${BigInt(`0x${uuid.replaceAll('-', '')}`)}`;
+  ```
+
+  Make it once, and use it for that kind of fact from then on.
+
+- **They go on a key you describe:** `webCryptoSigner()`, or a `RawSigner` of your own. A
+  `remoteSigner()` returns a finished signature, so whoever builds it states them: when that is
+  [your own server](#build-the-signature-on-your-own-server), in `buildDetachedCms()`.
+- **They need `'ETSI.CAdES.detached'`,** the default `subFilter`.
+
+A fact that can't be written fails with `InvalidArg`, before anything is prepared or signed: an
+OID that isn't one, the same OID twice, an empty text or no bytes, an email address outside
+ASCII, or a value of your own that isn't DER.
+
+They are written as the claimed attributes of `signer-attributes-v2` (ETSI EN 319 122-1
+§5.2.6.1), in the order you give them. For a type the helpers don't have, pass
+`{ oid, values }` with each value in DER.
+
+[What the key holder stated](#what-the-key-holder-stated) reads them back.
+
+## Seal a document without a field
+
+A company's seal over a finished document isn't a person's signature, and needs no place on a
+page. Leave out `field`, and the engine makes one:
+
+```ts
+const result = await sign(doc, { key });
+
+result.signature.fieldName; // 'Signature1'
+```
+
+The field has no size, so it shows nowhere. It is added in the same revision as the signature,
+under a name no other field has. Everything else works as it does with a field of your own: a
+[timestamp](#timestamp-a-signature), [facts](#state-facts-in-a-signature), a
+[lock](#lock-fields), and `certify`, to certify a document without a visible signature.
+
+- **It works on a certified document** that allows signing (level `2` or `3`), where a new field
+  is refused.
+- **It takes `doc.sign`.** The right to sign the fields of one group is not enough.
+- **It takes no `appearance`,** since there is nothing to draw it in: `SignatureRefused`.
+- **It is refused when an earlier signature [locked](#lock-fields) every field,** or every field
+  but a few, with `SignatureRefused`. `details.lockedBy` says which signature, as a form field's
+  [`lockedBy`](#lock-fields) does.
+
+A [document timestamp](#document-timestamps) gets its field the same way.
+
 ## Certify a document
 
 The first signature in a document can certify it: the signer says which changes may follow.
@@ -860,7 +989,8 @@ with a mark, pass `appearance` to `sign()` or `prepare()`.
   `addValidationInfo()` from `@embedpdf/core-signature` works here as it is.
 - **EU trusted lists** can come from [a relay on your own server](/docs/engine/forms/trust-lists#fetch-the-lists).
   The page verifies each list and checks the document's signatures.
-- **A document timestamp needs no field** here either: the server makes it.
+- **A [seal](#seal-a-document-without-a-field) or a document timestamp needs no field** here
+  either: the server makes it.
 
 </Engine>
 
@@ -1047,6 +1177,34 @@ tells apart two holders of one name.
 `result.cms` is what the signature itself says, with the signer's certificate (DER) in
 `signerCertificate`. It is `null` when the signature can't be read. `certificateSubject()` takes
 any certificate in DER, so a timestamp's `authorityCertificate` works too.
+
+### What the key holder stated
+
+`result.cms` also has [the facts](#state-facts-in-a-signature) the key holder stated:
+
+```ts
+import { claimedTextOf, EMAIL_ADDRESS_OID } from '@embedpdf/core-signature';
+
+const claims = result.cms?.claimedAttributes ?? [];
+const email = claims.find((claim) => claim.oid === EMAIL_ADDRESS_OID);
+
+if (result.summary === 'valid' && email) {
+  claimedTextOf(email); // 'ada@example.com'
+}
+```
+
+**They are the word of whoever holds the key.** Anyone with a certificate can state any email
+address, and `summary` says nothing about whether it is true. Believe a fact only when the
+signature is `'valid'` and the certificate belongs to someone you know checks it. The simplest way
+is to [trust only your own seal](#only-your-own-seal) when you read them.
+
+`claimedTextOf()` and `claimedBytesOf()` read a fact's value. They return `null` when it isn't one
+text, or one value of bytes. A fact of a kind you don't know is in the list too, with its `oid` and
+its `values` in DER.
+
+When the facts can't be read, the list is empty and `claimedAttributesProblem` says why:
+`'repeated'` when the same kind is there twice, so that nobody has to guess which one counts, and
+`'unreadable'` when they aren't written the way the standard says.
 
 ### The timestamp
 
@@ -1644,8 +1802,8 @@ Everyone else with the document open receives the `signatures.*` events too, wit
 Reading signatures (`list()`, `analyze()`, `getContents()`, `getDigest()`,
 `getValidationInfo()`) needs `doc.forms.read`; `downloadRevision()` needs `doc.download`. Signing
 (`prepare()`, `complete()`, `cancel()`) needs `doc.sign`, or `fields:sign` for the field's
-group, and certifying also `doc.sign.certify`. `addValidationInfo()` and a document timestamp
-without a field of its own need `doc.sign`. See [Permissions](/docs/engine/concepts/permissions).
+group, and certifying also `doc.sign.certify`. `addValidationInfo()`, and a signature or a document
+timestamp without a `field`, need `doc.sign`. See [Permissions](/docs/engine/concepts/permissions).
 
 A call the document's own signatures forbid fails with `ProtectedDocument`, whatever the user's
 permissions. A field that can't be signed (already signed, read-only, or locked by an earlier

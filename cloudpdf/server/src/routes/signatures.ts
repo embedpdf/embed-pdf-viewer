@@ -359,8 +359,7 @@ export async function registerSignatureRoutes(
     if (parsed.certify) {
       requireLayerCapability(req, docId, layerName, 'doc.sign.certify', permissionFlags);
     }
-    // No field: a document timestamp the engine makes the field for. That is the
-    // document's to sign, not a group's.
+    // No field: the engine makes one. That is the document's to sign, not a group's.
     if (!parsed.field) {
       const protection = await service.getProtection(accessCtx, docId, layerName);
       requireLayerCapability(req, docId, layerName, 'doc.sign', permissionFlags, protection);

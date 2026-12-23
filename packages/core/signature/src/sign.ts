@@ -7,9 +7,15 @@ import type {
   SignaturePrepared,
   SignatureSubFilter,
 } from '@embedpdf/engine-core/runtime';
+import type * as pkijs from 'pkijs';
 
 import { attachSignatureTimestamp, requireTrustedAuthority } from './cms/attach';
-import { buildDetachedCms, type RawSigner, type SignatureProfile } from './cms/build';
+import {
+  buildCmsStating,
+  claimsAttribute,
+  type RawSigner,
+  type SignatureProfile,
+} from './cms/build';
 import { checkTimestampToken } from './cms/verify-timestamp';
 import { verifyForCompletion, type CompletionProfile } from './gate';
 import { signingRefused } from './refusal';
@@ -111,6 +117,9 @@ export function profileFor(subFilter: SignatureSubFilter | 'ETSI.RFC3161'): Comp
  * CMS key without a `maxCmsBytes` gets that too. A room given that a raw key's signature can't
  * fit is refused before anything is prepared, with `SignatureRefused` and `details.reason:
  * 'too-large'`, as a signature that turns out too large is refused after the key signed.
+ *
+ * `claimedAttributes` the key can't state are refused with `InvalidArg`, also before anything is
+ * prepared.
  */
 export async function sign(
   doc: DocumentHandle,
@@ -128,8 +137,10 @@ export async function sign(
   assertTimestampOptions(timestamp, timestampAuthority, timestampTrust);
   const subFilter = timestamp ? 'ETSI.RFC3161' : (rest.subFilter ?? 'ETSI.CAdES.detached');
   const profile = profileFor(subFilter);
+  const claims = claimsOf(key, profile);
   const contentsSizeBytes = roomFor({
     key,
+    claims,
     profile,
     timestampAuthority,
     contentsSizeBytes: rest.contentsSizeBytes,
@@ -142,7 +153,7 @@ export async function sign(
   });
   try {
     await afterPrepare?.(prepared);
-    const cms = await cmsFor(key, prepared, subFilter, profile);
+    const cms = await cmsFor(key, claims, prepared, subFilter, profile);
     return await completePrepared(doc, { prepared, cms, timestampAuthority, timestampTrust });
   } catch (error) {
     await doc.signatures.cancel(prepared.signingId).catch(() => undefined);
@@ -192,6 +203,25 @@ export async function completeSignature(
     }
     throw error;
   }
+}
+
+/**
+ * What a key states in its signature, encoded, or `null` for nothing. Throws `InvalidArg` for
+ * claims it can't state. `sign()` takes them once, before anything is prepared for them, so what
+ * is signed is what was checked.
+ */
+function claimsOf(key: SignerPort, profile: CompletionProfile): pkijs.Attribute | null {
+  if (key.kind === 'raw') {
+    return profile === 'timestamp' ? null : claimsAttribute(key.claimedAttributes, profile);
+  }
+  // The type has no such member; an app that adds one must not find out from a signed file.
+  const { claimedAttributes } = key as { claimedAttributes?: RawSigner['claimedAttributes'] };
+  if (!claimedAttributes?.length) return null;
+  throw new EngineError(
+    EngineErrorCode.InvalidArg,
+    'a CMS key returns a finished signature, so `claimedAttributes` can only be stated where that is built',
+    { details: { field: 'claimedAttributes' } },
+  );
 }
 
 /** A timestamp can't be nested in a timestamp, and trust without an authority would judge nothing. */
@@ -265,6 +295,7 @@ async function completePrepared(
 /** The key's answer for the prepared digest: a service's CMS, or one built here around a raw signature. */
 async function cmsFor(
   key: SignerPort,
+  claims: pkijs.Attribute | null,
   prepared: SignaturePrepared,
   subFilter: SignatureSubFilter | 'ETSI.RFC3161',
   profile: CompletionProfile,
@@ -275,7 +306,7 @@ async function cmsFor(
   if (profile === 'timestamp') {
     throw new EngineError(EngineErrorCode.InvalidArg, 'a raw key cannot make a timestamp token');
   }
-  return buildDetachedCms({
+  return buildCmsStating(claims, {
     digest: prepared.digest,
     hash: prepared.algorithm,
     profile,

@@ -1,8 +1,9 @@
-import type { DigestAlgorithm } from '@embedpdf/engine-core/runtime';
+import { EngineError, EngineErrorCode, type DigestAlgorithm } from '@embedpdf/engine-core/runtime';
 import * as asn1js from 'asn1js';
 import * as pkijs from 'pkijs';
 
-import { ensureEngine, toArrayBuffer } from './engine';
+import { claimsAttributeDer, type ClaimedAttribute } from './claims';
+import { bytesEqual, ensureEngine, toArrayBuffer } from './engine';
 import { DIGEST_LENGTH, OID, OID_BY_DIGEST } from './oids';
 import { derOrder } from './splice';
 import { cmsTime } from './time';
@@ -23,6 +24,12 @@ export interface RawSigner {
   readonly certificateChain: Uint8Array[];
   readonly algorithm: RawSignatureAlgorithm;
   readonly hash: Exclude<DigestAlgorithm, 'sha1'>;
+  /**
+   * Facts the holder of this key states. They become part of what is signed, and
+   * `ParsedCms.claimedAttributes` gives them back. For `'ETSI.CAdES.detached'` only.
+   * They are read once, when the signing starts: changing them after that changes nothing.
+   */
+  readonly claimedAttributes?: readonly ClaimedAttribute[];
   sign(signedAttributesDer: Uint8Array): Promise<Uint8Array>;
 }
 
@@ -54,10 +61,23 @@ export function signedAttributesOf(
 /**
  * Build a detached CMS SignedData around a raw signature: content-type,
  * message-digest, and for CAdES-B the ESS signing-certificate-v2 attribute;
- * the signer's certificate chain; one SignerInfo identified by issuer and
- * serial number.
+ * what the signer states, when it states something; the signer's certificate
+ * chain; one SignerInfo identified by issuer and serial number. Throws
+ * `InvalidArg` for `claimedAttributes` that can't be written.
  */
 export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Uint8Array> {
+  return buildCmsStating(claimsAttribute(input.signer.claimedAttributes, input.profile), input);
+}
+
+/**
+ * {@link buildDetachedCms} with what the signer states already encoded. That is done before
+ * anything is awaited: the signer's own list can change while a signing waits, and it would then
+ * sign facts nobody checked.
+ */
+export async function buildCmsStating(
+  claims: pkijs.Attribute | null,
+  input: BuildDetachedCmsInput,
+): Promise<Uint8Array> {
   const engine = ensureEngine();
   if (input.digest.byteLength !== DIGEST_LENGTH[input.hash]) {
     throw new Error(
@@ -75,19 +95,23 @@ export async function buildDetachedCms(input: BuildDetachedCmsInput): Promise<Ui
           await engine.digest('SHA-256', toArrayBuffer(input.signer.certificateChain[0])),
         )
       : null;
-  const draft = draftCms({ ...input, certificateHash });
+  const draft = draftCms({ ...input, claims, certificateHash });
   const raw = await input.signer.sign(signedAttributesDer(draft.signerInfo));
   return draft.withSignature(raw);
 }
 
+/** What a CMS holds of its signer before the signer has signed. */
+type DraftSigner = Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+
 /**
- * The size of the CMS {@link buildDetachedCms} makes for `signer` with a raw signature of
+ * The size of the CMS {@link buildCmsStating} makes for `signer` with a raw signature of
  * `signatureLength` bytes. Nothing is signed or hashed: the sizes don't depend on the values.
  */
 export function detachedCmsSize(input: {
   hash: Exclude<DigestAlgorithm, 'sha1'>;
   profile: SignatureProfile;
-  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signer: DraftSigner;
+  claims: pkijs.Attribute | null;
   signatureLength: number;
   signingTime?: string;
 }): number {
@@ -109,7 +133,8 @@ function draftCms(input: {
   digest: Uint8Array;
   hash: Exclude<DigestAlgorithm, 'sha1'>;
   profile: SignatureProfile;
-  signer: Pick<RawSigner, 'certificateChain' | 'algorithm'>;
+  signer: DraftSigner;
+  claims: pkijs.Attribute | null;
   signingTime?: string;
   certificateHash: Uint8Array | null;
 }): { signerInfo: pkijs.SignerInfo; withSignature(raw: Uint8Array): Uint8Array } {
@@ -161,6 +186,8 @@ function draftCms(input: {
     );
   }
 
+  if (input.claims) attributes.push(input.claims);
+
   const digestAlgorithm = new pkijs.AlgorithmIdentifier({ algorithmId: OID_BY_DIGEST[input.hash] });
   const signerInfo = new pkijs.SignerInfo({
     version: 1,
@@ -193,6 +220,33 @@ function draftCms(input: {
       return new Uint8Array(contentInfo.toSchema().toBER(false));
     },
   };
+}
+
+/**
+ * The signed attribute that states `claims`, or `null` when there are none. Throws `InvalidArg`
+ * for claims that can't be written, or that `profile` has no place for.
+ */
+export function claimsAttribute(
+  claims: readonly ClaimedAttribute[] | undefined,
+  profile: SignatureProfile,
+): pkijs.Attribute | null {
+  const der = claimsAttributeDer(claims);
+  if (!der) return null;
+  const invalid = (message: string) =>
+    new EngineError(EngineErrorCode.InvalidArg, message, {
+      details: { field: 'claimedAttributes' },
+    });
+  if (profile !== 'cades-b') {
+    throw invalid("`claimedAttributes` need the subFilter 'ETSI.CAdES.detached'");
+  }
+  const parsed = asn1js.fromBER(toArrayBuffer(der));
+  const attribute =
+    parsed.offset === -1 ? null : new pkijs.Attribute({ schema: parsed.result as asn1js.Sequence });
+  // PKI.js encodes the attribute again when it is signed: what is signed must be what was given.
+  if (!attribute || !bytesEqual(new Uint8Array(attribute.toSchema().toBER(false)), der)) {
+    throw invalid('a value in `claimedAttributes` has a type that cannot be written');
+  }
+  return attribute;
 }
 
 /** A raw signature as a SignerInfo carries it (ECDSA `r || s` becomes DER). */

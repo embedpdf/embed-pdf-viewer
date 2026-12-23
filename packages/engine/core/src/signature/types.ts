@@ -259,10 +259,9 @@ export interface SignatureAppearanceInput {
 
 export interface SignaturePrepareInput {
   /**
-   * The signature field to sign. A signature needs one. A document timestamp
-   * (`kind: 'timestamp'`) may leave it out: the engine then makes a field for
-   * it, with a name no other field has and one widget of no size on the first
-   * page, in the same revision as the timestamp.
+   * The signature field to sign. Left out, the engine makes one, with a name no
+   * other field has and one widget of no size on the first page, in the same
+   * revision as the signature: it shows nowhere. That takes `doc.sign`.
    */
   field?: FormFieldRef;
   kind?: SignatureKind;
@@ -295,9 +294,9 @@ export interface SignaturePrepared {
   /** ISO timestamp after which the candidate is discarded. */
   expiresAt: string | null;
   /**
-   * The field the engine made for a document timestamp that was prepared
-   * with no `field`, by its name. The field is in the document once the
-   * signing completes. Absent when a `field` was given.
+   * The field the engine made for a signing that was prepared with no
+   * `field`, by its name. The field is in the document once the signing
+   * completes. Absent when a `field` was given.
    */
   field?: FormFieldRef;
 }

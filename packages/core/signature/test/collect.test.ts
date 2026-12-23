@@ -494,15 +494,14 @@ describe('collecting validation data', () => {
     }, saved);
   });
 
-  test('a signature still needs its field, and a key of your own cannot timestamp', async () => {
+  test('with no field a key of your own signs, and cannot timestamp', async () => {
     await freshSigner();
     await withDocument(async (doc) => {
-      const noField = await caught(() => sign(doc, { key: signer }));
-      expect(noField.code).toBe(EngineErrorCode.InvalidArg);
-      expect(noField.details).toMatchObject({ field: 'field' });
       const ownKey = await caught(() => sign(doc, { kind: 'timestamp', key: signer }));
       expect(ownKey.code).toBe(EngineErrorCode.InvalidArg);
       expect((await doc.signatures.list()).signatures.filter((entry) => entry.signed)).toEqual([]);
+      const seal = await sign(doc, { key: signer });
+      expect(seal.signature).toMatchObject({ kind: 'signature', fieldName: 'Signature1' });
     });
   });
 

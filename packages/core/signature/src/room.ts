@@ -47,17 +47,19 @@ const LARGEST_ROOM = 4 * 1024 * 1024;
  */
 export function roomFor(input: {
   key: SignerPort;
+  /** What a raw key states in its signature, encoded. */
+  claims: pkijs.Attribute | null;
   profile: CompletionProfile;
   timestampAuthority?: CmsSigner;
   contentsSizeBytes?: number;
 }): number | undefined {
-  const { key, profile, timestampAuthority } = input;
+  const { key, claims, profile, timestampAuthority } = input;
   const signatureSize =
     key.kind === 'cms'
       ? declaredSize(key)
       : profile === 'timestamp'
         ? undefined
-        : measuredSize(key, profile);
+        : measuredSize(key, claims, profile);
   const tokenSize = timestampAuthority ? declaredSize(timestampAuthority) : undefined;
   const asked = input.contentsSizeBytes;
   if (key.kind === 'raw' && signatureSize !== undefined) {
@@ -115,13 +117,18 @@ function declaredSize(signer: CmsSigner): number | undefined {
  * The size of the CMS `key` makes, with the longest signature it gives: the key itself isn't
  * asked. `undefined` when its certificate doesn't say how long that is.
  */
-function measuredSize(key: RawSigner, profile: SignatureProfile): number | undefined {
+function measuredSize(
+  key: RawSigner,
+  claims: pkijs.Attribute | null,
+  profile: SignatureProfile,
+): number | undefined {
   const signatureLength = longestSignatureOf(key);
   if (signatureLength === undefined) return undefined;
   return detachedCmsSize({
     hash: key.hash,
     profile,
     signer: key,
+    claims,
     signatureLength,
     signingTime: profile === 'pkcs7' ? new Date().toISOString() : undefined,
   });

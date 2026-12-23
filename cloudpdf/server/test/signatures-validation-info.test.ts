@@ -339,26 +339,19 @@ describe('validation data over the wire (native runtime)', () => {
       form.append('body', JSON.stringify(body));
       return form;
     };
-    // Only a document timestamp may leave the field out.
-    const noField = await call(
-      'POST',
-      `${layer}/signatures/prepare`,
-      docId,
-      'alice',
-      prepareForm({}),
-    );
-    expect(noField.status).toBe(400);
-    // It is the document's to sign, not a group's.
-    const groupSigner = await call(
-      'POST',
-      `${layer}/signatures/prepare`,
-      docId,
-      'alice',
-      prepareForm({ kind: 'timestamp' }),
-      undefined,
-      GROUP_SIGNER,
-    );
-    expect(groupSigner.status).toBe(403);
+    // With no field it is the document's to sign, not a group's: a signature as much as a timestamp.
+    for (const body of [{}, { kind: 'timestamp' }]) {
+      const groupSigner = await call(
+        'POST',
+        `${layer}/signatures/prepare`,
+        docId,
+        'alice',
+        prepareForm(body),
+        undefined,
+        GROUP_SIGNER,
+      );
+      expect(groupSigner.status).toBe(403);
+    }
 
     const wire = await json<unknown>(
       await call(

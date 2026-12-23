@@ -2097,7 +2097,7 @@ export const SignaturePreparedWireSchema = z.object({
   subFilter: z.string(),
   expectedVersion: DocumentVersionRefSchema,
   expiresAt: IsoDateTimeSchema.nullable(),
-  /** The field the engine made for a document timestamp prepared with none. */
+  /** The field the engine made for a signing prepared with none. */
   field: FormFieldRefSchema.optional(),
 });
 export type SignaturePreparedWire = z.infer<typeof SignaturePreparedWireSchema>;
@@ -2354,7 +2354,7 @@ export type SignatureAppearanceBody = z.infer<typeof SignatureAppearanceBodySche
  * appearance artwork named by the key of its part instead of inline bytes.
  */
 export const SignaturePrepareBodySchema = z.object({
-  /** Left out only for a document timestamp: the engine then makes the field. */
+  /** Left out: the engine makes one that shows nowhere. */
   field: FormFieldRefSchema.optional(),
   kind: z.enum(['signature', 'timestamp']).optional(),
   subFilter: z.enum(['adbe.pkcs7.detached', 'ETSI.CAdES.detached']).optional(),

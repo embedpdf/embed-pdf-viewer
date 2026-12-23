@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   buildDetachedCms,
   createTestSigner,
+  createTestTimestampAuthority,
   profileFor,
   sign,
   validateSignatures,
@@ -485,6 +486,44 @@ describe('digital signatures (cloud SDK, real runtime)', () => {
     } finally {
       await erin.doc.close();
       await erin.engine.destroy();
+    }
+  });
+
+  test('a seal and a timestamp on a certified layer need no field, and each adds one object', async () => {
+    const docId = 'cloud-signatures-doc-no-field';
+    await seedDocumentFromBytes(fx!, TENANT_ID, docId, fixturePath, 1);
+    const hugo = await openLayer('hugo', docId);
+    try {
+      const key = await createTestSigner({ commonName: 'Hugo' });
+      const certified = await sign(hugo.doc, { certify: { permission: 2 }, key });
+      const seal = await sign(hugo.doc, { key });
+      const stamp = await sign(hugo.doc, {
+        kind: 'timestamp',
+        key: await createTestTimestampAuthority(),
+      });
+
+      const { fields } = await hugo.doc.forms.list();
+      for (const { signature } of [certified, seal, stamp]) {
+        // The field is its own only widget: the annotation in /Annots holds the signature.
+        const ref = { kind: 'objectNumber', objectNumber: signature.widget!.objectNumber };
+        const field = fields.find((entry) => entry.name === signature.fieldName)!;
+        expect(field.ref).toEqual(ref);
+        expect(field.widgets).toEqual([
+          expect.objectContaining({ ref: expect.objectContaining(ref) }),
+        ]);
+      }
+      expect([certified, seal, stamp].map(({ signature }) => signature.fieldName)).toEqual([
+        'Signature1',
+        'Signature2',
+        'Timestamp1',
+      ]);
+      const analysis = await hugo.doc.signatures.analyze({
+        since: { signatureIndex: certified.signature.index },
+      });
+      expect(analysis.verdict).toBe('permitted');
+    } finally {
+      await hugo.doc.close();
+      await hugo.engine.destroy();
     }
   });
 
