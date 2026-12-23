@@ -20,7 +20,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseSvelte } from 'svelte/compiler';
 import ts from 'typescript';
+import { parse as parseVue } from 'vue/compiler-sfc';
 
 /** Directories whose non-test source runs in an app's page. */
 const ROOTS = ['packages/core', 'packages/plugin', 'packages/framework', 'packages/viewer', 'cloudpdf/viewer'];
@@ -134,30 +136,57 @@ function scriptFindings(text, file) {
   return found;
 }
 
-/** Blanks out what `pattern` matches, so the offsets of the rest stay. */
-const blank = (text, pattern) => text.replace(pattern, (match) => match.replace(/[^\n]/g, ' '));
+/** A parsed component's node and every node inside it. */
+function* nodesIn(node) {
+  yield node;
+  for (const child of Object.values(node).flat())
+    if (child && typeof child === 'object' && 'type' in child) yield* nodesIn(child);
+}
 
-/** What a Svelte or Vue component writes as text: its markup, and its scripts. */
-function componentFindings(text, file) {
-  const found = [];
-  const scripts = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
-  for (const script of text.matchAll(scripts)) {
-    const start = script.index + script[0].indexOf('>') + 1;
-    for (const [offset, message] of scriptFindings(script[1], `${file}.ts`))
-      found.push([start + offset, message]);
+/** What the script `code` of a component writes as text; `start` is where the code starts in it. */
+const blockFindings = (code, start, file) =>
+  scriptFindings(code, `${file}.ts`).map(([offset, message]) => [start + offset, message]);
+
+/** What a Svelte component writes as text: its scripts and its markup. */
+function svelteFindings(text, file) {
+  const { css, fragment, instance, module } = parseSvelte(text, { filename: file, modern: true });
+  const found = css ? [[css.start, 'a <style> in a component']] : [];
+  for (const script of [module, instance]) {
+    if (!script) continue;
+    const { start, end } = script.content;
+    found.push(...blockFindings(text.slice(start, end), start, file));
   }
-  const markup = blank(blank(text, scripts), /<!--[\s\S]*?-->/g);
-  for (const match of markup.matchAll(/<style\b|\{@html\b|\bv-html\b/g))
-    found.push([match.index, `${match[0]} in a component`]);
-  if (file.endsWith('.svelte')) {
-    // An element's tag: a component's name has a capital or a dot, and its `style` is a prop.
-    for (const tag of markup.matchAll(/<[a-z][\w:-]*(?=[\s>])((?:"[^"]*"|'[^']*'|\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|[^"'{}>])*)>/g)) {
-      const style = tag[0].match(/\sstyle=(["'])([^"'{]*)\1/);
-      if (style)
-        found.push([tag.index + style.index + 1, 'a fixed style attribute: write style:name="…"']);
+  for (const node of nodesIn(fragment)) {
+    if (node.type === 'HtmlTag') found.push([node.start, '{@html} in a component']);
+    // A component's `style` is a prop, an element's is an attribute.
+    if (node.type !== 'RegularElement' && node.type !== 'SvelteElement') continue;
+    if (node.name === 'style') found.push([node.start, 'a <style> in a component']);
+    for (const { name, value, start } of node.attributes) {
+      if (name === 'style' && Array.isArray(value) && value.every(({ type }) => type === 'Text'))
+        found.push([start, 'a fixed style attribute: write style:name="…"']);
     }
   }
   return found;
+}
+
+/** What a Vue component writes as text: its scripts, its styles and its template. */
+function vueFindings(text, file) {
+  const { descriptor, errors } = parseVue(text, { filename: file });
+  if (errors.length > 0) throw new Error(`${file}: ${errors[0].message}`);
+  const { script, scriptSetup, styles, template } = descriptor;
+  const found = styles.map(({ loc }) => [loc.start.offset, 'a <style> in a component']);
+  for (const block of [script, scriptSetup])
+    if (block) found.push(...blockFindings(block.content, block.loc.start.offset, file));
+  for (const node of template ? nodesIn(template.ast) : [])
+    if (node.rawName === 'v-html') found.push([node.loc.start.offset, 'v-html in a component']);
+  return found;
+}
+
+/** What one source file writes as text. */
+function findingsIn(text, file) {
+  if (file.endsWith('.svelte')) return svelteFindings(text, file);
+  if (file.endsWith('.vue')) return vueFindings(text, file);
+  return scriptFindings(text, file);
 }
 
 /** Every place in the shipped source under `root` a strict policy refuses, as `file:line: why`. */
@@ -168,10 +197,7 @@ export function strictPolicyProblems(root) {
     for (const file of sourceFiles(path.join(root, directory))) {
       files += 1;
       const text = fs.readFileSync(file, 'utf8');
-      const found = /\.(?:svelte|vue)$/.test(file)
-        ? componentFindings(text, file)
-        : scriptFindings(text, file);
-      for (const [offset, message] of found.sort(([a], [b]) => a - b)) {
+      for (const [offset, message] of findingsIn(text, file).sort(([a], [b]) => a - b)) {
         const line = text.slice(0, offset).split('\n').length;
         problems.push(`${path.relative(root, file).split(path.sep).join('/')}:${line}: ${message}`);
       }

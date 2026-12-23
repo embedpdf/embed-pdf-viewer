@@ -112,7 +112,52 @@ test("finds a Svelte element's fixed style, not a changing one or a component's 
         '{@html text}',
       ].join('\n'),
     }),
-    [`${file}:5: a fixed style attribute: write style:name="…"`, `${file}:9: {@html in a component`],
+    [`${file}:5: a fixed style attribute: write style:name="…"`, `${file}:9: {@html} in a component`],
+  );
+});
+
+test('reads a Svelte component as Svelte does, whatever its tags hold', () => {
+  const file = 'packages/framework/svelte/src/Tags.svelte';
+  assert.deepEqual(
+    problemsIn({
+      [file]: [
+        '<script lang="ts" generics="T extends Record<string, number>">',
+        "  box.innerHTML = '';",
+        '</script >',
+        '{#if open}',
+        '  <div title={a > b ? "x" : `{`} style="top: 0"></div>',
+        '{/if}',
+        '<style>p { margin: 0 }</style>',
+      ].join('\n'),
+    }),
+    [
+      `${file}:2: innerHTML takes markup as text`,
+      `${file}:5: a fixed style attribute: write style:name="…"`,
+      `${file}:7: a <style> in a component`,
+    ],
+  );
+});
+
+test("finds a Vue component's markup and styles given as text", () => {
+  const file = 'packages/framework/vue/src/Layer.vue';
+  assert.deepEqual(
+    problemsIn({
+      [file]: [
+        '<script setup lang="ts">',
+        "box.innerHTML = '';",
+        '</script>',
+        '<template>',
+        '  <!-- <p v-html="text" /> -->',
+        '  <div style="left: 0" :style="box"><p v-if="a > b" v-html="text" /></div>',
+        '</template>',
+        '<style scoped>p { margin: 0 }</style>',
+      ].join('\n'),
+    }),
+    [
+      `${file}:2: innerHTML takes markup as text`,
+      `${file}:6: v-html in a component`,
+      `${file}:8: a <style> in a component`,
+    ],
   );
 });
 

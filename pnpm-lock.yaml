@@ -3162,12 +3162,18 @@ importers:
       publint:
         specifier: ^0.3.21
         version: 0.3.21
+      svelte:
+        specifier: ^5.51.0
+        version: 5.51.5
       tsdown:
         specifier: ^0.22.12
         version: 0.22.12(@arethetypeswrong/core@0.18.5)(@volar/typescript@2.4.28)(publint@0.3.21)(tsx@4.21.0)(typescript@5.9.3)(vue-tsc@3.2.4(typescript@5.9.3))
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+      vue:
+        specifier: ^3.5.13
+        version: 3.5.40(typescript@5.9.3)
 
   tooling/bundler-matrix:
     devDependencies:
