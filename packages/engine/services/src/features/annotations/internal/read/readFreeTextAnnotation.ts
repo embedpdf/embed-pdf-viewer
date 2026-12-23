@@ -4,6 +4,7 @@ import {
   type Color,
   type FreeTextAnnotation,
   type PdfCoordinates,
+  type RichTextBody,
 } from '@embedpdf/engine-core/runtime';
 import type { PdfFunctions, PdfRuntimeMemory, Ptr } from '@embedpdf/engine-runtime';
 
@@ -17,6 +18,7 @@ import type { AnnotationReadContext } from './annotationReadContext';
 import {
   readAnnotColor,
   readAnnotOpacity,
+  readAnnotString,
   readBorderEffect,
   readCalloutLine,
   readDefaultAppearance,
@@ -35,6 +37,56 @@ const DEFAULT_FREETEXT_COLOR: Color = '#000000';
 /** Default font size when `/DA` has none (or an unusable 0). */
 const DEFAULT_FONT_SIZE = 12;
 
+// The runtime expects Acrobat's family-first /DS shorthand. With CSS order
+// it leaves the size in the family and stops at the first quote.
+function readFontShorthand(
+  fn: PdfFunctions,
+  mem: PdfRuntimeMemory,
+  annotPtr: Ptr,
+  body: RichTextBody,
+): void {
+  const style = readAnnotString(fn, mem, annotPtr, 'DS');
+  if (!style) return;
+  const declarations = style.matchAll(/(?:^|;)\s*font\s*:((?:[^;'"]|"[^"]*"|'[^']*')+)/gi);
+  const font = Array.from(declarations).at(-1);
+  if (!font) return;
+  const shorthand = font[1]
+    .trim()
+    .match(
+      /^((?:(?:normal|bold|bolder|lighter|[1-9]00|italic|oblique|small-caps)\s+)*)((?:\d*\.)?\d+)(pt|px)(.*)$/is,
+    );
+  if (!shorthand) return;
+  const [, keywords, size, unit, rest] = shorthand;
+  const tail = rest.match(/^(?:\s*\/\s*(?:normal|((?:\d*\.)?\d+)(pt|px|em|%)?))?\s+(.+)$/is);
+  if (!tail) return;
+  const [, height, heightUnit, families] = tail;
+  const first = families.match(/^(?:"([^"]+)"|'([^']+)'|([^'",/\s][^,]*))/);
+  const family = (first?.[1] ?? first?.[2] ?? first?.[3])?.trim();
+  const sizePt = Number(size) * (unit.toLowerCase() === 'px' ? 0.75 : 1);
+  if (!family || !Number.isFinite(sizePt) || sizePt <= 0) return;
+
+  // Later declarations and the /RC body override individual defaults.
+  const richText = readAnnotString(fn, mem, annotPtr, 'RC');
+  const inline = richText?.match(/<(?:[\w-]+:)?body\b[^>]*?\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+  const after =
+    style.slice(font.index! + font[0].length) + ';' + (inline?.[1] ?? inline?.[2] ?? '');
+  if (/;\s*font\s*:/i.test(after)) return;
+  if (!/;\s*font-family\s*:/i.test(after)) body.family = family;
+  if (!/;\s*font-size\s*:/i.test(after)) body.size = sizePt;
+  if (!/;\s*font-weight\s*:/i.test(after)) {
+    const weight = keywords.match(/bold(?:er)?|lighter|[1-9]00/i)?.[0].toLowerCase();
+    body.weight =
+      weight === 'lighter' ? 300 : weight?.startsWith('bold') ? 700 : Number(weight ?? 400);
+  }
+  if (!/;\s*font-style\s*:/i.test(after)) body.italic = /italic|oblique/i.test(keywords);
+  if (!/;\s*line-height\s*:/i.test(after)) {
+    const scale = { pt: 1, px: 0.75, '%': body.size / 100 }[heightUnit?.toLowerCase()] ?? body.size;
+    const lineHeight = Number(height) * scale;
+    if (Number.isFinite(lineHeight)) body.lineHeight = lineHeight;
+    else delete body.lineHeight;
+  }
+}
+
 export function readFreeText(
   fn: PdfFunctions,
   mem: PdfRuntimeMemory,
@@ -50,6 +102,7 @@ export function readFreeText(
   // face the /DA names, resolved by identity — so a registered font reads
   // back as its key (the `standardFontFromCode` path only knows the 14).
   const rich = readEngineRichText(fn, mem, annotPtr);
+  if (rich) readFontShorthand(fn, mem, annotPtr, rich.body);
   const fonts = ctx?.fonts;
   const fontFamily = rich
     ? boxFontName(fn, mem, annotPtr, rich.body, fonts)

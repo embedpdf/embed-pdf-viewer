@@ -2,14 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  EngineErrorCode,
-  toPageRef,
-  type FreeTextAnnotation,
-} from '@embedpdf/engine-core/runtime';
+import { EngineErrorCode, toPageRef, type FreeTextAnnotation } from '@embedpdf/engine-core/runtime';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 
 import { createLocalEngine, type LocalEngine } from '../src/index';
+import { pdf } from './helpers/miniPdf';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const annotationsPdfPath = resolve(
@@ -57,6 +54,69 @@ describe('rich text FreeText (local engine)', () => {
   afterEach(async () => {
     await engine.destroy();
   });
+
+  test.each([
+    ['font: 12pt Arial', 'helvetica', { family: 'Arial', size: 12 }],
+    [
+      'font: bold italic 10pt/12pt Helvetica',
+      'helvetica-bold-oblique',
+      { family: 'Helvetica', size: 10, weight: 700, italic: true, lineHeight: 12 },
+    ],
+    [
+      'FONT: 16PX / 1.5 "Times New Roman", serif',
+      'times-roman',
+      { family: 'Times New Roman', size: 12, lineHeight: 18 },
+    ],
+    [
+      "font: italic 700 9.5pt 'Courier New'",
+      'courier-bold-oblique',
+      { family: 'Courier New', size: 9.5, weight: 700, italic: true },
+    ],
+    ['font-size: 20pt; font: 11pt Arial', 'helvetica', { family: 'Arial', size: 11 }],
+    ['font: 12pt Arial; font-family: Courier', 'courier', { family: 'Courier', size: 12 }],
+    [
+      'font: 12pt/1.5 Arial; font-size: 20pt',
+      'helvetica',
+      { family: 'Arial', size: 20, lineHeight: 30 },
+    ],
+    [
+      'font: 700 small-caps 12pt/1.5em Arial',
+      'helvetica-bold',
+      { family: 'Arial', size: 12, weight: 700, lineHeight: 18 },
+    ],
+    [
+      'font: 700 normal 12pt/14pt Arial',
+      'helvetica',
+      { family: 'Arial', size: 18, weight: 400, lineHeight: 24 },
+      'font-size:18pt;font-weight:normal;line-height:24pt',
+    ],
+    ['font: 10pt "A; B", serif', 'A; B', { family: 'A; B', size: 10 }],
+    ['font: 10pt Arial; font-size: 18pt', 'helvetica', { family: 'Arial', size: 18 }],
+    ['font: italic Helvetica 10pt', 'helvetica-oblique', { family: 'Helvetica', size: 10 }],
+    ['font: "12pt Display" 11pt', '12pt Display', { family: '12pt Display', size: 11 }],
+    ['font-family: "12pt Display"', '12pt Display', { family: '12pt Display', size: 18 }],
+  ] as const)(
+    'reads the FreeText default style %s',
+    async (style, fontFamily, body, override?: string) => {
+      engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
+      const richText = override
+        ? `/RC (<body xmlns="http://www.w3.org/1999/xhtml" style="${override}"><p>Text</p></body>)`
+        : '';
+      const bytes = pdf({
+        1: '<< /Type /Catalog /Pages 2 0 R >>',
+        2: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Annots [4 0 R] >>',
+        4: `<< /Type /Annot /Subtype /FreeText /Rect [80 180 380 280] /Contents (Text) /DA (/Helv 18 Tf 0 g) /DS (${style}) ${richText} >>`,
+      });
+      const doc = await engine.open({ kind: 'bytes', id: 'rt-style', bytes });
+      const [annotation] = (await doc.page(toPageRef(3)).annotations.list()).annotations;
+      const box = annotation as FreeTextAnnotation;
+      expect(box.fontFamily).toBe(fontFamily);
+      expect(box.fontSize).toBe(body.size);
+      expect(box.richText.body).toMatchObject(body);
+      await doc.close();
+    },
+  );
 
   test('every FreeText reads back with richText, a plain one as body-style paragraphs', async () => {
     engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
