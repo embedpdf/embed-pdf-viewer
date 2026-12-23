@@ -10,6 +10,7 @@
     "matrix:one": "node run.mjs --only"
   },
   "devDependencies": {
+    "@embedpdf/tooling-strict-policy": "workspace:*",
     "playwright-core": "^1.63.0"
   }
 }

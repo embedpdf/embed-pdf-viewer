@@ -68,7 +68,7 @@ const hello = (): CommandDefinition[] => [{ id: 'acme:hello', label: 'Hello', ru
       [readOnly]="props().readOnly"
       [sync]="sync()"
       [commands]="commands()"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="ready($event)"
       (panelResize)="resized($event)"
     />

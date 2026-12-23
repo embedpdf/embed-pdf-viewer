@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { policyText, publishedPolicy, withSources } from '@embedpdf/tooling-strict-policy';
 import { chromium } from 'playwright-core';
 import { createPacker, installFromPacks, startDevServer } from './dev-server.mjs';
 import { serve } from './serve.mjs';
@@ -53,16 +54,13 @@ function strictPolicy({
   enforceTrustedTypes = true,
   scriptHashes = [],
 }) {
-  return [
-    "default-src 'self'",
-    ["script-src 'self' 'wasm-unsafe-eval'", ...scriptHashes].join(' '),
-    "style-src 'self'",
-    `worker-src ${workerSrc}`,
-    "img-src 'self' blob: data:",
-    "connect-src 'self'",
-    ...(enforceTrustedTypes ? ["require-trusted-types-for 'script'"] : []),
-    ['trusted-types embedpdf', ...trustedTypes].join(' '),
-  ].join('; ');
+  const policy = withSources(publishedPolicy(), {
+    'script-src': scriptHashes,
+    'worker-src': workerSrc.split(' '),
+    'trusted-types': trustedTypes,
+  });
+  if (!enforceTrustedTypes) delete policy['require-trusted-types-for'];
+  return policyText(policy);
 }
 
 /**

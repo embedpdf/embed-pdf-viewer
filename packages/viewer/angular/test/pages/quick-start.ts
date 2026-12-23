@@ -61,7 +61,7 @@ export class DocumentStatus {}
       src="/sample.pdf"
       [config]="config"
       [layout]="layout"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="ready($event)"
     >
       <ng-template epdfToolbarItem="status"><app-document-status /></ng-template>

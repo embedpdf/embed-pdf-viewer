@@ -1,0 +1,17 @@
+{
+  "name": "@embedpdf/tooling-strict-policy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The strict Content-Security-Policy that docs/content/viewer/concepts/security.mdx publishes, read from that page, and what a test server needs to serve its pages under it and hear every violation.",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "license": "Apache-2.0"
+}

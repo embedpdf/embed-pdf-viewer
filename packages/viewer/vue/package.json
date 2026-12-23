@@ -51,6 +51,7 @@
   },
   "devDependencies": {
     "@embedpdf/tooling-build": "workspace:*",
+    "@embedpdf/tooling-strict-policy": "workspace:*",
     "@types/node": "^22.0.0",
     "@vitejs/plugin-vue": "^6.0.3",
     "playwright-core": "^1.63.0",

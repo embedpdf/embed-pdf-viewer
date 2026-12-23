@@ -40,7 +40,7 @@ const record = checkRecord<ComponentsRecord>({ viewer: null, picked: [], setWidt
       [attr.data-edge]="item.edge()"
       [attr.data-size]="item.size()"
       [attr.data-variant]="item.variant() ?? 'none'"
-      style="display: inline-flex"
+      [style.display]="'inline-flex'"
       [style.flex-direction]="item.orientation() === 'vertical' ? 'column' : 'row'"
       >{{ item.orientation() }}</span
     >
@@ -57,7 +57,8 @@ export class Where {
     <span
       data-check="sized"
       [attr.data-drawn]="item.variant() ?? 'none'"
-      style="display: inline-block; overflow: hidden"
+      [style.display]="'inline-block'"
+      [style.overflow]="'hidden'"
       [style.width.px]="item.variant() === 'short' ? 48 : 700"
       >Sized</span
     >
@@ -100,7 +101,7 @@ const layout: LayoutFunction = (base, env) => {
     <epdf-pdf-viewer
       src="/sample.pdf"
       [layout]="layout"
-      style="height: 100vh"
+      [style.height.vh]="100"
       [style.width]="width()"
       (ready)="ready($event)"
     >

@@ -21,6 +21,7 @@ import {
   frames,
   launchChromium,
   serveViewer,
+  setPageStyle,
   waitForDocument,
   type ViewerHost,
 } from './helpers/viewer-host';
@@ -225,7 +226,7 @@ describe('the viewer on a hostile page', () => {
   it('takes --epdf-accent from the page', async () => {
     const { page, shot } = hostile;
     await page.bringToFront();
-    await page.addStyleTag({ content: 'embedpdf-viewer { --epdf-accent: #e91e63; }' });
+    await setPageStyle(page, 'accent', 'embedpdf-viewer { --epdf-accent: #e91e63; }');
     const accent = await page.evaluate(() =>
       getComputedStyle(
         document
@@ -244,8 +245,10 @@ describe('the viewer on a hostile page', () => {
   it("takes the page's tokens and ::part() rules", async () => {
     const { page } = hostile;
     await page.bringToFront();
-    await page.addStyleTag({
-      content: `
+    await setPageStyle(
+      page,
+      'tokens',
+      `
         embedpdf-viewer {
           --epdf-surface: rgb(240, 250, 230);
           --epdf-text: rgb(60, 20, 20);
@@ -255,7 +258,7 @@ describe('the viewer on a hostile page', () => {
         }
         embedpdf-viewer::part(toolbar-button) { border-radius: 999px; }
         embedpdf-viewer::part(mode-tab-active) { font-weight: 600; }`,
-    });
+    );
     await page.waitForTimeout(300);
     const look = await page.evaluate(() => {
       const root = document.querySelector('embedpdf-viewer')!.shadowRoot!;

@@ -1,0 +1,15 @@
+{
+  "name": "@embedpdf/tooling-docs-samples",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Draws every example of the docs, in every framework, in a real browser under the strict Content-Security-Policy the docs publish. Each has to draw what it shows, say nothing in the console and violate nothing.",
+  "scripts": {
+    "draw": "node run.mjs"
+  },
+  "devDependencies": {
+    "@embedpdf/tooling-strict-policy": "workspace:*",
+    "playwright-core": "^1.63.0"
+  },
+  "license": "Apache-2.0"
+}

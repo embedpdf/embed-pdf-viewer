@@ -35,19 +35,24 @@ const page = (box: string) => `<!doctype html><html><head><meta charset="utf-8">
 </style></head>
 <body>
 <header>The page's own header</header>
-<button id="page-fullscreen" onclick="document.getElementById('around').requestFullscreen()">
+<button id="page-fullscreen">
   Page full screen</button>
 <div id="around"><div id="viewer"></div></div>
 <script type="module">
   import EmbedPDF from '/embedpdf.js';
+  document.getElementById('page-fullscreen').addEventListener('click', () =>
+    document.getElementById('around').requestFullscreen());
   window.element = EmbedPDF.init({ target: '#viewer', src: '/sample.pdf' });
 </script>
 </body></html>`;
 
 /** A page with `/boxed.html` in a frame that `allow` says may or may not go full screen. */
 const framed = (allow: string) => `<!doctype html><html><head><meta charset="utf-8">
-<title>framed</title><style>body { margin: 0; }</style></head>
-<body><iframe src="/boxed.html" allow="${allow}" style="width: 900px; height: 700px; border: 0"></iframe>
+<title>framed</title><style>
+  body { margin: 0; }
+  iframe { width: 900px; height: 700px; border: 0; }
+</style></head>
+<body><iframe src="/boxed.html" allow="${allow}"></iframe>
 </body></html>`;
 
 const PAGES = {

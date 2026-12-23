@@ -76,6 +76,7 @@
   },
   "devDependencies": {
     "@embedpdf/engine-runtime-wasm32": "workspace:*",
+    "@embedpdf/tooling-strict-policy": "workspace:*",
     "@tailwindcss/vite": "^4.1.18",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.0",
