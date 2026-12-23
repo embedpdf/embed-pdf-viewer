@@ -301,8 +301,8 @@ export interface AnnotationToolDefinition<K extends ToolAuthoringKind = ToolAuth
   ghost?: GhostPolicy;
   /**
    * What happens after this tool creates an annotation: select it, keep the
-   * tool, start typing in a text box. Wins over the `afterCreate` setting for
-   * every tool; what it leaves out comes from there.
+   * tool, start typing in a text box or a note. Wins over the `afterCreate`
+   * setting for every tool; what it leaves out comes from there.
    */
   afterCreate?: Partial<AfterCreateSettings>;
   /** Your own data, such as a label and an icon for a toolbar that builds itself

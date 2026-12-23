@@ -66,6 +66,8 @@ export function createComments(
     listThreads: () => threads.index().threads,
     getThread: (ref) => threads.index().byMember.get(annotationKey(ref)) ?? null,
     onThreadChanged: events.threadChanged.on,
+    onTextRequested: events.textRequested.on,
+    requestText: (ref) => events.textRequested.emit({ ref }),
 
     reply: async (ref, text, options = {}) => {
       ctx.assertAllowed('annotations:create', 'annotation.comments.reply');

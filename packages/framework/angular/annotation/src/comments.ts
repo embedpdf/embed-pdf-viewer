@@ -16,6 +16,7 @@ import {
   type AnnotationCapability,
   type AnnotationRef,
   type CommentThread,
+  type CommentTextRequestedEvent,
   type CommentThreadChangedEvent,
   type CommentsCapability,
 } from '@embedpdf/plugin-annotation';
@@ -43,8 +44,9 @@ const NO_PAGES: readonly PageInfo[] = Object.freeze([]);
  * The comments of the document in scope (`[epdfDocumentScope]`), else the active one: every
  * thread as `threads()`, one as `threadOf(ref)`, the verbs (`reply()`, `setText()`,
  * `setStatus()`, `setMarked()`, `delete()`, `deleteThread()`), the checks (`canReply(ref)`, …),
- * which follow the document and its permissions in a template, and `threadChanged$`. Without a
- * document the threads are empty and the verbs refuse with `not-ready`.
+ * which follow the document and its permissions in a template, and the events `threadChanged$`
+ * and `textRequested$`. Without a document the threads are empty and the verbs refuse with
+ * `not-ready`.
  */
 @Injectable({ providedIn: 'root' })
 export class EpdfComments extends EpdfPluginService<AnnotationCapability> {
@@ -68,6 +70,11 @@ export class EpdfComments extends EpdfPluginService<AnnotationCapability> {
   readonly setText: CommentsCapability['setText'] = this.binding.namespaceMethod(
     'comments',
     'setText',
+  );
+  /** Ask your UI to put the cursor where this annotation's comment is written: `textRequested$`. */
+  readonly requestText: CommentsCapability['requestText'] = this.binding.namespaceMethod(
+    'comments',
+    'requestText',
   );
   /** Set the user's review state on a thread, such as `'accepted'`. */
   readonly setStatus: CommentsCapability['setStatus'] = this.binding.namespaceMethod(
@@ -123,6 +130,10 @@ export class EpdfComments extends EpdfPluginService<AnnotationCapability> {
   /** A thread changed through this viewer: a reply, a text, a review state, a check mark or a delete. */
   readonly threadChanged$: Observable<CommentThreadChangedEvent> = this.binding.stream(
     (annotation) => annotation.comments.onThreadChanged,
+  );
+  /** A comment asks for its text: the user placed a note, or `requestText()` asked. */
+  readonly textRequested$: Observable<CommentTextRequestedEvent> = this.binding.stream(
+    (annotation) => annotation.comments.onTextRequested,
   );
 
   private readonly scope = injectDocumentScope();

@@ -44,6 +44,17 @@ annotation, its thread, and the annotation menu, which keeps your card next to i
 The card shows while the annotation is selected, so a click elsewhere closes it too. Any
 annotation can carry a comment, so the same card opens for a note, a highlight or a shape.
 
+## Write a new note's text
+
+When someone places a note with the `note` tool, the plugin asks for its text, and your UI answers by
+putting the cursor in a box:
+
+<Snippet name="annotations/comments/write" />
+
+Only a note someone just placed asks: one your code creates, a pasted one or one that undo brings
+back doesn't. For the other annotations, call `comments.requestText(ref)` from your own Comment
+button. The [`editText` setting](tools#what-happens-after-drawing) turns it off for notes.
+
 ## Reply, edit and delete
 
 ```ts
@@ -97,6 +108,7 @@ Everything `useComments()` gives you. It's the `comments` part of `useAnnotation
 | `getThread(ref)`         | The thread a comment is in, whether you pass its first comment, a reply or a review state, or `null`. In a component, use `useCommentThread(ref)`.   |
 | `reply(ref, text)`       | Replies to the thread's first comment, whichever comment you pass. Resolves `{ annotation }`. [Reply, edit and delete](#reply-edit-and-delete)       |
 | `setText(ref, text)`     | Changes a comment's text                                                                                                                             |
+| `requestText(ref)`       | Asks your UI for a box to write this annotation's comment in, with `comments.onTextRequested`. [Write a new note's text](#write-a-new-notes-text)    |
 | `delete(ref)`            | Deletes a comment with its replies. The first comment of a thread deletes the whole thread.                                                          |
 | `deleteThread(ref)`      | Deletes a whole thread, all or nothing. Resolves `{ deleted, failed }`: when a comment in it may not be deleted, nothing goes and `failed` lists it. |
 | `setStatus(ref, state)`  | Sets the user's review state on a thread, such as `'accepted'` or `'rejected'`. [Review states](#review-states)                                      |
@@ -112,6 +124,7 @@ Every method that returns a promise also takes a `signal` in its options, to can
 | Event                      | Fires when                                         | Carries              |
 | :------------------------- | :------------------------------------------------- | :------------------- |
 | `comments.onThreadChanged` | A thread changed through this viewer               | `rootRef`, `type`    |
+| `comments.onTextRequested` | Someone placed a note, or you called `requestText` | `ref`                |
 
 `type` is `'reply'`, `'text'`, `'status'`, `'marked'` or `'deleted'`. For every change, including
 other people's, use the annotation events; see [Events, saving & sharing](saving#events).

@@ -717,6 +717,20 @@ describe('EpdfComments', () => {
     expect(comments.threads().some((view) => view.root.contents === 'A question')).toBe(true);
     expect(changes).toContain('reply');
   }, 30_000);
+
+  it('textRequested$ says which comment to write, and creating one from code asks for none', async () => {
+    const { fixture, annotation, page } = await mountPage('');
+    const comments = fixture.debugElement.injector.get(EpdfComments);
+    const asked: AnnotationRef[] = [];
+    comments.textRequested$.subscribe(({ ref }) => asked.push(ref));
+    const { annotation: note } = await annotation.create(page, {
+      subtype: 'text',
+      rect: { x: 300, y: 300, width: 24, height: 24 },
+    });
+    expect(asked).toEqual([]);
+    comments.requestText(note.ref);
+    expect(asked).toEqual([note.ref]);
+  }, 30_000);
 });
 
 describe('withFilePicker()', () => {
