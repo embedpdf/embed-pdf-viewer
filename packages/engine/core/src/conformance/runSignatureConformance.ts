@@ -843,6 +843,15 @@ function runSigningTests(
   const verdictSince = async (doc: DocumentHandle, signatureIndex: number) =>
     (await doc.signatures.analyze({ since: { signatureIndex } })).verdict;
 
+  /** The object numbers of the field named `name` and of its widgets, in the document's form. */
+  async function numbersOf(doc: DocumentHandle, name: string) {
+    const field = (await doc.forms.list()).fields.find((entry) => entry.name === name)!;
+    const [own, ...widgets] = [field.ref, ...field.widgets.map((widget) => widget.ref)].map(
+      (ref) => (ref?.kind === 'objectNumber' ? ref.objectNumber : null),
+    );
+    return { field: own, widgets };
+  }
+
   test('sign: a signature needs no field either; the engine makes one that shows nowhere', async () => {
     if (!supported()) return;
     const doc = await openLocal(engineOf(), opts, fx());
@@ -934,6 +943,43 @@ function runSigningTests(
       } finally {
         await doc.close();
       }
+    }
+  });
+
+  // A validator that judges the changes to a certified document looks for the signature on the
+  // annotation in the page's /Annots. DSS warns when that is a widget apart from its field.
+  test('sign: the field made is one object with its widget, also on a certified document', async () => {
+    if (!supported()) return;
+    const engine = engineOf();
+    const doc = await openLocal(engine, opts, fx());
+    let reopened: DocumentHandle | null = null;
+    try {
+      const made = [
+        await signed(doc, { certify: { permission: 2 } }),
+        await signed(doc, { signer: { name: 'Acme Ltd' } }),
+        await signed(doc, { kind: 'timestamp' }),
+      ];
+      expect(made.map((signature) => signature.fieldName)).toEqual([
+        'Signature1',
+        'Signature2',
+        'Timestamp1',
+      ]);
+      expect(await verdictSince(doc, made[0]!.index)).toBe('permitted');
+
+      reopened = await reopen(engine, opts, `${fx().id}-one-object`, await doc.download());
+      for (const signature of made) {
+        const number = signature.widget!.objectNumber;
+        for (const handle of [doc, reopened]) {
+          expect(await numbersOf(handle, signature.fieldName)).toEqual({
+            field: number,
+            widgets: [number],
+          });
+        }
+      }
+      expect(await verdictSince(reopened, made[0]!.index)).toBe('permitted');
+    } finally {
+      if (reopened) await reopened.close();
+      await doc.close();
     }
   });
 
