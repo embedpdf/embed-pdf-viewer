@@ -51,12 +51,12 @@ export function createSurfaceFocusFollower(): SurfaceFocusFollower {
       // is a new request: also one read after a close and a reopen that came in together.
       if (request === taken || !element) return;
       taken = request;
-      putCursorIn(() => {
+      putCursorIn((scroll) => {
         // Closed again, or opened for another document, while the keyboard came up.
         if (taken !== request) return;
-        // Without scrolling: a panel can still be sliding in, outside the viewer's box, and the
-        // browser would scroll whatever box around the viewer can scroll to bring it into view.
-        element.focus({ preventScroll: true });
+        // Without scrolling, as a rule: a panel can still be sliding in, outside the viewer's box,
+        // and the browser would scroll whatever box around the viewer can scroll to show it.
+        element.focus({ preventScroll: !scroll });
         if (options.select && hasSelectableText(element)) element.select();
       });
     },

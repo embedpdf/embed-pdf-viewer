@@ -410,7 +410,7 @@ export { TOOLBAR_ITEM_ATTRIBUTE, attachToolbarFocus, toolbarStopsOf } from './to
 export { attachMenuKeys, menuItemLabelOf, typeaheadMatchOf } from './menu-keys';
 export type { MenuKeysOptions } from './menu-keys';
 export { attachKeyboardHold, focusBeforeHold, isKeyboardHeld, putCursorIn } from './keyboard-hold';
-export type { KeyboardHold } from './keyboard-hold';
+export type { KeyboardHold, PutCursor } from './keyboard-hold';
 export { attachFocusTrap, moveFocusInto } from './focus-trap';
 export type { FocusTrapOptions } from './focus-trap';
 export { bindFieldFocus, bindPressFocus } from './field-focus';

@@ -16,6 +16,7 @@
  * Structurally `HostPrinter` from `@embedpdf/core`, declared here so this package stays
  * dependency-free.
  */
+import { isIOS } from './platform';
 
 /** Structural twin of `PrintSheet` (`@embedpdf/core`). */
 export interface WebPrintSheet {
@@ -377,14 +378,7 @@ function printsOnlyFromATap(): boolean {
   return navigator.vendor === 'Apple Computer, Inc.' || printsFramesAsPictures();
 }
 
-/**
- * Whether this browser prints a frame as a picture of the page around it: every browser on
- * iOS and iPadOS (all use Safari's engine; iPadOS presents itself as a Mac with touch).
- */
+/** Whether this browser prints a frame as a picture of the page around it: every one on iOS. */
 function printsFramesAsPictures(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return (
-    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.userAgent.includes('Macintosh') && navigator.maxTouchPoints > 1)
-  );
+  return isIOS();
 }

@@ -10,7 +10,7 @@ import {
 } from '../src/keyboard-hold';
 
 /** What the browser says is visible: the on-screen keyboard changes it. */
-const view = new EventTarget();
+const view = Object.assign(new EventTarget(), { pageTop: 0 });
 
 describe('the keyboard held for a field on its way', () => {
   let root: HTMLElement;
@@ -34,10 +34,20 @@ describe('the keyboard held for a field on its way', () => {
     vi.runAllTimers();
     root.remove();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  const press = (pointerType: string) =>
-    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType }));
+  const onAnIPhone = () =>
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15',
+      maxTouchPoints: 5,
+    });
+
+  const press = (pointerType: string, clientY = 0) =>
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType, clientY }));
+  const inAFrame = () =>
+    vi.spyOn(window, 'parent', 'get').mockReturnValue({} as Window & typeof globalThis);
   const keyboardComesUp = () => view.dispatchEvent(new Event('resize'));
   const heldField = () => root.querySelector('input[aria-hidden="true"]');
 
@@ -54,6 +64,32 @@ describe('the keyboard held for a field on its way', () => {
     expect(isKeyboardHeld()).toBe(false);
     vi.runAllTimers();
     expect(heldField()).toBeNull();
+  });
+
+  describe('takes it where the user sees it, so Safari scrolls nothing', () => {
+    beforeEach(() => {
+      // A viewer scrolled 250 px out of the window, which what's fixed in it is fixed to.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        const left = 30 + (parseFloat(this.style.left) || 0);
+        const top = -250 + (parseFloat(this.style.top) || 0);
+        return new DOMRect(left, top, 1, 1);
+      });
+    });
+
+    it('at the top of the window', () => {
+      press('touch', 400);
+      keyboard.hold();
+      expect(heldField()!.getBoundingClientRect()).toMatchObject({ left: 0, top: 0 });
+    });
+
+    it('in a frame, whose top can be out of the window, at the press', () => {
+      inAFrame();
+      press('touch', 400);
+      keyboard.hold();
+      expect(heldField()!.getBoundingClientRect()).toMatchObject({ left: 0, top: 400 });
+    });
   });
 
   it('hands over at once when the keyboard came up before the field did', () => {
@@ -73,12 +109,118 @@ describe('the keyboard held for a field on its way', () => {
     expect(document.activeElement).toBe(field);
   });
 
-  it('hands over at the first key of a keyboard that shows nothing on the screen', () => {
+  it('waits longer on iOS, whose first keyboard takes close to a second', () => {
+    onAnIPhone();
     press('touch');
     keyboard.hold();
     putCursorIn(() => field.focus());
-    heldField()!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }));
+    vi.advanceTimersByTime(1900);
+    expect(document.activeElement).toBe(heldField());
+    vi.advanceTimersByTime(100);
     expect(document.activeElement).toBe(field);
+  });
+
+  it('waits a second in a frame on iOS, which never hears of the keyboard', () => {
+    onAnIPhone();
+    inAFrame();
+    press('touch');
+    keyboard.hold();
+    putCursorIn(() => field.focus());
+    vi.advanceTimersByTime(900);
+    expect(document.activeElement).toBe(heldField());
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('gives a field that came late its whole wait', () => {
+    onAnIPhone();
+    press('touch');
+    keyboard.hold();
+    vi.advanceTimersByTime(3500);
+    putCursorIn(() => field.focus());
+    vi.advanceTimersByTime(1900);
+    expect(isKeyboardHeld()).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it('has the browser scroll to the field only when the keyboard was not heard of', () => {
+    const put = vi.fn(() => field.focus());
+    press('touch');
+    keyboard.hold();
+    putCursorIn(put);
+    keyboardComesUp();
+    expect(put).toHaveBeenLastCalledWith(false);
+
+    press('touch');
+    keyboard.hold();
+    putCursorIn(put);
+    vi.advanceTimersByTime(500);
+    expect(put).toHaveBeenLastCalledWith(true);
+
+    putCursorIn(put);
+    expect(put).toHaveBeenLastCalledWith(false);
+  });
+
+  describe('typed before the cursor is in its field', () => {
+    let inserted: { field: Element | null; text: unknown }[];
+
+    beforeEach(() => {
+      inserted = [];
+      document.execCommand = vi.fn((_command: string, _ui?: boolean, text?: string) => {
+        inserted.push({ field: document.activeElement, text });
+        return true;
+      });
+    });
+
+    afterEach(() => {
+      delete (document as Partial<Document>).execCommand;
+    });
+
+    const type = (text: string) => {
+      (heldField() as HTMLInputElement).value += text;
+      heldField()!.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    it('goes along to the field', () => {
+      press('touch');
+      keyboard.hold();
+      putCursorIn(() => field.focus());
+      type('a');
+      expect(document.activeElement).toBe(field);
+      expect(inserted).toEqual([{ field, text: 'a' }]);
+    });
+
+    it('waits for a field that is not there yet', () => {
+      press('touch');
+      keyboard.hold();
+      type('a');
+      type('b');
+      expect(document.activeElement).toBe(heldField());
+      putCursorIn(() => field.focus());
+      expect(inserted).toEqual([{ field, text: 'ab' }]);
+    });
+
+    it('goes nowhere when the field no longer wants the cursor', () => {
+      press('touch');
+      keyboard.hold();
+      putCursorIn(() => {});
+      type('a');
+      expect(inserted).toEqual([]);
+    });
+
+    it('is composed to the end first', () => {
+      press('touch');
+      keyboard.hold();
+      putCursorIn(() => field.focus());
+      heldField()!.dispatchEvent(new Event('compositionstart'));
+      type('に');
+      keyboardComesUp();
+      vi.advanceTimersByTime(600);
+      expect(document.activeElement).toBe(heldField());
+      heldField()!.dispatchEvent(new Event('compositionend'));
+      expect(inserted).toEqual([{ field, text: 'に' }]);
+    });
   });
 
   it('holds nothing after a mouse or a key: the field takes the cursor itself', () => {
