@@ -1,5 +1,30 @@
 # @embedpdf/engine-core
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1285](https://github.com/embedpdf/embed-pdf-viewer/pull/1285) by [@bobsingor](https://github.com/bobsingor) – A signature needs no field: `doc.signatures.prepare({})` seals or certifies a document with nothing to place on a page first.
+  - Without a `field` the engine makes one, as it does for a document timestamp: a name no other field has (`Signature1`, `Signature2`, and so on) and one widget of no size on the first page, in the same revision as the signature. `SignaturePrepared.field` names it. It failed with `InvalidArg`.
+  - It works on a certified document that allows signing, where creating a field is refused.
+  - It needs `doc.sign`, not the right to sign a group's fields, and takes no `appearance`.
+  - `SIGNATURE_WITHOUT_FIELD_SINCE` is the version it arrived in on the wire.
+
+- [#1292](https://github.com/embedpdf/embed-pdf-viewer/pull/1292) by [@bobsingor](https://github.com/bobsingor) – `sync.apply()` now includes `authorId` on each `dropped` entry, with the user ID supplied for that record or `null` for trusted input.
+
+  With name prefixes, an edit can wait for its annotation and be refused during someone else's call. Use `drop.authorId` to identify the sender and `drop.record.key` to identify the annotation. If you construct `SyncDrop` values yourself, including in test doubles, supply the new required field.
+
+### Patch Changes
+
+- [#1291](https://github.com/embedpdf/embed-pdf-viewer/pull/1291) by [@bobsingor](https://github.com/bobsingor) – With name prefixes, an edit or a delete that `sync.apply()` holds until its annotation arrives can no longer be lost to someone else's change with the same revision.
+
+  The second change was reported as `superseded`, even when the first was then refused, so a moderator's delete could be missing on a device that got the changes in that order. Each author's change now waits and is checked on its own.
+
+- [#1284](https://github.com/embedpdf/embed-pdf-viewer/pull/1284) by [@bobsingor](https://github.com/bobsingor) – `analyze()` and `validateSignatures()` follow Acrobat in three more places when they judge a change after a signature (`SIGNATURE_POLICY_VERSION` 9).
+  - An object a comment points at, such as its page or a font, is judged by its own rules. It was judged as part of the comment.
+  - A signature or a document timestamp added to a certified form reads `permitted` when the page has a comment too. It read `forbidden` after a certification that allows form filling and no comments.
+  - A signature field added under a name an earlier signature locked reads `forbidden` for that signature. A lock on every field so also rules out a later signature or document timestamp in a new field, which the engine already refuses to make. Validation data stays `permitted`.
+
 ## 3.9.0
 
 ### Patch Changes

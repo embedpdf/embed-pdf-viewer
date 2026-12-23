@@ -1,5 +1,13 @@
 # @embedpdf/svelte
 
+## 3.10.0
+
+### Patch Changes
+
+- [#1288](https://github.com/embedpdf/embed-pdf-viewer/pull/1288) by [@bobsingor](https://github.com/bobsingor) – Pages, layers and toolbars draw under a Content-Security-Policy without `'unsafe-inline'`. The components set their own fixed styles through the browser's style objects; Svelte wrote them into an HTML string, whose `style` attributes such a policy refuses.
+
+- [#1290](https://github.com/embedpdf/embed-pdf-viewer/pull/1290) by [@bobsingor](https://github.com/bobsingor) – Fix `<Toolbar>` giving every button its own tab stop on Svelte 5.58.1 and newer. The toolbar is one tab stop again, so Tab and Shift+Tab enter it at the control that had focus last, or at its first one, also after items appear or move into the "More" menu.
+
 ## 3.9.0
 
 ## 3.8.0

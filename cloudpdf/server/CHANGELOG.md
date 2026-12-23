@@ -1,5 +1,17 @@
 # @cloudpdf/server
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1285](https://github.com/embedpdf/embed-pdf-viewer/pull/1285) by [@bobsingor](https://github.com/bobsingor) – `POST …/signatures/prepare` takes a signature with no `field`, as it does a document timestamp. The worker makes a field that shows nowhere, the answer names it in `field`, and it needs `doc.sign` for the document. It answered `400`.
+
+  A signing refused because an earlier signature locked the field says which one, in `details.lockedBy`.
+
+### Patch Changes
+
+- [#1284](https://github.com/embedpdf/embed-pdf-viewer/pull/1284) by [@bobsingor](https://github.com/bobsingor) – The analysis of a signature judges later changes by the rules of `SIGNATURE_POLICY_VERSION` 9, which follow Acrobat in three more places: what a comment points at, additions to a certified form whose page has a comment, and a new signature field under a name the signature locked. Cached analyses are computed again.
+
 ## 3.9.0
 
 ### Minor Changes
