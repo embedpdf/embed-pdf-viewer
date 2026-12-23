@@ -5,7 +5,12 @@
  * keeps the faces it was asked about.
  */
 import { standardFontCss, standardFontProgram } from '@embedpdf/core-fonts';
-import type { AnnotationRef, ResolvedFontRun } from '@embedpdf/engine-core/runtime';
+import type {
+  AnnotationRef,
+  FontResolveRequest,
+  ResolvedFontRun,
+  RichTextRun,
+} from '@embedpdf/engine-core/runtime';
 import { toPageRef } from '@embedpdf/engine-core/runtime';
 import type { FontCss, FontsCapability } from '@embedpdf/plugin-fonts/contract';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +20,7 @@ import { annotationHarness, type FileAnnotation } from '../harness';
 const PAGE = toPageRef(1);
 const REF: AnnotationRef = { kind: 'objectNumber', page: PAGE, objectNumber: 30 };
 
-const freeText = (contents: string): FileAnnotation =>
+const freeText = (contents: string, runs: RichTextRun[] = [{ text: contents }]): FileAnnotation =>
   ({
     ref: REF,
     page: PAGE,
@@ -58,7 +63,7 @@ const freeText = (contents: string): FileAnnotation =>
         align: 'left',
         dir: 'ltr',
       },
-      paragraphs: [{ runs: [{ text: contents }] }],
+      paragraphs: [{ runs }],
     },
     color: '#000000',
     interiorColor: null,
@@ -162,6 +167,62 @@ describe('a text box being typed in', () => {
     );
     expect(harness.item().css.fontFamily).toBe('"epdf-helvetica", sans-serif');
     expect(harness.item().programs.map((mounted) => mounted.hash)).toEqual(['helvetica']);
+  });
+
+  it("resolves a key to its registered face and keeps the run's own weight and italic", async () => {
+    const list = {
+      fonts: [{ name: 'brand', source: 'engine', familyName: 'Inter', weight: 600, italic: true }],
+    };
+    let loaded = false;
+    const resolve = vi.fn(async ({ runs }: FontResolveRequest) => ({
+      runs: runs.map((run) => answer('family' in run ? `${run.family}-${run.weight}` : 'minion')),
+      missingCharacters: [],
+    }));
+    const harness = annotationHarness({
+      fonts: {
+        ...fakeFonts(),
+        getFontList: () => (loaded ? list : null),
+        ensureLoaded: async () => {
+          loaded = true;
+        },
+        resolve,
+      },
+    });
+    vi.useRealTimers();
+    await harness.load([
+      freeText('abc', [
+        { text: 'a', style: { family: 'brand' } },
+        { text: 'b', style: { family: 'brand', weight: 400, italic: false } },
+        { text: 'c', style: { family: 'Brand' } },
+      ]),
+    ]);
+    vi.useFakeTimers();
+    harness.capability.text.begin(REF);
+    await flush();
+
+    expect(resolve.mock.calls[0]![0].runs).toEqual([
+      { text: '', fontFamily: 'Minion-Regular' },
+      { text: 'a', family: 'Inter', weight: 600, italic: true },
+      { text: 'b', family: 'Inter', weight: 400, italic: false },
+      { text: 'c', family: 'Brand', weight: 400, italic: false },
+    ]);
+    const item = harness.capability.listTextItems(PAGE)[0]!;
+    expect(item.richText.paragraphs[0]!.runs[0]!.style).toEqual({
+      family: 'brand',
+      weight: 600,
+      italic: true,
+    });
+    expect(item.programs.map((mounted) => mounted.hash)).toEqual([
+      'minion',
+      'Inter-600',
+      'Inter-400',
+      'Brand-400',
+    ]);
+    harness.capability.setTextSelection(REF, { start: 0, end: 1 });
+    expect(harness.capability.selection.getProperties().values).toMatchObject({
+      bold: true,
+      italic: true,
+    });
   });
 
   it('is resolved again after a pause once it has a new character, not for one it had', async () => {
