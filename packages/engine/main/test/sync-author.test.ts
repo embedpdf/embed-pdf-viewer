@@ -377,6 +377,24 @@ test('a later edit arriving before the create uses the captured identity and sco
   });
 });
 
+test("a moderator's delete waits beside someone else's change with the same revision", async () => {
+  const change = await submission();
+  const [record] = change.records;
+  const doc = await open();
+  const send = (author: SyncAuthor, row: SyncRecord) =>
+    clientSync(doc).apply({ ...change, records: [row] }, { author });
+  const copied = edit(record, 2, 'forged');
+  const removal = edit(record, 2, null);
+  expect((await send(bob, copied)).waiting).toEqual([copied]);
+  expect((await send(admin, removal)).waiting).toEqual([removal]);
+  // Sent again while it waits, it is still one change.
+  expect((await send(admin, structuredClone(removal))).superseded).toEqual([removal]);
+  const result = await clientSync(doc).apply(change, { author: alice });
+  expect(result.dropped.map((drop) => drop.record)).toEqual([copied]);
+  expect(await doc.sync.refOf(record.key)).toBeNull();
+  expect((await doc.sync.snapshot()).records).toMatchObject([{ key: record.key, data: null }]);
+});
+
 test('reviewers cannot claim a different group or delete an unseen key without delete rights', async () => {
   const doc = await open();
   const change = await submission();

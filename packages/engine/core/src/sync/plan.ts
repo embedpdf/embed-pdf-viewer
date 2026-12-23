@@ -14,7 +14,7 @@ import { decodeSyncKey, encodeSyncKey } from './key';
 import { orderFor, type SyncOrder } from './ordering';
 import { syncOwnerOf } from './owner';
 import { problemOf, syncLinksOf } from './recordChecks';
-import { FILE_REVISION, isLaterRevision } from './revision';
+import { compareSyncRevisions, FILE_REVISION } from './revision';
 import { assertSyncAuthor, checkSyncRecord, type SyncAuthorContext } from './rights';
 import type {
   SyncDocumentView,
@@ -642,17 +642,20 @@ export class SyncPlanner {
     return keys;
   }
 
+  /**
+   * Keep `record` until the annotation it changes is there. Only a repeat is
+   * left out: the same revision from the same author with the same rights.
+   * A revision doesn't prove who sent it, so another person's change with it
+   * waits too, and each is checked on its own.
+   */
   private holdUnconfirmed(key: string, record: SyncRecord, author: SyncAuthorContext): void {
     const held = this.unconfirmedOf(key) ?? [];
-    if (
-      held.some(
-        (entry) =>
-          entry.record.rev.n === record.rev.n && entry.record.rev.session === record.rev.session,
-      )
-    ) {
-      return;
-    }
-    this.unconfirmed.set(key, [...held, { record, author }]);
+    const repeated = held.some(
+      (entry) =>
+        compareSyncRevisions(entry.record.rev, record.rev) === 0 &&
+        semanticEqual(entry.author, author),
+    );
+    if (!repeated) this.unconfirmed.set(key, [...held, { record, author }]);
   }
 
   enqueue(key: string): void {
@@ -685,8 +688,9 @@ export class SyncPlanner {
     const held = this.unconfirmedOf(key);
     if (!held?.length || !this.existingOf(key)) return;
     this.unconfirmed.set(key, []);
+    // Equal revisions stay in the order they arrived, so the first allowed one stands.
     const ordered = [...held].sort((left, right) =>
-      isLaterRevision(left.record.rev, right.record.rev) ? 1 : -1,
+      compareSyncRevisions(left.record.rev, right.record.rev),
     );
     for (const { record, author } of ordered) {
       this.received.add(record);
