@@ -5,9 +5,10 @@
  * neither does a viewer where people can't write comments.
  *
  * On a phone the touch that asks for the cursor raises the keyboard, and what's typed in stays
- * above it: in a sheet, a panel beside the pages and a dialog. The keyboard is played by the
- * browser's own word for what's visible (`visualViewport`), as iOS Safari reports it; the window
- * stays as tall as it was.
+ * above it: in a sheet, a panel beside the pages and a dialog. A viewer in the middle of a website
+ * can be low on the screen: the website scrolls it up as the keyboard comes, and is the user's to
+ * scroll after that. The keyboard is played by the browser's own word for what's visible
+ * (`visualViewport`), as iOS Safari reports it; the window stays as tall as it was.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -46,9 +47,35 @@ const page = (config: unknown = {}) => `<!doctype html><html><head><meta charset
 </script>
 </body></html>`;
 
+/** A website with the viewer as one part of it, between its text. `holder` styles what it's in. */
+const website = (holder = '') => `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>a website</title>
+<style>
+  html { scroll-behavior: smooth; }
+  body { margin: 0; }
+  #holder { ${holder} }
+  #viewer { display: block; height: 560px; }
+  .text { height: 1500px; }
+</style></head>
+<body>
+<div id="holder">
+  <div class="text">Before the viewer</div>
+  <div id="viewer"></div>
+  <div class="text">After the viewer</div>
+</div>
+<script type="module">
+  import EmbedPDF from '/embedpdf.js';
+  window.element = EmbedPDF.init({ target: '#viewer', src: '/sample.pdf', theme: 'light' });
+</script>
+</body></html>`;
+
 const PAGES = {
   '/default.html': page(),
   '/no-writing.html': page({ features: { 'comments.writing': false } }),
+  '/website.html': website(),
+  '/scroller.html': website('position: fixed; inset: 0; overflow-y: auto; transform: scale(1)'),
+  '/still.html': website('position: fixed; inset: -1100px 0 0; overflow: hidden'),
 };
 
 declare global {
@@ -374,6 +401,84 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('writing a comment', () 
       );
       expect(padding).toBe('');
       await tab.close();
+    });
+
+    describe('in the middle of a website', () => {
+      /** Where the viewer's top is in the window. */
+      const viewerTop = (tab: Page) =>
+        tab.evaluate(() => Math.round(window.element.getBoundingClientRect().top));
+
+      /** Scroll the website until the viewer's top is `top` px down the window. */
+      const scrollViewerTo = async (tab: Page, top: number) => {
+        await tab.evaluate((wanted) => {
+          const by = window.element.getBoundingClientRect().top - wanted;
+          for (const box of [document.querySelector('#holder')!, document.scrollingElement!]) {
+            box.scrollBy({ top: by, behavior: 'instant' });
+          }
+        }, top);
+        await frames(tab);
+        expect(await viewerTop(tab)).toBe(top);
+      };
+
+      it.each([
+        ['a phone sheet', 375, 180, 'sheet', '/website.html'],
+        ['a panel over the pages', 800, 380, 'overlay', '/website.html'],
+        ['a panel beside the pages', 1280, 900, 'dock', '/website.html'],
+        ['a panel in a part of the page that scrolls', 800, 380, 'overlay', '/scroller.html'],
+      ])('scrolls the box in %s into view', async (_name, width, x, present, path) => {
+        const tab = await open(path, width);
+        // The keyboard covers all but the viewer's toolbar.
+        await scrollViewerTo(tab, 380);
+        await fill(tab);
+        await placeNote(tab, x, 600);
+        await untilFocused(tab, ADD);
+        await frames(tab);
+        expect((await panelFrame(tab))!.present).toBe(present);
+        // The box is in view: opening the panel moves nothing on the website.
+        expect(await viewerTop(tab)).toBe(380);
+
+        await keyboard(tab, VISIBLE);
+        await expectInView(tab);
+        const typing = (await panelFrame(tab))!;
+        expect(VISIBLE - typing.top).toBeGreaterThanOrEqual(260);
+
+        // From here the website is the user's to scroll.
+        const typingAt = await viewerTop(tab);
+        await tab.evaluate(() => {
+          for (const box of [document.querySelector('#holder')!, document.scrollingElement!]) {
+            box.scrollBy({ top: -150, behavior: 'instant' });
+          }
+        });
+        await frames(tab);
+        expect(await viewerTop(tab)).toBe(typingAt + 150);
+        await keyboard(tab, null);
+        expect(await viewerTop(tab)).toBe(typingAt + 150);
+        await tab.close();
+      });
+
+      it('reaches up over a page that cannot scroll, in a phone sheet', async () => {
+        const tab = await open('/still.html', 375);
+        expect(await viewerTop(tab)).toBe(400);
+        await placeNote(tab, 180, 600);
+        await untilFocused(tab, ADD);
+        await keyboard(tab, VISIBLE);
+        await expectInView(tab);
+        expect(await viewerTop(tab)).toBe(400);
+        await tab.close();
+      });
+
+      it('scrolls the box into view without a keyboard on the screen too', async () => {
+        const tab = await open('/website.html', 1280);
+        // The box of the first comment is above the window, the page's middle in it.
+        await scrollViewerTo(tab, -300);
+        await placeNote(tab, 380, 150);
+        await untilFocused(tab, ADD);
+        await frames(tab);
+        const box = await focusedBox(tab);
+        expect(box.top).toBeGreaterThanOrEqual(0);
+        expect(box.bottom).toBeLessThanOrEqual(800);
+        await tab.close();
+      });
     });
 
     it.each([

@@ -17,6 +17,7 @@ import {
   moveFocusInto,
 } from '@embedpdf/web';
 
+import { ROOM_TO_TYPE_PX, makeRoomToType } from './page-scroll';
 import {
   observeVisibleArea,
   screenEdgesOf,
@@ -81,9 +82,6 @@ function placeFixed(
   }
 }
 
-/** Px a layer has above the keyboard at least, where the window has them. */
-const ROOM_TO_TYPE_PX = 320;
-
 /** Where a layer starts and ends, in window px, and how much of its end the keyboard covers. */
 export interface LayerSpan {
   readonly top: number;
@@ -93,9 +91,9 @@ export interface LayerSpan {
 
 /**
  * The span of the layer over a viewer at `viewer`, in a window `height` px tall of which the user
- * sees `visible`: the part of the viewer in the window. A viewer low on its page can have little
- * or nothing left above the keyboard: the layer then reaches up over the page, so there is room
- * to type.
+ * sees `visible`: the part of the viewer in the window. Where the page can't scroll, a viewer low
+ * on it can have little or nothing left above the keyboard: the layer then reaches up over the
+ * page, so there is room to type.
  */
 export function layerSpanOf(
   viewer: Pick<ScreenBox, 'top' | 'bottom'>,
@@ -133,9 +131,14 @@ export function attachViewerLayer(
   if (typeof layer.showPopover === 'function') layer.showPopover();
   const typing = attachTypingView(layer);
   let placed = '';
+  let keyboard = false;
   const place = () => {
+    const cameUp = !keyboard && visibleAreaOf(layer).keyboard;
+    // Once, as it comes: the user can scroll the website while typing.
+    if (root && cameUp) makeRoomToType(root);
     const view = windowSizeOf(layer);
     const visible = visibleAreaOf(layer);
+    keyboard = visible.keyboard;
     const rect = root?.getBoundingClientRect() ?? {
       left: 0,
       top: 0,
@@ -156,7 +159,7 @@ export function attachViewerLayer(
     placed = key;
     placeFixed(layer, box);
     onPlace?.({ edges: screenEdgesOf(rect, view), keyboard: visible.keyboard, covered });
-    typing.update(visible.keyboard);
+    typing.update(visible);
   };
   place();
   const resizes = new ResizeObserver(place);
