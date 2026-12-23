@@ -21,7 +21,7 @@ import {
   type LocalDocumentHandle,
 } from '../src/index';
 import { clientSync } from './helpers/syncHandles';
-import { annotationsByKey, sortedSnapshot, syncFile } from './helpers/syncNetwork';
+import { annotationsByKey, shownAt, sortedSnapshot, syncFile } from './helpers/syncNetwork';
 import { syncWorkerTransport } from './helpers/syncWorkerTransport';
 
 const reviewer = (userId: string): SyncAuthor => ({
@@ -103,6 +103,98 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       { author },
     );
 
+  test.each(['edit', 'delete'] as const)(
+    'attributes a refused %s to its sender in either delivery order',
+    async (action) => {
+      const original = row('Ben:note');
+      const change = {
+        ...original,
+        rev: { n: 2, session: 'other' },
+        data: action === 'delete' ? null : { ...original.data!, contents: 'changed' },
+      };
+      for (const early of [true, false]) {
+        const doc = await open('Reader');
+        if (early) {
+          const held = await send(doc, reviewer('Carol'), change);
+          expect(held.waiting).toEqual([change]);
+          expect(held.dropped).toEqual([]);
+        }
+        const created = await send(doc, reviewer('Ben'), original);
+        expect(created.applied).toEqual([original]);
+        const result = early ? created : await send(doc, reviewer('Carol'), change);
+        expect(result.dropped).toEqual([
+          { record: change, reason: 'permission-denied', authorId: 'Carol' },
+        ]);
+        expect(await shownAt(doc, file.page, encodeSyncKey(original.key))).toMatchObject({
+          contents: 'Ben:note',
+          userId: 'Ben',
+        });
+      }
+    },
+  );
+
+  test('a trusted snapshot can resolve checks for two different senders', async () => {
+    const owner = await open('Ben');
+    const original = row('Ben:note');
+    await send(owner, reviewer('Ben'), original);
+    const doc = await open('Reader');
+    const edit = {
+      ...original,
+      rev: { n: 2, session: 'first' },
+      data: { ...original.data!, contents: 'changed' },
+    };
+    const removal = { ...original, rev: { n: 3, session: 'second' }, data: null };
+    expect((await send(doc, reviewer('Carol'), edit)).waiting).toEqual([edit]);
+    expect((await send(doc, reviewer('Dana'), removal)).waiting).toEqual([removal]);
+
+    const snapshot = await owner.sync.snapshot();
+    const result = await clientSync(doc).apply(snapshot);
+    expect(result.dropped).toEqual([
+      { record: edit, reason: 'permission-denied', authorId: 'Carol' },
+      { record: removal, reason: 'permission-denied', authorId: 'Dana' },
+    ]);
+    expect(await doc.sync.snapshot()).toEqual(snapshot);
+  });
+
+  test('an invalid link identifies the checked sender and has no author on trusted input', async () => {
+    const doc = await open('Reader');
+    const invalid = row('Carol:reply', 'Carol:reply');
+    const checked = await send(doc, reviewer('Carol'), invalid);
+    const trusted = await clientSync(doc).apply({
+      base: source.base,
+      records: [invalid],
+      resources: {},
+    });
+    expect(checked.dropped).toEqual([
+      { record: invalid, reason: 'invalid-link', authorId: 'Carol' },
+    ]);
+    expect(trusted.dropped).toEqual([{ record: invalid, reason: 'invalid-link', authorId: null }]);
+  });
+
+  test('a full allowance and a deferred refusal in the same result keep their own authors', async () => {
+    const doc = await open('Reader');
+    const ben = reviewer('Ben');
+    const first = row('Ben:one', 'missing');
+    const second = row('Ben:two', 'missing');
+    expect((await send(doc, ben, first, second)).waiting).toHaveLength(2);
+    const note = row('Ben:note');
+    const removal = { ...note, rev: { n: 2, session: 'other' }, data: null };
+    expect((await send(doc, reviewer('Carol'), removal)).waiting).toEqual([removal]);
+
+    const extra = row('Ben:three', 'missing');
+    const result = await send(doc, ben, note, extra);
+    expect(result.applied).toEqual([note]);
+    expect(result.dropped).toHaveLength(2);
+    expect(result.dropped).toEqual(
+      expect.arrayContaining([
+        { record: extra, reason: 'waiting-full', authorId: 'Ben' },
+        { record: removal, reason: 'permission-denied', authorId: 'Carol' },
+      ]),
+    );
+    const retried = await send(doc, ben, note, extra);
+    expect(retried.dropped).toEqual([{ record: extra, reason: 'waiting-full', authorId: 'Ben' }]);
+  });
+
   async function complexTransfer() {
     limits.items = 9;
     const doc = await open('Reader');
@@ -141,7 +233,7 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
     const second = await send(doc, ana, ...chain.slice(4));
     expect(first.applied).toEqual([visible]);
     expect([...first.dropped, ...second.dropped]).toEqual(
-      chain.map((record) => ({ record, reason: 'waiting-full' })),
+      chain.map((record) => ({ record, reason: 'waiting-full', authorId: 'Ana' })),
     );
     expect(await doc.sync.refOf(visible.key)).not.toBeNull();
     expect((await doc.sync.snapshot()).resources).toEqual(source.resources);
@@ -236,7 +328,7 @@ describe.each(['wasm', 'native'] as const)('checked delivery at capacity (%s)', 
       expect((await send(doc, ana, a!, b!)).waiting).toHaveLength(2);
       const changed = { ...ana, identity: { ...ana.identity, groupId: 'other' } };
       const result = await send(doc, changed, c!);
-      expect(result.dropped).toEqual([{ record: c, reason: 'waiting-full' }]);
+      expect(result.dropped).toEqual([{ record: c, reason: 'waiting-full', authorId: 'Ana' }]);
       restored.set(doc, result.dropped[0]!.record);
       expect(
         (await send(doc, dave, row('Dave:1', 'Dave:later'), row('Dave:2', 'Dave:later'))).waiting,

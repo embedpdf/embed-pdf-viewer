@@ -410,7 +410,11 @@ export class SyncPlanner {
     this.received.add(record);
     const problem = problemOf(record, this.document);
     if (problem) {
-      this.dropped.push({ record, reason: problem });
+      this.dropped.push({
+        record,
+        reason: problem,
+        authorId: author?.author.identity.userId ?? null,
+      });
       return;
     }
     const key = encodeSyncKey(record.key);
@@ -442,6 +446,7 @@ export class SyncPlanner {
       this.dropped.push({
         record,
         reason: verdict.status === 'refused' ? verdict.reason : 'waiting-full',
+        authorId: author.author.identity.userId!,
       });
       return null;
     }

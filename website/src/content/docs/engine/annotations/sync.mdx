@@ -113,15 +113,45 @@ there: a user who may only edit their own annotations can't delete Bob's through
 Leave out `author` only for data you trust, such as your own stored copy. It keeps who wrote
 each annotation.
 
-`apply()` returns what happened to each annotation in the change:
+`apply()` reports what happened to the records it processed, including earlier records
+that were waiting for an ownership check.
 
 - `applied`: it's in the document now.
 - `superseded`: this device already had it, or something newer.
-- `waiting`: it needs something that hasn't arrived, such as the note a reply belongs to. It
-  shows up by itself when that arrives.
+- `waiting`: it needs something that hasn't arrived, such as the note a reply belongs to.
+  When that arrives, the engine checks whether it can apply the waiting record.
 - `dropped`: it was left out, and `reason` says why, for example because the author isn't allowed
   to make that change. Only `waiting-full` is worth trying again: see
   [size limits](#size-limits).
+
+Each entry in `dropped` includes the original `record`, a `reason` and an `authorId`.
+Use `authorId` to identify the sender. It comes from `author.identity.userId` on the
+call that supplied that record. It is `null` if that call had no `author`.
+
+Take the sender from the entry, not from the call. With
+[name prefixes](#changes-out-of-order), a call can also report a refusal for a change
+someone else sent earlier.
+
+```ts
+import { encodeSyncKey } from '@embedpdf/engine';
+
+const { dropped } = await sync.apply(change, { author });
+for (const { record, reason, authorId } of dropped) {
+  if (reason === 'permission-denied') {
+    console.warn('Change refused', {
+      authorId,
+      annotationId: encodeSyncKey(record.key),
+    });
+  }
+}
+```
+
+`record.key` identifies the annotation across copies of this file, even for a deletion.
+To find it in the open document, use `await sync.refOf(record.key)`. That returns `null`
+when the annotation isn't visible. A malformed key may itself be why a record was refused.
+
+Check every entry before retrying a message with `waiting-full`. The same result can
+include a permanent refusal for an earlier record that won't appear again on retry.
 
 ### Save and load
 
@@ -162,10 +192,15 @@ When an edit can arrive before the annotation it edits, as between devices with 
 between, give each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the
 same prefix as `author.namePrefix` when you apply Alice's changes. No prefix may start with
 another one. Without prefixes, someone who edits Alice's note can end up as its owner, if the
-edit arrives first.
+edit arrives first, and someone who deletes it can keep it from showing.
 
 With prefixes, such an early edit waits for the annotation, and a snapshot doesn't hold it. Keep
 the changes you receive, and apply them again after you load a snapshot.
+
+An early change is checked when the annotation arrives. Say Carol may only delete her own notes, and
+her delete of Alice's note arrives before the note. The call that brings in the note then lists
+Carol's delete in `dropped`, with her `authorId`, also when that call is a snapshot applied without
+an `author`.
 
 ## Server mode
 
