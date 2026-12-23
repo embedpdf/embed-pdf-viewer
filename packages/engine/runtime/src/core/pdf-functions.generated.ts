@@ -378,6 +378,7 @@ export interface PdfFunctions {
   EPDFForm_CountFieldValues: (arg0: Ptr, arg1: number) => number;
   EPDFForm_CountFieldWidgets: (arg0: Ptr, arg1: number) => number;
   EPDFForm_CreateField: (arg0: Ptr, arg1: number, arg2: Ptr, arg3: number) => number;
+  EPDFForm_CreateMergedField: (arg0: Ptr, arg1: number, arg2: Ptr, arg3: number, arg4: string) => boolean;
   EPDFForm_DeleteField: (arg0: Ptr, arg1: number, arg2: Ptr, arg3: number, arg4: Ptr) => boolean;
   EPDFForm_DetachWidget: (arg0: Ptr, arg1: number, arg2: number) => boolean;
   EPDFForm_ExportFDF: (arg0: Ptr, arg1: Ptr, arg2: number, arg3: Ptr, arg4: number) => number;
@@ -1484,6 +1485,7 @@ EPDFForm_CountFields 3 1
 EPDFForm_CountFieldValues 3 1 3
 EPDFForm_CountFieldWidgets 3 1 3
 EPDFForm_CreateField 3 1 3 1 3
+EPDFForm_CreateMergedField 0 1 3 1 3 2
 EPDFForm_DeleteField 0 1 3 1 3 1
 EPDFForm_DetachWidget 0 1 3 3
 EPDFForm_ExportFDF 3 1 1 3 1 3
