@@ -30,9 +30,16 @@ function decodedImages() {
   vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
 }
 
+/** The rules of every style sheet `owner` adopted, as text. */
+const adoptedRules = (owner: Document) =>
+  owner.adoptedStyleSheets
+    .flatMap((sheet) => Array.from(sheet.cssRules, (rule) => rule.cssText))
+    .join('\n');
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  document.adoptedStyleSheets = [];
   document.head.innerHTML = '';
   document.body.innerHTML = '';
 });
@@ -65,6 +72,8 @@ describe('browserPrinter on iOS', () => {
 
   it('prints the sheets from the page itself, named for the document, and cleans up', async () => {
     iPhone();
+    const appSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [appSheet];
     const { made, revoked } = objectUrls();
     decodedImages();
     document.title = 'My app';
@@ -87,8 +96,8 @@ describe('browserPrinter on iOS', () => {
       ['epdf-print-sheet epdf-sheet-0', 'blob:sheet-0'],
       ['epdf-print-sheet epdf-sheet-0', 'blob:sheet-1'],
     ]);
-    expect(document.head.querySelector('style')?.textContent).toContain(
-      'body > :not([data-epdf-print]) { display: none !important; }',
+    expect(adoptedRules(document)).toMatch(
+      /body > :not\(\[data-epdf-print\]\) \{ display: none !important; \}/,
     );
 
     await staged.print();
@@ -97,7 +106,7 @@ describe('browserPrinter on iOS', () => {
 
     staged.destroy();
     expect(document.body.querySelector('[data-epdf-print]')).toBeNull();
-    expect(document.head.querySelector('style')).toBeNull();
+    expect(document.adoptedStyleSheets).toEqual([appSheet]);
     expect(revoked).toEqual(made);
   });
 
@@ -113,6 +122,7 @@ describe('browserPrinter on iOS', () => {
     cancel.abort(new Error('closed'));
     await expect(staging).rejects.toThrow('closed');
     expect(document.body.querySelector('[data-epdf-print]')).toBeNull();
+    expect(document.adoptedStyleSheets).toEqual([]);
     expect(revoked).toEqual(made);
   });
 });
@@ -129,7 +139,7 @@ describe('browserPrinter on a desktop browser', () => {
     const frame = document.body.querySelector('iframe');
     expect(frame).not.toBeNull();
     // Nothing of the job is markup: its name and sheets go in as text and elements.
-    expect(frame!.srcdoc).not.toContain('Contract');
+    expect(frame!.hasAttribute('srcdoc')).toBe(false);
     frame!.dispatchEvent(new Event('load'));
     const staged = await staging;
     const frameDocument = frame!.contentDocument!;
@@ -137,6 +147,8 @@ describe('browserPrinter on a desktop browser', () => {
     expect(frameDocument.querySelector('.epdf-sheet-0 img')?.getAttribute('src')).toBe(
       'blob:sheet-0',
     );
+    expect(adoptedRules(frameDocument)).toContain('.epdf-sheet-0');
+    expect(document.adoptedStyleSheets).toEqual([]);
 
     // happy-dom's frame window has no print(): the test gives it one.
     const view = frame!.contentWindow!;
@@ -218,6 +230,32 @@ describe('browserPrinter and PDFs', () => {
     second.staged.destroy();
     expect(second.frame.isConnected).toBe(false);
     expect(revoked).toEqual(made);
+  });
+
+  /** What the browser fires when the page's policy refuses `blockedURI`. */
+  const violation = (effectiveDirective: string, blockedURI: string) =>
+    document.dispatchEvent(
+      Object.assign(new Event('securitypolicyviolation'), { effectiveDirective, blockedURI }),
+    );
+
+  it("a PDF frame the page's policy refuses rejects at once, and is removed", async () => {
+    desktop(true);
+    const { made, revoked } = objectUrls('about:blank#pdf-');
+    const staging = browserPrinter().stagePdf!(new Uint8Array(4), { name: 'Contract' });
+    violation('frame-src', 'blob');
+    await expect(staging).rejects.toThrow('allows no blob: frame');
+    expect(document.body.querySelector('iframe')).toBeNull();
+    expect(revoked).toEqual(made);
+  });
+
+  it("the app's own violations don't stop a PDF from being staged", async () => {
+    desktop(true);
+    objectUrls('about:blank#pdf-');
+    const staging = browserPrinter().stagePdf!(new Uint8Array(4), { name: 'Contract' });
+    violation('img-src', 'blob');
+    violation('frame-src', 'https://ads.example');
+    document.body.querySelector('iframe')!.dispatchEvent(new Event('load'));
+    await expect(staging).resolves.toBeDefined();
   });
 
   it('a print the browser refuses rejects, so the kernel can print pictures instead', async () => {

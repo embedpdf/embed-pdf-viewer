@@ -188,7 +188,7 @@
   );
 </script>
 
-<div style="position: absolute; inset: 0; pointer-events: none">
+<div style:position="absolute" style:inset="0" style:pointer-events="none">
   {#each items.current as item (item.id)}
     {@const drawing = drawingOf(item)}
     <!-- The layer's own drawing, for a renderer to keep: `{@render native()}`. -->

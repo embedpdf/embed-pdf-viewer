@@ -85,7 +85,7 @@ const layout: LayoutFunction = (base) =>
     <epdf-pdf-viewer
       src="/sample.pdf"
       [layout]="layout"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="ready($event)"
     >
       <ng-template epdfToolbarItem="app-search"><app-search /><app-document-reads /></ng-template>

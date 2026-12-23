@@ -52,6 +52,7 @@ import {
 import {
   CapabilityBinding,
   devWarn,
+  hostStyle,
   injectKernelHost,
   injectPage,
   injectPaintedParts,
@@ -121,7 +122,7 @@ export class EpdfTileImage {
       <!-- Its own stacking context: the tiles' z-index ranks stay inside it, below the
            annotations and the page chrome, even mid-zoom while coarse and sharp tiles mix. -->
       <div
-        style="position: absolute; left: 0; top: 0; pointer-events: none; isolation: isolate"
+        [style]="'position: absolute; left: 0; top: 0; pointer-events: none; isolation: isolate'"
         [style.width.px]="page.transform().contentWidth"
         [style.height.px]="page.transform().contentHeight"
       >
@@ -129,7 +130,7 @@ export class EpdfTileImage {
           <img
             alt=""
             draggable="false"
-            style="position: absolute"
+            [style]="'position: absolute'"
             [epdfTile]="tile"
             [epdfTileView]="view()"
             [style.left.px]="tile.rect.x * page.transform().viewScale"
@@ -221,10 +222,15 @@ export class EpdfTilePlane {
 @Component({
   selector: 'epdf-painter-box',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none' },
+  host: {
+    '[style]': 'hostStyle',
+  },
   template: '',
 })
 export class EpdfPainterBox {
+  protected readonly hostStyle = hostStyle(
+    'position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none',
+  );
   readonly painter = input.required<PicturePainter<HTMLElement>>();
 
   private readonly page = injectPage('<epdf-render-layer>');
@@ -283,7 +289,7 @@ export class EpdfPainterBox {
         #picture
         alt=""
         draggable="false"
-        style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"
+        [style]="'position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none'"
       />
       @if (tiles() && !thumbnail() && paintSettings().tiles && layers(); as drawn) {
         <epdf-tile-plane [layers]="drawn" />

@@ -8,7 +8,7 @@ import { config } from './viewer-config';
   template: `<epdf-pdf-viewer
     src="https://www.embedpdf.com/pdfs/welcome.pdf"
     [config]="config"
-    style="height: 100vh"
+    [style.height.vh]="100"
   />`,
 })
 export class App {

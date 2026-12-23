@@ -1,14 +1,17 @@
 /**
  * What the browser tests that put the built snippet on a host page share: one
- * origin serving the artifact, the test's pages, a document and a font; a
- * Chromium (Playwright's own, or the local Google Chrome); and the waits.
+ * origin serving the artifact, the test's pages, a document and a font, under
+ * the policy the docs publish; a Chromium (Playwright's own, or the local
+ * Google Chrome); and the waits.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PAGE_NONCE, strictPages } from '@embedpdf/tooling-strict-policy';
 import { chromium, type Browser, type Page } from 'playwright-core';
+import { afterAll, afterEach, expect } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -33,6 +36,17 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html',
 };
 
+/**
+ * Every page runs under the policy of docs/content/viewer/concepts/security.mdx, so each test
+ * also checks that what it does in the viewer violates nothing.
+ */
+const strict = strictPages();
+const expectNoViolations = () =>
+  expect(strict.takeViolations(), 'violations of the published policy').toEqual([]);
+afterEach(expectNoViolations);
+// A report can arrive after its test ended.
+afterAll(expectNoViolations);
+
 export interface ViewerHost {
   readonly origin: string;
   close(): Promise<void>;
@@ -40,8 +54,9 @@ export interface ViewerHost {
 
 /**
  * Serve `dist` at the root, `/sample.pdf`, `/fonts/brand.ttf` and each page by
- * its path: HTML given as a string, any other file as its bytes, typed by its
- * extension. The files are read once; a request only selects one of them.
+ * its path: HTML given as a string, whose own inline styles and scripts the
+ * policy allows, any other file as its bytes, typed by its extension. The files
+ * are read once; a request only selects one of them.
  */
 export async function serveViewer(
   pages: Readonly<Record<string, string | Buffer>>,
@@ -61,15 +76,19 @@ export async function serveViewer(
   assets.set('/sample.pdf', { body: readFileSync(samplePdf), type: TYPES['.pdf']! });
   assets.set('/fonts/brand.ttf', { body: readFileSync(fontFile), type: TYPES['.ttf']! });
   for (const [path, body] of Object.entries(pages)) {
-    assets.set(path, { body, type: TYPES[extname(path)] ?? TYPES['.html']! });
+    assets.set(path, {
+      body: typeof body === 'string' ? strict.html(body) : body,
+      type: TYPES[extname(path)] ?? TYPES['.html']!,
+    });
   }
   const server: Server = createServer((request, response) => {
+    if (strict.hearReport(request, response)) return;
     const asset = assets.get((request.url ?? '/').split('?')[0]!);
     if (!asset) {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { 'content-type': asset.type });
+    response.writeHead(200, { ...strict.headers, 'content-type': asset.type });
     response.end(asset.body);
   });
   const origin = await new Promise<string>((ok) => {
@@ -110,6 +129,23 @@ export async function waitForDocument(page: Page): Promise<void> {
     { timeout: 60_000 },
   );
   await frames(page);
+}
+
+/** Set the page's own stylesheet `id` to `css`, in place of what it held. */
+export function setPageStyle(page: Page, id: string, css: string): Promise<void> {
+  return page.evaluate(
+    ({ id, css, nonce }) => {
+      let style = document.getElementById(id) as HTMLStyleElement | null;
+      if (!style) {
+        style = document.createElement('style');
+        style.id = id;
+        style.nonce = nonce;
+        document.head.append(style);
+      }
+      style.textContent = css;
+    },
+    { id, css, nonce: PAGE_NONCE },
+  );
 }
 
 /** Let the viewer render and run its effects: two frames. */

@@ -7,7 +7,7 @@
  * and not one `securitypolicyviolation` may fire. In both, a signature typed in
  * each default handwriting font is saved with its font: the fonts come as lazy
  * chunks of the viewer's folder and go to the engine as bytes, so the policy
- * needs no `font-src`.
+ * needs no `font-src`. Then it prints, in each way the viewer prints.
  *
  * Runs against the built artifact (`pnpm build` first). Needs a Chromium:
  * Playwright's own (`npx playwright-core install chromium`, what CI's engine
@@ -19,7 +19,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { policyText, publishedPolicy, type Policy } from '@embedpdf/tooling-strict-policy';
+import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright-core';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(here, '..', 'dist');
@@ -35,23 +36,11 @@ const samplePdf = resolve(
   'sample.pdf',
 );
 
-/** The policy on the security page, directive by directive. */
-const STRICT_POLICY: Record<string, string[]> = {
-  'default-src': ["'self'"],
-  'script-src': ["'self'", "'wasm-unsafe-eval'"],
-  'style-src': ["'self'"],
-  'worker-src': ["'self'"],
-  'img-src': ["'self'", 'blob:', 'data:'],
-  'connect-src': ["'self'"],
-  'require-trusted-types-for': ["'script'"],
-  'trusted-types': ['embedpdf'],
-};
+const STRICT_POLICY = publishedPolicy();
 
 /** The headers that enforce `policy`, with its violations reported to the page's server. */
-const enforcing = (policy: Record<string, string[]>) => (origin: string) => ({
-  'content-security-policy': Object.entries({ ...policy, 'report-uri': [origin + REPORT_PATH] })
-    .map(([directive, sources]) => `${directive} ${sources.join(' ')}`)
-    .join('; '),
+const enforcing = (policy: Policy) => (origin: string) => ({
+  'content-security-policy': policyText({ ...policy, 'report-uri': [origin + REPORT_PATH] }),
 });
 
 const TYPES: Record<string, string> = {
@@ -170,9 +159,10 @@ function pageAssets(viewerUrl: string): Map<string, Asset> {
 // is a harness artifact, not a property of the artifact under test.
 const LAUNCH = { args: ['--disable-features=LocalNetworkAccessChecks'] };
 
+/** The full browser, never Playwright's headless shell: that one has no PDF viewer to print with. */
 async function launch(): Promise<Browser> {
   try {
-    return await chromium.launch(LAUNCH);
+    return await chromium.launch({ ...LAUNCH, channel: 'chromium' });
   } catch {
     return chromium.launch({ ...LAUNCH, channel: 'chrome' });
   }
@@ -254,6 +244,33 @@ async function typeSignatures(page: Page): Promise<Record<string, boolean>> {
   return embedded;
 }
 
+/** Prepares a print of the document's first two pages, and says what it prints as. */
+const preparePrint = (page: Page): Promise<unknown> =>
+  page.evaluate(async () => {
+    const { documents } = (document.querySelector('embedpdf-viewer') as unknown as { viewer: any })
+      .viewer;
+    const prepared = await documents.preparePrint(documents.getActiveId(), {
+      pages: [documents.getPage(0).ref, documents.getPage(1).ref],
+    });
+    return prepared.quality;
+  });
+
+/** What the print's frame holds: its address's scheme, and the size of each sheet as styled. */
+const printFrame = (page: Page) =>
+  page.evaluate(() => {
+    const frame = document.querySelector<HTMLIFrameElement>('body > iframe')!;
+    // A sheet is never wider than the page it prints on, and here the frame is that page.
+    Object.assign(frame.style, { width: '3000px', height: '3000px' });
+    const sheets = frame.contentDocument?.querySelectorAll('.epdf-print-sheet') ?? [];
+    return {
+      scheme: frame.src.split(':')[0],
+      sheets: [...sheets].map((sheet) => {
+        const { width, height } = sheet.getBoundingClientRect();
+        return { width: Math.round(width), height: Math.round(height) };
+      }),
+    };
+  });
+
 /**
  * Opens `url`, waits until a page has rendered (or, for the harness's own check, until a
  * violation is reported), does what `act` does there, waits a moment more for late work (the
@@ -264,8 +281,11 @@ async function openViewer<Acted = undefined>(
   url: string,
   until: 'rendered' | 'violation' = 'rendered',
   act?: (page: Page) => Promise<Acted>,
+  options: BrowserContextOptions & { init?: () => void } = {},
 ) {
-  const page = await browser.newPage();
+  const { init, ...contextOptions } = options;
+  const page = await browser.newPage(contextOptions);
+  if (init) await page.addInitScript(init);
   const violations: string[] = [];
   const errors: string[] = [];
   const failures: string[] = [];
@@ -449,5 +469,94 @@ describe('the viewer under the strict policy', () => {
     expect(foreign).toEqual([]);
     expect(result.failures).toEqual([]);
     expect(result.errors).toEqual([]);
+  });
+
+  describe('printing', () => {
+    const LETTER = { width: 816, height: 1056 };
+    const noPdfViewer = () =>
+      Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false });
+
+    async function hostPage(policy: Policy): Promise<Site> {
+      const assets = pageAssets('/embedpdf/embedpdf.js');
+      for (const [path, asset] of filesOf(dist, '/embedpdf')) assets.set(path, asset);
+      const site = await serve(assets, enforcing(policy));
+      servers.push(site.server);
+      return site;
+    }
+
+    it("prints the PDF itself, from the browser's own PDF viewer, and nothing violates the policy", async () => {
+      const site = await hostPage(STRICT_POLICY);
+      const result = await openViewer(browser, `${site.origin}/`, 'rendered', async (page) => ({
+        quality: await preparePrint(page),
+        frame: await printFrame(page),
+      }));
+
+      expect([...result.violations, ...site.reports]).toEqual([]);
+      expect(result.acted).toEqual({
+        quality: { kind: 'pdf' },
+        frame: { scheme: 'blob', sheets: [] },
+      });
+      expect(result.errors).toEqual([]);
+    });
+
+    it('prints pictures from a frame, each sheet the size of its page, where the browser has no PDF viewer, and nothing violates the policy', async () => {
+      const site = await hostPage(STRICT_POLICY);
+      const result = await openViewer(
+        browser,
+        `${site.origin}/`,
+        'rendered',
+        async (page) => ({ quality: await preparePrint(page), frame: await printFrame(page) }),
+        { init: noPdfViewer },
+      );
+
+      expect([...result.violations, ...site.reports]).toEqual([]);
+      expect(result.acted).toEqual({
+        quality: { kind: 'images', dpi: 300 },
+        frame: { scheme: '', sheets: [LETTER, LETTER] },
+      });
+      expect(result.errors).toEqual([]);
+    });
+
+    it('prints pictures from the page itself on an iPhone, one sheet of paper each, and nothing violates the policy', async () => {
+      const site = await hostPage(STRICT_POLICY);
+      const result = await openViewer(
+        browser,
+        `${site.origin}/`,
+        'rendered',
+        async (page) => {
+          const quality = await preparePrint(page);
+          const paper = (await page.pdf({ preferCSSPageSize: true })).toString('latin1');
+          return { quality, papers: paper.match(/\/MediaBox \[[^\]]*\]/g) };
+        },
+        {
+          userAgent:
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 ' +
+            '(KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1',
+        },
+      );
+
+      expect([...result.violations, ...site.reports]).toEqual([]);
+      expect(result.acted).toEqual({
+        quality: { kind: 'images', dpi: 300 },
+        papers: ['/MediaBox [0 0 612 792]', '/MediaBox [0 0 612 792]'],
+      });
+      expect(result.errors).toEqual([]);
+    });
+
+    it("prints pictures when the policy refuses the PDF's frame", async () => {
+      const { 'frame-src': _, ...withoutFrames } = STRICT_POLICY;
+      const site = await hostPage(withoutFrames);
+      const result = await openViewer(browser, `${site.origin}/`, 'rendered', async (page) => ({
+        quality: await preparePrint(page),
+        frame: await printFrame(page),
+      }));
+
+      expect(result.acted).toEqual({
+        quality: { kind: 'images', dpi: 300 },
+        frame: { scheme: '', sheets: [LETTER, LETTER] },
+      });
+      const reported = site.reports.map((report) => JSON.parse(report)['csp-report']);
+      expect(reported.map((report) => report['effective-directive'])).toEqual(['frame-src']);
+    });
   });
 });

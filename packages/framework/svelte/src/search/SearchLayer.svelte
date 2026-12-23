@@ -45,7 +45,7 @@
 </script>
 
 {#if hits.current.length > 0}
-  <div style="position: absolute; inset: 0; pointer-events: none">
+  <div style:position="absolute" style:inset="0" style:pointer-events="none">
     <!-- Only a clickable match takes the pointer; a plain highlight stays inert. A match isn't a
          control of its own: the keyboard moves between matches with the search's next and
          previous. -->

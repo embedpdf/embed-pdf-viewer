@@ -30,7 +30,7 @@ import {
   viewChild,
   type Signal,
 } from '@angular/core';
-import { outsideStageError } from '@embedpdf/angular/runtime';
+import { hostStyle, outsideStageError } from '@embedpdf/angular/runtime';
 import {
   observeAnchoredFit,
   projectAnchoredTarget,
@@ -75,12 +75,12 @@ export type EpdfAnchor = Omit<AnchorTarget, 'bounds'> & { bounds?: AnchoredRect 
 @Component({
   selector: 'epdf-anchored',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @if (position(); as position) {
       <div
         #box
-        style="width: max-content; pointer-events: auto"
+        [style]="'width: max-content; pointer-events: auto'"
         [style.position]="space() === 'client' ? 'fixed' : 'absolute'"
         [style.left.px]="position.left"
         [style.top.px]="position.top"
@@ -93,6 +93,7 @@ export type EpdfAnchor = Omit<AnchorTarget, 'bounds'> & { bounds?: AnchoredRect 
   `,
 })
 export class EpdfAnchored {
+  protected readonly hostStyle = hostStyle('display: contents');
   /**
    * The box on a page to sit next to, in page coordinates: `{ page, bounds }`, with `avoid`
    * points to keep clear of. Null, or no `bounds` (a search match without a box), hides it.

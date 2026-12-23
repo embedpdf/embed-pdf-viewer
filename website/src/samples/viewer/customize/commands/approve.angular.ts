@@ -9,7 +9,7 @@ const welcome = 'https://www.embedpdf.com/pdfs/welcome.pdf';
   styleUrl: './approve.css',
   encapsulation: ViewEncapsulation.None,
   template: `
-    <div class="app" style="height: 100%">
+    <div class="app" [style.height.%]="100">
       <p class="status">
         Status: <strong>{{ status() }}</strong>
       </p>

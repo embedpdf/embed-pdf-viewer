@@ -22,7 +22,9 @@
 {#if look.painting}
   <svg
     viewBox={look.painting.viewBox}
-    style="position: absolute; overflow: visible; pointer-events: none"
+    style:position="absolute"
+    style:overflow="visible"
+    style:pointer-events="none"
     style:left={place.left}
     style:top={place.top}
     style:width={place.width}
@@ -37,7 +39,10 @@
     src={look.url}
     alt=""
     draggable="false"
-    style="position: absolute; max-width: none; max-height: none; pointer-events: none"
+    style:position="absolute"
+    style:max-width="none"
+    style:max-height="none"
+    style:pointer-events="none"
     style:left={place.left}
     style:top={place.top}
     style:width={place.width}

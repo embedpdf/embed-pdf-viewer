@@ -9,6 +9,10 @@
  * around it, so there the sheets print from the page itself, hidden on screen. Safari prints only
  * from a tap, so there the printer says it `needsTap`.
  *
+ * It works under a Content-Security-Policy without `'unsafe-inline'`, Trusted Types on: the
+ * sheets are elements and their style a constructed style sheet, never markup or a `<style>`. A
+ * policy whose `frame-src` leaves out `blob:` refuses the PDF's frame, and `stagePdf` rejects.
+ *
  * Structurally `HostPrinter` from `@embedpdf/core`, declared here so this package stays
  * dependency-free.
  */
@@ -103,17 +107,40 @@ async function loadPdfFrame(
     frame.remove();
     URL.revokeObjectURL(url);
   };
+  const refusal = frameRefusal();
   const loaded = untilEvent(frame, 'load', signal);
   document.body.appendChild(frame);
   try {
-    await loaded;
+    await Promise.race([loaded, refusal.happened]);
     const view = frame.contentWindow;
     if (!view) throw new Error('the print frame did not load');
     return { view, remove };
   } catch (error) {
     remove();
     throw error;
+  } finally {
+    refusal.stop();
   }
+}
+
+/**
+ * Rejects when the page's Content-Security-Policy refuses a `blob:` frame. The frame itself doesn't
+ * say: Firefox never loads it, and Chrome loads an error page, whose `print()` throws.
+ */
+function frameRefusal(): { happened: Promise<never>; stop(): void } {
+  const listening = new AbortController();
+  const happened = new Promise<never>((_resolve, reject) => {
+    document.addEventListener(
+      'securitypolicyviolation',
+      (event) => {
+        if (event.effectiveDirective === 'frame-src' && event.blockedURI.startsWith('blob')) {
+          reject(new Error("the page's Content-Security-Policy allows no blob: frame"));
+        }
+      },
+      { signal: listening.signal },
+    );
+  });
+  return { happened, stop: () => listening.abort() };
 }
 
 /**
@@ -165,9 +192,17 @@ function sheetElements(
   });
 }
 
-/** A frame's document before the sheets go in: nothing of the print job's own is in it. */
-const FRAME_DOCUMENT =
-  '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>';
+/** Styles `owner` with `css`, in a sheet of its own; returns its removal. */
+function adoptStyles(owner: Document, css: string): () => void {
+  // A document adopts only the sheets its own window made.
+  const { CSSStyleSheet } = owner.defaultView as Window & typeof globalThis;
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  owner.adoptedStyleSheets = [...owner.adoptedStyleSheets, sheet];
+  return () => {
+    owner.adoptedStyleSheets = owner.adoptedStyleSheets.filter((adopted) => adopted !== sheet);
+  };
+}
 
 /** A frame laid out but out of sight: a frame that is not laid out may never load. */
 function hiddenFrame(): HTMLIFrameElement {
@@ -197,7 +232,7 @@ async function stageInFrame(
 ): Promise<WebStagedPrint> {
   const { css, sizes } = printSheetsStyle(sheets);
   const frame = hiddenFrame();
-  frame.srcdoc = FRAME_DOCUMENT;
+  // With no address, the frame loads an empty document of the page's own origin.
   const loaded = untilEvent(frame, 'load', signal);
   document.body.appendChild(frame);
   try {
@@ -207,9 +242,7 @@ async function stageInFrame(
     if (!view || !frameDocument) throw new Error('the print frame did not load');
     // The print job's name is the frame's title.
     frameDocument.title = name;
-    const style = frameDocument.createElement('style');
-    style.textContent = `html, body { margin: 0; padding: 0; height: 100%; }\n${css}`;
-    frameDocument.head.append(style);
+    adoptStyles(frameDocument, `html, body { margin: 0; padding: 0; height: 100%; }\n${css}`);
     frameDocument.body.append(...sheetElements(frameDocument, urls, sizes));
     await decodeAll(Array.from(frameDocument.querySelectorAll('img')), signal);
     return {
@@ -239,22 +272,22 @@ async function stageInPage(
   signal: AbortSignal | undefined,
 ): Promise<WebStagedPrint> {
   const { css, sizes } = printSheetsStyle(sheets);
-  const style = document.createElement('style');
-  style.textContent =
+  const removeStyles = adoptStyles(
+    document,
     `${css}\n@media screen { [${PRINT_ROOT}] { display: none !important; } }` +
-    `\n@media print {` +
-    ` html, body { display: block !important; height: 100% !important; margin: 0 !important;` +
-    ` padding: 0 !important; overflow: visible !important; }` +
-    ` body > :not([${PRINT_ROOT}]) { display: none !important; }` +
-    ` [${PRINT_ROOT}] { height: 100%; } }`;
+      `\n@media print {` +
+      ` html, body { display: block !important; height: 100% !important; margin: 0 !important;` +
+      ` padding: 0 !important; overflow: visible !important; }` +
+      ` body > :not([${PRINT_ROOT}]) { display: none !important; }` +
+      ` [${PRINT_ROOT}] { height: 100%; } }`,
+  );
   const root = document.createElement('div');
   root.setAttribute(PRINT_ROOT, '');
   root.append(...sheetElements(document, urls, sizes));
-  document.head.appendChild(style);
   document.body.appendChild(root);
   const remove = () => {
     root.remove();
-    style.remove();
+    removeStyles();
   };
   try {
     await decodeAll(Array.from(root.querySelectorAll('img')), signal);

@@ -10,10 +10,10 @@ import { EpdfPdfViewer, type Layout } from '@embedpdf/viewer-angular';
       <epdf-pdf-viewer
         src="https://www.embedpdf.com/pdfs/welcome.pdf"
         [layout]="toolbarAtBottom"
-        style="height: 100vh"
+        [style.height.vh]="100"
       />
     } @else {
-      <epdf-pdf-viewer src="https://www.embedpdf.com/pdfs/welcome.pdf" style="height: 100vh" />
+      <epdf-pdf-viewer src="https://www.embedpdf.com/pdfs/welcome.pdf" [style.height.vh]="100" />
     }
   `,
 })

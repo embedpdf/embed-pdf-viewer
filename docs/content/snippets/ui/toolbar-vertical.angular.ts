@@ -6,7 +6,7 @@ import { Icon } from './icon';
   selector: 'app-tool-rail',
   imports: [EpdfToolbar, EpdfToolbarCommandTemplate, Icon],
   template: `
-    <epdf-toolbar [bar]="rail" orientation="vertical" aria-label="Tools" style="height: 100%">
+    <epdf-toolbar [bar]="rail" orientation="vertical" aria-label="Tools" [style.height.%]="100">
       <ng-template epdfToolbarCommand let-command let-run="run">
         <button
           (click)="run()"

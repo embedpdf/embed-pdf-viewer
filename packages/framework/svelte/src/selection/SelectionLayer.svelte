@@ -55,7 +55,12 @@
 
 {#if visible.current}
   <svg
-    style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none"
+    style:position="absolute"
+    style:inset="0"
+    style:width="100%"
+    style:height="100%"
+    style:overflow="visible"
+    style:pointer-events="none"
   >
     {#each segments.current as segment, index (index)}
       <!-- Page space to the page layer's pixels, which turn with the page: mapping the four

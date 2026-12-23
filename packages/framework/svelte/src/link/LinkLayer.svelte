@@ -116,7 +116,7 @@
 </script>
 
 {#if visible.length > 0}
-  <div style="position: absolute; inset: 0; pointer-events: none">
+  <div style:position="absolute" style:inset="0" style:pointer-events="none">
     {#each visible as item (item.id)}
       {@const { box, href, label } = linkAnchorOf(
         item,

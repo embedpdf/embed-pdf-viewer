@@ -8,7 +8,7 @@ import { DocumentViewer } from './document-viewer';
     @defer (on viewport) {
       <app-document-viewer />
     } @placeholder {
-      <div style="height: 600px">Loading the viewer…</div>
+      <div [style.height.px]="600">Loading the viewer…</div>
     }
   `,
 })

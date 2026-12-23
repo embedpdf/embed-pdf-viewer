@@ -8,7 +8,8 @@ name: Bundler matrix
 # when a row does not build or boot, makes an off-origin request or violates
 # the policy; the one row that cannot boot says so in its matrix.json entry
 # (`failsByDesign`). Heavy (twelve production builds, a browser), so it runs
-# nightly and on demand, not on every push.
+# nightly and on demand, not on every push. Beside it, the docs' examples are
+# drawn in Firefox under the same policy (tooling/docs-samples).
 
 on:
   schedule:
@@ -26,13 +27,8 @@ env:
   CI: true
 
 jobs:
-  build-runtime:
-    uses: ./.github/workflows/build-engine-runtime.yml
-    secrets: inherit
-
   matrix:
     name: zero-config truth table
-    needs: build-runtime
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,11 +41,11 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test the runner's own parts
         run: pnpm --filter @embedpdf/bundler-matrix test
-      - name: Download engine-runtime artifact (wasm32)
-        uses: actions/download-artifact@v7
-        with:
-          name: engine-runtime-wasm32
-          path: packages/engine/runtime/npm/wasm32
+      # Only the WebAssembly runs in a browser, so this waits for no native build.
+      - name: Fetch engine runtime payload
+        run: pnpm --filter @embedpdf/engine-runtime fetch:payload wasm32
+        env:
+          EPDF_PAYLOAD_WAIT_MINUTES: '30'
       - name: Build the engine, the default stamps and the viewer
         run: pnpm turbo run build --filter=@embedpdf/engine --filter=@embedpdf/default-stamps --filter=@embedpdf/viewer...
       - name: Install a browser for Playwright
@@ -62,3 +58,28 @@ jobs:
         with:
           name: bundler-matrix-results
           path: tooling/bundler-matrix/results.json
+
+  # The docs' examples in Firefox. A pull request draws them in Chrome (packages.yml).
+  firefox:
+    name: docs examples in Firefox
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Fetch engine runtime payload
+        run: pnpm --filter @embedpdf/engine-runtime fetch:payload wasm32
+        env:
+          EPDF_PAYLOAD_WAIT_MINUTES: '30'
+      - name: Build the examples
+        run: pnpm turbo run build:demos --filter=@embedpdf/website
+      - name: Install Firefox for Playwright
+        run: pnpm --filter @embedpdf/tooling-docs-samples exec playwright-core install --with-deps firefox
+      - name: Draw them
+        run: pnpm --filter @embedpdf/tooling-docs-samples draw --browser firefox

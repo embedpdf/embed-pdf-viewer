@@ -12,7 +12,7 @@ const welcome = 'https://www.embedpdf.com/pdfs/welcome.pdf';
   encapsulation: ViewEncapsulation.None,
   template: `
     <div class="phone">
-      <epdf-pdf-viewer [src]="welcome" [layout]="layout" style="height: 100%" />
+      <epdf-pdf-viewer [src]="welcome" [layout]="layout" [style.height.%]="100" />
     </div>
   `,
 })

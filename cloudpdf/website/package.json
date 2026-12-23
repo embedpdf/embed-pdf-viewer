@@ -59,7 +59,7 @@
     "eslint-config-next": "15.5.12",
     "parse5": "^8.0.1",
     "postcss": "^8.4.32",
-    "svelte": "^5.39.5",
+    "svelte": "^5.51.0",
     "tailwindcss": "^4.0.6",
     "tsx": "^4.19.0",
     "typescript": "^5.0.0",

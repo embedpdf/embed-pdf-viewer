@@ -44,7 +44,7 @@ const welcome = async (): Promise<OpenInput> => {
         <button (click)="stage.zoomIn()">+</button>
       </div>
 
-      <epdf-stage #stage="epdfStage" style="height: 500px">
+      <epdf-stage #stage="epdfStage" [style.height.px]="500">
         <ng-template epdfPage>
           <epdf-render-layer />
           <epdf-selection-layer />

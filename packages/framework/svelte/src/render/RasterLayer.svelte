@@ -148,7 +148,11 @@
   bind:this={image}
   alt=""
   draggable="false"
-  style="position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none"
+  style:position="absolute"
+  style:inset="0"
+  style:width="100%"
+  style:height="100%"
+  style:pointer-events="none"
   style:visibility={sourced ? null : 'hidden'}
 />
 {#if tiles && !thumbnail && settings.current?.tiles && layers}

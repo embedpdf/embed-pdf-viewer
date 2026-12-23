@@ -113,7 +113,7 @@ try {
   );
   check(
     'the server renders the empty element with its size, and no templates before the viewer',
-    /^<epdf-pdf-viewer [^>]*style="display: block; height: 100vh;"[^>]*><embedpdf-viewer data-epdf-wrapped=""><\/embedpdf-viewer><\/epdf-pdf-viewer>$/.test(
+    /^<epdf-pdf-viewer [^>]*style="(?=[^"]*display: block;)(?=[^"]*height: 100vh;)[^"]*"[^>]*><embedpdf-viewer data-epdf-wrapped=""><\/embedpdf-viewer><\/epdf-pdf-viewer>$/.test(
       html,
     ),
     html,

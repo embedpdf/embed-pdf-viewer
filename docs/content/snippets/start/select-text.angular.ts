@@ -29,7 +29,7 @@ const welcome = async (): Promise<OpenInput> => {
     ),
   ],
   template: `
-    <epdf-stage *epdfDocumentGate style="height: 500px">
+    <epdf-stage *epdfDocumentGate [style.height.px]="500">
       <ng-template epdfPage>
         <epdf-render-layer />
         <epdf-selection-layer />

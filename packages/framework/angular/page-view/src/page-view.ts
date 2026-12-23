@@ -54,6 +54,7 @@ import {
   EPDF_DOCUMENT_SCOPE,
   EPDF_PAGE,
   EPDF_SCOPED_SERVICES,
+  hostStyle,
   injectKernelHost,
   type EpdfDocumentScopeRef,
   type EpdfPageContext,
@@ -95,7 +96,7 @@ const NO_RECT = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, he
     EPDF_SCOPED_SERVICES,
   ],
   host: {
-    style: 'position: relative; display: block',
+    '[style]': 'hostStyle',
     '[style.width.px]': 'shown() ? layout().outer.width : null',
     '[style.height.px]': 'shown() ? layout().outer.height : null',
   },
@@ -103,7 +104,7 @@ const NO_RECT = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, he
     @if (shown()) {
       <!-- The shadow only: axis-aligned, with no fill that could show behind the picture. -->
       <div
-        style="position: absolute"
+        [style]="'position: absolute'"
         [style.left.px]="layout().shadow.left"
         [style.top.px]="layout().shadow.top"
         [style.width.px]="layout().shadow.width"
@@ -114,7 +115,7 @@ const NO_RECT = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, he
            stacking context of its own: what a layer raises stays inside the page. -->
       <div
         #content
-        style="position: absolute; user-select: none; -webkit-user-select: none; isolation: isolate"
+        [style]="'position: absolute; user-select: none; -webkit-user-select: none; isolation: isolate'"
         [style.left.px]="layout().content.left"
         [style.top.px]="layout().content.top"
         [style.width.px]="layout().content.width"
@@ -140,6 +141,7 @@ const NO_RECT = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, he
   `,
 })
 export class EpdfPageView {
+  protected readonly hostStyle = hostStyle('position: relative; display: block');
   /** The page: its `ref`, which follows it when pages move, or its index, from 0. */
   readonly page = input.required<PageRef | number>();
   /**

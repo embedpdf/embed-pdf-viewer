@@ -32,6 +32,8 @@
 <!-- On top, as the page's event surface; the drawing layers below take no pointer events. -->
 <div
   bind:this={element}
-  style="position: absolute; inset: 0; touch-action: none"
+  style:position="absolute"
+  style:inset="0"
+  style:touch-action="none"
   style:cursor={cursor.current}
 ></div>

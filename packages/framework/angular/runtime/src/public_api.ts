@@ -8,6 +8,7 @@
  *   pluginService(), EpdfPluginService      how a plugin's service is built
  *   EPDF_PAGE, injectPage()                 the page a layer draws on
  *   paintsPagePart(), injectPaintedParts()  which parts of a page its layers paint
+ *   hostStyle()                             a component's own style, for its host's [style]
  *   <svg:g [epdfSvgShapes]>                 a scene's shapes as SVG elements
  */
 
@@ -29,6 +30,7 @@ export { provideEmbedPdf, EPDF_SCOPED_SERVICES } from './provide';
 export * from './scope';
 export * from './page-context';
 export * from './page-layers';
+export * from './host-style';
 export * from './svg-shapes';
 export * from './font-mounts';
 export * from './dev';

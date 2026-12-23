@@ -39,12 +39,12 @@ const NO_HITS: readonly SearchHit[] = Object.freeze([]);
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (pieces().length > 0) {
-      <div style="position: absolute; inset: 0; pointer-events: none">
+      <div [style]="'position: absolute; inset: 0; pointer-events: none'">
         @for (piece of pieces(); track piece.key) {
           @if (piece.box; as box) {
             <div
               data-epdf-search-hit
-              style="position: absolute; border-radius: 2px"
+              [style]="'position: absolute; border-radius: 2px'"
               [attr.data-active]="piece.active || null"
               [style.left.px]="box.left"
               [style.top.px]="box.top"
@@ -59,7 +59,7 @@ const NO_HITS: readonly SearchHit[] = Object.freeze([]);
             ></div>
           } @else {
             <svg
-              style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible"
+              [style]="'position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible'"
               [style.mix-blend-mode]="blendMode()"
             >
               <!-- The fill goes in style: an SVG attribute doesn't read var(). -->

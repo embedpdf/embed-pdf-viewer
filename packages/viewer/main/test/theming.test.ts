@@ -22,6 +22,7 @@ import {
   frames,
   launchChromium,
   serveViewer,
+  setPageStyle,
   waitForDocument,
   type ViewerHost,
 } from './helpers/viewer-host';
@@ -125,16 +126,7 @@ const accents = (tab: Page, accent: string) =>
   }, accent);
 
 /** Set (or clear) a page rule, as the page's own stylesheet. */
-const pageCss = (tab: Page, css: string) =>
-  tab.evaluate((text) => {
-    let style = document.getElementById('page-theme');
-    if (!style) {
-      style = document.createElement('style');
-      style.id = 'page-theme';
-      document.head.append(style);
-    }
-    style.textContent = text;
-  }, css);
+const pageCss = (tab: Page, css: string) => setPageStyle(tab, 'page-theme', css);
 
 /** A value for every token but the accent, none of them a default. */
 const PAGE_TOKENS = {

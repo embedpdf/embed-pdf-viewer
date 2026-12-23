@@ -5,7 +5,7 @@
 //
 // @Component({
 //   selector: 'app-report',
-//   template: `<div #host style="height: 100vh"></div>`,
+//   template: `<div #host [style.height.vh]="100"></div>`,
 // })
 // export class Report implements AfterViewInit {
 //   @ViewChild('host') host!: ElementRef<HTMLDivElement>;
@@ -33,7 +33,7 @@ import { EpdfPdfViewer, type Viewer } from '@cloudpdf/viewer-angular';
       [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
       theme="dark"
       [features]="{ 'documents.print': false }"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="onReady($event)"
     />
   `,

@@ -5,7 +5,7 @@
  * ```ts
  * @Component({
  *   imports: [EpdfPdfViewer],
- *   template: `<epdf-pdf-viewer src="/report.pdf" style="height: 100vh" />`,
+ *   template: `<epdf-pdf-viewer src="/report.pdf" [style.height.vh]="100" />`,
  * })
  * ```
  *
@@ -64,7 +64,7 @@ export type { RegionName } from '@embedpdf/viewer-angular/component';
   imports: [EpdfViewerSlots],
   providers: [{ provide: EpdfPdfViewerRef, useExisting: forwardRef(() => EpdfPdfViewer) }],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: block' },
+  host: { '[style]': 'hostStyle' },
   template: '<embedpdf-viewer [owner]="this" />',
 })
 export class EpdfPdfViewer extends EpdfPdfViewerBase {

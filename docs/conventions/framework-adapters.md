@@ -158,6 +158,28 @@ When logic every adapter needs is missing there, write the small piece you need
 next to your feature and say it is a candidate to move, rather than editing a
 shared package for one adapter.
 
+### Styles go through objects, never text
+
+The viewer and every adapter run under a Content-Security-Policy with no `'unsafe-inline'` and with
+Trusted Types on: the policy on
+[Security & CSP](../content/viewer/concepts/security.mdx). A browser under it lets code style a page
+through objects (`element.style`, a constructed `CSSStyleSheet`) and refuses the same style given as
+text: a `<style>` element, a `style` attribute, an HTML string. A framework writes text where you
+don't see it:
+
+| Framework | Refused                                          | Write                                               |
+| :-------- | :----------------------------------------------- | :-------------------------------------------------- |
+| React     | `dangerouslySetInnerHTML`, `<style>`             | `style={{ … }}`                                     |
+| Vue       | `v-html`, `<style>`                              | `style` or `:style`                                 |
+| Svelte    | a fixed `style="…"` on an element, `{@html}`     | `style:name="…"`, or a `style` with a changing part |
+| Angular   | a fixed `style="…"`, `host: { style }`, `styles` | `[style]="'…'"`, and on the host `hostStyle('…')`   |
+
+Angular puts a binding above the app's `style` attribute, so a host's own style goes through
+`hostStyle()` (`@embedpdf/angular/runtime`), which keeps the app's on top.
+
+`pnpm check:strict-policy` finds the text in the source. The browser finds the rest: see "Browser
+tests run under the published policy" in [`testing.md`](./testing.md).
+
 ### A feature is one entry, and it brings its plugin
 
 Each feature is one import path (`@embedpdf/vue/search`), so a bundle carries

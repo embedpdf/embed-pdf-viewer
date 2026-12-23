@@ -14,7 +14,8 @@ import { sampleScopeClass } from './sample-discovery';
  * (`import './basic.css'`); Angular names it in `styleUrl` with `ViewEncapsulation.None`, which
  * the Angular pass turns into that import (angular-demo-samples.ts). In a demo, which mounts into
  * the docs page itself, the import adds the stylesheet scoped to its example's class
- * (`sampleScopeClass`) to the page, once.
+ * (`sampleScopeClass`) to the page. It is a constructed sheet, which a page under a strict
+ * Content-Security-Policy allows, so tooling/docs-samples can draw the same build under one.
  */
 
 /** The `topic/base` a sample stylesheet belongs to: `<topic>/<base>.css`, or a file inside a `<topic>/<base>.<fw>/` sample. */
@@ -45,7 +46,7 @@ const STYLESHEET_PREFIX = '\0epdf-sample-css:';
 
 /**
  * A sample's `import './basic.css'` becomes a module that adds the stylesheet, scoped to its
- * example, to the docs page once. The importer may be a framework's sub-module of the sample
+ * example, to the docs page. The importer may be a framework's sub-module of the sample
  * (`App.vue?vue&type=script…`). `isExample(key)` says whether `topic/base` is an example of this
  * build, to warn about a stylesheet named after none.
  */
@@ -75,12 +76,9 @@ export function sampleStylesheetsPlugin(options: {
       const scope = sampleScopeClass(key);
       const css = scopeStylesheet(fs.readFileSync(file, 'utf8'), scope);
       return `
-        if (!document.getElementById(${JSON.stringify(scope)})) {
-          const style = document.createElement('style');
-          style.id = ${JSON.stringify(scope)};
-          style.textContent = ${JSON.stringify(css)};
-          document.head.appendChild(style);
-        }`;
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(${JSON.stringify(css)});
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];`;
     },
   };
 }

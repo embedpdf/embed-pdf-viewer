@@ -246,6 +246,22 @@ nothing, that own mutations are `local` with a stable session id, that
 unsubscribing stops delivery, and that own mutations are published before
 their promise settles.
 
+## Browser tests run under the published policy
+
+A test that puts our code in a browser serves its pages through `strictPages()`
+from `tooling/strict-policy`: every response carries the
+Content-Security-Policy of
+[Security & CSP](../content/viewer/concepts/security.mdx), read from that page,
+and the browser reports each violation to the test's server. The viewer's and
+the framework viewers' helpers do this for every test and expect no violation
+after each, so whatever a test does in the viewer is also checked against the
+policy. A page's own `<style>` and `<script>` carry a nonce, which code of ours
+never has.
+
+`tooling/docs-samples` draws every example of the docs under the same policy, in
+every framework. An example is the only place some components are on a page in a
+browser, so give a new component one.
+
 ## Type tests
 
 A test file may assert that a shape does not compile with

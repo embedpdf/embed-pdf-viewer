@@ -33,7 +33,7 @@ export class ReviewStatus {
   styleUrl: './status.css',
   encapsulation: ViewEncapsulation.None,
   template: `
-    <epdf-pdf-viewer [src]="proposal" [layout]="layout" style="height: 100%">
+    <epdf-pdf-viewer [src]="proposal" [layout]="layout" [style.height.%]="100">
       <ng-template epdfToolbarItem="status">
         <demo-review-status [(status)]="status" />
       </ng-template>

@@ -6,7 +6,7 @@ import { Header, RecentFiles } from './app'; // your app
   selector: 'app-workspace',
   imports: [EpdfPdfViewer, EpdfRegion, Header, RecentFiles],
   template: `
-    <epdf-pdf-viewer style="height: 100vh">
+    <epdf-pdf-viewer [style.height.vh]="100">
       <ng-template epdfRegion="header"><app-header /></ng-template>
       <ng-template epdfRegion="empty"><app-recent-files /></ng-template>
     </epdf-pdf-viewer>

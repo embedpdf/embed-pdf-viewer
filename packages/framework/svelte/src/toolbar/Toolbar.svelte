@@ -290,7 +290,7 @@
         {/each}
       {/each}
       {#if section.name === 'end' && layout.hasOverflow}
-        <span {...TOOLBAR_ITEM} style="position: relative; display: inline-flex">
+        <span {...TOOLBAR_ITEM} style:position="relative" style:display="inline-flex">
           {@render moreButton(overflowOpen, toggleOverflow)}
           {#if overflowMenu}
             {@render overflowMenu(overflowView)}

@@ -1,14 +1,16 @@
 /**
  * What the browser tests share: one origin serving the built test pages (`global-setup.ts`
- * builds them) and a document, a Chromium (Playwright's own, or the local Google Chrome), the
- * page's errors, and the waits.
+ * builds them) and a document under the policy the docs publish, a Chromium (Playwright's own, or
+ * the local Google Chrome), the page's errors, and the waits.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { FRAMEWORK_SOURCES, strictPages } from '@embedpdf/tooling-strict-policy';
 import { chromium, type Browser, type Page } from 'playwright-core';
+import { afterAll, afterEach, expect } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +27,17 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html',
 };
 
+/**
+ * Every page runs under the policy of docs/content/viewer/concepts/security.mdx, so each test
+ * also checks that what it does in the viewer violates nothing.
+ */
+const strict = strictPages(FRAMEWORK_SOURCES.vue);
+const expectNoViolations = () =>
+  expect(strict.takeViolations(), 'violations of the published policy').toEqual([]);
+afterEach(expectNoViolations);
+// A report can arrive after its test ended.
+afterAll(expectNoViolations);
+
 export interface PageHost {
   readonly origin: string;
   close(): Promise<void>;
@@ -39,13 +52,18 @@ export async function servePages(): Promise<PageHost> {
       if (entry.isDirectory()) walk(file, `${prefix}/${entry.name}`);
       else if (entry.isFile()) {
         const type = TYPES[extname(file)] ?? 'application/octet-stream';
-        assets.set(`${prefix}/${entry.name}`, { body: readFileSync(file), type });
+        const body = readFileSync(file);
+        assets.set(`${prefix}/${entry.name}`, {
+          body: type === TYPES['.html'] ? Buffer.from(strict.html(body.toString())) : body,
+          type,
+        });
       }
     }
   };
   walk(pagesDist, '');
   assets.set('/sample.pdf', { body: readFileSync(samplePdf), type: TYPES['.pdf']! });
   const server: Server = createServer((request, response) => {
+    if (strict.hearReport(request, response)) return;
     const pathname = decodeURIComponent((request.url ?? '/').split('?')[0]!);
     // The browser asks for an icon no page has.
     if (pathname === '/favicon.ico') {
@@ -57,7 +75,7 @@ export async function servePages(): Promise<PageHost> {
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { 'content-type': asset.type }).end(asset.body);
+    response.writeHead(200, { ...strict.headers, 'content-type': asset.type }).end(asset.body);
   });
   const origin = await new Promise<string>((ok) => {
     server.listen(0, '127.0.0.1', () => {

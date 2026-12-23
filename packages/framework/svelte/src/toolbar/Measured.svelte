@@ -43,4 +43,6 @@
   });
 </script>
 
-<span bind:this={element} style="display: inline-flex; flex-shrink: 0">{@render children?.()}</span>
+<span bind:this={element} style:display="inline-flex" style:flex-shrink="0"
+  >{@render children?.()}</span
+>

@@ -39,6 +39,7 @@ import { annotationKey } from '@embedpdf/core';
 import { hasLiveDrawing, type RenderItem } from '@embedpdf/core-annotation';
 import {
   CapabilityBinding,
+  hostStyle,
   injectKernelHost,
   injectPage,
   paintsPagePart,
@@ -128,7 +129,7 @@ interface Drawn {
     EpdfFreeTextBox,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'position: absolute; inset: 0; display: block; pointer-events: none' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @for (drawn of drawings(); track drawn.item.id) {
       <!-- The layer's own drawing of it, which a look may keep: its \`native\`. -->
@@ -188,7 +189,7 @@ interface Drawn {
             @if (look.scaled) {
               <!-- Drawn at the annotation's 100% size, scaled with the page as a whole. -->
               <div
-                style="position: absolute; left: 0; top: 0; transform-origin: 0 0"
+                [style]="'position: absolute; left: 0; top: 0; transform-origin: 0 0'"
                 [style.width.px]="drawn.frame.design.width"
                 [style.height.px]="drawn.frame.design.height"
                 [style.transform]="'scale(' + drawn.frame.scale + ')'"
@@ -222,7 +223,7 @@ interface Drawn {
       <img
         alt=""
         draggable="false"
-        style="position: absolute; max-width: none; max-height: none; pointer-events: none; transform-origin: center"
+        [style]="'position: absolute; max-width: none; max-height: none; pointer-events: none; transform-origin: center'"
         [style.z-index]="previewZIndex"
         [attr.src]="ghost.url"
         [style.left.px]="ghost.box.left"
@@ -240,6 +241,9 @@ interface Drawn {
   `,
 })
 export class EpdfAnnotationLayer {
+  protected readonly hostStyle = hostStyle(
+    'position: absolute; inset: 0; display: block; pointer-events: none',
+  );
   /** A stamp's ghost rises above the form's fields. */
   protected readonly previewZIndex = PREVIEW_Z_INDEX;
   protected readonly page = injectPage('<epdf-annotation-layer>');

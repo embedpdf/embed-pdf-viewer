@@ -16,7 +16,7 @@
   const menu = $derived(groupMenuView(view, isOpen, () => (isOpen = false)));
 </script>
 
-<span style="position: relative; display: inline-flex">
+<span style:position="relative" style:display="inline-flex">
   <button
     type="button"
     onclick={() => (isOpen = !isOpen)}

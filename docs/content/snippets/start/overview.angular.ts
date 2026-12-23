@@ -20,7 +20,7 @@ import { localEngine } from '@embedpdf/engine';
     ),
   ],
   template: `
-    <epdf-stage *epdfDocumentGate="let document; fallback: opening" style="height: 600px">
+    <epdf-stage *epdfDocumentGate="let document; fallback: opening" [style.height.px]="600">
       <ng-template epdfPage>
         <epdf-render-layer />
       </ng-template>

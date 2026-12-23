@@ -28,7 +28,7 @@ import {
   signal,
 } from '@angular/core';
 import { attachScrollbar, paintDefault, scrollbarLayout, type ScrollbarState } from '@embedpdf/web';
-import { outsideStageError } from '@embedpdf/angular/runtime';
+import { hostStyle, outsideStageError } from '@embedpdf/angular/runtime';
 import { EpdfStage } from './stage';
 
 export type ScrollbarAxis = 'x' | 'y';
@@ -39,7 +39,7 @@ export type ScrollbarAxis = 'x' | 'y';
   host: {
     role: 'scrollbar',
     'data-embedpdf-scrollbar': '',
-    style: 'position: absolute; touch-action: none; user-select: none; transition: opacity 200ms',
+    '[style]': 'hostStyle',
     '[attr.aria-orientation]': "vertical() ? 'vertical' : 'horizontal'",
     '[attr.aria-valuemin]': '0',
     '[attr.aria-valuemax]': 'round(layout().maxOffset)',
@@ -65,7 +65,7 @@ export type ScrollbarAxis = 'x' | 'y';
     <div
       data-embedpdf-scrollbar-thumb=""
       [class]="thumbClass()"
-      style="position: absolute; border-radius: 6px"
+      [style]="'position: absolute; border-radius: 6px'"
       [style.background]="thumbColor"
       [style.left.px]="vertical() ? 2 : layout().thumbPosition"
       [style.right.px]="vertical() ? 2 : null"
@@ -77,6 +77,9 @@ export type ScrollbarAxis = 'x' | 'y';
   `,
 })
 export class EpdfScrollbar {
+  protected readonly hostStyle = hostStyle(
+    'position: absolute; touch-action: none; user-select: none; transition: opacity 200ms',
+  );
   /** `'y'` for a vertical bar, `'x'` for a horizontal one. */
   readonly axis = input.required<ScrollbarAxis>();
   /**

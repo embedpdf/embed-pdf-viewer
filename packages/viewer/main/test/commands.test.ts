@@ -83,21 +83,19 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>commands</
   window.heard = [];
   window.printed = 0;
   // No PDF viewer, so the viewer prints pictures from a frame of its own. Where the browser's PDF
-  // viewer shows the copy, the print() the stub below sets when the frame loads isn't always the
-  // one the print reaches.
+  // viewer shows the copy, the print() the stub below sets isn't always the one the print reaches.
   Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false });
   // What the browser's print dialog would do: each print frame's print() counts, and printing
   // finishes at once.
   new MutationObserver((records) => {
     for (const node of records.flatMap((record) => [...record.addedNodes])) {
       if (!(node instanceof HTMLIFrameElement)) continue;
-      node.addEventListener('load', () => {
-        const view = node.contentWindow;
-        view.print = () => {
-          window.printed += 1;
-          view.dispatchEvent(new Event('afterprint'));
-        };
-      });
+      // The frame has no address, so it loaded as it was added.
+      const view = node.contentWindow;
+      view.print = () => {
+        window.printed += 1;
+        view.dispatchEvent(new Event('afterprint'));
+      };
     }
   }).observe(document.body, { childList: true });
   window.element = EmbedPDF.init(${CONFIG});

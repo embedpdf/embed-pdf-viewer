@@ -25,7 +25,7 @@ interface Review {
       [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
       [config]="config"
       [appState]="appState()"
-      style="height: 100vh"
+      [style.height.vh]="100"
     />
   `,
 })

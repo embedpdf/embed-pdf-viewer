@@ -104,7 +104,7 @@ export class EpdfSelectionGrip {
   template: `
     @for (handle of handles(); track handle.role) {
       <div
-        style="position: absolute; touch-action: none; cursor: grab; pointer-events: auto"
+        [style]="'position: absolute; touch-action: none; cursor: grab; pointer-events: auto'"
         [epdfSelectionGrip]="handle.role === 'start' ? armStart : armEnd"
         [style.left.px]="handle.left"
         [style.top.px]="handle.top"
@@ -115,7 +115,7 @@ export class EpdfSelectionGrip {
       >
         <!-- The bar: the selection's own edge, as tall as the text at that end. -->
         <div
-          style="position: absolute"
+          [style]="'position: absolute'"
           [style.left.px]="pad"
           [style.top.px]="handle.barTop"
           [style.width.px]="bar"
@@ -125,7 +125,7 @@ export class EpdfSelectionGrip {
         ></div>
         <!-- The grip: against the bar, above the text at the start, below it at the end. -->
         <div
-          style="position: absolute; border-radius: 50%"
+          [style]="'position: absolute; border-radius: 50%'"
           [style.left.px]="pad + bar / 2 - head / 2"
           [style.top.px]="handle.headTop"
           [style.width.px]="head"

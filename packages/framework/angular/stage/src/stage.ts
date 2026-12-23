@@ -48,6 +48,7 @@ import {
   EPDF_DOCUMENT_SCOPE,
   EPDF_SCOPED_SERVICES,
   type EpdfDocumentScopeRef,
+  hostStyle,
 } from '@embedpdf/angular/runtime';
 import { EPDF_PROJECTOR, type EpdfProjectorBinding } from '@embedpdf/angular/anchored';
 import { EpdfPageSurface } from './page-surface';
@@ -91,7 +92,7 @@ class StageDocument implements EpdfDocumentScopeRef {
     { provide: EPDF_PROJECTOR, useFactory: () => inject(EpdfStage).projection },
   ],
   host: {
-    style: 'position: relative; display: block; overflow: hidden; touch-action: none;',
+    '[style]': 'hostStyle',
     '[style.cursor]': 'cursor()',
   },
   template: `
@@ -111,7 +112,7 @@ class StageDocument implements EpdfDocumentScopeRef {
     @if (zoomBox(); as box) {
       <svg
         aria-hidden="true"
-        style="position: absolute; overflow: visible; pointer-events: none;"
+        [style]="'position: absolute; overflow: visible; pointer-events: none'"
         [style.left.px]="box.x"
         [style.top.px]="box.y"
         [attr.width]="box.width"
@@ -132,6 +133,9 @@ class StageDocument implements EpdfDocumentScopeRef {
   `,
 })
 export class EpdfStage extends EpdfStageRef {
+  protected readonly hostStyle = hostStyle(
+    'position: relative; display: block; overflow: hidden; touch-action: none',
+  );
   /** The view to drive: a token registered with `withStage({ token })`; the main view without one. */
   readonly token = input<StageTokenProp | undefined>(undefined);
   /** A document to open for this Stage. A new value opens it and closes the one before. */

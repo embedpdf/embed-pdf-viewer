@@ -156,7 +156,7 @@ const config: ViewerConfig<Kiosk> = {
       [appState]="appState()"
       [readOnly]="sent() ? true : fillingOnly"
       (ready)="onReady($event)"
-      style="height: 100%"
+      [style.height.%]="100"
     >
       <ng-template epdfRegion="header">
         <header class="kiosk-header">

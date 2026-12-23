@@ -104,6 +104,41 @@ jobs:
           --filter='./docs/kit'
           --filter='./tooling/**'
 
+  # Every example of the docs, in every framework, drawn in a browser under the strict
+  # Content-Security-Policy the docs publish (tooling/docs-samples). Together they put every
+  # component on a page, so one that needs an exception from the policy fails here. The browser is
+  # the runner's own Google Chrome.
+  samples:
+    name: docs examples under the policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install deps
+        run: pnpm install --frozen-lockfile
+      - name: Restore turbo cache
+        uses: actions/cache@v4
+        with:
+          path: .turbo/cache
+          key: turbo-samples-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            turbo-samples-${{ runner.os }}-
+      - name: Fetch engine runtime payload
+        run: pnpm --filter @embedpdf/engine-runtime fetch:payload wasm32
+        env:
+          EPDF_PAYLOAD_WAIT_MINUTES: '30'
+      - name: Build the examples
+        run: pnpm turbo run build:demos --filter=@embedpdf/website
+      - name: Draw them
+        run: pnpm --filter @embedpdf/tooling-docs-samples draw
+
   # The docs gate (docs/conventions/docs-architecture.md): every docs page's snippets, and the
   # code a viewer page shows, compiled against the packages in this commit, per framework, and
   # which pages are live (docs/content/scripts/publish-gate.mjs). A viewer page that doesn't
@@ -176,6 +211,10 @@ jobs:
       # source — the code half of docs/viewer/self-hosting's guarantee.
       - name: No off-origin URL literals in shipped source
         run: pnpm check:network-literals
+      # No style or markup given as text in shipped source, which a strict
+      # Content-Security-Policy refuses — docs/viewer/concepts/security's policy.
+      - name: No styles or markup as text in shipped source
+        run: pnpm check:strict-policy
       # Comments follow docs/conventions/comments.md: nothing a reader cannot
       # follow (plans, decisions, history, missing docs), no capitals for emphasis.
       - name: Comment conventions

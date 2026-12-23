@@ -102,7 +102,7 @@ export class Inside {
         src="/sample.pdf"
         [plugins]="plugins"
         class="report-viewer"
-        style="height: 100vh"
+        [style.height.vh]="100"
         (ready)="ready($event, pdf.element())"
       >
         <ng-template epdfRegion="footer"><app-inside /></ng-template>

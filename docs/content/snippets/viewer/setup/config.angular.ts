@@ -9,7 +9,7 @@ import { EpdfPdfViewer, type Viewer } from '@embedpdf/viewer-angular';
       src="https://www.embedpdf.com/pdfs/welcome.pdf"
       theme="system"
       [features]="{ forms: false }"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="onReady($event)"
     />
   `,
