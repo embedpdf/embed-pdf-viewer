@@ -33,6 +33,7 @@ import { SearchToken } from '@embedpdf/react/search';
 import { ShellToken, useShellEvent } from '@embedpdf/react/shell';
 import { Fragment, useLayoutEffect, useMemo, type ReactNode } from 'react';
 
+import { COMMENTS_PANEL } from '../config/comments';
 import { panelOpeningOnSide, panelsOnSide } from '../config/panels';
 import { DEFAULT_ENV, useResolvedLayout } from '../config-context';
 import { PanelBars } from '../places';
@@ -116,7 +117,7 @@ const BUILT_IN_CONTENT: ReadonlyMap<string, BuiltInContent> = new Map<string, Bu
       },
     },
   ],
-  ['comments', { draw: (documentId) => <CommentsPanel key={documentId ?? 'none'} /> }],
+  [COMMENTS_PANEL, { draw: (documentId) => <CommentsPanel key={documentId ?? 'none'} /> }],
   ['measurement', { draw: (documentId) => <MeasurementSection key={documentId ?? 'none'} /> }],
   ['style', { draw: () => <AnnotationStylePanel /> }],
   ['stamps', { draw: () => <StampsPanel /> }],

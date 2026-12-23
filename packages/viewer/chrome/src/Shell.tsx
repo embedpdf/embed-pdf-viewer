@@ -47,6 +47,7 @@ import { LayoutRoot } from './layout-root';
 import { EdgeBars, FloatingBars } from './places';
 import { AppFonts } from './ui/app-fonts';
 import { AnnotationStrip } from './ui/annotation-strip';
+import { CommentBridge } from './ui/comment-bridge';
 import { DocumentError, PasswordPrompt } from './ui/document-boot';
 import { DropToOpen } from './ui/drop-to-open';
 import { GoToPageDialog } from './ui/go-to-page';
@@ -314,6 +315,8 @@ export function Shell({ components }: { components?: PlacedComponents }) {
               <PrintDialog />
               <OutlinePropertiesDialog />
               <ShortcutsSheet />
+              {/* a comment that asks for its text → the comments panel, the cursor in its box */}
+              <CommentBridge />
               {/* signatures: plugin intents → surfaces; the dialogs they open */}
               <SignatureBridge />
               {/* the outline and the attachments, read so their panels' buttons know */}

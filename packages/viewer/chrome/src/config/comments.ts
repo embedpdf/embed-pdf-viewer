@@ -10,6 +10,9 @@ import type { CommandDefinition } from '@embedpdf/react/commands';
 
 type Ctx = Parameters<NonNullable<CommandDefinition['run']>>[0];
 
+/** The comments panel's id in the layout. */
+export const COMMENTS_PANEL = 'comments';
+
 /** The menu of a card in the comments panel: the commands below, for that card's thread. */
 export const COMMENT_ITEM_MENU = 'comment-item';
 
@@ -41,6 +44,15 @@ const selectedThread = (commandContext: Ctx): CommentThread | null => {
   const annotation = commandContext.tryGet(AnnotationToken);
   const [first] = annotation?.selection.getSelected() ?? [];
   return first ? (annotation?.comments.getThread(first.ref) ?? null) : null;
+};
+
+/**
+ * Ask for the selected annotation's comment, when nothing is said about it yet: the cursor goes
+ * in its box (ui/comment-bridge.tsx). One with a comment opens to be read.
+ */
+export const requestFirstComment = (commandContext: Ctx): void => {
+  const thread = selectedThread(commandContext);
+  if (thread && !hasComment(thread)) commentsOf(commandContext)?.requestText(thread.root.ref);
 };
 
 /** A status is about what was said: a thread with nothing in it has none to set. */

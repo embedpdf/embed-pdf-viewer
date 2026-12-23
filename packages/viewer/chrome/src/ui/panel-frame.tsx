@@ -24,6 +24,7 @@
  * list closes from either when one of its items is picked
  * ({@link useCloseOnPick}). The frame is named after its title for assistive
  * technology: a region when docked, a dialog otherwise (modal as a sheet).
+ * However it opens, what's in it stays above the on-screen keyboard.
  *
  * A panel with nothing to list opens as a bar instead ({@link PanelBar}).
  */
@@ -54,8 +55,9 @@ import {
   type PanelSide,
   type PanelWidths,
 } from './panel-layout';
-import { CloseOnPickProvider, SCRIM_CLASS, Sheet, useCloseOnPick } from './sheet';
+import { CloseOnPickProvider, SCRIM_CLASS, Sheet, useCloseOnPick, useScrimPress } from './sheet';
 import { WithTooltip } from './tooltip';
+import { attachKeyboardRoom } from './typing-view';
 import { holdFocus } from './viewer-layer';
 
 export { useCloseOnPick };
@@ -184,9 +186,12 @@ function DockedPanel({
   const shown = clampPanelWidth(wanted, env.width, widths);
   const resized = usePanelResize();
   const edge: PanelEdgeOf = { side, dir: env.dir, viewerWidth: env.width, widths };
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => (panel.current ? attachKeyboardRoom(panel.current) : undefined), []);
   // Above the dimmed pages of an overlay on the other side (z-30): only the pages dim.
   return (
     <section
+      ref={panel}
       id={regionId}
       role="region"
       aria-label={title}
@@ -327,12 +332,17 @@ function OverlayPanel({
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const scrimPress = useScrimPress(() => close.current());
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
+    const stopRoom = attachKeyboardRoom(element);
     // It takes focus, and Escape closes it; Tab moves on to the bars, which keep working.
     const held = holdFocus(element, { onEscape: () => close.current(), trap: false });
-    return () => held.release();
+    return () => {
+      held.release();
+      stopRoom();
+    };
     // The overlay opens once; it closes by unmounting.
   }, []);
   return (
@@ -342,7 +352,7 @@ function OverlayPanel({
         aria-hidden="true"
         data-epdf-scrim=""
         className={`absolute inset-0 z-30 ${SCRIM_CLASS}`}
-        onClick={() => close.current()}
+        {...scrimPress}
       />
       <section
         ref={panel}

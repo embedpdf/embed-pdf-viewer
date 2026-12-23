@@ -78,6 +78,7 @@ import {
 import { useScreenEdges } from './ui/compact';
 import { fullscreenTargetOf, useFullscreen } from './ui/fullscreen';
 import { safeAreaPaddingOf } from './ui/screen-edges';
+import { useKeyboardHold } from './ui/use-keyboard-hold';
 import { FOCUS_ROOT_ATTRIBUTE } from './ui/viewer-layer';
 
 const COARSE_POINTER = '(pointer: coarse)';
@@ -249,6 +250,7 @@ export function LayoutRoot({
   useLayoutWarnings(measured === null ? null : layout);
 
   const edges = useScreenEdges(root);
+  useKeyboardHold(root);
   useFullscreenCommand(root, edges.top && edges.right && edges.bottom && edges.left);
   return (
     <div

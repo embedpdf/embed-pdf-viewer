@@ -3,7 +3,8 @@
  * over it (`viewer-layer.ts`), so it covers the viewer and never the page
  * around it, and sits above a sheet or a panel it opened from. It takes focus
  * when it opens (its first control), keeps Tab inside it, closes on Escape
- * and gives focus back to what opened it.
+ * and gives focus back to what opened it. While the on-screen keyboard is up
+ * it's centered in what's above it.
  */
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
@@ -20,6 +21,9 @@ export interface DialogProps {
   readonly children: ReactNode;
 }
 
+/** The room around a dialog in its layer, in px: the layer's `p-4`. */
+const LAYER_PADDING_PX = 16;
+
 export function Dialog({ labelledBy, onClose, className, children }: DialogProps) {
   const layer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -29,7 +33,9 @@ export function Dialog({ labelledBy, onClose, className, children }: DialogProps
     const layerElement = layer.current;
     const panelElement = panel.current;
     if (!layerElement || !panelElement) return;
-    const stopLayer = attachViewerLayer(layerElement);
+    const stopLayer = attachViewerLayer(layerElement, ({ covered }) => {
+      layerElement.style.paddingBottom = covered > 0 ? `${covered + LAYER_PADDING_PX}px` : '';
+    });
     const held = holdFocus(panelElement, { onEscape: () => close.current() });
     return () => {
       held.release();
