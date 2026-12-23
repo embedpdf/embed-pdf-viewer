@@ -27,6 +27,11 @@ const MAX_NAMES = 1000;
  * locked. That is how Acrobat and pyHanko make the field of a document timestamp: it shows
  * nowhere and nothing can move it.
  *
+ * The field and its widget are one object. A validator that judges what was added to a certified
+ * document may look for the signature on the annotation in the page's `/Annots`. DSS, which the
+ * European Commission publishes, does: given a widget apart from its field, it warns of changes
+ * the certification doesn't allow.
+ *
  * A name is taken by a field of any kind, or by a group of fields (`Signature1.date`).
  *
  * It is written straight to the document it is given, which is a signing candidate: the live
@@ -37,45 +42,50 @@ export function createSigningField(
   docPtr: Ptr,
   kind: SignatureKind,
 ): { fieldObjectNumber: number; name: string } {
+  const objectNumber = createHiddenWidget(runtime, docPtr);
+  const name = makeSignatureField(runtime, docPtr, objectNumber, kind);
+  removeAppearance(runtime, docPtr, objectNumber);
+  return { fieldObjectNumber: objectNumber, name };
+}
+
+/** A widget of no size on the first page, not a field's yet. Returns its object number. */
+function createHiddenWidget(runtime: PdfRuntimeModule, docPtr: Ptr): number {
+  const { fn, mem } = runtime;
+  const annotPtr = fn.EPDFPage_CreateAnnotRaw(docPtr, 0, WIDGET_SUBTYPE, 0);
+  if (annotPtr === NULL_PTR) {
+    throw new EngineError(
+      EngineErrorCode.SignatureRefused,
+      'the document has no first page to put the signature field on',
+    );
+  }
+  try {
+    setAnnotRect(fn, mem, annotPtr, { left: 0, top: 0, right: 0, bottom: 0 });
+    setAnnotFlags(fn, annotPtr, { print: true, locked: true });
+    return fn.EPDFAnnot_GetObjectNumber(annotPtr);
+  } finally {
+    fn.FPDFPage_CloseAnnot(annotPtr);
+  }
+}
+
+/** Turn the widget `objectNumber` into a signature field, under the first free name. */
+function makeSignatureField(
+  runtime: PdfRuntimeModule,
+  docPtr: Ptr,
+  objectNumber: number,
+  kind: SignatureKind,
+): string {
   const { fn, mem } = runtime;
   for (let number = 1; number <= MAX_NAMES; number++) {
     const name = `${NAME_PREFIX[kind]}${number}`;
     const namePtr = mem.writeU16String(name);
-    let fieldObjectNumber: number;
     try {
-      // 0: the next free object number. A name another field has is refused.
-      fieldObjectNumber = fn.EPDFForm_CreateField(docPtr, SIGNATURE_FAMILY, namePtr, 0);
+      // A name another field has is refused, and nothing is written.
+      if (fn.EPDFForm_CreateMergedField(docPtr, SIGNATURE_FAMILY, namePtr, objectNumber, '')) {
+        return name;
+      }
     } finally {
       mem.free(namePtr);
     }
-    if (fieldObjectNumber <= 0) continue;
-
-    const annotPtr = fn.EPDFPage_CreateAnnotRaw(docPtr, 0, WIDGET_SUBTYPE, 0);
-    if (annotPtr === NULL_PTR) {
-      throw new EngineError(
-        EngineErrorCode.SignatureRefused,
-        'the document has no first page to put the signature field on',
-      );
-    }
-    let widgetObjectNumber: number;
-    try {
-      setAnnotRect(fn, mem, annotPtr, { left: 0, top: 0, right: 0, bottom: 0 });
-      setAnnotFlags(fn, annotPtr, { print: true, locked: true });
-      widgetObjectNumber = fn.EPDFAnnot_GetObjectNumber(annotPtr);
-    } finally {
-      fn.FPDFPage_CloseAnnot(annotPtr);
-    }
-    if (
-      widgetObjectNumber <= 0 ||
-      !fn.EPDFForm_AttachWidget(docPtr, fieldObjectNumber, widgetObjectNumber, '', NULL_PTR, 0)
-    ) {
-      throw new EngineError(
-        EngineErrorCode.Unknown,
-        'the signature field could not be given its widget',
-      );
-    }
-    removeAppearance(runtime, docPtr, widgetObjectNumber);
-    return { fieldObjectNumber, name };
   }
   throw new EngineError(
     EngineErrorCode.SignatureRefused,
@@ -87,7 +97,7 @@ export function createSigningField(
 const NORMAL_APPEARANCE = 0;
 
 /**
- * Take away the appearance a widget was given when its field adopted it. A widget of no size
+ * Take away the appearance the widget was given when it became a field. A widget of no size
  * draws nothing, and Acrobat and pyHanko give the widget of a document timestamp none.
  */
 function removeAppearance(
