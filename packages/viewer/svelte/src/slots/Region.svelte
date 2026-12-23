@@ -12,4 +12,4 @@
   const slot = $derived({ slot: name });
 </script>
 
-<div {...slot} style="display: contents">{@render children?.()}</div>
+<div {...slot} style:display="contents">{@render children?.()}</div>

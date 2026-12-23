@@ -25,7 +25,7 @@ const NO_SEGMENTS: readonly SelectionSegment[] = Object.freeze([]);
   template: `
     @if (visible() && polygons().length > 0) {
       <svg
-        style="position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none"
+        [style]="'position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none'"
       >
         @for (points of polygons(); track $index) {
           <!-- The fill goes in style: an SVG attribute doesn't read var(). -->

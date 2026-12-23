@@ -177,7 +177,7 @@ export class EpdfAnnotationDraftMenu {
           />
         } @else {
           <div
-            style="pointer-events: none; white-space: nowrap; border-radius: 4px; padding: 2px 6px; font-size: 12px"
+            [style]="'pointer-events: none; white-space: nowrap; border-radius: 4px; padding: 2px 6px; font-size: 12px'"
             [style.font-family]="fontFamily"
             [style.background]="background()"
             [style.color]="color()"

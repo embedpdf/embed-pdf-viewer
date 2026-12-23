@@ -64,7 +64,7 @@ export type { RegionName, ViewerInside } from '@embedpdf/viewer-angular/componen
   imports: [EpdfViewerSlots],
   providers: [{ provide: EpdfPdfViewerRef, useExisting: forwardRef(() => EpdfPdfViewer) }],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: block' },
+  host: { '[style]': 'hostStyle' },
   template: '<embedpdf-viewer [owner]="this" />',
 })
 export class EpdfPdfViewer extends EpdfPdfViewerBase {

@@ -24,7 +24,12 @@ import {
   type InteractionHostCapability,
 } from '@embedpdf/plugin-interaction/contract/host';
 import { attachPagePointer } from '@embedpdf/web';
-import { CapabilityBinding, injectKernelHost, injectPage } from '@embedpdf/angular/runtime';
+import {
+  CapabilityBinding,
+  hostStyle,
+  injectKernelHost,
+  injectPage,
+} from '@embedpdf/angular/runtime';
 
 /**
  * The page's pointer input, for the active tool. Put it first in the page's content, below the
@@ -36,12 +41,15 @@ import { CapabilityBinding, injectKernelHost, injectPage } from '@embedpdf/angul
   selector: 'epdf-page-pointer-source',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    style: 'position: absolute; inset: 0; display: block; touch-action: none',
+    '[style]': 'hostStyle',
     '[style.cursor]': 'cursor()',
   },
   template: '',
 })
 export class EpdfPagePointerSource {
+  protected readonly hostStyle = hostStyle(
+    'position: absolute; inset: 0; display: block; touch-action: none',
+  );
   private readonly page = injectPage('<epdf-page-pointer-source>');
   /** The interaction plugin of the page's own document. */
   private readonly interaction = new CapabilityBinding<InteractionHostCapability>(

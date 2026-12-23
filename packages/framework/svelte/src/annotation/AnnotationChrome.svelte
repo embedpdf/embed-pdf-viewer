@@ -53,7 +53,7 @@
   );
 </script>
 
-<svg style="position: absolute; inset: 0; overflow: visible; pointer-events: none">
+<svg style:position="absolute" style:inset="0" style:overflow="visible" style:pointer-events="none">
   {#each parts as part, index (index)}
     {#if part.kind === 'handle' && !handle}
       {@const size = paint.chrome.handles.size}
@@ -148,7 +148,7 @@
   {/each}
 </svg>
 {#if yours.length > 0}
-  <div style="position: absolute; inset: 0; pointer-events: none">
+  <div style:position="absolute" style:inset="0" style:pointer-events="none">
     {#each yours as part, index (index)}
       {#if part.kind === 'handle'}
         {@render handle?.({

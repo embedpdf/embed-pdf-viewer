@@ -112,7 +112,12 @@
     `${page.documentId}:${item.key}:${item.annotObjectNumber}`;
 </script>
 
-<div style="position: absolute; inset: 0; pointer-events: none" inert={mode.current === 'show'}>
+<div
+  style:position="absolute"
+  style:inset="0"
+  style:pointer-events="none"
+  inert={mode.current === 'show'}
+>
   {#each looks.current as look (look.key)}
     {#if !custom?.has(look.key)}
       <FieldPicture {look} place={inPage(look)} />

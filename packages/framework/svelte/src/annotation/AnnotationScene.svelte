@@ -19,7 +19,13 @@
   <!-- A ghost is see-through as a whole, so its fill and stroke don't stack. -->
   <svg
     {viewBox}
-    style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none"
+    style:position="absolute"
+    style:left="0"
+    style:top="0"
+    style:width="100%"
+    style:height="100%"
+    style:overflow="visible"
+    style:pointer-events="none"
     style:opacity={item.source === 'ghost' ? ghostOpacity(item.ghostOpacity ?? 0.5) : undefined}
   >
     <SvgShapes {shapes} />

@@ -49,7 +49,7 @@ open. `<Stage>` shows the pages, and `<RenderLayer>` draws each one:
 </script>
 
 <Viewer {engine} {plugins} initialDocuments={[{ source: welcome }]}>
-  <div style="height: 500px">
+  <div style:height="500px">
     <!-- Document UI is defined over a document: gate it on having one. -->
     <DocumentGate>
       {#snippet fallback()}

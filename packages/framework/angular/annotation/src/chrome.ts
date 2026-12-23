@@ -9,8 +9,14 @@
  * Paint goes in `style`: an SVG attribute doesn't read `var()`.
  */
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, input, type TemplateRef } from '@angular/core';
-import { injectPage } from '@embedpdf/angular/runtime';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  type TemplateRef,
+} from '@angular/core';
+import { hostStyle, injectPage } from '@embedpdf/angular/runtime';
 import type { ChromeNode } from '@embedpdf/core-annotation';
 import type { ChromeSettings } from '@embedpdf/plugin-annotation';
 import { annotationChromePaint, chromeInPixels, type ChromeInPixels } from '@embedpdf/web';
@@ -35,9 +41,9 @@ type ChromeView = ChromeInPixels & {
   selector: 'epdf-annotation-chrome',
   imports: [NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents' },
+  host: { '[style]': 'hostStyle' },
   template: `
-    <svg style="position: absolute; inset: 0; overflow: visible; pointer-events: none">
+    <svg [style]="'position: absolute; inset: 0; overflow: visible; pointer-events: none'">
       @for (node of nodes(); track $index) {
         @switch (node.kind) {
           @case ('handle') {
@@ -59,7 +65,9 @@ type ChromeView = ChromeInPixels & {
                   [attr.width]="chrome().handles.size"
                   [attr.height]="chrome().handles.size"
                   [attr.transform]="
-                    node.rotation ? 'rotate(' + node.rotation + ' ' + node.at.x + ' ' + node.at.y + ')' : null
+                    node.rotation
+                      ? 'rotate(' + node.rotation + ' ' + node.at.x + ' ' + node.at.y + ')'
+                      : null
                   "
                   stroke-width="1.5"
                   [style.fill]="paint().handle.fill"
@@ -170,7 +178,7 @@ type ChromeView = ChromeInPixels & {
     </svg>
     <!-- The app's own handles draw as HTML over the page; the layer's as SVG. -->
     @if (hasCustom()) {
-      <div style="position: absolute; inset: 0; pointer-events: none">
+      <div [style]="'position: absolute; inset: 0; pointer-events: none'">
         @for (node of nodes(); track $index) {
           @if (node.custom; as props) {
             @if (node.kind === 'handle') {
@@ -191,6 +199,7 @@ type ChromeView = ChromeInPixels & {
   `,
 })
 export class EpdfAnnotationChrome {
+  protected readonly hostStyle = hostStyle('display: contents');
   /** The app's handle template, drawn in place of the layer's handles. */
   readonly handle = input<TemplateRef<EpdfHandleTemplateContext> | null>(null);
   /** The app's rotation handle template, drawn in place of the layer's. */

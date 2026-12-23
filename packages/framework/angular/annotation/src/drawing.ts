@@ -8,7 +8,7 @@
  * and `@embedpdf/web` turns them into pixels and SVG elements, the same for every framework.
  */
 import { ChangeDetectionStrategy, Component, computed, Directive, input } from '@angular/core';
-import { EpdfSvgShapes, injectPage } from '@embedpdf/angular/runtime';
+import { EpdfSvgShapes, hostStyle, injectPage } from '@embedpdf/angular/runtime';
 import { MITER_LIMIT, scene, type RenderItem } from '@embedpdf/core-annotation';
 import {
   frameInPixels,
@@ -37,7 +37,7 @@ import { injectChromeSettings } from './settings';
 @Directive({
   selector: '[epdfAnnotationFrame]',
   host: {
-    style: 'position: absolute; transform-origin: center',
+    '[style]': 'hostStyle',
     '[style.left.px]': 'frame().left',
     '[style.top.px]': 'frame().top',
     '[style.width.px]': 'frame().width',
@@ -51,6 +51,7 @@ import { injectChromeSettings } from './settings';
   },
 })
 export class EpdfAnnotationFrame {
+  protected readonly hostStyle = hostStyle('position: absolute; transform-origin: center');
   readonly frame = input.required<FramePixels>({ alias: 'epdfAnnotationFrame' });
   readonly blend = input<string | undefined>(undefined, { alias: 'frameBlend' });
   readonly interactive = input(false, { alias: 'frameInteractive' });
@@ -72,11 +73,11 @@ export class EpdfAnnotationFrame {
   selector: 'epdf-annotation-scene',
   imports: [EpdfSvgShapes],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @if (viewBox(); as viewBox) {
       <svg
-        style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none"
+        [style]="'position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none'"
         [attr.viewBox]="viewBox"
         [style.opacity]="opacity()"
       >
@@ -86,6 +87,7 @@ export class EpdfAnnotationFrame {
   `,
 })
 export class EpdfAnnotationScene {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly item = input.required<RenderItem>();
 
   protected readonly viewBox = computed(() => sceneViewBox(this.item().box));
@@ -110,7 +112,7 @@ export class EpdfAnnotationScene {
   selector: 'epdf-annotation-native',
   imports: [EpdfAnnotationScene],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @if (shows()?.kind === 'painting') {
       <epdf-annotation-scene [item]="item()" />
@@ -121,7 +123,7 @@ export class EpdfAnnotationScene {
       <img
         alt=""
         draggable="false"
-        style="position: absolute; max-width: none; max-height: none; pointer-events: none; transform-origin: center"
+        [style]="'position: absolute; max-width: none; max-height: none; pointer-events: none; transform-origin: center'"
         [attr.src]="picture()"
         [style.left]="box.left"
         [style.top]="box.top"
@@ -144,6 +146,7 @@ export class EpdfAnnotationScene {
   `,
 })
 export class EpdfAnnotationNative {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly item = input.required<RenderItem>();
   /** What it shows: the engine's picture, its scene, or nothing yet. */
   readonly shows = input<PictureOrPainting<RenderItem>>(null);

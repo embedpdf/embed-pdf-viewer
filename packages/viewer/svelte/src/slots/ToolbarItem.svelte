@@ -24,4 +24,4 @@
   const slot = $derived({ slot: `item:${id}` });
 </script>
 
-<div bind:this={element} {...slot} style="display: contents">{@render children?.()}</div>
+<div bind:this={element} {...slot} style:display="contents">{@render children?.()}</div>

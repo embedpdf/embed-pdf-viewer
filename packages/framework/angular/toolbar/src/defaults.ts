@@ -18,6 +18,7 @@ import {
   viewChild,
   type Signal,
 } from '@angular/core';
+import { hostStyle } from '@embedpdf/angular/runtime';
 import { groupMenuView, type OverflowRow } from '@embedpdf/core-ui';
 import type { ResolvedCommand } from '@embedpdf/plugin-commands/contract';
 import {
@@ -46,7 +47,7 @@ const placementOf = (orientation: Orientation): string =>
 @Component({
   selector: 'epdf-toolbar-more-button',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents;' },
+  host: { '[style]': 'hostStyle' },
   template: `
     <button
       type="button"
@@ -62,6 +63,7 @@ const placementOf = (orientation: Orientation): string =>
   `,
 })
 export class EpdfToolbarMoreButton {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly open = input(false);
   readonly toggle = output<void>();
 
@@ -79,7 +81,7 @@ export class EpdfToolbarMoreButton {
 @Component({
   selector: 'epdf-toolbar-menu',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents;' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @if (isOpen()) {
       <div #menu role="menu" [style]="menuStyle()">
@@ -116,6 +118,7 @@ export class EpdfToolbarMoreButton {
   `,
 })
 export class EpdfToolbarMenu {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly view = input.required<OverflowMenuView>();
   /** Which way the toolbar runs: the menu opens under its button, or beside a vertical one's. */
   readonly orientation = input<Orientation>('horizontal');
@@ -176,7 +179,7 @@ export class EpdfToolbarMenu {
   selector: 'epdf-toolbar-collapsed',
   imports: [EpdfToolbarMoreButton, EpdfToolbarMenu],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents;' },
+  host: { '[style]': 'hostStyle' },
   template: `
     @if (view().collapse === 'select') {
       <select #select [style]="selectStyle" (change)="view().execute(select.value)">
@@ -194,7 +197,7 @@ export class EpdfToolbarMenu {
         }
       </select>
     } @else {
-      <span style="position: relative; display: inline-flex">
+      <span [style]="'position: relative; display: inline-flex'">
         <epdf-toolbar-more-button [open]="isOpen()" (toggle)="isOpen.set(!isOpen())" />
         <epdf-toolbar-menu [view]="menu()" [orientation]="orientation()" />
       </span>
@@ -202,6 +205,7 @@ export class EpdfToolbarMenu {
   `,
 })
 export class EpdfToolbarCollapsed {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly view = input.required<CollapsedGroupView>();
   /** Which way the toolbar runs: where the menu opens. */
   readonly orientation = input<Orientation>('horizontal');
@@ -223,9 +227,9 @@ export class EpdfToolbarCollapsed {
   selector: 'epdf-toolbar-group-trigger',
   imports: [EpdfToolbarMenu],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { style: 'display: contents;' },
+  host: { '[style]': 'hostStyle' },
   template: `
-    <span style="position: relative; display: inline-flex">
+    <span [style]="'position: relative; display: inline-flex'">
       <button
         type="button"
         aria-haspopup="menu"
@@ -242,6 +246,7 @@ export class EpdfToolbarCollapsed {
   `,
 })
 export class EpdfToolbarGroupTrigger {
+  protected readonly hostStyle = hostStyle('display: contents');
   readonly view = input.required<GroupDisclosureView>();
   /** Which way the toolbar runs: where the menu opens. */
   readonly orientation = input<Orientation>('horizontal');

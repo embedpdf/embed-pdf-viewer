@@ -105,7 +105,7 @@ const NO_LINKS: readonly Link[] = Object.freeze([]);
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (items().length > 0) {
-      <div style="position: absolute; inset: 0; pointer-events: none">
+      <div [style]="'position: absolute; inset: 0; pointer-events: none'">
         @for (item of items(); track item.link.id) {
           <ng-template #native>
             <a
@@ -113,7 +113,7 @@ const NO_LINKS: readonly Link[] = Object.freeze([]);
               rel="noopener noreferrer"
               role="link"
               tabindex="0"
-              style="position: absolute; cursor: pointer; pointer-events: auto"
+              [style]="'position: absolute; cursor: pointer; pointer-events: auto'"
               [attr.href]="item.href"
               [attr.title]="item.label"
               [attr.aria-label]="item.label"

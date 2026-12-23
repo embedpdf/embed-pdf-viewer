@@ -43,7 +43,7 @@ import {
   type OnInit,
   type Signal,
 } from '@angular/core';
-import type { Kernel } from '@embedpdf/angular/runtime';
+import { hostStyle, type Kernel } from '@embedpdf/angular/runtime';
 // `ElementConfig` is the kernel's config, the widest of all, with the engine seam left
 // `unknown`: the shared component sits above every door, and each door types its own inputs.
 import type {
@@ -129,17 +129,17 @@ export interface ViewerInside {
   template: `
     @if (owner().inside(); as inside) {
       @for (item of owner().toolbarItems(); track item) {
-        <div [attr.slot]="'item:' + item.id()" style="display: contents">
+        <div [attr.slot]="'item:' + item.id()" [style]="'display: contents'">
           <ng-container [epdfToolbarItemView]="item" [injector]="inside.injector" />
         </div>
       }
       @for (panel of owner().panels(); track panel) {
-        <div [attr.slot]="'panel:' + panel.id()" style="display: contents">
+        <div [attr.slot]="'panel:' + panel.id()" [style]="'display: contents'">
           <ng-container *ngTemplateOutlet="panel.template; injector: inside.injector" />
         </div>
       }
       @for (region of owner().regions(); track region) {
-        <div [attr.slot]="region.name()" style="display: contents">
+        <div [attr.slot]="region.name()" [style]="'display: contents'">
           <ng-container *ngTemplateOutlet="region.template; injector: inside.injector" />
         </div>
       }
@@ -158,6 +158,9 @@ export class EpdfViewerSlots {
  */
 @Directive()
 export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
+  /** What each door's component binds as its host's `[style]`. */
+  protected readonly hostStyle = hostStyle('display: block');
+
   // ── the config, each key an input ──────────────────────────────────────────
 
   /** `'light'`, `'dark'`, `'system'`, or the theme config. Follows its input. */

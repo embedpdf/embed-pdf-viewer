@@ -72,7 +72,11 @@
        generations mix, mid-zoom, and without it those ranks would paint above the annotations,
        the page chrome and the menus. -->
   <div
-    style="position: absolute; left: 0; top: 0; pointer-events: none; isolation: isolate"
+    style:position="absolute"
+    style:left="0"
+    style:top="0"
+    style:pointer-events="none"
+    style:isolation="isolate"
     style:width="{page.transform.contentWidth}px"
     style:height="{page.transform.contentHeight}px"
   >

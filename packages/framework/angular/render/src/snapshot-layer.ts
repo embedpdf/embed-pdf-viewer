@@ -22,7 +22,7 @@ import { CapabilityBinding, injectKernelHost, injectPage } from '@embedpdf/angul
     @if (pixels(); as box) {
       <svg
         aria-hidden="true"
-        style="position: absolute; overflow: visible; pointer-events: none;"
+        [style]="'position: absolute; overflow: visible; pointer-events: none'"
         [style.left.px]="box.left"
         [style.top.px]="box.top"
         [attr.width]="box.width"

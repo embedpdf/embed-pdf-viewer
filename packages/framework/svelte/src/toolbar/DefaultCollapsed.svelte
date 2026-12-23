@@ -32,7 +32,7 @@
     {/each}
   </select>
 {:else}
-  <span style="position: relative; display: inline-flex">
+  <span style:position="relative" style:display="inline-flex">
     <DefaultOverflowTrigger {isOpen} toggle={() => (isOpen = !isOpen)} />
     <DefaultOverflowMenu view={menu} {orientation} />
   </span>

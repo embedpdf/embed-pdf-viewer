@@ -41,6 +41,7 @@ import {
 } from '@angular/core';
 import {
   CapabilityBinding,
+  hostStyle,
   injectDocumentScope,
   injectKernelHost,
 } from '@embedpdf/angular/runtime';
@@ -229,7 +230,7 @@ export class EpdfToolbarLength {
   host: {
     role: 'toolbar',
     '[attr.aria-orientation]': 'orientation()',
-    style: 'position: relative; display: flex; align-items: center;',
+    '[style]': 'hostStyle',
     '[style.flex-direction]': "orientation() === 'vertical' ? 'column' : 'row'",
   },
   template: `
@@ -255,7 +256,7 @@ export class EpdfToolbarLength {
         <ng-container *ngTemplateOutlet="liveEntry; context: { $implicit: entry }" />
       }
       @if (hasOverflow()) {
-        <span data-epdf-toolbar-item style="position: relative; display: inline-flex">
+        <span data-epdf-toolbar-item [style]="'position: relative; display: inline-flex'">
           <ng-container
             *ngTemplateOutlet="
               overflowTriggerTemplate()?.template ?? defaultOverflowTrigger;
@@ -282,12 +283,15 @@ export class EpdfToolbarLength {
         <span
           [epdfToolbarLength]="item.key"
           [ifDrawn]="item.entry.kind === 'custom'"
-          style="display: inline-flex; flex-shrink: 0"
+          [style]="'display: inline-flex; flex-shrink: 0'"
         >
           <ng-container *ngTemplateOutlet="drawn; context: { $implicit: item.entry }" />
         </span>
       }
-      <span [epdfToolbarLength]="overflowTriggerKey" style="display: inline-flex; flex-shrink: 0">
+      <span
+        [epdfToolbarLength]="overflowTriggerKey"
+        [style]="'display: inline-flex; flex-shrink: 0'"
+      >
         <ng-container
           *ngTemplateOutlet="
             overflowTriggerTemplate()?.template ?? defaultOverflowTrigger;
@@ -332,7 +336,7 @@ export class EpdfToolbarLength {
             [attr.name]="entry.slot"
             [epdfToolbarLength]="entry.key"
             [grows]="entry.grow"
-            style="display: inline-flex; align-items: center; flex-shrink: 0"
+            [style]="'display: inline-flex; align-items: center; flex-shrink: 0'"
             [style.flex-grow]="entry.grow ? 1 : 0"
           >
             @if (entry.context) {
@@ -404,6 +408,9 @@ export class EpdfToolbarLength {
   `,
 })
 export class EpdfToolbar implements ToolbarLengthSink {
+  protected readonly hostStyle = hostStyle(
+    'position: relative; display: flex; align-items: center',
+  );
   /** What the toolbar holds: `{ id, sections: { start, center, end } }` of groups and items. */
   readonly bar = input.required<BarSchema>();
   /**

@@ -170,7 +170,9 @@
            context of its own: what a layer raises stays inside the page. -->
       <div
         bind:this={contentElement}
-        style="user-select: none; -webkit-user-select: none; isolation: isolate"
+        style:user-select="none"
+        style:-webkit-user-select="none"
+        style:isolation="isolate"
         style:position="absolute"
         style:left="{layout.content.left}px"
         style:top="{layout.content.top}px"

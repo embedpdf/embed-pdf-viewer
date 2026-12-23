@@ -70,7 +70,7 @@ export type ShownLook = { key: string; frame: PixelRect } & (
         <img
           alt=""
           draggable="false"
-          style="position: absolute; max-width: none; max-height: none; pointer-events: none"
+          [style]="'position: absolute; max-width: none; max-height: none; pointer-events: none'"
           [attr.src]="look.url"
           [style.left.px]="look.frame.left"
           [style.top.px]="look.frame.top"
@@ -79,7 +79,7 @@ export type ShownLook = { key: string; frame: PixelRect } & (
         />
       } @else {
         <svg
-          style="position: absolute; overflow: visible; pointer-events: none"
+          [style]="'position: absolute; overflow: visible; pointer-events: none'"
           [attr.viewBox]="look.viewBox"
           [style.left.px]="look.frame.left"
           [style.top.px]="look.frame.top"

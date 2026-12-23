@@ -32,7 +32,12 @@ import type { PageFrame } from '@embedpdf/core-geometry';
 import type { VisiblePage } from '@embedpdf/plugin-stage';
 import type { StageHostCapability } from '@embedpdf/plugin-stage/contract/host';
 import { pageSurfaceLayout, paint, stagePageDemand } from '@embedpdf/web';
-import { createPageContext, EPDF_PAGE, type EpdfPageContext } from '@embedpdf/angular/runtime';
+import {
+  createPageContext,
+  EPDF_PAGE,
+  type EpdfPageContext,
+  hostStyle,
+} from '@embedpdf/angular/runtime';
 import type { EpdfPageTemplateContext } from './templates';
 
 @Component({
@@ -40,7 +45,7 @@ import type { EpdfPageTemplateContext } from './templates';
   imports: [NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
-    style: 'position: absolute; display: block;',
+    '[style]': 'hostStyle',
     '[style.left.px]': 'layout().outer.left',
     '[style.top.px]': 'layout().outer.top',
     '[style.width.px]': 'layout().outer.width',
@@ -50,7 +55,7 @@ import type { EpdfPageTemplateContext } from './templates';
     <!-- The shadow only: axis-aligned at the content box, with no fill that could show behind
          the picture, and it stays put when the page turns. -->
     <div
-      style="position: absolute"
+      [style]="'position: absolute'"
       [style.left.px]="layout().shadow.left"
       [style.top.px]="layout().shadow.top"
       [style.width.px]="layout().shadow.width"
@@ -63,7 +68,7 @@ import type { EpdfPageTemplateContext } from './templates';
          the next page and the overlays. -->
     <div
       #content
-      style="position: absolute; user-select: none; -webkit-user-select: none; isolation: isolate"
+      [style]="'position: absolute; user-select: none; -webkit-user-select: none; isolation: isolate'"
       [style.left.px]="layout().content.left"
       [style.top.px]="layout().content.top"
       [style.width.px]="layout().content.width"
@@ -88,6 +93,7 @@ import type { EpdfPageTemplateContext } from './templates';
   `,
 })
 export class EpdfPageSurface {
+  protected readonly hostStyle = hostStyle('position: absolute; display: block');
   readonly visiblePage = input.required<VisiblePage>();
   /** The bands reserved around the page, in screen pixels. */
   readonly frame = input.required<PageFrame>();

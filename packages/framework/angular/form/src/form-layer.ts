@@ -88,7 +88,7 @@ const NO_BOXES: readonly DrawnBox[] = Object.freeze([]);
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div
-      style="position: absolute; inset: 0; pointer-events: none"
+      [style]="'position: absolute; inset: 0; pointer-events: none'"
       [attr.inert]="mode() === 'show' ? '' : null"
     >
       <epdf-field-pictures [looks]="pictures" />
