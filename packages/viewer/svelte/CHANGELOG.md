@@ -1,5 +1,11 @@
 # @embedpdf/viewer-svelte
 
+## 3.10.0
+
+### Patch Changes
+
+- [#1288](https://github.com/embedpdf/embed-pdf-viewer/pull/1288) by [@bobsingor](https://github.com/bobsingor) – Your own toolbar items, panels and regions keep their layout under a Content-Security-Policy without `'unsafe-inline'`: the elements around them set their style through the browser's style objects, not as a `style` attribute.
+
 ## 3.9.0
 
 ## 3.8.0

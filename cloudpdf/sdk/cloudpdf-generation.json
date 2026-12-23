@@ -1,11 +1,11 @@
 {
   "language": "typescript",
-  "canonicalVersion": "3.9.0",
-  "sdkVersion": "3.9.0",
+  "canonicalVersion": "3.10.0",
+  "sdkVersion": "3.10.0",
   "source": {
     "repository": "embedpdf/embed-pdf-viewer",
     "openapi": "cloudpdf/contract/openapi.json",
-    "openapiSha256": "889f362ec982c1d2ba3334b6f8a8f582fd24500f02257ee715adb80e5d64c240",
+    "openapiSha256": "c1a43db8f8fe49cdfdd56050079a8c0a706b2e65daf7f7057cc0898318cc2309",
     "gitCommit": null,
     "gitCommitIsDirty": null
   },

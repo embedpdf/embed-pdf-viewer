@@ -1,5 +1,11 @@
 # @cloudpdf/contract
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1285](https://github.com/embedpdf/embed-pdf-viewer/pull/1285) by [@bobsingor](https://github.com/bobsingor) – `doc.signatures.prepare` takes a signature with no `field`, since 3.10, and its answer then carries the `field` the engine made.
+
 ## 3.9.0
 
 ## 3.8.0

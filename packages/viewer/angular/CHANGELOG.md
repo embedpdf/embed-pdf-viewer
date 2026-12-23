@@ -1,5 +1,11 @@
 # @embedpdf/viewer-angular
 
+## 3.10.0
+
+### Patch Changes
+
+- [#1288](https://github.com/embedpdf/embed-pdf-viewer/pull/1288) by [@bobsingor](https://github.com/bobsingor) – `<epdf-pdf-viewer>` and the templates you put in it keep their layout under a Content-Security-Policy without `'unsafe-inline'`: the component sets its own style through the browser's style objects, not as a `style` attribute. A `style` you put on it still wins over its own.
+
 ## 3.9.0
 
 ## 3.8.0

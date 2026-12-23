@@ -1,5 +1,13 @@
 # @cloudpdf/engine
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1285](https://github.com/embedpdf/embed-pdf-viewer/pull/1285) by [@bobsingor](https://github.com/bobsingor) – A signature needs no `field` on the cloud engine either: `sign(doc, { key })` and `prepare({})` seal or certify the document, and the server makes a field that shows nowhere.
+
+  It needs a server of version 3.10. An older one is never asked: the call fails with `NotImplemented`, with `details.needs` and `details.serverVersion`. A document timestamp with no `field` still needs 3.3.
+
 ## 3.9.0
 
 ## 3.8.0

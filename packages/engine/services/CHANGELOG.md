@@ -1,5 +1,19 @@
 # @embedpdf/engine-services
 
+## 3.10.0
+
+### Minor Changes
+
+- [#1285](https://github.com/embedpdf/embed-pdf-viewer/pull/1285) by [@bobsingor](https://github.com/bobsingor) – Preparing a signature with no `field` makes one that shows nowhere, on the signing candidate, as preparing a document timestamp does.
+
+  The field made gets the first free name, up to `Signature1000` or `Timestamp1000`. A document timestamp stopped at `Timestamp64`.
+
+  Signing a field an earlier signature locked says so: `SignatureRefused` now names the signature that locked it, and `details.lockedBy` has its index and what covers the field, in the shape of `FormField.lockedBy`. A lock on every field, or on all but a few, also covers a field the engine would make.
+
+### Patch Changes
+
+- [#1289](https://github.com/embedpdf/embed-pdf-viewer/pull/1289) by [@bobsingor](https://github.com/bobsingor) – The field the engine makes for a seal, a certification or a document timestamp is one object with its widget, as pyHanko and DSS write it. On a certified document, a validator that looks for the signature on the page's annotation now finds it: DSS warned that the document had changes its certification doesn't allow.
+
 ## 3.9.0
 
 ### Patch Changes

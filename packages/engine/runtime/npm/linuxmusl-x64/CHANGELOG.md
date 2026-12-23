@@ -1,5 +1,7 @@
 # @embedpdf/engine-runtime-linuxmusl-x64
 
+## 3.10.0
+
 ## 3.9.0
 
 ## 3.8.0
