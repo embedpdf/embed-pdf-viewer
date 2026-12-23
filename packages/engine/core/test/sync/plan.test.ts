@@ -476,3 +476,92 @@ describe('planSyncApply as an author', () => {
     }
   });
 });
+
+describe('planSyncApply with changes that wait for their annotation', () => {
+  const NAME = 'named:3:ben:note';
+  const as = (userId: string, scope: string[]): SyncAuthorContext => ({
+    author: { identity: { userId }, scope, namePrefix: userId + ':' },
+    permissionFlags: permissionFlagsOf(null),
+    protection: null,
+  });
+  const selfOnly = [
+    'annotations:create:self',
+    'annotations:update:self',
+    'annotations:delete:self',
+  ];
+  const moderator = [...selfOnly, 'annotations:update:all', 'annotations:delete:all'];
+  interface Message {
+    readonly author: SyncAuthorContext;
+    readonly record: SyncRecord;
+  }
+  const message = (
+    author: SyncAuthorContext,
+    n: number,
+    session: string,
+    contents: string | null,
+  ) => ({
+    author,
+    record: record(NAME, [n, session], contents === null ? null : { contents }),
+  });
+  const note = message(as('ben', selfOnly), 1, 'ben', 'original');
+  /** The contents of the note once the messages have arrived in this order; `null` when it isn't there. */
+  function after(...messages: Message[]) {
+    const on = device();
+    for (const { author, record } of messages) on.receive([record], author);
+    expect(on.state.unconfirmed.size).toBe(0);
+    return on.annotationAt(NAME)?.contents ?? null;
+  }
+
+  it.each([
+    ['edit', 'moderated'],
+    ['delete', null],
+  ])(
+    "applies a moderator's %s in every order, though someone else sends its revision",
+    (_, contents) => {
+      const real = message(as('carol', moderator), 2, 'carol', contents);
+      const copy = message(as('mallory', selfOnly), 2, 'carol', 'forged');
+      for (const order of [
+        [note, real, copy],
+        [note, copy, real],
+        [real, note, copy],
+        [copy, note, real],
+        [real, copy, note],
+        [copy, real, note],
+      ]) {
+        expect(after(...order)).toBe(contents);
+      }
+    },
+  );
+
+  it('keeps the first of two allowed changes with one revision, also when they waited', () => {
+    const carols = message(as('carol', moderator), 2, 'same', 'from carol');
+    const danas = message(as('dana', moderator), 2, 'same', 'from dana');
+    expect(after(note, carols, danas)).toBe('from carol');
+    expect(after(carols, danas, note)).toBe('from carol');
+    expect(after(note, danas, carols)).toBe('from dana');
+    expect(after(danas, carols, note)).toBe('from dana');
+  });
+
+  it.each([
+    ['its permissions in another order', { scope: [...moderator].reverse() }],
+    ['one more permission', { scope: [...moderator, 'annotations:set-group:all'] }],
+    ['a new display name', { identity: { userId: 'carol', displayName: 'Carol' } }],
+  ])('counts a waiting change once when its author sends it again with %s', (_, changed) => {
+    const on = device();
+    const { author, record: removal } = message(as('carol', moderator), 2, 'carol', null);
+    expect(on.receive([removal], author).waiting).toEqual([removal]);
+    const usage = on.state.waitingUsage;
+    const again = structuredClone(removal);
+    const context = { ...author, author: { ...author.author, ...changed } };
+    expect(on.receive([again], context).superseded).toEqual([again]);
+    expect(on.state.unconfirmed.get(NAME)).toHaveLength(1);
+    expect(on.state.waitingUsage).toEqual(usage);
+  });
+
+  it('checks a waiting change with the rights it came with, and a later one with its own', () => {
+    const before = message(as('carol', selfOnly), 2, 'carol', 'moderated');
+    const promoted = { ...before, author: as('carol', moderator) };
+    expect(after(before, promoted, note)).toBe('original');
+    expect(after(before, promoted, note, promoted)).toBe('moderated');
+  });
+});
