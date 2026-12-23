@@ -542,10 +542,26 @@ describe('planSyncApply with changes that wait for their annotation', () => {
     expect(after(danas, carols, note)).toBe('from dana');
   });
 
-  it('checks a change again when its author sends it with more rights', () => {
+  it.each([
+    ['its permissions in another order', { scope: [...moderator].reverse() }],
+    ['one more permission', { scope: [...moderator, 'annotations:set-group:all'] }],
+    ['a new display name', { identity: { userId: 'carol', displayName: 'Carol' } }],
+  ])('counts a waiting change once when its author sends it again with %s', (_, changed) => {
+    const on = device();
+    const { author, record: removal } = message(as('carol', moderator), 2, 'carol', null);
+    expect(on.receive([removal], author).waiting).toEqual([removal]);
+    const usage = on.state.waitingUsage;
+    const again = structuredClone(removal);
+    const context = { ...author, author: { ...author.author, ...changed } };
+    expect(on.receive([again], context).superseded).toEqual([again]);
+    expect(on.state.unconfirmed.get(NAME)).toHaveLength(1);
+    expect(on.state.waitingUsage).toEqual(usage);
+  });
+
+  it('checks a waiting change with the rights it came with, and a later one with its own', () => {
     const before = message(as('carol', selfOnly), 2, 'carol', 'moderated');
     const promoted = { ...before, author: as('carol', moderator) };
-    expect(after(note, before, promoted)).toBe('moderated');
-    expect(after(before, promoted, note)).toBe('moderated');
+    expect(after(before, promoted, note)).toBe('original');
+    expect(after(before, promoted, note, promoted)).toBe('moderated');
   });
 });

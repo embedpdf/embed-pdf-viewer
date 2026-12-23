@@ -643,17 +643,17 @@ export class SyncPlanner {
   }
 
   /**
-   * Keep `record` until the annotation it changes is there. Only a repeat is
-   * left out: the same revision from the same author with the same rights.
-   * A revision doesn't prove who sent it, so another person's change with it
-   * waits too, and each is checked on its own.
+   * Keep `record` until the annotation it changes is there. The same revision
+   * from the same user is a repeat and takes no second place, whatever rights
+   * or name it is sent with. A revision doesn't prove who sent it, so another
+   * user's change with it waits too, and each is checked on its own.
    */
   private holdUnconfirmed(key: string, record: SyncRecord, author: SyncAuthorContext): void {
     const held = this.unconfirmedOf(key) ?? [];
     const repeated = held.some(
       (entry) =>
         compareSyncRevisions(entry.record.rev, record.rev) === 0 &&
-        semanticEqual(entry.author, author),
+        entry.author.author.identity.userId === author.author.identity.userId,
     );
     if (!repeated) this.unconfirmed.set(key, [...held, { record, author }]);
   }
