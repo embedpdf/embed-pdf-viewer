@@ -6,6 +6,8 @@
  * adapters' surface-focus hooks bind a follower to their reactivity; the rule lives here.
  */
 
+import { putCursorIn } from './keyboard-hold';
+
 /** How an element takes focus when its surface asks. */
 export interface SurfaceFocusOptions {
   /** Select the text of an input or a text area as it takes focus, so typing replaces it. */
@@ -49,10 +51,14 @@ export function createSurfaceFocusFollower(): SurfaceFocusFollower {
       // is a new request: also one read after a close and a reopen that came in together.
       if (request === taken || !element) return;
       taken = request;
-      // Without scrolling: a panel can still be sliding in, outside the viewer's box, and the
-      // browser would scroll whatever box around the viewer can scroll to bring it into view.
-      element.focus({ preventScroll: true });
-      if (options.select && hasSelectableText(element)) element.select();
+      putCursorIn(() => {
+        // Closed again, or opened for another document, while the keyboard came up.
+        if (taken !== request) return;
+        // Without scrolling: a panel can still be sliding in, outside the viewer's box, and the
+        // browser would scroll whatever box around the viewer can scroll to bring it into view.
+        element.focus({ preventScroll: true });
+        if (options.select && hasSelectableText(element)) element.select();
+      });
     },
   };
 }

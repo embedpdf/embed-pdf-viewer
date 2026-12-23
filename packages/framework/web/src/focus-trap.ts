@@ -9,14 +9,16 @@
  * released.
  */
 import { containsFocus, deepActiveElementOf, tabbablesIn } from './focusable';
+import { focusBeforeHold, isKeyboardHeld } from './keyboard-hold';
 
 /**
  * Move focus into `container` unless it's there already: to `initialFocus`, else its first
  * control Tab stops at, else the container itself. Focus already inside stays where it is, so a
- * control that took focus as it appeared (a search field asking for the cursor) keeps it.
+ * control that took focus as it appeared (a search field asking for the cursor) keeps it, and so
+ * does the on-screen keyboard's hold for a field about to take the cursor (`keyboard-hold.ts`).
  */
 export function moveFocusInto(container: HTMLElement, initialFocus?: HTMLElement | null): void {
-  if (containsFocus(container)) return;
+  if (containsFocus(container) || isKeyboardHeld()) return;
   if (initialFocus) {
     initialFocus.focus();
     return;
@@ -49,7 +51,7 @@ export function attachFocusTrap(
   options: FocusTrapOptions = {},
 ): () => void {
   const doc = container.ownerDocument;
-  const before = deepActiveElementOf(doc) as HTMLElement | null;
+  const before = focusBeforeHold(doc);
   const isInnermost = () => activeTraps[activeTraps.length - 1] === container;
   /** The control that had focus last inside the trap, to go back to. */
   let last: HTMLElement | null = null;
@@ -92,7 +94,7 @@ export function attachFocusTrap(
       return;
     }
     queueMicrotask(() => {
-      if (released || !isInnermost() || containsFocus(container)) return;
+      if (released || !isInnermost() || containsFocus(container) || isKeyboardHeld()) return;
       if (last?.isConnected && container.contains(last)) last.focus();
       else focusInside('first');
     });

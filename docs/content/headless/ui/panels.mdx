@@ -74,6 +74,24 @@ key again), and when it appears while the request is up, as a panel whose code l
 open does. A plain `open(id)` leaves the cursor where it is. <Fw only={['react', 'vue', 'svelte']}>`select: true`</Fw><Fw only="angular">`epdfSurfaceFocusSelect`</Fw> selects the
 field's text, so typing replaces it.
 
+An iPhone or iPad shows its keyboard only for a field that takes the cursor during the press itself,
+and a panel draws its field after that. `attachKeyboardHold` brings the keyboard up in the press and
+keeps it until the field is there. Give it the element your viewer is in, and call `hold()` where the
+press opens the panel:
+
+```ts
+import { attachKeyboardHold } from '@embedpdf/web';
+
+const keyboard = attachKeyboardHold(viewerElement);
+
+function openSearch() {
+  keyboard.hold();
+  shell.open('search', { focus: true });
+}
+```
+
+After a mouse or a key, `hold()` does nothing. `keyboard.stop()` ends it when your viewer goes away.
+
 The request is the panel's `focusRequest` in [State](#state): how many opens asked since the panel
 opened, back to 0 when it closes. Snapshots leave it out.
 
