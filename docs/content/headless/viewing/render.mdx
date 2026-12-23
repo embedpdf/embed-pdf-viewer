@@ -295,6 +295,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `format`                      | `'png'`, `'webp'`, or `'bmp'` (fastest, local engine only)            | per engine       |
 | `quality`                     | WebP quality, from `0` to `1`                                         | per engine       |
 | `debug`                       | Log what the plugin renders, and why, to the console                  | `false`          |
+| `cacheBytes`                  | Raster cache budget in bytes; least recently used rasters go first    | `128 MB`         |
 | `snapshot.scale`              | A [snapshot](#take-a-snapshot)'s pixels per point                     | `2`              |
 | `snapshot.box.fill`           | Inside the box you drag with the snapshot tool                        | the viewer's `accent` at 8% |
 | `snapshot.box.stroke`         | Its dashed edge                                                       | the viewer's `accent` |
