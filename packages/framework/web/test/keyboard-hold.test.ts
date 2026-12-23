@@ -10,7 +10,7 @@ import {
 } from '../src/keyboard-hold';
 
 /** What the browser says is visible: the on-screen keyboard changes it. */
-const view = Object.assign(new EventTarget(), { pageTop: 0 });
+const view = Object.assign(new EventTarget(), { pageTop: 0, height: 714, scale: 1 });
 
 describe('the keyboard held for a field on its way', () => {
   let root: HTMLElement;
@@ -144,22 +144,30 @@ describe('the keyboard held for a field on its way', () => {
     expect(document.activeElement).toBe(field);
   });
 
-  it('has the browser scroll to the field only when the keyboard was not heard of', () => {
+  it('has the browser scroll to a field the keyboard comes up for, and to no other', () => {
     const put = vi.fn(() => field.focus());
+    putCursorIn(put);
+    expect(put).toHaveBeenLastCalledWith(false);
+    field.blur();
+
     press('touch');
     keyboard.hold();
     putCursorIn(put);
     keyboardComesUp();
-    expect(put).toHaveBeenLastCalledWith(false);
+    expect(put).toHaveBeenLastCalledWith(true);
+  });
 
+  it('hands over at once with the keyboard up already, for what was typed in before', () => {
+    const page = document.documentElement;
+    Object.defineProperty(page, 'clientHeight', { configurable: true, value: 714 });
+    view.height = 384;
     press('touch');
     keyboard.hold();
-    putCursorIn(put);
-    vi.advanceTimersByTime(500);
-    expect(put).toHaveBeenLastCalledWith(true);
-
-    putCursorIn(put);
-    expect(put).toHaveBeenLastCalledWith(false);
+    expect(document.activeElement).toBe(heldField());
+    putCursorIn(() => field.focus());
+    expect(document.activeElement).toBe(field);
+    view.height = 714;
+    delete (page as { clientHeight?: number }).clientHeight;
   });
 
   describe('typed before the cursor is in its field', () => {

@@ -10,6 +10,7 @@
  */
 import type { AnchoredRect, PageViewEnv, ViewProjector } from './anchored-position';
 import type { PageRef } from './page-ref';
+import { windowSizeOf } from './window-view';
 
 /** The page transform members a projection reads; `PageTransform` satisfies it. */
 export interface ProjectedTransform {
@@ -55,14 +56,7 @@ export function clientPageProjector(
       return { scale: transform.viewScale, rotation: transform.rotation, zoom: transform.zoom };
     },
     view: () =>
-      typeof document === 'undefined'
-        ? null
-        : {
-            x: 0,
-            y: 0,
-            width: document.documentElement.clientWidth,
-            height: document.documentElement.clientHeight,
-          },
+      typeof document === 'undefined' ? null : { x: 0, y: 0, ...windowSizeOf(document) },
   };
 }
 

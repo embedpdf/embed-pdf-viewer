@@ -8,6 +8,7 @@
  */
 import { deepActiveElementOf } from './focusable';
 import { isIOS } from './platform';
+import { isKeyboardOver, windowSizeOf } from './window-view';
 
 interface Hold {
   /** The field nobody sees, with the cursor. */
@@ -19,9 +20,9 @@ interface Hold {
 }
 
 /**
- * Puts the cursor in a field. `scroll` says to let the browser scroll to it: the keyboard may be
- * up without this page having heard of it, as in a frame, and then only the browser knows what it
- * covers.
+ * Puts the cursor in a field. `scroll` says to let the browser scroll to it, for the on-screen
+ * keyboard: only the browser can shift the whole view, which is all that helps on a page that
+ * can't scroll, and only the browser knows what the keyboard covers of a page in a frame.
  */
 export type PutCursor = (scroll: boolean) => void;
 
@@ -131,7 +132,8 @@ export function attachKeyboardHold(root: HTMLElement): KeyboardHold {
     const doc = root.ownerDocument;
     const view = doc.defaultView?.visualViewport;
     const field = holdFieldIn(doc);
-    let keyboardUp = false;
+    // Up already for what was typed in until now, it says nothing as the cursor moves on.
+    let keyboardUp = isKeyboardOver(windowSizeOf(doc).height, view);
     let composing = false;
     let waiting: PutCursor | null = null;
     let keyboardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +158,7 @@ export function attachKeyboardHold(root: HTMLElement): KeyboardHold {
       const put = waiting;
       const typed = field.value;
       release();
-      put(!keyboardUp);
+      put(true);
       // What was typed on the way goes along, as typing: the field's own listeners hear it.
       if (typed && deepActiveElementOf(doc) !== field) doc.execCommand('insertText', false, typed);
     };

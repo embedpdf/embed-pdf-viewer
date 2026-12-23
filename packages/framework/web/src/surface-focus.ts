@@ -54,8 +54,9 @@ export function createSurfaceFocusFollower(): SurfaceFocusFollower {
       putCursorIn((scroll) => {
         // Closed again, or opened for another document, while the keyboard came up.
         if (taken !== request) return;
-        // Without scrolling, as a rule: a panel can still be sliding in, outside the viewer's box,
-        // and the browser would scroll whatever box around the viewer can scroll to show it.
+        // Without scrolling, but for the on-screen keyboard: a panel can still be sliding in,
+        // outside the viewer's box, and the browser would scroll whatever box around the viewer
+        // can scroll to show it.
         element.focus({ preventScroll: !scroll });
         if (options.select && hasSelectableText(element)) element.select();
       });

@@ -7,17 +7,11 @@
  */
 import { useOptionalCapability } from '@embedpdf/react/runtime';
 import { StageToken } from '@embedpdf/react/stage';
-import { deepActiveElementOf, observeClientGeometry } from '@embedpdf/web';
+import { deepActiveElementOf, observeClientGeometry, windowSizeOf } from '@embedpdf/web';
 import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 
 import { IDLE_MS } from './idle-hiding';
-import {
-  NO_SCREEN_EDGES,
-  sameScreenEdges,
-  screenEdgesOf,
-  windowSizeOf,
-  type ScreenEdges,
-} from './screen-edges';
+import { NO_SCREEN_EDGES, sameScreenEdges, screenEdgesOf, type ScreenEdges } from './screen-edges';
 
 /**
  * Whether the bar `bar` points at is hidden now: while `enabled`, once the main pages and the
@@ -96,7 +90,10 @@ export function useScreenEdges(element: RefObject<HTMLElement | null>): ScreenEd
     const target = element.current;
     if (!target) return undefined;
     const measure = () => {
-      const next = screenEdgesOf(target.getBoundingClientRect(), windowSizeOf(target));
+      const next = screenEdgesOf(
+        target.getBoundingClientRect(),
+        windowSizeOf(target.ownerDocument),
+      );
       setEdges((previous) => (sameScreenEdges(previous, next) ? previous : next));
     };
     measure();

@@ -74,6 +74,8 @@ const PAGES = {
   '/default.html': page(),
   '/no-writing.html': page({ features: { 'comments.writing': false } }),
   '/website.html': website(),
+  // As a website from before doctypes, which browsers lay out in another mode.
+  '/old.html': website().replace('<!doctype html>', ''),
   '/scroller.html': website('position: fixed; inset: 0; overflow-y: auto; transform: scale(1)'),
   '/still.html': website('position: fixed; inset: -1100px 0 0; overflow: hidden'),
 };
@@ -425,6 +427,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('writing a comment', () 
         ['a panel over the pages', 800, 380, 'overlay', '/website.html'],
         ['a panel beside the pages', 1280, 900, 'dock', '/website.html'],
         ['a panel in a part of the page that scrolls', 800, 380, 'overlay', '/scroller.html'],
+        ['a panel on a page without a doctype', 800, 380, 'overlay', '/old.html'],
       ])('scrolls the box in %s into view', async (_name, width, x, present, path) => {
         const tab = await open(path, width);
         // The keyboard covers all but the viewer's toolbar.

@@ -15,6 +15,7 @@ import {
   deepActiveElementOf,
   focusBeforeHold,
   moveFocusInto,
+  windowSizeOf,
 } from '@embedpdf/web';
 
 import { ROOM_TO_TYPE_PX, makeRoomToType } from './page-scroll';
@@ -22,7 +23,6 @@ import {
   observeVisibleArea,
   screenEdgesOf,
   visibleAreaOf,
-  windowSizeOf,
   type ScreenBox,
   type ScreenEdges,
   type VisibleArea,
@@ -136,7 +136,7 @@ export function attachViewerLayer(
     const cameUp = !keyboard && visibleAreaOf(layer).keyboard;
     // Once, as it comes: the user can scroll the website while typing.
     if (root && cameUp) makeRoomToType(root);
-    const view = windowSizeOf(layer);
+    const view = windowSizeOf(layer.ownerDocument);
     const visible = visibleAreaOf(layer);
     keyboard = visible.keyboard;
     const rect = root?.getBoundingClientRect() ?? {

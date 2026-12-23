@@ -10,7 +10,7 @@
  * And how much of the window the user sees while an on-screen keyboard covers
  * the rest of it ({@link visibleAreaOf}).
  */
-import { observeClientGeometry } from '@embedpdf/web';
+import { isKeyboardOver, observeClientGeometry, windowSizeOf } from '@embedpdf/web';
 
 /** For each edge of the window, whether the viewer reaches it. */
 export interface ScreenEdges {
@@ -86,12 +86,6 @@ export function safeAreaPaddingOf(
   return padding;
 }
 
-/** The window's size, without its scrollbars. */
-export function windowSizeOf(element: Element): { width: number; height: number } {
-  const { clientWidth, clientHeight } = element.ownerDocument.documentElement;
-  return { width: clientWidth, height: clientHeight };
-}
-
 /** The part of the window the user sees, as top and bottom in window px. */
 export interface VisibleArea {
   readonly top: number;
@@ -106,9 +100,6 @@ export interface VisualView {
   readonly height: number;
   readonly scale: number;
 }
-
-/** How much of the window has to be covered for it to be a keyboard, not a bar of the browser's. */
-const KEYBOARD_MIN_PX = 120;
 
 /**
  * The part of a window `height` px tall, scrolled by `scrollY`, that `view` says is visible. An
@@ -125,7 +116,7 @@ export function visibleAreaIn(
   if (!view || Math.abs(view.scale - 1) > 0.01) return { top: 0, bottom: height, keyboard: false };
   const top = Math.max(0, view.pageTop - scrollY);
   const bottom = Math.min(height, top + view.height);
-  return { top, bottom, keyboard: height - (bottom - top) >= KEYBOARD_MIN_PX };
+  return { top, bottom, keyboard: isKeyboardOver(height, view) };
 }
 
 /**
@@ -147,6 +138,7 @@ export function observeVisibleArea(element: Element, callback: () => void): () =
 
 /** The part of the window around `element` the user sees now. */
 export function visibleAreaOf(element: Element): VisibleArea {
-  const window = element.ownerDocument.defaultView;
-  return visibleAreaIn(windowSizeOf(element).height, window?.scrollY ?? 0, window?.visualViewport);
+  const doc = element.ownerDocument;
+  const window = doc.defaultView;
+  return visibleAreaIn(windowSizeOf(doc).height, window?.scrollY ?? 0, window?.visualViewport);
 }
