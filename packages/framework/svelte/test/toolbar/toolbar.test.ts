@@ -352,6 +352,34 @@ describe('Toolbar keyboard and screen readers', () => {
     expect(stops.map((stop) => stop.tabIndex)).toEqual([-1, -1, 0]);
   });
 
+  it('stays one tab stop when an item added later sends others into the "More" menu', async () => {
+    textBoxes();
+    withWidth(270);
+    const barWith = (...added: string[]): BarSchema => ({
+      id: 'main',
+      sections: {
+        start: [group('zoom', [...added, 'zoom:out', 'zoom:in'])],
+        end: [group('pages', ['page:next'])],
+      },
+    });
+    const { view } = await viewerWith(keyCommands(), ToolbarHarness, { bar: barWith() });
+    const stops = () =>
+      split(view.container, 'button').live.map((stop) => [stop.textContent?.trim(), stop.tabIndex]);
+    expect(stops()).toEqual([
+      ['Zoom out', 0],
+      ['Zoom in', -1],
+      ['Next page', -1],
+    ]);
+
+    // The new item is measured once it's drawn, and only then is the row too long.
+    await view.rerender({ contentProps: { bar: barWith('page:go-to') } });
+    expect(stops()).toEqual([
+      ['Go to page', 0],
+      ['Zoom out', -1],
+      ['⋯', -1],
+    ]);
+  });
+
   it('swaps Left and Right in right-to-left text', async () => {
     withWidth(1000);
     const { view } = await viewerWith(keyCommands(), ToolbarHarness, {

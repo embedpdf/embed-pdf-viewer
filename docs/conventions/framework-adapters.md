@@ -507,6 +507,12 @@ follows the zoom.
 - **A read in an effect subscribes.** `$effect(() =>
 remember(stage.getViewpoint()))` runs on every kernel change; for a one-off
   read use `onMount` or `untrack`.
+- **An effect can run before the draw it follows.** When an effect writes state
+  (a first measurement), an effect after it in the same update reads the new
+  value over the old DOM and, from Svelte 5.58.1, may not run again once the
+  DOM is drawn ([sveltejs/svelte#19865](https://github.com/sveltejs/svelte/issues/19865)).
+  An effect that works on what was drawn follows a count that an `$effect.pre`
+  raises before each draw, as `<Toolbar>` does for its tab stop.
 - **The engine and the plugins go in `<script module>`** (or a module), like
   React's module scope; `<Viewer>` warns when they change.
 - **An argument that is an element is a function**

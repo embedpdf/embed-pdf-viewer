@@ -151,10 +151,16 @@
     });
   });
   // Any draw can add, remove or disable an item, so the tab stop is checked after each one: a new
-  // fit, the "More" menu, or snippets of yours that draw the parts. An effect runs after the DOM
-  // it follows is updated.
-  $effect(() => {
+  // fit, the "More" menu, or snippets of yours that draw the parts. The effect follows a count of
+  // the draws, not the fit: a length reported by an effect changes the fit, and an effect after it
+  // that reads the fit gets the new one over the old row, and may not run again once it's drawn.
+  let draws = $state(0);
+  $effect.pre(() => {
     void [layout, overflowOpen, command, custom, collapsed, groupTrigger, overflowTrigger];
+    untrack(() => (draws += 1));
+  });
+  $effect(() => {
+    void draws;
     untrack(() => keyboard.focus?.refresh());
   });
 
