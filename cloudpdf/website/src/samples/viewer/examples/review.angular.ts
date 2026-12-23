@@ -187,7 +187,7 @@ const config: ViewerConfig<Review> = {
       [src]="proposal"
       [config]="config"
       [appState]="appState()"
-      style="height: 100%"
+      [style.height.%]="100"
       (ready)="onReady($event)"
     >
       <ng-template epdfToolbarItem="title">

@@ -12,7 +12,7 @@ import { EpdfPageTemplate, EpdfStage } from '@embedpdf/angular/stage';
         @for (point of pins.get(page.ref.objectNumber) ?? []; track $index) {
           <!-- page coordinates → pixels on this page, at its zoom; the page turns them with it -->
           @let at = page.transform().toPixels(point);
-          <div style="position: absolute" [style.left.px]="at.x" [style.top.px]="at.y">📌</div>
+          <div [style.position]="'absolute'" [style.left.px]="at.x" [style.top.px]="at.y">📌</div>
         }
       </ng-template>
     </epdf-stage>

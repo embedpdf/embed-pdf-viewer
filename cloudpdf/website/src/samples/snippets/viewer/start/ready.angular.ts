@@ -6,7 +6,7 @@ import { EpdfPdfViewer, type Viewer } from '@cloudpdf/viewer-angular';
   imports: [EpdfPdfViewer],
   template: `<epdf-pdf-viewer
     [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
-    style="height: 100vh"
+    [style.height.vh]="100"
     (ready)="onReady($event)"
   />`,
 })

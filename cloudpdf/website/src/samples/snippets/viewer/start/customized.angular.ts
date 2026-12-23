@@ -8,7 +8,7 @@ import { config } from './viewer-config';
   template: `<epdf-pdf-viewer
     [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
     [config]="config"
-    style="height: 100vh"
+    [style.height.vh]="100"
   />`,
 })
 export class App {

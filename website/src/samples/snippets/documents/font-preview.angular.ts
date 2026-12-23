@@ -9,7 +9,7 @@ import { injectFontCss } from '@embedpdf/angular/fonts';
       [style.font-family]="css()?.fontFamily"
       [style.font-weight]="css()?.fontWeight"
       [style.font-style]="css()?.fontStyle"
-      style="font-synthesis: none"
+      [style.font-synthesis]="'none'"
     />
   `,
 })

@@ -14,7 +14,7 @@ const report = 'https://www.embedpdf.com/pdfs/report.pdf';
 @Component({
   selector: 'demo-root',
   imports: [EpdfPdfViewer],
-  template: `<epdf-pdf-viewer [config]="config" style="height: 100%" />`,
+  template: `<epdf-pdf-viewer [config]="config" [style.height.%]="100" />`,
 })
 export class App {
   readonly config: ViewerConfig = {

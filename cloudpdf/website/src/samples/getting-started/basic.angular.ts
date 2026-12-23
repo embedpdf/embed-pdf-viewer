@@ -21,9 +21,9 @@ const welcome: OpenInput = { kind: 'grant', grant: 'shr_gvpJcG1ULUMon19C0D1wODSY
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div style="height: 500px">
+    <div [style.height.px]="500">
       <!-- Document UI is defined over a document: gate it on having one. -->
-      <epdf-stage *epdfDocumentGate="let document; fallback: loading" style="height: 100%">
+      <epdf-stage *epdfDocumentGate="let document; fallback: loading" [style.height.%]="100">
         <ng-template epdfPage>
           <epdf-render-layer />
         </ng-template>

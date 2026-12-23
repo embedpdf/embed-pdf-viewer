@@ -35,7 +35,7 @@ const welcome: OpenInput = { kind: 'grant', grant: 'shr_gvpJcG1ULUMon19C0D1wODSY
   template: `
     <button [attr.aria-pressed]="highlighting()" (click)="toggleHighlight()">Highlight</button>
 
-    <epdf-stage *epdfDocumentGate style="height: 500px">
+    <epdf-stage *epdfDocumentGate [style.height.px]="500">
       <ng-template epdfPage>
         <epdf-render-layer />
         <epdf-selection-layer />

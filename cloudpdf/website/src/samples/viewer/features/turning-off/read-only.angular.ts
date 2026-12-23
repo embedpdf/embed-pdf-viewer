@@ -6,7 +6,7 @@ const report = { grant: 'shr__TWhIGdJtaKlcnVgJdg--bcm' };
 @Component({
   selector: 'demo-root',
   imports: [EpdfPdfViewer],
-  template: `<epdf-pdf-viewer [src]="report" [config]="config" style="height: 100%" />`,
+  template: `<epdf-pdf-viewer [src]="report" [config]="config" [style.height.%]="100" />`,
 })
 export class App {
   readonly report = report;

@@ -10,7 +10,7 @@ const welcome = { grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' };
   encapsulation: ViewEncapsulation.None,
   template: `
     <div class="phone">
-      <epdf-pdf-viewer [src]="welcome" [layout]="layout" style="height: 100%" />
+      <epdf-pdf-viewer [src]="welcome" [layout]="layout" [style.height.%]="100" />
     </div>
   `,
 })

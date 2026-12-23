@@ -48,7 +48,7 @@ const welcome = async (): Promise<OpenInput> => {
         [style.font-family]="css()?.fontFamily"
         [style.font-weight]="css()?.fontWeight"
         [style.font-style]="css()?.fontStyle"
-        style="font-synthesis: none"
+        [style.font-synthesis]="'none'"
       >
 Hello שלום مرحبا 你好</textarea
       >

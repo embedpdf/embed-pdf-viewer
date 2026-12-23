@@ -71,6 +71,9 @@ a right to keep it. Everywhere else the browser prints pictures of the pages:
 | `doc.print.high`                                                | Pictures at 300 DPI                                                                  |
 | `doc.print` only                                                | Pictures at 150 DPI, as a PDF asks when it allows only low-resolution printing       |
 
+Under a Content Security Policy, the PDF copy needs `frame-src blob:`; without it the browser prints
+the pictures. See [Security & CSP](/docs/viewer/concepts/security).
+
 `getPrintQuality()` says which, for a note in your dialog: `{ kind: 'pdf' }`,
 `{ kind: 'images', dpi: 300 }`, or `null` when the document can't be printed here. When the
 browser turns the PDF down after all, the same pages print as pictures at 300 DPI, and the

@@ -9,7 +9,7 @@ const welcome = 'https://www.embedpdf.com/pdfs/welcome.pdf';
   styleUrl: './notes.css',
   encapsulation: ViewEncapsulation.None,
   template: `
-    <epdf-pdf-viewer [src]="welcome" [config]="config" style="height: 100%">
+    <epdf-pdf-viewer [src]="welcome" [config]="config" [style.height.%]="100">
       <ng-template epdfPanel="notes">
         <textarea class="notes" placeholder="Your notes"></textarea>
       </ng-template>

@@ -6,7 +6,7 @@ import { Versions } from './versions'; // your app
   selector: 'app-contract',
   imports: [EpdfPdfViewer, EpdfToolbarItem],
   template: `
-    <epdf-pdf-viewer [src]="versions.currentUrl()" [layout]="layout" style="height: 100vh">
+    <epdf-pdf-viewer [src]="versions.currentUrl()" [layout]="layout" [style.height.vh]="100">
       <ng-template epdfToolbarItem="versions">
         <select class="versions" [value]="versions.current()" (change)="versions.select($any($event.target).value)">
           @for (version of versions.list(); track version.id) {

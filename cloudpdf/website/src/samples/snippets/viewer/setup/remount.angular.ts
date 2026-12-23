@@ -10,10 +10,10 @@ import { EpdfPdfViewer, type Layout } from '@cloudpdf/viewer-angular';
       <epdf-pdf-viewer
         [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
         [layout]="toolbarAtBottom"
-        style="height: 100vh"
+        [style.height.vh]="100"
       />
     } @else {
-      <epdf-pdf-viewer [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }" style="height: 100vh" />
+      <epdf-pdf-viewer [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }" [style.height.vh]="100" />
     }
   `,
 })

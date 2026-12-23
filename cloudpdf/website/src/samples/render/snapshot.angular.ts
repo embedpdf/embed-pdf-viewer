@@ -7,7 +7,13 @@ import {
   signal,
   ViewEncapsulation,
 } from '@angular/core';
-import { copyImage, EpdfDocumentGate, provideEmbedPdf, saveFile } from '@embedpdf/angular/runtime';
+import {
+  copyImage,
+  EpdfDocument,
+  EpdfDocumentGate,
+  provideEmbedPdf,
+  saveFile,
+} from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
 import {
@@ -80,7 +86,10 @@ const welcome: OpenInput = { kind: 'grant', grant: 'shr_gvpJcG1ULUMon19C0D1wODSY
 export class App {
   protected readonly interaction = inject(EpdfInteraction);
   private readonly render = inject(EpdfRender);
-  protected readonly snapshot = computed(() => this.render.getSnapshot());
+  private readonly document = inject(EpdfDocument);
+  protected readonly snapshot = computed(() =>
+    this.document.status() === 'ready' ? this.render.getSnapshot() : null,
+  );
   private readonly said = signal('');
 
   protected readonly readout = computed(

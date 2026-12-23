@@ -22,7 +22,7 @@
   };
 </script>
 
-<div class="app" style="height: 100%">
+<div class="app" style:height="100%">
   <p class="status">
     Status: <strong>{status}</strong>
   </p>

@@ -6,7 +6,7 @@ const links = 'https://www.embedpdf.com/pdfs/links.pdf';
 @Component({
   selector: 'demo-root',
   imports: [EpdfPdfViewer],
-  template: `<epdf-pdf-viewer [src]="links" [config]="config" style="height: 100%" />`,
+  template: `<epdf-pdf-viewer [src]="links" [config]="config" [style.height.%]="100" />`,
 })
 export class App {
   readonly links = links;

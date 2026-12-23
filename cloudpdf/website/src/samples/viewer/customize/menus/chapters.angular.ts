@@ -6,7 +6,7 @@ const welcome = { grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' };
 @Component({
   selector: 'demo-root',
   imports: [EpdfPdfViewer],
-  template: `<epdf-pdf-viewer [src]="welcome" [config]="config" style="height: 100%" />`,
+  template: `<epdf-pdf-viewer [src]="welcome" [config]="config" [style.height.%]="100" />`,
 })
 export class App {
   readonly welcome = welcome;

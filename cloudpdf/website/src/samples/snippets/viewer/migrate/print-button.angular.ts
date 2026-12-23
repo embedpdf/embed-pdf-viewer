@@ -7,7 +7,7 @@
 //   selector: 'app-review',
 //   template: `
 //     <button (click)="print()">Print</button>
-//     <div #host style="height: 80vh"></div>
+//     <div #host [style.height.vh]="80"></div>
 //   `,
 // })
 // export class Review implements AfterViewInit {
@@ -40,7 +40,7 @@ import { EpdfPdfViewer, type Viewer } from '@cloudpdf/viewer-angular';
     </button>
     <epdf-pdf-viewer
       [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
-      style="height: 80vh"
+      [style.height.vh]="80"
       (ready)="viewer.set($event)"
     />
   `,

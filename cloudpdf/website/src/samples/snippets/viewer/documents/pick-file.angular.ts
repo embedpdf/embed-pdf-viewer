@@ -11,7 +11,7 @@ import { fetchDocumentToken } from './api'; // your backend: a token for this us
         <option [value]="contract.id">{{ contract.name }}</option>
       }
     </select>
-    <epdf-pdf-viewer [src]="src()" style="height: 80vh" />
+    <epdf-pdf-viewer [src]="src()" [style.height.vh]="80" />
   `,
 })
 export class Contracts {

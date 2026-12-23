@@ -49,7 +49,7 @@ const book: ThemeConfig = {
   selector: 'demo-root',
   imports: [EpdfPdfViewer, EpdfToolbarItem, EpdfButton],
   template: `
-    <epdf-pdf-viewer [src]="article" [config]="config" [theme]="theme()" style="height: 100%">
+    <epdf-pdf-viewer [src]="article" [config]="config" [theme]="theme()" [style.height.%]="100">
       <ng-template epdfToolbarItem="night">
         <epdf-button
           icon="moon"

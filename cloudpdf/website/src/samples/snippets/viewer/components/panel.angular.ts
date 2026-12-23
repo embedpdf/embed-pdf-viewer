@@ -9,7 +9,7 @@ import { Notes } from './notes'; // your app
     <epdf-pdf-viewer
       [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
       [layout]="layout"
-      style="height: 100vh"
+      [style.height.vh]="100"
     >
       <ng-template epdfPanel="notes">
         <app-notes />

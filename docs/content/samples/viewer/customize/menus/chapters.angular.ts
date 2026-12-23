@@ -8,7 +8,7 @@ const welcome = 'https://www.embedpdf.com/pdfs/welcome.pdf';
 @Component({
   selector: 'demo-root',
   imports: [EpdfPdfViewer],
-  template: `<epdf-pdf-viewer [src]="welcome" [config]="config" style="height: 100%" />`,
+  template: `<epdf-pdf-viewer [src]="welcome" [config]="config" [style.height.%]="100" />`,
 })
 export class App {
   readonly welcome = welcome;

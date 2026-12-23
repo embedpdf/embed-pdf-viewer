@@ -25,7 +25,7 @@ interface Review {
       src="https://www.embedpdf.com/pdfs/welcome.pdf"
       [config]="config"
       [appState]="appState()"
-      style="height: 100vh"
+      [style.height.vh]="100"
     />
   `,
 })

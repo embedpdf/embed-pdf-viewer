@@ -9,7 +9,7 @@ import { EpdfPdfViewer, type Viewer } from '@cloudpdf/viewer-angular';
       [src]="{ grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' }"
       theme="system"
       [features]="{ forms: false }"
-      style="height: 100vh"
+      [style.height.vh]="100"
       (ready)="onReady($event)"
     />
   `,

@@ -9,7 +9,7 @@ const welcome = { grant: 'shr_gvpJcG1ULUMon19C0D1wODSY' };
   styleUrl: './approve.css',
   encapsulation: ViewEncapsulation.None,
   template: `
-    <div class="app" style="height: 100%">
+    <div class="app" [style.height.%]="100">
       <p class="status">
         Status: <strong>{{ status() }}</strong>
       </p>
