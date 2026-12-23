@@ -128,10 +128,9 @@ Each entry in `dropped` includes the original `record`, a `reason` and an `autho
 Use `authorId` to identify the sender. It comes from `author.identity.userId` on the
 call that supplied that record. It is `null` if that call had no `author`.
 
-For example, Carol tries to delete Ben's note before your device has received the
-note. Your device waits until it knows who owns the note. If Carol may delete only
-her own notes, the call that brings in Ben's note reports the refused deletion with
-Carol's ID. This holds even if a trusted snapshot supplies Ben's note.
+Take the sender from the entry, not from the call. With
+[name prefixes](#changes-out-of-order), a call can also report a refusal for a change
+someone else sent earlier.
 
 ```ts
 import { encodeSyncKey } from '@embedpdf/engine';
@@ -193,10 +192,15 @@ When an edit can arrive before the annotation it edits, as between devices with 
 between, give each person a name prefix. Open with `annotationNamePrefix: 'alice:'`, and pass the
 same prefix as `author.namePrefix` when you apply Alice's changes. No prefix may start with
 another one. Without prefixes, someone who edits Alice's note can end up as its owner, if the
-edit arrives first.
+edit arrives first, and someone who deletes it can keep it from showing.
 
 With prefixes, such an early edit waits for the annotation, and a snapshot doesn't hold it. Keep
 the changes you receive, and apply them again after you load a snapshot.
+
+An early change is checked when the annotation arrives. Say Carol may only delete her own notes, and
+her delete of Alice's note arrives before the note. The call that brings in the note then lists
+Carol's delete in `dropped`, with her `authorId`, also when that call is a snapshot applied without
+an `author`.
 
 ## Server mode
 
