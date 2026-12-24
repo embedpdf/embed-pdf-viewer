@@ -66,18 +66,24 @@ const frameEqual = (left: PageFrame, right: PageFrame) =>
   left.left === right.left;
 
 /**
- * The document a Stage shows: the one its `[document]` opened, else the one the scope on it
- * names, else the one of the scope around it. The Stage and what's inside it read it, so it's
- * made before the Stage itself.
+ * The document a Stage shows: its `[document]`, which no scope stands in for, else the one the
+ * scope on it names, else the one of the scope around it. The Stage and what's inside it read
+ * it, so it's made before the Stage itself, which puts its inputs here.
  */
 @Injectable()
 class StageDocument implements EpdfDocumentScopeRef {
   private readonly parent = inject(EPDF_DOCUMENT_SCOPE, { optional: true, skipSelf: true });
   /** The document `[document]` opened, once it has its id. */
   readonly opened = signal<string | null>(null);
-  /** The Stage's `[epdfDocumentScope]`; the Stage puts its input here when it's made. */
+  /** The Stage's `[document]`. */
+  source: Signal<OpenSource | null | undefined> = signal(undefined);
+  /** The Stage's `[epdfDocumentScope]`. */
   named: Signal<string | undefined> = signal(undefined);
-  readonly id = computed(() => this.opened() ?? this.named() ?? this.parent?.id() ?? null);
+  readonly id = computed(() => {
+    // Null until it's open, which follows the active document: opening one makes it that.
+    if (this.source()) return this.opened();
+    return this.named() ?? this.parent?.id() ?? null;
+  });
 }
 
 @Component({
@@ -277,6 +283,7 @@ export class EpdfStage extends EpdfStageRef {
 
   constructor() {
     super();
+    this.ownDocument.source = this.document;
     this.ownDocument.named = this.epdfDocumentScope;
     this.followDocumentInput();
     this.followPageAndZoom();

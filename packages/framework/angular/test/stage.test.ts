@@ -534,4 +534,70 @@ describe('[epdfDocumentScope] on <epdf-stage> itself', () => {
     }
     await expectOneDocument(await mountStage(ScopedStage), 'own');
   });
+
+  it.each([
+    ['on the Stage', 'own', bytesInput('own')],
+    ['around the Stage', 'own', bytesInput('own')],
+    // Without an id of its own, a document has a temporary one until it's open.
+    ['on the Stage', 'doc', { kind: 'bytes' as const, bytes: new Uint8Array([1]) }],
+    ['around the Stage', 'doc', { kind: 'bytes' as const, bytes: new Uint8Array([1]) }],
+  ])(
+    '%s, never stands in for [document] while it opens or after a failed open is retried (%s)',
+    async (place, id, own) => {
+      const source = signal<typeof own | null>(null);
+      @Component({
+        selector: 'test-scoped-stage',
+        imports,
+        template: `
+          @if (around) {
+            <div [epdfDocumentScope]="'a'">
+              <epdf-stage [document]="source()">${page}</epdf-stage>
+            </div>
+          } @else {
+            <epdf-stage [epdfDocumentScope]="'a'" [document]="source()">${page}</epdf-stage>
+          }
+        `,
+      })
+      class ScopedStage {
+        readonly around = place === 'around the Stage';
+        readonly source = source;
+      }
+      const { engine } = fakeEngine();
+      const fixture = await mount(
+        viewerHost({
+          imports: [ScopedStage],
+          config: { engine },
+          features,
+          template: '<test-scoped-stage />',
+        }),
+      );
+      const kernel = kernelOf(fixture);
+      await kernel.documents.open(bytesInput('a'));
+      await settle(fixture);
+      const inside = () =>
+        fixture.debugElement.query(By.directive(Inside))?.componentInstance as Inside | undefined;
+      expect(inside()?.page.documentId).toBe('a');
+
+      let fail!: (error: Error) => void;
+      vi.spyOn(engine, 'open').mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }) as ReturnType<typeof engine.open>,
+      );
+      source.set(own);
+      await settle(fixture);
+      expect(kernel.documents.getActive()?.status).toBe('loading');
+      expect(inside()).toBeUndefined();
+
+      fail(new Error('offline'));
+      await settle(fixture);
+      expect(kernel.documents.getActive()?.status).toBe('error');
+      expect(inside()).toBeUndefined();
+
+      await kernel.documents.retry(kernel.documents.getActiveId()!);
+      await settle(fixture);
+      const stage = fixture.debugElement.query(By.directive(EpdfStage)).componentInstance;
+      await expectOneDocument({ fixture, kernel, stage }, id);
+    },
+  );
 });
