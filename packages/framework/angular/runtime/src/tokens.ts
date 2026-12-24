@@ -6,8 +6,8 @@ import { InjectionToken, type Signal } from '@angular/core';
 import type { EmbedPdfConfig, EmbedPdfFeature, EmbedPdfKernelConfig } from './config';
 
 /**
- * The document a part of the template talks to: `[epdfDocumentScope]`, or a Stage that opened
- * its own `[document]`. A null id follows the active document.
+ * The document a part of the template talks to: the one `[epdfDocumentScope]` names, or the one
+ * the Stage or the page view around it shows. A null id follows the active document.
  */
 export interface EpdfDocumentScopeRef {
   readonly id: Signal<string | null>;

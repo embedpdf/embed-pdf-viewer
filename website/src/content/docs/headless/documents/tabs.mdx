@@ -40,6 +40,14 @@ whatever is active:
 Everything inside, such as the Stage, `useSearch()` and `useSelection()`, uses that document.
 That's how you show two documents at once, or a preview of one while another is active.
 
+<Fw only="angular">
+
+The scope works on the Stage itself too, without importing `EpdfDocumentScope`:
+`<epdf-stage [epdfDocumentScope]="id">`. If the Stage also has `*epdfDocumentGate`, put the scope on
+an element around it, as above: the gate only sees a scope above it.
+
+</Fw>
+
 <Example name="documents/scope" />
 
 ## Side by side
