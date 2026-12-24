@@ -11,12 +11,14 @@ import type { RevealAlignment, ScrollBehaviorKind } from '@embedpdf/plugin-stage
 import type {
   BlendMode,
   PdfTextSegment,
+  SearchLimit,
   SearchQuery,
   SearchSnippet,
 } from '@embedpdf/engine-core/runtime';
 
 export { validateSearchQuery, validateSearchRegex } from '@embedpdf/engine-core/runtime';
 export type {
+  SearchLimit,
   SearchQuery,
   SearchQueryIssue,
   SearchQueryValidation,
@@ -115,6 +117,16 @@ export interface SearchOptions extends OperationOptions {
    * current page (viewport-first) when a Stage is installed.
    */
   readonly from?: PageRef | number;
+  /**
+   * How much one slice of the scan may do before its matches are published:
+   * the slice ends once it searched `pages` pages or holds `matches` matches,
+   * counted between pages, so a page's matches always arrive together. A
+   * smaller slice shows the first matches sooner and asks the engine more
+   * often. The engine clamps both to its own ceilings and uses its own budget
+   * for whichever is left out. A re-run of the query (`refresh()`, or the
+   * plugin's own after a document mutation) keeps the limit.
+   */
+  readonly slice?: SearchLimit;
 }
 
 export interface SearchFindAllOptions extends OperationOptions {
@@ -191,8 +203,9 @@ export interface SearchCapability extends SettingsApi<SearchSettings> {
    * without `doc.text.search`, or `not-found` for a `from` page that isn't in
    * the document. A refusal only rejects: the session stays as it was and no
    * event fires. An empty `query.text` is identical to `clear()`. Fires
-   * `onStarted`, `onProgressChanged` as each slice of pages is searched, then
-   * `onCompleted`, `onCancelled` or `onFailed`.
+   * `onStarted`, `onProgressChanged` as each slice of pages is searched
+   * (`options.slice` bounds a slice), then `onCompleted`, `onCancelled` or
+   * `onFailed`.
    */
   search(query: SearchQuery, options?: SearchOptions): Promise<SearchResult>;
   /**
