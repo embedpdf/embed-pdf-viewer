@@ -244,6 +244,59 @@ describe('AcroJS prelude', () => {
     ]);
   });
 
+  it('gives a numeric field value as a number, so a total adds up', () => {
+    const vm = createVm();
+    const total = (script: string, fee: string, late: string) =>
+      plain(
+        vm.__acrojsRun(
+          script,
+          input([field('fee', fee), field('late', late), field('total', '')], {
+            kind: 'field-calculate',
+            target: ref('total'),
+            value: '',
+          }),
+        ),
+      ).event.value;
+    const sum = `event.value = this.getField('fee').value + this.getField('late').value;`;
+
+    expect(total(sum, '120', '25')).toBe(145);
+    expect(total(sum, ' 1.5', '-.5')).toBe(1);
+    expect(total(sum, '120', '')).toBe('120');
+    expect(total(`event.value = this.getField('fee').value + 27.00;`, '100', '')).toBe(127);
+  });
+
+  it('gives text that is not a decimal number as text', () => {
+    const vm = createVm();
+    const read = (value: string, property = 'value') =>
+      plain(
+        vm.__acrojsRun(
+          `event.value = this.getField('from').${property};`,
+          input([field('from', value), field('to', '')], {
+            kind: 'field-calculate',
+            target: ref('to'),
+            value: '',
+          }),
+        ),
+      ).event.value;
+
+    expect(read('020')).toBe(20);
+    expect(read('020', 'valueAsString')).toBe('020');
+    for (const text of [
+      '',
+      ' ',
+      '-',
+      '1,234.50',
+      '$5',
+      '0x10',
+      'Infinity',
+      '12/02/2027',
+      '555-1234',
+    ]) {
+      expect(read(text)).toBe(text);
+    }
+    expect(read('110101199003074514')).toBe('110101199003074514');
+  });
+
   it('implements the common AFSimple_Calculate helper', () => {
     const vm = createVm();
     const fields = [field('a', '$10.50'), field('b', '2'), field('total', '0')];
