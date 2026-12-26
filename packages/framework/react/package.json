@@ -1,6 +1,6 @@
 {
   "name": "@embedpdf/react",
-  "version": "3.10.0",
+  "version": "3.10.1",
   "private": false,
   "description": "React components and hooks for building your own PDF viewer with EmbedPDF.",
   "type": "module",
