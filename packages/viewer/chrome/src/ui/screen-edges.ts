@@ -6,7 +6,12 @@
  * so it changes nothing on an ordinary page. The viewer reaches an edge when
  * its box is at that edge of the window or past it, as in full screen or as
  * the whole page of a phone app.
+ *
+ * And how much of the window the user sees while an on-screen keyboard covers
+ * the rest of it ({@link visibleAreaOf}).
  */
+import { isKeyboardOver, observeClientGeometry, windowSizeOf } from '@embedpdf/web';
+
 /** For each edge of the window, whether the viewer reaches it. */
 export interface ScreenEdges {
   readonly top: boolean;
@@ -81,8 +86,59 @@ export function safeAreaPaddingOf(
   return padding;
 }
 
-/** The window's size, without its scrollbars. */
-export function windowSizeOf(element: Element): { width: number; height: number } {
-  const { clientWidth, clientHeight } = element.ownerDocument.documentElement;
-  return { width: clientWidth, height: clientHeight };
+/** The part of the window the user sees, as top and bottom in window px. */
+export interface VisibleArea {
+  readonly top: number;
+  readonly bottom: number;
+  /** Whether the on-screen keyboard covers the rest. */
+  readonly keyboard: boolean;
+}
+
+/** What the browser says is visible: the numbers of `visualViewport` that {@link visibleAreaIn} reads. */
+export interface VisualView {
+  readonly pageTop: number;
+  readonly height: number;
+  readonly scale: number;
+}
+
+/**
+ * The part of a window `height` px tall, scrolled by `scrollY`, that `view` says is visible. An
+ * on-screen keyboard covers the window without making it smaller, so only `view` tells. Its top is
+ * counted from the page (`pageTop`), not from the window (`offsetTop`): Safari scrolls the page
+ * to show a field above the keyboard, and then says that same move in both. Zoomed in by a pinch,
+ * what's visible is where the user looks, not what's free, so it's the whole window.
+ */
+export function visibleAreaIn(
+  height: number,
+  scrollY: number,
+  view: VisualView | null | undefined,
+): VisibleArea {
+  if (!view || Math.abs(view.scale - 1) > 0.01) return { top: 0, bottom: height, keyboard: false };
+  const top = Math.max(0, view.pageTop - scrollY);
+  const bottom = Math.min(height, top + view.height);
+  return { top, bottom, keyboard: isKeyboardOver(height, view) };
+}
+
+/**
+ * Run `callback` whenever the part of the window around `element` the user sees may have changed:
+ * the window resized or something scrolled, or the keyboard came or went, which changes only what
+ * the browser says is visible. Returns the stop.
+ */
+export function observeVisibleArea(element: Element, callback: () => void): () => void {
+  const view = element.ownerDocument.defaultView?.visualViewport;
+  view?.addEventListener('resize', callback);
+  view?.addEventListener('scroll', callback);
+  const stopGeometry = observeClientGeometry(callback);
+  return () => {
+    view?.removeEventListener('resize', callback);
+    view?.removeEventListener('scroll', callback);
+    stopGeometry();
+  };
+}
+
+/** The part of the window around `element` the user sees now. */
+export function visibleAreaOf(element: Element): VisibleArea {
+  const doc = element.ownerDocument;
+  const window = doc.defaultView;
+  return visibleAreaIn(windowSizeOf(doc).height, window?.scrollY ?? 0, window?.visualViewport);
 }

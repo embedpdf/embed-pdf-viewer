@@ -83,7 +83,7 @@ export function createServices(ctx: AnnotationContext): AnnotationServices {
     textFonts: createTextFonts(ctx, store, fonts),
     tools,
     behaviors: createBehaviors(store),
-    afterCreate: createAfterCreate(ctx, { settings, tools, store }),
+    afterCreate: createAfterCreate(ctx, { settings, tools, store, events }),
   };
 }
 

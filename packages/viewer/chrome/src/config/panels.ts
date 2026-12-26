@@ -27,6 +27,7 @@ import { ShellToken } from '@embedpdf/react/shell';
 import { SignatureToken } from '@embedpdf/react/signature';
 import { StampToken } from '@embedpdf/react/stamp';
 
+import { COMMENTS_PANEL } from './comments';
 import type { Feature } from '../features';
 import type { PanelSide } from '../ui/panel-layout';
 
@@ -194,7 +195,7 @@ const BUILT_IN_PANELS: ReadonlyMap<string, BuiltInPanel> = new Map<string, Built
   [SEARCH_PANEL, { titleKey: 'panels.search', icon: 'search', ...SEARCHES, focus: true }],
   // Without it there is nothing this panel could show.
   [
-    'comments',
+    COMMENTS_PANEL,
     {
       titleKey: 'panels.comments',
       icon: 'comment',

@@ -7,7 +7,8 @@
  * Its handle drags it taller or shorter, or down to close it, the dimming
  * fading as it goes, and a flick moves it a whole step (`sheet-rest.ts`).
  * It keeps clear of the home bar and the screen's rounded corners when the
- * viewer reaches the screen's edge.
+ * viewer reaches the screen's edge, and of the on-screen keyboard: while one
+ * is up, a panel's sheet is as tall as what's above it allows.
  * A sheet takes focus when it opens, keeps Tab inside it, closes on Escape
  * and gives focus back to the button that opened it; a menu's sheet leaves
  * the keyboard to its menu. A sheet that holds a list closes when one of its
@@ -33,6 +34,23 @@ const CONTROL_SELECTOR =
 
 /** The dimmed viewer behind a sheet or a dialog. */
 export const SCRIM_CLASS = 'bg-black/30 transition-opacity duration-200 starting:opacity-0';
+
+/**
+ * A press on the dimmed viewer behind a sheet or a panel, for the element that dims it. Only one
+ * that began on it: a finger's `click` comes after what the finger opened, and lands on that.
+ */
+export function useScrimPress(onPress: () => void) {
+  const began = useRef(false);
+  return {
+    onPointerDown: () => {
+      began.current = true;
+    },
+    onClick: () => {
+      if (began.current) onPress();
+      began.current = false;
+    },
+  };
+}
 
 const NO_PICK = () => {};
 
@@ -116,26 +134,34 @@ export function Sheet({
   const sheet = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const scrimPress = useScrimPress(() => close.current());
   /** Which of its heights a panel's sheet rests at: the first (open) or a taller one. */
   const restIndex = useRef(0);
+  /** Px of the viewer's end under the on-screen keyboard: the sheet runs on behind it. */
+  const covered = useRef(0);
   const drag = useRef<Drag | null>(null);
+
+  /** How tall `element` is above the keyboard. */
+  const heightOf = (element: HTMLElement | null) =>
+    Math.max(0, (element?.offsetHeight ?? 0) - covered.current);
 
   /** The heights it rests at now: a panel's from the viewer's height, a menu's as tall as it is. */
   const heightsNow = (): readonly number[] =>
-    size === 'panel'
-      ? panelSheetHeightsOf(layer.current?.offsetHeight ?? 0)
-      : [sheet.current?.offsetHeight ?? 0];
+    size === 'panel' ? panelSheetHeightsOf(heightOf(layer.current)) : [heightOf(sheet.current)];
 
   /**
-   * Show the sheet dragged to `height` (its top that far above the viewer's bottom). Below its
-   * lowest rest, the viewer behind it dims less the further down it goes.
+   * Show the sheet dragged to `height` (its top that far above the viewer's bottom, or above the
+   * keyboard). Below its lowest rest, the viewer behind it dims less the further down it goes.
    */
   const show = (height: number, heights: readonly number[]) => {
     const element = sheet.current;
     if (!element || heights.length === 0) return;
     const lowest = heights[0]!;
     const tallest = heights[heights.length - 1]!;
-    if (size === 'panel') element.style.height = `${Math.min(tallest, Math.max(lowest, height))}px`;
+    if (size === 'panel') {
+      const inside = Math.min(tallest, Math.max(lowest, height));
+      element.style.height = `${inside + covered.current}px`;
+    }
     const below = Math.max(0, lowest - height);
     element.style.translate = below > 0 ? `0 ${below}px` : '';
     if (scrim.current) {
@@ -147,15 +173,20 @@ export function Sheet({
     const layerElement = layer.current;
     const sheetElement = sheet.current;
     if (!layerElement || !sheetElement) return;
-    const stopLayer = attachViewerLayer(layerElement, (edges) => {
+    const stopLayer = attachViewerLayer(layerElement, ({ edges, keyboard, covered: under }) => {
+      covered.current = under;
       const padding = safeAreaPaddingOf(edges, ['right', 'bottom', 'left']);
       sheetElement.style.paddingLeft = padding.paddingLeft ?? '';
       sheetElement.style.paddingRight = padding.paddingRight ?? '';
-      sheetElement.style.paddingBottom = padding.paddingBottom ?? '';
+      // The keyboard covers the home bar too.
+      sheetElement.style.paddingBottom = under > 0 ? `${under}px` : (padding.paddingBottom ?? '');
       sheetElement.style.maxHeight = `${Math.max(0, layerElement.offsetHeight - SHEET_TOP_CLEARANCE_PX)}px`;
       if (size === 'panel' && !drag.current) {
-        const heights = panelSheetHeightsOf(layerElement.offsetHeight);
-        show(heights[Math.min(restIndex.current, heights.length - 1)]!, heights);
+        const heights = heightsNow();
+        // Half of what the keyboard leaves is too little to type in: it takes all of it, and
+        // rests where it was once the keyboard is gone.
+        const tallest = heights.length - 1;
+        show(heights[keyboard ? tallest : Math.min(restIndex.current, tallest)]!, heights);
       }
     });
     const held = trapFocus ? holdFocus(sheetElement, { onEscape: () => close.current() }) : null;
@@ -177,7 +208,7 @@ export function Sheet({
     const element = sheet.current;
     if (!element) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    const startHeight = element.offsetHeight;
+    const startHeight = heightOf(element);
     drag.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
@@ -233,7 +264,7 @@ export function Sheet({
         ref={scrim}
         aria-hidden="true"
         className={`absolute inset-0 ${SCRIM_CLASS} in-data-dragging:transition-none`}
-        onClick={() => close.current()}
+        {...scrimPress}
       />
       <div
         ref={sheet}

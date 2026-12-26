@@ -52,7 +52,7 @@ import { copyImage, saveFile } from '@embedpdf/web';
 
 import type { Feature } from '../features';
 import { attachmentCommands } from './attachments';
-import { commentCommands } from './comments';
+import { COMMENTS_PANEL, commentCommands, requestFirstComment } from './comments';
 import { openModeSurfaceOf } from './modes';
 import { openFileCommand } from './open-files';
 import { outlineCommands } from './outline';
@@ -209,6 +209,12 @@ const selectionSubtypes = (commandContext: Ctx) =>
   new Set(
     (anno(commandContext)?.selection.getSelected() ?? []).map((annotation) => annotation.subtype),
   );
+/** Opens and closes the comments panel, which shows the selected annotation's thread. */
+const togglesComments = togglesPanel(
+  COMMENTS_PANEL,
+  (commandContext) =>
+    hasAnnotationSelection(commandContext) && !selectionSubtypes(commandContext).has('widget'),
+);
 /**
  * The selected redaction marks, when every selected annotation is one; none for a mixed
  * selection, so the annotation bar's Apply never stands for part of what's selected.
@@ -1007,12 +1013,12 @@ export const defaultCommands: CommandDefinition[] = [
     labelKey: 'commands.comment',
     icon: 'comment',
     categories: ['comments'],
-    // The comments panel, which shows the selected annotation's thread.
-    ...togglesPanel(
-      'comments',
-      (commandContext) =>
-        hasAnnotationSelection(commandContext) && !selectionSubtypes(commandContext).has('widget'),
-    ),
+    ...togglesComments,
+    run: async (commandContext) => {
+      const opens = !togglesComments.active(commandContext);
+      await togglesComments.run(commandContext);
+      if (opens) requestFirstComment(commandContext);
+    },
   },
   {
     id: 'annotation:style',

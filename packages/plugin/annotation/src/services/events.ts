@@ -11,6 +11,7 @@ import type {
   AnnotationSelectionChangedEvent,
   AnnotationUpdatedEvent,
   AnnotationWriteFailedEvent,
+  CommentTextRequestedEvent,
   CommentThreadChangedEvent,
   ToolDefaultsChangedEvent,
 } from '../contract';
@@ -39,6 +40,7 @@ export function createAnnotationEvents(ctx: Pick<AnnotationContext, 'events'>) {
     hoverChanged: ctx.events.source<AnnotationHoverChangedEvent>(),
     toolDefaultsChanged: ctx.events.source<ToolDefaultsChangedEvent>(),
     threadChanged: ctx.events.source<CommentThreadChangedEvent>(),
+    textRequested: ctx.events.source<CommentTextRequestedEvent>(),
     draftCaptured: ctx.events.source<CapturedAnnotationDraft>(),
     writeFailed: ctx.events.source<AnnotationWriteFailedEvent>(),
     recordsChanged: ctx.events.source<MirrorChange<AnnotationRecords>>(),

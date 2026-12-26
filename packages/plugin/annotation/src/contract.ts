@@ -214,7 +214,10 @@ export interface AfterCreateSettings {
   readonly select: boolean;
   /** `'stay'` keeps the tool active; `'default'` goes back to the default tool, usually `pointer`. */
   readonly tool: 'stay' | 'default';
-  /** For text boxes: start typing in the new box right away. */
+  /**
+   * Start typing in the new annotation right away: a text box opens for typing, and a note asks
+   * your UI for its text (`comments.onTextRequested`).
+   */
   readonly editText: boolean;
 }
 
@@ -560,6 +563,11 @@ export interface CommentThreadChangedEvent {
   readonly type: 'reply' | 'text' | 'status' | 'marked' | 'deleted';
 }
 
+/** A comment asks for its text: put the cursor where your UI writes it. */
+export interface CommentTextRequestedEvent {
+  readonly ref: AnnotationRef;
+}
+
 /** Which annotations `list()` returns: every field narrows. */
 export interface AnnotationFilter {
   /** Only these pages, as refs or indexes. */
@@ -840,6 +848,11 @@ export interface CommentsCapability {
   ): Promise<{ annotation: Annotation }>;
   /** Change a comment's text. Rejects `permission-denied` when `canSetText(ref)` is false. */
   setText(ref: AnnotationRef, text: string, options?: OperationOptions): Promise<void>;
+  /**
+   * Ask your UI to put the cursor where this annotation's comment is written, as a note placed
+   * with its tool does (`afterCreate.editText`). Fires `onTextRequested`.
+   */
+  requestText(ref: AnnotationRef): void;
   /** Set the user's review state on a thread, such as `'accepted'`. */
   setStatus(ref: AnnotationRef, state: string, options?: OperationOptions): Promise<void>;
   /** Check a thread off for the user, or clear the check mark. */
@@ -865,6 +878,8 @@ export interface CommentsCapability {
   canDeleteThread(ref: AnnotationRef): boolean;
   /** A thread changed through this viewer: a reply, a text, a review state, a check mark or a delete. */
   readonly onThreadChanged: EventHook<CommentThreadChangedEvent>;
+  /** A comment asks for its text: the user placed a note, or `requestText()` asked. */
+  readonly onTextRequested: EventHook<CommentTextRequestedEvent>;
 }
 
 // ── the capability ───────────────────────────────────────────────────────────

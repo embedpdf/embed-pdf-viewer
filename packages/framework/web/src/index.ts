@@ -409,6 +409,9 @@ export type { RovingFocus, RovingFocusOptions, RovingMove } from './roving-focus
 export { TOOLBAR_ITEM_ATTRIBUTE, attachToolbarFocus, toolbarStopsOf } from './toolbar-focus';
 export { attachMenuKeys, menuItemLabelOf, typeaheadMatchOf } from './menu-keys';
 export type { MenuKeysOptions } from './menu-keys';
+export { attachKeyboardHold, focusBeforeHold, isKeyboardHeld, putCursorIn } from './keyboard-hold';
+export type { KeyboardHold, PutCursor } from './keyboard-hold';
+export { isKeyboardOver, windowSizeOf } from './window-view';
 export { attachFocusTrap, moveFocusInto } from './focus-trap';
 export type { FocusTrapOptions } from './focus-trap';
 export { bindFieldFocus, bindPressFocus } from './field-focus';

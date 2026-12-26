@@ -17,6 +17,7 @@
  * The plugin's types are mirrored structurally, so this package stays free of
  * EmbedPDF imports.
  */
+import { putCursorIn } from './keyboard-hold';
 import { legibleScaleOf, legibleShrinkOf } from './legible-text';
 import type { PageToPixels } from './page-pixels';
 import { rectInPixels } from './page-pixels';
@@ -135,13 +136,17 @@ export function attachTextBoxEditor<Ref>(
       shownEditing = editing;
       element.contentEditable = editing ? 'true' : 'false';
       if (editing) {
-        element.focus();
-        // Enter at the top, where the baked appearance anchors the text, so
-        // baked → edit → baked never jumps.
-        element.scrollTop = 0;
+        putCursorIn(() => {
+          if (!shownEditing) return;
+          element.focus();
+          // Enter at the top, where the baked appearance anchors the text, so
+          // baked → edit → baked never jumps.
+          element.scrollTop = 0;
+        });
       }
     },
     detach() {
+      shownEditing = null;
       binding?.detach();
       binding = null;
       element.removeEventListener('pointerdown', stopPress);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useCapability } from '@embedpdf/react/runtime';
 import {
   AnnotationToken,
@@ -13,9 +13,15 @@ import {
 import { StageToken } from '@embedpdf/react/stage';
 import { useCommand, useCommands, useCommandsSettings } from '@embedpdf/react/commands';
 import { useT } from '@embedpdf/react/i18n';
+import { useSurfaceFocus } from '@embedpdf/react/shell';
 import { useLayoutEnv } from '../config-context';
 import { useFormatLocale } from '../format-locale';
-import { REVIEW_STATE_LABEL_KEYS, hasComment, reviewStateOf } from '../config/comments';
+import {
+  COMMENTS_PANEL,
+  REVIEW_STATE_LABEL_KEYS,
+  hasComment,
+  reviewStateOf,
+} from '../config/comments';
 import { Icon } from './icons';
 import { commentIconAccent, commentTypeConfig } from './comment-config';
 import { timestampFormat, timestampOf } from './timestamp';
@@ -32,9 +38,10 @@ import { TooltipButton, WithTooltip } from './tooltip';
  *   annotation's own text (`/Contents`) where it may change, else a reply;
  * - a conversation: the comment, its replies, and a box to reply;
  * - a status (ISO 32000 §12.5.6.3): a chip by the date, only once one is set.
- * The box shows on the selected card, and on one that holds a draft. The
- * check marks a thread completed; the card's menu (`menu:comment-item`) sets
- * any review status and deletes the thread.
+ * The box shows on the selected card, and on one that holds a draft; the
+ * cursor goes in the selected card's when the panel opens to write a comment
+ * (ui/comment-bridge.tsx). The check marks a thread completed; the card's
+ * menu (`menu:comment-item`) sets any review status and deletes the thread.
  *
  * There is no per-page loading dance: the plugin hydrates the whole document
  * at open (`annotations.list()`), so the list is complete the moment `hydration()`
@@ -91,6 +98,7 @@ export function CommentsPanel() {
   const selection = useMemo(() => selected.map((annotation) => annotation.ref), [selected]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Record<string, HTMLLIElement | null>>({});
+  const boxRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   /** Which thread the document's selection points at — any member counts, so
    *  selecting a reply's parent shape highlights the same card. */
@@ -102,6 +110,14 @@ export function CommentsPanel() {
     return null;
     // `selection` identity changes on every selection write — the right key.
   }, [selection, comments]);
+
+  /** The selected card's box, read when the cursor is asked for: every card has its own. */
+  const selectedBox: RefObject<HTMLInputElement> = {
+    get current() {
+      return selectedThreadKey === null ? null : (boxRefs.current[selectedThreadKey] ?? null);
+    },
+  };
+  useSurfaceFocus(COMMENTS_PANEL, selectedBox);
 
   // Reverse sync: the selected card scrolls itself into view, unless it's in view already
   // (pressing a card's check or menu selects it, and the list mustn't move under the press).
@@ -200,6 +216,9 @@ export function CommentsPanel() {
                       cardRef={(element) => {
                         cardRefs.current[key] = element;
                       }}
+                      boxRef={(element) => {
+                        boxRefs.current[key] = element;
+                      }}
                     />
                   );
                 })}
@@ -237,6 +256,7 @@ function ThreadCard({
   onSelect,
   onPick,
   cardRef,
+  boxRef,
 }: {
   view: CommentThreadView;
   /** Whether people write here; without it the thread is only read. */
@@ -246,12 +266,15 @@ function ThreadCard({
   /** Select the card's annotation without moving the camera: what its check and menu act on. */
   onPick: () => void;
   cardRef: (element: HTMLLIElement | null) => void;
+  /** The box a comment is written in, while the card shows one. */
+  boxRef: (element: HTMLInputElement | null) => void;
 }) {
   const t = useT();
   const comments = useComments();
   // A finger has no hover: the check and the menu show on every card.
   const { touch } = useLayoutEnv();
   const menuButton = useRef<HTMLSpanElement>(null);
+  const box = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState('');
   const root = view.root.ref;
   const said = hasComment(view);
@@ -382,6 +405,10 @@ function ThreadCard({
             onClick={(event) => event.stopPropagation()}
           >
             <input
+              ref={(element) => {
+                box.current = element;
+                boxRef(element);
+              }}
               type="text"
               value={draft}
               placeholder={t(said ? 'comments.replyPlaceholder' : 'comments.addPlaceholder')}
@@ -391,7 +418,11 @@ function ThreadCard({
             />
             <TooltipButton
               label={t(said ? 'comments.reply' : 'commands.comment')}
-              onClick={send}
+              onClick={() => {
+                send();
+                // The cursor stays in the box, as after Enter: the button is off now.
+                box.current?.focus({ preventScroll: true });
+              }}
               disabled={!draft.trim()}
               className="bg-accent text-on-accent grid h-8 w-8 shrink-0 place-items-center rounded-md disabled:opacity-40"
             >

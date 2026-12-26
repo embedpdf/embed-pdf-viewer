@@ -20,6 +20,7 @@
  */
 
 import type { PageRef } from './page-ref';
+import { windowSizeOf } from './window-view';
 
 export interface AnchoredRect {
   x: number;
@@ -193,8 +194,7 @@ export function anchoredViewOf(
   space: ViewProjector['space'],
 ): AnchoredRect | null {
   if (space === 'client') {
-    const { clientWidth, clientHeight } = element.ownerDocument.documentElement;
-    return { x: 0, y: 0, width: clientWidth, height: clientHeight };
+    return { x: 0, y: 0, ...windowSizeOf(element.ownerDocument) };
   }
   const container = element.offsetParent;
   return container
