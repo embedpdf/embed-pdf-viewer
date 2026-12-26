@@ -6,10 +6,14 @@
  * adapter contract (declared here so this package stays plugin-free, per
  * the layering law); assignability is checked where a binding installs it.
  *
- * The matrix (defaults only — an embedder override receives every effect
- * with its context attached and decides for itself):
- * - URIs open through `sanitizeExternalUri` in a new tab (the dispatcher
- *   already policy-gated the node; blocked schemes are dropped here).
+ * A URI goes through `sanitizeExternalUri` before anything opens it: a
+ * refused one is dropped here, also when an embedder override is there to
+ * open it, because an override may navigate the page or hand the address to
+ * the operating system. Every other effect reaches an override with its
+ * context attached, and the override decides for itself.
+ *
+ * The matrix, for the effects without an override:
+ * - URIs open in a new tab (the dispatcher already policy-gated the node).
  * - Print: hover/lifecycle-origin requests never open the dialog; user
  *   requests fall back to `globalThis.print`. The `doc.print` authority
  *   gate is upstream in the plugin and not overridable.
@@ -54,15 +58,11 @@ export const createDefaultActionsUiAdapter = (
     typeof options.overrides === 'function' ? options.overrides() : options.overrides;
   return {
     openUri: (uri, options) => {
-      const current = overridesOf();
-      if (current?.openUri) {
-        current.openUri(uri, options);
-        return;
-      }
       const href = sanitizeExternalUri(uri);
-      if (href && typeof window !== 'undefined') {
-        window.open(href, '_blank', 'noopener,noreferrer');
-      }
+      if (!href) return;
+      const current = overridesOf();
+      if (current?.openUri) current.openUri(href, options);
+      else if (typeof window !== 'undefined') window.open(href, '_blank', 'noopener,noreferrer');
     },
     print: (options) => {
       const current = overridesOf();
