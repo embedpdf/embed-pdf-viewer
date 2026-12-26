@@ -23,6 +23,7 @@
  *        the worker chunk.
  */
 
+import { toAbsoluteUrl } from './absolute-url';
 import { unpackInlineWasm } from './inline-wasm';
 import { prebundledDevWasm } from './worker-files';
 
@@ -31,9 +32,10 @@ import { prebundledDevWasm } from './worker-files';
  * - omitted (default): this package's `workers/embedpdf-worker.js`, emitted
  *   by the consumer's bundler as a file of their build, so `worker-src 'self'`
  *   covers it. Where the scripts are on another origin than the page (the
- *   viewer from a CDN), a browser refuses that worker, so it starts from a
- *   blob: URL instead (`worker-src blob:`). So it does where a dev server
- *   prebundled the package without the file (Vite 7 and older).
+ *   viewer from a CDN, or a page in a sandboxed frame), a browser refuses
+ *   that worker, so it starts from a blob: URL instead (`worker-src blob:`).
+ *   So it does where a dev server prebundled the package without the file
+ *   (Vite 7 and older).
  * - `'inline'`: always the blob: URL, built from the worker source string
  *   shipped inside this package — for toolchains that cannot emit the file
  *   (`@embedpdf/engine/portable` passes it).
@@ -160,17 +162,6 @@ async function siblingWasmUrl(): Promise<string | null> {
   } catch {
     return null;
   }
-}
-
-/**
- * Resolve against the page now: a relative URL like `/assets/embedpdf.wasm`
- * cannot be resolved inside a `blob:` worker (blob URLs are not hierarchical),
- * so the absolute form must cross the postMessage boundary.
- */
-export function toAbsoluteUrl(url: string): string {
-  if (typeof document !== 'undefined') return new URL(url, document.baseURI).href;
-  if (typeof location !== 'undefined') return new URL(url, location.href).href;
-  return url;
 }
 
 /**

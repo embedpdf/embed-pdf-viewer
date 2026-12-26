@@ -129,6 +129,24 @@ That includes `ng serve` in Angular 20 and 21. It serves a package from a cache 
 the worker files behind, so a policy you also run in development needs `worker-src blob:` there.
 Vite 8 serves the files, and so does `ng serve` from Angular 22.
 
+<Engine local>
+
+## In a sandboxed frame
+
+The viewer runs in a frame such as `<iframe sandbox="allow-scripts" src="/viewer.html">`. The browser
+treats a page in it as another site than yours, even at your site's own address, so three things
+change:
+
+- **Workers start from `blob:` URLs.** The policy of the frame's page needs `worker-src blob:`.
+- **Your files need CORS.** Send `Access-Control-Allow-Origin: *` with the viewer's folder or your
+  build (the scripts and the WebAssembly), and with the documents you open.
+- **Nothing is kept in the browser.** Stamps and signatures people make last until the page closes.
+
+A frame that also has `allow-same-origin` needs none of this. At your site's own address it isn't
+isolated from your site either: its scripts can reach the page around it.
+
+</Engine>
+
 ## What your framework adds
 
 Some frameworks write styles or HTML of their own, which the policy has to allow next to the viewer:

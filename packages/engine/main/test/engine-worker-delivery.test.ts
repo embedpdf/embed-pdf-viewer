@@ -123,7 +123,8 @@ describe("localEngine()'s worker", () => {
     const worker = await bootedWorker(engine);
 
     expect(String(worker.url).startsWith('blob:')).toBe(true);
-    expect(worker.options).toEqual({ type: 'module' });
+    // Classic: Chromium starts no module worker from a blob: URL in a sandboxed frame.
+    expect(worker.options?.type).toBeUndefined();
     expect(worker.init?.wasmUrl).toBe('https://app.test/assets/embedpdf-abc.wasm');
     await engine.destroy();
   });
@@ -146,6 +147,7 @@ describe("localEngine()'s worker", () => {
     const worker = await bootedWorker(engine);
 
     expect(worker.url).toBe('https://app.test/vendor/embedpdf/embedpdf-worker.js');
+    expect(worker.options).toEqual({ type: 'module' });
     expect(worker.init?.wasmUrl).toBeUndefined();
     await engine.destroy();
   });

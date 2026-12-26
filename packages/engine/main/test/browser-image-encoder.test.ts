@@ -111,17 +111,18 @@ describe('BrowserImageEncoder worker sourcing', () => {
   });
 
   // A classic worker can't even parse a file a dev server appended `import.meta` code to
-  // (`next dev` with Fast Refresh does), so every worker the encoder starts is a module.
+  // (`next dev` with Fast Refresh does), so a file is a module. Chromium starts no module
+  // worker from a blob: URL in a sandboxed frame, so that one is classic.
   it.each([
-    ['the bundled file', undefined, BUNDLED_FILE],
-    ['a blob: URL', 'inline', null],
-    ['a configured URL', '/workers/encoder-worker.js', null],
-  ] as const)('starts %s as a module worker', async (_, worker, file) => {
+    ['the bundled file', 'a module', undefined, BUNDLED_FILE, 'module'],
+    ['a configured URL', 'a module', '/workers/encoder-worker.js', null, 'module'],
+    ['a blob: URL', 'a classic', 'inline', null, undefined],
+  ] as const)('starts %s as %s worker', async (_, _kind, worker, file, type) => {
     files.encoder = file;
     const encoder = new BrowserImageEncoder(worker === undefined ? {} : { worker });
     await encoder.encode(raster, options, new AbortController().signal);
     expect(workerTypes.length).toBeGreaterThan(0);
-    expect(workerTypes.every((type) => type === 'module')).toBe(true);
+    expect(workerTypes.every((started) => started === type)).toBe(true);
     encoder.destroy();
   });
 
