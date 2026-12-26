@@ -264,7 +264,9 @@ It takes part of a page as a picture, like Acrobat's snapshot tool. Drag a box o
 under it:
 
 - **Copy** puts the picture on the clipboard, to paste into a message, a document or a slide.
-  `Ctrl`/`Cmd`+`C` does the same. Once it's copied, the box goes, as selected text does.
+  `Ctrl`/`Cmd`+`C` does the same. Once it's copied, the box goes, as selected text does. Browsers
+  allow this only on a page over `https` or on `localhost`, and in a frame from another site only
+  with `<iframe src="…" allow="clipboard-write">`.
 - **Save image** downloads it as a PNG, named after the document and the page.
 
 `Escape` lets the box go, and so does switching to another tool. The picture is the box at twice
