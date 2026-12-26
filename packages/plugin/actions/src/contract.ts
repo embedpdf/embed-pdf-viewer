@@ -446,8 +446,10 @@ export interface ActionUiContext {
 export interface ActionUiAdapter {
   /** A URI action to open; `isMap` is the /IsMap flag. */
   openUri(uri: string, options: { isMap: boolean; origin: ActionOrigin }): void;
-  /** The Named `Print` verb and script `print()` requests (authority-gated
-   *  upstream: `doc.print` refusals never reach the adapter). */
+  /** The Named `Print` verb and script `print()` requests, where the kernel
+   *  has no printer. A viewer in a browser has one: they go to
+   *  `documents.print()` there, and this is never called. `doc.print`
+   *  refusals never reach the adapter. */
   print(uiContext?: ActionUiContext): void;
   /** Script `app.alert`: the one alert port for every script origin. */
   alert?(message: string, options: ActionUiContext & { icon: number; title?: string }): void;

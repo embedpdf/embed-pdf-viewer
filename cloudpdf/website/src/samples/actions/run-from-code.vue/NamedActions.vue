@@ -1,8 +1,8 @@
-<!-- The viewer actions a PDF's buttons name, run from your own buttons. -->
+<!-- The viewer actions a PDF's buttons name, run from your own buttons. Print opens the print dialog. -->
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { useStageState } from '@embedpdf/vue/stage';
-import { useActions, useActionsUiAdapter } from '@embedpdf/vue/actions';
+import { useActions } from '@embedpdf/vue/actions';
 import type { PdfNamedAction } from '@embedpdf/vue/actions';
 
 const VERBS: ReadonlyArray<[PdfNamedAction, string]> = [
@@ -17,13 +17,6 @@ const actions = useActions();
 const { currentPageIndex, pageCount } = useStageState();
 const ran = ref<string | null>(null);
 
-// Print goes to your UI adapter. This one says so, instead of opening the browser's print dialog.
-useActionsUiAdapter({
-  print: () => {
-    ran.value = 'Print: your print handler ran';
-  },
-});
-
 // On load, as if a "Last page" button in the PDF was clicked. Running it twice changes nothing.
 onMounted(() => {
   void actions.executeNamed('LastPage').then(({ status }) => {
@@ -33,7 +26,7 @@ onMounted(() => {
 
 async function runNamed(name: PdfNamedAction) {
   const { status } = await actions.executeNamed(name);
-  if (name !== 'Print') ran.value = `${name}: ${status}`;
+  ran.value = `${name}: ${status}`;
 }
 </script>
 

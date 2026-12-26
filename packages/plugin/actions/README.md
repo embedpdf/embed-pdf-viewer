@@ -17,8 +17,8 @@ This plugin comes with each EmbedPDF framework package. Import it from the one y
 
 A PDF can do things by itself: a button that resets a form, a field that adds up others, a link that
 opens a website, a script that runs when the document opens. The actions plugin runs them, with
-rules you choose. Register it, and install the browser's defaults for opening websites and printing
-once, near the top of your viewer:
+rules you choose. Register it, and install the browser's defaults for opening websites and showing
+alerts once, near the top of your viewer:
 
 **`actions-setup.tsx`**
 
@@ -33,8 +33,8 @@ export function ViewerShell() {
 }
 ```
 
-Without it, the plugin still runs what stays inside the viewer, such as going to a page or resetting
-a form, but it won't open a website or a print dialog.
+Without it, the plugin still prints and runs what stays inside the viewer, such as going to a page or
+resetting a form, but it won't open a website or show a script's alert.
 
 ## License
 
