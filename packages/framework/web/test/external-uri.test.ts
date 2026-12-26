@@ -1,8 +1,9 @@
 /**
  * The addresses a PDF's link or URI action may open: the web, mail and phone numbers. Every other
- * scheme, `javascript:` and `file:` above all, opens nothing, from a link's anchor and from the
- * actions plugin's default UI adapter alike; so does an address relative to the document, which
- * read against the page around the viewer would open the app's own pages.
+ * scheme, `javascript:` and `file:` above all, is refused, and so is an address relative to the
+ * document, which read against the page around the viewer would open the app's own pages. A refused
+ * address opens nothing, from a link's anchor and from the actions plugin's default UI adapter
+ * alike, and never reaches an app's own `openUri`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -77,6 +78,33 @@ describe('opening an address', () => {
       expect(openExternalUri(uri), uri).toBe(false);
       adapter.openUri(uri, { isMap: false, origin: 'user' });
     }
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("an app's own openUri", () => {
+  const link = { isMap: false, origin: 'user' } as const;
+
+  it('gets an allowed address as the viewer itself would open it, and opens it in its place', () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    const openUri = vi.fn();
+    const adapter = createDefaultActionsUiAdapter({ overrides: { openUri } });
+    for (const uri of OPENS) adapter.openUri(uri, link);
+    expect(openUri.mock.calls).toEqual(OPENS.map((uri) => [sanitizeExternalUri(uri), link]));
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('never gets a refused address, and the viewer does not open it either', () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    const openUri = vi.fn();
+    // Handlers given at once, and handlers read at every effect, as the framework bindings give them.
+    for (const overrides of [{ openUri }, () => ({ openUri })]) {
+      const adapter = createDefaultActionsUiAdapter({ overrides });
+      for (const uri of OPENS_NOTHING) adapter.openUri(uri, link);
+    }
+    expect(openUri).not.toHaveBeenCalled();
     expect(open).not.toHaveBeenCalled();
   });
 });

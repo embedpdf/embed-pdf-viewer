@@ -67,7 +67,7 @@ of them with your own UI:
 
 | Handler   | Called when                                               |
 | :-------- | :-------------------------------------------------------- |
-| `openUri` | An action opens a website or an email address             |
+| `openUri` | An action opens a website, an email address or a phone number. [Which addresses it gets](#which-addresses-your-openuri-gets) |
 | `print`   | An action or a script asks to print                       |
 | `alert`   | A script shows a message                                  |
 | `goToPage`| A script moves to a page                                  |
@@ -171,6 +171,17 @@ Actions don't need a permission of their own, but some things they do do: printi
 is reported, never run.
 
 ## Good to know
+
+### Which addresses your `openUri` gets
+
+Only the ones the viewer would open itself: `http`, `https`, `mailto` and `tel`. One without a scheme
+that starts with `//` or `www.` arrives with `https` in front. Any other opens nothing and never
+reaches your handler, so opening what you get can't run a script (`javascript:`), start a program on
+the user's computer or, for an address relative to the document such as `/account`, open a page of your
+own app.
+
+If your documents carry addresses only your app understands, such as `acme:invoice/42`, listen to
+<Fw only={['react', 'vue', 'svelte']}>`onExecuted`</Fw><Fw only="angular">`executed$`</Fw>: its `tree` has the action with its address, as the PDF wrote it.
 
 ### When opening actions run
 
