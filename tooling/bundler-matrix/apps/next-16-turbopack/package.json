@@ -1,0 +1,16 @@
+{
+  "name": "@embedpdf/bundler-matrix-next-16-turbopack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "matrix:build": "next build",
+    "matrix:dev": "next dev"
+  },
+  "dependencies": {
+    "@embedpdf/bundler-probe": "workspace:*",
+    "next": "^16.5.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

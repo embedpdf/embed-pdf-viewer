@@ -12,7 +12,7 @@
  * with npm from those packs, and starts the app's dev server.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = join(here, '..', '..');
 
 /** What the app's own tools leave behind: never part of the copy. */
-const NOT_COPIED = new Set(['node_modules', 'dist', '.angular', '.next', '.parcel-cache']);
+const NOT_COPIED = new Set(['node_modules', 'dist', '.angular', '.next', 'out', '.parcel-cache']);
 
 const readManifest = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
 
@@ -100,8 +100,12 @@ export function installedFromPacks(manifest, packs) {
   return installed;
 }
 
-/** Copies the app at `appDir` out of the workspace and installs it there from packs. */
-export function installFromPacks(appDir, packer) {
+/**
+ * Copies the app at `appDir` out of the workspace and installs it there from packs. `optional`
+ * names workspace packages that another one lists as an optional dependency: their packs are
+ * installed too, where npm would otherwise take the published ones or leave them out.
+ */
+export function installFromPacks(appDir, packer, optional = []) {
   const folder = mkdtempSync(join(tmpdir(), `bundler-matrix-${basename(appDir)}-`));
   cpSync(appDir, folder, {
     recursive: true,
@@ -109,7 +113,7 @@ export function installFromPacks(appDir, packer) {
   });
   const manifest = readManifest(folder);
   const packs = new Map();
-  for (const name of workspaceDependencies(manifest)) packer.pack(name, packs);
+  for (const name of [...workspaceDependencies(manifest), ...optional]) packer.pack(name, packs);
   writeFileSync(
     join(folder, 'package.json'),
     JSON.stringify(installedFromPacks(manifest, packs), null, 2) + '\n',
@@ -118,6 +122,10 @@ export function installFromPacks(appDir, packer) {
     cwd: folder,
     stdio: ['ignore', 'ignore', 'inherit'],
   });
+  // npm reports nothing when an optional dependency does not install.
+  for (const name of optional)
+    if (!existsSync(join(folder, 'node_modules', name)))
+      throw new Error(`npm did not install ${name}`);
   return { folder, dispose: () => rmSync(folder, { recursive: true, force: true }) };
 }
 
@@ -134,7 +142,8 @@ function freePort() {
 
 /**
  * Starts `npm run <script> -- --port <port>` in `folder` and waits until the server answers.
- * `stop()` ends the server and whatever it started.
+ * `stop()` ends the server and whatever it started, and resolves once all of it is gone: until
+ * then it can still write to `folder`.
  */
 export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {}) {
   const port = await freePort();
@@ -154,12 +163,22 @@ export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {
   child.stderr.on('data', (chunk) => log.push(String(chunk)));
   let exited = false;
   child.once('exit', () => (exited = true));
-  const stop = () => {
-    if (exited) return;
+  /** Signals the whole group. False when nothing of it is left; signal 0 only asks. */
+  const signal = (name) => {
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(-child.pid, name);
+      return true;
     } catch {
-      // Already gone.
+      return false;
+    }
+  };
+  const stop = async () => {
+    for (const name of ['SIGTERM', 'SIGKILL']) {
+      signal(name);
+      for (const end = Date.now() + 10_000; Date.now() < end; ) {
+        if (!signal(0)) return;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
     }
   };
 
@@ -167,7 +186,7 @@ export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {
   for (;;) {
     if (exited) throw new Error(`the dev server stopped before it answered:\n${log.join('')}`);
     if (Date.now() > deadline) {
-      stop();
+      await stop();
       throw new Error(`the dev server did not answer within ${timeoutMs} ms:\n${log.join('')}`);
     }
     try {
