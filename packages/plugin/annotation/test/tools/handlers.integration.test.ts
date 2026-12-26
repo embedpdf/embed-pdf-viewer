@@ -22,6 +22,7 @@ import {
   inkDrawingHarness,
   ON_SQUARE,
   SQUARE,
+  TEXT_BOX,
 } from '../fixtures/ink-drawing';
 import { PAGE } from '../harness';
 
@@ -221,5 +222,112 @@ describe('a shape made click by click, through the interaction plugin', () => {
 
     expect(harness.model().selected).toEqual([annotationKey(SQUARE)]);
     expect(harness.capability.draft.get()).toBeNull();
+  });
+});
+
+describe('the first press after typing in a text box, through the interaction plugin', () => {
+  /** A drag on the page, from `from` to `to`: a press, a move and a release. */
+  const drag = (
+    hub: InteractionHostCapability,
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+  ): void => {
+    hub.dispatchPointer(at('down', from));
+    hub.dispatchPointer(at('move', to));
+    hub.dispatchPointer(at('up', to));
+  };
+  const click = (hub: InteractionHostCapability, point: { x: number; y: number }): void =>
+    drag(hub, point, point);
+
+  /** The page with its text box open for typing, under the tool `tool`. */
+  const typing = async (tool: string) => {
+    const hub = interactionHub();
+    const harness = await inkDrawingHarness(undefined, { wired: true, interaction: hub });
+    hub.activateTool(tool);
+    harness.capability.text.begin(TEXT_BOX);
+    expect(harness.capability.getEditingId()).toBe(annotationKey(TEXT_BOX));
+    return { hub, harness };
+  };
+
+  it('draws a square on the first drag after another tool was picked', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateTool('square');
+    drag(hub, { x: 400, y: 300 }, { x: 460, y: 350 });
+
+    expect(harness.capability.getEditingId()).toBeNull();
+    expect(createsOf(harness, 'square')).toHaveLength(1);
+  });
+
+  it('takes the first corner of a polygon', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateTool('polygon');
+    click(hub, { x: 300, y: 300 });
+    click(hub, { x: 380, y: 300 });
+    click(hub, { x: 380, y: 360 });
+
+    expect(harness.capability.draft.get()).toMatchObject({ pointCount: 3 });
+  });
+
+  it('places a note on the first click', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateTool('note');
+    click(hub, EMPTY);
+
+    expect(createsOf(harness, 'text')).toHaveLength(1);
+  });
+
+  it('starts a callout on the first click', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateTool('free-text-callout');
+    click(hub, EMPTY);
+
+    expect(harness.model().draft).toMatchObject({ kind: 'create-callout' });
+  });
+
+  it('opens a second text box when the free text tool is picked again', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateTool('free-text');
+    drag(hub, { x: 400, y: 300 }, { x: 500, y: 350 });
+
+    expect(createsOf(harness, 'free-text')).toHaveLength(1);
+    expect(harness.capability.getEditingId()).not.toBe(annotationKey(TEXT_BOX));
+    expect(harness.capability.getEditingId()).not.toBeNull();
+  });
+
+  it('keeps what was typed when another tool is picked', async () => {
+    const { hub, harness } = await typing('free-text');
+    harness.capability.draftContents(TEXT_BOX, 'typed words');
+
+    hub.activateTool('square');
+    await harness.ctx.settle();
+
+    expect(harness.update.mock.calls.at(-1)![1]).toMatchObject({
+      richText: { paragraphs: [{ runs: [{ text: 'typed words' }] }] },
+    });
+  });
+
+  it('under the default tool a press outside only closes the box', async () => {
+    const { hub, harness } = await typing('pointer');
+
+    click(hub, EMPTY);
+
+    expect(harness.capability.getEditingId()).toBeNull();
+    expect(harness.applied.filter(({ change }) => 'ops' in change)).toHaveLength(0);
+  });
+
+  it('picking the default tool leaves the box open, and the next press only closes it', async () => {
+    const { hub, harness } = await typing('free-text');
+
+    hub.activateDefaultTool();
+    expect(harness.capability.getEditingId()).toBe(annotationKey(TEXT_BOX));
+    click(hub, EMPTY);
+
+    expect(harness.capability.getEditingId()).toBeNull();
+    expect(createsOf(harness, 'free-text')).toHaveLength(0);
   });
 });

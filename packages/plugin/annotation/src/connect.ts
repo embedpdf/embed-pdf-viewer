@@ -65,6 +65,15 @@ export function connectAnnotation(
   }
 
   ctx.listen(interaction.onToolChanged, () => {
+    // A text box still open ends with a tool picked after it, the same tool again too: the
+    // next press is that tool's, and would otherwise only close the box. The default tool
+    // leaves it open, so a press outside closes it as usual.
+    if (
+      annotation.getEditingId() != null &&
+      interaction.getActiveToolId() !== interaction.getDefaultToolId()
+    ) {
+      void annotation.text.end();
+    }
     // A pen drawing that waits for its next stroke is finished. A gesture, or
     // a shape that needs more clicks, goes with the tool it was made with.
     annotation.finishInkDraft();
