@@ -137,7 +137,7 @@ async function serveDev({ dir, script, native }, row, packer) {
   const t0 = Date.now();
   let app = null;
   try {
-    app = installFromPacks(dir, packer, native ? [nativePackage()] : []);
+    app = installFromPacks(dir, packer, native ? nativePackage() : null);
     const server = await startDevServer(app.folder, script);
     row.buildMs = Date.now() - t0;
     row.build = 'ok';

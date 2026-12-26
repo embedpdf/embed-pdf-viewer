@@ -12,7 +12,8 @@
  * with npm from those packs, and starts the app's dev server.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -100,33 +101,57 @@ export function installedFromPacks(manifest, packs) {
   return installed;
 }
 
+/** From an app to the engine's runtime: each package is a dependency of the one before it. */
+const TO_RUNTIME = ['@embedpdf/bundler-probe', '@embedpdf/engine', '@embedpdf/engine-runtime'];
+
 /**
- * Copies the app at `appDir` out of the workspace and installs it there from packs. `optional`
- * names workspace packages that another one lists as an optional dependency: their packs are
- * installed too, where npm would otherwise take the published ones or leave them out.
+ * Throws when the engine's runtime, as installed in the app at `folder`, doesn't find its native
+ * package `name`: npm reports nothing when an optional dependency does not install. The runtime
+ * is asked, as it is when it loads the package, so it doesn't matter where npm put either one.
  */
-export function installFromPacks(appDir, packer, optional = []) {
-  const folder = mkdtempSync(join(tmpdir(), `bundler-matrix-${basename(appDir)}-`));
-  cpSync(appDir, folder, {
-    recursive: true,
-    filter: (source) => !NOT_COPIED.has(basename(source)),
-  });
-  const manifest = readManifest(folder);
-  const packs = new Map();
-  for (const name of [...workspaceDependencies(manifest), ...optional]) packer.pack(name, packs);
-  writeFileSync(
+export function assertNativeInstalled(folder, name) {
+  const runtime = TO_RUNTIME.reduce(
+    (from, dependency) => createRequire(from).resolve(dependency),
     join(folder, 'package.json'),
-    JSON.stringify(installedFromPacks(manifest, packs), null, 2) + '\n',
   );
-  execFileSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], {
-    cwd: folder,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  });
-  // npm reports nothing when an optional dependency does not install.
-  for (const name of optional)
-    if (!existsSync(join(folder, 'node_modules', name)))
-      throw new Error(`npm did not install ${name}`);
-  return { folder, dispose: () => rmSync(folder, { recursive: true, force: true }) };
+  try {
+    createRequire(runtime).resolve(name);
+  } catch (cause) {
+    throw new Error(`npm did not install ${name}`, { cause });
+  }
+}
+
+/**
+ * Copies the app at `appDir` out of the workspace and installs it there from packs. `native` is
+ * the engine's native package, for a row that needs it: its pack is installed too, where npm
+ * would otherwise take the published one or leave it out. The copy is gone when this throws.
+ */
+export function installFromPacks(appDir, packer, native = null) {
+  const folder = mkdtempSync(join(tmpdir(), `bundler-matrix-${basename(appDir)}-`));
+  const dispose = () => rmSync(folder, { recursive: true, force: true });
+  try {
+    cpSync(appDir, folder, {
+      recursive: true,
+      filter: (source) => !NOT_COPIED.has(basename(source)),
+    });
+    const manifest = readManifest(folder);
+    const packs = new Map();
+    for (const name of workspaceDependencies(manifest)) packer.pack(name, packs);
+    if (native) packer.pack(native, packs);
+    writeFileSync(
+      join(folder, 'package.json'),
+      JSON.stringify(installedFromPacks(manifest, packs), null, 2) + '\n',
+    );
+    execFileSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], {
+      cwd: folder,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    if (native) assertNativeInstalled(folder, native);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return { folder, dispose };
 }
 
 function freePort() {
