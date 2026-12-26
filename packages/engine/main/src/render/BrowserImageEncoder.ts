@@ -7,17 +7,19 @@ import {
   type PageRenderEncodedFormat,
 } from '@embedpdf/engine-core/runtime';
 
+import { toAbsoluteUrl } from '../absolute-url';
 import { allowWorkerUrl, createWorkerBlobUrl, startWorker } from '../trusted-types';
-import { toAbsoluteUrl } from '../wasm-source';
 import { findEncoderWorkerFile } from '../worker-files';
 import { encodeBmp } from './bmp';
 import { encoderWorkerSource } from './encoder-worker-source';
 
 /**
- * The encoder starts as a module worker, as the engine worker does. A dev
+ * A file starts as a module worker, as the engine worker's does. A dev
  * server that compiles the file before serving it (`next dev` with Fast
  * Refresh) appends `import.meta.webpackHot` code, which a module parses and
- * skips, but which stops a classic worker from parsing at all.
+ * skips, but which stops a classic worker from parsing at all. A blob: URL,
+ * whose source no dev server touches, starts as a classic one (see
+ * {@link createWorkerBlobUrl}).
  */
 const MODULE_WORKER: WorkerOptions = { type: 'module' };
 
@@ -35,8 +37,9 @@ export interface LocalImageEncoder {
  * - omitted (default): this package's `workers/encoder-worker.js`, emitted by
  *   the consumer's bundler as a file of their build (`worker-src 'self'`);
  *   from a blob URL of {@link encoderWorkerSource} where the scripts are on
- *   another origin than the page. If the workers cannot start, encoding
- *   degrades gracefully to the main thread (same call).
+ *   another origin than the page (a CDN, a page in a sandboxed frame). If the
+ *   workers cannot start, encoding degrades gracefully to the main thread
+ *   (same call).
  * - `'inline'`: always the blob URL (`worker-src blob:`), with the same fallback.
  * - a URL string: same-origin static `encoder-worker.js` (copy it from this
  *   package's `workers/` directory).
@@ -240,7 +243,7 @@ export class BrowserImageEncoder implements LocalImageEncoder {
     if (file !== null) return startWorker(file, MODULE_WORKER);
     // 'inline', or the bundled file is on another origin than the page.
     this.blob ??= createWorkerBlobUrl(encoderWorkerSource);
-    return startWorker(this.blob.url, MODULE_WORKER);
+    return startWorker(this.blob.url);
   }
 }
 

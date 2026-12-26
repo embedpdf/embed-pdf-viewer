@@ -23,6 +23,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import type { CreatePdfRuntimeOptions } from '@embedpdf/engine-runtime';
 
+import { toAbsoluteUrl } from './absolute-url';
 import type { LocalFontService } from './fonts/LocalFontService';
 import { LocalEngine, type LocalEngineOptions } from './LocalEngine';
 import {
@@ -42,7 +43,6 @@ import {
   resolveDefaultWasmSource,
   resolveWasmSource,
   resolveWasmSourceAsync,
-  toAbsoluteUrl,
   type ResolvedWasmSource,
   type WasmSourceOptions,
   type WorkerSource,
@@ -265,11 +265,15 @@ interface CreatedWorker {
  * Create the worker for a non-live delivery. The default starts the bundled
  * `workers/embedpdf-worker.js` (see {@link findEngineWorkerFile}). Where no
  * worker can start from that file (the scripts on another origin than the
- * page, or a dev server that prebundled the package without the file), and
- * for `'inline'`, the worker starts from a blob: URL of the same
- * bundle as a string — its own lazily imported module, so bundlers emit it as
- * a separate chunk that is only downloaded when this line runs. The blob URL
- * is revoked once the handshake settles.
+ * page, a page in a sandboxed frame included, or a dev server that prebundled
+ * the package without the file), and for `'inline'`, the worker starts from a
+ * blob: URL of the same bundle as a string — its own lazily imported module,
+ * so bundlers emit it as a separate chunk that is only downloaded when this
+ * line runs. The blob URL is revoked once the handshake settles.
+ *
+ * A file starts as a module worker: `next dev` can append `import.meta` code
+ * to it, and a configured one may be an ES module of the embedder's own. The
+ * blob: URL starts as a classic one (see {@link createWorkerBlobUrl}).
  */
 async function createEngineWorker(
   delivery: Exclude<WorkerSource, Worker> | undefined,
@@ -306,15 +310,16 @@ async function createEngineWorker(
   }
   const blob = createWorkerBlobUrl(source);
   try {
-    const worker = startWorker(blob.url, { type: 'module' });
+    const worker = startWorker(blob.url);
     return { worker, destroy: blob.revoke, file: null };
   } catch (cause) {
     blob.revoke();
     throw new Error(
       '[embedpdf] could not start the engine worker from a blob: URL, which it uses when ' +
         "the viewer's scripts are on another origin than the page (a browser starts a worker " +
-        "only from the page's own), when a dev server prebundled the package without its " +
-        "worker file (Vite 7 and older), or when `worker` is `'inline'`. Allow " +
+        "only from the page's own, and a page in a sandboxed frame has none), when a dev " +
+        'server prebundled the package without its worker file (Vite 7 and older), or when ' +
+        "`worker` is `'inline'`. Allow " +
         "`worker-src blob:`, or serve the viewer's files from your own origin. See " +
         'https://www.embedpdf.com/docs/viewer/concepts/security',
       { cause },
@@ -346,12 +351,13 @@ export interface LocalEngineRecipeOptions extends WasmSourceOptions {
    * The worker backing the engine — see {@link WorkerSource}. Omit for the
    * zero-config default: this package's `workers/embedpdf-worker.js`, which
    * your bundler emits as a file of your build (`worker-src 'self'`), or a
-   * blob: URL when the scripts are on another origin than the page, or a dev
-   * server prebundled the package without the file (Vite 7 and older). Pass a
-   * same-origin URL to a copied `workers/embedpdf-worker.js` to serve it
-   * yourself, or a `() => Worker` thunk (called once at boot) for full
-   * control — a custom worker build, a shared lifecycle, ... A live `Worker`
-   * also works, but the thunk form keeps construction fully allocation-free.
+   * blob: URL when the scripts are on another origin than the page (a CDN, a
+   * page in a sandboxed frame), or a dev server prebundled the package without
+   * the file (Vite 7 and older). Pass a same-origin URL to a copied
+   * `workers/embedpdf-worker.js` to serve it yourself, or a `() => Worker`
+   * thunk (called once at boot) for full control — a custom worker build, a
+   * shared lifecycle, ... A live `Worker` also works, but the thunk form keeps
+   * construction fully allocation-free.
    */
   worker?: WorkerSource;
   /**

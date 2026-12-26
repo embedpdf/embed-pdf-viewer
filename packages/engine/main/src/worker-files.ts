@@ -16,6 +16,7 @@
  * (see {@link prebundledDevWasm}). There the engine starts as it does where the scripts are on
  * another origin, from blob: URLs.
  */
+import { toAbsoluteUrl } from './absolute-url';
 import { allowWorkerUrl } from './trusted-types';
 
 /** Where `workers/embedpdf-worker.js` is from this module, as the package lays its files out. */
@@ -35,9 +36,10 @@ let leftBehind = false;
 
 /**
  * The bundled engine worker, or null when no worker can start from it: the scripts are on
- * another origin than the page (the viewer loaded from a CDN, where a browser refuses a worker
- * that isn't the page's own), this build has no `import.meta.url` to resolve it against, or a
- * dev server prebundled the package without the file.
+ * another origin than the page (the viewer loaded from a CDN, or a page in a sandboxed frame,
+ * where a browser refuses a worker that isn't the page's own), this build has no
+ * `import.meta.url` to resolve it against, or a dev server prebundled the package without the
+ * file.
  */
 export function findEngineWorkerFile(): string | null {
   if (leftBehind) return null;
@@ -119,17 +121,22 @@ export function movedWithoutFiles(resolve: () => URL, moduleUrl: () => string): 
  *
  * Next.js (webpack and Turbopack) rewrites the expression to a URL relative to the page, whose
  * `origin` is '': it becomes a real URL by resolving its text against the page's own.
+ *
+ * The page's origin is the global `origin`, the one a browser holds a worker's URL against.
+ * `location.origin` is only its address's: in a sandboxed frame that is still the site's, though
+ * the page has an opaque origin, and in a frame written with `srcdoc` it is 'null', though the
+ * page has its parent's.
  */
 export function startableFile(resolve: () => URL): string | null {
   if (typeof location === 'undefined') return null;
   let file: URL;
   try {
-    file = new URL(String(resolve()), location.href);
+    file = new URL(toAbsoluteUrl(String(resolve())));
   } catch {
     return null;
   }
   // An opaque origin ('null': a data: or sandboxed page) is never the same as another one.
-  if (location.origin === 'null' || file.origin !== location.origin) return null;
+  if (globalThis.origin === 'null' || file.origin !== globalThis.origin) return null;
   allowWorkerUrl(file.href);
   return file.href;
 }
