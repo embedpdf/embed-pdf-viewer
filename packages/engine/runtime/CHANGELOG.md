@@ -1,5 +1,13 @@
 # @embedpdf/engine-runtime
 
+## 3.10.1
+
+### Patch Changes
+
+- [#1301](https://github.com/embedpdf/embed-pdf-viewer/pull/1301) by [@bobsingor](https://github.com/bobsingor) – Next.js 16 apps build and run with Turbopack without any configuration. `next build` and `next dev` stopped with "non-ecmascript placeable asset" in every app that imports the engine or a viewer, because Turbopack tried to bundle the engine's native library for Node.
+
+  If you added `serverExternalPackages: ['@embedpdf/engine']` to `next.config` for this, you can remove it.
+
 ## 3.10.0
 
 ### Minor Changes

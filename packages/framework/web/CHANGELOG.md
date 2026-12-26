@@ -1,5 +1,17 @@
 # @embedpdf/web
 
+## 3.10.1
+
+### Patch Changes
+
+- [#1302](https://github.com/embedpdf/embed-pdf-viewer/pull/1302) by [@bobsingor](https://github.com/bobsingor) – Your own `openUri` handler gets only addresses that are safe to open: `http`, `https`, `mailto` and `tel`, as when the viewer opens a link itself. A PDF can carry any address, and a handler that navigated the page to a `javascript:` one ran the PDF's script in your app. This goes for the handler you give `useActionsUiAdapter()`, or `withActionsUi()` in Angular.
+
+  One that starts with `www.` or `//` arrives with `https` in front, and one relative to the document, such as `/account`, doesn't arrive. If your handler opened addresses of your own, such as `acme:invoice/42`, read them from the actions plugin's `onExecuted` event (`executed$` in Angular): its `tree` has the address.
+
+- [#1303](https://github.com/embedpdf/embed-pdf-viewer/pull/1303) by [@bobsingor](https://github.com/bobsingor) – Copying the selected text works where the browser's Clipboard API is missing or refuses: on a page over plain `http://`, such as an intranet, and in a frame without the `clipboard-write` permission. The Copy button did nothing there. This goes for `copySelection()`, the `selection:copy` command and the viewer's own Copy button.
+
+  A picture has no such second way: `copyImage()` still rejects there.
+
 ## 3.10.0
 
 ### Patch Changes
