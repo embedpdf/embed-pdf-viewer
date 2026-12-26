@@ -41,6 +41,15 @@ type NativeAddon = Record<string, any> & {
 
 const require = createRequire(import.meta.url);
 
+/**
+ * Loads the native package `name`. `load` is a parameter so that a bundler doesn't recognize
+ * the call as a `require`: Turbopack follows one to the package's `.node` file, which it can't
+ * bundle, and the build of any Next.js app that imports the engine fails.
+ */
+function loadAddon(load: NodeJS.Require, name: string): NativeAddon {
+  return load(name) as NativeAddon;
+}
+
 function createNativeMemory(addon: NativeAddon): PdfRuntimeMemory {
   return {
     alloc: (bytes) => addon.alloc(bytes) as Ptr,
@@ -188,7 +197,7 @@ function createNativeFunctions(addon: NativeAddon): PdfFunctions {
 
 export async function createNativeRuntime(target: RuntimeTarget): Promise<PdfRuntimeModule> {
   const packageName = packageNameForTarget(target);
-  const addon = require(packageName) as NativeAddon;
+  const addon = loadAddon(require, packageName);
 
   return {
     kind: 'native',
