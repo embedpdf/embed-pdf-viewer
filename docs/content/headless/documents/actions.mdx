@@ -7,14 +7,14 @@ description: "Decide what a PDF may do by itself: links, buttons, form calculati
 
 A PDF can do things by itself: a button that resets a form, a field that adds up others, a link that
 opens a website, a script that runs when the document opens. The actions plugin runs them, with
-rules you choose.<Fw only={['react', 'vue', 'svelte']}> Register it, and install the browser's defaults for opening websites and printing
-once, near the top of your viewer:</Fw><Fw only="angular"> Add `withActions()` to `provideEmbedPdf()`, and `withActionsUi()` for the
-browser's defaults for opening websites and printing:</Fw>
+rules you choose.<Fw only={['react', 'vue', 'svelte']}> Register it, and install the browser's defaults for opening websites and showing
+alerts once, near the top of your viewer:</Fw><Fw only="angular"> Add `withActions()` to `provideEmbedPdf()`, and `withActionsUi()` for the
+browser's defaults for opening websites and showing alerts:</Fw>
 
 <Snippet name="documents/actions-setup" />
 
-Without it, the plugin still runs what stays inside the viewer, such as going to a page or resetting
-a form, but it won't open a website or a print dialog.
+Without it, the plugin still prints and runs what stays inside the viewer, such as going to a page or
+resetting a form, but it won't open a website or show a script's alert.
 
 ## What runs
 
@@ -25,7 +25,7 @@ a form, but it won't open a website or a print dialog.
 | Show or hide a form field          | Runs                                                              |
 | Reset a form                       | Runs                                                              |
 | Open a website                     | Goes to your UI adapter when the user clicked; reported otherwise |
-| Print                              | Goes to your UI adapter when the user clicked; never on its own   |
+| Print                              | Prints the document when the user clicked; never on its own       |
 | Submit a form                      | Goes to your submit handler when the user clicked; never on its own |
 | JavaScript                         | Off, until you turn it on                                         |
 
@@ -55,11 +55,10 @@ actionsPlugin({
 
 <Example name="actions/javascript" />
 
-## How websites open, printing and alerts
+## How websites open, and alerts
 
 `useActionsUiAdapter()` installs the browser's defaults: a website opens in a new tab after a safety
-check, printing opens the print dialog, and a script's alert shows the browser's alert. Replace any
-of them with your own UI:
+check, and a script's alert shows the browser's alert. Replace any of them with your own UI:
 
 <Snippet name="documents/actions-ui" />
 
@@ -68,9 +67,11 @@ of them with your own UI:
 | Handler   | Called when                                               |
 | :-------- | :-------------------------------------------------------- |
 | `openUri` | An action opens a website, an email address or a phone number. [Which addresses it gets](#which-addresses-your-openuri-gets) |
-| `print`   | An action or a script asks to print                       |
 | `alert`   | A script shows a message                                  |
 | `goToPage`| A script moves to a page                                  |
+
+Printing needs no handler: a Print button in the PDF, or a script that prints, prints the document as
+[`documents.print()`](saving#print) does.
 
 ## Change the rules
 
@@ -123,7 +124,7 @@ Everything `useActions()` gives you.
 | `dispatch(trigger)`                                          | Reports that something happened, such as a click on a link or a page opening, and runs the actions behind it. The viewer does this for its own clicks and pages. Never rejects: problems come back in the result. |
 | `readActionTree(source)`                                      | Reads the actions behind a link or button, a form field, a page, the document or an outline item, without running them. Resolves `null` when there are none. |
 | `isScriptingEnabled()`                                       | Whether this document's JavaScript runs: it's turned on and the script engine started. [Turn on JavaScript](#turn-on-javascript)               |
-| `setUiAdapter(adapter)`                                      | Installs your handlers for websites, printing and alerts in place of the ones before, and returns a function that removes them. `useActionsUiAdapter()` does this for you. [How websites open, printing and alerts](#how-websites-open-printing-and-alerts) |
+| `setUiAdapter(adapter)`                                      | Installs your handlers for websites and alerts in place of the ones before, and returns a function that removes them. `useActionsUiAdapter()` does this for you. [How websites open, and alerts](#how-websites-open-and-alerts) |
 | `setSubmitHandler(handler)`                                  | Sets the function a form's Submit button hands its values to, with the address the PDF names. The viewer never sends them anywhere itself. Returns a function that removes it. |
 | `registerExecutor(type, executor)`                           | Runs one kind of action, such as `'goto'`, with your own code in place of the built-in one. Returns a function that removes it.               |
 | `runDocumentVerb(verb, operation)`                           | Runs your own save (`'save'`) or print (`'print'`) between the document's before and after actions, and resolves with what `operation` returns. `download()` and `print()` do this by themselves. |

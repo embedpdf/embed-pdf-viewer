@@ -166,18 +166,60 @@ function domSelectionOf(target: Document | HTMLElement): Selection | null {
 }
 
 /**
- * Toolbar/menu path: read the selected text and write it to the clipboard
- * via the async Clipboard API. Call from a user-gesture handler (browsers
- * require a secure context + user activation for clipboard writes). Resolves
- * with what was copied ('' when nothing was — nothing is written then, so an
- * empty selection never clobbers the user's clipboard).
+ * Toolbar/menu path: read the selected text and write it to the clipboard.
+ * Call it from a click or a key: browsers let a page write to the clipboard
+ * only shortly after one. Resolves with what was copied ('' when nothing was:
+ * nothing is written then, so an empty selection never clobbers the user's
+ * clipboard). Rejects when the browser refuses to copy.
  */
 export async function copySelection(
   selection: Pick<ClipboardSelectionSource, 'readText'>,
 ): Promise<string> {
   const text = await selection.readText();
-  if (text !== '') await navigator.clipboard.writeText(text);
+  if (text !== '') await writeClipboardText(text);
   return text;
+}
+
+/**
+ * Write text through the async Clipboard API, else through a `copy` event.
+ * The API is missing on a page over plain `http://`, and refuses in a frame
+ * that wasn't given the `clipboard-write` permission; the event works in both.
+ */
+async function writeClipboardText(text: string): Promise<void> {
+  const clipboard = navigator.clipboard as Clipboard | undefined;
+  let refusal: unknown = new DOMException('The browser refused to copy.', 'NotAllowedError');
+  if (clipboard) {
+    try {
+      return await clipboard.writeText(text);
+    } catch (error) {
+      refusal = error;
+    }
+  }
+  if (!copyThroughEvent(text)) throw refusal;
+}
+
+/**
+ * Copy text by having the browser start a `copy` event and answering it. The
+ * event is taken on the window, before anyone else's listener: to a selection
+ * wired with {@link wireSelectionClipboard}, or to the page around the viewer,
+ * it would look like the user copying what is selected there. Whether the
+ * browser let it through.
+ */
+function copyThroughEvent(text: string): boolean {
+  let answered = false;
+  const onCopy = (event: ClipboardEvent): void => {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    answered = true;
+  };
+  window.addEventListener('copy', onCopy, { capture: true });
+  try {
+    return document.execCommand('copy') && answered;
+  } finally {
+    window.removeEventListener('copy', onCopy, { capture: true });
+  }
 }
 
 /** An image the clipboard can take: a rendered page picture (`PageImage`) has this shape. */

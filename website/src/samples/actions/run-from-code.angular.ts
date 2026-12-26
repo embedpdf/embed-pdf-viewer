@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   Component,
   inject,
-  Injectable,
   input,
   signal,
   ViewEncapsulation,
@@ -11,12 +10,7 @@ import { EpdfDocumentGate, provideEmbedPdf } from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
 import { EpdfRenderLayer, withRender } from '@embedpdf/angular/render';
-import {
-  EpdfActions,
-  withActions,
-  withActionsUi,
-  type PdfNamedAction,
-} from '@embedpdf/angular/actions';
+import { EpdfActions, withActions, type PdfNamedAction } from '@embedpdf/angular/actions';
 import { localEngine } from '@embedpdf/engine';
 
 const welcome = async (): Promise<OpenInput> => {
@@ -32,13 +26,7 @@ const VERBS: ReadonlyArray<[PdfNamedAction, string]> = [
   ['Print', 'Print'],
 ];
 
-/** What the last action did. */
-@Injectable()
-export class LastRun {
-  readonly text = signal<string | null>(null);
-}
-
-// The viewer actions a PDF's buttons name, run from your own buttons.
+// The viewer actions a PDF's buttons name, run from your own buttons. Print opens the print dialog.
 @Component({
   selector: 'demo-named-actions',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -57,7 +45,7 @@ export class LastRun {
       <span class="spacer"></span>
       <output class="readout">
         Page {{ stage().currentPageIndex() + 1 }} of {{ stage().pageCount() }}
-        @if (ran.text(); as text) {
+        @if (ran(); as text) {
           <span class="ran"> · {{ text }}</span>
         }
       </output>
@@ -67,19 +55,19 @@ export class LastRun {
 export class NamedActions {
   readonly stage = input.required<EpdfStage>();
   protected readonly actions = inject(EpdfActions);
-  protected readonly ran = inject(LastRun);
+  protected readonly ran = signal<string | null>(null);
   protected readonly verbs = VERBS;
 
   constructor() {
     // On load, as if a "Last page" button in the PDF was clicked. Running it twice changes nothing.
     void this.actions
       .executeNamed('LastPage')
-      .then(({ status }) => this.ran.text.set(`LastPage: ${status}`));
+      .then(({ status }) => this.ran.set(`LastPage: ${status}`));
   }
 
   protected async run(name: PdfNamedAction) {
     const { status } = await this.actions.executeNamed(name);
-    if (name !== 'Print') this.ran.text.set(`${name}: ${status}`);
+    this.ran.set(`${name}: ${status}`);
   }
 }
 
@@ -87,17 +75,11 @@ export class NamedActions {
   selector: 'demo-root',
   imports: [EpdfDocumentGate, EpdfStage, EpdfPageTemplate, EpdfRenderLayer, NamedActions],
   providers: [
-    LastRun,
     provideEmbedPdf(
       { engine: () => localEngine(), initialDocuments: [{ source: welcome }] },
       withStage(),
       withRender(),
       withActions(),
-      // Print goes to your UI adapter. This one says so, instead of opening the browser's print dialog.
-      withActionsUi(() => {
-        const ran = inject(LastRun);
-        return { print: () => ran.text.set('Print: your print handler ran') };
-      }),
     ),
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
