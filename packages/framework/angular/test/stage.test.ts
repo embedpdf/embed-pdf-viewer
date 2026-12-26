@@ -4,14 +4,20 @@
  * each visible page drawn with the page and chrome templates; `inject(EpdfStage)` inside it;
  * `[(page)]` both ways; `[document]` opening and closing; and its events as streams. And
  * `inject(EpdfStageRef)`: inside a Stage that Stage, anywhere else the main view of the document
- * in scope.
+ * in scope. And `[epdfDocumentScope]` on the Stage itself: the Stage and all that's inside it
+ * are on one document.
  */
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createCapabilityToken } from '@embedpdf/core';
-import { EpdfDocumentScope, injectPage, type EpdfPageContext } from '@embedpdf/angular/runtime';
+import {
+  EpdfDocument,
+  EpdfDocumentScope,
+  injectPage,
+  type EpdfPageContext,
+} from '@embedpdf/angular/runtime';
 import {
   DEFAULT_SETTINGS,
   EpdfPageChrome,
@@ -432,4 +438,166 @@ describe('inject(EpdfStageRef)', () => {
     expect(stage!.settings()).toBe(DEFAULT_SETTINGS);
     expect(() => stage!.zoomIn()).toThrow('no document is open');
   });
+});
+
+describe('[epdfDocumentScope] on <epdf-stage> itself', () => {
+  /** On a page of the Stage: what its layers, services and Stage UI act on. */
+  @Component({ selector: 'test-inside', template: '' })
+  class Inside {
+    readonly page = injectPage('<test-inside>');
+    readonly document = inject(EpdfDocument);
+    readonly stage = inject(EpdfStageRef);
+  }
+  const imports = [EpdfStage, EpdfPageTemplate, EpdfDocumentScope, Inside];
+  const page = '<ng-template epdfPage><test-inside /></ng-template>';
+
+  /** The Stage in `host`, with documents a and b open and b the active one. */
+  const mountStage = async (host: Type<unknown>) => {
+    const fixture = await mount(
+      viewerHost({ imports: [host], features, template: '<test-scoped-stage />' }),
+    );
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b'));
+    kernel.documents.setActive('b');
+    await settle(fixture);
+    const stage = fixture.debugElement.query(By.directive(EpdfStage)).componentInstance;
+    return { fixture, kernel, stage: stage as EpdfStage };
+  };
+
+  /** Holds the Stage and all that's inside it to document `id`. */
+  const expectOneDocument = async (
+    { fixture, kernel, stage }: Awaited<ReturnType<typeof mountStage>>,
+    id: string,
+    token = StageToken,
+  ) => {
+    stage.setViewRotation(90);
+    await settle(fixture);
+    const turned = kernel.documents
+      .list()
+      .map((document) => document.id)
+      .filter((each) => kernel.capability(token, each).getViewRotation() === 90);
+    const inside = fixture.debugElement.query(By.directive(Inside)).componentInstance as Inside;
+    expect({
+      view: turned,
+      pages: inside.page.documentId,
+      services: inside.document.id(),
+      // Compared by identity: a component is too big to print when it isn't the one.
+      stageInside: inside.stage === stage,
+    }).toEqual({ view: [id], pages: id, services: id, stageInside: true });
+    stage.setViewRotation(0);
+  };
+
+  it('puts the Stage and what’s inside it on that document, and follows the value', async () => {
+    const id = signal('a');
+    @Component({
+      selector: 'test-scoped-stage',
+      imports,
+      template: `<epdf-stage [epdfDocumentScope]="id()">${page}</epdf-stage>`,
+    })
+    class ScopedStage {
+      readonly id = id;
+    }
+    const mounted = await mountStage(ScopedStage);
+    await expectOneDocument(mounted, 'a');
+
+    mounted.kernel.documents.setActive('a');
+    id.set('b');
+    await settle(mounted.fixture);
+    await expectOneDocument(mounted, 'b');
+  });
+
+  it('works with [token], and wins over a scope around the Stage', async () => {
+    @Component({
+      selector: 'test-scoped-stage',
+      imports,
+      template: `
+        <div [epdfDocumentScope]="'b'">
+          <epdf-stage [epdfDocumentScope]="'a'" [token]="thumbs">${page}</epdf-stage>
+        </div>
+      `,
+    })
+    class ScopedStage {
+      readonly thumbs = ThumbsToken;
+    }
+    await expectOneDocument(await mountStage(ScopedStage), 'a', ThumbsToken);
+  });
+
+  it('gives way to the document [document] opens', async () => {
+    @Component({
+      selector: 'test-scoped-stage',
+      imports,
+      template: `<epdf-stage [epdfDocumentScope]="'a'" [document]="own">${page}</epdf-stage>`,
+    })
+    class ScopedStage {
+      readonly own = bytesInput('own');
+    }
+    await expectOneDocument(await mountStage(ScopedStage), 'own');
+  });
+
+  it.each([
+    ['on the Stage', 'own', bytesInput('own')],
+    ['around the Stage', 'own', bytesInput('own')],
+    // Without an id of its own, a document has a temporary one until it's open.
+    ['on the Stage', 'doc', { kind: 'bytes' as const, bytes: new Uint8Array([1]) }],
+    ['around the Stage', 'doc', { kind: 'bytes' as const, bytes: new Uint8Array([1]) }],
+  ])(
+    '%s, never stands in for [document] while it opens or after a failed open is retried (%s)',
+    async (place, id, own) => {
+      const source = signal<typeof own | null>(null);
+      @Component({
+        selector: 'test-scoped-stage',
+        imports,
+        template: `
+          @if (around) {
+            <div [epdfDocumentScope]="'a'">
+              <epdf-stage [document]="source()">${page}</epdf-stage>
+            </div>
+          } @else {
+            <epdf-stage [epdfDocumentScope]="'a'" [document]="source()">${page}</epdf-stage>
+          }
+        `,
+      })
+      class ScopedStage {
+        readonly around = place === 'around the Stage';
+        readonly source = source;
+      }
+      const { engine } = fakeEngine();
+      const fixture = await mount(
+        viewerHost({
+          imports: [ScopedStage],
+          config: { engine },
+          features,
+          template: '<test-scoped-stage />',
+        }),
+      );
+      const kernel = kernelOf(fixture);
+      await kernel.documents.open(bytesInput('a'));
+      await settle(fixture);
+      const inside = () =>
+        fixture.debugElement.query(By.directive(Inside))?.componentInstance as Inside | undefined;
+      expect(inside()?.page.documentId).toBe('a');
+
+      let fail!: (error: Error) => void;
+      vi.spyOn(engine, 'open').mockReturnValueOnce(
+        new Promise((_, reject) => {
+          fail = reject;
+        }) as ReturnType<typeof engine.open>,
+      );
+      source.set(own);
+      await settle(fixture);
+      expect(kernel.documents.getActive()?.status).toBe('loading');
+      expect(inside()).toBeUndefined();
+
+      fail(new Error('offline'));
+      await settle(fixture);
+      expect(kernel.documents.getActive()?.status).toBe('error');
+      expect(inside()).toBeUndefined();
+
+      await kernel.documents.retry(kernel.documents.getActiveId()!);
+      await settle(fixture);
+      const stage = fixture.debugElement.query(By.directive(EpdfStage)).componentInstance;
+      await expectOneDocument({ fixture, kernel, stage }, id);
+    },
+  );
 });

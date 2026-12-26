@@ -11,7 +11,8 @@
  * `[(zoom)]` bind the current page index and the zoom level.
  *
  * `[document]` opens a document for this Stage and follows the value: a new source opens, the
- * old document closes. `[token]` makes it a second view, registered with `withStage({ token })`.
+ * old document closes. `[epdfDocumentScope]` shows one that's already open, by its id. `[token]`
+ * makes it a second view, registered with `withStage({ token })`.
  *
  * Without a document it shows no pages and its signals read their empty values; a method
  * called then refuses with `not-ready`.
@@ -65,15 +66,24 @@ const frameEqual = (left: PageFrame, right: PageFrame) =>
   left.left === right.left;
 
 /**
- * The document a Stage shows: the one its `[document]` opened, else its scope's. The Stage and
- * what's inside it read it, so it's made before the Stage itself.
+ * The document a Stage shows: its `[document]`, which no scope stands in for, else the one the
+ * scope on it names, else the one of the scope around it. The Stage and what's inside it read
+ * it, so it's made before the Stage itself, which puts its inputs here.
  */
 @Injectable()
 class StageDocument implements EpdfDocumentScopeRef {
   private readonly parent = inject(EPDF_DOCUMENT_SCOPE, { optional: true, skipSelf: true });
   /** The document `[document]` opened, once it has its id. */
   readonly opened = signal<string | null>(null);
-  readonly id = computed(() => this.opened() ?? this.parent?.id() ?? null);
+  /** The Stage's `[document]`. */
+  source: Signal<OpenSource | null | undefined> = signal(undefined);
+  /** The Stage's `[epdfDocumentScope]`. */
+  named: Signal<string | undefined> = signal(undefined);
+  readonly id = computed(() => {
+    // Null until it's open, which follows the active document: opening one makes it that.
+    if (this.source()) return this.opened();
+    return this.named() ?? this.parent?.id() ?? null;
+  });
 }
 
 @Component({
@@ -140,6 +150,13 @@ export class EpdfStage extends EpdfStageRef {
   readonly token = input<StageTokenProp | undefined>(undefined);
   /** A document to open for this Stage. A new value opens it and closes the one before. */
   readonly document = input<OpenSource | null | undefined>(undefined);
+  /**
+   * The id of the open document to show, like the scope on an element around the Stage.
+   * `[document]` wins over it. It takes only an id, as the scope does anywhere else.
+   */
+  readonly epdfDocumentScope = input<string | undefined, string>(undefined, {
+    transform: (id) => id,
+  });
   /** The current page's index, from 0: `[(page)]`. Setting it goes to that page. */
   readonly page = input<number | undefined>(undefined);
   /** Another page became the current one: its index. The output half of `[(page)]`. */
@@ -150,7 +167,7 @@ export class EpdfStage extends EpdfStageRef {
   readonly zoomChange = output<number>();
 
   private readonly ownDocument = inject(StageDocument);
-  /** The document this Stage shows, for what's inside it: its own `[document]`, else its scope's. */
+  /** The document this Stage shows, for what's inside it. */
   readonly documentScope: EpdfDocumentScopeRef = this.ownDocument;
   /** The view's capability, or null without a document. */
   protected readonly hostCapability = this.binding.capability;
@@ -266,6 +283,8 @@ export class EpdfStage extends EpdfStageRef {
 
   constructor() {
     super();
+    this.ownDocument.source = this.document;
+    this.ownDocument.named = this.epdfDocumentScope;
     this.followDocumentInput();
     this.followPageAndZoom();
     if (isPlatformBrowser(inject(PLATFORM_ID))) this.bindSurface();
