@@ -80,7 +80,7 @@ export function createRenderCommands(
         if (platform.saveFile) return platform.saveFile(blob, name, 'image/png');
         await context
           .get(PlatformToken)
-          .saveFile(new File([blob], name, { type: 'image/png' }), { purpose: 'snapshot:save' });
+          .saveFile(new File([blob], name, { type: 'image/png' }), { kind: 'snapshot' });
       },
       enabled: (context) => snapshotOf(context) !== null,
     },

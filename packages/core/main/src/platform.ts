@@ -24,35 +24,35 @@ export interface AppContext {
 export type OpenUri = (uri: string, context: AppContext) => unknown;
 
 /**
- * What a file the viewer saves is. Only `'document:download'` is the document itself:
+ * What a file the viewer saves is. Only `'document'` is the document itself:
  *
- * - `'document:download'`: the document, with every change.
- * - `'snapshot:save'`: a picture of a part of a page.
- * - `'attachment:save'`: a file the document carries.
- * - `'page:extract'`: some of the document's pages, as a PDF.
- * - `'signature:revision'`: the document as it was when it was signed.
- * - `'stamp:export'`: a stamp library, as a PDF.
- * - `'signature:export'`: a saved signature, as a PDF.
+ * - `'document'`: the document, with every change.
+ * - `'snapshot'`: a picture of a part of a page.
+ * - `'attachment'`: a file the document carries.
+ * - `'pages'`: some of the document's pages, as a PDF.
+ * - `'signed-revision'`: the document as it was when it was signed.
+ * - `'stamp-library'`: a stamp library, as a PDF.
+ * - `'signature'`: a saved signature, as a PDF.
  *
  * A plugin of your own may name its own, and a later version may add one.
  */
-export type SaveFilePurpose =
-  | 'document:download'
-  | 'snapshot:save'
-  | 'attachment:save'
-  | 'page:extract'
-  | 'signature:revision'
-  | 'stamp:export'
-  | 'signature:export'
+export type SaveFileKind =
+  | 'document'
+  | 'snapshot'
+  | 'attachment'
+  | 'pages'
+  | 'signed-revision'
+  | 'stamp-library'
+  | 'signature'
   | (string & {});
 
 /** What a file is, and the document it comes from. */
 export interface SaveFileContext extends AppContext {
   /**
    * What the file is. An attachment and a snapshot come from a document too: store a file as the
-   * document only when this is `'document:download'`.
+   * document only when this is `'document'`.
    */
-  readonly purpose: SaveFilePurpose;
+  readonly kind: SaveFileKind;
 }
 
 /**
@@ -93,11 +93,11 @@ export interface PlatformCapability {
   openUri(uri: string): boolean;
   /**
    * Save `file` with the app's `saveFile` when it gave one, and the host's way otherwise.
-   * `purpose` tells the app what the file is. Resolves `'cancelled'` when the user closed the
+   * `kind` tells the app what the file is. Resolves `'cancelled'` when the user closed the
    * app's dialog; rejects when saving failed, and `unsupported` when nobody saves files. The
    * document itself is saved by `documents.save()`, which also runs its save actions.
    */
-  saveFile(file: File, options: { readonly purpose: SaveFilePurpose }): Promise<SaveFileResult>;
+  saveFile(file: File, options: { readonly kind: SaveFileKind }): Promise<SaveFileResult>;
   /** Whether the app gave the viewer a function of its own in place of the host's way. */
   isReplaced(name: 'openUri' | 'saveFile'): boolean;
 }
@@ -177,8 +177,8 @@ export function createPlatform({
       }
       return true;
     },
-    saveFile: async (file, { purpose }) =>
-      handOver(saverOf(host, functions().saveFile), file, { documentId, purpose }),
+    saveFile: async (file, { kind }) =>
+      handOver(saverOf(host, functions().saveFile), file, { documentId, kind }),
     isReplaced: (name) => functions()[name] !== null,
   };
 }

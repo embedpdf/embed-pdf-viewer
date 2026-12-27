@@ -450,7 +450,7 @@ function DownloadRevision({ field }: { field: FormFieldRef }) {
       const file = fileOf(bytes, `${dto.fieldName}-signed.pdf`, 'application/pdf');
       await kernel
         .capability(PlatformToken, docId ?? undefined)
-        .saveFile(file, { purpose: 'signature:revision' });
+        .saveFile(file, { kind: 'signed-revision' });
     } catch (error) {
       console.error('[embedpdf] signed revision download failed:', error);
     } finally {

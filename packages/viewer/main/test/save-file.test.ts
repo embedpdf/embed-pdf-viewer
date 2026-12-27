@@ -40,10 +40,10 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
   window.mark = { source: bytes('${fixture('signature_artwork.pdf')}') };
   window.saved = [];
   window.printed = [];
-  window.saveAs = (label) => async (file, { purpose, documentId }) => {
+  window.saveAs = (label) => async (file, { kind, documentId }) => {
     await window.held;
     const start = new TextDecoder('latin1').decode(await file.slice(0, 4).arrayBuffer());
-    window.saved.push([label, purpose, documentId, file.name, file.type, start].join(' | '));
+    window.saved.push([label, kind, documentId, file.name, file.type, start].join(' | '));
   };
   window.printAs = (label) => ({
     stage: async (sheets, { name }) => {
@@ -72,7 +72,7 @@ declare global {
     element: HTMLElement & Record<string, unknown> & { viewer: any; config: any };
     /** A one-page PDF: what a signature is drawn with. */
     mark: { source: Uint8Array };
-    /** What `saveFile` got: `<label> | <purpose> | <document id> | <name> | <type> | <start>`. */
+    /** What `saveFile` got: `<label> | <kind> | <document id> | <name> | <type> | <start>`. */
     saved: string[];
     /** What the printer printed, as `<label> <name>`. */
     printed: string[];
@@ -125,9 +125,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
 
   it('gets the document, with its name and its changes', async () => {
     await run('document:download');
-    expect(await saved()).toEqual([
-      'app | document:download | a | Contract.pdf | application/pdf | %PDF',
-    ]);
+    expect(await saved()).toEqual(['app | document | a | Contract.pdf | application/pdf | %PDF']);
   });
 
   it('gets pages taken out, and a file attached to the document', async () => {
@@ -137,7 +135,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     });
     await run('page:extract');
     expect((await saved())[0]).toMatch(
-      /^app \| page:extract \| a \| Contract.* \| application\/pdf \| %PDF$/,
+      /^app \| pages \| a \| Contract.* \| application\/pdf \| %PDF$/,
     );
 
     await tab.evaluate(async () => {
@@ -146,7 +144,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
       attachment.select(attachment.list());
     });
     await run('attachment:save');
-    expect(await saved()).toEqual(['app | attachment:save | a | costs.csv | text/csv | a,b']);
+    expect(await saved()).toEqual(['app | attachment | a | costs.csv | text/csv | a,b']);
   });
 
   it('gets a snapshot', async () => {
@@ -155,7 +153,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     await tab.waitForFunction(() => window.element.viewer.get('render').getSnapshot() !== null);
     await button('Save Image').click();
     expect((await saved())[0]).toMatch(
-      /^app \| snapshot:save \| a \| Contract p1\.png \| image\/png \| .PNG$/,
+      /^app \| snapshot \| a \| Contract p1\.png \| image\/png \| .PNG$/,
     );
     await run('snapshot:clear');
   });
@@ -169,10 +167,10 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     });
     await run('panel:stamps');
     await button('Export library as PDF').click();
-    expect(await saved()).toEqual(['app | stamp:export |  | Office.pdf | application/pdf | %PDF']);
+    expect(await saved()).toEqual(['app | stamp-library |  | Office.pdf | application/pdf | %PDF']);
     await run('panel:signatures');
     await button('Export as PDF').click();
-    expect(await saved()).toEqual(['app | signature:export |  | Ada.pdf | application/pdf | %PDF']);
+    expect(await saved()).toEqual(['app | signature |  | Ada.pdf | application/pdf | %PDF']);
   });
 
   it('gets the version a signature covers', async () => {
@@ -184,7 +182,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     });
     await button('Download signed version').click();
     expect(await saved()).toEqual([
-      'app | signature:revision | a | sig-signed.pdf | application/pdf | %PDF',
+      'app | signed-revision | a | sig-signed.pdf | application/pdf | %PDF',
     ]);
   });
 
@@ -204,8 +202,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
       delete window.held;
     });
     await tab.waitForFunction(() => window.saved.length === 2);
-    const purposes = (await saved()).map((line) => line.split(' | ')[1]);
-    expect(purposes.sort()).toEqual(['document:download', 'page:extract']);
+    const kinds = (await saved()).map((line) => line.split(' | ')[1]);
+    expect(kinds.sort()).toEqual(['document', 'pages']);
   });
 
   it('reports a save that fails once, from a menu too, and keeps the changes unsaved', async () => {
@@ -269,7 +267,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     });
     expect(changes).toBe(0);
     await run('document:download');
-    expect((await saved())[0]).toMatch(/^render 100 \| document:download/);
+    expect((await saved())[0]).toMatch(/^render 100 \| document \|/);
     await tab.evaluate(() => window.element.viewer.documents.print());
     expect(await tab.evaluate(() => window.printed.splice(0))).toEqual(['render 100 Contract']);
     expect(past).toEqual([]);

@@ -41,7 +41,7 @@ describe('<Viewer openUri saveFile printer fetch>', () => {
     expect(changes).toBe(0);
     const platform = kernel.capability(PlatformToken);
     platform.openUri('https://example.com/');
-    await platform.saveFile(new File([], 'a.pdf'), { purpose: 'page:extract' });
+    await platform.saveFile(new File([], 'a.pdf'), { kind: 'pages' });
     await kernel.getSettings().printer!.stage([], { name: 'a' });
     expect(opened).toEqual(['100 https://example.com/', '100 a.pdf', '100 print']);
     const download = kernel.getSettings().fetch!;
@@ -79,7 +79,7 @@ describe('<Viewer openUri saveFile printer fetch>', () => {
     expect(await kernel.documents.save()).toEqual({ status: 'saved' });
     expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'Contract.pdf' }), {
       documentId: 'doc',
-      purpose: 'document:download',
+      kind: 'document',
     });
     expect(click).not.toHaveBeenCalled();
 

@@ -147,8 +147,8 @@ describe('provideEmbedPdf({ saveFile })', () => {
       viewerHost({
         template: '',
         config: {
-          saveFile: (file, { purpose, documentId }) =>
-            inject(Journal).lines.push(`${documentId}: ${purpose} ${file.name}`),
+          saveFile: (file, { kind, documentId }) =>
+            inject(Journal).lines.push(`${documentId}: ${kind} ${file.name}`),
         },
       }),
     );
@@ -157,10 +157,10 @@ describe('provideEmbedPdf({ saveFile })', () => {
     const documents = fixture.debugElement.injector.get(EpdfDocuments);
 
     expect(await documents.save()).toEqual({ status: 'saved' });
-    await kernel.capability(PlatformToken, 'a').saveFile(picture, { purpose: 'snapshot:save' });
+    await kernel.capability(PlatformToken, 'a').saveFile(picture, { kind: 'snapshot' });
     expect(TestBed.inject(Journal).lines).toEqual([
-      'a: document:download Contract.pdf',
-      'a: snapshot:save p1.png',
+      'a: document Contract.pdf',
+      'a: snapshot p1.png',
     ]);
   });
 
@@ -169,9 +169,9 @@ describe('provideEmbedPdf({ saveFile })', () => {
     const saveFile = vi.fn();
     const fixture = await mount(viewerHost({ template: '', config: { saveFile } }));
     const platform = kernelOf(fixture).capability(PlatformToken);
-    await platform.saveFile(picture, { purpose: 'page:extract' });
+    await platform.saveFile(picture, { kind: 'pages' });
     fixture.debugElement.injector.get(EpdfViewer).updateSettings({ saveFile: null });
-    await platform.saveFile(picture, { purpose: 'page:extract' });
+    await platform.saveFile(picture, { kind: 'pages' });
     expect([saveFile, click].map((way) => way.mock.calls.length)).toEqual([1, 1]);
   });
 });

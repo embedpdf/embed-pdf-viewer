@@ -14,11 +14,11 @@ export function useLibraryExport() {
   return async (
     libraryId: string,
     name: string,
-    purpose: 'stamp:export' | 'signature:export',
+    kind: 'stamp-library' | 'signature',
   ): Promise<void> => {
     try {
       const file = fileOf(await stamp.exportLibrary(libraryId), name, 'application/pdf');
-      await kernel.capability(PlatformToken).saveFile(file, { purpose });
+      await kernel.capability(PlatformToken).saveFile(file, { kind });
     } catch (error) {
       console.error('[embedpdf] library export failed:', error);
     }

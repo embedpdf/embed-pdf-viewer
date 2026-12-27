@@ -90,7 +90,7 @@ const props = defineProps<{
   openUri?: OpenUri | null;
   /**
    * How the viewer saves a file: your own function, in place of a browser download. It gets the
-   * `File`, and `{ purpose, documentId }`: only `'document:download'` is the document itself, an
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
    * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
    * `AbortError` when the user cancelled. A new function at every render is fine: each
    * save calls the latest one. `saveFile` is the viewer's

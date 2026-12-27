@@ -12,8 +12,8 @@ import { engine } from './pdf';
       {
         engine,
         // Called in an injection context, so it can use your services
-        saveFile: (file, { purpose, documentId }) =>
-          purpose === 'document:download'
+        saveFile: (file, { kind, documentId }) =>
+          kind === 'document'
             ? firstValueFrom(inject(HttpClient).put(`/api/documents/${documentId}`, file))
             : saveFile(file), // the browser's download
       },

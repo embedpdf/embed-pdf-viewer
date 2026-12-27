@@ -24,15 +24,15 @@ way, for the files you leave to it:
 
 <Snippet name="documents/save-file" />
 
-It gets the file, with its name and type, and what the file is. **Look at `purpose`, not only at
+It gets the file, with its name and type, and what the file is. **Look at `kind`, not only at
 `documentId`:** a snapshot comes from a document too, and storing one under the document's id would
-overwrite the document. Only `'document:download'` is the document itself.
+overwrite the document. Only `'document'` is the document itself.
 
-| `purpose` | The file |
+| `kind` | The file |
 | :-- | :-- |
-| `'document:download'` | The document, from `save()` and the `document:download` [command](../ui/commands) |
-| `'snapshot:save'` | A picture of part of a page, from the `snapshot:save` command |
-| `'attachment:save'`, `'page:extract'`, `'signature:revision'`, `'stamp:export'`, `'signature:export'` | What the [ready-made viewer](/docs/viewer/documents#save-your-own-way) also saves |
+| `'document'` | The document, from `save()` and the `document:download` [command](../ui/commands) |
+| `'snapshot'` | A picture of part of a page, from the `snapshot:save` command |
+| `'attachment'`, `'pages'`, `'signed-revision'`, `'stamp-library'`, `'signature'` | What the [ready-made viewer](/docs/viewer/documents#save-your-own-way) also saves |
 
 `save()` waits for what your function returns:
 

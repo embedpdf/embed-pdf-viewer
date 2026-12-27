@@ -127,7 +127,7 @@ export function StampsPanel() {
   /** The library as the PDF it is — title, registry, artwork — for Acrobat
    *  or another viewer. */
   const exportPdf = (libraryId: string, name: string) =>
-    exportLibrary(libraryId, `${name || 'stamps'}.pdf`, 'stamp:export');
+    exportLibrary(libraryId, `${name || 'stamps'}.pdf`, 'stamp-library');
 
   // A removed library falls back to "All"; the picker never names a ghost.
   // One library needs no picker: it is simply the selection (so its export

@@ -147,7 +147,7 @@ describe('the page commands', () => {
     expect(file).toMatchObject({ name: 'Report-pages.pdf', type: 'application/pdf' });
     expect(await file.slice(0, 5).text()).toBe('%PDF-');
     expect(context).toEqual({
-      purpose: 'page:extract',
+      kind: 'pages',
       documentId: kernel.documents.getActiveId(),
     });
     expect(orderOf(kernel)).toEqual([3, 4]);

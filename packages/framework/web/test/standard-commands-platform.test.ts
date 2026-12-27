@@ -70,8 +70,8 @@ describe('saveFile()', () => {
 
   it('may be a viewer’s `saveFile` as it is: what the file is doesn’t become its name', () => {
     const { anchors } = downloads();
-    const given: (file: File, context: { purpose: string }) => unknown = saveFile;
-    given(file, { purpose: 'document:download' });
+    const given: (file: File, context: { kind: string }) => unknown = saveFile;
+    given(file, { kind: 'document' });
     expect(anchors[0]!.download).toBe('Contract.pdf');
   });
 });

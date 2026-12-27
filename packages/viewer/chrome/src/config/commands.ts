@@ -1260,7 +1260,7 @@ export const defaultCommands: CommandDefinition[] = [
       try {
         const blob = await (await snapshot.image).blob();
         const file = new File([blob], name, { type: 'image/png' });
-        await commandContext.get(PlatformToken).saveFile(file, { purpose: 'snapshot:save' });
+        await commandContext.get(PlatformToken).saveFile(file, { kind: 'snapshot' });
       } catch (error) {
         console.warn('[embedpdf] snapshot save failed', error);
         throw error;

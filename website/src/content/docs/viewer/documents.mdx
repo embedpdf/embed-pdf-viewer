@@ -325,8 +325,8 @@ instead: to your server, to a folder, or through a native app.
 
 ```js
 {
-  saveFile: async (file, { purpose, documentId }) => {
-    if (purpose !== 'document:download') return saveFile(file);
+  saveFile: async (file, { kind, documentId }) => {
+    if (kind !== 'document') return saveFile(file);
     const response = await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: file });
     if (!response.ok) throw new Error(`The upload failed: ${response.status}`);
   },
@@ -338,18 +338,18 @@ instead: to your server, to a folder, or through a native app.
 `saveFile()` is the viewer's own way, a download. Import it from where the viewer comes from.
 
 Your function gets a `File`, with its name and type, what it is, and the document it comes from.
-**Look at `purpose`, not only at `documentId`:** an attachment and a snapshot come from a document
+**Look at `kind`, not only at `documentId`:** an attachment and a snapshot come from a document
 too, and storing one under the document's id would overwrite the document.
 
-| `purpose` | The file | `documentId` |
+| `kind` | The file | `documentId` |
 | :-- | :-- | :-- |
-| `'document:download'` | The document, with every change | its id |
-| `'page:extract'` | The selected pages, as a PDF | its id |
-| `'attachment:save'` | A file the document carries, from the attachments panel or its mark on a page | its id |
-| `'snapshot:save'` | A [snapshot](#take-a-snapshot), as a PNG | its id |
-| `'signature:revision'` | The document as it was when it was signed | its id |
-| `'stamp:export'` | A library of stamps, as a PDF | `null` |
-| `'signature:export'` | A saved signature, as a PDF | `null` |
+| `'document'` | The document, with every change | its id |
+| `'pages'` | The selected pages, as a PDF | its id |
+| `'attachment'` | A file the document carries, from the attachments panel or its mark on a page | its id |
+| `'snapshot'` | A [snapshot](#take-a-snapshot), as a PNG | its id |
+| `'signed-revision'` | The document as it was when it was signed | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A saved signature, as a PDF | `null` |
 
 The viewer waits for the promise you return. Until it resolves, the document's changes are unsaved,
 and people can go on working. When it rejects, they stay unsaved, and the viewer shows nothing, so

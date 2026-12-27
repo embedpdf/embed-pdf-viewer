@@ -1185,7 +1185,7 @@ export function createKernel(config: {
       session.handingOver = save;
       let result: SaveFileResult;
       try {
-        result = await handOver(saveIt, file, { documentId: id, purpose: 'document:download' });
+        result = await handOver(saveIt, file, { documentId: id, kind: 'document' });
         save.worked = result.status === 'saved';
       } finally {
         session.handingOver = null;

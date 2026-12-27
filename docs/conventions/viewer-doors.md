@@ -131,11 +131,12 @@ For every function under 1 and 2:
 - It replaces the default, which the app can import, to handle some cases and pass on the rest
   (`openExternalUri()`, `saveFile()`, `browserPrinter()`).
 - What it is given is already checked, and says which document it comes from.
-- One function that serves several features also gets a `purpose`: a document id alone doesn't say
-  whether a file is the document or a picture of it. Its type lists the names in use and takes any
-  other string, so a new one breaks no app's build and a plugin of an app's own can name its own. A
-  new thing the viewer saves gets a name in `SaveFilePurpose`, the docs' table and
-  `save-file.test.ts`.
+- One function that serves several features also gets a `kind`: a document id alone doesn't say
+  whether a file is the document or a picture of it. Each value is a noun for what the file is
+  (`'document'`, `'stamp-library'`), never a command's id, since a panel saves files without one. Its
+  type lists the names in use and takes any other string, so a new one breaks no app's build and a
+  plugin of an app's own can name its own. A new thing the viewer saves gets a name in
+  `SaveFileKind`, the docs' table and `save-file.test.ts`.
 - It says that the user cancelled by rejecting with an `AbortError`, as the browser's own dialogs
   do. That is an outcome (`'cancelled'`; for a printer, the end of the print), never a failure to
   report.

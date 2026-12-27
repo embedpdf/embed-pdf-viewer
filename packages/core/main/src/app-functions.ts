@@ -24,7 +24,7 @@ export interface AppFunctions {
   readonly openUri: OpenUri | null;
   /**
    * How the viewer saves a file: the document, or something out of it, such as an attachment.
-   * Its `purpose` says which. Null for the host's way (a browser downloads it).
+   * Its `kind` says which. Null for the host's way (a browser downloads it).
    */
   readonly saveFile: SaveFile | null;
   /**

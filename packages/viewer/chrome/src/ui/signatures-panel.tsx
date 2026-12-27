@@ -191,7 +191,7 @@ function SignerRowView({
 
   const exportLibrary = useLibraryExport();
   const exportPdf = () =>
-    exportLibrary(row.libraryId, `${row.name || 'signature'}.pdf`, 'signature:export');
+    exportLibrary(row.libraryId, `${row.name || 'signature'}.pdf`, 'signature');
   const commitRename = () => {
     const name = renaming?.trim();
     setRenaming(null);

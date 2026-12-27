@@ -52,7 +52,7 @@ export type {
   PlatformCapability,
   SaveFile,
   SaveFileContext,
-  SaveFilePurpose,
+  SaveFileKind,
   SaveFileResult,
 } from './platform';
 export { clientSync, createSyncFollower, serverSync } from './sync-connection';

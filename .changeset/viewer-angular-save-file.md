@@ -8,7 +8,7 @@ A new `saveFile` option saves the viewer's files your way instead of as a browse
 <epdf-pdf-viewer src="/contract.pdf" [saveFile]="save" />
 ```
 
-It gets a `File`, the document it comes from, and what it is: only `purpose` `'document:download'` is the document itself, and an attachment, a snapshot or extracted pages come from a document too. The viewer waits for the promise you return, and the document's changes stay unsaved until it resolves. `viewer.documents.save()` saves from code. A save that fails also makes its command fail, `document:download` and `snapshot:save` included, so `onExecutionFailed` of `viewer.commands` hears it.
+It gets a `File`, the document it comes from, and what it is: only `kind` `'document'` is the document itself, and an attachment, a snapshot or extracted pages come from a document too. The viewer waits for the promise you return, and the document's changes stay unsaved until it resolves. `viewer.documents.save()` saves from code. A save that fails also makes its command fail, `document:download` and `snapshot:save` included, so `onExecutionFailed` of `viewer.commands` hears it.
 
 A new `printer` option gets every print instead of the browser's print dialog, for an app with a print path of its own.
 

@@ -113,7 +113,7 @@ describe('who saves the document', () => {
     expect(saveFile).toHaveBeenCalledTimes(1);
     expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'Contract.pdf' }), {
       documentId: 'a',
-      purpose: 'document:download',
+      kind: 'document',
     });
     expect(downloads).toHaveLength(1);
   });

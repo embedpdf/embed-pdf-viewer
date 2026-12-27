@@ -44,7 +44,7 @@ describe('createDocumentCommands', () => {
     const file = new File([new Uint8Array([1, 2])], 'contract.pdf', { type: 'application/pdf' });
     const documents = {
       save: vi.fn(async (_id: string, options: SaveOptions) => {
-        await options.saveFile!(file, { documentId: 'doc', purpose: 'document:download' });
+        await options.saveFile!(file, { documentId: 'doc', kind: 'document' });
       }),
     };
     const context = createTestCommandContext(new Map([[DocumentsToken, documents]]));

@@ -196,7 +196,7 @@ export const pageCommands: CommandDefinition[] = [
       if (!pageEdit || selected.length === 0) return;
       const bytes = await pageEdit.extract(selected);
       const file = fileOf(bytes, extractNameOf(commandContext), PDF_TYPE);
-      await commandContext.get(PlatformToken).saveFile(file, { purpose: 'page:extract' });
+      await commandContext.get(PlatformToken).saveFile(file, { kind: 'pages' });
     },
   },
   {

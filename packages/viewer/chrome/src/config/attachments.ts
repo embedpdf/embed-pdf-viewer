@@ -44,7 +44,7 @@ async function saveAttachedFile(commandContext: Ctx, file: AttachedFile | null):
   const { bytes, name, mimeType } = await attachment.download(file);
   await commandContext
     .get(PlatformToken)
-    .saveFile(fileOf(bytes, name, mimeType), { purpose: 'attachment:save' });
+    .saveFile(fileOf(bytes, name, mimeType), { kind: 'attachment' });
 }
 
 /** The one file attachment annotation selected on the pages, or null. */

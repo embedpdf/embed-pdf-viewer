@@ -67,7 +67,7 @@ export type {
   PrintSheet,
   SaveFile,
   SaveFileContext,
-  SaveFilePurpose,
+  SaveFileKind,
   SaveFileResult,
   SaveOptions,
   StagedPrint,

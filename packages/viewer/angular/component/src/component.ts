@@ -187,7 +187,7 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
   readonly openUri: ConfigInput<'openUri'> = input<ElementConfig['openUri']>();
   /**
    * How the viewer saves a file: your own function, in place of a browser download. It gets the
-   * `File`, and `{ purpose, documentId }`. Follows its input.
+   * `File`, and `{ kind, documentId }`. Follows its input.
    */
   readonly saveFile: ConfigInput<'saveFile'> = input<ElementConfig['saveFile']>();
   /** Where prints go: your own printer, in place of the browser's dialog. Follows its input. */

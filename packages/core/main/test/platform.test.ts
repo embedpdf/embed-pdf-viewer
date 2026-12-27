@@ -160,25 +160,25 @@ describe('saving a file', () => {
     const file = picture();
 
     expect(platform.isReplaced('saveFile')).toBe(false);
-    expect(await platform.saveFile(file, { purpose: 'snapshot:save' })).toEqual({
+    expect(await platform.saveFile(file, { kind: 'snapshot' })).toEqual({
       status: 'saved',
     });
     expect(saved).toEqual([file]);
   });
 
-  it('is the app’s function when it gives one, with the purpose and the document', async () => {
+  it('is the app’s function when it gives one, with the kind and the document', async () => {
     const saveFile = vi.fn();
     const { kernel, saved } = boot({ saveFile });
     await kernel.documents.open(bytesInput('a'));
     await kernel.documents.open(bytesInput('b')); // the active one
     const file = picture();
 
-    await kernel.capability(PlatformToken, 'a').saveFile(file, { purpose: 'snapshot:save' });
-    await kernel.capability(PlatformToken).saveFile(file, { purpose: 'stamp:export' });
+    await kernel.capability(PlatformToken, 'a').saveFile(file, { kind: 'snapshot' });
+    await kernel.capability(PlatformToken).saveFile(file, { kind: 'stamp-library' });
 
     expect(saveFile.mock.calls).toEqual([
-      [file, { documentId: 'a', purpose: 'snapshot:save' }],
-      [file, { documentId: null, purpose: 'stamp:export' }],
+      [file, { documentId: 'a', kind: 'snapshot' }],
+      [file, { documentId: null, kind: 'stamp-library' }],
     ]);
     expect(saved).toEqual([]);
     expect(kernel.capability(PlatformToken, 'a').isReplaced('saveFile')).toBe(true);
@@ -187,7 +187,7 @@ describe('saving a file', () => {
   it('calls the app’s function at once, so its dialog has the user’s click', () => {
     const saveFile = vi.fn();
     const { kernel } = boot({ saveFile });
-    void kernel.capability(PlatformToken).saveFile(picture(), { purpose: 'snapshot:save' });
+    void kernel.capability(PlatformToken).saveFile(picture(), { kind: 'snapshot' });
     expect(saveFile).toHaveBeenCalledTimes(1);
   });
 
@@ -196,7 +196,7 @@ describe('saving a file', () => {
       saveFile: () => Promise.reject(new DOMException('Closed.', 'AbortError')),
     });
     const platform = kernel.capability(PlatformToken);
-    const saving = () => platform.saveFile(picture(), { purpose: 'snapshot:save' });
+    const saving = () => platform.saveFile(picture(), { kind: 'snapshot' });
 
     expect(await saving()).toEqual({ status: 'cancelled' });
     const failure = new Error('the disk is full');
@@ -212,7 +212,7 @@ describe('saving a file', () => {
   it('is refused when neither the app nor the host saves files', async () => {
     const kernel = createKernel({ engine: immediateEngine(), plugins: [] });
     await expect(
-      kernel.capability(PlatformToken).saveFile(picture(), { purpose: 'snapshot:save' }),
+      kernel.capability(PlatformToken).saveFile(picture(), { kind: 'snapshot' }),
     ).rejects.toMatchObject({ code: 'unsupported' });
   });
 });
@@ -306,7 +306,7 @@ describe('functions that follow props', () => {
       kernel.updateSettings(viewerSettingsOf(follow({ saveFile })));
     }
     const file = new File([], 'a.pdf');
-    await kernel.capability(PlatformToken).saveFile(file, { purpose: 'page:extract' });
+    await kernel.capability(PlatformToken).saveFile(file, { kind: 'pages' });
     expect(seen).toEqual(['2 a.pdf']);
   });
 
@@ -410,6 +410,6 @@ describe('a plugin', () => {
     expect(platform.openUri('javascript:alert(1)')).toBe(false);
     expect(platform.isReplaced('openUri')).toBe(false);
     const file = new File([], 'a.pdf');
-    expect(await platform.saveFile(file, { purpose: 'page:extract' })).toEqual({ status: 'saved' });
+    expect(await platform.saveFile(file, { kind: 'pages' })).toEqual({ status: 'saved' });
   });
 });

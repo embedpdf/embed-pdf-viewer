@@ -46,7 +46,7 @@ describe('createRenderCommands', () => {
       get: () => ({ name: 'Report.pdf' }),
       listPages: () => [{ ref: { objectNumber: 11 } }, { ref: { objectNumber: 22 } }],
     };
-    const saveFile = vi.fn(async (_file: File, _options: { purpose: string }) => ({
+    const saveFile = vi.fn(async (_file: File, _options: { kind: string }) => ({
       status: 'saved',
     }));
     const context = createTestCommandContext(
@@ -76,7 +76,7 @@ describe('createRenderCommands', () => {
     await command('snapshot:save').run?.(context);
     const [file, options] = saveFile.mock.calls[0]!;
     expect(file).toMatchObject({ name: 'Report p2.png', type: 'image/png', size: 3 });
-    expect(options).toEqual({ purpose: 'snapshot:save' });
+    expect(options).toEqual({ kind: 'snapshot' });
     await command('snapshot:clear').run?.(context);
     expect(render.clearSnapshot).toHaveBeenCalled();
   });
