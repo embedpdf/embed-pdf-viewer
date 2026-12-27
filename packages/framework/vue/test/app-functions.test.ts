@@ -103,10 +103,11 @@ describe('useActionsUiAdapter()', () => {
     expect(open).toHaveBeenCalledWith('https://example.com/', '_blank', 'noopener,noreferrer');
     expect([own, openUri, open].map((way) => way.mock.calls.length)).toEqual([1, 1, 1]);
 
-    // Gone with its component, and no `openUri`: nothing opens.
+    // Gone with its component, its own handler too, and no `openUri`: nothing opens.
+    handlers.value = { openUri: own };
     shown.value = false;
     await settle();
     await follow();
-    expect(open).toHaveBeenCalledTimes(1);
+    expect([own, openUri, open].map((way) => way.mock.calls.length)).toEqual([1, 1, 1]);
   });
 });

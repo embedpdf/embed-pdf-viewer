@@ -70,12 +70,15 @@ export function useActionsUiAdapter(
     ([current, view], _previous, onCleanup) => {
       if (!current) return;
       // The app's first: installing a UI can start the document's opening actions.
-      onCleanup(current.setUiAdapter(latestActionsUiHandlers(() => toValue(handlers))));
-      onCleanup(
-        current.setDefaultUiAdapter(
-          createDefaultActionsUiAdapter({ goToPage: (pageIndex) => view?.goToPage(pageIndex) }),
-        ),
+      const removeOwn = current.setUiAdapter(latestActionsUiHandlers(() => toValue(handlers)));
+      const removeDefaults = current.setDefaultUiAdapter(
+        createDefaultActionsUiAdapter({ goToPage: (pageIndex) => view?.goToPage(pageIndex) }),
       );
+      // One cleanup for both: Vue 3.4 keeps only the last one registered.
+      onCleanup(() => {
+        removeOwn();
+        removeDefaults();
+      });
     },
     { immediate: true, flush: 'sync' },
   );

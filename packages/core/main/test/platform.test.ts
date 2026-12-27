@@ -232,7 +232,11 @@ describe('functions that follow props', () => {
 });
 
 describe('a plugin', () => {
-  it('resolves the platform without declaring it, for its own document', async () => {
+  it.each([
+    ['without declaring it', {}],
+    ['also when it requires it', { requires: [PlatformToken] }],
+    ['also when it declares it as optional', { optional: [PlatformToken] }],
+  ])('resolves the platform for its own document, %s', async (_how, declared) => {
     const openUri = vi.fn();
     const host = hostPlatform();
     const kernel = createKernel({
@@ -241,6 +245,7 @@ describe('a plugin', () => {
         {
           id: 'website',
           scope: 'document',
+          ...declared,
           create: (ctx) => ({
             api: undefined,
             connect: () => void ctx.get(PlatformToken).openUri('https://a.test'),

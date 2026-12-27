@@ -119,8 +119,10 @@ export interface OutlineCapability {
    * Follow an item as a click does, and return what happened at once (the
    * user's gesture is still on the stack). An item with an `/A` action runs
    * it through the actions plugin; else its target goes the way a link's
-   * does: a page moves the main view, a website opens through the link
-   * plugin. Throws `not-found` for a ref the outline doesn't have.
+   * does: a page moves the main view, and a website opens with the viewer's
+   * own `openUri`, or in a new tab through the link plugin. Without either
+   * the answer is `uri`, for the caller to open. Throws `not-found` for a
+   * ref the outline doesn't have.
    */
   activate(ref: OutlineItemRef): LinkActivation;
 

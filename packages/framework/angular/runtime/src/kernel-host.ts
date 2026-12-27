@@ -38,6 +38,7 @@ import {
 } from '@embedpdf/core';
 import type {
   AnyPlugin,
+  AppFunctionsInput,
   CapabilityToken,
   DeepPartial,
   Engine,
@@ -56,24 +57,37 @@ import { SettingsBeforeStart } from './settings-before-start';
 import { EPDF_SETUP } from './tokens';
 
 /**
- * The viewer's settings as the config gives them (a setting left out is its default), the same
- * way every framework's viewer reads its props; what `resetSettings()` goes back to. The app's
- * functions run in `injector`'s context, so they may `inject()` its services. A kernel given has
- * its own settings.
+ * Settings of the viewer with the app's functions (`openUri`, `fetch`) in `injector`'s context, so
+ * they may `inject()` its services. A function given again gets the same one in return, and one
+ * that already runs there is left as it is: giving the viewer what it has changes no setting.
  */
-function registeredViewerSettings(
-  config: EmbedPdfConfig | EmbedPdfKernelConfig,
-  injector: Injector,
-): ViewerSettings {
-  if ('kernel' in config) return viewerSettingsOf({});
-  const { openUri, fetch } = config;
-  return viewerSettingsOf({
-    ...config,
-    openUri:
-      openUri && ((uri, context) => runInInjectionContext(injector, () => openUri(uri, context))),
-    fetch: fetch && ((url, init) => runInInjectionContext(injector, () => fetch(url, init))),
+function functionsInContext(injector: Injector) {
+  const inContext = new WeakMap<object, unknown>();
+  const wrap = <Args extends unknown[], Result>(
+    given: ((...args: Args) => Result) | null | undefined,
+  ) => {
+    if (!given) return given;
+    const known = inContext.get(given) as typeof given | undefined;
+    if (known) return known;
+    const wrapped = (...args: Args) => runInInjectionContext(injector, () => given(...args));
+    inContext.set(given, wrapped);
+    inContext.set(wrapped, wrapped);
+    return wrapped;
+  };
+  return <Settings extends AppFunctionsInput>(settings: Settings): Settings => ({
+    ...settings,
+    ...('openUri' in settings ? { openUri: wrap(settings.openUri) } : {}),
+    ...('fetch' in settings ? { fetch: wrap(settings.fetch) } : {}),
   });
 }
+
+/**
+ * The viewer's settings as the config gives them (a setting left out is its default), the same
+ * way every framework's viewer reads its props; what `resetSettings()` goes back to. A kernel
+ * given has its own.
+ */
+const registeredViewerSettings = (config: EmbedPdfConfig | EmbedPdfKernelConfig): ViewerSettings =>
+  viewerSettingsOf('kernel' in config ? {} : config);
 
 /**
  * Whether `kernel` has a plugin that provides `token`. A document plugin's token has its scope
@@ -129,7 +143,11 @@ export class EpdfKernelHost {
   private readonly statusState = signal<EpdfViewerStatus>('starting');
   private readonly errorState = signal<unknown>(null);
   private readonly listeners = new Set<() => void>();
-  private readonly registeredSettings = registeredViewerSettings(this.setup.config, this.injector);
+  /** Every way the app gives the viewer a function goes through this: the config and each update. */
+  private readonly functionsInContext = functionsInContext(this.injector);
+  private readonly registeredSettings = this.functionsInContext(
+    registeredViewerSettings(this.setup.config),
+  );
   private readonly viewerSettingsBeforeStart = new SettingsBeforeStart<ViewerSettings>({
     defaults: VIEWER_DEFAULTS,
     registered: this.registeredSettings,
@@ -253,8 +271,9 @@ export class EpdfKernelHost {
 
   updateViewerSettings(change: DeepPartial<ViewerSettings>): void {
     const kernel = this.kernelState();
-    if (kernel) kernel.updateSettings(change);
-    else this.viewerSettingsBeforeStart.update(change);
+    const inContext = this.functionsInContext(change);
+    if (kernel) kernel.updateSettings(inContext);
+    else this.viewerSettingsBeforeStart.update(inContext);
   }
 
   resetViewerSettings(): void {

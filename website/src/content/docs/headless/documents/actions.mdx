@@ -62,7 +62,8 @@ actionsPlugin({
 
 A website that an action opens goes the way of any link: to a new tab after a safety check, or to the
 `openUri` you give the viewer. See
-[Open websites your own way](../viewing/links#open-websites-your-own-way).
+[Open websites your own way](../viewing/links#open-websites-your-own-way). A script can't open one:
+`app.launchURL()` and `getURL()` are blocked.
 
 A script's alert shows the browser's alert. Replace it with your own:
 

@@ -2,7 +2,7 @@
 '@embedpdf/viewer-angular': minor
 ---
 
-A new `openUri` option opens the links in a document your way instead of in a new tab: every website, email address and phone number, from a link, a button, the outline or a script.
+A new `openUri` option opens the links in a document your way instead of in a new tab: every website, email address and phone number, from a link, a button or the outline.
 
 ```html
 <epdf-pdf-viewer src="/contract.pdf" [openUri]="askFirst" />

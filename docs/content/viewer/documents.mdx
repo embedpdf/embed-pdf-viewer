@@ -241,10 +241,11 @@ yourself instead: ask first, go to a page of your app, or show the address somew
 `openExternalUri()` is the viewer's own way, a new tab. Import it from where the viewer comes from.
 
 Your function gets every website, email address and phone number the document opens, from a link, a
-button, the outline or a script, and the document it comes from: `openUri: (uri, { documentId }) => …`.
-It runs as part of the user's click, so it may open a window. What the viewer wouldn't open never
-reaches it: see [A PDF you can't trust](concepts/security#a-pdf-you-cant-trust). While there is one, a
-link has no address the browser could open by itself, so a middle click can't go past your app.
+button or the outline, and the document it comes from: `openUri: (uri, { documentId }) => …`. It runs
+as part of the user's click, so it may open a window. What the viewer wouldn't open never reaches it,
+and a script in the PDF can't open anything: see
+[A PDF you can't trust](concepts/security#a-pdf-you-cant-trust). While there is an `openUri`, a link
+has no address the browser could open by itself, so a middle click can't go past your app.
 
 `openUri` follows its prop: the next link opens with the new one, and `null` gives links back to the
 browser.

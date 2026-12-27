@@ -14,8 +14,13 @@ import {
   type ActionsUiHandlers,
   type PdfActionTree,
 } from '@embedpdf/angular/actions';
-import { EpdfViewer, PlatformToken, type EmbedPdfConfig } from '@embedpdf/angular/runtime';
-import { bytesInput, kernelOf, mount, viewerHost } from './fixtures';
+import {
+  EpdfViewer,
+  PlatformToken,
+  type EmbedPdfConfig,
+  type Engine,
+} from '@embedpdf/angular/runtime';
+import { bytesInput, fakeEngine, kernelOf, mount, viewerHost } from './fixtures';
 
 /** A service of the app's, which its functions inject. */
 @Injectable({ providedIn: 'root' })
@@ -52,6 +57,61 @@ describe('provideEmbedPdf({ openUri, fetch })', () => {
       'a: https://www.example.com',
       'download https://example.com/c.pdf',
     ]);
+  });
+
+  it('calls one given while the viewer runs in an injection context too', async () => {
+    const fixture = await mount(viewerHost({ template: '' }));
+    const viewer = fixture.debugElement.injector.get(EpdfViewer);
+    const kernel = kernelOf(fixture);
+    viewer.updateSettings({
+      openUri: (uri) => inject(Journal).lines.push(uri),
+      fetch: async (url) => {
+        inject(Journal).lines.push(`download ${url}`);
+        return new Response('%PDF-1.7');
+      },
+    });
+
+    kernel.capability(PlatformToken).openUri('www.example.com');
+    await kernel.documents.open({ kind: 'url', id: 'c', url: 'https://example.com/c.pdf' });
+    expect(TestBed.inject(Journal).lines).toEqual([
+      'https://www.example.com',
+      'download https://example.com/c.pdf',
+    ]);
+  });
+
+  it('calls one given before the viewer starts in an injection context too', async () => {
+    let arrive!: (engine: Engine) => void;
+    const loading = new Promise<Engine>((resolve) => (arrive = resolve));
+    const fixture = await mount(viewerHost({ template: '', config: { engine: () => loading } }));
+    fixture.debugElement.injector
+      .get(EpdfViewer)
+      .updateSettings({ openUri: (uri) => inject(Journal).lines.push(uri) });
+
+    arrive(fakeEngine().engine);
+    await vi.waitFor(() => kernelOf(fixture).capability(PlatformToken).openUri('www.example.com'));
+    expect(TestBed.inject(Journal).lines).toEqual(['https://www.example.com']);
+  });
+
+  it('is no change when the app gives the viewer the function it has', async () => {
+    const openUri = vi.fn();
+    const later = vi.fn();
+    const fixture = await mount(viewerHost({ template: '', config: { openUri } }));
+    const viewer = fixture.debugElement.injector.get(EpdfViewer);
+    const kernel = kernelOf(fixture);
+    let changes = 0;
+    kernel.onSettingsChanged(() => (changes += 1));
+
+    viewer.updateSettings({ openUri });
+    viewer.updateSettings({ openUri: viewer.settings().openUri });
+    expect(changes).toBe(0);
+
+    viewer.updateSettings({ openUri: later });
+    viewer.updateSettings({ openUri: later });
+    expect(changes).toBe(1);
+
+    viewer.resetSettings();
+    kernel.capability(PlatformToken).openUri('www.example.com');
+    expect([openUri, later].map((way) => way.mock.calls.length)).toEqual([1, 0]);
   });
 
   it('appears and goes while the viewer runs', async () => {

@@ -16,7 +16,7 @@ import { createSerialQueue, type SerialQueue } from './serial-queue';
 import { cancellable } from './cancellable';
 import { findPage, pageOf } from './page-of';
 import { fieldPermissionDenied, permissionDenied, sessionAllows } from './permissions';
-import { PlatformToken } from './platform';
+import { BUILT_IN_TOKENS } from './order';
 import type { Settings, SettingsStore } from './settings';
 import type { SettleFlush } from './settle';
 import type { SliceLease, Store } from './store';
@@ -115,8 +115,7 @@ export interface ContextServices {
  */
 function declaredTokens(plugin: AnyPlugin): Set<CapabilityToken<unknown>> {
   const declared = new Set<CapabilityToken<unknown>>([
-    DocumentsToken,
-    PlatformToken,
+    ...BUILT_IN_TOKENS,
     ...(plugin.requires ?? []),
     ...(plugin.optional ?? []),
   ]);

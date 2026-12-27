@@ -2,7 +2,7 @@
 '@embedpdf/viewer-svelte': minor
 ---
 
-A new `openUri` option opens the links in a document your way instead of in a new tab: every website, email address and phone number, from a link, a button, the outline or a script.
+A new `openUri` option opens the links in a document your way instead of in a new tab: every website, email address and phone number, from a link, a button or the outline.
 
 ```svelte
 <PDFViewer src="/contract.pdf" openUri={(uri) => (asking = uri)} />
