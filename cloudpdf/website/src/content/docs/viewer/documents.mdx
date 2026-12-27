@@ -226,6 +226,31 @@ viewer.documents.close(document.id);
 
 `open()` resolves once the document is ready, and makes it the active one.
 
+## Open links your own way
+
+A link to a website in a document opens in a new browser tab. Give the viewer an `openUri` to open it
+yourself instead: ask first, go to a page of your app, or show the address somewhere else.
+
+```js
+{
+  openUri: (uri) => {
+    if (uri.startsWith('https://app.acme.com/')) showInApp(uri);
+    else openExternalUri(uri);
+  },
+}
+```
+
+`openExternalUri()` is the viewer's own way, a new tab. Import it from where the viewer comes from.
+
+Your function gets every website, email address and phone number the document opens, from a link, a
+button, the outline or a script, and the document it comes from: `openUri: (uri, { documentId }) => …`.
+It runs as part of the user's click, so it may open a window. What the viewer wouldn't open never
+reaches it: see [A PDF you can't trust](concepts/security#a-pdf-you-cant-trust). While there is one, a
+link has no address the browser could open by itself, so a middle click can't go past your app.
+
+`openUri` follows its prop: the next link opens with the new one, and `null` gives links back to the
+browser.
+
 ## Download and print
 
 The document menu has **Download** and **Print**, and `Ctrl`/`Cmd`+`S` and `Ctrl`/`Cmd`+`P` work

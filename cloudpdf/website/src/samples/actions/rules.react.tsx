@@ -6,7 +6,6 @@ import {
   useActions,
   useActionsEvent,
   useActionsSettings,
-  useActionsUiAdapter,
   type ActionContext,
   type ActionOrigin,
   type ActionPolicyDecision,
@@ -65,14 +64,10 @@ const STARTS: ReadonlyArray<{ label: string; context: ActionContext }> = [
 const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
 
 // The rules for websites, changed while the app runs, and what happens when the link runs.
-function WebsiteRules() {
+function WebsiteRules({ log, note }: { log: string[]; note: (line: string) => void }) {
   const actions = useActions();
   const rules = useActionsSettings((settings) => settings.policy.uri);
-  const [log, setLog] = useState<string[]>([]);
-  const note = (line: string) => setLog((lines) => [line, ...lines].slice(0, 6));
 
-  // Instead of opening a tab, the adapter notes the website it was given.
-  useActionsUiAdapter({ openUri: (uri) => note(`Your adapter got ${uri}`) });
   useActionsEvent(
     (capability) => capability.onDiagnosticReported,
     ({ code, action }) => note(`The ${action} action was not run: ${code}`),
@@ -133,10 +128,19 @@ function WebsiteRules() {
 }
 
 export default function App() {
+  const [log, setLog] = useState<string[]>([]);
+  const note = (line: string) => setLog((lines) => [line, ...lines].slice(0, 6));
+
   return (
-    <Viewer engine={engine} plugins={plugins} initialDocuments={[{ source: links }]}>
+    <Viewer
+      engine={engine}
+      plugins={plugins}
+      initialDocuments={[{ source: links }]}
+      // Instead of opening a tab, note the website.
+      openUri={(uri) => note(`Your openUri got ${uri}`)}
+    >
       <DocumentGate fallback={<p className="loading">Loading…</p>}>
-        <WebsiteRules />
+        <WebsiteRules log={log} note={note} />
       </DocumentGate>
     </Viewer>
   );

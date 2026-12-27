@@ -34,9 +34,10 @@ listed.
 
 ## Follow an item
 
-`activate(ref)` goes where the item goes, as a click does: a page moves the view, a website opens,
-and an item that runs a script runs it, through the [actions plugin](/docs/headless/documents/actions)
-when you've registered it. It returns what happened at once, so a website can still open from the
+`activate(ref)` goes where the item goes, as a click does: a page moves the view, a website opens (in
+a new tab, or [your own way](/docs/headless/viewing/links#open-websites-your-own-way)), and an item
+that runs a script runs it, through the [actions plugin](/docs/headless/documents/actions) when you've
+registered it. It returns what happened at once, so a website can still open from the
 reader's click.
 
 `current` is the item for where the reader is: the last item, in reading order, that goes to a place

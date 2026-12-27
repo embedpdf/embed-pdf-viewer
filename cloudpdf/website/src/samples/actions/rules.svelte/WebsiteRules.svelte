@@ -5,7 +5,6 @@
     useActions,
     useActionsEvent,
     useActionsSettings,
-    useActionsUiAdapter,
     type ActionContext,
     type ActionOrigin,
     type ActionPolicyDecision,
@@ -50,15 +49,10 @@
   ];
   const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
 
+  let { log, note }: { log: string[]; note: (line: string) => void } = $props();
+
   const actions = useActions();
   const rules = useActionsSettings((settings) => settings.policy.uri);
-  let log = $state<string[]>([]);
-  const note = (line: string) => {
-    log = [line, ...log].slice(0, 6);
-  };
-
-  // Instead of opening a tab, the adapter notes the website it was given.
-  useActionsUiAdapter({ openUri: (uri) => note(`Your adapter got ${uri}`) });
   useActionsEvent(
     (capability) => capability.onDiagnosticReported,
     ({ code, action }) => note(`The ${action} action was not run: ${code}`),
