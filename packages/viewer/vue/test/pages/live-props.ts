@@ -1,6 +1,6 @@
 /**
- * The live props: `src`, `theme`, `locale`, `features`, `disable` and `readOnly` change on a running viewer
- * without mounting a new one, an event calls the handler of the latest render, and a changed prop
+ * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `openUri` change
+ * on a running viewer without mounting a new one, an event calls the handler of the latest render, and a changed prop
  * of any other key is ignored with one warning in development (`LivePropsApp.vue`).
  * `live-props.test.ts` drives it.
  */
@@ -17,6 +17,8 @@ export interface LiveProps {
   features: Record<string, boolean>;
   disable: string[];
   readOnly: boolean;
+  /** Whether the page gives an `openUri`. */
+  opensLinks: boolean;
 }
 
 export interface LivePropsRecord {
@@ -28,6 +30,8 @@ export interface LivePropsRecord {
   readonly resized: string[];
   /** What `sync` connected, as `<tag> <document id>`: the tag of the render it came from. */
   readonly connected: string[];
+  /** What `openUri` got, as `<tag> <address>`: the tag of the render it came from. */
+  readonly opened: string[];
   set(next: Partial<LiveProps>): void;
   /** Render again with a `@panel-resize` handler that says `tag`. */
   setTag(tag: string): void;
@@ -39,6 +43,7 @@ const record = checkRecord<LivePropsRecord>({
   firstKernel: null,
   resized: [],
   connected: [],
+  opened: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

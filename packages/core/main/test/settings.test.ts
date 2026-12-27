@@ -177,6 +177,8 @@ describe('viewerSettingsOf', () => {
       scope: ['annotations:read'],
       sync: null,
       annotationNamePrefix: null,
+      openUri: null,
+      fetch: null,
       accent: '#ff0000',
       page: { background: VIEWER_DEFAULTS.page.background, shadow: 'none' },
     });

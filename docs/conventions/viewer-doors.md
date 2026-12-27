@@ -111,6 +111,32 @@ package line: `@cloudpdf/viewer` registers the cloud engine and is otherwise
 cloud's config. Its npm build leaves every `@embedpdf/*` package to the app's
 bundler, so the app has one element class, the one the engine is registered on.
 
+## A function an app may replace
+
+An app gives its viewer functions of its own: how a link opens (`openUri`), how a file downloads
+(`fetch`). For a new one, ask who needs it:
+
+1. **It reaches outside the viewer, for more than one feature:** an option of the viewer, named by
+   what it does. A plugin reaches it through `PlatformToken`, never by itself.
+2. **One plugin needs it:** a setting of that plugin.
+3. **It only says that something happened:** an event. An event never stops anything.
+4. **It changes what a button does:** a command with the same id.
+
+For every function under 1 and 2:
+
+- Left out or `null`, it is the viewer's own way.
+- The latest one given is called. A new one never restarts the viewer, and one written inline
+  changes no setting (`createAppFunctionsFollower()`).
+- It replaces the default, which the app can import, to handle some cases and pass on the rest
+  (`openExternalUri()`).
+- What it is given is already checked, and says which document it comes from.
+- **Who wins:** what is installed for one document, then the app's option or setting, then the
+  browser's default. A binding installs a browser's default as a default
+  (`setDefaultUiAdapter()`), never among the app's own, so it can't take the app's place.
+
+The option has the same name in `init()`, on the element, on every wrapper, on the headless
+`<Viewer>` and in `provideEmbedPdf()`.
+
 ## Checklist: adding a framework wrapper
 
 1. `packages/viewer/<framework>` — the name falls out of [`packages.md`](./packages.md)

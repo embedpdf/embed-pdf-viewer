@@ -1,7 +1,7 @@
 /**
- * The live props: `src`, `theme`, `locale`, `disable`, `readOnly` and `appState` change on a running viewer
- * without mounting a new one, a callback prop calls its latest function, and a changed prop of any
- * other key is ignored with one warning in development (`LiveProps.svelte`).
+ * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri` and `appState` change
+ * on a running viewer without mounting a new one, a callback prop calls its latest function, and a
+ * changed prop of any other key is ignored with one warning in development (`LiveProps.svelte`).
  * `live-props.test.ts` drives it.
  */
 import { EmbedPdfViewerElement } from '@embedpdf/viewer-svelte';
@@ -20,6 +20,8 @@ export interface LiveConfig {
   disable: string[];
   readOnly: boolean;
   appState: { approved: boolean };
+  /** Whether the page gives an `openUri`. */
+  opensLinks: boolean;
 }
 
 export interface LivePropsRecord {
@@ -33,6 +35,8 @@ export interface LivePropsRecord {
   readonly resized: string[];
   /** What `sync` connected, as `<tag> <document id>`: the tag of the connection it came from. */
   readonly connected: string[];
+  /** What `openUri` got, as `<tag> <address>`: the tag of the function it came from. */
+  readonly opened: string[];
   set(next: Partial<LiveConfig>): void;
   /** Give the viewer an `onpanelresize` that says `tag`. */
   setTag(tag: string): void;
@@ -46,6 +50,7 @@ const record = checkRecord<LivePropsRecord>({
   firstKernel: null,
   resized: [],
   connected: [],
+  opened: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

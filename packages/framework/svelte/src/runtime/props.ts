@@ -13,6 +13,7 @@ import type {
   InitialDocument,
   Kernel,
   LockedDocumentInfo,
+  OpenUri,
   ViewerPageSettings,
   ViewerSync,
 } from '@embedpdf/core';
@@ -67,11 +68,19 @@ export interface ViewerProps {
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
   page?: Partial<ViewerPageSettings>;
   /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. Written inline it is fine: each link calls the
+   * latest one. `openExternalUri` is the viewer's own way, for the links you leave to it. Left
+   * out or `null`: a new tab.
+   */
+  openUri?: OpenUri | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
-   * latest one.
+   * latest one. Left out or `null`: the browser's.
    */
-  fetch?: HostFetch;
+  fetch?: HostFetch | null;
   /** Shown while the viewer starts. */
   fallback?: Snippet;
   /** Shown when the viewer couldn't start, with why. Without it, a failed start shows nothing. */

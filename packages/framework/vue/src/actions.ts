@@ -2,12 +2,11 @@
  * @embedpdf/vue/actions: the Vue view of `@embedpdf/plugin-actions`, the
  * action engine's UI port.
  *
- * The plugin has no DOM: opening a website, printing and showing an alert are
- * this layer's job. `useActionsUiAdapter()` installs the browser's defaults
- * (the same sanitizer and `window.open` the link layer uses; print is the
- * browser's dialog), and you can replace any of them. Without it, actions
- * routed to the adapter (a website, a print) report a `no-adapter` diagnostic
- * instead of running.
+ * The plugin has no DOM: showing an alert and moving the view are this layer's
+ * job. `useActionsUiAdapter()` installs the browser's defaults, and your own
+ * handlers before them. Without it, an action that needs the UI reports a
+ * `no-adapter` diagnostic instead of running; a website still opens when the
+ * app gave the viewer an `openUri`.
  */
 
 // One line per feature: registration travels with the UI.
@@ -16,9 +15,11 @@ import { toValue, watch } from 'vue';
 import type { MaybeRefOrGetter } from 'vue';
 import { ActionsToken } from '@embedpdf/plugin-actions';
 import type { ActionsCapability, ActionUiAdapter } from '@embedpdf/plugin-actions';
+// The browser's defaults are a host's to install, behind the app's handlers.
+import { ActionsToken as ActionsHostToken } from '@embedpdf/plugin-actions/contract/host';
 import { StageToken } from '@embedpdf/plugin-stage/contract';
 import type { EventHook } from '@embedpdf/core';
-import { createDefaultActionsUiAdapter } from '@embedpdf/web';
+import { createDefaultActionsUiAdapter, latestActionsUiHandlers } from '@embedpdf/web';
 import { useCapability, useCapabilityEvent, useOptionalCapability } from './runtime/capabilities';
 import { settingsComposable } from './state';
 
@@ -43,25 +44,24 @@ export function useActionsEvent<Event>(
   useCapabilityEvent(ActionsToken, select, handler);
 }
 
-/** Your own handlers for any of the adapter's effects: `openUri`, `print`, `alert`, `goToPage`. */
+/** Your own handlers for any of the adapter's effects: `alert`, `goToPage`. */
 export type ActionsUiHandlers = Partial<ActionUiAdapter>;
 
 /**
- * Install the UI adapter for the action dispatcher of the document in scope,
- * for as long as the component lives. The defaults (which effects may show
- * themselves for which start, websites opened through `sanitizeExternalUri`,
- * the browser's print dialog and alert) are `@embedpdf/web`'s
- * `createDefaultActionsUiAdapter`, written once for every framework; this is
- * the Vue glue. `handlers` replace any of them, and can be a ref or a getter:
- * they are read each time an action needs them, so changing them never
- * reinstalls the adapter. The adapter is installed again only when the
- * document or its Stage changes. The `doc.print` permission is checked by the
- * plugin, before any handler runs.
+ * Install the UI for the action dispatcher of the document in scope, for as
+ * long as the component lives: `handlers`, and the browser's defaults behind
+ * them. The defaults (which effects may show themselves for which start, the
+ * browser's alert) are `@embedpdf/web`'s `createDefaultActionsUiAdapter`,
+ * written once for every framework; this is the Vue glue. `handlers` can be a
+ * ref or a getter: they are read each time an action needs them, so changing
+ * them never installs anything again. That happens only when the document or
+ * its Stage changes. The `doc.print` permission is checked by the plugin,
+ * before any handler runs.
  */
 export function useActionsUiAdapter(
   handlers?: MaybeRefOrGetter<ActionsUiHandlers | undefined>,
 ): void {
-  const actions = useOptionalCapability(ActionsToken);
+  const actions = useOptionalCapability(ActionsHostToken);
   const stage = useOptionalCapability(StageToken);
   // `sync`: installed in the same change that made the capability resolvable,
   // so no action between that change and the next render misses it.
@@ -69,11 +69,13 @@ export function useActionsUiAdapter(
     [actions, stage],
     ([current, view], _previous, onCleanup) => {
       if (!current) return;
-      const adapter: ActionUiAdapter = createDefaultActionsUiAdapter({
-        overrides: () => toValue(handlers),
-        goToPage: (pageIndex) => view?.goToPage(pageIndex),
-      });
-      onCleanup(current.setUiAdapter(adapter));
+      // The app's first: installing a UI can start the document's opening actions.
+      onCleanup(current.setUiAdapter(latestActionsUiHandlers(() => toValue(handlers))));
+      onCleanup(
+        current.setDefaultUiAdapter(
+          createDefaultActionsUiAdapter({ goToPage: (pageIndex) => view?.goToPage(pageIndex) }),
+        ),
+      );
     },
     { immediate: true, flush: 'sync' },
   );

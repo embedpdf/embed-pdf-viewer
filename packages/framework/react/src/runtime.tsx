@@ -10,9 +10,9 @@
 
 // One-line-per-feature: registration travels with the UI.
 export * from '@embedpdf/core';
-// What a page with a viewer needs from the browser: handing bytes to the user as a download,
-// an image to the clipboard, and a font the engine draws with, for text you draw yourself.
-export { copyImage, saveFile } from '@embedpdf/web';
+// What a page with a viewer needs from the browser: handing bytes to the user as a download, an
+// image to the clipboard, and opening a link the viewer's own way, inside an `openUri` of yours.
+export { copyImage, openExternalUri, saveFile } from '@embedpdf/web';
 // Download and print as commands, made with the browser's file download.
 export { documentCommands } from './command-lists';
 // The page context every layer draws through; its conversions are shared with every framework.
@@ -35,6 +35,7 @@ import {
 import {
   DocumentsToken,
   VIEWER_DEFAULTS,
+  createAppFunctionsFollower,
   createKernel,
   createSyncFollower,
   documentState,
@@ -59,6 +60,7 @@ import type {
   InitialDocument,
   Kernel,
   LockedDocumentInfo,
+  OpenUri,
   PageInfo,
   ViewerPageSettings,
   ViewerSettings,
@@ -68,7 +70,7 @@ import type {
 // PageContext seam stays stage-agnostic (it must also serve standalone PageView).
 import type { PageTransform } from '@embedpdf/core-geometry';
 import type { PageViewDemand } from '@embedpdf/plugin-render/contract';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import type { PageContext } from '@embedpdf/web';
 
 import { isDev } from './dev';
@@ -447,11 +449,19 @@ export interface ViewerProps {
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
   page?: Partial<ViewerPageSettings>;
   /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. Written inline it is fine: each link calls the
+   * latest one. `openExternalUri` is the viewer's own way, for the links you leave to it. Left
+   * out or `null`: a new tab.
+   */
+  openUri?: OpenUri | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
-   * latest one.
+   * latest one. Left out or `null`: the browser's.
    */
-  fetch?: HostFetch;
+  fetch?: HostFetch | null;
   children?: React.ReactNode;
 }
 
@@ -505,7 +515,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     annotationNamePrefix,
     accent,
     page,
-    fetch: ownFetch,
+    openUri,
+    fetch,
     children,
   }: ViewerProps,
   ref,
@@ -515,6 +526,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   // that would silently drop every open document. Capture once, warn in dev.
   const initial = useRef({ engine, plugins, initialDocuments });
   const [followSync] = useState(createSyncFollower);
+  const [followFunctions] = useState(createAppFunctionsFollower);
   const latestSettings = useRef(VIEWER_DEFAULTS);
   const warned = useRef(false);
   if (isDev() && !warned.current) {
@@ -530,18 +542,17 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
 
   const [boot, setBoot] = useState<BootState>({ phase: 'booting', kernel: null });
   const onReadyRef = useRef(onReady);
-  const fetchRef = useRef(ownFetch);
   // A render can suspend or be discarded. Only publish its callbacks at commit, together
   // with the identity they belong to. This runs before boot and children's passive effects.
   const liveKernel = boot.phase === 'error' ? null : boot.kernel;
   useBrowserLayoutEffect(() => {
     onReadyRef.current = onReady;
-    fetchRef.current = ownFetch;
     latestSettings.current = viewerSettingsOf({
       identity,
       scope,
       sync: followSync(sync),
       annotationNamePrefix,
+      ...followFunctions({ openUri, fetch }),
       accent,
       page,
     });
@@ -573,11 +584,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
         clock: browserClock(),
         printer: browserPrinter(),
         measurer: browserTextMeasurer(),
-        fetch: (url, init) => {
-          // A plain call: the browser's own `fetch` refuses any other `this`.
-          const download = fetchRef.current ?? globalThis.fetch;
-          return download(url, init);
-        },
+        platform: browserPlatform(),
       });
     } catch (error) {
       setBoot({ phase: 'error', error }); // plan/graph errors surface, not throw mid-render

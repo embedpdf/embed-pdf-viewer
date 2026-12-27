@@ -1,6 +1,6 @@
 /**
- * The registration slots: every port a sibling or the embedder installs. One
- * owner: the slots live here; areas read them at call time (never captured),
+ * The registration slots: every port a sibling or the embedder installs, but
+ * the UI adapters (`ui.ts`). One owner: the slots live here; areas read them at call time (never captured),
  * and every disposer is identity-safe (it clears a slot only while the
  * registrant is still current). Executors are last-wins. No capability read
  * exposes a slot, so installing one wakes no reader.
@@ -8,7 +8,7 @@
 import type { Unsubscribe } from '@embedpdf/core';
 import type { PdfActionType } from '@embedpdf/engine-core/runtime';
 
-import type { ActionExecutor, ActionSubmitHandler, ActionUiAdapter } from '../contract';
+import type { ActionExecutor, ActionSubmitHandler } from '../contract';
 import type {
   ActionsHostCapability,
   AnnotationCommitSink,
@@ -27,7 +27,6 @@ export interface ActionPorts {
   formReader: FormReader | null;
   /** The form plugin's cursor, for `field.setFocus()`. */
   formFocus: FormFocus | null;
-  uiAdapter: ActionUiAdapter | null;
   /** Sink 1 of the submit chain (consent = installation). */
   submitHandler: ActionSubmitHandler | null;
   /** The form plugin's dataset resolver: the one door every submit resolves through. */
@@ -41,7 +40,6 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
     formCommitSink: null,
     formReader: null,
     formFocus: null,
-    uiAdapter: null,
     submitHandler: null,
     submitResolver: null,
   };

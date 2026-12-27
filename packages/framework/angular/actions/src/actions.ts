@@ -1,14 +1,13 @@
 /**
  * The actions plugin's service and features. The plugin runs a PDF's actions and has no DOM:
- * opening a website, printing and showing a script's alert are the app's job, through a UI
- * adapter. `withActionsUi()` installs the browser's defaults (a website opens in a new tab after
- * `sanitizeExternalUri`, printing opens the print dialog), and you can replace any of them.
- * Without it, an action that needs the adapter (a website, a print) is reported with a
- * `no-adapter` diagnostic instead of running.
+ * showing a script's alert and moving the view are the app's job. `withActionsUi()` installs the
+ * browser's defaults, and your own handlers before them. Without it, an action that needs the UI
+ * is reported with a `no-adapter` diagnostic instead of running; a website still opens when the
+ * config has an `openUri`.
  *
- * The defaults themselves (which effects may show for which start, the URI check, the browser
- * fallbacks) are `@embedpdf/web`'s `createDefaultActionsUiAdapter`, written once for every
- * framework; this file is the Angular glue.
+ * The defaults themselves (which effects may show for which start, the browser fallbacks) are
+ * `@embedpdf/web`'s `createDefaultActionsUiAdapter`, written once for every framework; this file
+ * is the Angular glue.
  */
 import { DestroyRef, inject, Injectable, untracked } from '@angular/core';
 import {
@@ -21,12 +20,16 @@ import {
 import {
   actionsPlugin,
   ActionsToken,
-  type ActionsCapability,
   type ActionsConfig,
   type ActionUiAdapter,
 } from '@embedpdf/plugin-actions';
+// The browser's defaults are a host's to install, behind the app's handlers.
+import {
+  ActionsToken as ActionsHostToken,
+  type ActionsHostCapability,
+} from '@embedpdf/plugin-actions/contract/host';
 import { StageToken, type StageCapability } from '@embedpdf/plugin-stage/contract';
-import { createDefaultActionsUiAdapter } from '@embedpdf/web';
+import { createDefaultActionsUiAdapter, latestActionsUiHandlers } from '@embedpdf/web';
 
 /**
  * The actions of the document in scope (`[epdfDocumentScope]`), else the active one:
@@ -69,13 +72,13 @@ export function withActions(config?: ActionsConfig): EmbedPdfFeature {
   return { plugins: [actionsPlugin(config)], services: [EpdfActions] };
 }
 
-/** Your own handlers for any of the adapter's effects: `openUri`, `print`, `alert`, `goToPage`. */
+/** Your own handlers for any of the adapter's effects: `alert`, `goToPage`. */
 export type ActionsUiHandlers = Partial<ActionUiAdapter>;
 
 /**
- * The UI adapter of the active document's actions: the browser's defaults, with `handlers` in
- * place of any of them. `handlers` may be a function, which runs once in an injection context,
- * so your handlers can use your services:
+ * The UI of the active document's actions: `handlers`, and the browser's defaults behind them.
+ * `handlers` may be a function, which runs once in an injection context, so your handlers can use
+ * your services:
  *
  *   withActionsUi(() => {
  *     const toasts = inject(Toasts);
@@ -104,13 +107,14 @@ function installActionsUi(handlers?: ActionsUiHandlers | (() => ActionsUiHandler
     );
     return;
   }
-  const overrides = typeof handlers === 'function' ? handlers() : handlers;
+  const given = typeof handlers === 'function' ? handlers() : handlers;
+  const own = latestActionsUiHandlers(() => given);
   const activeDocument = () => null;
-  const actions = new CapabilityBinding(host, () => ActionsToken, activeDocument).capability;
+  const actions = new CapabilityBinding(host, () => ActionsHostToken, activeDocument).capability;
   const stage = new CapabilityBinding(host, () => StageToken, activeDocument).capability;
 
   let installed: {
-    actions: ActionsCapability;
+    actions: ActionsHostCapability;
     stage: StageCapability | null;
     remove: () => void;
   } | null = null;
@@ -124,11 +128,16 @@ function installActionsUi(handlers?: ActionsUiHandlers | (() => ActionsUiHandler
       installed?.remove();
       installed = null;
       if (!current) return;
-      const adapter: ActionUiAdapter = createDefaultActionsUiAdapter({
-        overrides: () => overrides,
-        goToPage: (pageIndex) => view?.goToPage(pageIndex),
-      });
-      installed = { actions: current, stage: view, remove: current.setUiAdapter(adapter) };
+      // The app's first: installing a UI can start the document's opening actions.
+      const removeOwn = current.setUiAdapter(own);
+      const removeDefaults = current.setDefaultUiAdapter(
+        createDefaultActionsUiAdapter({ goToPage: (pageIndex) => view?.goToPage(pageIndex) }),
+      );
+      const remove = () => {
+        removeOwn();
+        removeDefaults();
+      };
+      installed = { actions: current, stage: view, remove };
     });
   const stop = host.subscribe(follow);
   follow();

@@ -45,6 +45,12 @@ export type {
   ViewerSync,
 } from '@embedpdf/react/runtime';
 
+// ── links ────────────────────────────────────────────────────────────────────
+// What the `openUri` config takes, and the viewer's own way to open one (a new tab), for the links
+// an app's `openUri` leaves to it.
+export { openExternalUri } from '@embedpdf/react/runtime';
+export type { AppContext, OpenUri } from '@embedpdf/react/runtime';
+
 // ── the viewer in code + the public capability tokens ────────────────────────
 // `get(name)` and `get(Token)` return each plugin's public lens verbatim —
 // capability types arrive through the token generics, so the plugin names and

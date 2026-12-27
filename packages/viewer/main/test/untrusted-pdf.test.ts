@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { bytesSource, linkAnnotation, pdfOf } from './helpers/pdf-of';
 import {
   dist,
   frames,
@@ -23,25 +24,6 @@ import {
 } from './helpers/viewer-host';
 
 const fixtures = resolve(dist, '../../../engine/main/test/fixtures');
-
-/** A PDF of `objects` (numbered from 1, the first one the catalog), with its cross-reference table. */
-function pdfOf(objects: readonly string[]): Uint8Array {
-  let body = '%PDF-1.7\n';
-  const offsets: number[] = [];
-  objects.forEach((object, index) => {
-    offsets.push(body.length);
-    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-  });
-  const xref = body.length;
-  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) body += `${String(offset).padStart(10, '0')} 00000 n \n`;
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new TextEncoder().encode(body);
-}
-
-/** One link annotation on the page, 20 pt tall, at `top` points from the page's bottom. */
-const link = (top: number, action: string) =>
-  `<< /Type /Annot /Subtype /Link /Rect [72 ${top} 320 ${top + 20}] /Border [0 0 0] /A ${action} >>`;
 
 const LINKS = [
   ['https://site.example.test/', '<< /S /URI /URI (https://site.example.test/) >>'],
@@ -69,12 +51,10 @@ const LINKS_PDF = pdfOf([
   `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]
      /Annots [${LINKS.map((_, index) => `${index + 4} 0 R`).join(' ')} ${LINKS.length + 4} 0 R]
      /AA << /O << /S /URI /URI (https://page-open.example.test/) >> >> >>`,
-  ...LINKS.map(([, action], index) => link(720 - index * 40, action)),
+  ...LINKS.map(([, action], index) => linkAnnotation(720 - index * 40, action)),
   `<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /Rect [72 400 320 420] /F 4
      /P 3 0 R /DA (/Helv 12 Tf 0 g) >>`,
 ]);
-
-const base64Of = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64');
 
 const page = (pdf: Uint8Array, extra = '') => `<!doctype html><html><head><meta charset="utf-8">
 <title>untrusted pdf</title>
@@ -91,7 +71,7 @@ const page = (pdf: Uint8Array, extra = '') => `<!doctype html><html><head><meta 
     window.opened.push(String(url));
     return null;
   };
-  const bytes = Uint8Array.from(atob('${base64Of(pdf)}'), (char) => char.charCodeAt(0));
+  const bytes = ${bytesSource(pdf)};
   window.element = EmbedPDF.init({
     target: '#viewer',
     src: bytes,

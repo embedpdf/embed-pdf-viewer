@@ -5,6 +5,9 @@
  * framework. Types are structural twins of `@embedpdf/plugin-actions`'
  * adapter contract (declared here so this package stays plugin-free, per
  * the layering law); assignability is checked where a binding installs it.
+ * A binding installs it as the actions plugin's default, behind the app's own
+ * handlers ({@link latestActionsUiHandlers}); the plugin then opens a URI
+ * through the kernel's platform, not through this adapter.
  *
  * A URI goes through `sanitizeExternalUri` before anything opens it: a
  * refused one is dropped here, also when an embedder override is there to
@@ -45,6 +48,9 @@ export interface DefaultActionsUiAdapterOptions {
    * Per-handler overrides. Pass a function for late binding (a binding's
    * mutable handlers ref) — it is consulted on every effect, so a fresh
    * closure never needs a reinstall.
+   * @deprecated Install the app's handlers as an adapter of their own
+   * (`setUiAdapter()`, with {@link latestActionsUiHandlers}), and this one as
+   * the default. An app's setting then goes before the browser's default.
    */
   overrides?: Partial<ActionsUiAdapterShape> | (() => Partial<ActionsUiAdapterShape> | undefined);
   /** Navigation default for script `this.pageNum = n` requests. */
@@ -86,3 +92,31 @@ export const createDefaultActionsUiAdapter = (
     },
   };
 };
+
+/**
+ * An app's handlers as an adapter that reads them at each call, so a hook whose handlers are new
+ * at every render installs once. A handler the app doesn't give now is missing from it too, so
+ * the actions plugin goes on to the app's settings and the browser's defaults.
+ */
+export function latestActionsUiHandlers(
+  handlersOf: () => Partial<ActionsUiAdapterShape> | undefined,
+): Partial<ActionsUiAdapterShape> {
+  return {
+    get openUri(): ActionsUiAdapterShape['openUri'] | undefined {
+      const handlers = handlersOf();
+      return handlers?.openUri && ((uri, options) => handlers.openUri!(uri, options));
+    },
+    get print(): ActionsUiAdapterShape['print'] | undefined {
+      const handlers = handlersOf();
+      return handlers?.print && ((options) => handlers.print!(options));
+    },
+    get alert(): ActionsUiAdapterShape['alert'] {
+      const handlers = handlersOf();
+      return handlers?.alert && ((message, options) => handlers.alert!(message, options));
+    },
+    get goToPage(): ActionsUiAdapterShape['goToPage'] {
+      const handlers = handlersOf();
+      return handlers?.goToPage && ((pageIndex, options) => handlers.goToPage!(pageIndex, options));
+    },
+  };
+}

@@ -29,6 +29,7 @@ import {
   createKernel,
   DocumentsToken,
   isLocalEngine,
+  PlatformToken,
   PluginError,
   shallowEqual,
   VIEWER_DEFAULTS,
@@ -47,7 +48,7 @@ import type {
   SettingsDeclaration,
   ViewerSettings,
 } from '@embedpdf/core';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import { Observable } from 'rxjs';
 import type { EmbedPdfConfig, EmbedPdfKernelConfig, EpdfViewerStatus } from './config';
 import { onServerError } from './errors';
@@ -56,11 +57,23 @@ import { EPDF_SETUP } from './tokens';
 
 /**
  * The viewer's settings as the config gives them (a setting left out is its default), the same
- * way every framework's viewer reads its props; what `resetSettings()` goes back to. A kernel
- * given has its own.
+ * way every framework's viewer reads its props; what `resetSettings()` goes back to. The app's
+ * functions run in `injector`'s context, so they may `inject()` its services. A kernel given has
+ * its own settings.
  */
-const registeredViewerSettings = (config: EmbedPdfConfig | EmbedPdfKernelConfig): ViewerSettings =>
-  viewerSettingsOf('kernel' in config ? {} : config);
+function registeredViewerSettings(
+  config: EmbedPdfConfig | EmbedPdfKernelConfig,
+  injector: Injector,
+): ViewerSettings {
+  if ('kernel' in config) return viewerSettingsOf({});
+  const { openUri, fetch } = config;
+  return viewerSettingsOf({
+    ...config,
+    openUri:
+      openUri && ((uri, context) => runInInjectionContext(injector, () => openUri(uri, context))),
+    fetch: fetch && ((url, init) => runInInjectionContext(injector, () => fetch(url, init))),
+  });
+}
 
 /**
  * Whether `kernel` has a plugin that provides `token`. A document plugin's token has its scope
@@ -116,9 +129,10 @@ export class EpdfKernelHost {
   private readonly statusState = signal<EpdfViewerStatus>('starting');
   private readonly errorState = signal<unknown>(null);
   private readonly listeners = new Set<() => void>();
+  private readonly registeredSettings = registeredViewerSettings(this.setup.config, this.injector);
   private readonly viewerSettingsBeforeStart = new SettingsBeforeStart<ViewerSettings>({
     defaults: VIEWER_DEFAULTS,
-    registered: registeredViewerSettings(this.setup.config),
+    registered: this.registeredSettings,
     whole: VIEWER_WHOLE_SETTINGS,
   });
   private readonly pluginSettings = new Map<
@@ -213,9 +227,9 @@ export class EpdfKernelHost {
     });
   }
 
-  /** Whether a plugin of this viewer provides `token` (the documents are always there). */
+  /** Whether a plugin of this viewer provides `token` (the documents and the platform are always there). */
   provides(token: CapabilityToken<unknown>): boolean {
-    if (token === DocumentsToken) return true;
+    if (token === DocumentsToken || token === PlatformToken) return true;
     return this.given ? kernelProvides(this.given, token) : this.pluginFor(token) !== null;
   }
 
@@ -356,11 +370,11 @@ export class EpdfKernelHost {
       kernel = createKernel({
         engine,
         plugins: [...this.plugins],
-        settings: registeredViewerSettings(config),
+        settings: this.registeredSettings,
         clock: browserClock(),
         printer: browserPrinter(),
         measurer: browserTextMeasurer(),
-        fetch: config.fetch,
+        platform: browserPlatform(),
       });
     } catch (error) {
       if (owned) void engine.destroy();

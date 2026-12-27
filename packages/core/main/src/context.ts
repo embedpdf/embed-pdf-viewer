@@ -16,6 +16,7 @@ import { createSerialQueue, type SerialQueue } from './serial-queue';
 import { cancellable } from './cancellable';
 import { findPage, pageOf } from './page-of';
 import { fieldPermissionDenied, permissionDenied, sessionAllows } from './permissions';
+import { PlatformToken } from './platform';
 import type { Settings, SettingsStore } from './settings';
 import type { SettleFlush } from './settle';
 import type { SliceLease, Store } from './store';
@@ -108,13 +109,14 @@ export interface ContextServices {
 
 /**
  * The tokens a plugin may resolve: its declared `requires` and `optional`, its
- * own token, and the always-available documents token. Resolving anything else
+ * own token, and the two every kernel has (the documents and the platform). Resolving anything else
  * is a lie in the dependency graph (the kernel cannot order or validate what it
  * does not know about), so in development it throws with the remedy.
  */
 function declaredTokens(plugin: AnyPlugin): Set<CapabilityToken<unknown>> {
   const declared = new Set<CapabilityToken<unknown>>([
     DocumentsToken,
+    PlatformToken,
     ...(plugin.requires ?? []),
     ...(plugin.optional ?? []),
   ]);

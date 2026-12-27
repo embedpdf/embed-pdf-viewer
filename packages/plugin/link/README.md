@@ -47,7 +47,8 @@ export function Reader() {
 ```
 
 - **A link to a page** goes there, to the exact spot and zoom the link names.
-- **A link to a website** opens in a new tab, after a safety check (see [Good to know](https://www.embedpdf.com/docs/headless/react/viewing/links#good-to-know)).
+- **A link to a website** opens in a new tab, after a safety check (see
+  [Which links never run](https://www.embedpdf.com/docs/headless/react/viewing/links#which-links-never-run)), or [your own way](https://www.embedpdf.com/docs/headless/react/viewing/links#open-websites-your-own-way).
 - **A link with a PDF action**, such as a button that resets a form, runs the action when the
   [actions plugin](https://www.embedpdf.com/docs/headless/react/documents/actions) is registered.
 

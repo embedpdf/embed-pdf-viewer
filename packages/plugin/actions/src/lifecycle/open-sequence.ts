@@ -13,17 +13,17 @@ import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
 import type {
   ActionContext,
   ActionDiagnostic,
-  ActionsCapability,
   ActionStepResult,
   ActionTriggerResult,
 } from '../contract';
 import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
+import type { ActionsHostCapability } from '../host-contract';
 import type { ActionsServices } from '../services';
 import type { ActionsPageLifecycle } from './page-lifecycle';
 
 export function createOpenSequence(
-  services: Pick<ActionsServices, 'events' | 'catalog' | 'queue' | 'ports' | 'settings'>,
+  services: Pick<ActionsServices, 'events' | 'catalog' | 'queue' | 'ui' | 'settings'>,
   { releaseBarrier, resetCascade }: Pick<ActionsPageLifecycle, 'releaseBarrier' | 'resetCascade'>,
   { runAndEmit }: DispatchCore,
 ) {
@@ -32,7 +32,7 @@ export function createOpenSequence(
   const mode = () => services.settings.get().openSequence;
   const { readDocumentActions } = services.catalog;
   const { enqueue } = services.queue;
-  const ports = services.ports.slots;
+  const { ui } = services;
   let openFired = false;
   let sawUserActivity = false;
 
@@ -113,7 +113,7 @@ export function createOpenSequence(
       releaseBarrier(false);
       return;
     }
-    if (!ports.uiAdapter && mode() !== 'headless' && !sawUserActivity) return;
+    if (!ui.isInstalled() && mode() !== 'headless' && !sawUserActivity) return;
     openFired = true;
     void enqueue(() => runOpenSequenceOp());
   };
@@ -143,16 +143,22 @@ export function createOpenSequence(
      *  the barrier for 'off', waits for an adapter or user activity for 'auto'. */
     arm: maybeFireOpenSequence,
     api: {
+      // An adapter arriving is the usual trigger of the open sequence.
       setUiAdapter: (adapter): Unsubscribe => {
-        ports.uiAdapter = adapter;
-        // An adapter arriving is the usual trigger of the open sequence.
-        if (adapter) maybeFireOpenSequence();
-        return () => {
-          // Identity-safe: never wipe a successor installed after us.
-          if (ports.uiAdapter === adapter) ports.uiAdapter = null;
-        };
+        if (!adapter) {
+          ui.clear();
+          return () => {};
+        }
+        const remove = ui.install(adapter);
+        maybeFireOpenSequence();
+        return remove;
       },
-    } satisfies Partial<ActionsCapability>,
+      setDefaultUiAdapter: (adapter): Unsubscribe => {
+        const remove = ui.installDefault(adapter);
+        maybeFireOpenSequence();
+        return remove;
+      },
+    } satisfies Partial<ActionsHostCapability>,
   };
 }
 export type ActionsOpenSequence = ReturnType<typeof createOpenSequence>;
