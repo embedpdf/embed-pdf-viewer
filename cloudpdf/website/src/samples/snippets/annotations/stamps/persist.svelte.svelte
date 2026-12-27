@@ -13,7 +13,8 @@
   const libraries = useStampLibraries();
 
   onMount(() => {
-    void restoreStampLibraries(stamp, store); // import every stored library
+    // Import every stored library. A browser can refuse its storage.
+    restoreStampLibraries(stamp, store).catch((error) => console.warn(error));
     return persistStampLibraries(stamp, store, { except: ['embedpdf-standard'] });
   });
 </script>

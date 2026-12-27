@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed } from 'vue';
 import { usePageList } from '@embedpdf/vue/runtime';
 import type { PageDestination, PageInfo } from '@embedpdf/vue/runtime';
 import { useStage, useStageState } from '@embedpdf/vue/stage';
@@ -8,44 +8,34 @@ const stage = useStage();
 const pages = usePageList();
 const { zoomLevel, currentPageIndex } = useStageState();
 
-// Destinations as a link, a bookmark or the document's opening view give them.
-const destinationsFor = (list: readonly PageInfo[]) => {
-  const pageAt = (index: number) => (list[index] ?? list[list.length - 1]).ref;
-  return [
+// A short table of contents. Each entry is a destination, as a bookmark or a link gives one.
+const contentsOf = (list: readonly PageInfo[]) =>
+  [
+    // The title in the top-left corner, at 100%.
+    { label: 'Title', destination: { kind: 'xyz', page: list[0].ref, x: 40, y: 120, zoom: 1 } },
+    // The quote, filling the view.
     {
-      label: 'xyz: page 3 at (72, 100), 200%',
-      destination: { kind: 'xyz', page: pageAt(2), x: 72, y: 100, zoom: 2 },
+      label: 'Quote',
+      destination: { kind: 'fitR', page: list[1].ref, x: 310, y: 473, width: 262, height: 123 },
     },
-    { label: 'fit: all of page 2', destination: { kind: 'fit', page: pageAt(1) } },
-    { label: 'fitH: page 1 from y = 300', destination: { kind: 'fitH', page: pageAt(0), y: 300 } },
-    {
-      label: 'fitR: a box on page 4',
-      destination: { kind: 'fitR', page: pageAt(3), x: 72, y: 420, width: 260, height: 160 },
-    },
+    // The page's full width, from the first row of the timeline.
+    { label: 'Timeline', destination: { kind: 'fitH', page: list[2].ref, y: 242 } },
+    // The whole page, since it's one diagram.
+    { label: 'Workflows', destination: { kind: 'fit', page: list[3].ref } },
   ] satisfies { label: string; destination: PageDestination }[];
-};
-const destinations = computed(() => destinationsFor(pages.value));
-
-// Open where the first destination points.
-watch(
-  pages,
-  (list) => {
-    if (list.length > 0) stage.goToDestination(destinationsFor(list)[0].destination);
-  },
-  { immediate: true },
-);
+const contents = computed(() => contentsOf(pages.value));
 </script>
 
 <template>
   <div class="toolbar">
     <button
-      v-for="{ label, destination } in destinations"
+      v-for="{ label, destination } in contents"
       :key="label"
       type="button"
       class="button"
       @click="stage.goToDestination(destination)"
     >
-      {{ label }}
+      {{ label }} <code>{{ destination.kind }}</code>
     </button>
     <output class="badge">
       page <strong>{{ currentPageIndex + 1 }}</strong> ·

@@ -1002,8 +1002,9 @@ export interface DocumentsCapability {
    * Open a document and make it the active one (unless `activate: false`). Its tab exists at
    * once; the promise resolves `{ document }` once it's ready, or locked with a password.
    * The document's own `scope` and `identity` replace the viewer's. Rejects with the reason it
-   * couldn't be opened (the tab then shows `error`), or `operation-cancelled` when it was closed
-   * or `signal` fired first.
+   * couldn't be opened (the tab then shows `error`), `conflict` when a document with its id is
+   * open, or `operation-cancelled` when it was closed or `signal` fired first. While a document
+   * with its id is still closing, it's `loading` until that close has finished.
    */
   open(source: OpenSource, options?: OpenDocumentOptions): Promise<OpenDocumentResult>;
   /**
@@ -1046,7 +1047,10 @@ export interface DocumentsCapability {
    * again; `invalid-input` for a document that isn't locked.
    */
   unlock(id: string, options: UnlockOptions): Promise<void>;
-  /** Close a document and free its memory; the next one becomes active. Closing one still opening cancels it. */
+  /**
+   * Close a document and free its memory; the next one becomes active. Closing one still
+   * opening cancels it. Its id can be opened again at once.
+   */
   close(id: string): Promise<void>;
   /** Close every document. */
   closeAll(): Promise<void>;

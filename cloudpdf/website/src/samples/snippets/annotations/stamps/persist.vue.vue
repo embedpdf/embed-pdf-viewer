@@ -15,7 +15,8 @@ const libraries = useStampLibraries();
 let stop: (() => void) | undefined;
 
 onMounted(() => {
-  void restoreStampLibraries(stamp, store); // import every stored library
+  // Import every stored library. A browser can refuse its storage.
+  restoreStampLibraries(stamp, store).catch((error) => console.warn(error));
   stop = persistStampLibraries(stamp, store, { except: ['embedpdf-standard'] });
 });
 onUnmounted(() => stop?.());

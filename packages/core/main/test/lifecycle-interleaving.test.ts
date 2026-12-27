@@ -321,7 +321,7 @@ describe('interleaving: transactional open (publish-last)', () => {
     await openFirst;
 
     const open = kernel.documents.open(() => Promise.resolve(bytesInput('dup')));
-    await expect(open).rejects.toThrow(/duplicate document id/);
+    await expect(open).rejects.toThrow(/already open/);
     expect(kernel.documents.get('dup')!.status).toBe('ready'); // original untouched
     expect(first.close).not.toHaveBeenCalled();
     // The ticket slot parked as error — closable, like any failed open.
