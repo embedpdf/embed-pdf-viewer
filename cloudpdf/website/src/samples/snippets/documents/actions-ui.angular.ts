@@ -1,21 +1,20 @@
 import { Component, inject } from '@angular/core';
 import { provideEmbedPdf } from '@embedpdf/angular/runtime';
-import { withActions, withActionsUi } from '@embedpdf/angular/actions';
+import { withActions } from '@embedpdf/angular/actions';
 import { engine } from './pdf';
-import { Toasts } from './toasts';
+import { Messages } from './messages';
 
 @Component({
   selector: 'app-contract-viewer',
   providers: [
     provideEmbedPdf(
-      { engine },
+      {
+        engine,
+        // Called in an injection context, so it can use your services
+        alert: (message) => inject(Messages).add(message),
+      },
       /* … */
       withActions(),
-      // Runs in an injection context, so your handlers can use your services
-      withActionsUi(() => {
-        const toasts = inject(Toasts);
-        return { alert: (message) => toasts.show(message) };
-      }),
     ),
   ],
   template: `<!-- your viewer -->`,

@@ -7,7 +7,6 @@ import { interactionPlugin } from '@embedpdf/vue/interaction';
 import { actionsPlugin } from '@embedpdf/vue/actions';
 import { LinkLayer, linkPlugin } from '@embedpdf/vue/link';
 import { localEngine } from '@embedpdf/engine';
-import BrowserActions from './BrowserActions.vue';
 import LinkList from './LinkList.vue';
 
 import '../list.css';
@@ -26,7 +25,6 @@ const links = async (): Promise<OpenInput> => {
   <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: links }]">
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
-      <BrowserActions />
       <div class="layout">
         <LinkList />
         <Stage class="stage">

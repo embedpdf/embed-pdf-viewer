@@ -4,10 +4,15 @@
   import {
     useActions,
     useActionsEvent,
-    useActionsUiAdapter,
     type ActionContext,
     type PdfActionTree,
   } from '@embedpdf/svelte/actions';
+
+  interface Props {
+    output: { kind: 'alert' | 'error'; text: string }[];
+    show: (kind: 'alert' | 'error', text: string) => void;
+  }
+  let { output, show }: Props = $props();
 
   // A JavaScript action, as a PDF carries it behind a button or a link.
   const script = (code: string): PdfActionTree => ({
@@ -25,13 +30,6 @@
 
   const actions = useActions();
   let code = $state(GREETING);
-  let output = $state<Array<{ kind: 'alert' | 'error'; text: string }>>([]);
-  const show = (kind: 'alert' | 'error', text: string) => {
-    output = [{ kind, text }, ...output].slice(0, 5);
-  };
-
-  // A script's alert goes to your UI adapter: here, a line below the script.
-  useActionsUiAdapter({ alert: (message) => show('alert', message) });
   useActionsEvent(
     (capability) => capability.onScriptFailed,
     ({ error }) => show('error', error.message),

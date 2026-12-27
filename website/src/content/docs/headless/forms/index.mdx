@@ -124,6 +124,23 @@ image field as its picture: it never signs it. An armed mark
 [clicked on the field](forms/signatures#let-people-click-to-sign) goes in the same way. Without
 the signature plugin, the press does nothing, and your own UI calls `setButtonImage()`.
 
+## Submit a form
+
+A PDF form can have a Submit button, and a script in the PDF can submit too. The viewer sends nothing
+by itself: with the [actions plugin](documents/actions) registered, it gives your app the answers, and
+you send them where you want:
+
+<Snippet name="forms/submitted" />
+
+`entries` holds the answers the PDF asks for, each a field's full `name` and its value, as they were
+when the user submitted. `url`, `method` and `format` say where and how the PDF would send them.
+
+**Don't send the answers to `url` without checking it.** Whoever made the PDF wrote that address, so
+it can be anyone's. Send them to your own server, or compare `url` with the addresses you allow.
+
+A submit counts only when the user clicked, or started the script that submits. Whether every
+required field is filled in is yours to check, with [`validate()`](#check-required-fields).
+
 ## Check required fields
 
 A form marks some fields as required. Check them before you submit or download:
@@ -650,6 +667,7 @@ The colors are what the viewer draws around fields; a field's own colors are sav
 | :--------------------- | :------------------------------------------------------------------------ | :---------------- |
 | `onValueChanged`       | A field's value changed                                                   | `field`, `origin` |
 | `onValidationRejected` | The form's validation refused a value                                     | `field`, `issues` |
+| `onSubmitted`          | The user submitted the form, with a button or a script in the PDF         | `entries`, `url`, `method`, `format` |
 | `onFocusChanged`       | The cursor moved into a field, to another one, or out of the fields       | `field`, `widget` |
 | `onResynced`           | The whole form was read, as when it opens, after `refresh()` or a repair  | `snapshot`        |
 | `onGroupsChanged`      | `setGroups()` changed who the document's groups are                       | `groups`          |
