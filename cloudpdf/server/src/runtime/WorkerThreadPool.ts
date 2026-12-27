@@ -354,7 +354,10 @@ export class WorkerThreadPool implements EnginePool {
     try {
       return await this.dispatchToSlot(slot, build, signal);
     } catch (err) {
-      this.releaseBinding(slot, docId);
+      // The worker can't stop an open part way, so the document of a caller
+      // that aborted may be open there: the binding goes once it is closed.
+      if (err instanceof AbortError) await this.close(docId).catch(() => undefined);
+      else this.releaseBinding(slot, docId);
       throw err;
     }
   }

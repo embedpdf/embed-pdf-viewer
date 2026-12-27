@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { wirePack, type WorkerJobId } from '@embedpdf/engine-core/runtime';
+import { AbortError, wirePack, type WorkerJobId } from '@embedpdf/engine-core/runtime';
 import { WorkerThreadPool } from '../src/runtime/WorkerThreadPool';
 
 const STUB_ENTRY = new URL('./_helpers/stub-worker-entry.cjs', import.meta.url);
@@ -135,5 +135,20 @@ describe('WorkerThreadPool sticky-by-base_sha', () => {
     ).rejects.toThrow();
     expect(p.inspect()[0]!.docIds).toEqual([]);
     expect(p.inspect()[0]!.baseShas).toEqual([]);
+  });
+
+  test('an aborted open leaves no document open in the worker', async () => {
+    const p = await newPool({ size: 1 });
+    const caller = new AbortController();
+    const opening = p.runOpen('left', 'f'.repeat(64), openBuild('left'), caller.signal);
+    caller.abort();
+    await expect(opening).rejects.toThrow(AbortError);
+    expect(p.inspect()[0]).toMatchObject({ docIds: [], baseShas: [] });
+
+    // Asked of the worker itself: the pool no longer routes this id to it.
+    const read = p.runAdHoc(undefined, (jobId) =>
+      wirePack({ kind: 'metadata.read', effect: 'read', jobId, docId: 'left' }),
+    );
+    await expect(read).rejects.toThrow(/not open/);
   });
 });
