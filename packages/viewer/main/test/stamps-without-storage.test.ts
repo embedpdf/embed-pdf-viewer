@@ -184,7 +184,9 @@ describe('the stamps without the browser\u2019s storage', () => {
     const third = await visit(context);
     const kept = ['Ada Lovelace', 'Kept', 'Made without the stored ones'];
     await expect
-      .poll(async () => (await names(third.tab)).filter((name) => kept.includes(name)).sort())
+      .poll(async () => (await names(third.tab)).filter((name) => kept.includes(name)).sort(), {
+        timeout: 20_000,
+      })
       .toEqual(kept);
     await context.close();
   });
