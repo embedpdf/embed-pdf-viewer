@@ -355,7 +355,7 @@ interface DocumentSession extends SessionRef {
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;
-  /** The document that had this id and was still closing when this one took it ({@link claimId}). */
+  /** The document that had this id before, until its close has finished ({@link claimId}). */
   waitsFor: DocumentSession | null;
   /** In-flight open/unlock — close() cancels, then joins this before disposing,
    *  so "close resolved" means "no producer is still acquiring resources". */
@@ -679,16 +679,17 @@ export function createKernel(config: {
     sessions.set(id, session);
     if (!holder) return;
     session.waitsFor = holder;
+    // Let go of the holder as soon as it has closed: its bytes are free to go.
+    const closing = holder.close().then(() => {
+      session.waitsFor = null;
+    });
     // The session's own close ends after that one, so the next to take the id waits for both.
-    // It keeps the wait, not the holder: a closed document's bytes are free to go.
-    const closing = holder.close();
     session.scope.defer(() => closing);
   }
 
-  async function waitForClose(session: DocumentSession, holder: DocumentSession): Promise<void> {
-    await engineCall(session, holder.close());
-    session.waitsFor = null;
-  }
+  /** Wait for the close of the document that had the id. Closing the session ends the wait at once. */
+  const waitForClose = (session: DocumentSession, holder: DocumentSession): Promise<void> =>
+    engineCall(session, holder.close());
 
   /** One transition at a time per session (open, then possibly unlock). */
   function beginOperation<T>(session: DocumentSession, run: () => Promise<T>): Promise<T> {
@@ -1771,7 +1772,9 @@ export function createKernel(config: {
         }
         // 3. Real failure: Rollback (scope releases exactly what was acquired,
         //    however far we got), then park the tab as `error` — closable, and
-        //    reopenable after close. The document was never `ready`.
+        //    reopenable after close. The document was never `ready`. A download can
+        //    fail before the last close has finished, and a retry opens at once.
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
         await session.scope.destroy();
         checkpoint(session);
         session.phase = 'error';

@@ -67,6 +67,16 @@ const weakly = (target: object): { deref(): object | undefined } =>
     }
   ).WeakRef(target);
 
+/** Wait until nothing holds the object any more. */
+const isFreed = async (target: { deref(): object | undefined }) => {
+  setFlagsFromString('--expose-gc');
+  const collectGarbage = runInNewContext('gc') as () => void;
+  await vi.waitFor(() => {
+    collectGarbage();
+    expect(target.deref() === undefined).toBe(true);
+  });
+};
+
 const boot = (engine: Engine) => {
   const report = vi.fn();
   const kernel = createKernel({ engine, plugins: [], report });
@@ -394,8 +404,6 @@ describe('a closed document whose id another one has', () => {
   });
 
   it('is freed from memory while the new one is open', async () => {
-    setFlagsFromString('--expose-gc');
-    const collectGarbage = runInNewContext('gc') as () => void;
     const { documents } = boot(strictEngine().engine);
     // In a function of its own, so nothing in this test holds the bytes.
     const openLarge = async () => {
@@ -407,11 +415,67 @@ describe('a closed document whose id another one has', () => {
 
     void documents.close('a');
     await documents.open(bytesInput('a'));
-    await vi.waitFor(() => {
-      collectGarbage();
-      expect(bytes.deref() === undefined).toBe(true);
-    });
+    await isFreed(bytes);
     expect(tabs(documents)).toEqual(['a ready']);
+  });
+});
+
+describe('a URL opened under the id of a document that is still closing', () => {
+  /** Closes `a` and opens a URL as `a`, whose first download fails when `download` opens. */
+  const replaceWithUrl = async (slowClose?: Promise<void>) => {
+    const download = gate();
+    const answers = [
+      () => download.promise.then(() => new Response(null, { status: 403 })),
+      async () => new Response('%PDF-1.7'),
+    ];
+    const { documents } = createKernel({
+      engine: strictEngine({ slowClose }).engine,
+      plugins: [],
+      fetch: () => answers.shift()!(),
+    });
+    const input = { ...bytesInput('a'), bytes: new Uint8Array(1_000_000) };
+    await documents.open(input);
+    const closing = documents.close('a');
+    const reopened = documents.open({ kind: 'url', id: 'a', url: '/a.pdf' });
+    reopened.catch(() => {});
+    return { documents, download, closing, reopened, bytes: weakly(input.bytes) };
+  };
+
+  it('frees the closed document while the download still runs', async () => {
+    const { documents, download, closing, reopened, bytes } = await replaceWithUrl();
+    await closing;
+    await isFreed(bytes);
+    expect(tabs(documents)).toEqual(['a loading']);
+    download.open();
+    await expect(reopened).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(tabs(documents)).toEqual(['a error']);
+  });
+
+  it('shows a failed download when the old one has closed, so a retry can open', async () => {
+    const slow = gate();
+    const { documents, download, reopened } = await replaceWithUrl(slow.promise);
+    download.open();
+    await settle();
+    expect(tabs(documents)).toEqual(['a loading']);
+    slow.open();
+    await expect(reopened).rejects.toMatchObject({ code: 'permission-denied' });
+    await documents.retry('a');
+    expect(tabs(documents)).toEqual(['a ready']);
+  });
+
+  it('cancels at once when it is closed after its download failed', async () => {
+    const slow = gate();
+    const { documents, download, closing, reopened } = await replaceWithUrl(slow.promise);
+    download.open();
+    await settle();
+
+    let closed = false;
+    const close = documents.close('a').then(() => (closed = true));
+    await expect(reopened).rejects.toMatchObject({ code: 'operation-cancelled' });
+    expect(closed).toBe(false);
+    slow.open();
+    await Promise.all([closing, close]);
+    expect(tabs(documents)).toEqual([]);
   });
 });
 
