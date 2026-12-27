@@ -152,9 +152,36 @@ export function createDocumentEvents(
     }
   };
 
+  /** One queue operation of a save, with one script budget for all it runs. */
+  const inSaveTurn = <T>(
+    body: (diagnose: (diagnostic: ActionDiagnostic) => void) => Promise<T>,
+  ): Promise<T> =>
+    enqueue(() => {
+      budget.scriptNodes = 0;
+      return body((diagnostic) => reportDiagnostic(diagnostic, { source: { kind: 'document' } }));
+    });
+
+  /**
+   * The two halves of a save (`documents.save()`), each a queue operation of its own: /WS with
+   * the read, so what it changes is in the bytes, and /DS once the file is saved. What saves the
+   * file runs between them, outside the queue: the document's links and buttons work while a
+   * large file uploads, and the app may read the document again.
+   */
+  const readForSave = <T>(read: () => Promise<T>): Promise<T> =>
+    inSaveTurn(async (diagnose) => {
+      await runDocEventTreeSafe('will-save', diagnose);
+      return read();
+    });
+  const didSave = (): Promise<void> =>
+    inSaveTurn(async (diagnose) => {
+      await runDocEventTreeSafe('did-save', diagnose);
+    });
+
   return {
     runDocumentEventOp,
     firePrintThroughAdapter,
+    readForSave,
+    didSave,
     api: {
       runDocumentVerb: <T>(
         verb: 'save' | 'print',

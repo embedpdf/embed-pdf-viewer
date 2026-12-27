@@ -86,6 +86,7 @@ export class EpdfDocuments extends pluginService({
     'swap',
     'download',
     'downloadLayer',
+    'save',
     'preparePrint',
     'print',
     'getPrintQuality',

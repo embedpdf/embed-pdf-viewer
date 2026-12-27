@@ -1,6 +1,11 @@
 <!-- The viewer with live props the test changes through the page's record. -->
 <script lang="ts">
-  import { PDFViewer, clientSync, type PanelResizeEvent } from '@embedpdf/viewer-svelte';
+  import {
+    PDFViewer,
+    clientSync,
+    type HostPrinter,
+    type PanelResizeEvent,
+  } from '@embedpdf/viewer-svelte';
   import type { LiveConfig, LivePropsRecord } from './live-props';
 
   let { record }: { record: LivePropsRecord } = $props();
@@ -14,10 +19,11 @@
     readOnly: false,
     appState: { approved: false },
     opensLinks: false,
+    saves: false,
   });
-  /** The viewer's own props: `opensLinks` is the page's. */
+  /** The viewer's own props: `opensLinks` and `saves` are the page's. */
   const live = $derived.by(() => {
-    const { opensLinks: _opensLinks, ...rest } = page;
+    const { opensLinks: _opensLinks, saves: _saves, ...rest } = page;
     return rest;
   });
   let tag = $state('first');
@@ -39,6 +45,17 @@
 
   /** A new function for each tag: each link calls the latest one. */
   const openUriAs = (said: string) => (uri: string) => record.opened.push(`${said} ${uri}`);
+
+  /** A new function for each tag: each save calls the latest one. */
+  const saveFileAs = (said: string) => (file: File) => record.saved.push(`${said} ${file.name}`);
+
+  /** A new printer for each tag: each print uses the latest one. */
+  const printerAs = (said: string): HostPrinter => ({
+    stage: async (_sheets, { name }) => ({
+      print: async () => void record.saved.push(`${said} print ${name}`),
+      destroy: () => {},
+    }),
+  });
 </script>
 
 <!-- A new `commands` array whenever `label` changes: read once, so its change is ignored, with a
@@ -47,6 +64,8 @@
   {...live}
   sync={syncAs(tag)}
   openUri={page.opensLinks ? openUriAs(tag) : undefined}
+  saveFile={page.saves ? saveFileAs(tag) : undefined}
+  printer={page.saves ? printerAs(tag) : undefined}
   commands={[
     { id: 'acme:hello', label, run: () => {} },
     {

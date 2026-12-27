@@ -15,8 +15,9 @@ import {
   type PageEditCapability,
   type PagePosition,
 } from '@embedpdf/react/page-edit';
-import { DocumentsToken, type PageRef } from '@embedpdf/react/runtime';
-import { pickFile, saveFile } from '@embedpdf/web';
+import { DocumentsToken, PlatformToken, type PageRef } from '@embedpdf/react/runtime';
+import { pickFile } from '@embedpdf/web';
+import { fileOf } from './file-of';
 
 import { isPdfFile } from './open-files';
 
@@ -194,7 +195,8 @@ export const pageCommands: CommandDefinition[] = [
       const pageEdit = pageEditOf(commandContext);
       if (!pageEdit || selected.length === 0) return;
       const bytes = await pageEdit.extract(selected);
-      saveFile(bytes, extractNameOf(commandContext), PDF_TYPE);
+      const file = fileOf(bytes, extractNameOf(commandContext), PDF_TYPE);
+      await commandContext.get(PlatformToken).saveFile(file, { purpose: 'page:extract' });
     },
   },
   {

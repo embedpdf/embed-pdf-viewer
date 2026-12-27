@@ -178,6 +178,8 @@ describe('viewerSettingsOf', () => {
       sync: null,
       annotationNamePrefix: null,
       openUri: null,
+      saveFile: null,
+      printer: null,
       fetch: null,
       accent: '#ff0000',
       page: { background: VIEWER_DEFAULTS.page.background, shadow: 'none' },

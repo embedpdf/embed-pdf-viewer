@@ -10,7 +10,7 @@ import { viewerWith } from '../fixtures/viewer';
 
 /**
  * The functions an app gives the `<Viewer>` in place of the viewer's own way (`openUri`,
- * `fetch`): followed as props are, without a change at each update, and before the browser's
+ * `saveFile`, `printer`, `fetch`): followed as props are, without a change at each update, and before the browser's
  * defaults that `useActionsUiAdapter()` installs.
  */
 
@@ -18,11 +18,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('<Viewer openUri fetch>', () => {
+describe('<Viewer openUri saveFile printer fetch>', () => {
   it('calls the latest one, and an update that brings new ones changes nothing', async () => {
     const opened: string[] = [];
     const inline = (update: number) => ({
       openUri: (uri: string) => opened.push(`${update} ${uri}`),
+      saveFile: (file: File) => opened.push(`${update} ${file.name}`),
+      printer: {
+        stage: async () => {
+          opened.push(`${update} print`);
+          return { print: async () => {}, destroy: () => {} };
+        },
+      },
       fetch: async () => new Response(`file ${update}`),
     });
     const nothing = { probes: [] };
@@ -32,8 +39,11 @@ describe('<Viewer openUri fetch>', () => {
     for (let update = 1; update <= 100; update += 1) await view.rerender(inline(update));
 
     expect(changes).toBe(0);
-    kernel.capability(PlatformToken).openUri('https://example.com/');
-    expect(opened).toEqual(['100 https://example.com/']);
+    const platform = kernel.capability(PlatformToken);
+    platform.openUri('https://example.com/');
+    await platform.saveFile(new File([], 'a.pdf'), { purpose: 'page:extract' });
+    await kernel.getSettings().printer!.stage([], { name: 'a' });
+    expect(opened).toEqual(['100 https://example.com/', '100 a.pdf', '100 print']);
     const download = kernel.getSettings().fetch!;
     const { signal } = new AbortController();
     const file = await (await download('https://example.com/a.pdf', { signal })).arrayBuffer();
@@ -59,6 +69,24 @@ describe('<Viewer openUri fetch>', () => {
     platform.openUri('https://example.com/');
     expect(open).toHaveBeenCalledTimes(2);
     expect(openUri).toHaveBeenCalledTimes(1);
+  });
+
+  it('saves the document with the app’s saveFile, and downloads it without one', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const saveFile = vi.fn();
+    const { kernel, view } = await viewerWith([], Probes, { probes: [] }, undefined, { saveFile });
+    await kernel.documents.open(bytesInput('doc'), { name: 'Contract' });
+    expect(await kernel.documents.save()).toEqual({ status: 'saved' });
+    expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'Contract.pdf' }), {
+      documentId: 'doc',
+      purpose: 'document:download',
+    });
+    expect(click).not.toHaveBeenCalled();
+
+    await view.rerender({ saveFile: undefined });
+    expect(await kernel.documents.save()).toEqual({ status: 'saved' });
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(saveFile).toHaveBeenCalledTimes(1);
   });
 });
 

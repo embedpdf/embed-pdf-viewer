@@ -1,3 +1,4 @@
+import { printerNow } from './app-functions';
 import { createBurstGate } from './bursts';
 import { createDocumentChanges } from './changes';
 import { createPageView, layoutFromEvent, NO_PENDING_PAGES, type PageView } from './page-view';
@@ -7,6 +8,8 @@ import { createStore } from './store';
 import {
   createPluginContext,
   markConnected,
+  readWrapped,
+  runSaveFollowUps,
   runWrapped,
   sliceKey,
   type ContextServices,
@@ -75,9 +78,17 @@ import {
   type UnlockOptions,
   type UrlSource,
   type RetryOptions,
+  type SaveOptions,
   type GrantOpenRequest,
 } from './types';
-import { createPlatform, PlatformToken, type HostPlatform } from './platform';
+import {
+  createPlatform,
+  handOver,
+  PlatformToken,
+  saverOf,
+  type HostPlatform,
+  type SaveFileResult,
+} from './platform';
 import { VIEWER_DEFAULTS, VIEWER_WHOLE_SETTINGS, type ViewerSettings } from './viewer-settings';
 import {
   CONTINUOUS_RENDER_POLICY,
@@ -92,6 +103,7 @@ import {
   type EngineRenderPolicy,
   type PageLayout,
   type PageRef,
+  type PdfSaveMode,
   type PrintDpi,
 } from '@embedpdf/engine-core/runtime';
 
@@ -289,6 +301,22 @@ const PRINT_HIGH: Extract<PrintQuality, { kind: 'images' }> = Object.freeze({
 });
 const PRINT_PDF: PrintQuality = Object.freeze({ kind: 'pdf' });
 
+/** The PDF as the engine writes it, with every change. */
+const readPdf =
+  (mode: PdfSaveMode | undefined) =>
+  (handle: DocumentHandle): Promise<Uint8Array> =>
+    handle.download(mode !== undefined ? { mode } : undefined);
+
+/** Whether `error` says that the user, or the caller's signal, cancelled: an `AbortError`. */
+const isCancel = (error: unknown): boolean =>
+  toPluginError('documents', error).code === 'operation-cancelled';
+
+/** A saved document's file name: the document's name, ending in `.pdf`. */
+function pdfNameOf(name: string | null | undefined): string {
+  if (!name) return 'document.pdf';
+  return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
+}
+
 /** One print being staged: the document, its pages, what prints beside them, the job's name. */
 interface PrintJob {
   readonly handle: DocumentHandle;
@@ -310,6 +338,7 @@ const documentsInScope = (
   get: (id = documentId) => documents.get(id),
   download: (id = documentId, options) => documents.download(id, options),
   downloadLayer: (id = documentId, options) => documents.downloadLayer(id, options),
+  save: (id = documentId, options) => documents.save(id, options),
   canDownload: (id = documentId) => documents.canDownload(id),
   preparePrint: (id = documentId, options) => documents.preparePrint(id, options),
   print: (id = documentId, options) => documents.print(id, options),
@@ -375,6 +404,10 @@ interface DocumentSession extends SessionRef {
   finishing: Promise<void> | null;
   /** The end of what the close waits for (`SYNC_CLOSE_WAIT_MS`), from its first wait on. */
   closeWait: { readonly signal: AbortSignal; cancel(): void } | null;
+  /** The last save of the document that began, settled once it ended: the next one waits for it. */
+  lastSave: Promise<void>;
+  /** Whether a save has given the file to who saves it, and waits for the end of that. */
+  handingOver: boolean;
   /** How many changes the document has had since it opened: a download that read them all clears `hasUnsavedChanges`. */
   changeCount: number;
   /**
@@ -421,8 +454,9 @@ export function createKernel(config: {
    */
   clock?: HostClock;
   /**
-   * The host's print dialog: where `documents.print()` sends the pages. A browser passes
-   * `browserPrinter()` from `@embedpdf/web`. Without one, nothing prints (`canPrint()` is false).
+   * The host's print dialog: where `documents.print()` sends the pages when the app's settings
+   * give no `printer` of their own. A browser passes `browserPrinter()` from `@embedpdf/web`.
+   * Without either, nothing prints (`canPrint()` is false).
    */
   printer?: HostPrinter;
   /**
@@ -438,8 +472,9 @@ export function createKernel(config: {
   fetch?: HostFetch;
   /**
    * The host's way out of the viewer: which addresses in a document may open, and how one opens
-   * where the app's settings give no `openUri`. A browser passes `browserPlatform()` from
-   * `@embedpdf/web`. Without one no address opens, also not with the app's `openUri`.
+   * and a file saves where the app's settings give no `openUri` and no `saveFile`. A browser
+   * passes `browserPlatform()` from `@embedpdf/web`. Without one no address opens, also not with
+   * the app's `openUri`, and only the app's `saveFile` saves.
    */
   platform?: HostPlatform;
 }): Kernel {
@@ -603,6 +638,9 @@ export function createKernel(config: {
       leases: new Map(),
       settleFlushes: new Set(),
       downloadWraps: [],
+      saveFollowUps: [],
+      lastSave: Promise.resolve(),
+      handingOver: false,
       printWraps: [],
       changes,
       pageView: createPageView({ changes, report }),
@@ -981,11 +1019,41 @@ export function createKernel(config: {
   };
 
   /**
-   * Read the document's file, with everything the user sees: refuse without `doc.download`, let
-   * it settle (what its plugins held back is sent and answered, settle.ts), then read it inside
-   * every `aroundDownload` wrap (the document's own save actions). A read that saw every change
-   * the document had clears `hasUnsavedChanges`; a change during the read, or after it (a
-   * did-save script), keeps it. Closing the document, or `signal`, cancels it.
+   * Read the document's file, with everything the user sees: let it settle (what its plugins
+   * held back is sent and answered, settle.ts), then read it inside every `aroundDownload` wrap
+   * (the document's own save actions). `changesRead` is the change count the bytes have: while
+   * it's still the document's, nothing changed since. Closing the document, or `signal`, cancels
+   * it.
+   */
+  async function readFile(
+    session: DocumentSession,
+    signal: AbortSignal | undefined,
+    verb: string,
+    read: (handle: DocumentHandle) => Promise<Uint8Array>,
+    { saving }: { readonly saving: boolean },
+  ): Promise<{ bytes: Uint8Array; changesRead: number }> {
+    await settle(session.settleFlushes, [signal, session.signal], report);
+    // The same document, even if another became active while it settled.
+    const handle = documentHandle(session.id);
+    if (!handle) throw new PluginError('not-ready', 'documents', `no open document to ${verb}`);
+    let changesRead = -1;
+    const bytes = await readWrapped(
+      session.downloadWraps,
+      () => {
+        changesRead = session.changeCount;
+        return cancellable('documents', signal, read(handle));
+      },
+      saving,
+    );
+    return { bytes, changesRead };
+  }
+
+  /**
+   * Read the document's file for whoever asked for its bytes: refused without `doc.download`. A
+   * read that saw every change the document had clears `hasUnsavedChanges`; a change during the
+   * read, or after it (a did-save script), keeps it. An app may read the file again inside its
+   * `saveFile`, to store only its layer: that read is part of the save, so whether the changes are
+   * saved, and the document's did-save action, wait for the end of it.
    */
   async function downloadFile(
     documentId: string | undefined,
@@ -1001,29 +1069,77 @@ export function createKernel(config: {
     const refusal = refuse?.(session.handle!);
     if (refusal) throw refusal;
     try {
-      await settle(session.settleFlushes, [signal, session.signal], report);
-      // The same document, even if another became active while it settled.
-      const handle = documentHandle(session.id);
-      if (!handle) throw new PluginError('not-ready', 'documents', `no open document to ${verb}`);
-      let readAt = -1;
-      const readFile = () => {
-        readAt = session.changeCount;
-        return cancellable('documents', signal, read(handle));
-      };
-      const bytes = await runWrapped(session.downloadWraps, readFile);
-      if (readAt === session.changeCount) setUnsavedChanges(session, false);
+      const saving = session.handingOver;
+      const { bytes, changesRead } = await readFile(session, signal, verb, read, { saving });
+      if (!saving && changesRead === session.changeCount) setUnsavedChanges(session, false);
       return bytes;
     } catch (error) {
       throw toPluginError('documents', error);
     }
   }
 
+  /**
+   * Save the document: read its file, give it to who saves it, and only once that worked run
+   * what follows a save (the document's did-save action) and clear `hasUnsavedChanges`. The
+   * hand-over is outside every `aroundDownload` wrap: an upload takes its time, and the
+   * document's links and buttons wait for whatever runs in one.
+   *
+   * One save at a time: an older file never lands on a newer one. Until the file is handed over,
+   * `signal` and closing the document stop the save; after that it is the saver's, and runs to
+   * its end.
+   */
+  async function saveDocument(
+    documentId: string | undefined,
+    { mode, signal, saveFile }: SaveOptions = {},
+  ): Promise<SaveFileResult> {
+    const session = readySession(documentId, 'save');
+    if (!allowsOn(session.id, 'doc.download')) {
+      throw permissionDenied('documents', 'doc.download', 'documents.save');
+    }
+    /** Who saves it, asked again once the file is there: the app may have changed its own. */
+    const saver = () =>
+      saverOf(config.platform, saveFile ?? viewerSettings.api.getSettings().saveFile);
+    saver(); // refuses before anything runs when nobody saves files
+    /** `task`, given up when the caller cancels or the document closes. */
+    const untilStopped = <T>(task: Promise<T>): Promise<T> =>
+      cancellable('documents', signal, cancellable('documents', session.signal, task));
+    const before = session.lastSave;
+    let ended!: () => void;
+    const thisSave = new Promise<void>((resolve) => (ended = resolve));
+    session.lastSave = before.then(() => thisSave);
+    try {
+      await untilStopped(before);
+      const { bytes, changesRead } = await untilStopped(
+        readFile(session, signal, 'save', readPdf(mode), { saving: true }),
+      );
+      const file = new File([bytes as Uint8Array<ArrayBuffer>], pdfNameOf(session.name), {
+        type: 'application/pdf',
+      });
+      session.handingOver = true;
+      const result = await handOver(saver(), file, {
+        documentId: session.id,
+        purpose: 'document:download',
+      }).finally(() => (session.handingOver = false));
+      if (result.status === 'saved' && !session.signal.aborted) {
+        await runSaveFollowUps(session.saveFollowUps, session.signal, report);
+        if (changesRead === session.changeCount) setUnsavedChanges(session, false);
+      }
+      return result;
+    } catch (error) {
+      throw toPluginError('documents', error);
+    } finally {
+      ended();
+    }
+  }
+
   // ── printing ─────────────────────────────────────────────────────────────
 
-  const printer = config.printer ?? null;
+  /** Where prints go now: the app's printer, else the host's. */
+  const currentPrinter = (): HostPrinter | null =>
+    viewerSettings.api.getSettings().printer ?? config.printer ?? null;
 
   const canPrintOn = (documentId: string | undefined): boolean =>
-    printer !== null && allowsOn(documentId, 'doc.print');
+    currentPrinter() !== null && allowsOn(documentId, 'doc.print');
 
   /**
    * How a print comes out: the PDF copy with `doc.print.high`, a right to keep the copy (every
@@ -1035,7 +1151,7 @@ export function createKernel(config: {
     if (!allowsOn(documentId, 'doc.print.high')) return PRINT_STANDARD;
     const mayKeepCopy =
       allowsOn(documentId, 'doc.download') || allowsOn(documentId, 'doc.download.flattened');
-    return mayKeepCopy && printer?.stagePdf ? PRINT_PDF : PRINT_HIGH;
+    return mayKeepCopy && currentPrinter()?.stagePdf ? PRINT_PDF : PRINT_HIGH;
   };
 
   /** The pages a print asks for, in its order: every page when it names none. */
@@ -1106,10 +1222,22 @@ export function createKernel(config: {
       return { staged: await stagePdfCopy(job, activePrinter), quality, changesSeen };
     } catch (error) {
       // A printer can turn the PDF copy down (a browser that reports a PDF viewer it doesn't
-      // show): the same pages print as pictures.
-      if (signal?.aborted) throw error;
+      // show): the same pages print as pictures. Not when the user cancelled.
+      if (signal?.aborted || isCancel(error)) throw error;
       const staged = await stagePictures(job, activePrinter, PRINT_HIGH.dpi);
       return { staged, quality: PRINT_HIGH, changesSeen };
+    }
+  }
+
+  /**
+   * Open the printer's dialog with what it staged. A user who closes the dialog ends the print,
+   * whether the printer says so (an `AbortError`) or, as a browser, can't tell.
+   */
+  async function openDialog(staged: StagedPrint): Promise<void> {
+    try {
+      await staged.print();
+    } catch (error) {
+      if (!isCancel(error)) throw error;
     }
   }
 
@@ -1175,14 +1303,17 @@ export function createKernel(config: {
     if (!allowsOn(session.id, 'doc.print')) {
       throw permissionDenied('documents', 'doc.print', 'documents.preparePrint');
     }
+    const given = currentPrinter();
     const quality = printQualityOf(session.id);
-    if (!printer || !quality) {
+    if (!given || !quality) {
       throw new PluginError(
         'unsupported',
         'documents',
-        'no printer: pass one to createKernel({ printer }), such as browserPrinter() from @embedpdf/web',
+        'nobody prints: pass createKernel({ printer }), such as browserPrinter() from @embedpdf/web',
       );
     }
+    // This print's own, to its end: the app may give another one meanwhile.
+    const printer = printerNow(given);
     const pageCount = printPagesOf(session, options.pages).length;
     try {
       let {
@@ -1228,11 +1359,11 @@ export function createKernel(config: {
               });
             }
             try {
-              await staged.print();
+              await openDialog(staged);
             } catch (error) {
               if (printed.kind !== 'pdf') throw error;
               await restage(PRINT_HIGH, signal);
-              await staged.print();
+              await openDialog(staged);
             }
           };
           try {
@@ -1955,11 +2086,11 @@ export function createKernel(config: {
       next[otherIndex] = id;
       reorder(next);
     },
-    // Reading the file: download() and downloadLayer() (downloadFile above).
+    // Reading the file: download() and downloadLayer() (downloadFile above); save() also hands
+    // it to who saves it (saveDocument above).
     download: (id, options) =>
-      downloadFile(id, options?.signal, 'download', (handle) =>
-        handle.download(options?.mode !== undefined ? { mode: options.mode } : undefined),
-      ),
+      downloadFile(id, options?.signal, 'download', readPdf(options?.mode)),
+    save: (id, options) => saveDocument(id, options),
     downloadLayer: (id, options) =>
       downloadFile(
         id,

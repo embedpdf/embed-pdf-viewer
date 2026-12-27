@@ -1,13 +1,13 @@
 /**
- * What the viewer does outside itself: opening a website, an email address or a phone number.
- * Two sides give a way to do it. The host's (`createKernel({ platform })`, `browserPlatform()`
- * from `@embedpdf/web`) also says which addresses may open at all. The app's own is a setting of
- * the viewer (`ViewerSettings.openUri`), and wins over the host's.
+ * What the viewer does outside itself: opening a website, an email address or a phone number, and
+ * saving a file. Two sides give a way to do each. The host's (`createKernel({ platform })`,
+ * `browserPlatform()` from `@embedpdf/web`) also says which addresses may open at all. The app's
+ * own is a setting of the viewer (`ViewerSettings.openUri`, `saveFile`), and wins over the host's.
  *
  * Plugins, commands and an app's own components ask {@link PlatformToken}, which every kernel
  * has, and never choose between the two themselves.
  */
-import { PluginError } from './errors';
+import { PluginError, toPluginError } from './errors';
 import type { CapabilityToken } from './types';
 
 /** Which document something the viewer asks the app to do comes from. */
@@ -23,6 +23,50 @@ export interface AppContext {
  */
 export type OpenUri = (uri: string, context: AppContext) => unknown;
 
+/**
+ * What a file the viewer saves is. Only `'document:download'` is the document itself:
+ *
+ * - `'document:download'`: the document, with every change.
+ * - `'snapshot:save'`: a picture of a part of a page.
+ * - `'attachment:save'`: a file the document carries.
+ * - `'page:extract'`: some of the document's pages, as a PDF.
+ * - `'signature:revision'`: the document as it was when it was signed.
+ * - `'stamp:export'`: a stamp library, as a PDF.
+ * - `'signature:export'`: a saved signature, as a PDF.
+ *
+ * A plugin of your own may name its own, and a later version may add one.
+ */
+export type SaveFilePurpose =
+  | 'document:download'
+  | 'snapshot:save'
+  | 'attachment:save'
+  | 'page:extract'
+  | 'signature:revision'
+  | 'stamp:export'
+  | 'signature:export'
+  | (string & {});
+
+/** What a file is, and the document it comes from. */
+export interface SaveFileContext extends AppContext {
+  /**
+   * What the file is. An attachment and a snapshot come from a document too: store a file as the
+   * document only when this is `'document:download'`.
+   */
+  readonly purpose: SaveFilePurpose;
+}
+
+/**
+ * Saves a file the viewer made: the document, or something out of it. The file has its name and
+ * type. A promise is waited for. Reject with an `AbortError` when the user cancelled (what
+ * `showSaveFilePicker()` does by itself); any other error is a save that failed.
+ */
+export type SaveFile = (file: File, context: SaveFileContext) => unknown;
+
+/** How saving a file ended. `'saved'` from a browser's download: the browser has the file. */
+export interface SaveFileResult {
+  readonly status: 'saved' | 'cancelled';
+}
+
 /** The host's way out of the viewer. A browser passes `browserPlatform()` from `@embedpdf/web`. */
 export interface HostPlatform {
   /**
@@ -33,6 +77,8 @@ export interface HostPlatform {
   addressOf(uri: string): string | null;
   /** Open an address that {@link addressOf} gave. */
   openUri(address: string): void;
+  /** Give the user the file, under its name: a browser downloads it. */
+  saveFile(file: File): void | Promise<void>;
 }
 
 /** What the viewer does outside itself, for plugins, commands and an app's components. */
@@ -45,8 +91,15 @@ export interface PlatformCapability {
    * nothing, for an address that must not open.
    */
   openUri(uri: string): boolean;
+  /**
+   * Save `file` with the app's `saveFile` when it gave one, and the host's way otherwise.
+   * `purpose` tells the app what the file is. Resolves `'cancelled'` when the user closed the
+   * app's dialog; rejects when saving failed, and `unsupported` when nobody saves files. The
+   * document itself is saved by `documents.save()`, which also runs its save actions.
+   */
+  saveFile(file: File, options: { readonly purpose: SaveFilePurpose }): Promise<SaveFileResult>;
   /** Whether the app gave the viewer a function of its own in place of the host's way. */
-  isReplaced(name: 'openUri'): boolean;
+  isReplaced(name: 'openUri' | 'saveFile'): boolean;
 }
 
 /**
@@ -55,6 +108,42 @@ export interface PlatformCapability {
  * the app's functions.
  */
 export const PlatformToken: CapabilityToken<PlatformCapability> = { name: 'platform' };
+
+/** The app's functions the platform chooses from. */
+interface PlatformFunctions {
+  readonly openUri: OpenUri | null;
+  readonly saveFile: SaveFile | null;
+}
+
+/** Who saves a file: the app's function, else the host. Rejects `unsupported` with neither. */
+export function saverOf(host: HostPlatform | undefined, saveFile: SaveFile | null): SaveFile {
+  if (saveFile) return saveFile;
+  if (host) return (file) => host.saveFile(file);
+  throw new PluginError(
+    'unsupported',
+    'platform',
+    'nobody saves files: pass createKernel({ platform }), such as browserPlatform() from @embedpdf/web, or a saveFile',
+  );
+}
+
+/**
+ * Give `file` to who saves it and wait until that's done. The saver is called before this
+ * returns, so a dialog it opens still has the user's click.
+ */
+export async function handOver(
+  save: SaveFile,
+  file: File,
+  context: SaveFileContext,
+): Promise<SaveFileResult> {
+  try {
+    await save(file, context);
+    return { status: 'saved' };
+  } catch (error) {
+    const failure = toPluginError('platform', error);
+    if (failure.code === 'operation-cancelled') return { status: 'cancelled' };
+    throw failure;
+  }
+}
 
 /**
  * The platform as one document sees it, or the viewer (`documentId: null`). `functions` reads the
@@ -67,7 +156,7 @@ export function createPlatform({
   documentId,
 }: {
   host: HostPlatform | undefined;
-  functions: () => { readonly openUri: OpenUri | null };
+  functions: () => PlatformFunctions;
   report: (error: unknown) => void;
   documentId: string | null;
 }): PlatformCapability {
@@ -88,6 +177,8 @@ export function createPlatform({
       }
       return true;
     },
+    saveFile: async (file, { purpose }) =>
+      handOver(saverOf(host, functions().saveFile), file, { documentId, purpose }),
     isReplaced: (name) => functions()[name] !== null,
   };
 }

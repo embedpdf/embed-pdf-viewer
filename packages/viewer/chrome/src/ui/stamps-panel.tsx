@@ -28,7 +28,6 @@ import {
 } from '@embedpdf/react/stamp';
 import { useSurface } from '@embedpdf/react/shell';
 import { useI18nState, useT } from '@embedpdf/react/i18n';
-import { saveFile } from '@embedpdf/web';
 import { useStampSettings } from '../config-context';
 import { ensureAppLibraries } from '../config/app-stamps';
 import {
@@ -37,6 +36,7 @@ import {
   resolveStampsLocale,
 } from '../config/default-stamps';
 import { Icon } from './icons';
+import { useLibraryExport } from './library-export';
 import { restoreStampLibrariesOnce } from './stamp-store';
 import { TooltipButton, WithTooltip } from './tooltip';
 
@@ -45,6 +45,7 @@ const ALL = 'all';
 export function StampsPanel() {
   const t = useT();
   const stamp = useStamp();
+  const exportLibrary = useLibraryExport();
   const { standard, sidebar, libraries: appLibraries } = useStampSettings();
   // Which catalogs this sidebar shows (`plugins.stamp.sidebar`): the plain stamps by
   // default — never the people's marks, which have their own panel.
@@ -125,10 +126,8 @@ export function StampsPanel() {
 
   /** The library as the PDF it is — title, registry, artwork — for Acrobat
    *  or another viewer. */
-  const exportPdf = async (libraryId: string, name: string) => {
-    const bytes = await stamp.exportLibrary(libraryId).catch(() => null);
-    if (bytes) saveFile(bytes, `${name || 'stamps'}.pdf`, 'application/pdf');
-  };
+  const exportPdf = (libraryId: string, name: string) =>
+    exportLibrary(libraryId, `${name || 'stamps'}.pdf`, 'stamp:export');
 
   // A removed library falls back to "All"; the picker never names a ghost.
   // One library needs no picker: it is simply the selection (so its export

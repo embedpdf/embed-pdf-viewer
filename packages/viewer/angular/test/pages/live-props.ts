@@ -1,7 +1,8 @@
 /**
- * The live inputs: `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `openUri` change
- * on a running viewer without mounting a new one, `(panelResize)` runs the handler as the template has it now, and a
- * changed input of any other key is ignored with one warning in development.
+ * The live inputs: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
+ * `saveFile` and `printer` change on a running viewer without mounting a new one, `(panelResize)`
+ * runs the handler as the template has it now, and a changed input of any other key is ignored
+ * with one warning in development.
  * `live-props.test.ts` drives it.
  */
 import { boot } from './boot';
@@ -11,6 +12,7 @@ import { clientSync, EpdfPdfViewer } from '@embedpdf/viewer-angular';
 import type {
   CommandDefinition,
   DocumentSrc,
+  HostPrinter,
   PanelResizeEvent,
   ThemePreference,
   Viewer,
@@ -27,6 +29,8 @@ export interface LiveProps {
   readOnly: boolean;
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
+  /** Whether the page gives a `saveFile` and a `printer`. */
+  saves: boolean;
 }
 
 export interface LivePropsRecord {
@@ -40,6 +44,11 @@ export interface LivePropsRecord {
   readonly connected: string[];
   /** What `[openUri]` got, as `<tag> <address>`: the tag of the function it came from. */
   readonly opened: string[];
+  /**
+   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * function they came from.
+   */
+  readonly saved: string[];
   set(next: Partial<LiveProps>): void;
   /** Give `(panelResize)` another tag to say. */
   setTag(tag: string): void;
@@ -53,6 +62,7 @@ const record = checkRecord<LivePropsRecord>({
   resized: [],
   connected: [],
   opened: [],
+  saved: [],
   set: () => {},
   setTag: () => {},
   newCommands: () => {},
@@ -73,6 +83,8 @@ const hello = (): CommandDefinition[] => [{ id: 'acme:hello', label: 'Hello', ru
       [readOnly]="props().readOnly"
       [sync]="sync()"
       [openUri]="openUri()"
+      [saveFile]="saveFile()"
+      [printer]="printer()"
       [commands]="commands()"
       [style.height.vh]="100"
       (ready)="ready($event)"
@@ -89,6 +101,7 @@ export class App {
     disable: [],
     readOnly: false,
     opensLinks: false,
+    saves: false,
   });
   protected readonly commands = signal(hello());
   private readonly tag = signal('first');
@@ -102,6 +115,23 @@ export class App {
     const said = this.tag();
     if (!this.props().opensLinks) return undefined;
     return (uri: string) => record.opened.push(`${said} ${uri}`);
+  });
+  /** A new function for each tag: each save calls the latest one. */
+  protected readonly saveFile = computed(() => {
+    const said = this.tag();
+    if (!this.props().saves) return undefined;
+    return (file: File) => record.saved.push(`${said} ${file.name}`);
+  });
+  /** A new printer for each tag: each print uses the latest one. */
+  protected readonly printer = computed((): HostPrinter | undefined => {
+    const said = this.tag();
+    if (!this.props().saves) return undefined;
+    return {
+      stage: async (_sheets, { name }) => ({
+        print: async () => void record.saved.push(`${said} print ${name}`),
+        destroy: () => {},
+      }),
+    };
   });
 
   constructor() {

@@ -1,6 +1,6 @@
 /**
- * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri` and `appState` change
- * on a running viewer without mounting a new one, a callback prop calls its latest function, and a
+ * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri`, `saveFile`,
+ * `printer` and `appState` change on a running viewer without mounting a new one, a callback prop calls its latest function, and a
  * changed prop of any other key is ignored with one warning in development (`LiveProps.svelte`).
  * `live-props.test.ts` drives it.
  */
@@ -22,6 +22,8 @@ export interface LiveConfig {
   appState: { approved: boolean };
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
+  /** Whether the page gives a `saveFile` and a `printer`. */
+  saves: boolean;
 }
 
 export interface LivePropsRecord {
@@ -37,6 +39,11 @@ export interface LivePropsRecord {
   readonly connected: string[];
   /** What `openUri` got, as `<tag> <address>`: the tag of the function it came from. */
   readonly opened: string[];
+  /**
+   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * function they came from.
+   */
+  readonly saved: string[];
   set(next: Partial<LiveConfig>): void;
   /** Give the viewer an `onpanelresize` that says `tag`. */
   setTag(tag: string): void;
@@ -51,6 +58,7 @@ const record = checkRecord<LivePropsRecord>({
   resized: [],
   connected: [],
   opened: [],
+  saved: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

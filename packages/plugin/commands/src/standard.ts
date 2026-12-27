@@ -25,8 +25,11 @@ export interface StandardCommandsPlatform {
    * the image is there: a browser may take the clipboard only then.
    */
   copyImage(image: Promise<PageImage>): Promise<unknown>;
-  /** Give the user the bytes as a file download, of the given content type. */
-  saveFile(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
+  /**
+   * Give the user the bytes as a file, of the given content type, in place of the viewer's
+   * `saveFile`. Left out, every file is saved as the viewer saves it.
+   */
+  saveFile?(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
 }
 
 /**

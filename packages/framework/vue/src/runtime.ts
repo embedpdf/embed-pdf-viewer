@@ -10,10 +10,11 @@
 
 // One line per feature: registration travels with the UI.
 export * from '@embedpdf/core';
-// What a page with a viewer needs from the browser: handing bytes to the user as a download, an
-// image to the clipboard, and opening a link the viewer's own way, inside an `openUri` of yours.
-export { copyImage, openExternalUri, saveFile } from '@embedpdf/web';
-// Download and print as commands, made with the browser's file download.
+// What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
+// own ways to open a link, save a file and print, for what your `openUri`, `saveFile` or `printer`
+// leaves to it.
+export { browserPrinter, copyImage, openExternalUri, saveFile } from '@embedpdf/web';
+// Download and print as commands.
 export { documentCommands } from './command-lists';
 // A theme written with setting names, as the style for the element around a viewer.
 export { epdfTheme } from './theme';

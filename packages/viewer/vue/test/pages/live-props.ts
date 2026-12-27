@@ -1,7 +1,8 @@
 /**
- * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `openUri` change
- * on a running viewer without mounting a new one, an event calls the handler of the latest render, and a changed prop
- * of any other key is ignored with one warning in development (`LivePropsApp.vue`).
+ * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
+ * `saveFile` and `printer` change on a running viewer without mounting a new one, an event calls
+ * the handler of the latest render, and a changed prop of any other key is ignored with one
+ * warning in development (`LivePropsApp.vue`).
  * `live-props.test.ts` drives it.
  */
 import type { DocumentSrc, ThemePreference, Viewer } from '@embedpdf/viewer-vue';
@@ -19,6 +20,8 @@ export interface LiveProps {
   readOnly: boolean;
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
+  /** Whether the page gives a `saveFile` and a `printer`. */
+  saves: boolean;
 }
 
 export interface LivePropsRecord {
@@ -32,6 +35,11 @@ export interface LivePropsRecord {
   readonly connected: string[];
   /** What `openUri` got, as `<tag> <address>`: the tag of the render it came from. */
   readonly opened: string[];
+  /**
+   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * render they came from.
+   */
+  readonly saved: string[];
   set(next: Partial<LiveProps>): void;
   /** Render again with a `@panel-resize` handler that says `tag`. */
   setTag(tag: string): void;
@@ -44,6 +52,7 @@ const record = checkRecord<LivePropsRecord>({
   resized: [],
   connected: [],
   opened: [],
+  saved: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

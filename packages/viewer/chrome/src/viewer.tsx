@@ -16,8 +16,9 @@
  * translations, theme — renders at t≈0; only the pages wait on the engine.
  * Customization is mount-time, except `theme`, `locale`, `features`, `disable`,
  * `readOnly` and `appState`, which follow their props (see {@link FollowProps}),
- * and `openUri`, which the headless `<Viewer>` follows;
- * changing any other prop on a mounted viewer does not rebuild the workspace.
+ * and `openUri`, `saveFile` and `printer`, which the headless `<Viewer>`
+ * follows; changing any other prop on a mounted viewer does not rebuild the
+ * workspace.
  */
 // One import line per feature: each subpath carries the
 // plugin and its UI; delete a line and the feature leaves the bundle.
@@ -28,9 +29,11 @@ import type {
   Engine,
   EngineFactory,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   OpenUri,
+  SaveFile,
   ViewerSync,
 } from '@embedpdf/react/runtime';
 import { stagePlugin } from '@embedpdf/react/stage';
@@ -238,6 +241,19 @@ export interface ViewerCustomization<AppState = any> {
    */
   openUri?: OpenUri | null;
   /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ purpose, documentId }`: only `'document:download'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. Follows its prop; written inline it is fine, and each
+   * save calls the latest one. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Follows its prop:
+   * the next print uses the new one. Left out or `null`: the browser's print dialog.
+   */
+  printer?: HostPrinter | null;
+  /**
    * Called with the `viewer` once it's live, before any document has opened: the viewer's own
    * plugins (`documents`, `commands`) are there from then on, a document's plugins once it has
    * opened (`documents.onOpened`; `watch()` waits for them). Read once.
@@ -442,6 +458,8 @@ export function FullViewer({
   warnBeforeLeaving,
   theme,
   openUri,
+  saveFile,
+  printer,
   themeTarget,
   components,
   onReady,
@@ -691,6 +709,8 @@ export function FullViewer({
         plugins={plugins}
         initialDocuments={initialDocuments}
         openUri={openUri}
+        saveFile={saveFile}
+        printer={printer}
         fetch={fetch}
         scope={scope}
         identity={identity}

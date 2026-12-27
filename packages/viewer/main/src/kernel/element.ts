@@ -185,6 +185,8 @@ const PROPERTIES = [
   'disable',
   'readOnly',
   'openUri',
+  'saveFile',
+  'printer',
   'fetch',
   'sync',
   'appState',
@@ -240,8 +242,9 @@ export class EmbedPdfViewerElement extends ElementBase {
   /** The ids of `src` documents still closing, which a new one must not take. */
   #closing = new Set<string>();
   /**
-   * The `openUri` and `fetch` the viewer gets for the config's: one function each, which calls
-   * the latest one given, so one written again at every render is no change to the viewer.
+   * The `openUri`, `saveFile`, `printer` and `fetch` the viewer gets for the config's: one of
+   * each, which calls the latest one given, so one written again at every render is no change to
+   * the viewer.
    */
   #followFunctions = createAppFunctionsFollower();
   /**
@@ -326,6 +329,28 @@ export class EmbedPdfViewerElement extends ElementBase {
   }
   get openUri(): ElementConfig['openUri'] {
     return this.config.openUri;
+  }
+
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. The next save
+   * uses a new one.
+   */
+  set saveFile(saveFile: ElementConfig['saveFile']) {
+    this.#change({ saveFile });
+  }
+  get saveFile(): ElementConfig['saveFile'] {
+    return this.config.saveFile;
+  }
+
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. The next print uses
+   * a new one.
+   */
+  set printer(printer: ElementConfig['printer']) {
+    this.#change({ printer });
+  }
+  get printer(): ElementConfig['printer'] {
+    return this.config.printer;
   }
 
   /** How a document at a URL downloads: your own `fetch`. The next download uses a new one. */
@@ -415,8 +440,8 @@ export class EmbedPdfViewerElement extends ElementBase {
     }
     this.#shown = next;
     if (changed.includes('theme')) this.#adoptSheets(next.theme);
-    // `src` opens below. A new `openUri` or `fetch` in place of another, and a new connection of
-    // the same order, are the same ones to the viewer.
+    // `src` opens below. A new function of the app's in place of another, a new printer that can
+    // do the same, and a new connection of the same order, are the same ones to the viewer.
     const followed = { ...this.#followFunctions(next), sync: this.#followSync(next.sync) };
     const shownAsItIs = (key: string) =>
       key === 'src' ||
@@ -582,6 +607,8 @@ export class EmbedPdfViewerElement extends ElementBase {
       engine: _engine,
       theme,
       openUri,
+      saveFile,
+      printer,
       fetch,
       sync,
       ...customization
@@ -596,7 +623,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       initialDocuments:
         documents &&
         initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
-      ...this.#followFunctions({ openUri, fetch }),
+      ...this.#followFunctions({ openUri, saveFile, printer, fetch }),
       sync: this.#followSync(sync),
       theme,
       themeTarget: this.#wrapper,

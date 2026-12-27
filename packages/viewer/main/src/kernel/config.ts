@@ -97,6 +97,8 @@ export type LiveConfigKey =
   | 'disable'
   | 'readOnly'
   | 'openUri'
+  | 'saveFile'
+  | 'printer'
   | 'fetch'
   | 'sync'
   | 'appState';
@@ -109,6 +111,8 @@ const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
   'disable',
   'readOnly',
   'openUri',
+  'saveFile',
+  'printer',
   'fetch',
   'sync',
   'appState',

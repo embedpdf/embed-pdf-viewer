@@ -50,7 +50,7 @@ describe('plugin-actions integration (real engine)', () => {
     kernel = createKernel({
       engine,
       plugins: [actionsPlugin()],
-      platform: { addressOf: (uri) => uri, openUri: () => {} },
+      platform: { addressOf: (uri) => uri, openUri: () => {}, saveFile: () => {} },
     });
     const bytes = new Uint8Array(await readFile(fixturePath));
     await kernel.documents.open({ kind: 'bytes', id: 'action-payloads', bytes });
