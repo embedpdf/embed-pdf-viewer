@@ -43,10 +43,17 @@ overwrite the document. Only `'document:download'` is the document itself.
   resolves `{ status: 'cancelled' }`, and the changes are still unsaved.
 
 People can go on working during an upload. What they change meanwhile isn't in that file, so it stays
-unsaved. A second `save()` of the same document waits for the first one, so a slow upload never
-arrives after a newer one. Inside `saveFile`, don't wait for `save()` of the same document: it would
-wait for itself. `download()` and [`downloadLayer()`](#keep-only-the-changes) are fine there, so you
-can store only the changes: they count as saved once your function is done.
+unsaved.
+
+A second `save()` of the same document waits for the first one, so a slow upload never arrives after
+a newer one. That also holds when the document closed and opened again meanwhile, with the same id.
+So give an upload a time limit, such as `AbortSignal.timeout(60_000)` for `fetch`: the next save
+waits until it ends. Inside `saveFile`, don't wait for `save()` of the same document: it would wait
+for itself.
+
+`download()` and [`downloadLayer()`](#keep-only-the-changes) are fine there, so you can store only
+the changes. A download during a save belongs to that save, wherever you call it: what it read counts
+as saved once `saveFile` is done, and stays unsaved when it fails.
 
 A new function is used from the next file on, and without one (or with `null`) files are downloads
 again. For one save only, give it to the call:
