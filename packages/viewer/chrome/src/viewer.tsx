@@ -15,7 +15,8 @@
  * decision, and each delivery wires its own. The chrome — toolbars,
  * translations, theme — renders at t≈0; only the pages wait on the engine.
  * Customization is mount-time, except `theme`, `locale`, `features`, `disable`,
- * `readOnly` and `appState`, which follow their props (see {@link FollowProps});
+ * `readOnly` and `appState`, which follow their props (see {@link FollowProps}),
+ * and `openUri`, which the headless `<Viewer>` follows;
  * changing any other prop on a mounted viewer does not rebuild the workspace.
  */
 // One import line per feature: each subpath carries the
@@ -29,6 +30,7 @@ import type {
   HostFetch,
   Identity,
   InitialDocument,
+  OpenUri,
   ViewerSync,
 } from '@embedpdf/react/runtime';
 import { stagePlugin } from '@embedpdf/react/stage';
@@ -229,6 +231,13 @@ export interface ViewerCustomization<AppState = any> {
    *  instead. Follows its prop. */
   theme?: ThemePreference | ThemeConfig;
   /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. Follows its prop; written inline it is fine, and
+   * each link calls the latest one. Left out or `null`: a new tab.
+   */
+  openUri?: OpenUri | null;
+  /**
    * Called with the `viewer` once it's live, before any document has opened: the viewer's own
    * plugins (`documents`, `commands`) are there from then on, a document's plugins once it has
    * opened (`documents.onOpened`; `watch()` waits for them). Read once.
@@ -253,7 +262,7 @@ export interface FullViewerProps extends ViewerCustomization {
   /** Documents to open at mount; more arrive via the tab bar's open button. */
   initialDocuments?: InitialDocument[];
   /** How a document at a URL downloads: the delivery's `fetch`, called at each download. */
-  fetch?: HostFetch;
+  fetch?: HostFetch | null;
   /** Shown while the workspace boots. Default: a translated pulse line. */
   fallback?: ReactNode;
   /** Where the theme's `.dark` class goes — a delivery concern, not user
@@ -432,6 +441,7 @@ export function FullViewer({
   fonts,
   warnBeforeLeaving,
   theme,
+  openUri,
   themeTarget,
   components,
   onReady,
@@ -680,6 +690,7 @@ export function FullViewer({
         engine={engine}
         plugins={plugins}
         initialDocuments={initialDocuments}
+        openUri={openUri}
         fetch={fetch}
         scope={scope}
         identity={identity}

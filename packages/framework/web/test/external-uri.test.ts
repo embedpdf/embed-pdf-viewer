@@ -7,8 +7,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createDefaultActionsUiAdapter } from '../src/actions-ui';
+import { createDefaultActionsUiAdapter, latestActionsUiHandlers } from '../src/actions-ui';
 import { openExternalUri, sanitizeExternalUri } from '../src/external-uri';
+import { browserPlatform } from '../src/platform';
 
 const OPENS = [
   'http://example.com/a',
@@ -79,6 +80,53 @@ describe('opening an address', () => {
       adapter.openUri(uri, { isMap: false, origin: 'user' });
     }
     expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("the browser's platform", () => {
+  it('says the address to open for each allowed one, and none for the rest', () => {
+    const platform = browserPlatform();
+    for (const uri of OPENS) expect(platform.addressOf(uri), uri).toBe(sanitizeExternalUri(uri));
+    for (const uri of OPENS_NOTHING) expect(platform.addressOf(uri), uri).toBeNull();
+  });
+
+  it('opens an address in a new tab, without the page as its opener', () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    browserPlatform().openUri('https://example.com/a');
+    expect(open.mock.calls).toEqual([['https://example.com/a', '_blank', 'noopener,noreferrer']]);
+  });
+});
+
+describe('the handlers an app gives a hook', () => {
+  it('are the ones it has at each call, and none it leaves out', () => {
+    let given: Parameters<typeof latestActionsUiHandlers>[0] extends () => infer T ? T : never;
+    const handlers = latestActionsUiHandlers(() => given);
+    expect(handlers.openUri).toBeUndefined();
+
+    const first = vi.fn();
+    given = { openUri: first };
+    handlers.openUri?.('https://a.test', { isMap: false, origin: 'user' });
+    expect(first).toHaveBeenCalledWith('https://a.test', { isMap: false, origin: 'user' });
+    expect(handlers.alert).toBeUndefined();
+
+    given = { alert: vi.fn() };
+    expect(handlers.openUri).toBeUndefined();
+    expect(handlers.alert).toBeDefined();
+  });
+
+  it('are called on the object the app gave', () => {
+    const app = {
+      opened: [] as string[],
+      openUri(uri: string) {
+        this.opened.push(uri);
+      },
+    };
+    latestActionsUiHandlers(() => app).openUri?.('https://a.test', {
+      isMap: false,
+      origin: 'user',
+    });
+    expect(app.opened).toEqual(['https://a.test']);
   });
 });
 

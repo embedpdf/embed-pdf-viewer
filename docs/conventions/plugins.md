@@ -299,6 +299,12 @@ export function connectLink(ctx: PluginContext<void>): void {
 }
 ```
 
+- What reaches outside the viewer goes through `ctx.get(PlatformToken)`: a plugin
+  opens a website with `openUri(uri)`, which checks the address, names the
+  document, and calls the app's own `openUri` before the host's. A new function an
+  app may replace follows
+  [`viewer-doors.md`](./viewer-doors.md#a-function-an-app-may-replace).
+
 ## Dependencies
 
 | Member                                  | Behavior                                                                                                 |
@@ -309,8 +315,8 @@ export function connectLink(ctx: PluginContext<void>): void {
 | `ctx.tryForDocument(token, documentId)` | The same, or `null`.                                                                                     |
 
 - A plugin declares every token it resolves: required ones in `requires`,
-  optional ones in `optional`. Its own token and `DocumentsToken` need no
-  declaration. The host token of a plugin is the same object as its public
+  optional ones in `optional`. Its own token, `DocumentsToken` and
+  `PlatformToken` need no declaration. The host token of a plugin is the same object as its public
   token, so declaring either covers both.
 - In development (`NODE_ENV` is not `production`), resolving an undeclared
   token throws:

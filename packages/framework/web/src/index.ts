@@ -20,6 +20,8 @@ export {
 export type { FilePickerPort, PickFileOptions } from './file-picker';
 export { browserClock } from './clock';
 export type { WebClock } from './clock';
+export { browserPlatform } from './platform';
+export type { WebPlatform } from './platform';
 export { browserPrinter } from './printer';
 export type { WebPrinter, WebPrintSheet, WebStagedPrint } from './printer';
 export { browserTextMeasurer } from './text-measurer';
@@ -75,7 +77,7 @@ export type { PageRef } from './page-ref';
 export { svgCursor, toolCursorsOf } from './cursor';
 export type { SvgCursorOptions, ToolCursorImage, ToolCursorSpec } from './cursor';
 export { openExternalUri, sanitizeExternalUri } from './external-uri';
-export { createDefaultActionsUiAdapter } from './actions-ui';
+export { createDefaultActionsUiAdapter, latestActionsUiHandlers } from './actions-ui';
 export type {
   ActionsUiAdapterShape,
   ActionsUiEffectContext,

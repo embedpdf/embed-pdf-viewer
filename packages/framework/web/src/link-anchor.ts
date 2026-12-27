@@ -3,8 +3,10 @@
  * sits and what it does natively. Links are real `<a>` elements on purpose: a website
  * link gets an `href` (middle-click, copy link, the status-bar preview and
  * keyboard focus come free); every other click follows the link through the
- * link plugin's `activate()`. The plugin's link type is mirrored
- * structurally, so this package stays free of EmbedPDF imports.
+ * link plugin's `activate()`. When the app opens links itself no link gets an
+ * `href`: each of those ways would open the website past the app. The plugin's
+ * link type is mirrored structurally, so this package stays free of EmbedPDF
+ * imports.
  */
 import { sanitizeExternalUri } from './external-uri';
 import { rectInPixels } from './page-pixels';
@@ -49,7 +51,7 @@ export interface LinkAnchor<Link> {
   readonly link: Link;
   /** Where the anchor sits, in the page layer's pixels. */
   readonly box: PixelRect;
-  /** Its native `href` ({@link linkHrefOf}), or null. */
+  /** Its native `href` ({@link linkHrefOf}), or null; always null when the app opens links itself. */
   readonly href: string | null;
   /** Its `title` and `aria-label`. */
   readonly label: string;
@@ -58,16 +60,22 @@ export interface LinkAnchor<Link> {
 /**
  * The anchor for `link` on a page layer: its box from the link's `bounds`,
  * its `href`, and the label `labelOf` (the link plugin's `getLabel`) gives it.
+ * `appOpensLinks` says that the app gave the viewer an `openUri` of its own.
  */
 export function linkAnchorOf<
   Link extends LinkAnchorShape & {
     readonly bounds: { x: number; y: number; width: number; height: number };
   },
->(link: Link, page: PageToPixels, labelOf: (link: Link) => string): LinkAnchor<Link> {
+>(
+  link: Link,
+  page: PageToPixels,
+  labelOf: (link: Link) => string,
+  { appOpensLinks = false }: { readonly appOpensLinks?: boolean } = {},
+): LinkAnchor<Link> {
   return {
     link,
     box: rectInPixels(link.bounds, page),
-    href: linkHrefOf(link),
+    href: appOpensLinks ? null : linkHrefOf(link),
     label: labelOf(link),
   };
 }

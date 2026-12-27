@@ -13,7 +13,6 @@ import type { OpenInput } from '@embedpdf/angular/runtime';
 import {
   EpdfActions,
   withActions,
-  withActionsUi,
   type ActionContext,
   type ActionOrigin,
   type ActionPolicyDecision,
@@ -148,15 +147,15 @@ export class WebsiteRules {
   providers: [
     RunLog,
     provideEmbedPdf(
-      { engine: () => localEngine(), initialDocuments: [{ source: links }] },
+      {
+        engine: () => localEngine(),
+        initialDocuments: [{ source: links }],
+        // Instead of opening a tab, note the website.
+        openUri: (uri) => inject(RunLog).note(`Your openUri got ${uri}`),
+      },
       // Websites open only on a click, as the page's example registers it.
       withActions({
         policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'block' } },
-      }),
-      // Instead of opening a tab, the adapter notes the website it was given.
-      withActionsUi(() => {
-        const log = inject(RunLog);
-        return { openUri: (uri) => log.note(`Your adapter got ${uri}`) };
       }),
     ),
   ],

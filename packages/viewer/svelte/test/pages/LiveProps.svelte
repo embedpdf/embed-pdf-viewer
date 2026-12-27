@@ -5,7 +5,7 @@
 
   let { record }: { record: LivePropsRecord } = $props();
 
-  let live = $state.raw<LiveConfig>({
+  let page = $state.raw<LiveConfig>({
     src: '/sample.pdf',
     theme: 'light',
     locale: 'en',
@@ -13,12 +13,18 @@
     disable: [],
     readOnly: false,
     appState: { approved: false },
+    opensLinks: false,
+  });
+  /** The viewer's own props: `opensLinks` is the page's. */
+  const live = $derived.by(() => {
+    const { opensLinks: _opensLinks, ...rest } = page;
+    return rest;
   });
   let tag = $state('first');
   let label = $state('Hello');
   // The test drives the page through its record.
   $effect.pre(() => {
-    record.set = (next) => (live = { ...live, ...next });
+    record.set = (next) => (page = { ...page, ...next });
     record.setTag = (next) => (tag = next);
     record.rerender = () => (label = `${label}!`);
   });
@@ -30,6 +36,9 @@
   /** A new connection for each tag: each document that opens is connected by the latest one. */
   const syncAs = (said: string) =>
     clientSync(({ id }) => void record.connected.push(`${said} ${id}`));
+
+  /** A new function for each tag: each link calls the latest one. */
+  const openUriAs = (said: string) => (uri: string) => record.opened.push(`${said} ${uri}`);
 </script>
 
 <!-- A new `commands` array whenever `label` changes: read once, so its change is ignored, with a
@@ -37,6 +46,7 @@
 <PDFViewer
   {...live}
   sync={syncAs(tag)}
+  openUri={page.opensLinks ? openUriAs(tag) : undefined}
   commands={[
     { id: 'acme:hello', label, run: () => {} },
     {

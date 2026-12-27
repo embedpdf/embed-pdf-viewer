@@ -59,8 +59,8 @@ export interface ViewerConfigBase<
   /** How a document at a URL downloads: your own `fetch`, to add headers or
    *  cookies. It gets the URL and an `init` with the document's cancel
    *  `signal`, to pass on, and runs again on **Try again**. Follows its prop:
-   *  the next download uses the new one. */
-  fetch?: HostFetch;
+   *  the next download uses the new one. Left out or `null`: the browser's. */
+  fetch?: HostFetch | null;
 }
 
 /**
@@ -96,6 +96,7 @@ export type LiveConfigKey =
   | 'features'
   | 'disable'
   | 'readOnly'
+  | 'openUri'
   | 'fetch'
   | 'sync'
   | 'appState';
@@ -107,6 +108,7 @@ const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
   'features',
   'disable',
   'readOnly',
+  'openUri',
   'fetch',
   'sync',
   'appState',

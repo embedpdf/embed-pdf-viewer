@@ -27,6 +27,7 @@ import type {
   ActionsCapability,
   ActionSource,
   ActionSubmitRequest,
+  ActionUiAdapter,
   SubmitIntent,
 } from './contract';
 import { ActionsToken as PublicActionsToken } from './token';
@@ -228,6 +229,14 @@ export interface ActionsHostCapability extends ActionsCapability {
     commit: ScriptCommitSurface,
     context: { origin: ActionOrigin; realm: ScriptRealmKind; source?: ActionSource },
   ): void;
+  /**
+   * Install the browser's defaults, which a framework binding brings: they
+   * run only where the app gave neither an adapter with that handler
+   * (`setUiAdapter`) nor a setting. With them, an action's website also opens
+   * the kernel platform's way. Installing them fires an armed document-open
+   * sequence.
+   */
+  setDefaultUiAdapter(adapter: ActionUiAdapter): Unsubscribe;
   /** The stage's page-truth report (see {@link PageStateReport}). */
   reportPageState(report: PageStateReport): void;
   /**

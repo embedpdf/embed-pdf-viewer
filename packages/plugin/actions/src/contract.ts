@@ -444,13 +444,21 @@ export interface ActionUiContext {
 }
 
 export interface ActionUiAdapter {
-  /** A URI action to open; `isMap` is the /IsMap flag. */
-  openUri(uri: string, options: { isMap: boolean; origin: ActionOrigin }): void;
-  /** The Named `Print` verb and script `print()` requests, where the kernel
-   *  has no printer. A viewer in a browser has one: they go to
-   *  `documents.print()` there, and this is never called. `doc.print`
-   *  refusals never reach the adapter. */
-  print(uiContext?: ActionUiContext): void;
+  /**
+   * Opens the address of a URI action: only `http`, `https`, `mailto` and
+   * `tel` ones, complete (`www.acme.com` arrives as `https://www.acme.com`).
+   * Any other address opens nothing. `isMap` is the /IsMap flag.
+   * @deprecated Give the viewer an `openUri`: it opens every link of every
+   * document, also the ones that aren't an action. Goes in 4.0.
+   */
+  openUri?(uri: string, options: { isMap: boolean; origin: ActionOrigin }): void;
+  /**
+   * The Named `Print` verb and script `print()` requests, where the kernel
+   * has no printer. `doc.print` refusals never reach the adapter.
+   * @deprecated A viewer in a browser has a printer, so its print requests go
+   * to `documents.print()` and never here. Goes in 4.0.
+   */
+  print?(uiContext?: ActionUiContext): void;
   /** Script `app.alert`: the one alert port for every script origin. */
   alert?(message: string, options: ActionUiContext & { icon: number; title?: string }): void;
   /** Script `this.pageNum = n` navigation requests: `n` is the zero-based page index. */
@@ -575,9 +583,14 @@ export interface ActionsCapability extends SettingsApi<ActionsSettings> {
   dispatch(trigger: ActionTrigger, options?: OperationOptions): Promise<ActionTriggerResult>;
   /** The trigger's family is enabled (the `triggers` setting). */
   canDispatch(trigger: ActionTrigger): boolean;
-  /** Identity-safe port install: the returned disposer clears the slot only
-   *  while this adapter is still current; `null` force-clears. Installing an
-   *  adapter fires an armed document-open sequence. */
+  /**
+   * Install the app's handlers for this document. A handler wins over the
+   * viewer's setting and over the browser's defaults; one left out goes on to
+   * them. With several adapters, the newest that has a handler runs it. The
+   * returned disposer takes out this adapter alone; `null` takes out all of
+   * them, the browser's defaults too. Installing an adapter fires an armed
+   * document-open sequence.
+   */
   setUiAdapter(adapter: ActionUiAdapter | null): Unsubscribe;
   /**
    * Run one embedder-owned document verb as one serialized queue operation:

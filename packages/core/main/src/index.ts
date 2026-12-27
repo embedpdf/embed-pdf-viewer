@@ -42,6 +42,10 @@ export type { StateDeclaration } from './state';
 export type { CommandContext, CommandDefinition, CommandFamily, IconAccent } from './command-types';
 export { documentState, documentsState } from './documents-state';
 export type { DocumentsState } from './documents-state';
+export { createAppFunctionsFollower } from './app-functions';
+export type { AppFunctions, AppFunctionsInput } from './app-functions';
+export { PlatformToken } from './platform';
+export type { AppContext, HostPlatform, OpenUri, PlatformCapability } from './platform';
 export { clientSync, createSyncFollower, serverSync } from './sync-connection';
 export type {
   ClientSyncConnection,

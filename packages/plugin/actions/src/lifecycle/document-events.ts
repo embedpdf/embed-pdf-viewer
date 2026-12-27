@@ -28,7 +28,7 @@ export function createDocumentEvents(
     | 'events'
     | 'catalog'
     | 'queue'
-    | 'ports'
+    | 'ui'
     | 'authority'
     | 'documentPrint'
     | 'printLatch'
@@ -42,7 +42,7 @@ export function createDocumentEvents(
   const { reportDiagnostic } = services.events;
   const { readDocumentActions, DOC_EVENT_TREES } = services.catalog;
   const { enqueue, budget } = services.queue;
-  const ports = services.ports.slots;
+  const { ui } = services;
   const { allowsPrint } = services.authority;
   const { documentPrint } = services;
   const printLatch = services.printLatch;
@@ -100,7 +100,7 @@ export function createDocumentEvents(
    * the current queue operation, so it is never awaited here. A hover or
    * lifecycle request never opens the dialog.
    *
-   * Without a printer: /WP → `ports.uiAdapter.print` exactly once → /DP,
+   * Without a printer: /WP → the UI adapter's `print` exactly once → /DP,
    * with the latch reset in `finally`. An adapter throw skips /DP (the latch
    * still resets). /DP fires when the adapter call returns, since a browser
    * cannot observe dialog completion.
@@ -134,17 +134,17 @@ export function createDocumentEvents(
       );
       return { status: 'executed' };
     }
-    if (!ports.uiAdapter) {
+    if (!ui.adapterWith('print')) {
       diagnose({ code: 'no-adapter', message: 'print: no UI adapter installed' });
       return { status: 'no-executor', detail: 'no UI adapter installed' };
     }
     printLatch.active = true;
     try {
       await runDocEventTreeSafe('will-print', diagnose);
-      const adapter = ports.uiAdapter;
+      const adapter = ui.adapterWith('print');
       if (!adapter) return { status: 'no-executor', detail: 'UI adapter uninstalled mid-print' };
-      if (uiContext) adapter.print(uiContext);
-      else adapter.print();
+      if (uiContext) adapter.print?.(uiContext);
+      else adapter.print?.();
       await runDocEventTreeSafe('did-print', diagnose);
       return { status: 'executed' };
     } finally {

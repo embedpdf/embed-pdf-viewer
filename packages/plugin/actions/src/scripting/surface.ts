@@ -21,12 +21,13 @@ import type { ActionsSubmit } from '../submit/perform';
 export function createScriptSurface(
   services: Pick<
     ActionsServices,
-    'events' | 'ports' | 'authority' | 'documentPrint' | 'printLatch'
+    'events' | 'ports' | 'ui' | 'authority' | 'documentPrint' | 'printLatch'
   >,
   { performSubmit }: ActionsSubmit,
 ) {
   const { reportDiagnostic, scriptDiagnosticReported, scriptFailed } = services.events;
   const ports = services.ports.slots;
+  const { ui } = services;
   const { allowsPrint } = services.authority;
   const { documentPrint } = services;
   const printLatch = services.printLatch;
@@ -111,7 +112,10 @@ export function createScriptSurface(
         }
         continue;
       }
-      if (!ports.uiAdapter) {
+      const adapter = ui.adapterWith(effect.type);
+      // An app that leaves out `alert` or `goToPage` doesn't want them. A print nobody takes is
+      // said, like any effect without an adapter.
+      if (!ui.isInstalled() || (!adapter && effect.type === 'print')) {
         reportDiagnostic(
           { code: 'no-adapter', message: `script ${effect.type}: no UI adapter installed` },
           { action: 'javascript', source },
@@ -119,15 +123,15 @@ export function createScriptSurface(
         continue;
       }
       if (effect.type === 'alert') {
-        ports.uiAdapter.alert?.(effect.message, {
+        adapter?.alert?.(effect.message, {
           ...uiContext,
           icon: effect.icon,
           ...(effect.title !== undefined ? { title: effect.title } : {}),
         });
       } else if (effect.type === 'goToPage') {
-        ports.uiAdapter.goToPage?.(effect.pageIndex, uiContext);
+        adapter?.goToPage?.(effect.pageIndex, uiContext);
       } else {
-        ports.uiAdapter.print(uiContext);
+        adapter?.print?.(uiContext);
       }
     }
     for (const diagnostic of result.diagnostics) scriptDiagnosticReported.emit(diagnostic);

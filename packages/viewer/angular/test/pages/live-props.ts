@@ -1,6 +1,6 @@
 /**
- * The live inputs: `src`, `theme`, `locale`, `features`, `disable` and `readOnly` change on a running viewer
- * without mounting a new one, `(panelResize)` runs the handler as the template has it now, and a
+ * The live inputs: `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `openUri` change
+ * on a running viewer without mounting a new one, `(panelResize)` runs the handler as the template has it now, and a
  * changed input of any other key is ignored with one warning in development.
  * `live-props.test.ts` drives it.
  */
@@ -25,6 +25,8 @@ export interface LiveProps {
   features: Record<string, boolean>;
   disable: string[];
   readOnly: boolean;
+  /** Whether the page gives an `openUri`. */
+  opensLinks: boolean;
 }
 
 export interface LivePropsRecord {
@@ -36,6 +38,8 @@ export interface LivePropsRecord {
   readonly resized: string[];
   /** What `[sync]` connected, as `<tag> <document id>`: the tag of the connection it came from. */
   readonly connected: string[];
+  /** What `[openUri]` got, as `<tag> <address>`: the tag of the function it came from. */
+  readonly opened: string[];
   set(next: Partial<LiveProps>): void;
   /** Give `(panelResize)` another tag to say. */
   setTag(tag: string): void;
@@ -48,6 +52,7 @@ const record = checkRecord<LivePropsRecord>({
   firstKernel: null,
   resized: [],
   connected: [],
+  opened: [],
   set: () => {},
   setTag: () => {},
   newCommands: () => {},
@@ -67,6 +72,7 @@ const hello = (): CommandDefinition[] => [{ id: 'acme:hello', label: 'Hello', ru
       [disable]="props().disable"
       [readOnly]="props().readOnly"
       [sync]="sync()"
+      [openUri]="openUri()"
       [commands]="commands()"
       [style.height.vh]="100"
       (ready)="ready($event)"
@@ -82,6 +88,7 @@ export class App {
     features: {},
     disable: [],
     readOnly: false,
+    opensLinks: false,
   });
   protected readonly commands = signal(hello());
   private readonly tag = signal('first');
@@ -89,6 +96,12 @@ export class App {
   protected readonly sync = computed(() => {
     const said = this.tag();
     return clientSync(({ id }) => void record.connected.push(`${said} ${id}`));
+  });
+  /** A new function for each tag: each link calls the latest one. */
+  protected readonly openUri = computed(() => {
+    const said = this.tag();
+    if (!this.props().opensLinks) return undefined;
+    return (uri: string) => record.opened.push(`${said} ${uri}`);
   });
 
   constructor() {

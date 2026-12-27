@@ -14,12 +14,7 @@ import { Toasts } from './toasts';
       // Runs in an injection context, so your handlers can use your services
       withActionsUi(() => {
         const toasts = inject(Toasts);
-        return {
-          openUri: (uri) => {
-            if (confirm(`Open ${uri}?`)) window.open(uri, '_blank', 'noopener');
-          },
-          alert: (message) => toasts.show(message),
-        };
+        return { alert: (message) => toasts.show(message) };
       }),
     ),
   ],

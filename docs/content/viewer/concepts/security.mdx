@@ -183,7 +183,8 @@ untrusted:
   page, its cookies or the network. Turn them off with `plugins: { actions: { javascript: { enabled: false } } }`.
 - **Links** open only after the user clicks them, and only `http`, `https`, `mailto` and `tel`
   links. `javascript:` and `file:` links do nothing, and so does a link relative to the document,
-  such as `/account`, which would otherwise open a page of your own app.
+  such as `/account`, which would otherwise open a page of your own app. Your own
+  [`openUri`](../documents#open-links-your-own-way) gets the same four kinds and no other.
 - **Form submissions** never send anything by themselves. A form's submit button tells your code,
   and you decide where the data goes. See [Actions & scripts](/docs/headless/documents/actions).
 

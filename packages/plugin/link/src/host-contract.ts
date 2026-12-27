@@ -17,9 +17,10 @@ export interface LinkHostCapability extends LinkCapability {
   /** Does the active tool navigate links (the layer paints anchors only then)? */
   isNavigationEngaged(): boolean;
   /**
-   * Register the framework's website opener. The plugin never touches the
-   * DOM: without an opener, a website link activates as `{ status: 'uri' }`
-   * for the caller to open. The latest registration wins until it is removed.
+   * Register the framework's website opener, for a viewer whose app gave no
+   * `openUri` of its own. The plugin never touches the DOM: without either, a
+   * website link activates as `{ status: 'uri' }` for the caller to open. The
+   * latest registration wins until it is removed.
    */
   registerUriOpener(opener: UriOpener): Unsubscribe;
 }

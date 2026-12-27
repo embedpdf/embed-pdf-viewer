@@ -64,7 +64,9 @@ that never paints. The same clock goes to `createKernel({ clock })` for a test
 through the kernel.
 
 Unless the test passes its own, `DocumentsToken` resolves to a read-only
-registry holding the one document; its mutating verbs throw `unsupported`. The
+registry holding the one document; its mutating verbs throw `unsupported`, and
+`PlatformToken` to a platform that takes the addresses a browser opens and opens
+nothing. A test through `createKernel` passes `platform` for anything to open. The
 test context does not check declared dependencies; a test through
 `createKernel` does.
 

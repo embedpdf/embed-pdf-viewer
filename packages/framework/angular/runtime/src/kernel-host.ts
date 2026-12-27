@@ -29,6 +29,7 @@ import {
   createKernel,
   DocumentsToken,
   isLocalEngine,
+  PlatformToken,
   PluginError,
   shallowEqual,
   VIEWER_DEFAULTS,
@@ -37,6 +38,7 @@ import {
 } from '@embedpdf/core';
 import type {
   AnyPlugin,
+  AppFunctionsInput,
   CapabilityToken,
   DeepPartial,
   Engine,
@@ -47,12 +49,37 @@ import type {
   SettingsDeclaration,
   ViewerSettings,
 } from '@embedpdf/core';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import { Observable } from 'rxjs';
 import type { EmbedPdfConfig, EmbedPdfKernelConfig, EpdfViewerStatus } from './config';
 import { onServerError } from './errors';
 import { SettingsBeforeStart } from './settings-before-start';
 import { EPDF_SETUP } from './tokens';
+
+/**
+ * Settings of the viewer with the app's functions (`openUri`, `fetch`) in `injector`'s context, so
+ * they may `inject()` its services. A function given again gets the same one in return, and one
+ * that already runs there is left as it is: giving the viewer what it has changes no setting.
+ */
+function functionsInContext(injector: Injector) {
+  const inContext = new WeakMap<object, unknown>();
+  const wrap = <Args extends unknown[], Result>(
+    given: ((...args: Args) => Result) | null | undefined,
+  ) => {
+    if (!given) return given;
+    const known = inContext.get(given) as typeof given | undefined;
+    if (known) return known;
+    const wrapped = (...args: Args) => runInInjectionContext(injector, () => given(...args));
+    inContext.set(given, wrapped);
+    inContext.set(wrapped, wrapped);
+    return wrapped;
+  };
+  return <Settings extends AppFunctionsInput>(settings: Settings): Settings => ({
+    ...settings,
+    ...('openUri' in settings ? { openUri: wrap(settings.openUri) } : {}),
+    ...('fetch' in settings ? { fetch: wrap(settings.fetch) } : {}),
+  });
+}
 
 /**
  * The viewer's settings as the config gives them (a setting left out is its default), the same
@@ -116,9 +143,14 @@ export class EpdfKernelHost {
   private readonly statusState = signal<EpdfViewerStatus>('starting');
   private readonly errorState = signal<unknown>(null);
   private readonly listeners = new Set<() => void>();
+  /** Every way the app gives the viewer a function goes through this: the config and each update. */
+  private readonly functionsInContext = functionsInContext(this.injector);
+  private readonly registeredSettings = this.functionsInContext(
+    registeredViewerSettings(this.setup.config),
+  );
   private readonly viewerSettingsBeforeStart = new SettingsBeforeStart<ViewerSettings>({
     defaults: VIEWER_DEFAULTS,
-    registered: registeredViewerSettings(this.setup.config),
+    registered: this.registeredSettings,
     whole: VIEWER_WHOLE_SETTINGS,
   });
   private readonly pluginSettings = new Map<
@@ -213,9 +245,9 @@ export class EpdfKernelHost {
     });
   }
 
-  /** Whether a plugin of this viewer provides `token` (the documents are always there). */
+  /** Whether a plugin of this viewer provides `token` (the documents and the platform are always there). */
   provides(token: CapabilityToken<unknown>): boolean {
-    if (token === DocumentsToken) return true;
+    if (token === DocumentsToken || token === PlatformToken) return true;
     return this.given ? kernelProvides(this.given, token) : this.pluginFor(token) !== null;
   }
 
@@ -239,8 +271,9 @@ export class EpdfKernelHost {
 
   updateViewerSettings(change: DeepPartial<ViewerSettings>): void {
     const kernel = this.kernelState();
-    if (kernel) kernel.updateSettings(change);
-    else this.viewerSettingsBeforeStart.update(change);
+    const inContext = this.functionsInContext(change);
+    if (kernel) kernel.updateSettings(inContext);
+    else this.viewerSettingsBeforeStart.update(inContext);
   }
 
   resetViewerSettings(): void {
@@ -356,11 +389,11 @@ export class EpdfKernelHost {
       kernel = createKernel({
         engine,
         plugins: [...this.plugins],
-        settings: registeredViewerSettings(config),
+        settings: this.registeredSettings,
         clock: browserClock(),
         printer: browserPrinter(),
         measurer: browserTextMeasurer(),
-        fetch: config.fetch,
+        platform: browserPlatform(),
       });
     } catch (error) {
       if (owned) void engine.destroy();

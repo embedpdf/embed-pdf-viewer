@@ -2,8 +2,8 @@
  * `<epdf-pdf-viewer>`'s live inputs (`pages/live-props.ts`): `theme`, `locale`, `features`, `disable`,
  * `readOnly` and `src` change the running viewer in place, the same viewer and kernel
  * throughout; `(panelResize)` runs the handler as the template has it now; a new `[sync]`
- * connects each document that opens with the latest connection; and a changed read-once input is
- * ignored with one warning naming it.
+ * connects each document that opens with the latest connection, and a new `[openUri]` opens each
+ * link; and a changed read-once input is ignored with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -196,6 +196,33 @@ describe('<epdf-pdf-viewer> live inputs', () => {
       () => (window.__viewerCheck as LivePropsRecord).connected,
     );
     expect(connected[3]!.split(' ')[0]).toBe('third');
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('opens links with the latest openUri, without mounting again', async () => {
+    const follow = (uri: string) =>
+      page.evaluate(
+        (address) =>
+          (window.__viewerCheck as LivePropsRecord).viewers[0]!.get('link').activate({
+            kind: 'uri',
+            uri: address,
+          }).status,
+        uri,
+      );
+    const opened = () => page.evaluate(() => (window.__viewerCheck as LivePropsRecord).opened);
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).set({ opensLinks: true }));
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).setTag('fourth'));
+    await page.waitForTimeout(100);
+    expect(await follow('https://example.test/a')).toBe('uri');
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).setTag('fifth'));
+    await page.waitForTimeout(100);
+    await follow('https://example.test/b');
+    // An address the browser wouldn't open reaches nobody.
+    expect(await follow('javascript:alert(1)')).toBe('reported');
+    expect(await opened()).toEqual([
+      'fourth https://example.test/a',
+      'fifth https://example.test/b',
+    ]);
     expect(await sameViewer()).toBe(true);
   });
 

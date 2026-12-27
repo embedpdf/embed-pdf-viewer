@@ -11,6 +11,7 @@ import type {
   Identity,
   InitialDocument,
   Kernel,
+  OpenUri,
   ViewerPageSettings,
   ViewerSync,
 } from '@embedpdf/core';
@@ -67,10 +68,20 @@ export interface EmbedPdfConfig {
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
   readonly page?: Partial<ViewerPageSettings>;
   /**
-   * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
-   * URL and an `init` with the document's cancel `signal`, to pass on.
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. It may use `inject()`. `openExternalUri` is the
+   * viewer's own way, for the links you leave to it. Change it later with
+   * `inject(EpdfViewer).updateSettings({ openUri })`. Left out or `null`: a new tab.
    */
-  readonly fetch?: HostFetch;
+  readonly openUri?: OpenUri | null;
+  /**
+   * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
+   * URL and an `init` with the document's cancel `signal`, to pass on, and may use `inject()`
+   * before its first `await`. Change it later with
+   * `inject(EpdfViewer).updateSettings({ fetch })`. Left out or `null`: the browser's.
+   */
+  readonly fetch?: HostFetch | null;
 }
 
 /**

@@ -14,9 +14,9 @@
 
 // The core's types and helpers, so app code has one import for the viewer.
 export * from '@embedpdf/core';
-// What a page with a viewer needs from the browser: handing bytes to the user as a download,
-// an image to the clipboard, and a font the engine draws with, for text you draw yourself.
-export { copyImage, saveFile } from '@embedpdf/web';
+// What a page with a viewer needs from the browser: handing bytes to the user as a download, an
+// image to the clipboard, and opening a link the viewer's own way, inside an `openUri` of yours.
+export { copyImage, openExternalUri, saveFile } from '@embedpdf/web';
 export { documentCommands } from './commands';
 export * from './errors';
 export * from './config';

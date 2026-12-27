@@ -1,6 +1,7 @@
 /**
- * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `appState` change on a running viewer
- * without mounting a new one, a callback prop calls its latest function, and a changed prop of any
+ * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri` and
+ * `appState` change on a running viewer without mounting a new one, a callback prop calls its
+ * latest function, and a changed prop of any
  * other key is ignored with one warning in development. `live-props.test.ts` drives it.
  */
 import { useState } from 'react';
@@ -18,6 +19,8 @@ export interface LiveProps {
   disable: string[];
   readOnly: boolean;
   appState: { approved: boolean };
+  /** Whether the page gives an `openUri`. */
+  opensLinks: boolean;
 }
 
 export interface LivePropsRecord {
@@ -29,6 +32,8 @@ export interface LivePropsRecord {
   readonly resized: string[];
   /** What `sync` connected, as `<tag> <document id>`: the tag of the render it came from. */
   readonly connected: string[];
+  /** What `openUri` got, as `<tag> <address>`: the tag of the render it came from. */
+  readonly opened: string[];
   set(next: Partial<LiveProps>): void;
   /** Render again with an `onPanelResize` that says `tag`. */
   setTag(tag: string): void;
@@ -40,13 +45,14 @@ const record = checkRecord<LivePropsRecord>({
   firstKernel: null,
   resized: [],
   connected: [],
+  opened: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},
 });
 
 function App() {
-  const [props, setProps] = useState<LiveProps>({
+  const [{ opensLinks, ...props }, setProps] = useState<LiveProps>({
     src: '/sample.pdf',
     theme: 'light',
     locale: 'en',
@@ -54,6 +60,7 @@ function App() {
     disable: [],
     readOnly: false,
     appState: { approved: false },
+    opensLinks: false,
   });
   const [, setRenders] = useState(0);
   const [tag, setTag] = useState('first');
@@ -63,6 +70,8 @@ function App() {
   return (
     <PDFViewer
       {...props}
+      // A new function on every render: each link calls the latest one.
+      openUri={opensLinks ? (uri) => record.opened.push(`${tag} ${uri}`) : undefined}
       // A new connection on every render: each document that opens is connected by the latest.
       sync={clientSync(({ id }) => void record.connected.push(`${tag} ${id}`))}
       // A new array on every render: read once, so its change is ignored, with a warning.

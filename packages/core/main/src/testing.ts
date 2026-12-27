@@ -56,6 +56,7 @@ import type { CommandContext } from './command-types';
 import { findPage, pageOf } from './page-of';
 import { runWrapped, type DownloadWrap, type PrintWrap } from './context';
 import { fieldPermissionDenied, permissionDenied, sessionAllows } from './permissions';
+import { PlatformToken, type PlatformCapability } from './platform';
 import { createSettingsStore, type NoSettings, type SettingsDeclaration } from './settings';
 import { settle, type SettleFlush } from './settle';
 import { createStore } from './store';
@@ -99,8 +100,9 @@ export interface TestContextOptions<S, T extends object = NoSettings> {
   /** Their label sections (`DocumentMeta.pageLabels`); none when left out. */
   readonly pageLabels?: readonly PageLabelSection[];
   readonly documentId?: string;
-  /** Capabilities `get`/`tryGet` resolve, by token. `DocumentsToken` defaults to a
-   *  registry holding this one document. */
+  /** Capabilities `get`/`tryGet` resolve, by token. `DocumentsToken` defaults to a registry
+   *  holding this one document, and `PlatformToken` to a platform that takes the addresses a
+   *  browser opens and opens nothing. */
   readonly capabilities?: ReadonlyArray<readonly [CapabilityToken<unknown>, unknown]>;
   /** The document handle members the test exercises (`security`, `page`, `events`, …),
    *  or a real engine document; `null` for a workspace plugin with no document. */
@@ -229,6 +231,13 @@ function testDocuments(metaOf: () => DocumentMeta): DocumentsCapability {
     onUnsavedChangesChanged: never,
   } satisfies DocumentsCapability;
 }
+
+/** A platform that takes the addresses a browser opens, as they are written, and opens nothing. */
+const testPlatform: PlatformCapability = {
+  addressOf: (uri) => (/^(https?|mailto|tel):/i.test(uri) ? uri : null),
+  openUri: (uri) => testPlatform.addressOf(uri) !== null,
+  isReplaced: () => false,
+};
 
 /**
  * A command context over stand-in capabilities, for the tests of a plugin's
@@ -372,6 +381,9 @@ export function createTestContext<S = void, T extends object = NoSettings>(
       DocumentsToken as CapabilityToken<unknown>,
       testDocuments(() => meta),
     );
+  }
+  if (!capabilities.has(PlatformToken as CapabilityToken<unknown>)) {
+    capabilities.set(PlatformToken as CapabilityToken<unknown>, testPlatform);
   }
   const notFound = (ref: PageRef) =>
     new PluginError('not-found', id, `page ${ref.objectNumber} is not in this document`);

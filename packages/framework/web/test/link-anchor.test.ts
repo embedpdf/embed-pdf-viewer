@@ -40,6 +40,20 @@ describe('link anchors', () => {
     });
   });
 
+  it('gives no link an href when the app opens links itself, and keeps its label', () => {
+    // With an `href`, a middle-click, the browser's menu or a drag would open it past the app.
+    const page = { toPixels: (point: { x: number; y: number }) => point };
+    const link = { ...website, bounds: { x: 1, y: 2, width: 3, height: 4 } };
+    const label = () => 'https://example.com';
+    expect(linkAnchorOf(link, page, label, { appOpensLinks: true })).toMatchObject({
+      href: null,
+      label: 'https://example.com',
+    });
+    expect(linkAnchorOf(link, page, label, { appOpensLinks: false }).href).toBe(
+      'https://example.com',
+    );
+  });
+
   it('leaves a click with a modifier key to the browser', () => {
     const plain = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
     expect(isModifiedClick(plain)).toBe(false);

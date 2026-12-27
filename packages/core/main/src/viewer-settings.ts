@@ -1,6 +1,7 @@
 /**
  * The viewer's own settings: what every document it opens gets unless the document says
- * otherwise (who the user is, what they may do, how its annotations sync), and what every
+ * otherwise (who the user is, what they may do, how its annotations sync), the functions the app
+ * gives in place of the viewer's own way (how a link opens, how a file downloads), and what every
  * plugin's colors fall back to (the accent, the page). The kernel keeps one store of them
  * (`kernel.getSettings()`), so every framework adapter reads and changes the same values:
  * React's `<Viewer>` from its props.
@@ -10,6 +11,7 @@
  */
 import type { Identity } from '@embedpdf/engine-core/runtime';
 
+import type { AppFunctions, AppFunctionsInput } from './app-functions';
 import type { ViewerSync } from './sync-connection';
 
 /** How each page looks before its picture arrives, and around it. */
@@ -20,7 +22,7 @@ export interface ViewerPageSettings {
   readonly shadow: string;
 }
 
-export interface ViewerSettings {
+export interface ViewerSettings extends AppFunctions {
   /**
    * Who the user is, for every document opened without an `identity` of its own: the author of
    * the annotations they make, and whom `:self` and `:group` permissions are checked against.
@@ -57,6 +59,8 @@ export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
   scope: null,
   sync: null,
   annotationNamePrefix: null,
+  openUri: null,
+  fetch: null,
   accent: '#3858e9',
   page: Object.freeze({ background: '#ffffff', shadow: '0 6px 18px rgb(0 0 0 / 0.18)' }),
 });
@@ -68,7 +72,7 @@ export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
 export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync'] as const;
 
 /** The viewer settings a framework's viewer takes as its props or config; each one is optional. */
-export interface ViewerSettingsInput {
+export interface ViewerSettingsInput extends AppFunctionsInput {
   readonly identity?: Identity | null;
   readonly scope?: readonly string[] | null;
   readonly sync?: ViewerSync;
@@ -87,6 +91,8 @@ export function viewerSettingsOf({
   scope,
   sync,
   annotationNamePrefix,
+  openUri,
+  fetch,
   accent,
   page,
 }: ViewerSettingsInput): ViewerSettings {
@@ -95,6 +101,8 @@ export function viewerSettingsOf({
     scope: scope ?? null,
     sync: sync ?? null,
     annotationNamePrefix: annotationNamePrefix ?? null,
+    openUri: openUri ?? null,
+    fetch: fetch ?? null,
     accent: accent ?? VIEWER_DEFAULTS.accent,
     page: { ...VIEWER_DEFAULTS.page, ...page },
   };

@@ -14,10 +14,13 @@
  */
 import { useT } from '@embedpdf/react/i18n';
 import {
+  PlatformToken,
   useDocument,
   useDocumentId,
   useDocuments,
   useDocumentsState,
+  useKernel,
+  useSelector,
   type VisitorAnswers,
   type VisitorIdentityRequest,
 } from '@embedpdf/react/runtime';
@@ -142,18 +145,39 @@ function VisitorQuestions({
       <div className="text-fg-muted flex flex-col gap-1 text-xs">
         {request.fields.displayName !== undefined && <p>{t('grantPrompt.shownOnChanges')}</p>}
         <p>{t('grantPrompt.final')}</p>
-        {request.privacyUrl && (
-          <a
-            href={request.privacyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-accent self-start underline"
-          >
-            {t('grantPrompt.privacy')}
-          </a>
-        )}
+        {request.privacyUrl && <PrivacyLink uri={request.privacyUrl} />}
       </div>
     </div>
+  );
+}
+
+/** The grant owner's privacy notice: in a new tab, or the app's way when it gave an `openUri`. */
+function PrivacyLink({ uri }: { uri: string }) {
+  const t = useT();
+  const docId = useDocumentId();
+  const platform = useKernel().capability(PlatformToken, docId ?? undefined);
+  const appOpensLinks = useSelector(PlatformToken, (each) => each.isReplaced('openUri'));
+  const address = platform.addressOf(uri);
+  if (address === null) return null;
+  const className = 'text-accent self-start underline';
+  // Without an `href`, so no way of following it passes by the app.
+  if (appOpensLinks) {
+    return (
+      <button
+        type="button"
+        role="link"
+        title={address}
+        className={className}
+        onClick={() => platform.openUri(address)}
+      >
+        {t('grantPrompt.privacy')}
+      </button>
+    );
+  }
+  return (
+    <a href={address} target="_blank" rel="noopener noreferrer" className={className}>
+      {t('grantPrompt.privacy')}
+    </a>
   );
 }
 

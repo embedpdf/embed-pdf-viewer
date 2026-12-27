@@ -32,14 +32,14 @@ type RunningNodeResult = { -readonly [K in keyof ActionNodeResult]: ActionNodeRe
 
 export function createRunner(
   ctx: ActionsContext,
-  services: Pick<ActionsServices, 'policy' | 'ports' | 'events' | 'form'>,
+  services: Pick<ActionsServices, 'policy' | 'ports' | 'ui' | 'events' | 'form'>,
   { performSubmit }: ActionsSubmit,
   { firePrintThroughAdapter }: Pick<ActionsDocumentEvents, 'firePrintThroughAdapter'>,
 ) {
   const { decisionFor } = services.policy;
   const ports = services.ports.slots;
   const { reportDiagnostic } = services.events;
-  const { form } = services;
+  const { form, ui } = services;
 
   async function run(
     tree: PdfActionTree,
@@ -277,19 +277,20 @@ export function createRunner(
           result,
           fire: async () => {
             if (node.type === 'uri') {
-              if (!ports.uiAdapter) {
-                result.status = 'no-executor';
-                diagnoseNode({
-                  code: 'no-adapter',
-                  message: `${node.type}: no UI adapter installed`,
-                });
-                return;
-              }
-              ports.uiAdapter.openUri(node.uri, {
+              const outcome = ui.openUri(node.uri, {
                 isMap: node.isMap,
                 origin: actionContext.origin,
               });
-              result.status = 'executed';
+              if (outcome === 'opened') {
+                result.status = 'executed';
+              } else if (outcome === 'refused') {
+                result.status = 'blocked';
+                result.detail = 'this address must not open';
+                diagnoseNode({ code: 'blocked', message: 'uri: this address must not open' });
+              } else {
+                result.status = 'no-executor';
+                diagnoseNode({ code: 'no-adapter', message: 'uri: no UI adapter installed' });
+              }
               return;
             }
             // The Print verb: /WP → the adapter (exactly once) → /DP, under

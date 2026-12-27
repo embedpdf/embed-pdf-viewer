@@ -1,8 +1,8 @@
 /**
  * The link layer against a real kernel: the `epdfLink` template gets the link and the layer's
  * own anchor, every click follows the link through the plugin (which opens a website through
- * the opener this package registers), a press on a link never reaches the page below it, and
- * the service opens websites from code while it's there.
+ * the opener this package registers, or with the config's `openUri`), a press on a link never
+ * reaches the page below it, and the service opens websites from code while it's there.
  */
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, signal } from '@angular/core';
@@ -11,7 +11,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toPageRef } from '@embedpdf/core';
 import type { DocumentHandle, Engine } from '@embedpdf/core';
 import { pageTransform } from '@embedpdf/core-geometry';
-import { createPageContext, EPDF_PAGE } from '@embedpdf/angular/runtime';
+import {
+  createPageContext,
+  EPDF_PAGE,
+  EpdfViewer,
+  type EmbedPdfConfig,
+} from '@embedpdf/angular/runtime';
 import { withInteraction } from '@embedpdf/angular/interaction';
 import {
   EpdfLink,
@@ -105,12 +110,16 @@ class LinkPage {
 })
 class CustomLinks {}
 
-async function mountViewer(template: string, imports: unknown[]) {
+async function mountViewer(
+  template: string,
+  imports: unknown[],
+  config: Partial<EmbedPdfConfig> = {},
+) {
   const fixture = await mount(
     viewerHost({
       template,
       imports: imports as never,
-      config: { engine },
+      config: { engine, ...config },
       features: [withInteraction(), withLink()],
     }),
   );
@@ -164,6 +173,38 @@ describe('<epdf-link-layer>', () => {
     website!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     const page = fixture.debugElement.children[0]!.componentInstance as LinkPage;
     expect(page.presses).toBe(0);
+  });
+});
+
+describe('with an `openUri`', () => {
+  it('every way of following a website reaches it, and the browser none', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const openUri = vi.fn();
+    const fixture = await mountViewer('<test-link-page />', [LinkPage], { openUri });
+    const [website, script] = await anchors(fixture);
+
+    expect(website!.hasAttribute('href')).toBe(false);
+    expect(website!.title).toBe('https://example.com/');
+    for (const keys of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, ...keys });
+      // `false`: the browser does nothing with the click itself.
+      expect(website!.dispatchEvent(click)).toBe(false);
+    }
+    website!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(openUri.mock.calls).toEqual(
+      Array.from({ length: 5 }, () => ['https://example.com/', { documentId: 'doc' }]),
+    );
+    script!.click();
+    expect(openUri).toHaveBeenCalledTimes(5);
+
+    // Taken away while the viewer runs, the link is the browser's again.
+    fixture.debugElement.injector.get(EpdfViewer).updateSettings({ openUri: null });
+    await fixture.whenStable();
+    expect(website!.getAttribute('href')).toBe('https://example.com/');
+    expect(open).not.toHaveBeenCalled();
+    website!.click();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(openUri).toHaveBeenCalledTimes(5);
   });
 });
 

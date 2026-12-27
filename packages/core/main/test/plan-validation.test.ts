@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCapabilityToken } from '../src/index';
+import { createCapabilityToken, DocumentsToken, PlatformToken } from '../src/index';
 import { planPlugins } from '../src/order';
 import type { AnyPlugin } from '../src/types';
 
@@ -41,6 +41,12 @@ describe('planPlugins composition validation', () => {
     expect(() => planPlugins([provider, consumer])).toThrow(
       /workspace plugin "shell" requires document-scoped capability "stage"/,
     );
+  });
+
+  it.each([DocumentsToken, PlatformToken])('has $name without a plugin for it', (token) => {
+    const plan = planPlugins([stub('a', { requires: [token] })]);
+    expect(plan.scopeOf(token)).toBe('workspace');
+    expect(plan.providerOf(token)).toBeUndefined();
   });
 
   it('allows a workspace plugin to declare a document-scoped token as optional', () => {

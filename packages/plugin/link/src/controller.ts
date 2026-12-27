@@ -1,4 +1,5 @@
 import {
+  PlatformToken,
   PluginError,
   type PluginContext,
   type DocumentEvent,
@@ -114,6 +115,15 @@ export function createLinkController(ctx: PluginContext<void>) {
 
   // The framework's website openers, the latest first: the plugin never opens one itself.
   const uriOpeners: UriOpener[] = [];
+  /**
+   * The opener for a website: the app's own (the viewer's `openUri` setting), else the
+   * framework's, else none. The app's goes through this document's platform, so it hears which
+   * document the link is in, wherever the link was followed from.
+   */
+  const uriOpener = (): UriOpener | null => {
+    const platform = ctx.get(PlatformToken);
+    return platform.isReplaced('openUri') ? platform.openUri : (uriOpeners[0] ?? null);
+  };
 
   // A page the document doesn't have can't be shown.
   const resolve = (target: PdfLinkTarget): LinkResolution =>
@@ -139,7 +149,7 @@ export function createLinkController(ctx: PluginContext<void>) {
         return { status: 'revealed' };
       }
       case 'uri': {
-        const open = uriOpeners[0];
+        const open = uriOpener();
         if (!open || open(resolution.uri)) return { status: 'uri', uri: resolution.uri };
         return { status: 'reported', target };
       }

@@ -77,6 +77,7 @@ import {
   type RetryOptions,
   type GrantOpenRequest,
 } from './types';
+import { createPlatform, PlatformToken, type HostPlatform } from './platform';
 import { VIEWER_DEFAULTS, VIEWER_WHOLE_SETTINGS, type ViewerSettings } from './viewer-settings';
 import {
   CONTINUOUS_RENDER_POLICY,
@@ -430,11 +431,17 @@ export function createKernel(config: {
    */
   measurer?: HostTextMeasurer;
   /**
-   * How a `{ kind: 'url' }` source downloads: `fetch`'s own shape, called with the URL and the
-   * document's cancel `signal`, and again on `retry()`. Yours adds headers or cookies. Default:
-   * the global `fetch`.
+   * How a `{ kind: 'url' }` source downloads, where the app's settings give no `fetch` of their
+   * own: `fetch`'s own shape, called with the URL and the document's cancel `signal`, and again
+   * on `retry()`. Yours adds headers or cookies. Default: the global `fetch`.
    */
   fetch?: HostFetch;
+  /**
+   * The host's way out of the viewer: which addresses in a document may open, and how one opens
+   * where the app's settings give no `openUri`. A browser passes `browserPlatform()` from
+   * `@embedpdf/web`. Without one no address opens, also not with the app's `openUri`.
+   */
+  platform?: HostPlatform;
 }): Kernel {
   const { engine, plugins } = config;
   const report = config.report ?? ((error: unknown) => console.error('[kernel]', error));
@@ -448,10 +455,20 @@ export function createKernel(config: {
   const workspaceConnectors = new Map<AnyPlugin, () => void>();
   const workspaceCancel = new AbortController();
   const workspaceScope = createScope(report);
+  /** The platform as `documentId` sees it: what it opens is from that document. */
+  const platformFor = (documentId: string | null) =>
+    createPlatform({
+      host: config.platform,
+      functions: () => viewerSettings.api.getSettings(),
+      report,
+      documentId,
+    });
   /** How each workspace capability looks from inside a document's scope, by token. The
-   *  documents capability is built in, so its view is declared here; plugins declare theirs. */
+   *  documents and the platform are built in, so their views are declared here; plugins declare
+   *  theirs. */
   const inScopeByToken = new Map<CapabilityToken<unknown>, NonNullable<AnyPlugin['inScope']>>([
     [DocumentsToken, documentsInScope],
+    [PlatformToken, (_platform, documentId: string) => platformFor(documentId)],
   ]);
   for (const plugin of plan.ordered) {
     if (plugin.token && plugin.inScope && !isDocumentScoped(plugin)) {
@@ -1337,8 +1354,9 @@ export function createKernel(config: {
   }
 
   // ── settings ─────────────────────────────────────────────────────────────────
-  // The viewer's own settings: one store, read when a document opens (its scope and identity)
-  // and by every adapter that paints (the accent, the page).
+  // The viewer's own settings: one store, read when a document opens (its scope and identity),
+  // when it downloads or opens an address (the app's functions), and by every adapter that
+  // paints (the accent, the page).
   const viewerSettings = createSettingsStore<ViewerSettings>(
     { defaults: VIEWER_DEFAULTS, registered: config.settings, whole: VIEWER_WHOLE_SETTINGS },
     store.notify,
@@ -1663,8 +1681,9 @@ export function createKernel(config: {
             : input;
         checkpoint(session);
         // A URL is downloaded here, under the loading tab; closing the tab stops the download.
+        const download = viewerSettings.api.getSettings().fetch ?? config.fetch;
         const source = isUrlSource(given)
-          ? await engineCall(session, fetchUrlSource(given, session.cancel.signal, config.fetch))
+          ? await engineCall(session, fetchUrlSource(given, session.cancel.signal, download))
           : given;
         checkpoint(session);
         session.grantInput = source.kind === 'grant' ? source : null;
@@ -1979,6 +1998,7 @@ export function createKernel(config: {
     onUnsavedChangesChanged: unsavedChangesChanged.on,
   };
   workspaceCapabilities.set(DocumentsToken, documents);
+  workspaceCapabilities.set(PlatformToken, platformFor(null));
 
   // ── workspace plugins: seed slices, then build their capabilities ────────────
   for (const plugin of plan.ordered) {

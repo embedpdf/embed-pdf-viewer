@@ -56,6 +56,11 @@ export type {
   ViewerSync,
 } from '@embedpdf/viewer-chrome';
 
+// Links: what the `openUri` config takes, and the viewer's own way to open one (a new tab), for
+// the links your `openUri` leaves to it.
+export { openExternalUri } from '@embedpdf/viewer-chrome';
+export type { AppContext, OpenUri } from '@embedpdf/viewer-chrome';
+
 // The drive door: `el.viewer` speaks these tokens (the public capability
 // lenses). This re-export list is the CDN's public-API act — see the chrome's
 // index for the curation rule.

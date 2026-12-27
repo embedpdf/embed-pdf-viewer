@@ -17,11 +17,24 @@
   const links: OpenInput = { kind: 'grant', grant: 'shr_xs-9Y5qwuYrJ2BKtWzuo_2xy' };
 </script>
 
-<Viewer {engine} {plugins} initialDocuments={[{ source: links }]}>
+<script lang="ts">
+  let log = $state<string[]>([]);
+  const note = (line: string) => {
+    log = [line, ...log].slice(0, 6);
+  };
+</script>
+
+<!-- Instead of opening a tab, `openUri` notes the website. -->
+<Viewer
+  {engine}
+  {plugins}
+  initialDocuments={[{ source: links }]}
+  openUri={(uri) => note(`Your openUri got ${uri}`)}
+>
   <DocumentGate>
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <WebsiteRules />
+    <WebsiteRules {log} {note} />
   </DocumentGate>
 </Viewer>
