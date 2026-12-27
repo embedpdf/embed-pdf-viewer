@@ -25,7 +25,7 @@ import {
 
 import type { ScopeGuard } from '../scope';
 import type { JobId, WorkerResultPayload } from '../worker/protocol';
-import type { JobQueue } from '../worker/WorkerQueue';
+import type { JobQueue, JobSpec } from '../worker/WorkerQueue';
 
 interface DocClosedView {
   isClosed(): boolean;
@@ -135,9 +135,9 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
     if (write.rejected) return write.rejected;
     const docId = this.docId;
     const authority = this.guard.changeAuthority();
-    // Queued now, so it keeps its place among this document's calls while
-    // the mark's bytes are read.
-    const submission = this.queue.enqueue<WorkerResultPayload>({
+    const spec: JobSpec = {
+      // Queued now, so it keeps its place among this document's calls while
+      // the mark's bytes are read.
       line: { effect: 'snapshot', docId },
       buildPack: async (jobId: JobId) => {
         // The mark as a copy the job owns, in the spelling the caller chose:
@@ -156,20 +156,29 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
           mark ? [mark.bytes.buffer as ArrayBuffer] : [],
         );
       },
-    });
-    return this.await(submission, 'signatures.prepare', (payload) => {
-      // The field that was named, or the one the engine made.
-      const field = input.field ?? payload.result.field;
-      if (!field) {
+    };
+    // The field that was named, or the one the engine made.
+    const fieldOf = (prepared: SignaturePrepared) => input.field ?? prepared.field;
+    const call = this.queue.acquire(spec, (payload) => {
+      if (payload.tag !== 'signatures.prepare') {
+        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+      }
+      if (!fieldOf(payload.result)) {
         throw new EngineError(EngineErrorCode.Unknown, 'the prepared signing names no field');
       }
-      this.publisher.publishWrite(write.opId, {
-        type: 'signatures.prepared',
-        ...payload.result,
-        field,
-      });
       return payload.result;
     });
+    // Heard here, before the caller that is handed the promise below.
+    call.then(
+      (prepared) =>
+        this.publisher.publishWrite(write.opId, {
+          type: 'signatures.prepared',
+          ...prepared,
+          field: fieldOf(prepared)!,
+        }),
+      () => undefined,
+    );
+    return call;
   }
 
   complete(

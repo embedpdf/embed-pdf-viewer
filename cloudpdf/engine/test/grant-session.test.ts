@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Kysely } from 'kysely';
 import {
   createSqliteDb,
@@ -17,9 +17,14 @@ import {
 } from '@cloudpdf/server';
 import { buildAppForTesting } from '../../server/src/app/buildApp';
 import { createValidTestLicenseGate } from '../../server/src/licensing/testing';
-import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
+import { EngineError, EngineErrorCode, isAbortError } from '@embedpdf/engine-core/runtime';
 import { cloudEngine } from '../src/index';
-import { exchangeGrant, grantSessionSource, GrantExchangeError } from '../src/grant';
+import {
+  exchangeGrant,
+  grantSessionSource,
+  GrantExchangeError,
+  GrantSessionSource,
+} from '../src/grant';
 
 /**
  * SDK side of the no-backend embed flow, at both levels:
@@ -255,6 +260,67 @@ describe('grant sessions (SDK)', () => {
       expect(counter.exchanges).toBe(1);
     } finally {
       await engine.destroy();
+    }
+  });
+
+  // The open's last answer takes a few microtasks to become the caller's
+  // document, so the abort is tried after each of them.
+  test('an aborted grant open renews no session, unless it hands its document over', async () => {
+    await seedDocument('doc-aborted-grant');
+    const grant = await createGrant({
+      docId: 'doc-aborted-grant',
+      scope: ['doc.open'],
+      origins: ['https://acme.com'],
+    });
+    let renewing = 0;
+    const { keepAlive } = GrantSessionSource.prototype;
+    const spy = vi.spyOn(GrantSessionSource.prototype, 'keepAlive').mockImplementation(function (
+      this: GrantSessionSource,
+    ) {
+      const stop = keepAlive.call(this);
+      renewing++;
+      return () => {
+        stop();
+        renewing--;
+      };
+    });
+    let afterManifest = () => {};
+    const browser = browserFetch('https://acme.com');
+    const engine = cloudEngine({
+      baseUrl: fx.baseUrl,
+      fetch: async (input, init) => {
+        const answer = await browser(input, init);
+        if (!String(input).includes('/manifest@')) return answer;
+        const body: unknown = await answer.json();
+        answer.json = async () => {
+          afterManifest();
+          return body;
+        };
+        return answer;
+      },
+    });
+    try {
+      const outcomes = new Set<string>();
+      for (let turns = 0; turns <= 20; turns++) {
+        const left = engine.open({ kind: 'grant', grant });
+        afterManifest = async () => {
+          for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+          left.abort('left');
+        };
+        try {
+          await (await left).close();
+          outcomes.add('handed over');
+        } catch (error) {
+          expect(isAbortError(error)).toBe(true);
+          outcomes.add('aborted');
+        }
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(renewing, `aborted after ${turns} microtasks`).toBe(0);
+      }
+      expect([...outcomes]).toEqual(['aborted', 'handed over']);
+    } finally {
+      await engine.destroy();
+      spy.mockRestore();
     }
   });
 

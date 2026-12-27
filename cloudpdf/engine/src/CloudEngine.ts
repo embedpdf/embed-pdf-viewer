@@ -126,7 +126,7 @@ export class CloudEngine implements Engine {
         sessionId: newSessionId(),
         ...(input.token ? { token: input.token } : {}),
       });
-      return AbortablePromise.run<DocumentHandle>(async (signal) => {
+      return handingOver(async (signal) => {
         let layerName = input.layerName ?? DEFAULT_LAYER_NAME;
         // Resolve the bearer once so we have it for the layer-name
         // claim and for the security service's local-fallback scope/
@@ -197,7 +197,7 @@ export class CloudEngine implements Engine {
     grantSession: GrantSessionSource | null,
     options: OpenOptions | undefined,
   ): AbortablePromise<DocumentHandle> {
-    return AbortablePromise.run<DocumentHandle>(async (signal) => {
+    return handingOver(async (signal) => {
       // A grant session keeps and renews its own token, so its client asks it every time.
       const docHttp = this.http.forDocument({
         sessionId: newSessionId(),
@@ -273,6 +273,21 @@ export class CloudEngine implements Engine {
  */
 function newSessionId(): string {
   return `cloud:${generateUuid()}`;
+}
+
+/**
+ * An open as its caller's call. One aborted before the caller has the document
+ * closes it: nobody else could, and a grant's would go on renewing its session.
+ */
+function handingOver(
+  open: (signal: AbortSignal) => Promise<CloudDocumentHandle>,
+): AbortablePromise<DocumentHandle> {
+  return new AbortablePromise((resolve, reject, _progress, signal) => {
+    open(signal).then((handle) => {
+      if (signal.aborted) void handle.close();
+      else resolve(handle);
+    }, reject);
+  });
 }
 
 /**
