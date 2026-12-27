@@ -2845,6 +2845,9 @@ importers:
       '@embedpdf/core-fonts':
         specifier: workspace:*
         version: link:../../core/fonts
+      '@embedpdf/core-text':
+        specifier: workspace:*
+        version: link:../../core/text
       '@embedpdf/core-ui':
         specifier: workspace:*
         version: link:../../core/ui

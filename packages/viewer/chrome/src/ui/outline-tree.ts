@@ -1,8 +1,10 @@
 /**
  * The outline panel's rules, as plain functions: which rows a filter shows,
- * whether an item's own colour reads on the panel, and where a dragged row
- * lands. The panel (outline-panel.tsx) draws what these say.
+ * which way the titles read, whether an item's own colour reads on the panel,
+ * and where a dragged row lands. The panel (outline-panel.tsx) draws what
+ * these say.
  */
+import { firstStrongIsRtl } from '@embedpdf/core-text';
 import type {
   OutlineItem,
   OutlineItemRef,
@@ -50,6 +52,43 @@ export function filteredRows(items: readonly OutlineItem[], query: string): Outl
     rows.push({ item, depth, hasChildren, expanded: hasChildren });
   }
   return rows;
+}
+
+/**
+ * Whether the outline's titles read right to left: more of them do than read left to right, each
+ * by its first strong character. Titles without one (a number, a date) don't count. The whole
+ * tree lies one way, so a child is always indented from the edge its parent starts at.
+ */
+export function titlesReadRtl(items: readonly OutlineItem[]): boolean {
+  let lead = 0;
+  for (const item of items) {
+    const rtl = firstStrongIsRtl(item.title);
+    if (rtl !== null) lead += rtl ? 1 : -1;
+  }
+  return lead > 0;
+}
+
+/**
+ * The way one title reads in a tree that lies `tree`: by its first strong character, or the
+ * tree's way without one. In a tree that lies right to left, a title with any right-to-left word
+ * is one of its own, even when it starts with a Latin name ("PDF/A للأرشفة").
+ */
+export function titleDirection(title: string, tree: 'ltr' | 'rtl'): 'ltr' | 'rtl' {
+  if (tree === 'rtl' && title.split(/\s+/).some((word) => firstStrongIsRtl(word))) return 'rtl';
+  const rtl = firstStrongIsRtl(title);
+  return rtl === null ? tree : rtl ? 'rtl' : 'ltr';
+}
+
+/**
+ * The key as the tree's keyboard rules name it: Backspace is the Delete key of a Mac keyboard,
+ * and in a tree that lies right to left the left and right arrows trade places, so the arrow
+ * that points at a row's children opens it.
+ */
+export function outlineTreeKey(key: string, rtl: boolean): string {
+  if (key === 'Backspace') return 'Delete';
+  if (rtl && key === 'ArrowLeft') return 'ArrowRight';
+  if (rtl && key === 'ArrowRight') return 'ArrowLeft';
+  return key;
 }
 
 /** The panel's background in each mode, as the viewer's theme draws it. */

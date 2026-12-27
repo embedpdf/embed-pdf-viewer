@@ -1,6 +1,7 @@
 /**
- * The outline panel's rules: a filter shows what matches in its place, an item's own colour is
- * drawn only where it reads, and a dragged row lands where a tree lets it.
+ * The outline panel's rules: a filter shows what matches in its place, the tree lies the way its
+ * titles read, an item's own colour is drawn only where it reads, and a dragged row lands where a
+ * tree lets it.
  */
 import { describe, expect, it } from 'vitest';
 
@@ -10,7 +11,10 @@ import {
   dropOf,
   filteredRows,
   movingKeysOf,
+  outlineTreeKey,
   readableColor,
+  titleDirection,
+  titlesReadRtl,
 } from '../../../chrome/src/ui/outline-tree';
 
 const ref = (objectNumber: number) => ({ kind: 'objectNumber', objectNumber }) as const;
@@ -55,6 +59,59 @@ describe('filteredRows', () => {
     ]);
     expect(filteredRows(ITEMS, '  ')).toEqual([]);
     expect(filteredRows(ITEMS, 'nothing')).toEqual([]);
+  });
+});
+
+describe('titlesReadRtl', () => {
+  const read = (...titles: string[]) =>
+    titlesReadRtl(titles.map((title, index) => item(index + 1, title, null)));
+
+  it('is true when more titles read right to left than left to right', () => {
+    expect(read('מבוא', 'פרק ראשון')).toBe(true);
+    expect(read('المقدمة', 'الفصل الأول', 'PDF/A')).toBe(true);
+    expect(read('Introduction', 'Chapter 1', 'المقدمة')).toBe(false);
+  });
+
+  it('goes by the first letter of a title, past its number', () => {
+    expect(read('1.2 الفصل الأول')).toBe(true);
+    expect(read('1.2 Chapter about العربية')).toBe(false);
+  });
+
+  it('leaves out titles without letters, and stays with the viewer on a tie', () => {
+    expect(read('2024', '—', '', 'المقدمة')).toBe(true);
+    expect(read('2024', '')).toBe(false);
+    expect(read('Introduction', 'المقدمة')).toBe(false);
+    expect(read()).toBe(false);
+  });
+});
+
+describe('titleDirection', () => {
+  it('goes by the first letter of the title, or the tree without one', () => {
+    expect(titleDirection('1.2 الفصل الأول', 'ltr')).toBe('rtl');
+    expect(titleDirection('PDF/A للأرشفة', 'ltr')).toBe('ltr');
+    expect(titleDirection('Appendix', 'rtl')).toBe('ltr');
+    expect(titleDirection('1.2', 'rtl')).toBe('rtl');
+    expect(titleDirection('1.2', 'ltr')).toBe('ltr');
+  });
+
+  it('keeps a title that starts with a Latin name right to left in a right-to-left tree', () => {
+    expect(titleDirection('1.3 PDF/A للأرشفة', 'rtl')).toBe('rtl');
+    expect(titleDirection('PDF מבוא', 'rtl')).toBe('rtl');
+  });
+});
+
+describe('outlineTreeKey', () => {
+  it('trades the left and right arrows in a tree that lies right to left, and no other key', () => {
+    expect(outlineTreeKey('ArrowLeft', true)).toBe('ArrowRight');
+    expect(outlineTreeKey('ArrowRight', true)).toBe('ArrowLeft');
+    expect(outlineTreeKey('ArrowLeft', false)).toBe('ArrowLeft');
+    expect(outlineTreeKey('ArrowRight', false)).toBe('ArrowRight');
+    expect(outlineTreeKey('ArrowDown', true)).toBe('ArrowDown');
+  });
+
+  it('reads Backspace as Delete', () => {
+    expect(outlineTreeKey('Backspace', false)).toBe('Delete');
+    expect(outlineTreeKey('Backspace', true)).toBe('Delete');
   });
 });
 

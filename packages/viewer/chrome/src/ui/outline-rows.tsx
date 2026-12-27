@@ -26,7 +26,9 @@ import {
   dropOf,
   movingKeysOf,
   outlineKeyOf,
+  outlineTreeKey,
   readableColor,
+  titleDirection,
   type OutlineDrop,
 } from './outline-tree';
 import { CommandButton } from './toolbar';
@@ -58,6 +60,10 @@ export interface OutlineRowsProps {
   readonly renamingKey: string | null;
   readonly onRename: (key: string | null) => void;
   readonly mode: 'light' | 'dark';
+  /** Which way the tree lies: the edge its rows start at and are indented from. */
+  readonly direction: 'ltr' | 'rtl';
+  /** The viewer's own direction, which a row's menu keeps. */
+  readonly viewerDirection: 'ltr' | 'rtl';
   /** An item was followed: the panel closes when it covers the pages. */
   readonly onPicked: () => void;
   readonly label: string;
@@ -191,8 +197,7 @@ export function OutlineRows(props: OutlineRowsProps) {
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
     setTreeFocused(true);
-    // Backspace is the Delete key of a Mac keyboard.
-    const key = event.key === 'Backspace' ? 'Delete' : event.key;
+    const key = outlineTreeKey(event.key, props.direction === 'rtl');
     const action = treeKeyAction(rows, focusedIndex, key, { editable });
     // A filter shows every parent open: there is nothing to fold.
     if (!action || (filtering && (action.type === 'expand' || action.type === 'collapse'))) {
@@ -246,8 +251,7 @@ export function OutlineRows(props: OutlineRowsProps) {
     const y = clientY - box.top + element.scrollTop;
     const gap = Math.max(0, Math.min(rows.length, Math.round(y / OUTLINE_ROW_HEIGHT)));
     // Each indent the pointer moves toward the line's end goes a level deeper, back a level shallower.
-    const rtl = getComputedStyle(element).direction === 'rtl';
-    const across = (clientX - current.startX) * (rtl ? -1 : 1);
+    const across = (clientX - current.startX) * (props.direction === 'rtl' ? -1 : 1);
     const drop = dropOf(rows, current.moving, gap, current.startDepth + across / OUTLINE_INDENT);
     return drop ? { ...drop, gap } : null;
   };
@@ -365,6 +369,9 @@ export function OutlineRows(props: OutlineRowsProps) {
       onPointerUp={(event) => endDrag(event, true)}
       onPointerCancel={(event) => endDrag(event, false)}
       className="focus-visible:ring-accent relative min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
+      // As a style, not `dir`: `rtl:` classes match anything under a `dir="rtl"`, so those of a
+      // row's menu would turn around in a left-to-right viewer.
+      style={{ direction: props.direction }}
     >
       <div style={{ height: rows.length * OUTLINE_ROW_HEIGHT, position: 'relative' }}>
         {shown.map((row, offset) => {
@@ -385,6 +392,8 @@ export function OutlineRows(props: OutlineRowsProps) {
               foldable={!filtering}
               renaming={key === renamingKey}
               mode={props.mode}
+              direction={props.direction}
+              viewerDirection={props.viewerDirection}
               untitled={t('outline.untitled')}
               onClick={(event) => onRowClick(row, index, event)}
               onPointerDown={(event) => onPointerDown(row, event)}
@@ -431,6 +440,8 @@ interface RowProps {
   readonly foldable: boolean;
   readonly renaming: boolean;
   readonly mode: 'light' | 'dark';
+  readonly direction: 'ltr' | 'rtl';
+  readonly viewerDirection: 'ltr' | 'rtl';
   readonly untitled: string;
   readonly onClick: (event: ReactMouseEvent) => void;
   readonly onPointerDown: (event: ReactPointerEvent) => void;
@@ -451,6 +462,7 @@ function Row(props: RowProps) {
   );
   // An item that goes nowhere and runs nothing is drawn faint: a heading of the outline.
   const inert = !item.target && !item.action;
+  const rtl = props.direction === 'rtl';
   const color = readableColor(item.color, props.mode);
   const tone = props.selected
     ? 'bg-accent-light text-fg'
@@ -502,13 +514,16 @@ function Row(props: RowProps) {
           <Icon
             name="chevronRight"
             size={14}
-            className={`transition-transform rtl:-scale-x-100 ${expanded ? 'rotate-90 rtl:-rotate-90' : ''}`}
+            className={`transition-transform ${rtl ? '-scale-x-100' : ''} ${
+              expanded ? (rtl ? '-rotate-90' : 'rotate-90') : ''
+            }`}
           />
         )}
       </button>
       {props.renaming ? (
         <RenameField
           title={item.title}
+          direction={props.direction}
           onDone={(title) => {
             props.onRenameEnd();
             if (title !== null && title !== item.title) {
@@ -520,8 +535,11 @@ function Row(props: RowProps) {
         <>
           <span
             {...titleTip.trigger}
+            // Each title reads its own way, and is cut short at its own end, beside its arrow.
+            dir={titleDirection(item.title || props.untitled, props.direction)}
             className={`min-w-0 flex-1 truncate ${inert ? 'opacity-60' : ''}`}
             style={{
+              textAlign: rtl ? 'right' : 'left',
               fontSize: TEXT_PX,
               color: color ?? undefined,
               fontWeight: item.bold ? 600 : undefined,
@@ -539,6 +557,7 @@ function Row(props: RowProps) {
           onClick={(event) => event.stopPropagation()}
           onPointerDownCapture={props.onMenu}
           className={`shrink-0 ${props.selected || props.focused ? '' : 'opacity-0 focus-within:opacity-100 group-hover:opacity-100'}`}
+          style={{ direction: props.viewerDirection }}
         >
           <RowMenuButton />
         </span>
@@ -558,7 +577,16 @@ function RowMenuButton() {
  * The title being typed in its row: Enter or leaving the field keeps it, Escape keeps the one it
  * had. The field is laid out at 16px and drawn at the row's size, so iOS doesn't zoom in on it.
  */
-function RenameField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+function RenameField({
+  title,
+  direction,
+  onDone,
+}: {
+  title: string;
+  /** The way the tree lies, whose starting edge the title keeps. */
+  direction: 'ltr' | 'rtl';
+  onDone: (title: string | null) => void;
+}) {
   const t = useT();
   const field = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -578,6 +606,7 @@ function RenameField({ title, onDone }: { title: string; onDone: (title: string 
       <input
         ref={field}
         type="text"
+        dir={titleDirection(draft, direction)}
         value={draft}
         aria-label={t('commands.outline.rename')}
         maxLength={32_767}
@@ -589,8 +618,9 @@ function RenameField({ title, onDone }: { title: string; onDone: (title: string 
         }}
         onBlur={() => finish(draft)}
         onClick={(event) => event.stopPropagation()}
-        className="border-accent bg-surface text-fg absolute start-0 top-0 origin-top-left rounded border px-1 outline-none rtl:origin-top-right"
+        className="border-accent bg-surface text-fg absolute left-0 top-0 origin-top-left rounded border px-1 outline-none"
         style={{
+          textAlign: direction === 'rtl' ? 'right' : 'left',
           fontSize: FIELD_PX,
           width: `${100 / scale}%`,
           height: `${100 / scale}%`,
