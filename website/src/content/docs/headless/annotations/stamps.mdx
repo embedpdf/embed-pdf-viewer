@@ -211,6 +211,10 @@ A store has three calls, `list`, `put` and `delete`, over bytes by library id.
 `indexedDbByteStore` is the browser default, and `memoryStampStore` is for tests. Writes are
 batched per library, so a burst of edits saves once.
 
+A browser refuses its storage to a page in a sandboxed frame, and to a person who blocks site data.
+`restoreStampLibraries` then rejects. Catch it, so the rest of your stamps still load; the ones
+people make on that page last until it closes.
+
 ## Dynamic stamps
 
 A stamp can carry form fields, such as the user's name and today's date. When the
