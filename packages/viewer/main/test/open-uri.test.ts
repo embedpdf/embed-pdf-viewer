@@ -152,15 +152,22 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('openUri', () => {
       const rect = anchor.getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     }, index);
-  const hrefs = () =>
-    tab.evaluate(() =>
-      [...window.element.shadowRoot!.querySelectorAll('a[role="link"]')].map((anchor) =>
-        anchor.getAttribute('href'),
-      ),
-    );
+  /** The `href` each link has, once they are drawn: that comes after the document is ready. */
+  const expectHrefs = (expected: readonly (string | null)[]) =>
+    expect
+      .poll(
+        () =>
+          tab.evaluate(() =>
+            [...window.element.shadowRoot!.querySelectorAll('a[role="link"]')].map((anchor) =>
+              anchor.getAttribute('href'),
+            ),
+          ),
+        { timeout: 20_000 },
+      )
+      .toEqual(expected);
 
   it('hears every way of following a link, and nothing opens past it', async () => {
-    expect(await hrefs()).toEqual([null, null, null]);
+    await expectHrefs([null, null, null]);
     const website = await linkBox(0);
     await tab.mouse.click(website.x, website.y);
     for (const modifier of MODIFIERS) {
@@ -223,8 +230,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('openUri', () => {
 
     // Without one, a link is the browser's: an `href`, and a new tab.
     await tab.evaluate(() => void ((window.element as any).openUri = null));
-    await frames(tab);
-    expect(await hrefs()).toEqual(['https://www.example.test', null, null]);
+    await expectHrefs(['https://www.example.test', null, null]);
     const opened = tab.context().waitForEvent('page');
     await tab.mouse.click(website.x, website.y);
     await (await opened).close();
@@ -232,8 +238,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('openUri', () => {
     expect(await heard(0)).toEqual([]);
 
     await tab.evaluate(() => void ((window.element as any).openUri = window.askAs('again')));
-    await frames(tab);
-    expect(await hrefs()).toEqual([null, null, null]);
+    await expectHrefs([null, null, null]);
     await tab.mouse.click(website.x, website.y);
     expect(await heard()).toEqual(['again a https://www.example.test']);
     expect(await tab.evaluate(() => (window as any).firstViewer === window.element.viewer)).toBe(
