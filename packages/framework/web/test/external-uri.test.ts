@@ -2,8 +2,8 @@
  * The addresses a PDF's link or URI action may open: the web, mail and phone numbers. Every other
  * scheme, `javascript:` and `file:` above all, is refused, and so is an address relative to the
  * document, which read against the page around the viewer would open the app's own pages. A refused
- * address opens nothing, from a link's anchor and from the actions plugin's default UI adapter
- * alike, and never reaches an app's own `openUri`.
+ * address opens nothing, from a link's anchor and from an action alike, and never reaches an app's
+ * own `openUri`. The browser's platform also shows a PDF's messages.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -95,6 +95,14 @@ describe("the browser's platform", () => {
     vi.stubGlobal('window', { open });
     browserPlatform().openUri('https://example.com/a');
     expect(open.mock.calls).toEqual([['https://example.com/a', '_blank', 'noopener,noreferrer']]);
+  });
+
+  it("shows a message with the browser's alert, as it is when the message comes", () => {
+    const platform = browserPlatform();
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    platform.alert('Fill in your name.');
+    expect(alert.mock.calls).toEqual([['Fill in your name.']]);
   });
 });
 

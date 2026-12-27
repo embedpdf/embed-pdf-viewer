@@ -1,11 +1,8 @@
 /**
- * @embedpdf/svelte/actions — the action engine's UI port.
- *
- * The plugin has no DOM: showing an alert and moving the view are this layer's job.
- * `useActionsUiAdapter()` installs the browser's defaults, and your own handlers before them.
- * Without it, an action that needs the UI reports a `no-adapter` diagnostic instead of running; a
- * website still opens when the app gave the viewer an `openUri`. The other readers are the
- * plugin's: `useActions()` (the API), `useActionsSettings()` and `useActionsEvent()`.
+ * @embedpdf/svelte/actions — the actions plugin's readers: `useActions()` (the API),
+ * `useActionsSettings()` and `useActionsEvent()`. A PDF's links, messages and page moves need
+ * nothing from here: `<Viewer>` opens and shows them, with its `openUri` and `alert` when the app
+ * gave them.
  */
 
 // Registration travels with the UI.

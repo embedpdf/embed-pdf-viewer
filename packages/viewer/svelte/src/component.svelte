@@ -8,10 +8,9 @@
 
   It renders the element and gives it the config before the element's deferred first mount, so the
   viewer starts once, with it. `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
-  `saveFile`, `printer`, `fetch`, `sync` and `appState` follow their props: the element changes them
-  in place, comparing by value. Every
-  other prop is read once: a later change is ignored (development warns), and a `{#key}` block
-  mounts a new viewer with it.
+  `saveFile`, `alert`, `printer`, `fetch`, `sync` and `appState` follow their props: the element
+  changes them in place, comparing by value. Every other prop is read once: a later change is
+  ignored (development warns), and a `{#key}` block mounts a new viewer with it.
   `onready`, `ondocumentchange` and `onpanelresize` call the latest prop.
 
   Your components are its children, light DOM the browser shows in the viewer's slots while they

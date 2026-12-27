@@ -16,8 +16,8 @@
  * translations, theme — renders at t≈0; only the pages wait on the engine.
  * Customization is mount-time, except `theme`, `locale`, `features`, `disable`,
  * `readOnly` and `appState`, which follow their props (see {@link FollowProps}),
- * and `openUri`, `saveFile` and `printer`, which the headless `<Viewer>`
- * follows; changing any other prop on a mounted viewer does not rebuild the
+ * and `openUri`, `saveFile`, `alert` and `printer`, which the headless
+ * `<Viewer>` follows; changing any other prop on a mounted viewer does not rebuild the
  * workspace.
  */
 // One import line per feature: each subpath carries the
@@ -29,6 +29,7 @@ import type {
   Engine,
   EngineFactory,
   HostFetch,
+  Alert,
   HostPrinter,
   Identity,
   InitialDocument,
@@ -249,6 +250,15 @@ export interface ViewerCustomization<AppState = any> {
    */
   saveFile?: SaveFile | null;
   /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. Follows its prop; written inline it is fine, and each message calls the latest one.
+   * Left out or `null`: the browser's `alert()`.
+   */
+  alert?: Alert | null;
+  /**
    * Where prints go: your own printer, in place of the browser's print dialog. Follows its prop:
    * the next print uses the new one. Left out or `null`: the browser's print dialog.
    */
@@ -459,6 +469,7 @@ export function FullViewer({
   theme,
   openUri,
   saveFile,
+  alert,
   printer,
   themeTarget,
   components,
@@ -710,6 +721,7 @@ export function FullViewer({
         initialDocuments={initialDocuments}
         openUri={openUri}
         saveFile={saveFile}
+        alert={alert}
         printer={printer}
         fetch={fetch}
         scope={scope}

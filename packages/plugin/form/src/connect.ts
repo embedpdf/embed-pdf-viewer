@@ -2,8 +2,8 @@
  * The form plugin's wiring to its siblings, run once every capability exists:
  * its tools and place handler on the interaction hub, its widgets lent to the
  * annotation plugin for design, and the reset executor, commit sink, form
- * reader and submit resolver on the actions plugin. Every registration is released with
- * the document.
+ * reader, submit resolver and `onSubmitted` on the actions plugin. Every registration is
+ * released with the document.
  */
 import { toFieldRef } from '@embedpdf/engine-core/runtime';
 import { ActionsToken as ActionsHostToken } from '@embedpdf/plugin-actions/contract/host';
@@ -14,15 +14,15 @@ import {
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 
 import type { FormHostCapability } from './host-contract';
-import type { FormContext } from './services';
-import { FORM_DESIGN_TAG, PLACE_TAGS, type FormToolDefinition } from './tools/definitions';
+import type { FormContext, FormServices } from './services';
+import { FORM_DESIGN_TAG, PLACE_TAGS } from './tools/definitions';
 import { createPlaceHandler } from './tools/handlers';
 
 export function connectForm(
   ctx: FormContext,
   form: FormHostCapability,
   lender: AnnotationLender,
-  tools: ReadonlyMap<string, FormToolDefinition>,
+  { events, tools }: Pick<FormServices, 'events' | 'tools'>,
 ): void {
   const interaction = ctx.get(InteractionToken);
   const annotation = ctx.tryGet(AnnotationHostToken);
@@ -99,6 +99,13 @@ export function connectForm(
     actions.registerSubmitResolver((intent, actionContext, diagnose) =>
       form.resolveSubmitDataset(intent, actionContext, diagnose),
     ),
+  );
+  ctx.cleanup(
+    actions.registerSubmitAnnouncer(({ entries, url, method, format }) => {
+      if (!events.submitted.hasListeners()) return false;
+      events.submitted.emit({ entries, url, method, format });
+      return true;
+    }),
   );
   // The executor passes its action context through, so a ResetForm run by a
   // page or document trigger reports its recalculation with that origin.

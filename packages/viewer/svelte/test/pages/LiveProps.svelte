@@ -49,6 +49,10 @@
   /** A new function for each tag: each save calls the latest one. */
   const saveFileAs = (said: string) => (file: File) => record.saved.push(`${said} ${file.name}`);
 
+  /** A new function for each tag: each message calls the latest one. */
+  const alertAs = (said: string) => (message: string) =>
+    record.saved.push(`${said} says ${message}`);
+
   /** A new printer for each tag: each print uses the latest one. */
   const printerAs = (said: string): HostPrinter => ({
     stage: async (_sheets, { name }) => ({
@@ -65,6 +69,7 @@
   sync={syncAs(tag)}
   openUri={page.opensLinks ? openUriAs(tag) : undefined}
   saveFile={page.saves ? saveFileAs(tag) : undefined}
+  alert={page.saves ? alertAs(tag) : undefined}
   printer={page.saves ? printerAs(tag) : undefined}
   commands={[
     { id: 'acme:hello', label, run: () => {} },

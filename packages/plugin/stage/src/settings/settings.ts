@@ -43,7 +43,7 @@ const EFFECT_RANK: Record<SettingEffect, number> = {
 
 export function createSettings(
   ctx: PluginContext<StageModel>,
-  { scene }: Pick<StageServices, 'scene'>,
+  { scene, placement }: Pick<StageServices, 'scene' | 'placement'>,
   config: StageConfig,
   { writeCamera }: Pick<StageCameraWrite, 'writeCamera'>,
   { cancelAnimation }: Pick<StageAnimation, 'cancelAnimation'>,
@@ -297,7 +297,11 @@ export function createSettings(
       getLock: (setting) => state().locks[setting] ?? null,
       matchesRule: (name) => state().activeRules.includes(name),
       listActiveRules: () => state().activeRules,
-      applyViewState,
+      applyViewState: (view) => {
+        // Before placement the initial view still replaces it, so nothing is chosen yet.
+        if (placement.started) placement.chosen = true;
+        applyViewState(view);
+      },
     } satisfies Partial<StageHostCapability>,
   };
 }

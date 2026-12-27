@@ -17,18 +17,20 @@ import { bytesInput, immediateEngine } from './helpers';
 
 /**
  * A host that opens only `https:` addresses, and completes a bare `www.` one, as a browser's does;
- * a file it saves is kept.
+ * a file it saves and a message it shows are kept.
  */
 function hostPlatform() {
   const opened: string[] = [];
   const saved: File[] = [];
+  const shown: string[] = [];
   const platform: HostPlatform = {
     addressOf: (uri) =>
       uri.startsWith('www.') ? `https://${uri}` : uri.startsWith('https:') ? uri : null,
     openUri: (address) => void opened.push(address),
     saveFile: (file) => void saved.push(file),
+    alert: (message) => void shown.push(message),
   };
-  return { platform, opened, saved };
+  return { platform, opened, saved, shown };
 }
 
 function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediateEngine()) {
@@ -41,7 +43,7 @@ function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediate
     report,
     ...(settings ? { settings } : {}),
   });
-  return { kernel, report, opened: host.opened, saved: host.saved };
+  return { kernel, report, opened: host.opened, saved: host.saved, shown: host.shown };
 }
 
 describe('opening an address', () => {
@@ -148,6 +150,111 @@ describe('opening an address', () => {
       { openUri: async (uri) => seen.length > 0 && uri !== '' },
     ];
     expect(settings).toHaveLength(2);
+  });
+});
+
+describe('a message of the document', () => {
+  it('is the host’s to show when the app gives no function of its own', () => {
+    const { kernel, shown } = boot();
+    const platform = kernel.capability(PlatformToken);
+
+    expect(kernel.getSettings().alert).toBeNull();
+    expect(platform.isReplaced('alert')).toBe(false);
+    platform.alert('Fill in your name.', { title: 'Form' });
+    expect(shown).toEqual(['Fill in your name.']);
+  });
+
+  it('is the app’s when it gives one, with its title and its document', async () => {
+    const alert = vi.fn();
+    const { kernel, shown } = boot({ alert });
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b')); // the active one
+
+    kernel.capability(PlatformToken, 'a').alert('One', { title: 'Form' });
+    kernel.capability(PlatformToken).alert('Two', { title: null });
+
+    expect(alert.mock.calls).toEqual([
+      ['One', { documentId: 'a', title: 'Form' }],
+      ['Two', { documentId: null, title: null }],
+    ]);
+    expect(shown).toEqual([]);
+    expect(kernel.capability(PlatformToken, 'a').isReplaced('alert')).toBe(true);
+  });
+
+  it('goes to the app one after another, and never waits for the one before', () => {
+    const seen: string[] = [];
+    const { kernel } = boot({
+      alert: (message) => {
+        seen.push(message);
+        return new Promise(() => {}); // the app's dialog, still open
+      },
+    });
+    const platform = kernel.capability(PlatformToken);
+    for (const message of ['one', 'two', 'three']) platform.alert(message, { title: null });
+    expect(seen).toEqual(['one', 'two', 'three']);
+  });
+
+  it('follows the setting while the viewer runs, and goes back to the host’s', () => {
+    const alert = vi.fn();
+    const { kernel, shown } = boot({ alert });
+    const platform = kernel.capability(PlatformToken);
+
+    platform.alert('to the app', { title: null });
+    kernel.updateSettings({ alert: null });
+    platform.alert('to the host', { title: null });
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(shown).toEqual(['to the host']);
+  });
+
+  it('reports what the app’s function throws or rejects with', async () => {
+    const thrown = new Error('no dialog');
+    const rejected = new Error('the dialog failed');
+    const { kernel, report } = boot({
+      alert: () => {
+        throw thrown;
+      },
+    });
+    const platform = kernel.capability(PlatformToken);
+
+    platform.alert('Hello', { title: null });
+    expect(report).toHaveBeenLastCalledWith(
+      expect.objectContaining({ code: 'operation-failed', cause: thrown }),
+    );
+    kernel.updateSettings({ alert: () => Promise.reject(rejected) });
+    platform.alert('Hello', { title: null });
+    await vi.waitFor(() =>
+      expect(report).toHaveBeenLastCalledWith(
+        expect.objectContaining({ code: 'operation-failed', cause: rejected }),
+      ),
+    );
+  });
+
+  it('is shown nowhere by a host without an alert, or without a platform', () => {
+    const { platform } = hostPlatform();
+    const { alert: _alert, ...silent } = platform;
+    for (const host of [silent, undefined]) {
+      const report = vi.fn();
+      const kernel = createKernel({
+        engine: immediateEngine(),
+        plugins: [],
+        report,
+        ...(host ? { platform: host } : {}),
+      });
+      kernel.capability(PlatformToken).alert('Hello', { title: null });
+      expect(report).not.toHaveBeenCalled();
+    }
+  });
+
+  it('still reaches the app’s function in a kernel whose host gave no platform', () => {
+    const alert = vi.fn();
+    const kernel = createKernel({
+      engine: immediateEngine(),
+      plugins: [],
+      settings: { alert },
+    });
+    kernel.capability(PlatformToken).alert('Hello', { title: null });
+    expect(alert).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -273,7 +380,7 @@ describe('functions that follow props', () => {
     const openUri: OpenUri = () => {};
 
     const given = follow({ openUri }).openUri;
-    const none = { openUri: null, saveFile: null, printer: null, fetch: null };
+    const none = { openUri: null, saveFile: null, alert: null, printer: null, fetch: null };
     expect(follow({})).toEqual(none);
     expect(follow(none)).toEqual(none);
     expect(follow({ openUri: () => {} }).openUri).toBe(given);
@@ -311,7 +418,7 @@ describe('functions that follow props', () => {
   });
 
   it('are null in the viewer’s defaults', () => {
-    const none = { openUri: null, saveFile: null, printer: null, fetch: null };
+    const none = { openUri: null, saveFile: null, alert: null, printer: null, fetch: null };
     expect(VIEWER_DEFAULTS).toMatchObject(none);
     expect(viewerSettingsOf({})).toMatchObject(none);
   });
@@ -409,6 +516,7 @@ describe('a plugin', () => {
     expect(platform.openUri('mailto:dana@a.test')).toBe(true);
     expect(platform.openUri('javascript:alert(1)')).toBe(false);
     expect(platform.isReplaced('openUri')).toBe(false);
+    expect(() => platform.alert('Hello', { title: null })).not.toThrow();
     const file = new File([], 'a.pdf');
     expect(await platform.saveFile(file, { kind: 'pages' })).toEqual({ status: 'saved' });
   });

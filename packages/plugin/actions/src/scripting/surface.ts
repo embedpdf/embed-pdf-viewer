@@ -1,5 +1,6 @@
 /**
- * The surface door: the one UI and diagnostic port for script results. Print
+ * The surface door: the one place a script's result reaches the user and the
+ * diagnostics. Print
  * and submitForm effects from the actions plane never reach it (the
  * JavaScript executor extracts them and routes them through
  * `firePrintThroughAdapter` and `performSubmit` after the transaction, since
@@ -35,6 +36,15 @@ export function createScriptSurface(
   const surfaceScriptResult = (result: ScriptSurfaceResult): void => {
     const uiContext = { origin: result.origin, phase: result.phase };
     const source = result.source ?? null;
+    /** What a script asks for as the document opens: its start-up scripts and its open action. */
+    const opening =
+      result.phase === 'boot' ||
+      (result.event?.type === 'document' && result.event.event === 'open');
+    const nobody = (effect: 'alert' | 'goToPage' | 'print'): void =>
+      reportDiagnostic(
+        { code: 'no-adapter', message: `script ${effect}: nobody takes it` },
+        { action: 'javascript', source },
+      );
     for (const effect of result.uiEffects) {
       // A detached realm has no document surface: the document it scripted
       // is not displayed, and this door's print, goto and submit act on this
@@ -112,26 +122,22 @@ export function createScriptSurface(
         }
         continue;
       }
-      const adapter = ui.adapterWith(effect.type);
-      // An app that leaves out `alert` or `goToPage` doesn't want them. A print nobody takes is
-      // said, like any effect without an adapter.
-      if (!ui.isInstalled() || (!adapter && effect.type === 'print')) {
-        reportDiagnostic(
-          { code: 'no-adapter', message: `script ${effect.type}: no UI adapter installed` },
-          { action: 'javascript', source },
-        );
+      if (effect.type === 'print') {
+        const adapter = ui.adapterWith('print');
+        if (adapter) adapter.print?.(uiContext);
+        else nobody('print');
         continue;
       }
-      if (effect.type === 'alert') {
-        adapter?.alert?.(effect.message, {
-          ...uiContext,
-          icon: effect.icon,
-          ...(effect.title !== undefined ? { title: effect.title } : {}),
+      const outcome =
+        effect.type === 'alert'
+          ? ui.alert(effect, uiContext)
+          : ui.goToPage(effect.pageIndex, uiContext, { opening });
+      if (outcome.status === 'nobody') nobody(effect.type);
+      else if (outcome.status === 'withheld') {
+        scriptDiagnosticReported.emit({
+          code: 'ui-effect-suppressed',
+          message: `script ${effect.type} withheld: ${outcome.reason}`,
         });
-      } else if (effect.type === 'goToPage') {
-        adapter?.goToPage?.(effect.pageIndex, uiContext);
-      } else {
-        adapter?.print?.(uiContext);
       }
     }
     for (const diagnostic of result.diagnostics) scriptDiagnosticReported.emit(diagnostic);

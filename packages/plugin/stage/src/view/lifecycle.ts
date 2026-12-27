@@ -52,11 +52,13 @@ export function createViewLifecycle(
     }
     if (view) settings.applyViewState(view);
     else arrive.resetView();
-    // Navigation the app asked for before there was a viewport lands last,
-    // from the initial view, so the first frame already shows it.
+    if (view) placement.chosen = true;
+    // Navigation asked for before there was a viewport lands last, from the
+    // initial view, so the first frame already shows it. The page the document
+    // opens on gives way to a view that was restored.
     const pending = placement.pending;
     placement.pending = null;
-    pending?.();
+    if (pending && !(view && pending.byDocument)) pending.run();
     // Publish renderability last. The viewport, responsive and camera writes
     // above are ordinary observable state changes, but page and scroll reads
     // return stable empty values until this commit lands.

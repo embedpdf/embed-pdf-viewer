@@ -1,8 +1,8 @@
 /**
  * @embedpdf/plugin-actions/contract/host: the host lens, what sibling
  * plugins (stage, annotation, link, form) need to register commit sinks,
- * the submit resolver, script realms and the page-state report. Same
- * runtime token as the public one, typed wider.
+ * the submit resolver and announcer, the page navigator, script realms and
+ * the page-state report. Same runtime token as the public one, typed wider.
  */
 import { createHostToken, type DocumentMeta, type Unsubscribe } from '@embedpdf/core';
 import type {
@@ -27,7 +27,7 @@ import type {
   ActionsCapability,
   ActionSource,
   ActionSubmitRequest,
-  ActionUiAdapter,
+  ActionTriggerEvent,
   SubmitIntent,
 } from './contract';
 import { ActionsToken as PublicActionsToken } from './token';
@@ -108,7 +108,7 @@ export type FormReader = () => FormSnapshot | null;
  * Which realm produced a script result. `'document'` = this document's own
  * realm: every effect targets the viewer document. `'detached'` = a realm
  * minted for a document that is not displayed (a stamp asset): it has no
- * document surface, so only alerts reach the adapter — print, page
+ * document surface, so only its alerts reach the user — print, page
  * navigation, and submit are suppressed with a diagnostic rather than
  * acting on the wrong document.
  */
@@ -124,6 +124,8 @@ export interface ScriptSurfaceResult {
   realm: ScriptRealmKind;
   /** What started the script, when an action did: `onScriptFailed` and diagnostics carry it. */
   source?: ActionSource;
+  /** What happened that ran the script, when an action did. */
+  event?: ActionTriggerEvent;
 }
 
 /** A K/V/C/F transaction's result as the form controller reports it: effects
@@ -183,6 +185,15 @@ export type SubmitResolver = (
   diagnose: (diagnostic: ActionDiagnostic) => void,
 ) => Promise<ActionSubmitRequest>;
 
+/** Tells the form's listeners about a submit. Answers false when nobody listens. */
+export type SubmitAnnouncer = (request: ActionSubmitRequest) => boolean;
+
+/**
+ * Goes to the page a script asks for. `opening` is one it asks for because the document opens:
+ * answers false, and stays, when the app or the user already chose where the view is.
+ */
+export type PageNavigator = (pageIndex: number, options: { readonly opening: boolean }) => boolean;
+
 /** The host lens, plugin-to-plugin only: import the token from
  *  `@embedpdf/plugin-actions/contract/host`, never from application code. */
 export interface ActionsHostCapability extends ActionsCapability {
@@ -229,15 +240,12 @@ export interface ActionsHostCapability extends ActionsCapability {
     commit: ScriptCommitSurface,
     context: { origin: ActionOrigin; realm: ScriptRealmKind; source?: ActionSource },
   ): void;
+  /** The Stage, for a script's `this.pageNum = n`. Identity-safe. */
+  registerPageNavigator(navigator: PageNavigator): Unsubscribe;
   /**
-   * Install the browser's defaults, which a framework binding brings: they
-   * run only where the app gave neither an adapter with that handler
-   * (`setUiAdapter`) nor a setting. With them, an action's website also opens
-   * the kernel platform's way. Installing them fires an armed document-open
-   * sequence.
+   * The Stage's page-truth report (see {@link PageStateReport}). The first one starts the
+   * document's opening actions: someone is looking at a page.
    */
-  setDefaultUiAdapter(adapter: ActionUiAdapter): Unsubscribe;
-  /** The stage's page-truth report (see {@link PageStateReport}). */
   reportPageState(report: PageStateReport): void;
   /**
    * The form plugin's dataset resolver: both submit sources (action nodes
@@ -246,6 +254,8 @@ export interface ActionsHostCapability extends ActionsCapability {
    * without it every submit blocks with `no-submit-resolver`.
    */
   registerSubmitResolver(resolver: SubmitResolver): Unsubscribe;
+  /** The form plugin's `onSubmitted`, for every submit that has its values. Identity-safe. */
+  registerSubmitAnnouncer(announcer: SubmitAnnouncer): Unsubscribe;
 }
 
 export const ActionsToken = createHostToken<ActionsHostCapability>(PublicActionsToken);

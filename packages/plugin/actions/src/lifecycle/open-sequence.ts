@@ -2,10 +2,11 @@
  * The document-open sequence and its latch. The sequence runs the open
  * destination (as a lifecycle GoTo), then the catalog /OpenAction, and only
  * then releases the page-lifecycle barrier, so the first page /O fires after
- * both. It fires once: at the earliest of a UI adapter installing or the
- * first user-origin dispatch (`'auto'`), at bringup (`'headless'`), or never
- * (`'off'`, which still releases the barrier). Unless it is off, it runs
- * before the first verb-shaped document event (/WS, /WP, /WC, …).
+ * both. It fires once: at the first sign that someone is looking (`'auto'`),
+ * at bringup (`'headless'`), or never (`'off'`, which still releases the
+ * barrier). That sign is the Stage showing a page, a first user-origin
+ * dispatch, or a UI adapter installing. Unless it is off, it runs before the
+ * first verb-shaped document event (/WS, /WP, /WC, …).
  */
 import type { Unsubscribe } from '@embedpdf/core';
 import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
@@ -24,7 +25,11 @@ import type { ActionsPageLifecycle } from './page-lifecycle';
 
 export function createOpenSequence(
   services: Pick<ActionsServices, 'events' | 'catalog' | 'queue' | 'ui' | 'settings'>,
-  { releaseBarrier, resetCascade }: Pick<ActionsPageLifecycle, 'releaseBarrier' | 'resetCascade'>,
+  {
+    releaseBarrier,
+    resetCascade,
+    reportPageState,
+  }: Pick<ActionsPageLifecycle, 'releaseBarrier' | 'resetCascade' | 'reportPageState'>,
   { runAndEmit }: DispatchCore,
 ) {
   const { reportDiagnostic, openSequenceCompleted } = services.events;
@@ -34,7 +39,8 @@ export function createOpenSequence(
   const { enqueue } = services.queue;
   const { ui } = services;
   let openFired = false;
-  let sawUserActivity = false;
+  /** Whether anything said that someone is looking at the document. */
+  let sawSomeone = false;
 
   /** The sequence body. Runs inside the queue (through dispatch or the
    *  latch's own enqueue); callers guarantee `openFired` was set. */
@@ -113,17 +119,20 @@ export function createOpenSequence(
       releaseBarrier(false);
       return;
     }
-    if (!ui.isInstalled() && mode() !== 'headless' && !sawUserActivity) return;
+    if (mode() !== 'headless' && !sawSomeone) return;
     openFired = true;
     void enqueue(() => runOpenSequenceOp());
   };
 
+  const noteSomeone = (): void => {
+    if (sawSomeone) return;
+    sawSomeone = true;
+    maybeFireOpenSequence();
+  };
+
   const noteUserActivity = (): void => {
     resetCascade();
-    if (!sawUserActivity) {
-      sawUserActivity = true;
-      maybeFireOpenSequence();
-    }
+    noteSomeone();
   };
 
   /** Claim the one-shot open for a dispatched document-open trigger: false
@@ -140,23 +149,19 @@ export function createOpenSequence(
     noteUserActivity,
     claim,
     /** Arm the latch at bringup: fires immediately for 'headless', releases
-     *  the barrier for 'off', waits for an adapter or user activity for 'auto'. */
+     *  the barrier for 'off', waits for a sign of someone for 'auto'. */
     arm: maybeFireOpenSequence,
     api: {
-      // An adapter arriving is the usual trigger of the open sequence.
       setUiAdapter: (adapter): Unsubscribe => {
-        if (!adapter) {
-          ui.clear();
-          return () => {};
-        }
+        if (!adapter) return ui.turnOff();
         const remove = ui.install(adapter);
-        maybeFireOpenSequence();
+        noteSomeone();
         return remove;
       },
-      setDefaultUiAdapter: (adapter): Unsubscribe => {
-        const remove = ui.installDefault(adapter);
-        maybeFireOpenSequence();
-        return remove;
+      reportPageState: (report): void => {
+        reportPageState(report);
+        // The report is in first: the first page /O fires for the page that shows.
+        if (report.placed) noteSomeone();
       },
     } satisfies Partial<ActionsHostCapability>,
   };

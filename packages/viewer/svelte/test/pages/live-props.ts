@@ -1,6 +1,6 @@
 /**
  * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri`, `saveFile`,
- * `printer` and `appState` change on a running viewer without mounting a new one, a callback prop calls its latest function, and a
+ * `printer`, `alert` and `appState` change on a running viewer without mounting a new one, a callback prop calls its latest function, and a
  * changed prop of any other key is ignored with one warning in development (`LiveProps.svelte`).
  * `live-props.test.ts` drives it.
  */
@@ -22,7 +22,7 @@ export interface LiveConfig {
   appState: { approved: boolean };
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
-  /** Whether the page gives a `saveFile` and a `printer`. */
+  /** Whether the page gives a `saveFile`, a `printer` and an `alert`. */
   saves: boolean;
 }
 
@@ -40,7 +40,8 @@ export interface LivePropsRecord {
   /** What `openUri` got, as `<tag> <address>`: the tag of the function it came from. */
   readonly opened: string[];
   /**
-   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * What `saveFile`, `printer` and `alert` got, as `<tag> <file>`, `<tag> print <name>` and
+   * `<tag> says <message>`: the tag of the
    * function they came from.
    */
   readonly saved: string[];

@@ -101,7 +101,7 @@ const handleFor = (id: string) =>
     close: () => Promise.resolve(),
   }) as unknown as DocumentHandle;
 
-const counterEngine = {
+export const counterEngine = {
   open: (input: { id?: string }) => Promise.resolve(handleFor(input.id ?? 'doc')),
   destroy: () => Promise.resolve(),
 } as unknown as Engine;

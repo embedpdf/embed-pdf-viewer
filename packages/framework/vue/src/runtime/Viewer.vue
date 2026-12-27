@@ -3,8 +3,8 @@
   (never on the server) and destroys it when it unmounts; the components inside
   read it through composables. `engine`, `plugins` and `initialDocuments` are
   read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `openUri`,
-  `saveFile`, `printer`, `fetch`, `accent` and `page` are the viewer's settings
-  and follow the props.
+  `saveFile`, `alert`, `printer`, `fetch`, `accent` and `page` are the viewer's
+  settings and follow the props.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, toRaw, watch } from 'vue';
@@ -22,6 +22,7 @@ import type {
   EngineFactory,
   HostFetch,
   HostPrinter,
+  Alert,
   Identity,
   InitialDocument,
   Kernel,
@@ -98,6 +99,15 @@ const props = defineProps<{
    */
   saveFile?: SaveFile | null;
   /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. A new function at every render is fine: each message calls the latest one.
+   * Left out or `null`: the browser's `alert()`.
+   */
+  alert?: Alert | null;
+  /**
    * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
    * the latest one.
    * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
@@ -149,6 +159,7 @@ const settingsOf = (): ViewerSettings =>
     ...followFunctions({
       openUri: props.openUri,
       saveFile: props.saveFile,
+      alert: props.alert,
       printer: toRaw(props.printer),
       fetch: props.fetch,
     }),

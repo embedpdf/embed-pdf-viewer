@@ -1,7 +1,8 @@
 /**
  * The functions an app gives the viewer in place of the viewer's own way (`openUri`, `saveFile`,
- * `printer`, `fetch`): each may use `inject()` when it's called, changes with the viewer's settings, and goes before
- * the browser's defaults that `withActionsUi()` installs.
+ * `alert`, `printer`, `fetch`): each may use `inject()` when it's called, and changes with the
+ * viewer's settings. Links open and messages show with nothing else installed, and
+ * `withActionsUi()` puts the active document's own handlers before them.
  */
 import { inject, Injectable } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -19,9 +20,12 @@ import {
   EpdfViewer,
   PlatformToken,
   type EmbedPdfConfig,
+  type EmbedPdfFeature,
   type Engine,
   type HostPrinter,
+  type Kernel,
 } from '@embedpdf/angular/runtime';
+import { ActionsToken as ActionsHostToken } from '@embedpdf/plugin-actions/contract/host';
 import { bytesInput, fakeEngine, kernelOf, mount, viewerHost } from './fixtures';
 
 /** A service of the app's, which its functions inject. */
@@ -30,12 +34,37 @@ class Journal {
   readonly lines: string[] = [];
 }
 
+/** A link to a website, clicked: the default rules let it open. */
+const websiteLink: PdfActionTree = {
+  root: { type: 'uri', subtype: 'URI', uri: 'https://example.com/', isMap: false, next: [] },
+  incomplete: false,
+  warnings: [],
+};
+const click: ActionContext = {
+  origin: 'user',
+  source: { kind: 'api' },
+  event: { type: 'activate' },
+};
+/** Click the link in the document `documentId`. */
+const follow = (kernel: Kernel, documentId: string) =>
+  kernel.capability(ActionsToken, documentId).execute(websiteLink, click);
+/** A script in the document `documentId` shows `messages`, as after a click on a button. */
+const say = (kernel: Kernel, documentId: string, ...messages: string[]) =>
+  kernel.capability(ActionsHostToken, documentId).surfaceScriptResult({
+    uiEffects: messages.map((message) => ({ type: 'alert', message, icon: 0 })),
+    diagnostics: [],
+    origin: 'user',
+    phase: 'user',
+    realm: 'document',
+  });
+
 afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe('provideEmbedPdf({ openUri, saveFile, printer, fetch })', () => {
+describe('provideEmbedPdf({ openUri, saveFile, alert, printer, fetch })', () => {
   it('calls each in an injection context', async () => {
     const fixture = await mount(
       viewerHost({
@@ -176,6 +205,93 @@ describe('provideEmbedPdf({ saveFile })', () => {
   });
 });
 
+describe('a PDF’s links and messages, with nothing but withActions()', () => {
+  const viewer = (config: Partial<EmbedPdfConfig> = {}, features: EmbedPdfFeature[] = []) =>
+    mount(viewerHost({ template: '', config, features: [withActions(), ...features] }));
+
+  it('open in a tab and show in the browser, for a document in view or not', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    const kernel = kernelOf(await viewer());
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b'));
+
+    for (const id of ['a', 'b']) {
+      await follow(kernel, id);
+      say(kernel, id, `from ${id}`);
+    }
+    expect(open.mock.calls).toEqual([
+      ['https://example.com/', '_blank', 'noopener,noreferrer'],
+      ['https://example.com/', '_blank', 'noopener,noreferrer'],
+    ]);
+    expect(alert.mock.calls).toEqual([['from a'], ['from b']]);
+  });
+
+  it('go to the app’s functions, which may inject(), each with its document', async () => {
+    const browser = vi.fn();
+    vi.stubGlobal('alert', browser);
+    const fixture = await viewer({
+      openUri: (uri, { documentId }) => inject(Journal).lines.push(`${documentId}: ${uri}`),
+      alert: (message, { documentId, title }) =>
+        inject(Journal).lines.push(`${documentId}: ${title ?? 'no title'}, ${message}`),
+    });
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b'));
+    kernel.documents.setActive('a');
+
+    say(kernel, 'a', 'one', 'two', 'three');
+    await follow(kernel, 'b');
+    expect(TestBed.inject(Journal).lines).toEqual([
+      'a: no title, one',
+      'a: no title, two',
+      'a: no title, three',
+      'b: https://example.com/',
+    ]);
+    expect(browser).not.toHaveBeenCalled();
+  });
+
+  it('go to a function given while the viewer runs, and back to the browser', async () => {
+    const browser = vi.fn();
+    vi.stubGlobal('alert', browser);
+    const fixture = await viewer();
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'));
+    const settings = fixture.debugElement.injector.get(EpdfViewer);
+    settings.updateSettings({ alert: (message) => inject(Journal).lines.push(message) });
+    say(kernel, 'a', 'to the app');
+    settings.updateSettings({ alert: null });
+    say(kernel, 'a', 'to the browser');
+    expect(TestBed.inject(Journal).lines).toEqual(['to the app']);
+    expect(browser.mock.calls).toEqual([['to the browser']]);
+  });
+
+  it('are off with a function that does nothing', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    const kernel = kernelOf(await viewer({ openUri: () => {}, alert: () => {} }));
+    await kernel.documents.open(bytesInput('a'));
+    await follow(kernel, 'a');
+    say(kernel, 'a', 'Hello');
+    expect(open).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('happen once when the app still has withActionsUi() without handlers', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const alert = vi.fn();
+    vi.stubGlobal('alert', alert);
+    const kernel = kernelOf(await viewer({}, [withActionsUi()]));
+    await kernel.documents.open(bytesInput('a'));
+    await follow(kernel, 'a');
+    say(kernel, 'a', 'Hello');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('provideEmbedPdf({ printer })', () => {
   const staged = { print: async () => {}, destroy: () => {} };
 
@@ -212,20 +328,11 @@ describe('provideEmbedPdf({ printer })', () => {
 });
 
 describe('withActionsUi()', () => {
-  /** A link to a website, clicked: the default rules let it open. */
-  const websiteLink: PdfActionTree = {
-    root: { type: 'uri', subtype: 'URI', uri: 'https://example.com/', isMap: false, next: [] },
-    incomplete: false,
-    warnings: [],
-  };
-  const click: ActionContext = {
-    origin: 'user',
-    source: { kind: 'api' },
-    event: { type: 'activate' },
-  };
-
   /** Follow the website link in a viewer with `handlers` and `config`. */
-  async function follow(handlers: ActionsUiHandlers | undefined, config: Partial<EmbedPdfConfig>) {
+  async function followWith(
+    handlers: ActionsUiHandlers | undefined,
+    config: Partial<EmbedPdfConfig>,
+  ) {
     const fixture = await mount(
       viewerHost({
         template: '',
@@ -235,7 +342,7 @@ describe('withActionsUi()', () => {
     );
     const kernel = kernelOf(fixture);
     await kernel.documents.open(bytesInput('doc'));
-    await kernel.capability(ActionsToken, 'doc').execute(websiteLink, click);
+    await follow(kernel, 'doc');
     fixture.destroy();
     TestBed.resetTestingModule();
   }
@@ -245,13 +352,13 @@ describe('withActionsUi()', () => {
     const openUri = vi.fn();
     const own = vi.fn();
 
-    await follow({ openUri: own }, { openUri });
+    await followWith({ openUri: own }, { openUri });
     expect(own).toHaveBeenCalledWith('https://example.com/', { isMap: false, origin: 'user' });
 
-    await follow({ alert: () => {} }, { openUri });
+    await followWith({ alert: () => {} }, { openUri });
     expect(openUri).toHaveBeenCalledWith('https://example.com/', { documentId: 'doc' });
 
-    await follow(undefined, {});
+    await followWith(undefined, {});
     expect(open).toHaveBeenCalledWith('https://example.com/', '_blank', 'noopener,noreferrer');
     expect([own, openUri, open].map((way) => way.mock.calls.length)).toEqual([1, 1, 1]);
   });

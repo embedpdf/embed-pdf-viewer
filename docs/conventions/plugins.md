@@ -474,6 +474,10 @@ export const searchState = defineState(SearchToken, {
 - A controller reads `settings.get()` where it uses a setting, never a copy
   made in `create`, so a change applies at once. The Stage keeps its own
   per-view settings.
+- A setting may be a function only for something the plugin needs and no
+  browser has, such as a signing key. One that shows the app's own UI, or needs
+  a component's state, is an option of the viewer or an event
+  ([`viewer-doors.md`](./viewer-doors.md#a-function-an-app-may-replace)).
 - A controller names its context type in its parameter,
   `PluginContext<State, Settings>`, and the definition must match it: a
   definition that forgets `settings` while the controller reads them is a

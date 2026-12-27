@@ -1,8 +1,9 @@
 /**
- * What the viewer does outside itself: opening a website, an email address or a phone number, and
- * saving a file. Two sides give a way to do each. The host's (`createKernel({ platform })`,
- * `browserPlatform()` from `@embedpdf/web`) also says which addresses may open at all. The app's
- * own is a setting of the viewer (`ViewerSettings.openUri`, `saveFile`), and wins over the host's.
+ * What the viewer does outside itself: opening a website, an email address or a phone number,
+ * saving a file, and showing a message of the document's. Two sides give a way to do each. The
+ * host's (`createKernel({ platform })`, `browserPlatform()` from `@embedpdf/web`) also says which
+ * addresses may open at all. The app's own is a setting of the viewer (`ViewerSettings.openUri`,
+ * `saveFile`, `alert`), and wins over the host's.
  *
  * Plugins, commands and an app's own components ask {@link PlatformToken}, which every kernel
  * has, and never choose between the two themselves.
@@ -62,6 +63,20 @@ export interface SaveFileContext extends AppContext {
  */
 export type SaveFile = (file: File, context: SaveFileContext) => unknown;
 
+/** What a message is called, and the document it comes from. */
+export interface AlertContext extends AppContext {
+  /** The title the document gives its message, or null when it gives none. */
+  readonly title: string | null;
+}
+
+/**
+ * Shows a message of the document's: what a script in it says, or why its form refuses a value.
+ * The document doesn't wait for it, so what it returns is ignored, and a second message can come
+ * while the first one still shows. When it throws or its promise rejects, the kernel's `report`
+ * gets the error.
+ */
+export type Alert = (message: string, context: AlertContext) => unknown;
+
 /** How saving a file ended. `'saved'` from a browser's download: the browser has the file. */
 export interface SaveFileResult {
   readonly status: 'saved' | 'cancelled';
@@ -79,6 +94,8 @@ export interface HostPlatform {
   openUri(address: string): void;
   /** Give the user the file, under its name: a browser downloads it. */
   saveFile(file: File): void | Promise<void>;
+  /** Show the user a message of the document's. A host without it shows none. */
+  alert?(message: string): void;
 }
 
 /** What the viewer does outside itself, for plugins, commands and an app's components. */
@@ -98,8 +115,13 @@ export interface PlatformCapability {
    * document itself is saved by `documents.save()`, which also runs its save actions.
    */
   saveFile(file: File, options: { readonly kind: SaveFileKind }): Promise<SaveFileResult>;
+  /**
+   * Show a message of the document's with the app's `alert` when it gave one, and the host's way
+   * otherwise. Nothing waits for it.
+   */
+  alert(message: string, options: { readonly title: string | null }): void;
   /** Whether the app gave the viewer a function of its own in place of the host's way. */
-  isReplaced(name: 'openUri' | 'saveFile'): boolean;
+  isReplaced(name: 'openUri' | 'saveFile' | 'alert'): boolean;
 }
 
 /**
@@ -113,6 +135,7 @@ export const PlatformToken: CapabilityToken<PlatformCapability> = { name: 'platf
 interface PlatformFunctions {
   readonly openUri: OpenUri | null;
   readonly saveFile: SaveFile | null;
+  readonly alert: Alert | null;
 }
 
 /** Who saves a file: the app's function, else the host. Rejects `unsupported` with neither. */
@@ -161,24 +184,35 @@ export function createPlatform({
   documentId: string | null;
 }): PlatformCapability {
   const addressOf = (uri: string): string | null => host?.addressOf(uri) ?? null;
-  const failed = (cause: unknown) =>
-    report(new PluginError('operation-failed', 'platform', 'openUri failed', { cause }));
+  /** Call what nobody waits for, and report it when it fails, now or later. */
+  const callAndReport = (name: 'openUri' | 'alert', call: () => unknown): void => {
+    const failed = (cause: unknown) =>
+      report(new PluginError('operation-failed', 'platform', `${name} failed`, { cause }));
+    try {
+      void Promise.resolve(call()).catch(failed);
+    } catch (error) {
+      failed(error);
+    }
+  };
   return {
     addressOf,
     openUri(uri) {
       const address = addressOf(uri);
       if (address === null) return false;
       const { openUri } = functions();
-      try {
-        if (openUri) void Promise.resolve(openUri(address, { documentId })).catch(failed);
-        else host?.openUri(address);
-      } catch (error) {
-        failed(error);
-      }
+      callAndReport('openUri', () =>
+        openUri ? openUri(address, { documentId }) : host?.openUri(address),
+      );
       return true;
     },
     saveFile: async (file, { kind }) =>
       handOver(saverOf(host, functions().saveFile), file, { documentId, kind }),
+    alert(message, { title }) {
+      const { alert } = functions();
+      callAndReport('alert', () =>
+        alert ? alert(message, { documentId, title }) : host?.alert?.(message),
+      );
+    },
     isReplaced: (name) => functions()[name] !== null,
   };
 }

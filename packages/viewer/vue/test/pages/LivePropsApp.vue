@@ -37,6 +37,9 @@ const syncSaying = (said: string) =>
 const openUriSaying = (said: string) => (uri: string) => record.opened.push(`${said} ${uri}`);
 /** A `saveFile` that says the tag it was made with. */
 const saveFileSaying = (said: string) => (file: File) => record.saved.push(`${said} ${file.name}`);
+/** An `alert` that says the tag it was made with. */
+const alertSaying = (said: string) => (message: string) =>
+  record.saved.push(`${said} says ${message}`);
 /** A printer that says the tag it was made with. */
 const printerSaying = (said: string): HostPrinter => ({
   stage: async (_sheets, { name }) => ({
@@ -65,6 +68,7 @@ record.rerender = () => (renders.value += 1);
     :sync="syncSaying(tag)"
     :open-uri="props.opensLinks ? openUriSaying(tag) : undefined"
     :save-file="props.saves ? saveFileSaying(tag) : undefined"
+    :alert="props.saves ? alertSaying(tag) : undefined"
     :printer="props.saves ? printerSaying(tag) : undefined"
     :commands="[{ id: 'acme:hello', label: 'Hello', run: () => {} }]"
     style="height: 100vh; display: block"

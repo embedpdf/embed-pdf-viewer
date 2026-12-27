@@ -60,7 +60,7 @@ const samePlain = (left: FormPlainValue, right: FormPlainValue): boolean =>
  * `validate()`, `validateValues()`, `export()`, `create()`, `update()`, `setGroups()`, `setDesignGroup()`,
  * `setDesignAssignment()`, `moveToGroup()`, `assign()`, `listPurposes()`, …, the
  * Methods tables of the Filling forms and Building forms pages); the events as streams
- * (`valueChanged$`, `validationRejected$`, `fieldCreated$`, `groupsChanged$`,
+ * (`valueChanged$`, `validationRejected$`, `submitted$`, `fieldCreated$`, `groupsChanged$`,
  * `designGroupChanged$`, …); and the settings. Without a document, `fields()` is empty and a
  * method refuses with `not-ready`.
  */
@@ -138,6 +138,7 @@ export class EpdfForm extends pluginService({
     'onFieldUpdated',
     'onFieldDeleted',
     'onValidationRejected',
+    'onSubmitted',
     'onResynced',
     'onFocusChanged',
     'onDesignGroupChanged',

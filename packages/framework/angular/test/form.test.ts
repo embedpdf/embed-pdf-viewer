@@ -566,6 +566,48 @@ describe('widget activation through the DOM (the fake-button pattern)', () => {
   );
 });
 
+describe('EpdfForm.submitted$', () => {
+  it(
+    'gives the answers while someone subscribes, and nobody takes them before and after',
+    { timeout: 45_000 },
+    async () => {
+      const { fixture, form } = await openForm('action_submit_form.pdf', 'submits', [
+        withInteraction(),
+        { plugins: [actionsPlugin({ openSequence: 'off' }), annotationPlugin()] },
+        withForm(),
+      ]);
+      const statuses: (string | undefined)[] = [];
+      kernelOf(fixture)
+        .capability(ActionsToken)
+        .onExecuted(({ result }) => statuses.push(result.nodes[0]?.status));
+      const button = form.getSnapshot()!.fields.find(({ name }) => name === 'btnParent')!;
+      const { page, objectNumber } = button.widgets[0]!;
+      const press = () => form.activateWidget({ kind: 'objectNumber', page: page!, objectNumber });
+
+      const { submitted$ } = fixture.debugElement.injector.get(EpdfForm);
+      await press();
+      const submitted: unknown[] = [];
+      const subscription = submitted$.subscribe((event) => submitted.push(event));
+      await press();
+      subscription.unsubscribe();
+      await press();
+
+      expect(submitted).toEqual([
+        {
+          entries: [
+            { name: 'parent.c1', value: 'child-one' },
+            { name: 'parent.c2', value: 'child-two' },
+          ],
+          url: 'https://home.test/parent',
+          method: 'post',
+          format: 'fdf',
+        },
+      ]);
+      expect(statuses).toEqual(['blocked', 'executed', 'blocked']);
+    },
+  );
+});
+
 /** A component of the app's own: one field's value, and an input bound to another field. */
 @Component({
   selector: 'test-billing',

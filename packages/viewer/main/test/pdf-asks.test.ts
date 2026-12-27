@@ -1,0 +1,220 @@
+/**
+ * What a PDF asks of the viewer, with nothing set up: a website opens in a tab, a script's message
+ * shows in the browser, the document opens on the page it names, and a submitted form's answers
+ * reach `onSubmitted`. The `alert` config shows the messages the app's way and changes in place.
+ * What the document says without being asked, as it opens, shows nowhere.
+ *
+ * Runs against the built snippet (`pnpm build` first).
+ */
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Browser, BrowserContext, Page } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { bytesSource, linkAnnotation, pdfOf } from './helpers/pdf-of';
+import {
+  dist,
+  frames,
+  launchChromium,
+  serveViewer,
+  waitForDocument,
+  type ViewerHost,
+} from './helpers/viewer-host';
+
+const script = (code: string) =>
+  `<< /S /JavaScript /JS (${code.replace(/[()]/g, (bracket) => `\\${bracket}`)}) >>`;
+
+/**
+ * Three pages. It opens on the third, and says something nobody asked for as it does. That page
+ * has a website link, a link whose script shows three messages, a submit button and the field
+ * whose answer it submits.
+ */
+const ASKING_PDF = pdfOf([
+  `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R 9 0 R] >>
+     /OpenAction << /S /GoTo /D [5 0 R /XYZ 0 792 1] /Next ${script('app.alert("Use another reader");')} >> >>`,
+  '<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R 7 0 R 8 0 R 9 0 R] >>',
+  linkAnnotation(720, '<< /S /URI /URI (https://website.example.test/) >>'),
+  linkAnnotation(
+    680,
+    script('app.alert("One", 3, 0, "Order form"); app.alert("Two"); app.alert("Three");'),
+  ),
+  `<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (send) /Rect [72 640 320 660] /F 4
+     /P 5 0 R /MK << /BG [0.8 0.8 0.8] >>
+     /A << /S /SubmitForm /F << /FS /URL /F (https://orders.example.test/) >> /Flags 4 >> >>`,
+  `<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Dana) /Rect [72 600 320 620] /F 4
+     /P 5 0 R /DA (/Helv 12 Tf 0 g) >>`,
+]);
+
+/** A viewer of that PDF; `config` is the page's own source. */
+const pageWith = (config: string) => `<!doctype html><html><head><meta charset="utf-8">
+<title>what a PDF asks</title>
+<style>
+  body { margin: 0; }
+  #viewer { position: absolute; left: 0; top: 0; width: 1100px; height: 760px; display: block; }
+</style></head>
+<body>
+<div id="viewer"></div>
+<script type="module">
+  import EmbedPDF from '/embedpdf.js';
+  const bytes = ${bytesSource(ASKING_PDF)};
+  window.seen = [];
+  window.alert = (message) => window.seen.push('browser ' + message);
+  window.showAs = (label) => (message, { title, documentId }) =>
+    window.seen.push([label, documentId, title, message].join(' | '));
+  window.element = EmbedPDF.init({
+    target: '#viewer',
+    theme: 'light',
+    ${config}
+  });
+</script>
+</body></html>`;
+
+const plainPage = pageWith("documents: [{ src: bytes, id: 'a', name: 'A' }],");
+/** Two documents, the app's own messages, and a page the app goes to in one of them. */
+const appPage = pageWith(`
+    documents: [{ src: bytes, id: 'a', name: 'A' }, { src: bytes.slice(), id: 'b', name: 'B' }],
+    alert: window.showAs('app'),
+    onReady: (viewer) => {
+      viewer.documents.onOpened(({ documentId }) => {
+        const own = viewer.forDocument(documentId);
+        own.get('form').onSubmitted(({ entries, url, method, format }) =>
+          window.seen.push([documentId, JSON.stringify(entries), url, method, format].join(' | ')),
+        );
+        if (documentId === 'b') own.get('stage').goToPage(1);
+      });
+    },`);
+
+declare global {
+  interface Window {
+    // The same shape the other viewer tests give it.
+    element: HTMLElement & Record<string, unknown> & { viewer: any; config: any };
+    /** What the user would have seen, or the app got, in order. */
+    seen: string[];
+    showAs(label: string): (message: string, context: any) => unknown;
+  }
+}
+
+describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the viewer', () => {
+  let host: ViewerHost;
+  let browser: Browser;
+  let context: BrowserContext;
+  /** The addresses that opened in a browser tab. */
+  const opened: string[] = [];
+
+  beforeAll(async () => {
+    host = await serveViewer({ '/plain.html': plainPage, '/app.html': appPage });
+    browser = await launchChromium();
+    context = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+    // A new tab asks for its address: nothing in this test may reach another host.
+    await context.route('**/*', (route) => {
+      const url = route.request().url();
+      if (url.startsWith(host.origin)) return route.continue();
+      opened.push(url);
+      return route.abort();
+    });
+  });
+  afterAll(async () => {
+    await browser?.close();
+    await host?.close();
+  });
+
+  const open = async (path: string): Promise<Page> => {
+    const tab = await context.newPage();
+    await tab.goto(`${host.origin}${path}`);
+    await waitForDocument(tab);
+    await frames(tab);
+    return tab;
+  };
+  const pageOf = (tab: Page, documentId: string) =>
+    tab.evaluate(
+      (id) => window.element.viewer.forDocument(id).get('stage').getCurrentPageIndex(),
+      documentId,
+    );
+  /** The middle of a link on the page that shows: the website (0) or the script (1). */
+  const linkAt = async (tab: Page, index: number) => {
+    const link = tab.locator('a[role="link"]').nth(index);
+    await link.waitFor();
+    const box = (await link.boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  /** What was seen since the last time asked: `count` things at least, or none at all. */
+  const seen = async (tab: Page, count = 1) => {
+    if (count === 0) await tab.waitForTimeout(200);
+    else await tab.waitForFunction((least) => window.seen.length >= least, count);
+    return tab.evaluate(() => window.seen.splice(0));
+  };
+
+  it('opens on its page, a website in a tab and a message in the browser', async () => {
+    const tab = await open('/plain.html');
+    await expect.poll(() => pageOf(tab, 'a')).toBe(2);
+    // What it said as it opened is left out.
+    expect(await seen(tab, 0)).toEqual([]);
+
+    const website = await linkAt(tab, 0);
+    const newTab = context.waitForEvent('page');
+    await tab.mouse.click(website.x, website.y);
+    await (await newTab).close();
+    expect(opened.splice(0)).toEqual(['https://website.example.test/']);
+
+    const messages = await linkAt(tab, 1);
+    await tab.mouse.click(messages.x, messages.y);
+    expect(await seen(tab, 3)).toEqual(['browser One', 'browser Two', 'browser Three']);
+    await tab.close();
+  });
+
+  it('gives the app each message with its title and document, also after a tab switch', async () => {
+    const tab = await open('/app.html');
+    await expect.poll(() => pageOf(tab, 'a')).toBe(2);
+    expect(await seen(tab, 0)).toEqual([]);
+
+    const switchTo = async (documentId: string) => {
+      await tab.evaluate((id) => window.element.viewer.documents.setActive(id), documentId);
+      await tab.waitForTimeout(300);
+      await waitForDocument(tab);
+      await frames(tab);
+    };
+    await switchTo('b');
+    await switchTo('a');
+    const messages = await linkAt(tab, 1);
+    await tab.mouse.click(messages.x, messages.y);
+    expect(await seen(tab, 3)).toEqual([
+      'app | a | Order form | One',
+      'app | a |  | Two',
+      'app | a |  | Three',
+    ]);
+
+    // In place: the next message goes to another function, then to the browser.
+    await tab.evaluate(() => void ((window.element as any).alert = window.showAs('later')));
+    await tab.mouse.click(messages.x, messages.y);
+    expect((await seen(tab, 3))[0]).toBe('later | a | Order form | One');
+    await tab.evaluate(() => void ((window.element as any).alert = null));
+    await tab.mouse.click(messages.x, messages.y);
+    expect((await seen(tab, 3))[0]).toBe('browser One');
+    await tab.close();
+  });
+
+  it('gives the app a submitted form’s answers, from the document it is in', async () => {
+    const tab = await open('/app.html');
+    await expect.poll(() => pageOf(tab, 'a')).toBe(2);
+    const messages = await linkAt(tab, 1);
+    const website = await linkAt(tab, 0);
+    // The button is one row below the script's link, as that is below the website's.
+    await tab.mouse.click(messages.x, messages.y + (messages.y - website.y));
+    expect(await seen(tab)).toEqual([
+      'a | [{"name":"name","value":"Dana"}] | https://orders.example.test/ | post | html',
+    ]);
+    expect(opened.splice(0)).toEqual([]);
+
+    // The app went to a page of the other document as it opened: the document's own gives way.
+    await tab.evaluate(() => window.element.viewer.documents.setActive('b'));
+    await tab.waitForTimeout(500);
+    await waitForDocument(tab);
+    await tab.waitForTimeout(500);
+    expect(await pageOf(tab, 'b')).toBe(1);
+    await tab.close();
+  });
+});

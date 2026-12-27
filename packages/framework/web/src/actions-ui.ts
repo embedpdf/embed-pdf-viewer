@@ -1,13 +1,14 @@
 /**
- * The default actions UI adapter — the origin×phase visibility matrix plus
- * the browser fallbacks, written once here so every framework binding
- * (react, angular, …) ships the same policy instead of forking it per
- * framework. Types are structural twins of `@embedpdf/plugin-actions`'
- * adapter contract (declared here so this package stays plugin-free, per
- * the layering law); assignability is checked where a binding installs it.
- * A binding installs it as the actions plugin's default, behind the app's own
- * handlers ({@link latestActionsUiHandlers}); the plugin then opens a URI
- * through the kernel's platform, not through this adapter.
+ * An app's own handlers for a document's actions, as every framework's
+ * `useActionsUiAdapter` and `withActionsUi` installs them
+ * ({@link latestActionsUiHandlers}), and the browser's way as an adapter, for
+ * code that still installs one. The viewer needs neither: the actions plugin
+ * opens a link and shows a message through the kernel's platform. Types are
+ * structural twins of `@embedpdf/plugin-actions`' adapter contract (declared
+ * here so this package stays plugin-free, per the layering law);
+ * assignability is checked where a binding installs it.
+ *
+ * What {@link createDefaultActionsUiAdapter} does:
  *
  * A URI goes through `sanitizeExternalUri` before anything opens it: a
  * refused one is dropped here, also when an embedder override is there to
@@ -49,14 +50,19 @@ export interface DefaultActionsUiAdapterOptions {
    * mutable handlers ref) — it is consulted on every effect, so a fresh
    * closure never needs a reinstall.
    * @deprecated Install the app's handlers as an adapter of their own
-   * (`setUiAdapter()`, with {@link latestActionsUiHandlers}), and this one as
-   * the default. An app's setting then goes before the browser's default.
+   * (`setUiAdapter()`, with {@link latestActionsUiHandlers}): what they leave
+   * out goes on to the function the app gave the viewer. Goes in 4.0.
    */
   overrides?: Partial<ActionsUiAdapterShape> | (() => Partial<ActionsUiAdapterShape> | undefined);
   /** Navigation default for script `this.pageNum = n` requests. */
   goToPage?: (pageIndex: number) => void;
 }
 
+/**
+ * The browser's way as an adapter.
+ * @deprecated A viewer opens links and shows a PDF's messages by itself. Give it an `openUri` or an
+ * `alert` to do either your way. Goes in 4.0.
+ */
 export const createDefaultActionsUiAdapter = (
   options: DefaultActionsUiAdapterOptions = {},
 ): ActionsUiAdapterShape => {
@@ -96,7 +102,7 @@ export const createDefaultActionsUiAdapter = (
 /**
  * An app's handlers as an adapter that reads them at each call, so a hook whose handlers are new
  * at every render installs once. A handler the app doesn't give now is missing from it too, so
- * the actions plugin goes on to the app's settings and the browser's defaults.
+ * the actions plugin goes on to the function the app gave the viewer, or the viewer's own way.
  */
 export function latestActionsUiHandlers(
   handlersOf: () => Partial<ActionsUiAdapterShape> | undefined,

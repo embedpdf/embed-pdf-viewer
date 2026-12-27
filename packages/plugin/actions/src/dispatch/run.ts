@@ -289,7 +289,7 @@ export function createRunner(
                 diagnoseNode({ code: 'blocked', message: 'uri: this address must not open' });
               } else {
                 result.status = 'no-executor';
-                diagnoseNode({ code: 'no-adapter', message: 'uri: no UI adapter installed' });
+                diagnoseNode({ code: 'no-adapter', message: 'uri: nobody opens it' });
               }
               return;
             }

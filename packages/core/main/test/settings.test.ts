@@ -201,6 +201,7 @@ describe('viewerSettingsOf', () => {
       annotationNamePrefix: null,
       openUri: null,
       saveFile: null,
+      alert: null,
       printer: null,
       fetch: null,
       accent: '#ff0000',

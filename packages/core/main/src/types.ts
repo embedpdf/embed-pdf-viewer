@@ -9,7 +9,7 @@
  */
 import type { ChangeQueue } from './changes';
 import type { PluginClock } from './clock';
-import type { EventHook } from './event-hook';
+import type { EventHook, EventHookSource } from './event-hook';
 import type { HostTextMeasurer } from './measurer';
 import type { Mirror, MirrorSpec } from './mirror';
 import type { PageMirror, PageMirrorSpec } from './page-mirror';
@@ -506,7 +506,7 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
   // ── events ──
   /** Mint a capability event; disposed with the instance. Expose only `.on`. */
   readonly events: {
-    source<T>(): { readonly on: EventHook<T>; emit(event: T): void; destroy(): void };
+    source<T>(): EventHookSource<T>;
   };
   /** Subscribe for the instance lifetime; the unsubscribe is owned by the kernel. */
   listen<T>(source: Subscribable<T>, listener: (event: T) => void): void;

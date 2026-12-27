@@ -290,7 +290,8 @@ describe('EpdfActions', () => {
     expect(actions.settings().policy.uri).toEqual(ACTIONS_DEFAULTS.policy.uri);
   });
 
-  it('without withActionsUi(), reports a website link as no-adapter in diagnosticReported$', async () => {
+  it('opens a website link without withActionsUi(), and says nothing in diagnosticReported$', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const fixture = await mount(
       viewerHost({ template: '', features: [withActions({ openSequence: 'off' })] }),
     );
@@ -300,7 +301,9 @@ describe('EpdfActions', () => {
     await kernelOf(fixture).documents.open(bytesInput('a'));
 
     await actions.execute(websiteLink, click);
-    expect(codes).toEqual(['no-adapter']);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(codes).toEqual([]);
+    open.mockRestore();
   });
 });
 

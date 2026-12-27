@@ -1,6 +1,6 @@
 /**
  * The live inputs: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
- * `saveFile` and `printer` change on a running viewer without mounting a new one, `(panelResize)`
+ * `saveFile`, `printer` and `alert` change on a running viewer without mounting a new one, `(panelResize)`
  * runs the handler as the template has it now, and a changed input of any other key is ignored
  * with one warning in development.
  * `live-props.test.ts` drives it.
@@ -29,7 +29,7 @@ export interface LiveProps {
   readOnly: boolean;
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
-  /** Whether the page gives a `saveFile` and a `printer`. */
+  /** Whether the page gives a `saveFile`, a `printer` and an `alert`. */
   saves: boolean;
 }
 
@@ -45,7 +45,8 @@ export interface LivePropsRecord {
   /** What `[openUri]` got, as `<tag> <address>`: the tag of the function it came from. */
   readonly opened: string[];
   /**
-   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * What `saveFile`, `printer` and `alert` got, as `<tag> <file>`, `<tag> print <name>` and
+   * `<tag> says <message>`: the tag of the
    * function they came from.
    */
   readonly saved: string[];
@@ -84,6 +85,7 @@ const hello = (): CommandDefinition[] => [{ id: 'acme:hello', label: 'Hello', ru
       [sync]="sync()"
       [openUri]="openUri()"
       [saveFile]="saveFile()"
+      [alert]="alert()"
       [printer]="printer()"
       [commands]="commands()"
       [style.height.vh]="100"
@@ -121,6 +123,12 @@ export class App {
     const said = this.tag();
     if (!this.props().saves) return undefined;
     return (file: File) => record.saved.push(`${said} ${file.name}`);
+  });
+  /** A new function for each tag: each message calls the latest one. */
+  protected readonly alert = computed(() => {
+    const said = this.tag();
+    if (!this.props().saves) return undefined;
+    return (message: string) => record.saved.push(`${said} says ${message}`);
   });
   /** A new printer for each tag: each print uses the latest one. */
   protected readonly printer = computed((): HostPrinter | undefined => {

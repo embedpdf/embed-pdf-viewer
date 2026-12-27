@@ -150,6 +150,7 @@ export function registerScriptExecutor(
           phase: 'boot',
           realm: 'document',
           source,
+          event: actionContext.event,
         });
         if (boot.formEffects.length || boot.annotEffects.length) {
           built = await scriptWorldFor(pageObjectNumber);
@@ -167,6 +168,7 @@ export function registerScriptExecutor(
         phase: 'user',
         realm: 'document',
         source,
+        event: actionContext.event,
       });
       if (output.error) return { status: 'failed', error: output.error.message };
       const failure = await commitScriptOutput(output, diagnose);

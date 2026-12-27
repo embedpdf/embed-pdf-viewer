@@ -9,6 +9,7 @@ import type {
   Engine,
   HostFetch,
   HostPrinter,
+  Alert,
   Identity,
   InitialDocument,
   Kernel,
@@ -86,6 +87,15 @@ export interface EmbedPdfConfig {
    * `inject(EpdfViewer).updateSettings({ saveFile })`. Left out or `null`: a download.
    */
   readonly saveFile?: SaveFile | null;
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. It may use `inject()` before its first `await`. Change it later with
+   * `inject(EpdfViewer).updateSettings({ alert })`. Left out or `null`: the browser's `alert()`.
+   */
+  readonly alert?: Alert | null;
   /**
    * Where prints go: your own printer, in place of the browser's print dialog. Its methods may
    * use `inject()` before their first `await`. `browserPrinter()` is the viewer's own. Change it
