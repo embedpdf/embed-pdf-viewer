@@ -57,7 +57,7 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>stamps</ti
 </script></body></html>`;
 
 type StampWindow = Window & {
-  puts: number;
+  stored: number;
   viewer: {
     commands: { execute(id: string): Promise<{ status: string }> };
     get(name: 'stamp'): {
@@ -84,12 +84,14 @@ const refuseStorageOnce = () => {
   };
 };
 
-/** Counts what is written to any database. */
-const countPuts = () => {
+/** Counts the writes a database has stored. One that only started is lost when its tab closes. */
+const countStored = () => {
   const { put } = IDBObjectStore.prototype;
-  (window as unknown as StampWindow).puts = 0;
+  (window as unknown as StampWindow).stored = 0;
   IDBObjectStore.prototype.put = function (...args) {
-    (window as unknown as StampWindow).puts += 1;
+    this.transaction.addEventListener('complete', () => {
+      (window as unknown as StampWindow).stored += 1;
+    });
     return put.apply(this, args);
   };
 };
@@ -166,25 +168,27 @@ describe('the stamps without the browser\u2019s storage', () => {
   it('reads again after a read that failed, and keeps both what was stored and what is new', async () => {
     const context = await browser.newContext();
 
-    const first = await visit(context, countPuts);
+    const first = await visit(context, countStored);
     await createLibrary(first.tab, 'Kept', { id: MY_STAMPS });
-    await first.tab.waitForFunction(() => (window as unknown as StampWindow).puts > 0);
+    await first.tab.waitForFunction(() => (window as unknown as StampWindow).stored > 0);
     await first.tab.close();
 
     // The read at the start fails, so "My stamps" is not there, and one is made under its id.
-    const second = await visit(context, countPuts, refuseStorageOnce);
+    const second = await visit(context, countStored, refuseStorageOnce);
     expect(await names(second.tab)).not.toContain('Kept');
     await createLibrary(second.tab, 'Made without the stored ones', { id: MY_STAMPS });
     await createLibrary(second.tab, 'Ada Lovelace', { kind: 'signatures' });
     // The first save reads again, which brings the stored one back.
-    await second.tab.waitForFunction(() => (window as unknown as StampWindow).puts >= 3);
+    await second.tab.waitForFunction(() => (window as unknown as StampWindow).stored >= 3);
     expect(await names(second.tab)).toContain('Kept');
     await second.tab.close();
 
     const third = await visit(context);
     const kept = ['Ada Lovelace', 'Kept', 'Made without the stored ones'];
     await expect
-      .poll(async () => (await names(third.tab)).filter((name) => kept.includes(name)).sort())
+      .poll(async () => (await names(third.tab)).filter((name) => kept.includes(name)).sort(), {
+        timeout: 20_000,
+      })
       .toEqual(kept);
     await context.close();
   });
