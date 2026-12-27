@@ -332,12 +332,14 @@ const idOfInput = (input: OpenInput | UrlSource): string | null =>
  * The session is the document's lifecycle; the store's `documents`/`pending`
  * entries are its UI projection.
  *
- *   opening — resolving the source, opening the engine document or connecting sync
+ *   opening — resolving the source, waiting for the id's previous document to close, opening
+ *             the engine document or connecting sync
  *   locked  — parked on a password; the scope already owns handle.close
  *   bringup — creating document state and connecting plugins before publication
  *   ready   — committed; the only phase adapters resolve capabilities in
  *   error   — open failed after the slot was reserved; resources disposed
- *   closing — close() won; unpublished, joining the operation, disposing
+ *   closing — close() won; unpublished, joining the operation, disposing; another document
+ *             may take the id
  */
 interface DocumentSession extends SessionRef {
   name?: string;
@@ -353,6 +355,8 @@ interface DocumentSession extends SessionRef {
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;
+  /** The document that had this id before, until its close has finished ({@link claimId}). */
+  waitsFor: DocumentSession | null;
   /** In-flight open/unlock — close() cancels, then joins this before disposing,
    *  so "close resolved" means "no producer is still acquiring resources". */
   operation: Promise<unknown> | null;
@@ -590,6 +594,7 @@ export function createKernel(config: {
       handle: null,
       stagedMeta: null,
       scope: createScope(report),
+      waitsFor: null,
       operation: null,
       engineOp: null,
       cancel,
@@ -657,6 +662,35 @@ export function createKernel(config: {
     return session.finishing;
   }
 
+  /** The edits being finished under the session's id: its own, or those of the one it waits for. */
+  const finishingOf = (session: DocumentSession): Promise<void> | null =>
+    finishEdits(session) ?? (session.waitsFor && finishingOf(session.waitsFor));
+
+  /**
+   * Give the session its id. An open document keeps its own, so a second one is refused. One
+   * that is closing gives it up: the session has its tab at once, and the engine opens its
+   * document when that close has finished ({@link waitForClose}).
+   */
+  function claimId(session: DocumentSession, id: string): void {
+    const holder = sessions.get(id);
+    if (holder && holder.phase !== 'closing') {
+      throw new PluginError('conflict', 'documents', `document already open: ${id}`);
+    }
+    sessions.set(id, session);
+    if (!holder) return;
+    session.waitsFor = holder;
+    // Let go of the holder as soon as it has closed: its bytes are free to go.
+    const closing = holder.close().then(() => {
+      session.waitsFor = null;
+    });
+    // The session's own close ends after that one, so the next to take the id waits for both.
+    session.scope.defer(() => closing);
+  }
+
+  /** Wait for the close of the document that had the id. Closing the session ends the wait at once. */
+  const waitForClose = (session: DocumentSession, holder: DocumentSession): Promise<void> =>
+    engineCall(session, holder.close());
+
   /** One transition at a time per session (open, then possibly unlock). */
   function beginOperation<T>(session: DocumentSession, run: () => Promise<T>): Promise<T> {
     if (session.operation) {
@@ -675,12 +709,9 @@ export function createKernel(config: {
     const previousId = session.id;
     if (previousId === nextId) return;
     const core = store.getCore();
-    if (sessions.has(nextId) || core.documents[nextId] || core.pending[nextId]) {
-      throw new PluginError('conflict', 'documents', `duplicate document id: ${nextId}`);
-    }
+    claimId(session, nextId);
     sessions.delete(previousId);
     session.id = nextId;
-    sessions.set(nextId, session);
     session.views.clear(); // a view is bound to the id it was built for
     const slot = core.pending[previousId];
     if (slot) {
@@ -725,7 +756,7 @@ export function createKernel(config: {
       if (!isCancelled(error) && !isAbortLike(error)) report(error);
     });
     await session.scope.destroy();
-    if (sessions.get(session.id) === session) sessions.delete(session.id);
+    if (hasId(session)) sessions.delete(session.id);
     session.views.clear();
     closed.emit({ documentId: session.id });
   }
@@ -836,6 +867,17 @@ export function createKernel(config: {
     };
   }
 
+  /** Whether the session has its id: another document can take that of a closing one. */
+  const hasId = (session: DocumentSession): boolean => sessions.get(session.id) === session;
+
+  /**
+   * The session's document as the store shows it: undefined until it's ready, and once it
+   * closed, also when its id is another document's by then. An answer that arrives late goes
+   * through this, never to whatever has the id.
+   */
+  const publishedOf = (session: DocumentSession): DocumentMeta | undefined =>
+    hasId(session) ? store.getCore().documents[session.id] : undefined;
+
   /**
    * Show the document's pages as its page view has them now: after each of
    * the engine's events, and each time a change is staged or answered.
@@ -846,7 +888,7 @@ export function createKernel(config: {
     const view = session.pageView.refresh();
     if (!view) return;
     const now = store.getCore();
-    const existing = now.documents[session.id];
+    const existing = publishedOf(session);
     if (!existing) return; // not published yet (commitReady publishes the view), or closed
     const updated = pageMetaOf(existing, view);
     if (updated === existing) return;
@@ -862,7 +904,7 @@ export function createKernel(config: {
   /** Show, or stop showing, that the grant asks before the document goes on. */
   function setOpenRequest(session: DocumentSession, request: GrantOpenRequest | null): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published || (published.openRequest ?? null) === request) return;
     const { openRequest: _shown, ...rest } = published;
     setCore({
@@ -888,7 +930,7 @@ export function createKernel(config: {
       throw toPluginError('documents', error);
     }
     setOpenRequest(session, grant.openRequest);
-    return { document: getDocument(session.id)! };
+    return openedResult(session);
   }
 
   /** Show, or stop showing, that a change waits for the visitor's answers. */
@@ -897,7 +939,7 @@ export function createKernel(config: {
     request: VisitorIdentityRequest | null,
   ): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published || (published.identityRequest ?? null) === request) return;
     const { identityRequest: _shown, ...rest } = published;
     setCore({
@@ -937,7 +979,7 @@ export function createKernel(config: {
    */
   function setUnsavedChanges(session: DocumentSession, hasUnsavedChanges: boolean): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published) {
       if (session.stagedMeta && session.stagedMeta.hasUnsavedChanges !== hasUnsavedChanges) {
         session.stagedMeta = { ...session.stagedMeta, hasUnsavedChanges };
@@ -1577,7 +1619,9 @@ export function createKernel(config: {
   function openedResult(session: DocumentSession): OpenDocumentResult {
     const core = store.getCore();
     const entry = core.documents[session.id] ?? core.pending[session.id];
-    if (!entry) throw new PluginError('instance-closed', 'documents', `${session.id} was closed`);
+    if (!entry || !hasId(session)) {
+      throw new PluginError('instance-closed', 'documents', `${session.id} was closed`);
+    }
     return { document: documentInfoOf(entry) };
   }
 
@@ -1663,14 +1707,13 @@ export function createKernel(config: {
     //    therefore keep call order as tab order.
     const requestedId =
       slotId ?? (typeof input === 'function' ? nextTicket() : (idOfInput(input) ?? nextTicket()));
-    if (sessions.has(requestedId)) {
-      throw new PluginError('conflict', 'documents', `document already open: ${requestedId}`);
-    }
     const session = createSession(requestedId, options?.name);
+    // A retry takes the id of the failed session, which keeps it until nothing refuses the retry.
+    if (slotId !== undefined) sessions.delete(slotId);
+    claimId(session, requestedId);
     session.source = input;
     session.openOptions = options;
     session.sync = syncAtOpen(syncOf(options));
-    sessions.set(session.id, session);
     publishPendingSlot(session, options?.activate ?? true);
 
     const done = beginOperation(session, async () => {
@@ -1689,6 +1732,8 @@ export function createKernel(config: {
         session.grantInput = source.kind === 'grant' ? source : null;
         const sourceId = idOfInput(source);
         if (sourceId) rekeySession(session, sourceId);
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
+        checkpoint(session);
 
         // A handle that lands after close() won still gets closed — see engineCall.
         const handle = await engineCall(session, engine.open(source, engineOptions), (late) =>
@@ -1698,6 +1743,8 @@ export function createKernel(config: {
         session.scope.defer(() => handle.close()); // paired at acquisition — no exit path leaks it
         checkpoint(session);
         if (handle.id !== session.id) rekeySession(session, handle.id);
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
+        checkpoint(session);
 
         // 2. A password-locked handle parks here — before pages.list(), which
         //    would reject on a locked document. `documents.unlock()` finishes
@@ -1725,7 +1772,9 @@ export function createKernel(config: {
         }
         // 3. Real failure: Rollback (scope releases exactly what was acquired,
         //    however far we got), then park the tab as `error` — closable, and
-        //    reopenable after close. The document was never `ready`.
+        //    reopenable after close. The document was never `ready`. A download can
+        //    fail before the last close has finished, and a retry opens at once.
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
         await session.scope.destroy();
         checkpoint(session);
         session.phase = 'error';
@@ -1852,7 +1901,6 @@ export function createKernel(config: {
         options?.visitorIdentity !== undefined
           ? { ...engineOptionsOf(openOptions).identity, ...options.visitorIdentity }
           : undefined;
-      sessions.delete(id);
       return openDocument(
         given,
         {
@@ -2060,7 +2108,7 @@ export function createKernel(config: {
       return (destroyPromise ??= (async () => {
         // Documents that track annotation records finish their edits while the kernel is
         // whole. Without one, nothing is awaited before the status changes.
-        const finishing = [...sessions.values()].flatMap((session) => finishEdits(session) ?? []);
+        const finishing = [...sessions.values()].flatMap((session) => finishingOf(session) ?? []);
         if (finishing.length > 0) await Promise.all(finishing);
         const wasFailed = status === 'failed';
         status = 'destroying'; // an in-flight start exits at its next check

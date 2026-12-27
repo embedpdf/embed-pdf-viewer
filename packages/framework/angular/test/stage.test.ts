@@ -267,6 +267,38 @@ describe('[document]', () => {
       .componentInstance as EpdfStage;
     expect(stage.documentScope.id()).toBe('second');
   });
+
+  it('opens it again when the value changes to a new source with the same id', async () => {
+    @Component({
+      selector: 'test-same-id',
+      imports: [EpdfStage],
+      template: '<epdf-stage [document]="source()" />',
+    })
+    class SameId {
+      readonly source = signal(bytesInput('a'));
+    }
+    const { engine, opened } = fakeEngine();
+    const fixture = await mount(
+      viewerHost({ imports: [SameId], config: { engine }, features, template: '<test-same-id />' }),
+    );
+    const kernel = kernelOf(fixture);
+    const shown = async (openCount: number) => {
+      await settle(fixture);
+      expect(opened.length).toBe(openCount);
+      expect(kernel.documents.list().map(({ id, status }) => `${id} ${status}`)).toEqual([
+        'a ready',
+      ]);
+      const stage = fixture.debugElement.query(By.directive(EpdfStage))
+        .componentInstance as EpdfStage;
+      expect(stage.documentScope.id()).toBe('a');
+      expect(stage.pageCount()).toBe(1);
+    };
+    await vi.waitFor(() => shown(1));
+
+    const { source } = fixture.debugElement.query(By.directive(SameId)).componentInstance as SameId;
+    source.set(bytesInput('a'));
+    await vi.waitFor(() => shown(2));
+  });
 });
 
 describe('<epdf-scrollbar>', () => {
