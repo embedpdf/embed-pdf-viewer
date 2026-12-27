@@ -89,9 +89,14 @@ function createPrinterFollower(): (given: HostPrinter) => HostPrinter {
 /** The printer each followed one hands its prints to now. */
 const printersFollowed = new WeakMap<HostPrinter, () => HostPrinter>();
 
-/** The printer behind `printer` now: a print takes it when it starts, and keeps it to its end. */
-export const printerNow = (printer: HostPrinter): HostPrinter =>
-  printersFollowed.get(printer)?.() ?? printer;
+/**
+ * The app's own printer behind `printer` now, through every one that follows another (a viewer
+ * inside a viewer): a print takes it when it starts, and keeps it to its end.
+ */
+export function printerNow(printer: HostPrinter): HostPrinter {
+  const followed = printersFollowed.get(printer);
+  return followed ? printerNow(followed()) : printer;
+}
 
 /** A printer that hands each print to the latest one it follows. */
 function followedPrinter(given: HostPrinter) {

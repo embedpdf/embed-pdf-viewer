@@ -459,4 +459,21 @@ describe('printing', () => {
     await kernel.documents.print();
     expect(second.staged).toHaveLength(1);
   });
+
+  it('also when the printer it follows follows another, as a viewer inside a viewer', async () => {
+    const first = recordingPrinter();
+    const second = recordingPrinter();
+    const outer = createAppFunctionsFollower();
+    const inner = createAppFunctionsFollower();
+    const kernel = await open(printableHandle().handle);
+    const render = (printer: HostPrinter) =>
+      kernel.updateSettings(viewerSettingsOf(inner(outer({ printer }))));
+
+    render(first.printer);
+    const preparing = kernel.documents.preparePrint();
+    render(second.printer);
+    await (await preparing).print();
+    expect(first.log).toEqual(['dialog 0']);
+    expect(second.staged).toHaveLength(0);
+  });
 });

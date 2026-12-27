@@ -223,6 +223,58 @@ describe('what a save runs', () => {
     expect(log).toEqual(['p: before', 'p: read']);
   });
 
+  it('a download during a save is settled at its end: saved with it when the file is stored', async () => {
+    const log: string[] = [];
+    let upload = deferred();
+    const { documents, handle, unsaved } = await boot({
+      plugins: [logging('p', log)],
+      saveFile: () => upload.promise,
+    });
+    handle.edit();
+    const saving = documents.save();
+    await settle();
+    handle.edit(); // not in the file on its way
+
+    // Nothing tells whether `saveFile` reads it: the document waits for the end of the save.
+    expect([...(await documents.download('a'))]).toEqual([2]);
+    expect(unsaved()).toBe(true);
+    upload.resolve();
+    expect(await saving).toEqual({ status: 'saved' });
+    expect(unsaved()).toBe(false);
+    expect(log.filter((line) => line === 'p: saved')).toHaveLength(1);
+
+    // A change after that read is in neither.
+    upload = deferred();
+    handle.edit();
+    const next = documents.save();
+    await settle();
+    await documents.download('a');
+    handle.edit();
+    upload.resolve();
+    await next;
+    expect(unsaved()).toBe(true);
+  });
+
+  it('a download that ends after the save does counts on its own when the save worked', async () => {
+    const upload = deferred();
+    const read = deferred();
+    const { documents, handle, unsaved } = await boot({ saveFile: () => upload.promise });
+    handle.edit();
+    const saving = documents.save();
+    await settle();
+    handle.edit();
+    handle.download.mockImplementationOnce(() => read.promise.then(() => new Uint8Array([2])));
+    const download = documents.download('a');
+    await settle();
+    upload.resolve();
+    await saving;
+    expect(unsaved()).toBe(true);
+
+    read.resolve();
+    await download;
+    expect(unsaved()).toBe(false);
+  });
+
   it('a follow-up that fails is reported, and the others still run: the file is stored', async () => {
     const log: string[] = [];
     const failure = new Error('did-save failed');
@@ -287,6 +339,27 @@ describe('a save that didn’t work', () => {
   });
 });
 
+describe('a save whose saver goes while the file is made', () => {
+  it('is refused, and the next download is one of its own', async () => {
+    const log: string[] = [];
+    const { kernel, documents, handle, unsaved } = await boot({
+      platform: null,
+      plugins: [logging('p', log)],
+      saveFile: () => {},
+    });
+    handle.edit();
+    const saving = documents.save();
+    kernel.updateSettings({ saveFile: null });
+    await expect(saving).rejects.toMatchObject({ code: 'unsupported' });
+    expect(unsaved()).toBe(true);
+    log.length = 0;
+
+    await documents.download();
+    expect(log).toEqual(['p: before', 'p: read']);
+    expect(unsaved()).toBe(false);
+  });
+});
+
 describe('unsaved changes', () => {
   it('stay on for a change made while the file is on its way', async () => {
     const upload = deferred();
@@ -348,6 +421,37 @@ describe('two saves of one document', () => {
 
     expect(await bytesOf(uploads[0]!.file)).toEqual([1]);
     expect(await bytesOf(uploads[1]!.file)).toEqual([2]);
+    expect(unsaved()).toBe(false);
+  });
+
+  it('run one after the other when the document closed and opened again in between', async () => {
+    const stored: string[] = [];
+    const uploads: ReturnType<typeof deferred>[] = [];
+    const { documents, handle, unsaved } = await boot({
+      saveFile: async (file) => {
+        const upload = deferred();
+        const nth = uploads.push(upload);
+        await upload.promise;
+        stored.push(`${nth}: ${await bytesOf(file)}`);
+      },
+    });
+    handle.edit();
+    const older = documents.save('a');
+    await settle();
+    await documents.close('a');
+    await documents.open(bytesInput('a'), { name: 'Contract' });
+    handle.edit();
+    const newer = documents.save('a');
+    await settle();
+    expect(uploads).toHaveLength(1); // the newer file waits for the older one
+
+    uploads[0]!.resolve();
+    await older;
+    await settle();
+    expect(unsaved()).toBe(true); // the older file isn't this document's save
+    uploads[1]!.resolve();
+    expect(await newer).toEqual({ status: 'saved' });
+    expect(stored).toEqual(['1: 1', '2: 2']);
     expect(unsaved()).toBe(false);
   });
 

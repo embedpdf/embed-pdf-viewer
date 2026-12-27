@@ -239,6 +239,21 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('saveFile and printer', 
     expect(await tab.evaluate(() => window.printed.splice(0))).toEqual(['app Contract']);
   });
 
+  it('ends a print with the printer it started with, and starts the next with the new one', async () => {
+    const jobs = await tab.evaluate(async () => {
+      const { documents } = window.element.viewer;
+      (window.element as any).printer = window.printAs('first');
+      const preparing = documents.preparePrint();
+      (window.element as any).printer = window.printAs('second');
+      const prepared = await preparing;
+      await prepared.print();
+      prepared.destroy();
+      await documents.print();
+      return window.printed.splice(0);
+    });
+    expect(jobs).toEqual(['first Contract', 'second Contract']);
+  });
+
   it('changes in place, and new ones at each render are no change to the viewer', async () => {
     const changes = await tab.evaluate(async () => {
       const kernel = window.element.viewer[Symbol.for('@embedpdf/viewer/kernel')];

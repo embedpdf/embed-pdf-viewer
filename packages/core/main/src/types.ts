@@ -1076,8 +1076,9 @@ export interface DocumentsCapability {
    * The PDF with every change, as bytes. It first waits for changes still on their way (text
    * typed a moment ago, writes queued), and runs the document's own save actions around the
    * read when the actions plugin is installed. Afterwards `hasUnsavedChanges` is false, unless
-   * something changed meanwhile. Rejects `permission-denied` without `doc.download`,
-   * `not-ready` with no open document, `operation-cancelled` when `signal` fires.
+   * something changed meanwhile. During a `save()` of the document that waits for its end, as the
+   * read is part of it. Rejects `permission-denied` without `doc.download`, `not-ready` with no
+   * open document, `operation-cancelled` when `signal` fires.
    */
   download(id?: string, options?: DownloadOptions): Promise<Uint8Array>;
   /**
@@ -1098,11 +1099,13 @@ export interface DocumentsCapability {
    * `'cancelled'` when `saveFile` rejects with an `AbortError`, and rejects when it fails: the
    * changes are still unsaved then.
    *
-   * One save of a document runs at a time: a second one waits, and then saves the newest changes.
-   * So a `saveFile` never waits for a `save()` of the same document. It may read the document
-   * again (`download()`, `downloadLayer()`): that is part of this save. `signal` stops a save until
-   * `saveFile` has the file; from then on it goes on, also when the document closes. Rejects as
-   * `download()` does, and `unsupported` when nobody saves files.
+   * One save of a document runs at a time, also when it closed and opened again meanwhile with the
+   * same id: a second one waits, and then saves the newest changes. So a `saveFile` never waits
+   * for a `save()` of the same document. It may read the document again (`download()`,
+   * `downloadLayer()`): a read during a save is part of it, wherever it's called, and what it
+   * read counts as saved once this save worked. `signal` stops a save until `saveFile` has the
+   * file; from then on it goes on, also when the document closes. Rejects as `download()` does,
+   * and `unsupported` when nobody saves files.
    */
   save(id?: string, options?: SaveOptions): Promise<SaveFileResult>;
   /** Whether the document (the one in scope without an id) may be downloaded or saved: `doc.download`. */

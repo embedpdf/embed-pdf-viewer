@@ -115,6 +115,8 @@ HTTP contract.
   by key) is patched per key: left out keeps, `null` removes. Settings follow
   the same rule: a group (`chrome.outline`) merges per key, and a setting that
   is one value (a person, a box's look) is declared `whole` and replaced whole.
+  An object with a function of its own (a printer, a signing key) is always one
+  value: its type takes no half of it, so declare it `whole` too.
 - **Options and parameters.** Left out is the default. `null` only for a value
   a read can hand out as `null`, or where `null` is a named value of its own
   (`move(ref, null)` moves to the top level). A parameter is `T | null` or

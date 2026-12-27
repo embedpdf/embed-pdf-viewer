@@ -354,6 +354,14 @@ const documentsInScope = (
 const idOfInput = (input: OpenInput | UrlSource): string | null =>
   'id' in input && typeof input.id === 'string' ? input.id : null;
 
+/** A save whose file is with who saves it. */
+interface HandOver {
+  /** The newest change in a file read for it: the one handed over, or one read since. */
+  changesRead: number;
+  /** Whether it ended, with the file saved. */
+  worked: boolean;
+}
+
 /**
  * Everything one open document owns, in one place: the engine handle, the
  * resource scope (event subs, slices, plugin cleanups, the handle's own
@@ -404,10 +412,8 @@ interface DocumentSession extends SessionRef {
   finishing: Promise<void> | null;
   /** The end of what the close waits for (`SYNC_CLOSE_WAIT_MS`), from its first wait on. */
   closeWait: { readonly signal: AbortSignal; cancel(): void } | null;
-  /** The last save of the document that began, settled once it ended: the next one waits for it. */
-  lastSave: Promise<void>;
-  /** Whether a save has given the file to who saves it, and waits for the end of that. */
-  handingOver: boolean;
+  /** The save whose file is with who saves it, until that ended. */
+  handingOver: HandOver | null;
   /** How many changes the document has had since it opened: a download that read them all clears `hasUnsavedChanges`. */
   changeCount: number;
   /**
@@ -539,6 +545,12 @@ export function createKernel(config: {
     if (before !== after) activeChanged.emit({ documentId: after, previousDocumentId: before });
   };
   const sessions = new Map<string, DocumentSession>();
+  /**
+   * The last save of each document id that began, settled once it ended: the next one waits for
+   * it. Kept by id, since an upload goes on when its document closes, and the app may store the
+   * one that opens under the same id in the same place.
+   */
+  const lastSaves = new Map<string, Promise<void>>();
 
   let status: KernelStatus = 'created';
   let startPromise: Promise<void> | null = null;
@@ -639,8 +651,7 @@ export function createKernel(config: {
       settleFlushes: new Set(),
       downloadWraps: [],
       saveFollowUps: [],
-      lastSave: Promise.resolve(),
-      handingOver: false,
+      handingOver: null,
       printWraps: [],
       changes,
       pageView: createPageView({ changes, report }),
@@ -1051,9 +1062,13 @@ export function createKernel(config: {
   /**
    * Read the document's file for whoever asked for its bytes: refused without `doc.download`. A
    * read that saw every change the document had clears `hasUnsavedChanges`; a change during the
-   * read, or after it (a did-save script), keeps it. An app may read the file again inside its
-   * `saveFile`, to store only its layer: that read is part of the save, so whether the changes are
-   * saved, and the document's did-save action, wait for the end of it.
+   * read, or after it (a did-save script), keeps it.
+   *
+   * An app may read the file again inside its `saveFile`, to store only its layer, and nothing
+   * tells that read from one elsewhere. So every read during a save is part of it: whether its
+   * changes are saved, and the document's did-save action, wait for the end of the save. Taking
+   * one that isn't for part of it says "unsaved" a while longer; the other way around, changes
+   * whose upload fails would count as saved.
    */
   async function downloadFile(
     documentId: string | undefined,
@@ -1069,9 +1084,12 @@ export function createKernel(config: {
     const refusal = refuse?.(session.handle!);
     if (refusal) throw refusal;
     try {
-      const saving = session.handingOver;
-      const { bytes, changesRead } = await readFile(session, signal, verb, read, { saving });
-      if (!saving && changesRead === session.changeCount) setUnsavedChanges(session, false);
+      const save = session.handingOver;
+      const { bytes, changesRead } = await readFile(session, signal, verb, read, {
+        saving: save !== null,
+      });
+      if (save && !save.worked) save.changesRead = Math.max(save.changesRead, changesRead);
+      else if (changesRead === session.changeCount) setUnsavedChanges(session, false);
       return bytes;
     } catch (error) {
       throw toPluginError('documents', error);
@@ -1084,9 +1102,9 @@ export function createKernel(config: {
    * hand-over is outside every `aroundDownload` wrap: an upload takes its time, and the
    * document's links and buttons wait for whatever runs in one.
    *
-   * One save at a time: an older file never lands on a newer one. Until the file is handed over,
-   * `signal` and closing the document stop the save; after that it is the saver's, and runs to
-   * its end.
+   * One save of a document id at a time, also when the document closed and opened again in
+   * between: an older file never lands on a newer one. Until the file is handed over, `signal`
+   * and closing the document stop the save; after that it is the saver's, and runs to its end.
    */
   async function saveDocument(
     documentId: string | undefined,
@@ -1103,10 +1121,15 @@ export function createKernel(config: {
     /** `task`, given up when the caller cancels or the document closes. */
     const untilStopped = <T>(task: Promise<T>): Promise<T> =>
       cancellable('documents', signal, cancellable('documents', session.signal, task));
-    const before = session.lastSave;
+    const { id } = session;
+    const before = lastSaves.get(id) ?? Promise.resolve();
     let ended!: () => void;
     const thisSave = new Promise<void>((resolve) => (ended = resolve));
-    session.lastSave = before.then(() => thisSave);
+    const lastSave = before.then(() => thisSave);
+    lastSaves.set(id, lastSave);
+    void lastSave.then(() => {
+      if (lastSaves.get(id) === lastSave) lastSaves.delete(id);
+    });
     try {
       await untilStopped(before);
       const { bytes, changesRead } = await untilStopped(
@@ -1115,14 +1138,19 @@ export function createKernel(config: {
       const file = new File([bytes as Uint8Array<ArrayBuffer>], pdfNameOf(session.name), {
         type: 'application/pdf',
       });
-      session.handingOver = true;
-      const result = await handOver(saver(), file, {
-        documentId: session.id,
-        purpose: 'document:download',
-      }).finally(() => (session.handingOver = false));
-      if (result.status === 'saved' && !session.signal.aborted) {
+      const saveIt = saver();
+      const save: HandOver = { changesRead, worked: false };
+      session.handingOver = save;
+      let result: SaveFileResult;
+      try {
+        result = await handOver(saveIt, file, { documentId: id, purpose: 'document:download' });
+        save.worked = result.status === 'saved';
+      } finally {
+        session.handingOver = null;
+      }
+      if (save.worked && !session.signal.aborted) {
         await runSaveFollowUps(session.saveFollowUps, session.signal, report);
-        if (changesRead === session.changeCount) setUnsavedChanges(session, false);
+        if (save.changesRead === session.changeCount) setUnsavedChanges(session, false);
       }
       return result;
     } catch (error) {
