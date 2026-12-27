@@ -680,7 +680,9 @@ export function createKernel(config: {
     if (!holder) return;
     session.waitsFor = holder;
     // The session's own close ends after that one, so the next to take the id waits for both.
-    session.scope.defer(() => holder.close());
+    // It keeps the wait, not the holder: a closed document's bytes are free to go.
+    const closing = holder.close();
+    session.scope.defer(() => closing);
   }
 
   async function waitForClose(session: DocumentSession, holder: DocumentSession): Promise<void> {
@@ -753,7 +755,7 @@ export function createKernel(config: {
       if (!isCancelled(error) && !isAbortLike(error)) report(error);
     });
     await session.scope.destroy();
-    if (sessions.get(session.id) === session) sessions.delete(session.id);
+    if (hasId(session)) sessions.delete(session.id);
     session.views.clear();
     closed.emit({ documentId: session.id });
   }
@@ -864,6 +866,17 @@ export function createKernel(config: {
     };
   }
 
+  /** Whether the session has its id: another document can take that of a closing one. */
+  const hasId = (session: DocumentSession): boolean => sessions.get(session.id) === session;
+
+  /**
+   * The session's document as the store shows it: undefined until it's ready, and once it
+   * closed, also when its id is another document's by then. An answer that arrives late goes
+   * through this, never to whatever has the id.
+   */
+  const publishedOf = (session: DocumentSession): DocumentMeta | undefined =>
+    hasId(session) ? store.getCore().documents[session.id] : undefined;
+
   /**
    * Show the document's pages as its page view has them now: after each of
    * the engine's events, and each time a change is staged or answered.
@@ -874,7 +887,7 @@ export function createKernel(config: {
     const view = session.pageView.refresh();
     if (!view) return;
     const now = store.getCore();
-    const existing = now.documents[session.id];
+    const existing = publishedOf(session);
     if (!existing) return; // not published yet (commitReady publishes the view), or closed
     const updated = pageMetaOf(existing, view);
     if (updated === existing) return;
@@ -890,7 +903,7 @@ export function createKernel(config: {
   /** Show, or stop showing, that the grant asks before the document goes on. */
   function setOpenRequest(session: DocumentSession, request: GrantOpenRequest | null): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published || (published.openRequest ?? null) === request) return;
     const { openRequest: _shown, ...rest } = published;
     setCore({
@@ -916,7 +929,7 @@ export function createKernel(config: {
       throw toPluginError('documents', error);
     }
     setOpenRequest(session, grant.openRequest);
-    return { document: getDocument(session.id)! };
+    return openedResult(session);
   }
 
   /** Show, or stop showing, that a change waits for the visitor's answers. */
@@ -925,7 +938,7 @@ export function createKernel(config: {
     request: VisitorIdentityRequest | null,
   ): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published || (published.identityRequest ?? null) === request) return;
     const { identityRequest: _shown, ...rest } = published;
     setCore({
@@ -965,7 +978,7 @@ export function createKernel(config: {
    */
   function setUnsavedChanges(session: DocumentSession, hasUnsavedChanges: boolean): void {
     const core = store.getCore();
-    const published = core.documents[session.id];
+    const published = publishedOf(session);
     if (!published) {
       if (session.stagedMeta && session.stagedMeta.hasUnsavedChanges !== hasUnsavedChanges) {
         session.stagedMeta = { ...session.stagedMeta, hasUnsavedChanges };
@@ -1605,7 +1618,9 @@ export function createKernel(config: {
   function openedResult(session: DocumentSession): OpenDocumentResult {
     const core = store.getCore();
     const entry = core.documents[session.id] ?? core.pending[session.id];
-    if (!entry) throw new PluginError('instance-closed', 'documents', `${session.id} was closed`);
+    if (!entry || !hasId(session)) {
+      throw new PluginError('instance-closed', 'documents', `${session.id} was closed`);
+    }
     return { document: documentInfoOf(entry) };
   }
 
@@ -1692,6 +1707,8 @@ export function createKernel(config: {
     const requestedId =
       slotId ?? (typeof input === 'function' ? nextTicket() : (idOfInput(input) ?? nextTicket()));
     const session = createSession(requestedId, options?.name);
+    // A retry takes the id of the failed session, which keeps it until nothing refuses the retry.
+    if (slotId !== undefined) sessions.delete(slotId);
     claimId(session, requestedId);
     session.source = input;
     session.openOptions = options;
@@ -1715,6 +1732,7 @@ export function createKernel(config: {
         const sourceId = idOfInput(source);
         if (sourceId) rekeySession(session, sourceId);
         if (session.waitsFor) await waitForClose(session, session.waitsFor);
+        checkpoint(session);
 
         // A handle that lands after close() won still gets closed — see engineCall.
         const handle = await engineCall(session, engine.open(source, engineOptions), (late) =>
@@ -1725,6 +1743,7 @@ export function createKernel(config: {
         checkpoint(session);
         if (handle.id !== session.id) rekeySession(session, handle.id);
         if (session.waitsFor) await waitForClose(session, session.waitsFor);
+        checkpoint(session);
 
         // 2. A password-locked handle parks here — before pages.list(), which
         //    would reject on a locked document. `documents.unlock()` finishes
@@ -1879,7 +1898,6 @@ export function createKernel(config: {
         options?.visitorIdentity !== undefined
           ? { ...engineOptionsOf(openOptions).identity, ...options.visitorIdentity }
           : undefined;
-      sessions.delete(id);
       return openDocument(
         given,
         {

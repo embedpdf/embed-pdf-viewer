@@ -1,4 +1,11 @@
-import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
+import {
+  LOCAL_ENGINE_BRAND,
+  type DocumentHandle,
+  type Engine,
+} from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
 import { bytesInput, makeHandle, settle } from './helpers';
@@ -51,6 +58,14 @@ function strictEngine(
   } as unknown as Engine;
   return { engine, log };
 }
+
+/** A reference that doesn't keep its object in memory (`WeakRef`, newer than the compiled `lib`). */
+const weakly = (target: object): { deref(): object | undefined } =>
+  new (
+    globalThis as unknown as {
+      WeakRef: new (target: object) => { deref(): object | undefined };
+    }
+  ).WeakRef(target);
 
 const boot = (engine: Engine) => {
   const report = vi.fn();
@@ -242,5 +257,181 @@ describe('closing the one that waits', () => {
     await destroyed;
     await expect(reopened).rejects.toMatchObject({ code: 'operation-cancelled' });
     expect(log).toEqual(['open a', 'close a']);
+  });
+});
+
+describe('closing the one that waits just as the other close ends', () => {
+  it('never opens it, and leaves the id free', async () => {
+    const { engine, log } = strictEngine();
+    const { documents } = boot(engine);
+    await documents.open(bytesInput('a'));
+
+    const closing = documents.close('a');
+    const reopened = documents.open(bytesInput('a'));
+    reopened.catch(() => {});
+    await closing;
+    await documents.close('a');
+
+    await expect(reopened).rejects.toMatchObject({ code: 'operation-cancelled' });
+    expect(log).toEqual(['open a', 'close a']);
+    await documents.open(bytesInput('a'));
+    expect(tabs(documents)).toEqual(['a ready']);
+  });
+
+  it('shows no password prompt for one whose id only the engine knows', async () => {
+    const slow = gate();
+    const handles = [
+      { ...makeHandle('a'), close: () => slow.promise },
+      { ...makeHandle('a'), security: { passwordPrompt: { state: 'required', incorrect: false } } },
+    ];
+    const { documents } = boot({
+      open: () => Promise.resolve(handles.shift()),
+      destroy: () => Promise.resolve(),
+    } as unknown as Engine);
+    await documents.open(bytesInput('a'));
+
+    const closing = documents.close('a');
+    const reopened = documents.open({ kind: 'bytes', bytes: new Uint8Array() });
+    reopened.catch(() => {});
+    await settle();
+    expect(tabs(documents)).toEqual(['a loading']);
+    slow.open();
+    await closing;
+    await documents.close('a');
+
+    await expect(reopened).rejects.toMatchObject({ code: 'operation-cancelled' });
+    expect(documents.has('a')).toBe(false);
+  });
+});
+
+describe('a closed document whose id another one has', () => {
+  /** An engine that gives these handles in turn. */
+  const engineOf = (...handles: unknown[]) =>
+    ({
+      open: () => Promise.resolve(handles.shift()),
+      destroy: () => Promise.resolve(),
+    }) as unknown as Engine;
+
+  /** A handle whose grant asks for a passphrase, and checks it for as long as `checked` takes. */
+  const grantHandle = (checked: Promise<void>) => ({
+    ...makeHandle('a'),
+    grant: {
+      openRequest: { kind: 'passphrase', passphraseProvided: true },
+      identityRequest: null,
+      resume: () => checked,
+      onIdentityRequested: () => () => {},
+      onOpenRequested: () => () => {},
+    },
+  });
+
+  it('never answers its own open() with the new one', async () => {
+    const { documents } = boot(strictEngine().engine);
+    let reopened: Promise<unknown> | undefined;
+    const stop = documents.onOpened(() => {
+      stop();
+      void documents.close('a');
+      reopened = documents.open(bytesInput('a'), { name: 'second' });
+    });
+
+    await expect(documents.open(bytesInput('a'))).rejects.toMatchObject({
+      code: 'instance-closed',
+    });
+    await expect(reopened).resolves.toMatchObject({ document: { name: 'second' } });
+  });
+
+  it('never answers its own retry() with the new one', async () => {
+    const check = gate();
+    const { documents } = boot(engineOf(grantHandle(check.promise), makeHandle('a')));
+    await documents.open(bytesInput('a'));
+
+    const retried = documents.retry('a', { passphrase: 'x' });
+    void documents.close('a');
+    const reopened = documents.open(bytesInput('a'));
+    check.open();
+    await expect(retried).rejects.toMatchObject({ code: 'instance-closed' });
+    await reopened;
+  });
+
+  it('shows no late passphrase request on the new one', async () => {
+    let refuse!: (error: Error) => void;
+    const checked = new Promise<void>((_, reject) => (refuse = reject));
+    const { documents } = boot(engineOf(grantHandle(checked), makeHandle('a')));
+    await documents.open(bytesInput('a'));
+
+    const retried = documents.retry('a', { passphrase: 'x' });
+    await documents.close('a');
+    await documents.open(bytesInput('a'));
+    refuse(new Error('wrong passphrase'));
+    await expect(retried).rejects.toThrow('wrong passphrase');
+    expect(documents.get('a')?.openRequest).toBeUndefined();
+  });
+
+  it('leaves the new one its unsaved changes when a late download ends', async () => {
+    const read = gate();
+    const localHandle = () =>
+      Object.assign(
+        makeHandle('a') as DocumentHandle & { events: { emit(event: unknown): void } },
+        {
+          [LOCAL_ENGINE_BRAND]: true,
+          sync: { order: null },
+          download: () => read.promise.then(() => new Uint8Array([1])),
+        },
+      );
+    const second = localHandle();
+    const { documents } = boot(engineOf(localHandle(), second));
+    await documents.open(bytesInput('a'));
+
+    const downloaded = documents.download('a');
+    downloaded.catch(() => {});
+    await settle();
+    await documents.close('a');
+    await documents.open(bytesInput('a'));
+    second.events.emit({ type: 'metadata.updated', origin: { kind: 'local' } });
+    expect(documents.get('a')?.hasUnsavedChanges).toBe(true);
+    read.open();
+    await downloaded.catch(() => {});
+    expect(documents.get('a')?.hasUnsavedChanges).toBe(true);
+  });
+
+  it('is freed from memory while the new one is open', async () => {
+    setFlagsFromString('--expose-gc');
+    const collectGarbage = runInNewContext('gc') as () => void;
+    const { documents } = boot(strictEngine().engine);
+    // In a function of its own, so nothing in this test holds the bytes.
+    const openLarge = async () => {
+      const input = { ...bytesInput('a'), bytes: new Uint8Array(1_000_000) };
+      await documents.open(input);
+      return weakly(input.bytes);
+    };
+    const bytes = await openLarge();
+
+    void documents.close('a');
+    await documents.open(bytesInput('a'));
+    await vi.waitFor(() => {
+      collectGarbage();
+      expect(bytes.deref() === undefined).toBe(true);
+    });
+    expect(tabs(documents)).toEqual(['a ready']);
+  });
+});
+
+describe('a retry that was cancelled before it began', () => {
+  it('leaves the failed document its tab and its id', async () => {
+    const { engine } = strictEngine({ opens: [() => Promise.reject(new Error('not a PDF'))] });
+    const { documents } = boot(engine);
+    await documents.open(bytesInput('a')).catch(() => {});
+
+    await expect(documents.retry('a', { signal: AbortSignal.abort() })).rejects.toMatchObject({
+      code: 'operation-cancelled',
+    });
+    await expect(documents.open(async () => bytesInput('a'))).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    expect(documents.get('a')?.status).toBe('error');
+    expect(documents.getOrder().filter((id) => id === 'a')).toEqual(['a']);
+    await documents.retry('a');
+    expect(documents.get('a')?.status).toBe('ready');
+    await documents.close('a');
+    expect(documents.has('a')).toBe(false);
   });
 });
