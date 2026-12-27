@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Kysely } from 'kysely';
 import { EngineError, EngineErrorCode } from '@embedpdf/engine-core';
 import { wirePack } from '@embedpdf/engine-core/runtime';
@@ -124,6 +124,37 @@ describe('the idle sweep', () => {
     expect(await fx.service.closeIdleLayerSessions(later())).toBe(1);
     expect(fx.service.stats().openLayerSessions).toBe(0);
   });
+
+  test.each(['fresh', 'stale'])(
+    'closes a %s session that was closed and reopened while a request waited',
+    async (state) => {
+      await open('alice');
+      if (state === 'stale') fx.service.invalidateLayerSession(DOC, 'alice');
+
+      // The request asks for alice, then waits for the document's row.
+      const documents = fx.service['documents'];
+      const requireOwned = documents.requireOwned.bind(documents);
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => (answer = resolve));
+      const row = vi.spyOn(documents, 'requireOwned').mockImplementationOnce(async (...args) => {
+        await answered;
+        return requireOwned(...args);
+      });
+      const request = open('alice');
+      await until(() => row.mock.calls.length === 1);
+      await tick();
+      await open('bob');
+      await tick();
+      await open('carol'); // closes alice
+      await until(() => fx.service.stats().openLayerSessions === 2);
+      answer();
+      await request;
+
+      expect(await openInWorker('alice')).toBe(true);
+      await fx.service.closeIdleLayerSessions(later());
+      expect(await openInWorker('alice')).toBe(false);
+    },
+  );
 });
 
 test('a stale session reopens before it serves, even if a commit names its version', async () => {

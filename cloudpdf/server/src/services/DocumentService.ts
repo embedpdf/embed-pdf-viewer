@@ -280,9 +280,9 @@ export class DocumentService {
   /**
    * When each layer was last asked for (session key → the layer and the
    * time): what the idle sweep and the per-document cap read to pick the
-   * sessions nobody is using. An entry goes once the layer has no session,
-   * when it is closed or by the sweep: an open session without one would
-   * never be closed.
+   * sessions nobody is using. Opening a session makes its entry and closing
+   * it drops it: an open session without one would never be closed. The
+   * sweep drops an entry that has no session.
    */
   private readonly layerTouches = new Map<
     string,
@@ -1002,6 +1002,7 @@ export class DocumentService {
       }
     }
     this.layerSessionVersions.delete(key);
+    this.layerTouches.delete(key);
     this.layerOpenObjectNumbers.delete(key);
     this.releaseLayerArtifactHandle(key);
   }
@@ -1060,15 +1061,9 @@ export class DocumentService {
    * into a closing session.
    */
   private closeLayerSession(key: string, docId: string, layerName: string): Promise<void> {
-    const touch = this.layerTouches.get(key);
-    const closing: Promise<void> = this.closeLayerOnPool(docId, layerName)
-      .then(() => {
-        // Asked for again meanwhile: that request reopens it.
-        if (this.layerTouches.get(key) === touch) this.layerTouches.delete(key);
-      })
-      .finally(() => {
-        if (this.layerOpens.get(key) === closing) this.layerOpens.delete(key);
-      });
+    const closing: Promise<void> = this.closeLayerOnPool(docId, layerName).finally(() => {
+      if (this.layerOpens.get(key) === closing) this.layerOpens.delete(key);
+    });
     this.layerOpens.set(key, closing);
     return closing;
   }
@@ -2410,6 +2405,7 @@ export class DocumentService {
       // The fence entry: this session is a materialization of exactly the
       // layer version whose artifact was just opened (0 = fresh, no row).
       this.layerSessionVersions.set(sessionKey, layer?.currentVersion ?? 0);
+      this.touchLayer(docId, layerName);
       this.trimLayerSessions(docId, sessionKey);
     } finally {
       layerHandle?.release();
