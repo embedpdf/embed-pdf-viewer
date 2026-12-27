@@ -1,7 +1,7 @@
 <!-- Each control shows only when its check says yes. -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { saveFile, useDocuments, usePageList } from '@embedpdf/vue/runtime';
+import { useDocuments, usePageList } from '@embedpdf/vue/runtime';
 import { copySelection, useSelection, useSelectionState } from '@embedpdf/vue/selection';
 import { useSearch } from '@embedpdf/vue/search';
 
@@ -34,10 +34,6 @@ async function copy() {
   await copySelection(selection).catch(() => {}); // the browser may refuse the clipboard
   copied.value = await selection.readText();
 }
-
-async function download() {
-  saveFile(await documents.download(), 'welcome.pdf');
-}
 </script>
 
 <template>
@@ -58,7 +54,7 @@ async function download() {
     >
       Copy
     </button>
-    <button v-if="documents.canDownload()" type="button" class="button" @click="download">
+    <button v-if="documents.canDownload()" type="button" class="button" @click="documents.save()">
       Download
     </button>
   </div>

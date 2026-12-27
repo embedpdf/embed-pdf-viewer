@@ -276,9 +276,14 @@ call them from code. The command opens the dialog; `documents.print()` prints ev
 it:
 
 ```js
+await viewer.documents.save();
 viewer.commands.execute('document:print');
 await viewer.documents.print();
 ```
+
+An app with a print path of its own, such as a desktop app, gives the viewer a `printer`. Every
+print then goes to it instead of the browser's print dialog, from the **Print** button, your code or
+a script in the PDF. See [Print your own way](/docs/headless/documents/saving#print-your-own-way).
 
 ## Take a snapshot
 
@@ -313,31 +318,48 @@ pictures, raise the [render plugin's](/docs/headless/viewing/render#take-a-snaps
 A PDF that doesn't allow copying doesn't allow snapshots either, as in Acrobat: **Take a Snapshot**
 isn't in the menu. From your own button, run `tool:snapshot`; it needs `snapshots: true` too.
 
-## Save to your server
+## Save your own way
 
-`viewer.documents.download()` gives you the PDF with every change, as bytes, without a download
-dialog. Make it a button of your own:
+A file the viewer saves is a browser download. Give the viewer a `saveFile` to save it yourself
+instead: to your server, to a folder, or through a native app.
 
 ```js
 {
-  commands: [
-    {
-      id: 'acme:save',
-      label: 'Save',
-      icon: 'save',
-      shortcut: 'Mod+S',
-      run: async ({ viewer, documentId }) => {
-        const bytes = await viewer.documents.download(documentId);
-        await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: bytes });
-      },
-    },
-  ],
-  layout: (layout) => layout.replace('document:download', 'acme:save'),
+  saveFile: async (file, { purpose, documentId }) => {
+    if (purpose !== 'document:download') return saveFile(file);
+    const response = await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: file });
+    if (!response.ok) throw new Error(`The upload failed: ${response.status}`);
+  },
+  commands: [{ id: 'document:download', label: 'Save', icon: 'save' }],
 }
 ```
 
-`Mod+S` now saves to your server instead of downloading, because a command of yours wins over a
-built-in one with the same shortcut.
+**Download** and `Ctrl`/`Cmd`+`S` now save to your server, and the last line makes the button say so.
+`saveFile()` is the viewer's own way, a download. Import it from where the viewer comes from.
+
+Your function gets a `File`, with its name and type, what it is, and the document it comes from.
+**Look at `purpose`, not only at `documentId`:** an attachment and a snapshot come from a document
+too, and storing one under the document's id would overwrite the document.
+
+| `purpose` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'document:download'` | The document, with every change | its id |
+| `'page:extract'` | The selected pages, as a PDF | its id |
+| `'attachment:save'` | A file the document carries, from the attachments panel or its mark on a page | its id |
+| `'snapshot:save'` | A [snapshot](#take-a-snapshot), as a PNG | its id |
+| `'signature:revision'` | The document as it was when it was signed | its id |
+| `'stamp:export'` | A library of stamps, as a PDF | `null` |
+| `'signature:export'` | A saved signature, as a PDF | `null` |
+
+The viewer waits for the promise you return. Until it resolves, the document's changes are unsaved,
+and people can go on working. When it rejects, they stay unsaved, and the viewer shows nothing, so
+tell the user yourself: in your function, or with `onExecutionFailed` of `viewer.commands`. Reject with an `AbortError` when the user cancelled.
+
+`saveFile` follows its prop: the next file is saved with the new one, and `null` gives files back to
+the browser. For one save only, give it to the call:
+`viewer.documents.save(documentId, { saveFile })`. For the PDF as bytes, without saving it, there is
+`viewer.documents.download()`. More about both is on
+[Saving & downloading](/docs/headless/documents/saving#save-your-own-way).
 
 <Engine local>
 
@@ -358,7 +380,7 @@ lose when the tab closes.
 ## Warn before changes are lost
 
 When someone closes a tab or leaves the page with unsaved changes, the viewer asks first. Unsaved
-means changed since it opened or since the last download: anything a download would carry, whether
+means changed since it opened or since the last save or download: anything the file would carry, whether
 the user changed it or your code did, such as form values from `importValues()` or a form `reset()`.
 `viewer.documents.get().hasUnsavedChanges` tells you the same, and `onUnsavedChangesChanged` fires
 when it changes:

@@ -24,7 +24,11 @@ const report: OpenInput = { kind: 'grant', grant: 'shr__TWhIGdJtaKlcnVgJdg--bcm'
 </script>
 
 <template>
-  <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: report }]">
+  <Viewer
+    :engine="engine"
+    :plugins="plugins"
+    :initial-documents="[{ source: report, name: 'report.pdf' }]"
+  >
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
       <SaveBar />

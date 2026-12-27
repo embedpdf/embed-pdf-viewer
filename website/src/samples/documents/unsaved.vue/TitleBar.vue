@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch, watchEffect } from 'vue';
-import { saveFile, useDocument, useDocuments } from '@embedpdf/vue/runtime';
+import { useDocument, useDocuments } from '@embedpdf/vue/runtime';
 import { useMetadata, useMetadataState } from '@embedpdf/vue/metadata';
 
 const documents = useDocuments();
@@ -24,10 +24,6 @@ watchEffect((onCleanup) => {
   window.addEventListener('beforeunload', warn);
   onCleanup(() => window.removeEventListener('beforeunload', warn));
 });
-
-async function download() {
-  saveFile(await documents.download(), 'welcome.pdf');
-}
 </script>
 
 <template>
@@ -41,6 +37,6 @@ async function download() {
     <span class="badge" :data-unsaved="hasUnsavedChanges">
       {{ hasUnsavedChanges ? 'Unsaved changes' : 'Downloaded' }}
     </span>
-    <button type="button" class="button" @click="download">Download</button>
+    <button type="button" class="button" @click="documents.save()">Download</button>
   </div>
 </template>

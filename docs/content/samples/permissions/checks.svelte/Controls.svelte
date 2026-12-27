@@ -1,6 +1,6 @@
 <!-- Each control shows only when its check says yes. -->
 <script lang="ts">
-  import { saveFile, useDocuments, usePageList } from '@embedpdf/svelte/runtime';
+  import { useDocuments, usePageList } from '@embedpdf/svelte/runtime';
   import { useSearch } from '@embedpdf/svelte/search';
   import { copySelection, useSelection, useSelectionState } from '@embedpdf/svelte/selection';
 
@@ -30,10 +30,6 @@
     await copySelection(selection).catch(() => {}); // the browser may refuse the clipboard
     copied = await selection.readText();
   }
-
-  async function download() {
-    saveFile(await documents.download(), 'welcome.pdf');
-  }
 </script>
 
 <div class="toolbar">
@@ -46,7 +42,7 @@
     </button>
   {/if}
   {#if documents.canDownload()}
-    <button type="button" class="button" onclick={download}>Download</button>
+    <button type="button" class="button" onclick={() => documents.save()}>Download</button>
   {/if}
 </div>
 <p class="note">{copied ? `Copied: “${copied}”` : ' '}</p>

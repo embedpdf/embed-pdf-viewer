@@ -27,7 +27,7 @@
   // [!/doc-source]
 </script>
 
-<Viewer {engine} {plugins} initialDocuments={[{ source: report }]}>
+<Viewer {engine} {plugins} initialDocuments={[{ source: report, name: 'report.pdf' }]}>
   <DocumentGate>
     {#snippet fallback()}
       <p class="loading">Loading…</p>

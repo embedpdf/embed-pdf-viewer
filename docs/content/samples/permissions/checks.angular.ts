@@ -13,7 +13,6 @@ import {
   EpdfDocuments,
   EpdfViewer,
   provideEmbedPdf,
-  saveFile,
 } from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
@@ -77,7 +76,7 @@ type Role = keyof typeof roles;
         </button>
       }
       @if (documents.canDownload()) {
-        <button type="button" class="button" (click)="download()">Download</button>
+        <button type="button" class="button" (click)="documents.save()">Download</button>
       }
     </div>
     <p class="note">{{ copied() ? 'Copied: “' + copied() + '”' : ' ' }}</p>
@@ -110,10 +109,6 @@ export class Controls {
   protected async copy() {
     await copySelection(this.selection).catch(() => {}); // the browser may refuse the clipboard
     this.copied.set(await this.selection.readText());
-  }
-
-  protected async download() {
-    saveFile(await this.documents.download(), 'welcome.pdf');
   }
 }
 
@@ -172,7 +167,7 @@ export class Controls {
 })
 export class App {
   private readonly viewer = inject(EpdfViewer);
-  private readonly documents = inject(EpdfDocuments);
+  protected readonly documents = inject(EpdfDocuments);
   private readonly document = inject(EpdfDocument);
   protected readonly role = signal<Role>('reviewer');
 

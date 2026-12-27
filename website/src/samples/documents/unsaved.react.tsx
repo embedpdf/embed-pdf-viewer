@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   Viewer,
   DocumentGate,
-  saveFile,
   useDocument,
   useDocuments,
   useDocumentsEvent,
@@ -54,11 +53,7 @@ function TitleBar() {
       <span className="badge" data-unsaved={hasUnsavedChanges}>
         {hasUnsavedChanges ? 'Unsaved changes' : 'Downloaded'}
       </span>
-      <button
-        type="button"
-        className="button"
-        onClick={async () => saveFile(await documents.download(), 'welcome.pdf')}
-      >
+      <button type="button" className="button" onClick={() => documents.save()}>
         Download
       </button>
     </div>

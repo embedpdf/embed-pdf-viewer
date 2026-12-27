@@ -13,7 +13,6 @@ import {
   EpdfDocumentGate,
   EpdfDocuments,
   provideEmbedPdf,
-  saveFile,
 } from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
@@ -41,12 +40,12 @@ const welcome = async (): Promise<OpenInput> => {
       <span class="badge" [attr.data-unsaved]="document.hasUnsavedChanges()">
         {{ document.hasUnsavedChanges() ? 'Unsaved changes' : 'Downloaded' }}
       </span>
-      <button type="button" class="button" (click)="download()">Download</button>
+      <button type="button" class="button" (click)="documents.save()">Download</button>
     </div>
   `,
 })
 export class TitleBar {
-  private readonly documents = inject(EpdfDocuments);
+  protected readonly documents = inject(EpdfDocuments);
   protected readonly document = inject(EpdfDocument);
   protected readonly metadata = inject(EpdfMetadata);
   protected readonly title = computed(() => this.metadata.fields()?.title ?? '');
@@ -62,10 +61,6 @@ export class TitleBar {
       window.addEventListener('beforeunload', warn);
       onCleanup(() => window.removeEventListener('beforeunload', warn));
     });
-  }
-
-  protected async download() {
-    saveFile(await this.documents.download(), 'welcome.pdf');
   }
 }
 
