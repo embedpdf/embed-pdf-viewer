@@ -116,16 +116,23 @@ export class Libraries {
     inject(DestroyRef).onDestroy(persistStampLibraries(this.stamp, store));
 
     // On load: what the store kept. The first visit starts a library of its own.
-    void restoreStampLibraries(this.stamp, store).then(async (ids) => {
-      this.restored.set(ids.length);
-      if (ids.length > 0) return;
-      const { library } = await this.stamp.createLibrary('My stamps');
-      await this.stamp.createAsset({
-        libraryId: library.id,
-        label: 'Checked',
-        mark: { kind: 'text', text: 'Checked', fontFamily: 'times-bold-italic', color: '#1f7a3f' },
+    void restoreStampLibraries(this.stamp, store)
+      .catch(() => []) // the browser refused its storage
+      .then(async (ids) => {
+        this.restored.set(ids.length);
+        if (ids.length > 0) return;
+        const { library } = await this.stamp.createLibrary('My stamps');
+        await this.stamp.createAsset({
+          libraryId: library.id,
+          label: 'Checked',
+          mark: {
+            kind: 'text',
+            text: 'Checked',
+            fontFamily: 'times-bold-italic',
+            color: '#1f7a3f',
+          },
+        });
       });
-    });
   }
 
   protected addStamp(libraryId: string) {
