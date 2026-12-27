@@ -11,7 +11,7 @@
   --shadow: rgb(7 32 76 / 0.04);
 }
 
-/* One button per kind of destination, and where the view went */
+/* The table of contents, and where the view went */
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -23,7 +23,7 @@
 .button {
   min-width: 38px;
   font: inherit;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 550;
   line-height: 1.1;
   color: var(--ink);
@@ -37,7 +37,6 @@
   transition:
     background-color 0.15s ease,
     border-color 0.15s ease;
-  font-family: ui-monospace, monospace;
 }
 
 .button:hover {
@@ -54,10 +53,13 @@
   outline-offset: 2px;
 }
 
-.button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-  transform: none;
+/* The kind of destination behind the button */
+.button code {
+  margin-left: 4px;
+  font-family: ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .badge {
