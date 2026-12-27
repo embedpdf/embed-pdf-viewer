@@ -1,6 +1,6 @@
 /**
- * The functions an app gives the viewer in place of the viewer's own way (`openUri`, `fetch`):
- * each may use `inject()` when it's called, changes with the viewer's settings, and goes before
+ * The functions an app gives the viewer in place of the viewer's own way (`openUri`, `saveFile`,
+ * `printer`, `fetch`): each may use `inject()` when it's called, changes with the viewer's settings, and goes before
  * the browser's defaults that `withActionsUi()` installs.
  */
 import { inject, Injectable } from '@angular/core';
@@ -15,10 +15,12 @@ import {
   type PdfActionTree,
 } from '@embedpdf/angular/actions';
 import {
+  EpdfDocuments,
   EpdfViewer,
   PlatformToken,
   type EmbedPdfConfig,
   type Engine,
+  type HostPrinter,
 } from '@embedpdf/angular/runtime';
 import { bytesInput, fakeEngine, kernelOf, mount, viewerHost } from './fixtures';
 
@@ -33,7 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('provideEmbedPdf({ openUri, fetch })', () => {
+describe('provideEmbedPdf({ openUri, saveFile, printer, fetch })', () => {
   it('calls each in an injection context', async () => {
     const fixture = await mount(
       viewerHost({
@@ -134,6 +136,78 @@ describe('provideEmbedPdf({ openUri, fetch })', () => {
     platform.openUri('https://example.com/');
     expect(open).toHaveBeenCalledTimes(2);
     expect(openUri).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('provideEmbedPdf({ saveFile })', () => {
+  const picture = new File(['png'], 'p1.png', { type: 'image/png' });
+
+  it('saves in an injection context, with what the file is and whose', async () => {
+    const fixture = await mount(
+      viewerHost({
+        template: '',
+        config: {
+          saveFile: (file, { kind, documentId }) =>
+            inject(Journal).lines.push(`${documentId}: ${kind} ${file.name}`),
+        },
+      }),
+    );
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'), { name: 'Contract' });
+    const documents = fixture.debugElement.injector.get(EpdfDocuments);
+
+    expect(await documents.save()).toEqual({ status: 'saved' });
+    await kernel.capability(PlatformToken, 'a').saveFile(picture, { kind: 'snapshot' });
+    expect(TestBed.inject(Journal).lines).toEqual([
+      'a: document Contract.pdf',
+      'a: snapshot p1.png',
+    ]);
+  });
+
+  it('is a download when it goes while the viewer runs', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const saveFile = vi.fn();
+    const fixture = await mount(viewerHost({ template: '', config: { saveFile } }));
+    const platform = kernelOf(fixture).capability(PlatformToken);
+    await platform.saveFile(picture, { kind: 'pages' });
+    fixture.debugElement.injector.get(EpdfViewer).updateSettings({ saveFile: null });
+    await platform.saveFile(picture, { kind: 'pages' });
+    expect([saveFile, click].map((way) => way.mock.calls.length)).toEqual([1, 1]);
+  });
+});
+
+describe('provideEmbedPdf({ printer })', () => {
+  const staged = { print: async () => {}, destroy: () => {} };
+
+  it('prints in an injection context, as what the printer can do', async () => {
+    const printer: HostPrinter = {
+      needsTap: true,
+      stage: async () => (inject(Journal).lines.push('pictures'), staged),
+      stagePdf: async () => (inject(Journal).lines.push('pdf'), staged),
+    };
+    const fixture = await mount(viewerHost({ template: '', config: { printer } }));
+    const given = kernelOf(fixture).getSettings().printer!;
+    await given.stage([], { name: 'a' });
+    await given.stagePdf!(new Uint8Array(), { name: 'a' });
+    expect(TestBed.inject(Journal).lines).toEqual(['pictures', 'pdf']);
+    expect(given.needsTap).toBe(true);
+  });
+
+  it('is replaced whole, and no change when the app gives the viewer the one it has', async () => {
+    const first: HostPrinter = { stage: async () => staged, stagePdf: async () => staged };
+    const second: HostPrinter = { stage: async () => staged };
+    const fixture = await mount(viewerHost({ template: '', config: { printer: first } }));
+    const viewer = fixture.debugElement.injector.get(EpdfViewer);
+    const kernel = kernelOf(fixture);
+    let changes = 0;
+    kernel.onSettingsChanged(() => (changes += 1));
+
+    viewer.updateSettings({ printer: first });
+    viewer.updateSettings({ printer: viewer.settings().printer });
+    expect(changes).toBe(0);
+    viewer.updateSettings({ printer: second });
+    expect(changes).toBe(1);
+    expect(kernel.getSettings().printer!.stagePdf).toBeUndefined();
   });
 });
 

@@ -87,8 +87,13 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
       // barrier for 'off', and waits for an adapter or user activity for 'auto'.
       openSequence.arm();
       // The document's save actions (/WS, /DS) run around every download of its file, so
-      // what WillSave changes is in the bytes.
-      ctx.aroundDownload((read) => documentEvents.api.runDocumentVerb('save', read));
+      // what WillSave changes is in the bytes. A save's DidSave waits until the file is saved.
+      ctx.aroundDownload((read, { saving }) =>
+        saving
+          ? documentEvents.readForSave(read)
+          : documentEvents.api.runDocumentVerb('save', read),
+      );
+      ctx.afterSave(documentEvents.didSave);
       // Its print actions (/WP, /DP) run around every print, so what WillPrint changes is on
       // the paper: the kernel prepares a print again when the document changed.
       ctx.aroundPrint((print) => documentEvents.api.runDocumentVerb('print', print));

@@ -172,8 +172,8 @@ tool.
 
 ## 6. Save
 
-`documents.download()` gives you the PDF with every change, as bytes. `saveFile` hands them to the
-browser as a download:
+`documents.save()` saves the PDF with every change, as a download. To send it to your server
+instead, see [Save your own way](documents/saving#save-your-own-way):
 
 <Snippet name="start/save-button" />
 
@@ -184,7 +184,7 @@ the viewer: it injects the service from there.</Fw>
 <Engine cloud>
 
 You don't need to save to keep the highlights: the server stored each one as it was made.
-`download()` is for when you want the file itself.
+`save()` is for when you want the file itself.
 
 </Engine>
 

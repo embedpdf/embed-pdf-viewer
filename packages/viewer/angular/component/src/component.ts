@@ -15,10 +15,10 @@
  * inside the next one. On the server it renders the empty element, and the viewer starts in the
  * browser: nothing here, or in the viewer it imports, touches the DOM when imported.
  *
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `fetch`, `sync` and
- * `appState` follow their inputs: the element changes them in place. Every other key is read once,
- * when the viewer starts; a later change is ignored (development warns once), and a new `@if`
- * branch mounts a new viewer with it.
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`, `printer`,
+ * `fetch`, `sync` and `appState` follow their inputs: the element changes them in place. Every
+ * other key is read once, when the viewer starts; a later change is ignored (development warns
+ * once), and a new `@if` branch mounts a new viewer with it.
  */
 import { isPlatformBrowser, NgTemplateOutlet } from '@angular/common';
 import {
@@ -73,6 +73,8 @@ const LIVE_KEYS: readonly LiveConfigKey[] = [
   'disable',
   'readOnly',
   'openUri',
+  'saveFile',
+  'printer',
   'fetch',
   'sync',
   'appState',
@@ -183,6 +185,13 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
    * address, already checked, and `{ documentId }`. Follows its input.
    */
   readonly openUri: ConfigInput<'openUri'> = input<ElementConfig['openUri']>();
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`. Follows its input.
+   */
+  readonly saveFile: ConfigInput<'saveFile'> = input<ElementConfig['saveFile']>();
+  /** Where prints go: your own printer, in place of the browser's dialog. Follows its input. */
+  readonly printer: ConfigInput<'printer'> = input<ElementConfig['printer']>();
   readonly layout: ConfigInput<'layout'> = input<ElementConfig['layout']>();
   /** The size the layout is for at every width, or `'auto'` to measure. Read once. */
   readonly size: ConfigInput<'size'> = input<ElementConfig['size']>();
@@ -247,6 +256,8 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
       disable: this.disable(),
       readOnly: this.readOnly(),
       openUri: this.openUri(),
+      saveFile: this.saveFile(),
+      printer: this.printer(),
       layout: this.layout(),
       size: this.size(),
       touch: this.touch(),
@@ -322,6 +333,8 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
     element.disable = config.disable;
     element.readOnly = config.readOnly;
     element.openUri = config.openUri;
+    element.saveFile = config.saveFile;
+    element.printer = config.printer;
     element.fetch = config.fetch;
     element.sync = config.sync;
     element.appState = config.appState;

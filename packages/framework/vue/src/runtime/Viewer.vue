@@ -3,7 +3,8 @@
   (never on the server) and destroys it when it unmounts; the components inside
   read it through composables. `engine`, `plugins` and `initialDocuments` are
   read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `openUri`,
-  `fetch`, `accent` and `page` are the viewer's settings and follow the props.
+  `saveFile`, `printer`, `fetch`, `accent` and `page` are the viewer's settings
+  and follow the props.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, toRaw, watch } from 'vue';
@@ -20,10 +21,12 @@ import type {
   Engine,
   EngineFactory,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   Kernel,
   OpenUri,
+  SaveFile,
   ViewerPageSettings,
   ViewerSettings,
   ViewerSync,
@@ -86,6 +89,22 @@ const props = defineProps<{
    */
   openUri?: OpenUri | null;
   /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. A new function at every render is fine: each
+   * save calls the latest one. `saveFile` is the viewer's
+   * own way, for the files you leave to it. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
+   * the latest one.
+   * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
+   * print dialog.
+   */
+  printer?: HostPrinter | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
    * latest one. Left out or `null`: the browser's.
@@ -127,7 +146,12 @@ const settingsOf = (): ViewerSettings =>
     scope: toRaw(props.scope),
     sync: followSync(toRaw(props.sync)),
     annotationNamePrefix: props.annotationNamePrefix,
-    ...followFunctions({ openUri: props.openUri, fetch: props.fetch }),
+    ...followFunctions({
+      openUri: props.openUri,
+      saveFile: props.saveFile,
+      printer: toRaw(props.printer),
+      fetch: props.fetch,
+    }),
     accent: props.accent,
     page: toRaw(props.page),
   });

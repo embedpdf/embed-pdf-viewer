@@ -205,6 +205,26 @@ module.exports = [
     },
   },
   {
+    // The ready-made viewer opens links and saves files through the kernel's platform, so an
+    // app's `openUri` and `saveFile` get every one (docs/conventions/viewer-doors.md). Its index
+    // only hands the browser's own ways on, for what an app's leaves to them.
+    files: ['packages/viewer/chrome/src/**/*.{ts,tsx}'],
+    ignores: ['packages/viewer/chrome/src/index.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['@embedpdf/web', '@embedpdf/react/runtime'].map((name) => ({
+            name,
+            importNames: ['openExternalUri', 'saveFile'],
+            message:
+              'Use PlatformToken, so an app that gives its own `openUri` or `saveFile` gets it.',
+          })),
+        },
+      ],
+    },
+  },
+  {
     // The two-door invariant, enforced (docs/conventions/packages.md and
     // packages/viewer/*/src/component.*).
     //
@@ -253,7 +273,7 @@ module.exports = [
               regex: '^@embedpdf/viewer(-[a-z]+)?$',
               message:
                 'the cloud tree must not bundle the local PDFium engine: import the ' +
-                'engine-agnostic door (`@embedpdf/viewer/core`) and the wrappers\' door-blind ' +
+                "engine-agnostic door (`@embedpdf/viewer/core`) and the wrappers' door-blind " +
                 'parts (`@embedpdf/viewer-react/component`, …), and register the cloud engine.',
             },
           ],

@@ -20,10 +20,15 @@
 import { useEffect, useState } from 'react';
 import { Anchored } from '@embedpdf/react/anchored';
 import { FormToken } from '@embedpdf/react/form';
-import { isPluginError, useOptionalCapability } from '@embedpdf/react/runtime';
+import {
+  isPluginError,
+  PlatformToken,
+  useDocumentId,
+  useKernel,
+  useOptionalCapability,
+} from '@embedpdf/react/runtime';
 import { useSurface } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
-import { saveFile } from '@embedpdf/web';
 import {
   certificateSubject,
   useSignature,
@@ -32,6 +37,7 @@ import {
   type SignatureVerdict,
 } from '@embedpdf/react/signature';
 import { useFormatLocale } from '../format-locale';
+import { fileOf } from '../config/file-of';
 import { Icon } from './icons';
 import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { nameRowsOf, timestampAuthorityOf, type SignatureNameRow } from './signature-names';
@@ -431,6 +437,8 @@ export function SignatureInspector() {
 function DownloadRevision({ field }: { field: FormFieldRef }) {
   const t = useT();
   const signature = useSignature();
+  const kernel = useKernel();
+  const docId = useDocumentId();
   const dto = signature.getSignature(field);
   const [busy, setBusy] = useState(false);
   if (!dto || dto.revisionIndex === null) return null;
@@ -439,7 +447,10 @@ function DownloadRevision({ field }: { field: FormFieldRef }) {
     setBusy(true);
     try {
       const bytes = await signature.readRevision({ revisionIndex });
-      saveFile(bytes, `${dto.fieldName}-signed.pdf`, 'application/pdf');
+      const file = fileOf(bytes, `${dto.fieldName}-signed.pdf`, 'application/pdf');
+      await kernel
+        .capability(PlatformToken, docId ?? undefined)
+        .saveFile(file, { kind: 'signed-revision' });
     } catch (error) {
       console.error('[embedpdf] signed revision download failed:', error);
     } finally {

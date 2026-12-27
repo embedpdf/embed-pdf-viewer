@@ -41,6 +41,7 @@ function harness({ option = false }: { option?: boolean } = {}) {
       opened.push(`${viewer.option ? 'option' : 'browser'} ${address}`);
       return true;
     },
+    saveFile: async () => ({ status: 'saved' }),
     isReplaced: () => viewer.option,
   };
   const ctx = createActionsTestContext({

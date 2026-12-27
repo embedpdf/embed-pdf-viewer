@@ -356,6 +356,7 @@ describe('following a link', () => {
     const platform: HostPlatform = {
       addressOf: (uri) => (/^https?:/i.test(uri) ? uri : null),
       openUri: vi.fn(),
+      saveFile: vi.fn(),
     };
     const harness = await boot({ platform, openUri });
 

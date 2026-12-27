@@ -1,8 +1,8 @@
 /**
  * The viewer's own settings: what every document it opens gets unless the document says
  * otherwise (who the user is, what they may do, how its annotations sync), the functions the app
- * gives in place of the viewer's own way (how a link opens, how a file downloads), and what every
- * plugin's colors fall back to (the accent, the page). The kernel keeps one store of them
+ * gives in place of the viewer's own way (how a link opens, a file saves, a print prints), and
+ * what every plugin's colors fall back to (the accent, the page). The kernel keeps one store of them
  * (`kernel.getSettings()`), so every framework adapter reads and changes the same values:
  * React's `<Viewer>` from its props.
  *
@@ -60,16 +60,18 @@ export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
   sync: null,
   annotationNamePrefix: null,
   openUri: null,
+  saveFile: null,
+  printer: null,
   fetch: null,
   accent: '#3858e9',
   page: Object.freeze({ background: '#ffffff', shadow: '0 6px 18px rgb(0 0 0 / 0.18)' }),
 });
 
 /**
- * An identity is one person, and a sync is one order with one way to connect: a new one
- * replaces the last instead of merging into it.
+ * An identity is one person, a sync is one order with one way to connect, and a printer is one
+ * printer: a new one replaces the last instead of merging into it.
  */
-export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync'] as const;
+export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync', 'printer'] as const;
 
 /** The viewer settings a framework's viewer takes as its props or config; each one is optional. */
 export interface ViewerSettingsInput extends AppFunctionsInput {
@@ -92,6 +94,8 @@ export function viewerSettingsOf({
   sync,
   annotationNamePrefix,
   openUri,
+  saveFile,
+  printer,
   fetch,
   accent,
   page,
@@ -102,6 +106,8 @@ export function viewerSettingsOf({
     sync: sync ?? null,
     annotationNamePrefix: annotationNamePrefix ?? null,
     openUri: openUri ?? null,
+    saveFile: saveFile ?? null,
+    printer: printer ?? null,
     fetch: fetch ?? null,
     accent: accent ?? VIEWER_DEFAULTS.accent,
     page: { ...VIEWER_DEFAULTS.page, ...page },

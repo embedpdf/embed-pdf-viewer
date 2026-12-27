@@ -3,7 +3,7 @@
  * `readOnly` and `src` change the running viewer in place, the same viewer and kernel
  * throughout; `(panelResize)` runs the handler as the template has it now; a new `[sync]`
  * connects each document that opens with the latest connection, and a new `[openUri]` opens each
- * link; and a changed read-once input is ignored with one warning naming it.
+ * link, and so do `saveFile` and `printer`; and a changed read-once input is ignored with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -222,6 +222,30 @@ describe('<epdf-pdf-viewer> live inputs', () => {
     expect(await opened()).toEqual([
       'fourth https://example.test/a',
       'fifth https://example.test/b',
+    ]);
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('saves files and prints with the latest saveFile and printer, without mounting again', async () => {
+    const saveAndPrint = () =>
+      page.evaluate(async () => {
+        const { documents } = (window.__viewerCheck as LivePropsRecord).viewers[0]!;
+        await documents.save();
+        await documents.print();
+      });
+    const setTag = (tag: string) =>
+      page.evaluate((next) => (window.__viewerCheck as LivePropsRecord).setTag(next), tag);
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).set({ saves: true }));
+    for (const tag of ['sixth', 'seventh']) {
+      await setTag(tag);
+      await page.waitForTimeout(100);
+      await saveAndPrint();
+    }
+    expect(await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).saved)).toEqual([
+      'sixth together.pdf',
+      'sixth print together',
+      'seventh together.pdf',
+      'seventh print together',
     ]);
     expect(await sameViewer()).toBe(true);
   });

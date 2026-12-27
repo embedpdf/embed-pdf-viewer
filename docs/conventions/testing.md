@@ -45,16 +45,17 @@ shaped by the test.
 
 The returned context adds:
 
-| Member                     | Behavior                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `connect(instance)`        | Does what the kernel does after `create`: runs `connect`, then starts the mirrors' first loads. Returns the `api`. |
-| `emitDocumentEvent(event)` | Delivers a confirmed document event through the default `doc.events`.                                              |
-| `subscribe(listener)`      | Observes the change stream (state updates and `notify`).                                                           |
-| `capabilities`             | The token map, to add or replace capabilities during a test.                                                       |
-| `settle(signal?)`          | Runs every `ctx.onSettle` flush and waits for them, as `documents.download()` does before it reads the file.       |
-| `download(read)`           | Runs `read` inside every `ctx.aroundDownload` wrap, as `documents.download()` does after settling.                 |
-| `print(print)`             | Runs `print` inside every `ctx.aroundPrint` wrap, as a prepared print does around the print dialog.                |
-| `dispose()`                | Aborts the lifetime and runs every registered cleanup.                                                             |
+| Member                     | Behavior                                                                                                                          |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `connect(instance)`        | Does what the kernel does after `create`: runs `connect`, then starts the mirrors' first loads. Returns the `api`.                |
+| `emitDocumentEvent(event)` | Delivers a confirmed document event through the default `doc.events`.                                                             |
+| `subscribe(listener)`      | Observes the change stream (state updates and `notify`).                                                                          |
+| `capabilities`             | The token map, to add or replace capabilities during a test.                                                                      |
+| `settle(signal?)`          | Runs every `ctx.onSettle` flush and waits for them, as `documents.download()` does before it reads the file.                      |
+| `download(read)`           | Runs `read` inside every `ctx.aroundDownload` wrap, as `documents.download()` does after settling.                                |
+| `save(read, saveFile)`     | Does what `documents.save()` does after settling: `read` inside the wraps as a save, then `saveFile`, then every `ctx.afterSave`. |
+| `print(print)`             | Runs `print` inside every `ctx.aroundPrint` wrap, as a prepared print does around the print dialog.                               |
+| `dispose()`                | Aborts the lifetime and runs every registered cleanup.                                                                            |
 
 `manualClock(options?)` from `@embedpdf/core/testing` is time that moves only
 when the test moves it: `advance(ms)` runs the timers that fall due, earliest
@@ -65,8 +66,8 @@ through the kernel.
 
 Unless the test passes its own, `DocumentsToken` resolves to a read-only
 registry holding the one document; its mutating verbs throw `unsupported`, and
-`PlatformToken` to a platform that takes the addresses a browser opens and opens
-nothing. A test through `createKernel` passes `platform` for anything to open. The
+`PlatformToken` to a platform that takes the addresses a browser opens, and opens
+and saves nothing. A test through `createKernel` passes `platform` for anything to open or be saved. The
 test context does not check declared dependencies; a test through
 `createKernel` does.
 

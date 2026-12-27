@@ -1,13 +1,13 @@
 /**
- * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri` and
- * `appState` change on a running viewer without mounting a new one, a callback prop calls its
+ * The live props: `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
+ * `saveFile`, `printer` and `appState` change on a running viewer without mounting a new one, a callback prop calls its
  * latest function, and a changed prop of any
  * other key is ignored with one warning in development. `live-props.test.ts` drives it.
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PDFViewer, clientSync } from '@embedpdf/viewer-react';
-import type { DocumentSrc, ThemePreference, Viewer } from '@embedpdf/viewer-react';
+import type { DocumentSrc, HostPrinter, ThemePreference, Viewer } from '@embedpdf/viewer-react';
 
 import { checkRecord } from './check';
 
@@ -21,6 +21,8 @@ export interface LiveProps {
   appState: { approved: boolean };
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
+  /** Whether the page gives a `saveFile` and a `printer`. */
+  saves: boolean;
 }
 
 export interface LivePropsRecord {
@@ -34,6 +36,11 @@ export interface LivePropsRecord {
   readonly connected: string[];
   /** What `openUri` got, as `<tag> <address>`: the tag of the render it came from. */
   readonly opened: string[];
+  /**
+   * What `saveFile` and `printer` got, as `<tag> <file>` and `<tag> print <name>`: the tag of the
+   * render they came from.
+   */
+  readonly saved: string[];
   set(next: Partial<LiveProps>): void;
   /** Render again with an `onPanelResize` that says `tag`. */
   setTag(tag: string): void;
@@ -46,13 +53,22 @@ const record = checkRecord<LivePropsRecord>({
   resized: [],
   connected: [],
   opened: [],
+  saved: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},
 });
 
+/** A printer that says the tag it was made with. */
+const printerSaying = (tag: string): HostPrinter => ({
+  stage: async (_sheets, { name }) => ({
+    print: async () => void record.saved.push(`${tag} print ${name}`),
+    destroy: () => {},
+  }),
+});
+
 function App() {
-  const [{ opensLinks, ...props }, setProps] = useState<LiveProps>({
+  const [{ opensLinks, saves, ...props }, setProps] = useState<LiveProps>({
     src: '/sample.pdf',
     theme: 'light',
     locale: 'en',
@@ -61,6 +77,7 @@ function App() {
     readOnly: false,
     appState: { approved: false },
     opensLinks: false,
+    saves: false,
   });
   const [, setRenders] = useState(0);
   const [tag, setTag] = useState('first');
@@ -72,6 +89,9 @@ function App() {
       {...props}
       // A new function on every render: each link calls the latest one.
       openUri={opensLinks ? (uri) => record.opened.push(`${tag} ${uri}`) : undefined}
+      saveFile={saves ? (file) => record.saved.push(`${tag} ${file.name}`) : undefined}
+      // A new printer on every render: each print uses the latest one.
+      printer={saves ? printerSaying(tag) : undefined}
       // A new connection on every render: each document that opens is connected by the latest.
       sync={clientSync(({ id }) => void record.connected.push(`${tag} ${id}`))}
       // A new array on every render: read once, so its change is ignored, with a warning.

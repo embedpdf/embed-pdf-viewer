@@ -6,12 +6,7 @@ import {
   signal,
   ViewEncapsulation,
 } from '@angular/core';
-import {
-  EpdfDocumentGate,
-  EpdfDocuments,
-  provideEmbedPdf,
-  saveFile,
-} from '@embedpdf/angular/runtime';
+import { EpdfDocumentGate, EpdfDocuments, provideEmbedPdf } from '@embedpdf/angular/runtime';
 import type { OpenInput, PdfSaveMode } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
 import { EpdfRenderLayer, withRender } from '@embedpdf/angular/render';
@@ -51,7 +46,7 @@ const megabytes = (bytes: Uint8Array) => `${(bytes.byteLength / 1_000_000).toFix
         type="button"
         class="download"
         [disabled]="!documents.canDownload()"
-        (click)="download()"
+        (click)="documents.save(undefined, { mode: mode() })"
       >
         Download
       </button>
@@ -83,10 +78,6 @@ export class DownloadBar {
         this.sizes.set({ incremental: megabytes(incremental), rewrite: megabytes(rewrite) }),
       )
       .catch(() => {}); // cancelled: the example went away
-  }
-
-  protected async download() {
-    saveFile(await this.documents.download(undefined, { mode: this.mode() }), 'welcome.pdf');
   }
 }
 

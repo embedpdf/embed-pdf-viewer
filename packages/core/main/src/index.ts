@@ -45,7 +45,16 @@ export type { DocumentsState } from './documents-state';
 export { createAppFunctionsFollower } from './app-functions';
 export type { AppFunctions, AppFunctionsInput } from './app-functions';
 export { PlatformToken } from './platform';
-export type { AppContext, HostPlatform, OpenUri, PlatformCapability } from './platform';
+export type {
+  AppContext,
+  HostPlatform,
+  OpenUri,
+  PlatformCapability,
+  SaveFile,
+  SaveFileContext,
+  SaveFileKind,
+  SaveFileResult,
+} from './platform';
 export { clientSync, createSyncFollower, serverSync } from './sync-connection';
 export type {
   ClientSyncConnection,

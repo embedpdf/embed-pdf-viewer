@@ -29,8 +29,9 @@
  * imported.
  *
  * Every config key is a prop, and `v-bind="config"` passes a whole config.
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `fetch`,
- * `sync` and `appState` follow their props: the element changes them in place. The callbacks are events (`@ready`,
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`,
+ * `printer`, `fetch`, `sync` and `appState` follow their props: the element changes
+ * them in place. The callbacks are events (`@ready`,
  * `@document-change`, `@panel-resize`), so they reach the handler the app gives
  * now. Every other prop is read once, when the viewer starts; a later change is
  * ignored (development warns), and a new `key` mounts a new viewer with it.
@@ -152,6 +153,8 @@ const CONFIG_PROPS = {
   warnBeforeLeaving: { type: Boolean, default: undefined },
   theme: null,
   openUri: null,
+  saveFile: null,
+  printer: null,
   fetch: null,
 } satisfies Record<keyof PDFViewerImplProps, unknown>;
 
@@ -195,6 +198,8 @@ const LIVE_PROPS: Readonly<Record<LiveConfigKey, true>> = {
   disable: true,
   readOnly: true,
   openUri: true,
+  saveFile: true,
+  printer: true,
   fetch: true,
   sync: true,
   appState: true,
@@ -278,6 +283,8 @@ export function setupPDFViewer(
       props.disable,
       props.readOnly,
       props.openUri,
+      props.saveFile,
+      props.printer,
       props.fetch,
       props.sync,
       props.appState,
@@ -292,6 +299,8 @@ export function setupPDFViewer(
       target.disable = toRaw(props.disable);
       target.readOnly = toRaw(props.readOnly);
       target.openUri = props.openUri;
+      target.saveFile = props.saveFile;
+      target.printer = toRaw(props.printer);
       target.fetch = props.fetch;
       target.sync = toRaw(props.sync);
       target.appState = toRaw(props.appState);

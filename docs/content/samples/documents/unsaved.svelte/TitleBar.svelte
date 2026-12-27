@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { saveFile, useDocument, useDocuments } from '@embedpdf/svelte/runtime';
+  import { useDocument, useDocuments } from '@embedpdf/svelte/runtime';
   import { useMetadata, useMetadataState } from '@embedpdf/svelte/metadata';
 
   const documents = useDocuments();
@@ -20,10 +20,6 @@
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   });
-
-  async function download() {
-    saveFile(await documents.download(), 'welcome.pdf');
-  }
 </script>
 
 <div class="toolbar">
@@ -36,5 +32,5 @@
   <span class="badge" data-unsaved={document.hasUnsavedChanges}>
     {document.hasUnsavedChanges ? 'Unsaved changes' : 'Downloaded'}
   </span>
-  <button type="button" class="button" onclick={download}>Download</button>
+  <button type="button" class="button" onclick={() => documents.save()}>Download</button>
 </div>

@@ -76,6 +76,8 @@ describe('isLiveConfigKey', () => {
       'disable',
       'readOnly',
       'openUri',
+      'saveFile',
+      'printer',
       'fetch',
       'sync',
       'appState',

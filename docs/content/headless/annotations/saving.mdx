@@ -94,8 +94,11 @@ These are the engine's own events, so the fields mean the same as on
 Annotations are part of the document. Save the document and they're in the file:
 
 ```ts
-const bytes = await documents.download(); // the whole PDF, with every annotation
+await documents.save(); // the whole PDF, with every annotation
 ```
+
+It saves with your [`saveFile`](../documents/saving#save-your-own-way), or as a download.
+`documents.download()` gives you the same PDF as bytes.
 
 <Example name="annotation/download" />
 

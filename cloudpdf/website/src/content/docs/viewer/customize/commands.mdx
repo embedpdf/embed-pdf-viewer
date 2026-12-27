@@ -135,7 +135,8 @@ show as they are.
 ## Change what a built-in button does
 
 A command with a built-in id replaces the built-in one, everywhere it appears: the button, the
-menu row and the shortcut. This one makes **Download** save to your server instead:
+menu row and the shortcut. This one makes **Download** ask where to save first, in the browsers that
+can (Chrome and Edge):
 
 ```js
 {
@@ -143,15 +144,29 @@ menu row and the shortcut. This one makes **Download** save to your server inste
     {
       id: 'document:download',
       run: async ({ viewer, documentId }) => {
-        const bytes = await viewer.documents.download(documentId);
-        await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: bytes });
+        let place;
+        try {
+          place = await showSaveFilePicker({ suggestedName: 'contract.pdf' });
+        } catch (error) {
+          if (error.name === 'AbortError') return; // the user closed the dialog
+          return viewer.documents.save(documentId); // no such dialog here: a download
+        }
+        await viewer.documents.save(documentId, {
+          saveFile: async (file) => {
+            const stream = await place.createWritable();
+            await stream.write(file);
+            await stream.close();
+          },
+        });
       },
     },
   ],
 }
 ```
 
-Give only the fields you change: the label, icon and shortcut stay the built-in ones.
+Give only the fields you change: the label, icon and shortcut stay the built-in ones. To save every
+file your own way, such as to your server, you don't need a command: give the viewer a
+[`saveFile`](../documents#save-your-own-way).
 
 ## Icons
 

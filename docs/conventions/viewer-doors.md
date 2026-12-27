@@ -113,8 +113,9 @@ bundler, so the app has one element class, the one the engine is registered on.
 
 ## A function an app may replace
 
-An app gives its viewer functions of its own: how a link opens (`openUri`), how a file downloads
-(`fetch`). For a new one, ask who needs it:
+An app gives its viewer functions of its own: how a link opens (`openUri`), how a file is saved
+(`saveFile`), how a document at a URL downloads (`fetch`). A `printer` is the same with more than one
+function: where prints go. For a new one, ask who needs it:
 
 1. **It reaches outside the viewer, for more than one feature:** an option of the viewer, named by
    what it does. A plugin reaches it through `PlatformToken`, never by itself.
@@ -128,8 +129,17 @@ For every function under 1 and 2:
 - The latest one given is called. A new one never restarts the viewer, and one written inline
   changes no setting (`createAppFunctionsFollower()`).
 - It replaces the default, which the app can import, to handle some cases and pass on the rest
-  (`openExternalUri()`).
+  (`openExternalUri()`, `saveFile()`, `browserPrinter()`).
 - What it is given is already checked, and says which document it comes from.
+- One function that serves several features also gets a `kind`: a document id alone doesn't say
+  whether a file is the document or a picture of it. Each value is a noun for what the file is
+  (`'document'`, `'stamp-library'`), never a command's id, since a panel saves files without one. Its
+  type lists the names in use and takes any other string, so a new one breaks no app's build and a
+  plugin of an app's own can name its own. A new thing the viewer saves gets a name in
+  `SaveFileKind`, the docs' table and `save-file.test.ts`.
+- It says that the user cancelled by rejecting with an `AbortError`, as the browser's own dialogs
+  do. That is an outcome (`'cancelled'`; for a printer, the end of the print), never a failure to
+  report.
 - **Who wins:** what is installed for one document, then the app's option or setting, then the
   browser's default. A binding installs a browser's default as a default
   (`setDefaultUiAdapter()`), never among the app's own, so it can't take the app's place.

@@ -43,6 +43,7 @@ import type {
   DeepPartial,
   Engine,
   EventHook,
+  HostPrinter,
   Kernel,
   KernelStatus,
   SettingsApi,
@@ -57,26 +58,60 @@ import { SettingsBeforeStart } from './settings-before-start';
 import { EPDF_SETUP } from './tokens';
 
 /**
- * Settings of the viewer with the app's functions (`openUri`, `fetch`) in `injector`'s context, so
- * they may `inject()` its services. A function given again gets the same one in return, and one
- * that already runs there is left as it is: giving the viewer what it has changes no setting.
+ * The app's functions as a config or a change to the settings gives them. A change's type has
+ * every field optional, a printer's too; a printer is always given whole.
+ */
+type GivenFunctions = Omit<AppFunctionsInput, 'printer'> &
+  Pick<DeepPartial<ViewerSettings>, 'printer'>;
+
+/**
+ * Settings of the viewer with the app's functions (`openUri`, `saveFile`, `fetch`, and a
+ * `printer`'s methods) in `injector`'s context, so they may `inject()` its services. A function
+ * or printer given again gets the same one in return, and one that already runs there is left as
+ * it is: giving the viewer what it has changes no setting.
  */
 function functionsInContext(injector: Injector) {
   const inContext = new WeakMap<object, unknown>();
-  const wrap = <Args extends unknown[], Result>(
-    given: ((...args: Args) => Result) | null | undefined,
+  /** `given` as it runs in the context, made once by `make`. */
+  const wrapOnce = <Given extends object>(
+    given: Given | null | undefined,
+    make: (given: Given) => Given,
   ) => {
     if (!given) return given;
-    const known = inContext.get(given) as typeof given | undefined;
+    const known = inContext.get(given) as Given | undefined;
     if (known) return known;
-    const wrapped = (...args: Args) => runInInjectionContext(injector, () => given(...args));
+    const wrapped = make(given);
     inContext.set(given, wrapped);
     inContext.set(wrapped, wrapped);
     return wrapped;
   };
-  return <Settings extends AppFunctionsInput>(settings: Settings): Settings => ({
+  const run = <Result>(call: () => Result): Result => runInInjectionContext(injector, call);
+  const wrap = <Args extends unknown[], Result>(
+    given: ((...args: Args) => Result) | null | undefined,
+  ) =>
+    wrapOnce(
+      given,
+      (call) =>
+        (...args: Args) =>
+          run(() => call(...args)),
+    );
+  const wrapPrinter = (given: HostPrinter | null | undefined) =>
+    wrapOnce(given, (printer) => ({
+      get needsTap() {
+        return printer.needsTap ?? false;
+      },
+      stage: (sheets, options) => run(() => printer.stage(sheets, options)),
+      ...(printer.stagePdf
+        ? { stagePdf: (pdf, options) => run(() => printer.stagePdf!(pdf, options)) }
+        : {}),
+    }));
+  return <Settings extends GivenFunctions>(settings: Settings): Settings => ({
     ...settings,
     ...('openUri' in settings ? { openUri: wrap(settings.openUri) } : {}),
+    ...('saveFile' in settings ? { saveFile: wrap(settings.saveFile) } : {}),
+    ...('printer' in settings
+      ? { printer: wrapPrinter(settings.printer as HostPrinter | null) }
+      : {}),
     ...('fetch' in settings ? { fetch: wrap(settings.fetch) } : {}),
   });
 }

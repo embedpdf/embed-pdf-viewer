@@ -8,10 +8,12 @@ import type {
   AnyPlugin,
   Engine,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   Kernel,
   OpenUri,
+  SaveFile,
   ViewerPageSettings,
   ViewerSync,
 } from '@embedpdf/core';
@@ -75,6 +77,22 @@ export interface EmbedPdfConfig {
    * `inject(EpdfViewer).updateSettings({ openUri })`. Left out or `null`: a new tab.
    */
   readonly openUri?: OpenUri | null;
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. It may use `inject()` before its first `await`.
+   * `saveFile` is the viewer's own way, for the files you leave to it. Change it later with
+   * `inject(EpdfViewer).updateSettings({ saveFile })`. Left out or `null`: a download.
+   */
+  readonly saveFile?: SaveFile | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Its methods may
+   * use `inject()` before their first `await`. `browserPrinter()` is the viewer's own. Change it
+   * later with `inject(EpdfViewer).updateSettings({ printer })`. Left out or `null`: the
+   * browser's print dialog.
+   */
+  readonly printer?: HostPrinter | null;
   /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on, and may use `inject()`

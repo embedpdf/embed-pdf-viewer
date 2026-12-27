@@ -8,32 +8,103 @@ description: Get the PDF with every change, let the user download or print it, k
 # Saving & downloading
 
 Everything people do in the viewer, such as annotations, form values and page edits, is part of the
-document. `download()` gives you the PDF with all of it, as bytes, and `saveFile()` hands them to
-the browser as a download:
+document. `save()` saves the PDF with all of it, as a download with the document's name:
 
 <Snippet name="documents/download-button" />
 
-`download()` waits for changes still on their way, such as the last words someone typed in a text
-box, so the file has everything the user sees. Without an id it downloads the document in scope,
-usually the active one; `documents.download(id)` picks another.
+`save()` waits for changes still on their way, such as the last words someone typed in a text box,
+so the file has everything the user sees. Without an id it saves the document in scope, usually the
+active one; `documents.save(id)` picks another.
 
-## Send it to your server
+## Save your own way
 
-The bytes are a normal PDF. Upload them like any file:
+Give the viewer a `saveFile`, and every file it saves goes to it instead of a browser download: to
+your server, to a folder, or through a native app. `saveFile()` from `/runtime` is the viewer's own
+way, for the files you leave to it:
+
+<Snippet name="documents/save-file" />
+
+It gets the file, with its name and type, and what the file is. **Look at `kind`, not only at
+`documentId`:** a snapshot comes from a document too, and storing one under the document's id would
+overwrite the document. Only `'document'` is the document itself.
+
+| `kind` | The file |
+| :-- | :-- |
+| `'document'` | The document, from `save()` and the `document:download` [command](../ui/commands) |
+| `'snapshot'` | A picture of part of a page, from the `snapshot:save` command |
+| `'attachment'`, `'pages'`, `'signed-revision'`, `'stamp-library'`, `'signature'` | What the [ready-made viewer](/docs/viewer/documents#save-your-own-way) also saves |
+
+`save()` waits for what your function returns:
+
+- **It worked:** `save()` resolves `{ status: 'saved' }`, and the document has no unsaved changes left.
+  A browser download can't say how it went, so there it means that the browser has the file.
+- **It failed:** `save()` rejects, and the changes are still unsaved.
+- **The user cancelled:** reject with an `AbortError`, as the browser's own dialogs do. `save()`
+  resolves `{ status: 'cancelled' }`, and the changes are still unsaved.
+
+People can go on working during an upload. What they change meanwhile isn't in that file, so it stays
+unsaved.
+
+A second `save()` of the same document waits for the first one, so a slow upload never arrives after
+a newer one. That also holds when the document closed and opened again meanwhile, with the same id.
+So give an upload a time limit, such as `AbortSignal.timeout(60_000)` for `fetch`: the next save
+waits until it ends. Inside `saveFile`, don't wait for `save()` of the same document: it would wait
+for itself.
+
+`download()` and [`downloadLayer()`](#keep-only-the-changes) are fine there, so you can store only
+the changes. A download during a save belongs to that save, wherever you call it: what it read counts
+as saved once `saveFile` is done, and stays unsaved when it fails.
+
+A new function is used from the next file on, and without one (or with `null`) files are downloads
+again. For one save only, give it to the call:
+
+```ts
+await documents.save(undefined, { saveFile: (file) => upload(file) });
+```
+
+### Ask where to save first
+
+Chrome and Edge can ask the user for a place on their computer, but only shortly after a click, and
+making a large PDF can take longer. So ask first, then save:
+
+```ts
+saveButton.onclick = async () => {
+  let place;
+  try {
+    place = await showSaveFilePicker({ suggestedName: 'contract.pdf' });
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return; // the user closed the dialog
+    return documents.save(); // Safari, Firefox and some framed pages have none: a download
+  }
+  await documents.save(undefined, {
+    saveFile: async (file) => {
+      const stream = await place.createWritable();
+      await stream.write(file);
+      await stream.close();
+    },
+  });
+};
+```
+
+## Get the bytes
+
+`download()` gives you the same PDF as bytes and saves nothing, for what your code does with them:
 
 ```ts
 const bytes = await documents.download();
-await fetch(`/api/files/${fileId}`, { method: 'PUT', body: bytes });
 ```
+
+The document counts as downloaded once you have them. To send it to your server, `save()` with a
+`saveFile` is safer: a failed upload leaves the changes unsaved.
 
 ## A quick save or a full rewrite
 
 ```ts
-await documents.download(); // appends the changes to the original file
-await documents.download(undefined, { mode: 'rewrite' }); // writes a fresh, compact file
+await documents.save(); // appends the changes to the original file
+await documents.save(undefined, { mode: 'rewrite' }); // writes a fresh, compact file
 ```
 
-The default, `'incremental'`, keeps the original bytes and adds the changes after them: it's fast,
+`download()` takes the same `mode`. The default, `'incremental'`, keeps the original bytes and adds the changes after them: it's fast,
 and it keeps existing digital signatures valid. `'rewrite'` writes a new file without old
 revisions; use it after [redaction](../annotations/redaction), so removed content can't be recovered
 from an earlier revision. See [Saving](/docs/engine/documents/saving).
@@ -43,7 +114,7 @@ from an earlier revision. See [Saving](/docs/engine/documents/saving).
 ## Print
 
 `print()` prints the document, not your app: its pages, each on a sheet of its own size, through the
-browser's print dialog. Like `download()`, it waits for changes still on their way first.
+browser's print dialog. Like `save()`, it waits for changes still on their way first.
 
 ```ts
 await documents.print();
@@ -103,8 +174,27 @@ tap. Other browsers print as soon as it is ready. `documents.print()` prepares a
 call, so in Safari, prepare first.
 
 `prepared.print()` prepares again first when the document changed since, and resolves when the
-browser's dialog closes. Cancel a printout on its way with its `signal`, or `dispose()` the one
+browser's dialog closes. Cancel a printout on its way with its `signal`, or `destroy()` the one
 that was ready; closing the document frees it too. The viewer's Print dialog works this way.
+
+### Print your own way
+
+Give the viewer a `printer`, and every print goes to it instead of the browser's print dialog: a
+button of yours, a command, or a script in the PDF. A desktop app can print the PDF itself:
+
+<Snippet name="documents/printer" />
+
+`stagePdf()` gets a copy of the pages as they print, and `stage()` gets
+[pictures of them](#how-sharp-it-prints), each with its size in points. Do the slow work there:
+`print()` on what you return only starts the printout, and `destroy()` frees it. `stage()` is the one
+you always need. Leave `stagePdf()` out, and every document prints as pictures. `browserPrinter()`
+from `/runtime` is the viewer's own.
+
+When the user closes your printer's dialog, reject with an `AbortError`, and the print ends there.
+Any other error from `stagePdf()`, or from its `print()`, makes the viewer try again with pictures.
+
+A print that is on its way ends with the printer it started with. Without a `printer` (or with
+`null`), the browser prints.
 
 <Engine local>
 
@@ -139,7 +229,7 @@ only, as data rather than PDF bytes, see [Export and import](../annotations/savi
 
 <Snippet name="documents/unsaved-warning" />
 
-It becomes `false` again after a `download()`. The document's other fields are listed on
+It becomes `false` again after a `save()` or a `download()`. The document's other fields are listed on
 [Opening documents](opening#state).
 
 <Example name="documents/unsaved" />
@@ -147,22 +237,23 @@ It becomes `false` again after a `download()`. The document's other fields are l
 <Engine cloud>
 
 On CloudPDF, changes are stored on your server as people make them, so `hasUnsavedChanges` stays
-`false`: there's nothing to lose. Download when you want the file itself.
+`false`: there's nothing to lose. Save when you want the file itself.
 
 </Engine>
 
 ## Methods
 
-What `useDocuments()` gives you for downloading and printing. Opening and closing are on
+What `useDocuments()` gives you for saving and printing. Opening and closing are on
 [Opening documents](opening#methods), tabs and the active document on
 [Several documents](tabs#methods).
 
 | Method                                                         | What it does                                                                                                                                                                                               |
 | :------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `download(id?, { mode })`                                      | The PDF with every change, as bytes. Waits for changes still on their way first. `mode` is `'incremental'` (the default) or `'rewrite'`. [A quick save or a full rewrite](#a-quick-save-or-a-full-rewrite) |
+| `save(id?, { mode, saveFile })`                                | Saves the PDF with every change, with your `saveFile` or as a download; resolves `{ status }`, `'saved'` or `'cancelled'`. Waits for changes still on their way first. `mode` is `'incremental'` (the default) or `'rewrite'`. [Save your own way](#save-your-own-way), [A quick save or a full rewrite](#a-quick-save-or-a-full-rewrite) |
+| `download(id?, { mode })`                                      | The same PDF, as bytes. [Get the bytes](#get-the-bytes) |
 | `downloadLayer(id?)`                                           | Only the changes, as a layer you store and open again on top of the original. Local engine only; rejects when the document wasn't opened with a layer. [Keep only the changes](#keep-only-the-changes)     |
 | `print(id?, { pages, includeAnnotations, onProgress })`        | Prints the document's pages through the browser's print dialog. [Print](#print)                                                                                                                            |
-| `preparePrint(id?, { pages, includeAnnotations, onProgress })` | Draws the pages for printing, ready for the browser's dialog; resolves `{ quality, pageCount, needsTap, print(), dispose() }`. [Your own print dialog](#your-own-print-dialog)                                       |
+| `preparePrint(id?, { pages, includeAnnotations, onProgress })` | Draws the pages for printing, ready for the browser's dialog; resolves `{ quality, pageCount, needsTap, print(), destroy() }`. [Your own print dialog](#your-own-print-dialog)                                       |
 | `getPrintQuality(id?)`                                         | How it prints here: `{ kind: 'images', dpi }`, or `null` when it can't. [How sharp it prints](#how-sharp-it-prints)                                                                                        |
 | `canDownload(id?)`, `canPrint(id?)`                            | Whether downloading and printing are allowed. [Permissions](#permissions)                                                                                                                                  |
 
@@ -176,13 +267,13 @@ active one. Every method that returns a promise also takes a `signal` in its opt
 
 | Event                     | Fires when                                                | Carries                             |
 | :------------------------ | :-------------------------------------------------------- | :---------------------------------- |
-| `onUnsavedChangesChanged` | The document gets its first unsaved change, or is downloaded | `documentId`, `hasUnsavedChanges` |
+| `onUnsavedChangesChanged` | The document gets its first unsaved change, or is saved or downloaded | `documentId`, `hasUnsavedChanges` |
 
 ## Permissions
 
 | Permission       | What it allows                     | Check                         |
 | :--------------- | :--------------------------------- | :---------------------------- |
-| `doc.download`   | `download()` and `downloadLayer()` | `documents.canDownload()`     |
+| `doc.download`   | `save()`, `download()` and `downloadLayer()` | `documents.canDownload()`     |
 | `doc.print`      | `print()` and `preparePrint()`     | `documents.canPrint()`        |
 | `doc.print.high` | Printing at 300 DPI instead of 150 | `documents.getPrintQuality()` |
 
@@ -197,7 +288,7 @@ permissions. So a user who may not see the pages rendered can still be allowed t
 
 ### Where your changes are
 
-Until you download, the changes are in the engine, in this browser tab. Closing the tab loses them,
+Until you save, the changes are in the engine, in this browser tab. Closing the tab loses them,
 which is what the warning above is for.
 
 <CloudPdfCallout
@@ -216,5 +307,5 @@ closed tab loses nothing.
 
 ### Signed documents
 
-An incremental download keeps existing signatures valid, as long as the changes are ones the
+An incremental save keeps existing signatures valid, as long as the changes are ones the
 signature allows. See [Signatures](../forms/signatures).

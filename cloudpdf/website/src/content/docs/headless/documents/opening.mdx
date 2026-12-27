@@ -283,7 +283,7 @@ empty `id` and `status: 'loading'`, so a component that shows it never has to ch
 | `name`              | The name its tab shows, from `open()` or `rename()`                                                          |
 | `status`            | `'loading'`, `'locked'`, `'ready'` or `'error'`                                                              |
 | `pageCount`         | How many pages it has; `0` until it's ready                                                                  |
-| `hasUnsavedChanges` | Whether it has changes that weren't downloaded yet. [Warn before changes are lost](saving#warn-before-changes-are-lost) |
+| `hasUnsavedChanges` | Whether it has changes that weren't saved or downloaded yet. [Warn before changes are lost](saving#warn-before-changes-are-lost) |
 | `passwordProvided`  | When it's locked: whether a password was tried and was wrong                                                 |
 | `error`             | Why it couldn't be opened, when `status` is `'error'`: `{ code, message }`                                   |
 | `openRequest`      | When it's from a grant: the passphrase or the questions it waits for, to open or to go on               |

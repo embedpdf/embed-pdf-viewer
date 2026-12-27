@@ -6,7 +6,7 @@ import { createKernel } from '../src/kernel';
 import { PlatformToken, type HostPlatform, type OpenUri } from '../src/platform';
 import type { DeepPartial } from '../src/settings';
 import { createTestContext } from '../src/testing';
-import type { HostFetch } from '../src/types';
+import type { HostFetch, HostPrinter } from '../src/types';
 import { VIEWER_DEFAULTS, viewerSettingsOf, type ViewerSettings } from '../src/viewer-settings';
 import { bytesInput, immediateEngine } from './helpers';
 
@@ -15,15 +15,20 @@ import { bytesInput, immediateEngine } from './helpers';
  * one, the host's way otherwise, and always with an address the host has checked.
  */
 
-/** A host that opens only `https:` addresses, and completes a bare `www.` one, as a browser's does. */
+/**
+ * A host that opens only `https:` addresses, and completes a bare `www.` one, as a browser's does;
+ * a file it saves is kept.
+ */
 function hostPlatform() {
   const opened: string[] = [];
+  const saved: File[] = [];
   const platform: HostPlatform = {
     addressOf: (uri) =>
       uri.startsWith('www.') ? `https://${uri}` : uri.startsWith('https:') ? uri : null,
     openUri: (address) => void opened.push(address),
+    saveFile: (file) => void saved.push(file),
   };
-  return { platform, opened };
+  return { platform, opened, saved };
 }
 
 function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediateEngine()) {
@@ -36,7 +41,7 @@ function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediate
     report,
     ...(settings ? { settings } : {}),
   });
-  return { kernel, report, opened: host.opened };
+  return { kernel, report, opened: host.opened, saved: host.saved };
 }
 
 describe('opening an address', () => {
@@ -146,6 +151,72 @@ describe('opening an address', () => {
   });
 });
 
+describe('saving a file', () => {
+  const picture = () => new File(['png'], 'Contract p1.png', { type: 'image/png' });
+
+  it('is the host’s when the app gives no function of its own', async () => {
+    const { kernel, saved } = boot();
+    const platform = kernel.capability(PlatformToken);
+    const file = picture();
+
+    expect(platform.isReplaced('saveFile')).toBe(false);
+    expect(await platform.saveFile(file, { kind: 'snapshot' })).toEqual({
+      status: 'saved',
+    });
+    expect(saved).toEqual([file]);
+  });
+
+  it('is the app’s function when it gives one, with the kind and the document', async () => {
+    const saveFile = vi.fn();
+    const { kernel, saved } = boot({ saveFile });
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b')); // the active one
+    const file = picture();
+
+    await kernel.capability(PlatformToken, 'a').saveFile(file, { kind: 'snapshot' });
+    await kernel.capability(PlatformToken).saveFile(file, { kind: 'stamp-library' });
+
+    expect(saveFile.mock.calls).toEqual([
+      [file, { documentId: 'a', kind: 'snapshot' }],
+      [file, { documentId: null, kind: 'stamp-library' }],
+    ]);
+    expect(saved).toEqual([]);
+    expect(kernel.capability(PlatformToken, 'a').isReplaced('saveFile')).toBe(true);
+  });
+
+  it('calls the app’s function at once, so its dialog has the user’s click', () => {
+    const saveFile = vi.fn();
+    const { kernel } = boot({ saveFile });
+    void kernel.capability(PlatformToken).saveFile(picture(), { kind: 'snapshot' });
+    expect(saveFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the user cancelled, and rejects with what else went wrong', async () => {
+    const { kernel, report } = boot({
+      saveFile: () => Promise.reject(new DOMException('Closed.', 'AbortError')),
+    });
+    const platform = kernel.capability(PlatformToken);
+    const saving = () => platform.saveFile(picture(), { kind: 'snapshot' });
+
+    expect(await saving()).toEqual({ status: 'cancelled' });
+    const failure = new Error('the disk is full');
+    kernel.updateSettings({
+      saveFile: () => {
+        throw failure;
+      },
+    });
+    await expect(saving()).rejects.toMatchObject({ code: 'operation-failed', cause: failure });
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('is refused when neither the app nor the host saves files', async () => {
+    const kernel = createKernel({ engine: immediateEngine(), plugins: [] });
+    await expect(
+      kernel.capability(PlatformToken).saveFile(picture(), { kind: 'snapshot' }),
+    ).rejects.toMatchObject({ code: 'unsupported' });
+  });
+});
+
 describe('how a URL downloads', () => {
   const pdf = async () => ({
     ok: true,
@@ -202,8 +273,9 @@ describe('functions that follow props', () => {
     const openUri: OpenUri = () => {};
 
     const given = follow({ openUri }).openUri;
-    expect(follow({})).toEqual({ openUri: null, fetch: null });
-    expect(follow({ openUri: null, fetch: null })).toEqual({ openUri: null, fetch: null });
+    const none = { openUri: null, saveFile: null, printer: null, fetch: null };
+    expect(follow({})).toEqual(none);
+    expect(follow(none)).toEqual(none);
     expect(follow({ openUri: () => {} }).openUri).toBe(given);
   });
 
@@ -225,9 +297,77 @@ describe('functions that follow props', () => {
     expect(receivers).toEqual([undefined]);
   });
 
+  it('save a file with the latest saveFile given', async () => {
+    const { kernel } = boot();
+    const follow = createAppFunctionsFollower();
+    const seen: string[] = [];
+    for (const count of [1, 2]) {
+      const saveFile = (file: File) => seen.push(`${count} ${file.name}`);
+      kernel.updateSettings(viewerSettingsOf(follow({ saveFile })));
+    }
+    const file = new File([], 'a.pdf');
+    await kernel.capability(PlatformToken).saveFile(file, { kind: 'pages' });
+    expect(seen).toEqual(['2 a.pdf']);
+  });
+
   it('are null in the viewer’s defaults', () => {
-    expect(VIEWER_DEFAULTS).toMatchObject({ openUri: null, fetch: null });
-    expect(viewerSettingsOf({})).toMatchObject({ openUri: null, fetch: null });
+    const none = { openUri: null, saveFile: null, printer: null, fetch: null };
+    expect(VIEWER_DEFAULTS).toMatchObject(none);
+    expect(viewerSettingsOf({})).toMatchObject(none);
+  });
+});
+
+describe('a printer that follows a prop', () => {
+  const staged = { print: async () => {}, destroy: () => {} };
+  /** A printer as an app writes it inline: a new object at every render. */
+  const inline = (log: string[], name: string, more: Partial<HostPrinter> = {}): HostPrinter => ({
+    stage: async () => (log.push(name), staged),
+    ...more,
+  });
+
+  it('is one printer while it can do the same, which prints with the latest one given', async () => {
+    const { kernel } = boot();
+    const follow = createAppFunctionsFollower();
+    const changed = vi.fn();
+    const log: string[] = [];
+    kernel.onSettingsChanged(changed);
+    for (let count = 0; count < 100; count += 1) {
+      kernel.updateSettings(viewerSettingsOf(follow({ printer: inline(log, `${count}`) })));
+    }
+
+    expect(changed).toHaveBeenCalledTimes(1);
+    await kernel.getSettings().printer!.stage([], { name: 'Contract' });
+    expect(log).toEqual(['99']);
+  });
+
+  it('is another one once it can do something else, and the old one still works', async () => {
+    const follow = createAppFunctionsFollower();
+    const log: string[] = [];
+    const pictures = follow({ printer: inline(log, 'pictures') }).printer!;
+    const stagePdf = async () => (log.push('pdf'), staged);
+    const pdf = follow({ printer: inline(log, 'both', { stagePdf }) }).printer!;
+    const onATap = follow({ printer: inline(log, 'tap', { needsTap: true }) }).printer!;
+
+    expect(pictures.stagePdf).toBeUndefined();
+    expect(pdf).not.toBe(pictures);
+    expect(onATap).toMatchObject({ needsTap: true });
+    expect(onATap.stagePdf).toBeUndefined();
+    await pdf.stagePdf!(new Uint8Array(), { name: 'Contract' });
+    await pictures.stage([], { name: 'Contract' });
+    expect(log).toEqual(['pdf', 'pictures']);
+  });
+
+  it('keeps a class instance’s own `this`', async () => {
+    class Kiosk implements HostPrinter {
+      readonly names: string[] = [];
+      async stage(_sheets: unknown, { name }: { readonly name: string }) {
+        this.names.push(name);
+        return staged;
+      }
+    }
+    const kiosk = new Kiosk();
+    await createAppFunctionsFollower()({ printer: kiosk }).printer!.stage([], { name: 'Contract' });
+    expect(kiosk.names).toEqual(['Contract']);
   });
 });
 
@@ -262,12 +402,14 @@ describe('a plugin', () => {
     await kernel.destroy();
   });
 
-  it('gets a platform in a test context that opens the addresses a browser does, nowhere', () => {
+  it('gets a platform in a test context that opens the addresses a browser does, nowhere', async () => {
     const platform = createTestContext().get(PlatformToken);
 
     expect(platform.openUri('https://a.test')).toBe(true);
     expect(platform.openUri('mailto:dana@a.test')).toBe(true);
     expect(platform.openUri('javascript:alert(1)')).toBe(false);
     expect(platform.isReplaced('openUri')).toBe(false);
+    const file = new File([], 'a.pdf');
+    expect(await platform.saveFile(file, { kind: 'pages' })).toEqual({ status: 'saved' });
   });
 });

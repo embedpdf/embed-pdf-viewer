@@ -10,10 +10,11 @@
 
 // One-line-per-feature: registration travels with the UI.
 export * from '@embedpdf/core';
-// What a page with a viewer needs from the browser: handing bytes to the user as a download, an
-// image to the clipboard, and opening a link the viewer's own way, inside an `openUri` of yours.
-export { copyImage, openExternalUri, saveFile } from '@embedpdf/web';
-// Download and print as commands, made with the browser's file download.
+// What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
+// own ways to open a link, save a file and print, for what your `openUri`, `saveFile` or `printer`
+// leaves to it.
+export { browserPrinter, copyImage, openExternalUri, saveFile } from '@embedpdf/web';
+// Download and print as commands.
 export { documentCommands } from './command-lists';
 // The page context every layer draws through; its conversions are shared with every framework.
 export { makePageContext } from '@embedpdf/web';
@@ -56,11 +57,13 @@ import type {
   EventHook,
   FailedDocumentInfo,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   Kernel,
   LockedDocumentInfo,
   OpenUri,
+  SaveFile,
   PageInfo,
   ViewerPageSettings,
   ViewerSettings,
@@ -457,6 +460,22 @@ export interface ViewerProps {
    */
   openUri?: OpenUri | null;
   /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. Written inline it is fine: each save calls the
+   * latest one. `saveFile` is the viewer's
+   * own way, for the files you leave to it. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
+   * the latest one.
+   * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
+   * print dialog.
+   */
+  printer?: HostPrinter | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
    * latest one. Left out or `null`: the browser's.
@@ -516,6 +535,8 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     accent,
     page,
     openUri,
+    saveFile,
+    printer,
     fetch,
     children,
   }: ViewerProps,
@@ -552,7 +573,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
       scope,
       sync: followSync(sync),
       annotationNamePrefix,
-      ...followFunctions({ openUri, fetch }),
+      ...followFunctions({ openUri, saveFile, printer, fetch }),
       accent,
       page,
     });

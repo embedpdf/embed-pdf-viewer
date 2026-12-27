@@ -57,8 +57,11 @@ export function useStripView(
       ? null
       : {
           groups: groups.value,
+          // A failing command reports itself through the commands' onExecutionFailed.
           execute: (id: string) =>
-            void commands.execute(id, { documentId: documentId.value ?? undefined }),
+            void commands
+              .execute(id, { documentId: documentId.value ?? undefined })
+              .catch(() => {}),
         },
   );
 }

@@ -9,11 +9,13 @@ import type {
   EngineFactory,
   FailedDocumentInfo,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   Kernel,
   LockedDocumentInfo,
   OpenUri,
+  SaveFile,
   ViewerPageSettings,
   ViewerSync,
 } from '@embedpdf/core';
@@ -75,6 +77,22 @@ export interface ViewerProps {
    * out or `null`: a new tab.
    */
   openUri?: OpenUri | null;
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. Written inline it is fine: each save calls the
+   * latest one. `saveFile` is the viewer's
+   * own way, for the files you leave to it. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
+   * the latest one.
+   * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
+   * print dialog.
+   */
+  printer?: HostPrinter | null;
   /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the

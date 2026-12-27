@@ -183,7 +183,9 @@ interaction.activateTool('snapshot');
 reads it: `{ page, rect, image }`, where `rect` is the box in page space and `image` resolves to the
 picture, or `null` while there's none. Outside a component, `render.getSnapshot()` reads the same,
 and `onSnapshotChanged` fires when one is taken or let go. To copy it or save it, `copyImage` and
-`saveFile` from `/runtime` do the browser's part:
+`saveFile` from `/runtime` do the browser's part. The [commands](../ui/commands) `snapshot:copy` and
+`snapshot:save` do both for you, and save with the viewer's own
+[`saveFile`](../documents/saving#save-your-own-way) when you gave it one:
 
 <Snippet name="viewing/snapshot-actions" />
 

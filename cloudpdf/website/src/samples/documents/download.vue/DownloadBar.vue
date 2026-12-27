@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
-import { saveFile, useDocuments } from '@embedpdf/vue/runtime';
+import { useDocuments } from '@embedpdf/vue/runtime';
 import type { PdfSaveMode } from '@embedpdf/vue/runtime';
 
 const documents = useDocuments();
@@ -21,20 +21,12 @@ Promise.all([
     sizes.value = { incremental: megabytes(incremental), rewrite: megabytes(rewrite) };
   })
   .catch(() => {}); // cancelled: the example went away
-
-async function download() {
-  saveFile(await documents.download(undefined, { mode: mode.value }), 'welcome.pdf');
-}
 </script>
 
 <template>
   <div class="toolbar">
     <div class="segmented" role="group" aria-label="Kind of download">
-      <button
-        type="button"
-        :aria-pressed="mode === 'incremental'"
-        @click="mode = 'incremental'"
-      >
+      <button type="button" :aria-pressed="mode === 'incremental'" @click="mode = 'incremental'">
         Incremental
       </button>
       <button type="button" :aria-pressed="mode === 'rewrite'" @click="mode = 'rewrite'">
@@ -45,7 +37,7 @@ async function download() {
       type="button"
       class="download"
       :disabled="!documents.canDownload()"
-      @click="download"
+      @click="documents.save(undefined, { mode })"
     >
       Download
     </button>

@@ -6,6 +6,7 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createAppFunctionsFollower } from '../src/app-functions';
 import { createKernel } from '../src/kernel';
 import {
   DocumentsToken,
@@ -15,6 +16,7 @@ import {
   type PrintProgress,
   type PrintSheet,
 } from '../src/types';
+import { viewerSettingsOf } from '../src/viewer-settings';
 import { bytesInput, immediateEngine, makeHandle, page, settle } from './helpers';
 
 /**
@@ -71,19 +73,24 @@ function recordingPrinter(log: string[] = []) {
 
 /**
  * A printer that also prints a PDF, and records the copies it was given. `refuse` turns the PDF
- * down: when it is staged, or when its dialog would open.
+ * down: when it is staged, or when its dialog would open. With `why` it does so for a reason of
+ * its own, such as the user who cancelled.
  */
-function pdfPrinter(log: string[] = [], refuse?: 'stage' | 'print') {
+function pdfPrinter(
+  log: string[] = [],
+  refuse?: 'stage' | 'print',
+  why: Error = new Error('this browser prints no PDF'),
+) {
   const pictures = recordingPrinter(log);
   const pdfs: Array<{ pdf: Uint8Array; name: string }> = [];
   const printer: HostPrinter = {
     ...pictures.printer,
     async stagePdf(pdf, options) {
-      if (refuse === 'stage') throw new Error('this browser shows no PDF in a frame');
+      if (refuse === 'stage') throw why;
       const index = pdfs.push({ pdf, name: options.name }) - 1;
       return {
         print: async () => {
-          if (refuse === 'print') throw new Error('the PDF viewer is off');
+          if (refuse === 'print') throw why;
           log.push(`pdf dialog ${index}`);
         },
         destroy: () => void log.push(`pdf disposed ${index}`),
@@ -371,5 +378,102 @@ describe('printing', () => {
     expect(staged).toHaveLength(1);
     await prepared.print();
     expect(log).toEqual(['dialog 0']);
+  });
+
+  it('ends when the user closes the printer’s dialog, and prints no pictures instead', async () => {
+    const closed = new DOMException('The user closed it.', 'AbortError');
+    const { handle, renders } = printableHandle();
+    const { printer, staged, log } = pdfPrinter([], 'print', closed);
+    const kernel = await open(handle, { printer });
+    await kernel.documents.print();
+    expect(log).toEqual(['pdf disposed 0']);
+
+    // One that asks the user while it gets ready: there is no print then.
+    const asksFirst = pdfPrinter([], 'stage', closed);
+    kernel.updateSettings({ printer: asksFirst.printer });
+    await expect(kernel.documents.preparePrint()).rejects.toMatchObject({
+      code: 'operation-cancelled',
+    });
+    expect(renders).toHaveLength(0);
+    expect([...staged, ...asksFirst.staged]).toHaveLength(0);
+  });
+
+  it('prints with the app’s printer before the host’s, and the host’s once it goes', async () => {
+    const { handle } = printableHandle();
+    const host = recordingPrinter();
+    const app = pdfPrinter();
+    const kernel = await open(handle, { printer: host.printer });
+    expect(kernel.documents.getPrintQuality()).toEqual({ kind: 'images', dpi: 300 });
+
+    kernel.updateSettings({ printer: app.printer });
+    expect(kernel.documents.getPrintQuality()).toEqual({ kind: 'pdf' });
+    await kernel.documents.print();
+    expect(app.pdfs).toHaveLength(1);
+    expect(host.staged).toHaveLength(0);
+
+    kernel.updateSettings({ printer: null });
+    await kernel.documents.print();
+    expect(host.staged).toHaveLength(1);
+  });
+
+  it('replaces the app’s printer whole: one that prints no PDF keeps nothing of the last', async () => {
+    const kernel = await open(printableHandle().handle);
+    expect(kernel.documents.canPrint()).toBe(false);
+    kernel.updateSettings({ printer: pdfPrinter().printer });
+    kernel.updateSettings({ printer: recordingPrinter().printer });
+    expect(kernel.documents.canPrint()).toBe(true);
+    expect(kernel.documents.getPrintQuality()).toEqual({ kind: 'images', dpi: 300 });
+  });
+
+  it('a print that is ready stays with the printer it was made for, also when made again', async () => {
+    const { handle } = printableHandle();
+    const first = recordingPrinter();
+    const second = recordingPrinter();
+    const kernel = await open(handle);
+    kernel.updateSettings({ printer: first.printer });
+    const prepared = await kernel.documents.preparePrint();
+    kernel.updateSettings({ printer: second.printer });
+    handle.events.emit({ type: 'metadata.updated', origin: { kind: 'local' } });
+    await prepared.print();
+
+    expect(first.staged).toHaveLength(2);
+    expect(first.log).toEqual(['dialog 1']);
+    expect(second.staged).toHaveLength(0);
+  });
+
+  it('a print stays with the printer it started with when the prop it follows changes', async () => {
+    const first = recordingPrinter();
+    const second = recordingPrinter();
+    const follow = createAppFunctionsFollower();
+    const kernel = await open(printableHandle().handle);
+    const render = (printer: HostPrinter) =>
+      kernel.updateSettings(viewerSettingsOf(follow({ printer })));
+
+    render(first.printer);
+    const preparing = kernel.documents.preparePrint();
+    render(second.printer);
+    await (await preparing).print();
+    expect(first.log).toEqual(['dialog 0']);
+    expect(second.staged).toHaveLength(0);
+
+    await kernel.documents.print();
+    expect(second.staged).toHaveLength(1);
+  });
+
+  it('also when the printer it follows follows another, as a viewer inside a viewer', async () => {
+    const first = recordingPrinter();
+    const second = recordingPrinter();
+    const outer = createAppFunctionsFollower();
+    const inner = createAppFunctionsFollower();
+    const kernel = await open(printableHandle().handle);
+    const render = (printer: HostPrinter) =>
+      kernel.updateSettings(viewerSettingsOf(inner(outer({ printer }))));
+
+    render(first.printer);
+    const preparing = kernel.documents.preparePrint();
+    render(second.printer);
+    await (await preparing).print();
+    expect(first.log).toEqual(['dialog 0']);
+    expect(second.staged).toHaveLength(0);
   });
 });

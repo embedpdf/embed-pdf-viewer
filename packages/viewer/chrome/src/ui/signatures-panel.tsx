@@ -18,7 +18,6 @@ import { useInteractionState } from '@embedpdf/react/interaction';
 import { useSelector } from '@embedpdf/react/runtime';
 import { useT } from '@embedpdf/react/i18n';
 import { useSurface } from '@embedpdf/react/shell';
-import { saveFile } from '@embedpdf/web';
 import { useStamp, useStampAssetPreviewUrl, type StampAsset } from '@embedpdf/react/stamp';
 import {
   SignatureToken,
@@ -34,6 +33,7 @@ import { useSignatureSettings } from '../config-context';
 import { Icon } from './icons';
 import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { lacksValidationInfo, validationInfoReason } from './signature-result';
+import { useLibraryExport } from './library-export';
 import { restoreStampLibrariesOnce } from './stamp-store';
 import { TooltipButton } from './tooltip';
 
@@ -189,10 +189,9 @@ function SignerRowView({
   const stamp = useStamp();
   const [renaming, setRenaming] = useState<string | null>(null);
 
-  const exportPdf = async () => {
-    const bytes = await stamp.exportLibrary(row.libraryId).catch(() => null);
-    if (bytes) saveFile(bytes, `${row.name || 'signature'}.pdf`, 'application/pdf');
-  };
+  const exportLibrary = useLibraryExport();
+  const exportPdf = () =>
+    exportLibrary(row.libraryId, `${row.name || 'signature'}.pdf`, 'signature');
   const commitRename = () => {
     const name = renaming?.trim();
     setRenaming(null);
