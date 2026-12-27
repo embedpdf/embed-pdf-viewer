@@ -332,12 +332,14 @@ const idOfInput = (input: OpenInput | UrlSource): string | null =>
  * The session is the document's lifecycle; the store's `documents`/`pending`
  * entries are its UI projection.
  *
- *   opening — resolving the source, opening the engine document or connecting sync
+ *   opening — resolving the source, waiting for the id's previous document to close, opening
+ *             the engine document or connecting sync
  *   locked  — parked on a password; the scope already owns handle.close
  *   bringup — creating document state and connecting plugins before publication
  *   ready   — committed; the only phase adapters resolve capabilities in
  *   error   — open failed after the slot was reserved; resources disposed
- *   closing — close() won; unpublished, joining the operation, disposing
+ *   closing — close() won; unpublished, joining the operation, disposing; another document
+ *             may take the id
  */
 interface DocumentSession extends SessionRef {
   name?: string;
@@ -353,6 +355,8 @@ interface DocumentSession extends SessionRef {
    */
   sync: ViewerSync | undefined;
   phase: SessionPhase;
+  /** The document that had this id and was still closing when this one took it ({@link claimId}). */
+  waitsFor: DocumentSession | null;
   /** In-flight open/unlock — close() cancels, then joins this before disposing,
    *  so "close resolved" means "no producer is still acquiring resources". */
   operation: Promise<unknown> | null;
@@ -590,6 +594,7 @@ export function createKernel(config: {
       handle: null,
       stagedMeta: null,
       scope: createScope(report),
+      waitsFor: null,
       operation: null,
       engineOp: null,
       cancel,
@@ -657,6 +662,32 @@ export function createKernel(config: {
     return session.finishing;
   }
 
+  /** The edits being finished under the session's id: its own, or those of the one it waits for. */
+  const finishingOf = (session: DocumentSession): Promise<void> | null =>
+    finishEdits(session) ?? (session.waitsFor && finishingOf(session.waitsFor));
+
+  /**
+   * Give the session its id. An open document keeps its own, so a second one is refused. One
+   * that is closing gives it up: the session has its tab at once, and the engine opens its
+   * document when that close has finished ({@link waitForClose}).
+   */
+  function claimId(session: DocumentSession, id: string): void {
+    const holder = sessions.get(id);
+    if (holder && holder.phase !== 'closing') {
+      throw new PluginError('conflict', 'documents', `document already open: ${id}`);
+    }
+    sessions.set(id, session);
+    if (!holder) return;
+    session.waitsFor = holder;
+    // The session's own close ends after that one, so the next to take the id waits for both.
+    session.scope.defer(() => holder.close());
+  }
+
+  async function waitForClose(session: DocumentSession, holder: DocumentSession): Promise<void> {
+    await engineCall(session, holder.close());
+    session.waitsFor = null;
+  }
+
   /** One transition at a time per session (open, then possibly unlock). */
   function beginOperation<T>(session: DocumentSession, run: () => Promise<T>): Promise<T> {
     if (session.operation) {
@@ -675,12 +706,9 @@ export function createKernel(config: {
     const previousId = session.id;
     if (previousId === nextId) return;
     const core = store.getCore();
-    if (sessions.has(nextId) || core.documents[nextId] || core.pending[nextId]) {
-      throw new PluginError('conflict', 'documents', `duplicate document id: ${nextId}`);
-    }
+    claimId(session, nextId);
     sessions.delete(previousId);
     session.id = nextId;
-    sessions.set(nextId, session);
     session.views.clear(); // a view is bound to the id it was built for
     const slot = core.pending[previousId];
     if (slot) {
@@ -1663,14 +1691,11 @@ export function createKernel(config: {
     //    therefore keep call order as tab order.
     const requestedId =
       slotId ?? (typeof input === 'function' ? nextTicket() : (idOfInput(input) ?? nextTicket()));
-    if (sessions.has(requestedId)) {
-      throw new PluginError('conflict', 'documents', `document already open: ${requestedId}`);
-    }
     const session = createSession(requestedId, options?.name);
+    claimId(session, requestedId);
     session.source = input;
     session.openOptions = options;
     session.sync = syncAtOpen(syncOf(options));
-    sessions.set(session.id, session);
     publishPendingSlot(session, options?.activate ?? true);
 
     const done = beginOperation(session, async () => {
@@ -1689,6 +1714,7 @@ export function createKernel(config: {
         session.grantInput = source.kind === 'grant' ? source : null;
         const sourceId = idOfInput(source);
         if (sourceId) rekeySession(session, sourceId);
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
 
         // A handle that lands after close() won still gets closed — see engineCall.
         const handle = await engineCall(session, engine.open(source, engineOptions), (late) =>
@@ -1698,6 +1724,7 @@ export function createKernel(config: {
         session.scope.defer(() => handle.close()); // paired at acquisition — no exit path leaks it
         checkpoint(session);
         if (handle.id !== session.id) rekeySession(session, handle.id);
+        if (session.waitsFor) await waitForClose(session, session.waitsFor);
 
         // 2. A password-locked handle parks here — before pages.list(), which
         //    would reject on a locked document. `documents.unlock()` finishes
@@ -2060,7 +2087,7 @@ export function createKernel(config: {
       return (destroyPromise ??= (async () => {
         // Documents that track annotation records finish their edits while the kernel is
         // whole. Without one, nothing is awaited before the status changes.
-        const finishing = [...sessions.values()].flatMap((session) => finishEdits(session) ?? []);
+        const finishing = [...sessions.values()].flatMap((session) => finishingOf(session) ?? []);
         if (finishing.length > 0) await Promise.all(finishing);
         const wasFailed = status === 'failed';
         status = 'destroying'; // an in-flight start exits at its next check
