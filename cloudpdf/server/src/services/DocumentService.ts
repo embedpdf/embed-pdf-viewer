@@ -280,8 +280,9 @@ export class DocumentService {
   /**
    * When each layer was last asked for (session key → the layer and the
    * time): what the idle sweep and the per-document cap read to pick the
-   * sessions nobody is using. Only the sweep drops an entry, once the layer
-   * has no session: an open session without one would never be closed.
+   * sessions nobody is using. An entry goes once the layer has no session,
+   * when it is closed or by the sweep: an open session without one would
+   * never be closed.
    */
   private readonly layerTouches = new Map<
     string,
@@ -869,7 +870,7 @@ export class DocumentService {
     await this.awaitLayerWriteSettled(key);
     await this.layerOpens.get(key)?.catch(() => undefined);
     this.layerWriteMarks.delete(key);
-    await this.closeLayerOnPool(docId, layerName);
+    await this.closeLayerSession(key, docId, layerName);
   }
 
   /** Mark an open layer session stale: the next fresh-ensure reloads it. */
@@ -1053,14 +1054,21 @@ export class DocumentService {
   }
 
   /**
-   * Close one layer session on purpose (idle or over the cap). Registered as
-   * the key's open-in-flight, so a request that arrives meanwhile waits for
-   * the close and then reopens instead of dispatching into a closing session.
+   * Close one layer session on purpose (idle, over the cap or deleted).
+   * Registered as the key's open-in-flight, so a request that arrives
+   * meanwhile waits for the close and then reopens instead of dispatching
+   * into a closing session.
    */
   private closeLayerSession(key: string, docId: string, layerName: string): Promise<void> {
-    const closing: Promise<void> = this.closeLayerOnPool(docId, layerName).finally(() => {
-      if (this.layerOpens.get(key) === closing) this.layerOpens.delete(key);
-    });
+    const touch = this.layerTouches.get(key);
+    const closing: Promise<void> = this.closeLayerOnPool(docId, layerName)
+      .then(() => {
+        // Asked for again meanwhile: that request reopens it.
+        if (this.layerTouches.get(key) === touch) this.layerTouches.delete(key);
+      })
+      .finally(() => {
+        if (this.layerOpens.get(key) === closing) this.layerOpens.delete(key);
+      });
     this.layerOpens.set(key, closing);
     return closing;
   }

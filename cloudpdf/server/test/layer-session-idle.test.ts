@@ -188,6 +188,35 @@ describe('the per-document cap', () => {
     expect(await openInWorker('bob')).toBe(false);
     expect(count('layer.close:carol')).toBe(carol);
   });
+
+  test('a deleted layer that is still closing makes room too', async () => {
+    await open('alice');
+    await tick();
+    await open('bob');
+    await tick();
+    const alice = count('layer.close:alice');
+    const bob = count('layer.close:bob');
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    fx.answers.set('layer.close:bob', () => answered);
+    const deleted = fx.service.forgetLayer(DOC, 'bob');
+    await until(() => count('layer.close:bob') === bob + 1);
+    await open('carol');
+    answer();
+    await deleted;
+
+    expect(fx.service.stats().openLayerSessions).toBe(2);
+    expect(count('layer.close:alice')).toBe(alice);
+  });
+
+  test('keeps nothing for a session it closed, without a sweep', async () => {
+    for (const layer of ['alice', 'bob', 'carol', 'dave', 'erin']) {
+      await open(layer);
+      await tick();
+    }
+    await until(() => fx.service.stats().openLayerSessions === 2);
+    await until(() => fx.service['layerTouches'].size === 2);
+  });
 });
 
 /** Whether the worker itself still has the layer's session open. */
