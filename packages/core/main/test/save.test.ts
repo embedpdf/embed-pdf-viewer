@@ -275,6 +275,29 @@ describe('what a save runs', () => {
     expect(unsaved()).toBe(false);
   });
 
+  it('a download that ends after the document closed leaves the one opened with its id unsaved', async () => {
+    const upload = deferred();
+    const read = deferred();
+    const { documents, handle, unsaved } = await boot({ saveFile: () => upload.promise });
+    handle.edit();
+    const saving = documents.save('a');
+    await settle();
+    handle.download.mockImplementationOnce(() => read.promise.then(() => new Uint8Array([1])));
+    const download = documents.download('a').catch(() => {});
+    await settle();
+    upload.resolve();
+    await saving;
+
+    await documents.close('a');
+    await documents.open(bytesInput('a'), { name: 'Contract' });
+    handle.edit();
+    expect(unsaved()).toBe(true);
+
+    read.resolve();
+    await download;
+    expect(unsaved()).toBe(true);
+  });
+
   it('a follow-up that fails is reported, and the others still run: the file is stored', async () => {
     const log: string[] = [];
     const failure = new Error('did-save failed');
