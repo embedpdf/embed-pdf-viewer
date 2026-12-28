@@ -111,19 +111,27 @@ export function createCrud(
     ref: AnnotationRef,
     patch: AnnotationPatch,
     resources?: AnnotationResources,
-    options: OperationOptions = {},
+    options: OperationOptions & HistoryOptions = {},
   ): Promise<{ annotation: Annotation }> => {
     const annotation = await ctx.cancellable(
       options.signal,
       appliedAnnotationOf(
-        store.apply([{ type: 'update', ref, patch, ...(resources ? { resources } : {}) }]),
+        store.apply([{ type: 'update', ref, patch, ...(resources ? { resources } : {}) }], {
+          history: options.history,
+        }),
       ),
     );
     return annotation ? { annotation } : current(ref);
   };
 
-  const remove = async (ref: AnnotationRef, options: OperationOptions = {}): Promise<void> => {
-    await ctx.cancellable(options.signal, appliedOrThrow(store.apply([{ type: 'delete', ref }])));
+  const remove = async (
+    ref: AnnotationRef,
+    options: OperationOptions & HistoryOptions = {},
+  ): Promise<void> => {
+    await ctx.cancellable(
+      options.signal,
+      appliedOrThrow(store.apply([{ type: 'delete', ref }], { history: options.history })),
+    );
   };
 
   /**
