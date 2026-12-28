@@ -186,6 +186,14 @@ await annotation.import(bundle, { attribution: 'stamp' });
 await annotation.import(bundle, { history: false });
 ```
 
+`update()` and `delete()` take the same option, for writes your app makes on its own, such as
+hiding a layer of annotations:
+
+```ts
+await annotation.update(ref, { contents: 'Checked' }, undefined, { history: false });
+await annotation.delete(ref, { history: false });
+```
+
 ## Keep annotations in your own database
 
 There are two ways to store annotations outside the PDF.
