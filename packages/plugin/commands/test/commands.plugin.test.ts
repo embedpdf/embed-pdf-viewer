@@ -1,4 +1,5 @@
-import { createKernel, type DocumentHandle, type Engine } from '@embedpdf/core';
+import { createKernel, DocumentsToken, type DocumentHandle, type Engine } from '@embedpdf/core';
+import { createDocumentCommands } from '@embedpdf/core/commands';
 import { describe, expect, it, vi } from 'vitest';
 
 import { i18nPlugin } from '@embedpdf/plugin-i18n';
@@ -72,6 +73,70 @@ describe('commands in a document scope', () => {
     expect(outside.searchCommands('only')[0]?.enabled).toBe(false);
     expect(await inA.execute('only-a')).toEqual({ status: 'executed' });
     expect(await outside.execute('only-a')).toEqual({ status: 'rejected', reason: 'disabled' });
+    await kernel.destroy();
+  });
+
+  it('never runs on the active document for one that is not open', async () => {
+    const { kernel, ran } = await twoDocuments();
+    const read = vi.fn();
+    kernel.capability(CommandsToken).registerCommand({
+      id: 'read',
+      label: 'read',
+      run: (context) => void read(context.get(DocumentsToken).get()),
+    });
+    await kernel.documents.close('a');
+
+    // What a scope reads as its document's id once it has closed.
+    const closedId = kernel.capability(DocumentsToken, 'a').get()?.id ?? '';
+    for (const run of [
+      (id: string) => kernel.capability(CommandsToken, 'a').execute(id),
+      (id: string) => kernel.capability(CommandsToken, 'a').execute(id, { documentId: closedId }),
+      (id: string) => kernel.capability(CommandsToken).execute(id, { documentId: closedId }),
+      (id: string) => kernel.capability(CommandsToken).execute(id, { documentId: 'never' }),
+    ]) {
+      await run('show');
+      await run('read');
+    }
+    expect(ran).toEqual(['a', '', '', 'never']);
+    expect(read.mock.calls).toEqual([[null], [null], [null], [null]]);
+    await kernel.destroy();
+  });
+
+  it('can download only a document that is open', async () => {
+    const { kernel } = await twoDocuments();
+    const commands = kernel.capability(CommandsToken);
+    commands.registerCommands(createDocumentCommands());
+    const canDownload = (id?: string) => commands.canExecute('document:download', id);
+    expect([canDownload(), canDownload('a')]).toEqual([true, true]);
+
+    const opening = kernel.documents.open(openDocument('c'), { activate: false });
+    expect(canDownload('c')).toBe(false);
+    await opening;
+    expect(canDownload('c')).toBe(true);
+
+    await kernel.documents.close('a');
+    expect([canDownload('a'), canDownload(''), canDownload('never')]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(kernel.capability(CommandsToken, 'a').canExecute('document:download')).toBe(false);
+    expect(canDownload()).toBe(true);
+    await kernel.destroy();
+  });
+
+  it('matches a shortcut to the command that can run for the active document', async () => {
+    const { kernel } = await twoDocuments();
+    const commands = kernel.capability(CommandsToken);
+    commands.registerCommands([
+      { id: 'on-a', label: 'a', shortcut: 'x', enabled: (context) => context.documentId === 'a' },
+      { id: 'on-b', label: 'b', shortcut: 'x', enabled: (context) => context.documentId === 'b' },
+    ]);
+    const press = { key: 'x', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    const matched = () => commands.matchStroke(press, { isMac: false })?.commandId;
+    expect(matched()).toBe('on-b');
+    kernel.documents.setActive('a');
+    expect(matched()).toBe('on-a');
     await kernel.destroy();
   });
 

@@ -33,9 +33,14 @@ describe('createDocumentCommands', () => {
     expect(command('document:download').notAllowedKey).toBe('commands.notAllowed.doc-download');
     expect(command('document:print').notAllowedKey).toBe('commands.notAllowed.doc-print');
     expect(command('document:download').enabled?.(context)).toBe(true);
-    expect(command('document:print').enabled?.({ ...context, documentId: null })).toBe(false);
+    expect(command('document:print').enabled?.(context)).toBe(false);
     await command('document:download').run?.(context);
     expect(documents.save).toHaveBeenCalledWith('doc', { signal: undefined });
+  });
+
+  it('has nothing to download or print without the documents', () => {
+    const context = createTestCommandContext(new Map(), { documentId: null });
+    for (const { enabled } of standard().items) expect(enabled?.(context)).toBe(false);
   });
 
   it('saves with the list’s own saveFile when it was made with one', async () => {

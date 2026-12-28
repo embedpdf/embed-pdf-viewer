@@ -680,9 +680,10 @@ export interface PluginDefinition<
   >;
   /**
    * This capability as seen from inside a document's scope: calls that leave out the document
-   * use `documentId` instead of the active one. Workspace plugins only. The kernel builds the
-   * view once per document and hands it out whenever that document is named
-   * (`kernel.capability(token, documentId)`, `ctx.forDocument`, a `<DocumentScope>`).
+   * use `documentId` instead of the active one. Workspace plugins only. The kernel hands out
+   * the view whenever that document is named, open or not (`kernel.capability(token, documentId)`,
+   * `ctx.forDocument`, a `<DocumentScope>`): the same one while anyone holds it, so it keeps no
+   * state of its own.
    */
   readonly inScope?: NoInfer<(api: Capability, documentId: string) => Capability>;
 }

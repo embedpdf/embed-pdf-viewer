@@ -24,6 +24,7 @@ import { findPage } from './page-of';
 import { isPdf } from './pdf-header';
 import { permissionDenied, sessionAllows } from './permissions';
 import { settle } from './settle';
+import { sharedByKey } from './shared-by-key';
 import {
   createSettingsStore,
   type DeepPartial,
@@ -507,21 +508,28 @@ export function createKernel(config: {
       report,
       documentId,
     });
-  /** How each workspace capability looks from inside a document's scope, by token. The
-   *  documents and the platform are built in, so their views are declared here; plugins declare
-   *  theirs. */
-  const inScopeByToken = new Map<CapabilityToken<unknown>, NonNullable<AnyPlugin['inScope']>>([
-    [DocumentsToken, documentsInScope],
-    [PlatformToken, (_platform, documentId: string) => platformFor(documentId)],
-  ]);
+  /**
+   * How each workspace capability looks from inside a document's scope, by token: a view for the
+   * document's id, open or not. The documents and the platform are built in, so their views are
+   * declared here; plugins declare theirs (`PluginDefinition.inScope`).
+   */
+  const scopedViews = new Map<CapabilityToken<unknown>, (documentId: string) => object>();
+  const declareView = (
+    token: CapabilityToken<unknown>,
+    inScope: NonNullable<AnyPlugin['inScope']>,
+  ): void => {
+    scopedViews.set(
+      token,
+      sharedByKey((documentId: string) => inScope(workspaceCapabilities.get(token), documentId)),
+    );
+  };
+  declareView(DocumentsToken, documentsInScope);
+  declareView(PlatformToken, (_platform, documentId) => platformFor(documentId));
   for (const plugin of plan.ordered) {
     if (plugin.token && plugin.inScope && !isDocumentScoped(plugin)) {
-      inScopeByToken.set(plugin.token, plugin.inScope);
+      declareView(plugin.token, plugin.inScope);
     }
   }
-
-  /** Workspace capabilities as each document's scope sees them, by document id, then token. */
-  const scopedViews = new Map<string, Map<CapabilityToken<unknown>, unknown>>();
 
   // ── lifecycle events (the kernel primitive; disposed at destroy) ──────────
   const opened = createEventHook<DocumentOpenedEvent>(report);
@@ -761,7 +769,6 @@ export function createKernel(config: {
     const core = store.getCore();
     claimId(session, nextId);
     sessions.delete(previousId);
-    scopedViews.delete(previousId);
     session.id = nextId;
     const slot = core.pending[previousId];
     if (slot) {
@@ -806,10 +813,7 @@ export function createKernel(config: {
       if (!isCancelled(error) && !isAbortLike(error)) report(error);
     });
     await session.scope.destroy();
-    if (hasId(session)) {
-      sessions.delete(session.id);
-      scopedViews.delete(session.id);
-    }
+    if (hasId(session)) sessions.delete(session.id);
     closed.emit({ documentId: session.id });
   }
 
@@ -1489,21 +1493,18 @@ export function createKernel(config: {
 
   /**
    * A workspace capability as a document's scope sees it: the view its plugin declares
-   * (`inScope`), the same object on every call until the document closes. The scope keeps to
-   * its document, open or not: one that isn't has no pages, and its calls refuse. Only without
-   * a document is it the capability itself, which follows the active one.
+   * (`inScope`), the same object on every call while anyone holds it. The scope keeps to its
+   * document, open or not: one that isn't has no pages, and its calls refuse. Only without a
+   * document is it the capability itself, which follows the active one.
    */
   function workspaceViewOf<T>(
     token: CapabilityToken<T>,
     capability: T,
     documentId: string | undefined,
   ): T {
-    const inScope = inScopeByToken.get(token);
-    if (!inScope || documentId === undefined) return capability;
-    let views = scopedViews.get(documentId);
-    if (!views) scopedViews.set(documentId, (views = new Map()));
-    if (!views.has(token)) views.set(token, inScope(capability, documentId));
-    return views.get(token) as T;
+    if (documentId === undefined) return capability;
+    const viewFor = scopedViews.get(token);
+    return viewFor ? (viewFor(documentId) as T) : capability;
   }
 
   function resolveCapability<T>(token: CapabilityToken<T>, documentId?: string): T {

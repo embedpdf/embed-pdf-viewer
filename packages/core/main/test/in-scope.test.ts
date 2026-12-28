@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createCapabilityToken } from '../src/index';
 import { createKernel } from '../src/kernel';
 import { DocumentsToken, type AnyPlugin, type PluginContext } from '../src/types';
-import { bytesInput, immediateEngine, makeHandle, page, quietPrinter } from './helpers';
+import { bytesInput, immediateEngine, isFreed, makeHandle, page, quietPrinter } from './helpers';
 
 /**
  * Workspace plugins follow the document in scope: resolved for a document, a workspace
@@ -89,6 +89,16 @@ describe('a workspace plugin in a document scope', () => {
     await kernel.documents.open(bytesInput('c'), { activate: false });
     expect(targetInScope()).toBe('c');
     expect(kernel.documents.getActiveId()).toBe('b');
+    await kernel.destroy();
+  });
+
+  it('goes once nobody holds it, whether its document is open, closed or never was', async () => {
+    const kernel = await twoDocuments();
+    await kernel.documents.close('b');
+    for (const id of ['a', 'b', 'never']) {
+      await isFreed(new WeakRef(kernel.capability(TargetToken, id)));
+      expect(kernel.capability(TargetToken, id).targetOf()).toBe(id);
+    }
     await kernel.destroy();
   });
 
