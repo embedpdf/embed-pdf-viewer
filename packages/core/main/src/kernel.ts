@@ -408,8 +408,6 @@ interface DocumentSession extends SessionRef {
    * store holds its notifications while a document's plugins are built.)
    */
   building: Set<AnyPlugin>;
-  /** Workspace capabilities as seen from this document's scope (`PluginDefinition.inScope`), by token. */
-  views: Map<CapabilityToken<unknown>, unknown>;
   /** `connect` halves of `create()`, run once every instance of the document is built. */
   connectors: Map<AnyPlugin, () => void>;
   /** The edits being finished before the close, once a close that waits for them began. */
@@ -521,6 +519,9 @@ export function createKernel(config: {
       inScopeByToken.set(plugin.token, plugin.inScope);
     }
   }
+
+  /** Workspace capabilities as each document's scope sees them, by document id, then token. */
+  const scopedViews = new Map<string, Map<CapabilityToken<unknown>, unknown>>();
 
   // ── lifecycle events (the kernel primitive; disposed at destroy) ──────────
   const opened = createEventHook<DocumentOpenedEvent>(report);
@@ -649,7 +650,6 @@ export function createKernel(config: {
       signal: cancel.signal,
       capabilities: new Map(),
       building: new Set(),
-      views: new Map(),
       connectors: new Map(),
       finishing: null,
       closeWait: null,
@@ -761,8 +761,8 @@ export function createKernel(config: {
     const core = store.getCore();
     claimId(session, nextId);
     sessions.delete(previousId);
+    scopedViews.delete(previousId);
     session.id = nextId;
-    session.views.clear(); // a view is bound to the id it was built for
     const slot = core.pending[previousId];
     if (slot) {
       const { [previousId]: _moved, ...pending } = core.pending;
@@ -806,8 +806,10 @@ export function createKernel(config: {
       if (!isCancelled(error) && !isAbortLike(error)) report(error);
     });
     await session.scope.destroy();
-    if (hasId(session)) sessions.delete(session.id);
-    session.views.clear();
+    if (hasId(session)) {
+      sessions.delete(session.id);
+      scopedViews.delete(session.id);
+    }
     closed.emit({ documentId: session.id });
   }
 
@@ -1487,9 +1489,9 @@ export function createKernel(config: {
 
   /**
    * A workspace capability as a document's scope sees it: the view its plugin declares
-   * (`inScope`), built once per document and kept on the session, so it is the same object on
-   * every call and goes when the document closes. Without a document, or for a document the
-   * kernel doesn't know, it is the capability itself.
+   * (`inScope`), the same object on every call until the document closes. The scope keeps to
+   * its document, open or not: one that isn't has no pages, and its calls refuse. Only without
+   * a document is it the capability itself, which follows the active one.
    */
   function workspaceViewOf<T>(
     token: CapabilityToken<T>,
@@ -1497,14 +1499,11 @@ export function createKernel(config: {
     documentId: string | undefined,
   ): T {
     const inScope = inScopeByToken.get(token);
-    const session = documentId === undefined ? undefined : sessions.get(documentId);
-    if (!inScope || !session) return capability;
-    let view = session.views.get(token);
-    if (view === undefined) {
-      view = inScope(capability, session.id);
-      session.views.set(token, view);
-    }
-    return view as T;
+    if (!inScope || documentId === undefined) return capability;
+    let views = scopedViews.get(documentId);
+    if (!views) scopedViews.set(documentId, (views = new Map()));
+    if (!views.has(token)) views.set(token, inScope(capability, documentId));
+    return views.get(token) as T;
   }
 
   function resolveCapability<T>(token: CapabilityToken<T>, documentId?: string): T {
