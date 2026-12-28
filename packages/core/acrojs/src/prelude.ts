@@ -95,6 +95,20 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
 
   const doc: AnyRecord = {};
 
+  /**
+   * A field's value as `field.value` gives it. As in Acrobat, text that is a
+   * decimal number is given as that number, so `a.value + b.value` adds; what
+   * was typed stays in `valueAsString`. Longer numbers than a double can hold
+   * exactly, such as an account number, stay text.
+   */
+  const scriptValue = (value: unknown): unknown => {
+    if (typeof value !== 'string' || !/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(value)) {
+      return cloneValue(value);
+    }
+    const parsed = Number(value);
+    return Math.abs(parsed) <= Number.MAX_SAFE_INTEGER ? parsed : value;
+  };
+
   const makeField = (record: FieldRecord): AnyRecord => {
     const input = record.input;
     const wrapper: AnyRecord = {};
@@ -103,7 +117,7 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
       type: { enumerable: true, get: () => input.kind },
       value: {
         enumerable: true,
-        get: () => cloneValue(record.value),
+        get: () => scriptValue(record.value),
         set: (value: unknown) => {
           record.value = cloneValue(value);
         },
