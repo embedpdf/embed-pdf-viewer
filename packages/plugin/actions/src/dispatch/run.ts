@@ -146,6 +146,7 @@ export function createRunner(
         }
         const result = await ports.formCommitSink(
           fieldRefs.map((ref) => ({ kind: 'setDisplay', ref, display })),
+          actionContext,
         );
         if (result.status === 'failed') {
           failedDetail = result.error ?? 'failed';

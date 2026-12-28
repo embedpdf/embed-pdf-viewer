@@ -7,7 +7,7 @@
  * (`validateValues()`) runs it whatever the setting says, in a realm of the
  * check's own. This plugin owns only the pipeline.
  */
-import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
+import type { ActionContext } from '@embedpdf/plugin-actions/contract';
 import type { ScriptCommitSurface } from '@embedpdf/plugin-actions/contract/host';
 
 import { formHasScripts, type FieldIndex } from '../model';
@@ -18,6 +18,14 @@ import {
 } from '../scripting/controller';
 import type { FormContext } from './context';
 import type { FormSiblings } from './siblings';
+
+/**
+ * What set a write's scripts going: the user, or the action of the document that ran. What the
+ * scripts ask for counts for it.
+ */
+export type StartedBy = Pick<ActionContext, 'origin'> & Partial<ActionContext>;
+/** The user, or the app's code for them. */
+export const THE_USER: StartedBy = { origin: 'user' };
 
 export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
   // The pipeline over the actions plugin's realm, made the first time one is there.
@@ -105,9 +113,9 @@ export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
       });
     },
     /** Script results (UI effects, diagnostics, errors) are surfaced through the
-     *  actions plugin, with the origin that caused them. */
-    surface: (result: ScriptCommitSurface, origin: ActionOrigin): void => {
-      siblings.actions()?.surfaceScriptCommit(result, { origin, realm: 'document' });
+     *  actions plugin, with what set the scripts going. */
+    surface: (result: ScriptCommitSurface, startedBy: StartedBy): void => {
+      siblings.actions()?.surfaceScriptCommit(result, { ...startedBy, realm: 'document' });
     },
   };
 }

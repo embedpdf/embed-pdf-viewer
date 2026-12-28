@@ -254,6 +254,33 @@ describe('actions public contract', () => {
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['trigger-disabled']);
   });
 
+  it.each([
+    ['the Stage shows a page', 'auto', true],
+    ['the document opens without a Stage', 'headless', true],
+    ['the Stage shows a page', 'auto', false],
+    ['the document opens without a Stage', 'headless', false],
+  ] as const)(
+    "with the document's actions off, only the page's own run once %s (%s, off: %s)",
+    async (_when, openSequence, off) => {
+      const { capability } = harness({ openSequence, triggers: { document: !off } });
+      const ran: string[] = [];
+      capability.registerExecutor('named', (node) => {
+        if (node.type === 'named') ran.push(node.name);
+        return { status: 'executed' };
+      });
+      if (openSequence === 'auto') {
+        capability.reportPageState({
+          placed: true,
+          cause: 'programmatic',
+          currentPage: PAGE,
+          visiblePages: [PAGE],
+        });
+      }
+      await vi.waitFor(() => expect(ran).toContain('LastPage'));
+      expect(ran).toEqual(off ? ['LastPage'] : ['PrevPage', 'LastPage']);
+    },
+  );
+
   it('the script environment is no setting: the settings hold enabled and identity only', () => {
     const { capability } = harness({
       openSequence: 'off',

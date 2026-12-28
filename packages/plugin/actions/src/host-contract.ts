@@ -88,8 +88,15 @@ export interface FormCommitSinkResult {
   /** Why the change couldn't be made, when it couldn't. */
   error?: string;
 }
-/** The form plugin's document commit: a script run's form effects, written as one change. */
-export type FormCommitSink = (effects: FormEffect[]) => Promise<FormCommitSinkResult>;
+/**
+ * The form plugin's document commit: a script run's form effects, written as one change.
+ * `actionContext` is what started the script; what the calculations of the change ask for counts
+ * for the same, so a script a page started never submits the form as the user.
+ */
+export type FormCommitSink = (
+  effects: FormEffect[],
+  actionContext: ActionContext,
+) => Promise<FormCommitSinkResult>;
 
 /**
  * The form plugin's cursor: put it in the field with this full name, as a script's
@@ -235,10 +242,16 @@ export interface ActionsHostCapability extends ActionsCapability {
   surfaceScriptResult(result: ScriptSurfaceResult): void;
   /** Surface a K/V/C/F commit result: splits boot-phase and user-phase
    *  effects into their own surfaces (diagnostics and the error ride the
-   *  user phase); the one place that split lives. */
+   *  user phase); the one place that split lives. `context` says what set the
+   *  scripts going: `source` and `event` when an action did. */
   surfaceScriptCommit(
     commit: ScriptCommitSurface,
-    context: { origin: ActionOrigin; realm: ScriptRealmKind; source?: ActionSource },
+    context: {
+      origin: ActionOrigin;
+      realm: ScriptRealmKind;
+      source?: ActionSource;
+      event?: ActionTriggerEvent;
+    },
   ): void;
   /** The Stage, for a script's `this.pageNum = n`. Identity-safe. */
   registerPageNavigator(navigator: PageNavigator): Unsubscribe;

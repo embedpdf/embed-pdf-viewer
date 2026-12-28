@@ -17,7 +17,6 @@ import type {
 import type {
   ActionContext,
   ActionDiagnostic,
-  ActionOrigin,
   ActionSubmitRequest,
   PdfAnnotationEventKind,
   SubmitIntent,
@@ -171,11 +170,14 @@ export interface FormHostCapability extends FormCapability {
     widget: AnnotationRef,
     event: PdfAnnotationEventKind,
   ): void;
-  /** Run a ResetForm action: reset the fields it names (or all but them), then recalculate. */
+  /**
+   * Run a ResetForm action: reset the fields it names (or all but them), then recalculate. What the
+   * calculations ask for counts for `actionContext`.
+   */
   resetFormAction(
     fields: PdfActionTargetRef[] | null,
     exclude: boolean,
-    origin?: ActionOrigin,
+    actionContext: ActionContext,
   ): Promise<FormCommitResult>;
   /** The fields a SubmitForm action sends: the form as the user sees it, once every fill on its way is answered. */
   resolveSubmitDataset(
@@ -187,8 +189,12 @@ export interface FormHostCapability extends FormCapability {
    * Write what a document script changed in the fields, with the calculations a value causes,
    * as one change: shown at once, sent once the script's transaction ends. Never rejects; a
    * change it can't stage reports why, and the engine's refusal comes through the change queue.
+   * `actionContext` is what started the script: what the calculations ask for counts for it.
    */
-  commitScriptFormEffects(effects: FormEffect[]): Promise<FormCommitSinkResult>;
+  commitScriptFormEffects(
+    effects: FormEffect[],
+    actionContext: ActionContext,
+  ): Promise<FormCommitSinkResult>;
   /**
    * The text someone is typing in a field, before it's written (write/typing.ts): a keystroke
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape

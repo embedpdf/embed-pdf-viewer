@@ -91,7 +91,11 @@ export function connectForm(
   if (!actions) return;
   // Script form effects are written through this plugin, which owns the fields, and scripts
   // read the form as the user sees it, with the fills still on their way.
-  ctx.cleanup(actions.registerFormCommitSink((effects) => form.commitScriptFormEffects(effects)));
+  ctx.cleanup(
+    actions.registerFormCommitSink((effects, actionContext) =>
+      form.commitScriptFormEffects(effects, actionContext),
+    ),
+  );
   ctx.cleanup(actions.registerFormReader(() => form.getSnapshot()));
   // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does.
   ctx.cleanup(actions.registerFormFocus((name) => form.focus(toFieldRef(name))));
@@ -107,12 +111,12 @@ export function connectForm(
       return true;
     }),
   );
-  // The executor passes its action context through, so a ResetForm run by a
-  // page or document trigger reports its recalculation with that origin.
+  // The executor passes its action context through, so the calculations after a ResetForm
+  // count for what ran it: a page, the document, a click.
   ctx.cleanup(
     actions.registerExecutor('reset-form', async (node, actionContext) => {
       if (node.type !== 'reset-form') return { status: 'inert', reason: 'not a reset-form node' };
-      const result = await form.resetFormAction(node.fields, node.exclude, actionContext.origin);
+      const result = await form.resetFormAction(node.fields, node.exclude, actionContext);
       if (result.status === 'failed') {
         return { status: 'failed', error: result.error?.message ?? 'reset failed' };
       }

@@ -7,12 +7,14 @@
 import type { ScriptOutput, ScriptUiEffect } from '@embedpdf/core-acrojs';
 
 import type {
+  ActionContext,
   ActionDiagnostic,
   ActionNodeStatus,
   ActionOrigin,
   ActionsScriptEnvironment,
 } from '../contract';
 import type { AnnotationCommitEntry } from '../host-contract';
+import { OPENING } from '../lifecycle/opening';
 import type { ActionsContext, ActionsServices } from '../services';
 import { intentOfSubmitEffect } from '../submit/intent';
 import type { ActionsSubmit } from '../submit/perform';
@@ -45,9 +47,12 @@ export function registerScriptExecutor(
 
   /** Commit one run's document effects through the owner sinks in the
    *  declared order (form first, then annotations); the first failure skips
-   *  the rest across both streams. Returns the failure summary, if any. */
+   *  the rest across both streams. `actionContext` is what started the run:
+   *  the calculations its form effects cause count for the same. Returns the
+   *  failure summary, if any. */
   const commitScriptOutput = async (
     output: ScriptOutput,
+    actionContext: ActionContext,
     diagnose: (diagnostic: ActionDiagnostic) => void,
   ): Promise<string | null> => {
     let failure: string | null = null;
@@ -58,7 +63,7 @@ export function registerScriptExecutor(
           message: `script form effects dropped: no form commit sink registered (${output.formEffects.length})`,
         });
       } else {
-        const result = await ports.formCommitSink(output.formEffects);
+        const result = await ports.formCommitSink(output.formEffects, actionContext);
         if (result.status === 'failed') failure = `form effects: ${result.error ?? 'failed'}`;
       }
     }
@@ -141,7 +146,7 @@ export function registerScriptExecutor(
         // Boot effects belong to this first transaction; a boot fault only
         // degrades, never blocks. Refetch the world afterwards so the run
         // sees post-boot truth.
-        await commitScriptOutput(boot, diagnose);
+        await commitScriptOutput(boot, OPENING, diagnose);
         surfaceScriptResult({
           uiEffects: splitExternal(boot, 'boot'),
           diagnostics: boot.diagnostics,
@@ -171,7 +176,7 @@ export function registerScriptExecutor(
         event: actionContext.event,
       });
       if (output.error) return { status: 'failed', error: output.error.message };
-      const failure = await commitScriptOutput(output, diagnose);
+      const failure = await commitScriptOutput(output, actionContext, diagnose);
       return failure ? { status: 'failed', error: failure } : { status: 'executed' };
     });
     for (const entry of pendingExternal) {
@@ -181,7 +186,11 @@ export function registerScriptExecutor(
           diagnose,
         );
       } else {
-        await performSubmit(intentOfSubmitEffect(entry.effect), actionContext, diagnose);
+        await performSubmit(
+          intentOfSubmitEffect(entry.effect),
+          entry.phase === 'boot' ? OPENING : actionContext,
+          diagnose,
+        );
       }
     }
     return outcome;

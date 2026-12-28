@@ -11,16 +11,12 @@
 import type { Unsubscribe } from '@embedpdf/core';
 import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
 
-import type {
-  ActionContext,
-  ActionDiagnostic,
-  ActionStepResult,
-  ActionTriggerResult,
-} from '../contract';
+import type { ActionDiagnostic, ActionStepResult, ActionTriggerResult } from '../contract';
 import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
 import type { ActionsHostCapability } from '../host-contract';
 import type { ActionsServices } from '../services';
+import { OPENING } from './opening';
 import type { ActionsPageLifecycle } from './page-lifecycle';
 
 export function createOpenSequence(
@@ -47,13 +43,11 @@ export function createOpenSequence(
   const runOpenSequenceOp = async (): Promise<ActionTriggerResult> => {
     const diagnostics: ActionDiagnostic[] = [];
     const steps: ActionStepResult[] = [];
-    const openContext: ActionContext = {
-      origin: 'lifecycle',
-      source: { kind: 'document' },
-      event: { type: 'document', event: 'open' },
-    };
     try {
-      const snapshot = await readDocumentActions();
+      // With the document's triggers off its own actions stay out; the page actions still follow.
+      const snapshot = services.settings.get().triggers.document
+        ? await readDocumentActions()
+        : null;
       if (snapshot?.openDestination) {
         // The initial view reuses the whole spine (stage's goto executor,
         // policy included) as a synthesized lifecycle goto.
@@ -70,14 +64,14 @@ export function createOpenSequence(
         steps.push({
           source: { kind: 'document' },
           tree,
-          result: await runAndEmit(tree, openContext),
+          result: await runAndEmit(tree, OPENING),
         });
       }
       if (snapshot?.openAction?.root || snapshot?.openAction?.incomplete) {
         steps.push({
           source: { kind: 'document' },
           tree: snapshot.openAction,
-          result: await runAndEmit(snapshot.openAction, openContext),
+          result: await runAndEmit(snapshot.openAction, OPENING),
         });
       }
     } catch (error) {

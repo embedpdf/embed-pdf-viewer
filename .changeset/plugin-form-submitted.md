@@ -7,3 +7,5 @@ A new event, `onSubmitted`, gives you the answers when the user submits the form
 ```ts
 form.onSubmitted(({ entries }) => sendAnswers(entries));
 ```
+
+By default it fires only for what the user did. When a script changes a field by itself, as a page shows or a pointer passes, the calculations that follow can't submit the form, print it or move the document's opening page anymore.

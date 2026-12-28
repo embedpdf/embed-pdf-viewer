@@ -21,6 +21,7 @@ import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
 import type { ActionsServices } from '../services';
 import type { ActionsOpenSequence } from './open-sequence';
+import { askedByUser } from './opening';
 
 export function createDocumentEvents(
   services: Pick<
@@ -97,8 +98,8 @@ export function createDocumentEvents(
    * With the kernel's print, a user's request starts `documents.print()` and
    * returns: the kernel runs /WP and /DP around the dialog through this
    * plugin's `aroundPrint` wrap, a `runDocumentVerb('print')` that waits for
-   * the current queue operation, so it is never awaited here. A hover or
-   * lifecycle request never opens the dialog.
+   * the current queue operation, so it is never awaited here. Only what the
+   * user asked for opens the dialog.
    *
    * Without a printer: /WP → the UI adapter's `print` exactly once → /DP,
    * with the latch reset in `finally`. An adapter throw skips /DP (the latch
@@ -122,9 +123,9 @@ export function createDocumentEvents(
       return { status: 'blocked', detail: 'doc.print is not allowed' };
     }
     if (documentPrint.available()) {
-      if (uiContext && uiContext.origin !== 'user') {
-        diagnose({ code: 'blocked', message: `print: a ${uiContext.origin} request never prints` });
-        return { status: 'blocked', detail: `${uiContext.origin} print request` };
+      if (uiContext && !askedByUser(uiContext)) {
+        diagnose({ code: 'blocked', message: 'print: only a request of the user prints' });
+        return { status: 'blocked', detail: 'the user did nothing that asked for it' };
       }
       documentPrint.start().catch((error: unknown) =>
         diagnose({

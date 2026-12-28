@@ -8,13 +8,14 @@
  * transaction). Such effects here come from the form pipeline's K/V/C/F path;
  * a print goes to the kernel's print when the host gave a printer.
  */
-import type { ActionOrigin, ActionSource } from '../contract';
+import type { ActionOrigin, ActionSource, ActionTriggerEvent } from '../contract';
 import type {
   ActionsHostCapability,
   ScriptCommitSurface,
   ScriptRealmKind,
   ScriptSurfaceResult,
 } from '../host-contract';
+import { askedByUser, OPENING } from '../lifecycle/opening';
 import type { ActionsServices } from '../services';
 import { intentOfSubmitEffect } from '../submit/intent';
 import type { ActionsSubmit } from '../submit/perform';
@@ -63,11 +64,13 @@ export function createScriptSurface(
         // diagnostics all live inside performSubmit.
         void performSubmit(
           intentOfSubmitEffect(effect),
-          {
-            origin: result.origin,
-            source: result.source ?? { kind: 'api' },
-            event: { type: 'activate' },
-          },
+          result.phase === 'boot'
+            ? OPENING
+            : {
+                origin: result.origin,
+                source: result.source ?? { kind: 'api' },
+                event: result.event ?? { type: 'activate' },
+              },
           (diagnostic) => reportDiagnostic(diagnostic, { action: 'javascript', source }),
         );
         continue;
@@ -91,13 +94,13 @@ export function createScriptSurface(
         });
         continue;
       }
-      // With the kernel's print, a user's print request prints the document, and the kernel
-      // runs /WP and /DP around it. A hover or lifecycle request never prints.
+      // With the kernel's print, a print the user asked for prints the document, and the kernel
+      // runs /WP and /DP around it.
       if (effect.type === 'print' && documentPrint.available()) {
-        if (result.origin !== 'user') {
+        if (!askedByUser(uiContext)) {
           scriptDiagnosticReported.emit({
             code: 'ui-effect-suppressed',
-            message: `script print request from a ${result.origin} event suppressed`,
+            message: 'script print request withheld: the user did nothing that asked for it',
           });
           continue;
         }
@@ -149,7 +152,12 @@ export function createScriptSurface(
    *  diagnostics and the error). */
   const surfaceScriptCommit = (
     commit: ScriptCommitSurface,
-    context: { origin: ActionOrigin; realm: ScriptRealmKind; source?: ActionSource },
+    context: {
+      origin: ActionOrigin;
+      realm: ScriptRealmKind;
+      source?: ActionSource;
+      event?: ActionTriggerEvent;
+    },
   ): void => {
     const phases: Array<'boot' | 'user'> = ['boot', 'user'];
     for (const phase of phases) {
@@ -163,6 +171,7 @@ export function createScriptSurface(
         phase,
         realm: context.realm,
         ...(context.source ? { source: context.source } : {}),
+        ...(context.event ? { event: context.event } : {}),
       });
     }
   };

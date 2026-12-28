@@ -13,6 +13,7 @@ import type { FormHostCapability } from '../host-contract';
 import { fieldForWidget, widgetRowOf } from '../model';
 import { widgetObjectOf } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
+import { THE_USER } from '../services/scripting';
 import type { Fills } from './fill';
 
 export function createActivation(
@@ -54,7 +55,7 @@ export function createActivation(
       };
     }
     const { result } = await fill(
-      { ops: [], scripts: { kind: 'activate', field: ref, action }, origin: 'user' },
+      { ops: [], scripts: { kind: 'activate', field: ref, action }, startedBy: THE_USER },
       options,
     );
     return result;

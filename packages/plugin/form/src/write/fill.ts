@@ -32,7 +32,6 @@ import {
   type FormFieldValue,
   type PdfActionTree,
 } from '@embedpdf/engine-core/runtime';
-import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
 
 import { ownFormatOf, standsInForKeystroke, type OwnFormatOutcome } from './own-format';
 import type { FormCommitResult } from '../contract';
@@ -40,6 +39,7 @@ import { fieldByKey, fieldByRef, fieldKeyOf, type FieldIndex } from '../model';
 import type { FormScriptResult, FormScripts } from '../scripting/controller';
 import { scriptError } from '../scripting/results';
 import type { FormContext, FormServices } from '../services';
+import type { StartedBy } from '../services/scripting';
 import { fieldsNamedBy, predictFormOp, undoLookOf, withFieldsFrom } from '../sync/predict';
 
 /** The scripts a fill runs before it is sent, when the document's scripts run. */
@@ -61,8 +61,8 @@ export interface FillRequest {
   /** What the user did: shown at once. */
   readonly ops: readonly ChangeOp[];
   readonly scripts: FillScripts | null;
-  /** Who started it, for the alerts its scripts raise. */
-  readonly origin: ActionOrigin;
+  /** What its scripts ask for (a message, a submit) counts for whoever started it. */
+  readonly startedBy: StartedBy;
 }
 
 /** How a fill ended, once the engine answered. */
@@ -182,11 +182,11 @@ export function createFill(
   };
 
   /** The calculations again, against what the form shows now: one change, outside the history. */
-  const recalculateNow = async (scripts: FormScripts, origin: ActionOrigin): Promise<void> => {
+  const recalculateNow = async (scripts: FormScripts, startedBy: StartedBy): Promise<void> => {
     const shown = fields.view().snapshot;
     if (!shown) return;
     const script = await scripts.recalculate(shown);
-    scripting.surface(script, origin);
+    scripting.surface(script, startedBy);
     if (script.status !== 'accepted' || script.effects.length === 0) return;
     ctx.changes.stage({
       label: RECALCULATE_LABEL,
@@ -250,7 +250,7 @@ export function createFill(
       uiEffects: [{ type: 'alert', message: own.message, icon: 0, phase: 'user' }],
       diagnostics: [own.diagnostic],
     };
-    scripting.surface(script, request.origin);
+    scripting.surface(script, request.startedBy);
     return { script, scripted: false, changes: [], after: fields.view() };
   };
 
@@ -287,7 +287,7 @@ export function createFill(
         const running = runScripts(scripts, begun, plan);
         if (!running) return send(begun, request.ops, null);
         const script = await running;
-        scripting.surface(script, request.origin);
+        scripting.surface(script, request.startedBy);
         const early = sentEarly(begun);
         if (script.status !== 'accepted') {
           hold?.cancel();
@@ -304,7 +304,7 @@ export function createFill(
         if (early && !stillShown(begun)) {
           // The form shows other values for the user's fields now (an undo, a later fill): what
           // the scripts made of the user's values is stale, and the calculations run again.
-          await recalculateNow(scripts, request.origin);
+          await recalculateNow(scripts, request.startedBy);
           return { script, changes: [hold!.change!], after: fields.view() };
         }
         const effects = formEffectOps(script.effects);
@@ -375,19 +375,22 @@ export function createFill(
       const message = toPluginError('form', error).message;
       scripting.surface(
         { uiEffects: [], diagnostics: [], error: scriptError(message) },
-        request.origin,
+        request.startedBy,
       );
     });
   };
 
   // A fill the engine refused leaves the view, and the fills after it were calculated with its
-  // values: the calculations run again against what is left.
+  // values: the calculations run again against what is left. The user didn't start these: the
+  // message or the submit their fill caused came with the fill.
   let recalculating = false;
   const recalculate = (): Promise<void> =>
     enqueue(async () => {
       recalculating = false;
       const pipeline = scripting.controller();
-      if (pipeline) await pipeline.transaction((scripts) => recalculateNow(scripts, 'user'));
+      if (pipeline) {
+        await pipeline.transaction((scripts) => recalculateNow(scripts, { origin: 'lifecycle' }));
+      }
     });
   ctx.changes.onSettled((settled) => {
     if (settled.status !== 'refused' || settled.change.undoOf !== null) return;
