@@ -545,21 +545,30 @@ export function createKernel(config: {
     ])
       hook.destroy();
   });
+  /** The active document as `onActiveChanged` last gave it. */
+  let announcedActiveId: string | null = null;
+  let isWritingCore = false;
   /**
-   * Every core write goes through here so an active-tab change is observed exactly once.
+   * Every core write goes through here so an active-tab change is observed exactly once, also
+   * when `written` or a subscriber changes it again: the outermost write says it at the end.
    * `written` runs once the state has changed, before the store's subscribers read it.
    */
   const setCore = (patch: Partial<CoreState>, written?: () => void): void => {
-    const before = store.getCore().activeId;
+    const isNested = isWritingCore;
+    isWritingCore = true;
     const release = store.hold();
     try {
       store.setCore(patch);
       written?.();
     } finally {
       release();
+      isWritingCore = isNested;
     }
-    const after = store.getCore().activeId;
-    if (before !== after) activeChanged.emit({ documentId: after, previousDocumentId: before });
+    const { activeId } = store.getCore();
+    if (isNested || activeId === announcedActiveId) return;
+    const previousDocumentId = announcedActiveId;
+    announcedActiveId = activeId;
+    activeChanged.emit({ documentId: activeId, previousDocumentId });
   };
   const sessions = new Map<string, DocumentSession>();
   /**
