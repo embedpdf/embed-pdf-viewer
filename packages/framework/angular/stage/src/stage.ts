@@ -284,18 +284,24 @@ export class EpdfStage extends EpdfStageRef {
         const { opened } = this.ownDocument;
         const alreadyOpen = documents.getOrder();
         // Its tab is there at once, and shows why when it can't be opened.
-        const [id] = documents.openAll([{ source }]);
+        let [id] = documents.openAll([{ source }]);
         opened.set(id);
-        // When another document has the id already, the Stage shows that one and leaves it open.
-        const isOwn = documents.has(id) && !alreadyOpen.includes(id);
-        const stopFollowing = documents.onIdChanged(({ documentId, previousDocumentId }) =>
-          opened.update((current) => (current === previousDocumentId ? documentId : current)),
-        );
+        const stopFollowing = documents.onIdChanged(({ documentId, previousDocumentId }) => {
+          if (previousDocumentId !== id) return;
+          id = documentId;
+          opened.set(id);
+        });
+        // The Stage closes the tab it opened, and no other with that id: not one that was there
+        // before, nor one that opens after this tab has closed.
+        let isOwn = documents.has(id) && !alreadyOpen.includes(id);
+        const stopWatching = kernel.subscribe(() => {
+          if (!documents.has(id)) isOwn = false;
+        });
         onCleanup(() => {
           stopFollowing();
-          const openedId = opened();
+          stopWatching();
           opened.set(null);
-          if (isOwn && openedId) void documents.close(openedId).catch(() => {});
+          if (isOwn) void documents.close(id).catch(() => {});
         });
       });
     });
