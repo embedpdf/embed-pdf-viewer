@@ -1,9 +1,9 @@
 /**
  * The command lists as an app spreads them. Each plugin ships a function that
- * makes its list; the lists are made here, once, with the browser's part for
- * the ones that reach it (the clipboard, a file download). Each feature entry
- * exports its own, and `standardCommands` joins them. Only `/commands`
- * entries are imported, so the standard commands bring in no plugin.
+ * makes its list; the lists are made here, once, with the browser's clipboard
+ * for the ones that copy. Each feature entry exports its own, and
+ * `standardCommands` joins them. Only `/commands` entries are imported, so the
+ * standard commands bring in no plugin.
  */
 import type { CommandDefinition, CommandFamily } from '@embedpdf/core';
 import { createDocumentCommands } from '@embedpdf/core/commands';
@@ -13,7 +13,7 @@ import { createInteractionCommands } from '@embedpdf/plugin-interaction/commands
 import { createRenderCommands } from '@embedpdf/plugin-render/commands';
 import { createSelectionCommands } from '@embedpdf/plugin-selection/commands';
 import { createStageCommands } from '@embedpdf/plugin-stage/commands';
-import { standardCommandsBrowser } from '@embedpdf/web';
+import { copyImage, standardCommandsBrowser } from '@embedpdf/web';
 
 /** The Stage's commands: zoom, the page moves and view rotation. */
 export const stageCommands = /* @__PURE__ */ createStageCommands();
@@ -31,10 +31,10 @@ export const annotationCommands = /* @__PURE__ */ createAnnotationCommands();
 export const historyCommands = /* @__PURE__ */ createHistoryCommands();
 
 /** The snapshot's commands: the snapshot tool, and copy, save and clear for the snapshot it holds. */
-export const renderCommands = /* @__PURE__ */ createRenderCommands(standardCommandsBrowser);
+export const renderCommands = /* @__PURE__ */ createRenderCommands({ copyImage });
 
 /** The document's commands: download and print. */
-export const documentCommands = /* @__PURE__ */ createDocumentCommands(standardCommandsBrowser);
+export const documentCommands = /* @__PURE__ */ createDocumentCommands();
 
 // A call, so a bundler drops the join from an app that never reads it.
 const join = (

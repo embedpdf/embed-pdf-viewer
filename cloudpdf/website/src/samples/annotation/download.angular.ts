@@ -10,7 +10,6 @@ import {
   EpdfDocumentGate,
   EpdfDocuments,
   provideEmbedPdf,
-  saveFile,
 } from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
 import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
@@ -36,7 +35,7 @@ const report: OpenInput = { kind: 'grant', grant: 'shr__TWhIGdJtaKlcnVgJdg--bcm'
       >
         Pen
       </button>
-      <button type="button" class="button" (click)="download()">Download the PDF</button>
+      <button type="button" class="button" (click)="documents.save()">Download the PDF</button>
       <span class="spacer"></span>
       <output class="readout">
         {{ document.hasUnsavedChanges() ? 'Unsaved changes' : 'All saved' }}
@@ -45,14 +44,10 @@ const report: OpenInput = { kind: 'grant', grant: 'shr__TWhIGdJtaKlcnVgJdg--bcm'
   `,
 })
 export class SaveBar {
-  private readonly documents = inject(EpdfDocuments);
+  protected readonly documents = inject(EpdfDocuments);
   protected readonly interaction = inject(EpdfInteraction);
   protected readonly document = inject(EpdfDocument);
   protected readonly drawing = computed(() => this.interaction.activeToolId() === 'ink');
-
-  protected async download() {
-    saveFile(await this.documents.download(), 'annotated.pdf');
-  }
 }
 
 @Component({
@@ -68,7 +63,7 @@ export class SaveBar {
   ],
   providers: [
     provideEmbedPdf(
-      { engine: () => cloudEngine(), initialDocuments: [{ source: report }] },
+      { engine: () => cloudEngine(), initialDocuments: [{ source: report, name: 'report.pdf' }] },
       withStage(),
       withRender(),
       withInteraction(),

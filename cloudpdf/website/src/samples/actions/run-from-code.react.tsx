@@ -3,12 +3,7 @@ import { Viewer, DocumentGate } from '@embedpdf/react/runtime';
 import type { OpenInput } from '@embedpdf/react/runtime';
 import { Stage, stagePlugin, useStageState } from '@embedpdf/react/stage';
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
-import {
-  actionsPlugin,
-  useActions,
-  useActionsUiAdapter,
-  type PdfNamedAction,
-} from '@embedpdf/react/actions';
+import { actionsPlugin, useActions, type PdfNamedAction } from '@embedpdf/react/actions';
 import { cloudEngine } from '@cloudpdf/engine';
 
 import './run-from-code.css';
@@ -26,14 +21,11 @@ const VERBS: ReadonlyArray<[PdfNamedAction, string]> = [
   ['Print', 'Print'],
 ];
 
-// The viewer actions a PDF's buttons name, run from your own buttons.
+// The viewer actions a PDF's buttons name, run from your own buttons. Print opens the print dialog.
 function NamedActions() {
   const actions = useActions();
   const { currentPageIndex, pageCount } = useStageState();
   const [ran, setRan] = useState<string | null>(null);
-
-  // Print goes to your UI adapter. This one says so, instead of opening the browser's print dialog.
-  useActionsUiAdapter({ print: () => setRan('Print: your print handler ran') });
 
   // On load, as if a "Last page" button in the PDF was clicked. Running it twice changes nothing.
   useEffect(() => {
@@ -50,7 +42,7 @@ function NamedActions() {
           disabled={!actions.canExecuteNamed(name)}
           onClick={async () => {
             const { status } = await actions.executeNamed(name);
-            if (name !== 'Print') setRan(`${name}: ${status}`);
+            setRan(`${name}: ${status}`);
           }}
         >
           {label}

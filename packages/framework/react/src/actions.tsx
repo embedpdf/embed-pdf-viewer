@@ -1,11 +1,8 @@
 /**
- * The React view of @embedpdf/plugin-actions — the action engine's UI port.
- *
- * The plugin is DOM-free; opening tabs and printing are this layer's job.
- * `useActionsUiAdapter()` installs the browser-default adapter (the same
- * sanitizer + window.open the link layer uses; print = the browser dialog),
- * overridable per handler. Without it, `adapter`-routed actions (URI, Print)
- * report `no-adapter` diagnostics instead of executing.
+ * The React view of @embedpdf/plugin-actions: the actions API, its settings and
+ * its events. A PDF's links, messages and page moves need nothing from here:
+ * `<Viewer>` opens and shows them, with its `openUri` and `alert` when the app
+ * gave them.
  */
 
 // One-line-per-feature: registration travels with the UI.
@@ -16,9 +13,8 @@ import {
   type ActionsCapability,
   type ActionUiAdapter,
 } from '@embedpdf/plugin-actions';
-import { StageToken } from '@embedpdf/plugin-stage/contract';
 import type { EventHook } from '@embedpdf/core';
-import { createDefaultActionsUiAdapter } from '@embedpdf/web';
+import { latestActionsUiHandlers } from '@embedpdf/web';
 
 import { useCapability, useCapabilityEvent, useOptionalCapability } from './runtime';
 import { settingsHook } from './state';
@@ -44,30 +40,26 @@ export function useActionsEvent<T>(
   useCapabilityEvent(ActionsToken, select, handler);
 }
 
-/** Override any subset of the default adapter policy. */
+/**
+ * Your own handlers for the actions of one document: `openUri`, `alert`, `goToPage`.
+ * @deprecated Give `<Viewer>` an `openUri` and an `alert`. Goes in 4.0.
+ */
 export type ActionsUiHandlers = Partial<ActionUiAdapter>;
 
 /**
- * Install the UI adapter for the active document's action dispatcher. The
- * default policy — the origin×phase visibility matrix, sanitizeExternalUri
- * URI opens, browser print/alert fallbacks — is `@embedpdf/web`'s
- * `createDefaultActionsUiAdapter`, written once for every binding; this
- * hook is React glue only (late-bound handlers, stage navigation,
- * identity-safe install/uninstall). The doc.print authority gate is
- * upstream (the actions plugin) and not overridable.
+ * Give the actions of the document in scope handlers of your own, for as long as the component
+ * is mounted. Without a handler it does nothing: links open, messages show and scripts go to a
+ * page by themselves.
+ * @deprecated Give `<Viewer>` an `openUri` and an `alert`: they serve every document, and get its
+ * id. Goes in 4.0.
  */
 export function useActionsUiAdapter(handlers?: ActionsUiHandlers): void {
   const actions = useOptionalCapability(ActionsToken);
-  const stage = useOptionalCapability(StageToken);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
-  useEffect(() => {
-    if (!actions) return;
-    const adapter: ActionUiAdapter = createDefaultActionsUiAdapter({
-      overrides: () => handlersRef.current,
-      goToPage: (page) => stage?.goToPage(page),
-    });
-    return actions.setUiAdapter(adapter);
-  }, [actions, stage]);
+  useEffect(
+    () => actions?.setUiAdapter(latestActionsUiHandlers(() => handlersRef.current)),
+    [actions],
+  );
 }

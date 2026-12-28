@@ -29,16 +29,18 @@ onMounted(() => {
   stop = persistStampLibraries(stamp, store);
 
   // On load: what the store kept. The first visit starts a library of its own.
-  void restoreStampLibraries(stamp, store).then(async (ids) => {
-    restored.value = ids.length;
-    if (ids.length > 0) return;
-    const { library } = await stamp.createLibrary('My stamps');
-    await stamp.createAsset({
-      libraryId: library.id,
-      label: 'Checked',
-      mark: { kind: 'text', text: 'Checked', fontFamily: 'times-bold-italic', color: '#1f7a3f' },
+  void restoreStampLibraries(stamp, store)
+    .catch(() => []) // the browser refused its storage
+    .then(async (ids) => {
+      restored.value = ids.length;
+      if (ids.length > 0) return;
+      const { library } = await stamp.createLibrary('My stamps');
+      await stamp.createAsset({
+        libraryId: library.id,
+        label: 'Checked',
+        mark: { kind: 'text', text: 'Checked', fontFamily: 'times-bold-italic', color: '#1f7a3f' },
+      });
     });
-  });
 });
 onUnmounted(() => stop?.());
 

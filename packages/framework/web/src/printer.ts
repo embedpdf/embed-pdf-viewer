@@ -46,14 +46,18 @@ export interface WebPrinter {
 /** The attribute that marks the sheets printed from the page itself. */
 const PRINT_ROOT = 'data-epdf-print';
 
+/**
+ * Removes the frame of the last printed PDF. The viewer prints a PDF after `print()` returned, and
+ * removing its frame cancels that, so the frame stays until the next PDF is staged. One for the
+ * page, not for each printer: an app may make a new printer at every render.
+ */
+let removePrinted: (() => void) | null = null;
+
 /** The browser's printer: it prints PDFs where the browser's own PDF viewer does. */
 export function browserPrinter(): WebPrinter {
   const printer: WebPrinter = { needsTap: printsOnlyFromATap(), stage: stageSheets };
   if (!printsPdfFiles()) return printer;
 
-  // The viewer prints a PDF after `print()` returned, and removing its frame cancels that: the
-  // frame of a printed PDF stays until the next PDF is staged.
-  let removePrinted: (() => void) | null = null;
   return {
     ...printer,
     async stagePdf(pdf, { name, signal }) {

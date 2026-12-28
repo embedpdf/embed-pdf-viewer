@@ -1,7 +1,8 @@
 /**
  * The lifecycle coordinator's page half: the document-open barrier and the
  * cascade budget. The stage owns page truth (it reports through
- * `reportPageState`); this owns when page-lifecycle triggers fire: nothing
+ * `reportPageState`; the open sequence passes each report on to here, since
+ * the first one starts it); this owns when page-lifecycle triggers fire: nothing
  * emits before the document-open sequence has run (or was declared off or
  * headless), and emission is a diff against the last-emitted state, so
  * pre-open motion collapses to one open with no phantom close.
@@ -10,7 +11,7 @@ import { toPageRef } from '@embedpdf/core';
 import type { PageObjectNumber } from '@embedpdf/engine-core/runtime';
 
 import type { DispatchCore } from '../dispatch/core';
-import type { ActionsHostCapability, PageStateReport } from '../host-contract';
+import type { PageStateReport } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
 
 /** Consecutive programmatic rounds after which page-lifecycle emission is suppressed. */
@@ -116,11 +117,11 @@ export function createPageLifecycle(
 
   return {
     releaseBarrier,
+    reportPageState,
     /** A user gesture resets the programmatic-cascade counter. */
     resetCascade: (): void => {
       cascadeRounds = 0;
     },
-    api: { reportPageState } satisfies Partial<ActionsHostCapability>,
   };
 }
 export type ActionsPageLifecycle = ReturnType<typeof createPageLifecycle>;

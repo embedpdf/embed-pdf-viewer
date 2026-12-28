@@ -13,7 +13,8 @@ import { bytesInput, viewerWith } from './counter-plugin';
 /**
  * The link layer against a real kernel: `renderLink` gets the link and the
  * layer's own anchor, and every click follows the link through the plugin,
- * which opens a website through the opener this binding registers.
+ * which opens a website through the opener this binding registers, or with the
+ * viewer's own `openUri`.
  */
 
 const box = { x: 0, y: 0, width: 600, height: 800 };
@@ -163,6 +164,47 @@ describe('LinkLayer', () => {
     await waitFor(() => expect(document.querySelectorAll('a')).toHaveLength(2));
     fireEvent.pointerDown(document.querySelector('a')!);
     expect(stagePresses).toHaveLength(0);
+  });
+
+  it('with an `openUri`, every way of following a website reaches it, and the browser none', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const openUri = vi.fn();
+    const layer = (
+      <PageProvider value={context}>
+        <LinkLayer />
+      </PageProvider>
+    );
+    const { kernel, rerender } = await viewerWith(
+      [interactionPlugin(), linkPlugin()],
+      null,
+      engine,
+      { openUri },
+    );
+    await act(() => kernel.documents.open(bytesInput('doc')));
+    rerender(layer);
+    await waitFor(() => expect(document.querySelectorAll('a')).toHaveLength(2));
+    const [website, script] = Array.from(document.querySelectorAll('a'));
+
+    expect(website!.hasAttribute('href')).toBe(false);
+    expect(website!.title).toBe('https://example.com/');
+    for (const keys of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+      // `false`: the browser does nothing with the click itself.
+      expect(fireEvent.click(website!, keys)).toBe(false);
+    }
+    fireEvent.keyDown(website!, { key: 'Enter' });
+    expect(openUri.mock.calls).toEqual(
+      Array.from({ length: 5 }, () => ['https://example.com/', { documentId: 'doc' }]),
+    );
+    fireEvent.click(script!);
+    expect(openUri).toHaveBeenCalledTimes(5);
+
+    // Taken away while the viewer runs, the link is the browser's again.
+    rerender(layer, {});
+    expect(website!.getAttribute('href')).toBe('https://example.com/');
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(website!);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(openUri).toHaveBeenCalledTimes(5);
   });
 
   it('opens a website from code while a component uses useLink()', async () => {

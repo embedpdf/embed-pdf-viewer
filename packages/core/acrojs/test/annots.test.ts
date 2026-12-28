@@ -115,6 +115,50 @@ describe('the annots plane', () => {
     ).toBe(true);
   });
 
+  it('takes its arguments in order or as one object, and never looks past the page asked for', () => {
+    const vm = createVm();
+    const output = plain(
+      vm.__acrojsRun(
+        `var names = function (annots) {
+           return (annots || []).map(function (annot) { return annot.name; }).join();
+         };
+         var name = function (annot) { return annot ? annot.name : 'none'; };
+         event.value = [
+           names(this.getAnnots(1)),
+           names(this.getAnnots({nPage: 1})),
+           names(this.getAnnots()),
+           names(this.getAnnots([0, 1])),
+           name(this.getAnnot(1, 'there')),
+           name(this.getAnnot({nPage: 1, cName: 'there'})),
+           name(this.getAnnot(0, 'there')),
+           name(this.getAnnot(undefined, 'there')),
+           name(this.getAnnot([0, 1], 'there')),
+         ];`,
+        input([annotation('here', 21), annotation('there', 22, { page: 1 })], {
+          annotPages: [0, 1],
+          annotsCoverDocument: true,
+        }),
+      ),
+    );
+    expect(output.error).toBeUndefined();
+    expect(output.event.value).toEqual([
+      'there',
+      'there',
+      'here,there',
+      '',
+      'there',
+      'there',
+      'none',
+      'none',
+      'none',
+    ]);
+    expect(output.diagnostics.map(({ message }) => message)).toEqual([
+      expect.stringContaining('page 0,1'),
+      expect.stringContaining('getAnnot: it needs the number of a page'),
+      expect.stringContaining('page 0,1'),
+    ]);
+  });
+
   it('derives canonical diffs: last write wins, flags fold into one patch, restores collapse', () => {
     const vm = createVm();
     const output = plain(

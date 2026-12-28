@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FormField, FormSnapshot } from '@embedpdf/engine-core/runtime';
+import { toPageRef, type FormField, type FormSnapshot } from '@embedpdf/engine-core/runtime';
 
 import { scriptFieldsFromSnapshot } from '../src/input';
 
@@ -101,5 +101,22 @@ describe('scriptFieldsFromSnapshot', () => {
     expect(displayWith({ print: false })).toBe('noPrint');
     expect(displayWith({ noView: true })).toBe('noView');
     expect(scriptFieldsFromSnapshot(snapshotWith(field))[0]!.display).toBe('visible');
+  });
+
+  it("gives the page of each widget, by the document's pages", () => {
+    const field = {
+      ref: { kind: 'objectNumber', objectNumber: 8 },
+      name: 'initials',
+      kind: 'text',
+      valueEntry: { kind: 'none' },
+      defaultValueEntry: { kind: 'none' },
+      readOnly: false,
+      required: false,
+      widgets: [{ page: toPageRef(30) }, { page: null }, { page: toPageRef(10) }],
+    } as unknown as FormField;
+    const pages = [10, 20, 30].map((objectNumber) => ({ ref: toPageRef(objectNumber) }));
+
+    expect(scriptFieldsFromSnapshot(snapshotWith(field), pages)[0]!.pages).toEqual([2, -1, 0]);
+    expect(scriptFieldsFromSnapshot(snapshotWith(field))[0]).not.toHaveProperty('pages');
   });
 });

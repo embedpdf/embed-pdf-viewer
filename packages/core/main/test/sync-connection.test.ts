@@ -963,6 +963,56 @@ describe('closing a document with annotation sync', () => {
     expect(document.close).toHaveBeenCalledTimes(1);
   });
 
+  it('finishes the edits before a document opened again under the id connects', async () => {
+    const log: string[] = [];
+    const flush = deferred();
+    const document = syncedDocument('d');
+    const { kernel, open } = boot({ d: document.handle }, [holderPlugin(log, () => flush.promise)]);
+    const sync = clientSync(() => {
+      log.push('connected');
+      return () => void log.push('cleanup');
+    });
+    await kernel.documents.open(bytesInput('d'), { sync });
+    log.length = 0;
+
+    void kernel.documents.close('d');
+    const reopened = kernel.documents.open(bytesInput('d'), { sync });
+    await tick();
+    expect(kernel.documents.get('d')?.status).toBe('loading');
+    expect(open).toHaveBeenCalledTimes(1);
+
+    flush.resolve();
+    await reopened;
+    expect(log).toEqual([
+      'plugin finishes',
+      'plugin torn down',
+      'cleanup',
+      'connected',
+      'plugin created',
+    ]);
+    await kernel.destroy();
+  });
+
+  it('destroy() lets it finish its edits when another document waits for its id', async () => {
+    const flush = deferred();
+    const document = syncedDocument('d');
+    const { kernel, open } = boot({ d: document.handle }, [holderPlugin([], () => flush.promise)]);
+    await kernel.documents.open(bytesInput('d'), { sync: 'client' });
+
+    void kernel.documents.close('d');
+    const reopened = kernel.documents.open(bytesInput('d'), { sync: 'client' });
+    const cancelled = expect(reopened).rejects.toMatchObject({ code: 'operation-cancelled' });
+    const destroyed = kernel.destroy();
+    await tick();
+    // The plugin's last writes still need the kernel whole.
+    expect(kernel.getStatus()).not.toBe('destroying');
+
+    flush.resolve();
+    await Promise.all([destroyed, cancelled]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(document.close).toHaveBeenCalledTimes(1);
+  });
+
   it('cleans up once when the document is closed twice', async () => {
     const document = syncedDocument('d');
     const { kernel } = boot({ d: document.handle });

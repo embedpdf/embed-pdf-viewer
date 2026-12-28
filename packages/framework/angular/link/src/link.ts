@@ -6,10 +6,12 @@
  *                         events as streams (`activated$`, `loaded$`)
  *
  * The plugin never touches the browser, so the website opener is this package's: while the
- * service or an `<epdf-link-layer>` is there, following a website link opens it in a new tab
- * (only `http`, `https`, `mailto` and `tel`; anything else is refused and reported).
+ * service or an `<epdf-link-layer>` is there, following a website link opens it in a new tab, or
+ * with the config's own `openUri` (only `http`, `https`, `mailto` and `tel`; anything else is
+ * refused and reported).
  */
-import { effect, Injectable, untracked, type Signal } from '@angular/core';
+import { effect, Injectable, untracked } from '@angular/core';
+import { PlatformToken } from '@embedpdf/core';
 import {
   CapabilityBinding,
   injectDocumentScope,
@@ -21,23 +23,28 @@ import {
   LinkToken as LinkHostToken,
   type LinkHostCapability,
 } from '@embedpdf/plugin-link/contract/host';
-import { openExternalUri } from '@embedpdf/web';
 
 /**
- * Hand the link plugin this package's website opener while `link` resolves, and take it back
+ * Hand the link plugin the viewer's website opener while `link` resolves, and take it back
  * when the caller goes. Call it in an injection context: the effect lives as long as it.
  */
-export function registerWebsiteOpener(link: Signal<LinkHostCapability | null>): void {
+export function registerWebsiteOpener(link: CapabilityBinding<LinkHostCapability>): void {
+  const platform = new CapabilityBinding(
+    link.host,
+    () => PlatformToken,
+    () => null,
+  ).capability;
   effect((onCleanup) => {
-    const host = link();
-    if (host) onCleanup(untracked(() => host.registerUriOpener(openExternalUri)));
+    const host = link.capability();
+    const way = platform();
+    if (host && way) onCleanup(untracked(() => host.registerUriOpener(way.openUri)));
   });
 }
 
 /**
  * Links: `listLinks(page)`, `getLinkAt(page, point)`, `activate(link)` and the rest of the Links
  * page's methods, and its events as streams (`link.activated$`). While the service is there,
- * `activate()` opens a website in a new tab.
+ * `activate()` opens a website in a new tab, or with the config's own `openUri`.
  */
 @Injectable({ providedIn: 'root' })
 export class EpdfLink extends pluginService({
@@ -67,7 +74,7 @@ export class EpdfLink extends pluginService({
         this.binding.host,
         () => LinkHostToken,
         injectDocumentScope(),
-      ).capability,
+      ),
     );
   }
 }

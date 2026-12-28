@@ -2,8 +2,8 @@
  * The form plugin's wiring to its siblings, run once every capability exists:
  * its tools and place handler on the interaction hub, its widgets lent to the
  * annotation plugin for design, and the reset executor, commit sink, form
- * reader and submit resolver on the actions plugin. Every registration is released with
- * the document.
+ * reader, submit resolver and `onSubmitted` on the actions plugin. Every registration is
+ * released with the document.
  */
 import { toFieldRef } from '@embedpdf/engine-core/runtime';
 import { ActionsToken as ActionsHostToken } from '@embedpdf/plugin-actions/contract/host';
@@ -14,15 +14,15 @@ import {
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 
 import type { FormHostCapability } from './host-contract';
-import type { FormContext } from './services';
-import { FORM_DESIGN_TAG, PLACE_TAGS, type FormToolDefinition } from './tools/definitions';
+import type { FormContext, FormServices } from './services';
+import { FORM_DESIGN_TAG, PLACE_TAGS } from './tools/definitions';
 import { createPlaceHandler } from './tools/handlers';
 
 export function connectForm(
   ctx: FormContext,
   form: FormHostCapability,
   lender: AnnotationLender,
-  tools: ReadonlyMap<string, FormToolDefinition>,
+  { events, tools }: Pick<FormServices, 'events' | 'tools'>,
 ): void {
   const interaction = ctx.get(InteractionToken);
   const annotation = ctx.tryGet(AnnotationHostToken);
@@ -91,21 +91,37 @@ export function connectForm(
   if (!actions) return;
   // Script form effects are written through this plugin, which owns the fields, and scripts
   // read the form as the user sees it, with the fills still on their way.
-  ctx.cleanup(actions.registerFormCommitSink((effects) => form.commitScriptFormEffects(effects)));
+  ctx.cleanup(
+    actions.registerFormCommitSink((effects, startedBy) =>
+      form.commitScriptFormEffects(effects, startedBy),
+    ),
+  );
   ctx.cleanup(actions.registerFormReader(() => form.getSnapshot()));
-  // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does.
-  ctx.cleanup(actions.registerFormFocus((name) => form.focus(toFieldRef(name))));
+  // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does, for what
+  // started the script.
+  ctx.cleanup(
+    actions.registerFormFocus((name, startedBy, rules) =>
+      form.focusForScript(toFieldRef(name), startedBy, rules),
+    ),
+  );
   ctx.cleanup(
     actions.registerSubmitResolver((intent, actionContext, diagnose) =>
       form.resolveSubmitDataset(intent, actionContext, diagnose),
     ),
   );
-  // The executor passes its action context through, so a ResetForm run by a
-  // page or document trigger reports its recalculation with that origin.
+  ctx.cleanup(
+    actions.registerSubmitAnnouncer(({ entries, url, method, format }) => {
+      if (!events.submitted.hasListeners()) return false;
+      events.submitted.emit({ entries, url, method, format });
+      return true;
+    }),
+  );
+  // The executor passes its action context through, so the calculations after a ResetForm
+  // count for what ran it: a page, the document, a click.
   ctx.cleanup(
     actions.registerExecutor('reset-form', async (node, actionContext) => {
       if (node.type !== 'reset-form') return { status: 'inert', reason: 'not a reset-form node' };
-      const result = await form.resetFormAction(node.fields, node.exclude, actionContext.origin);
+      const result = await form.resetFormAction(node.fields, node.exclude, actionContext);
       if (result.status === 'failed') {
         return { status: 'failed', error: result.error?.message ?? 'reset failed' };
       }

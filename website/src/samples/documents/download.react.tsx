@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Viewer, DocumentGate, saveFile, useDocuments } from '@embedpdf/react/runtime';
+import { Viewer, DocumentGate, useDocuments } from '@embedpdf/react/runtime';
 import type { OpenInput, PdfSaveMode } from '@embedpdf/react/runtime';
 import { Stage, stagePlugin } from '@embedpdf/react/stage';
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
@@ -37,8 +37,7 @@ function DownloadBar() {
     return () => cancel.abort();
   }, [documents]);
 
-  const download = async () =>
-    saveFile(await documents.download(undefined, { mode }), 'welcome.pdf');
+  const download = () => documents.save(undefined, { mode });
 
   return (
     <div className="toolbar">

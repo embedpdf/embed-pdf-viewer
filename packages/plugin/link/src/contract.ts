@@ -25,7 +25,8 @@ export type { PageDestination, PdfLinkTarget };
  * What activation did: `revealed` (the view went to a page), `uri` (a website
  * opened), `dispatched` (the actions plugin runs the link's action), or
  * `reported` (a link it won't follow). `destination`, `named` and a `uri`
- * with no framework to open it are handed to the caller to perform.
+ * that neither the viewer's `openUri` nor a framework is there to open are
+ * handed to the caller to perform.
  */
 export type LinkActivation =
   | { status: 'revealed' }

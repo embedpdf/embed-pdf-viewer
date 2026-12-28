@@ -1,12 +1,17 @@
 /**
  * @embedpdf/plugin-render/commands — the snapshot's commands: the snapshot
- * tool, and copy, save and clear for the snapshot it holds. Copy and save
- * reach the browser (the clipboard, a file download), which plugins never
- * touch, so the list is made with the browser's part; each framework's
- * `/render` has it ready as `renderCommands`. The i18n plugin has their
- * labels.
+ * tool, and copy, save and clear for the snapshot it holds. Copy reaches the
+ * clipboard, which plugins never touch, so the list is made with the
+ * browser's part; each framework's `/render` has it ready as
+ * `renderCommands`. Save goes through the kernel's platform, so an app's
+ * `saveFile` gets the picture. The i18n plugin has their labels.
  */
-import { DocumentsToken, type CommandContext, type CommandDefinition } from '@embedpdf/core';
+import {
+  DocumentsToken,
+  PlatformToken,
+  type CommandContext,
+  type CommandDefinition,
+} from '@embedpdf/core';
 import { toolCommand } from '@embedpdf/plugin-interaction/commands';
 
 import { RenderToken, SNAPSHOT_TOOL, type PageImage } from './contract';
@@ -18,8 +23,11 @@ export interface RenderCommandsPlatform {
    * the image is there: a browser may take the clipboard only then.
    */
   copyImage(image: Promise<PageImage>): Promise<unknown>;
-  /** Give the user the bytes as a file download, of the given content type. */
-  saveFile(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
+  /**
+   * Give the user the bytes as a file, of the given content type, in place of the viewer's
+   * `saveFile`. Left out, the snapshot is saved as the viewer saves any file.
+   */
+  saveFile?(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
 }
 
 const snapshotOf = (context: CommandContext) => context.tryGet(RenderToken)?.getSnapshot() ?? null;
@@ -68,7 +76,11 @@ export function createRenderCommands(
           documents
             .listPages(id)
             .findIndex((page) => page.ref.objectNumber === snapshot.page.objectNumber) + 1;
-        platform.saveFile(blob, snapshotFileNameOf(documents.get(id)?.name, number), 'image/png');
+        const name = snapshotFileNameOf(documents.get(id)?.name, number);
+        if (platform.saveFile) return platform.saveFile(blob, name, 'image/png');
+        await context
+          .get(PlatformToken)
+          .saveFile(new File([blob], name, { type: 'image/png' }), { kind: 'snapshot' });
       },
       enabled: (context) => snapshotOf(context) !== null,
     },

@@ -125,6 +125,40 @@ describe('actions public contract', () => {
     expect(noPrint.capability.canExecuteNamed('NextPage')).toBe(true);
   });
 
+  it('a trigger a script caused counts for what started the script, and never for the user', async () => {
+    const { capability } = harness({ openSequence: 'off' });
+    const origins: string[] = [];
+    capability.registerExecutor('named', async (_node, { origin }) => {
+      origins.push(origin);
+      return { status: 'executed' };
+    });
+    const click = { type: 'activate', annotation: ANNOT, page: PAGE } as const;
+    const hover = { ...click, type: 'annotation', event: 'cursorEnter' } as const;
+    await capability.dispatch(click);
+    await capability.dispatch(click, { startedBy: { origin: 'hover' } });
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle' } });
+    await capability.dispatch(hover, { startedBy: { origin: 'user' } });
+    expect(origins).toEqual(['user', 'hover', 'lifecycle', 'hover']);
+  });
+
+  it('a trigger a script caused may do with the view what that script may', async () => {
+    const { capability } = harness({ openSequence: 'off' });
+    const contexts: unknown[] = [];
+    capability.registerExecutor('named', async (_node, { event, view }) => {
+      contexts.push([event.type, view]);
+      return { status: 'executed' };
+    });
+    const click = { type: 'activate', annotation: ANNOT, page: PAGE } as const;
+    await capability.dispatch(click);
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle', view: 'opening' } });
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle', view: 'stays' } });
+    expect(contexts).toEqual([
+      ['activate', undefined],
+      ['activate', 'opening'],
+      ['activate', 'stays'],
+    ]);
+  });
+
   it("a 'report' rule reports the action it stops; a 'block' rule stops it quietly", async () => {
     const { capability } = harness({
       openSequence: 'off',
@@ -217,7 +251,7 @@ describe('actions public contract', () => {
     });
     const before = capability.getSettings();
     expect(before).toBe(capability.getSettings());
-    expect(before.policy.uri).toEqual({ user: 'adapter', hover: 'allow', lifecycle: 'report' });
+    expect(before.policy.uri).toEqual({ user: 'allow', hover: 'allow', lifecycle: 'report' });
     const context = {
       origin: 'user' as const,
       source: { kind: 'api' as const },
@@ -238,7 +272,7 @@ describe('actions public contract', () => {
     // Reset goes back to what was registered, not to the defaults.
     capability.resetSettings();
     expect(capability.getSettings().policy.uri).toEqual({
-      user: 'adapter',
+      user: 'allow',
       hover: 'allow',
       lifecycle: 'report',
     });
@@ -253,6 +287,33 @@ describe('actions public contract', () => {
     const result = await capability.dispatch(pageTrigger);
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['trigger-disabled']);
   });
+
+  it.each([
+    ['the Stage shows a page', 'auto', true],
+    ['the document opens without a Stage', 'headless', true],
+    ['the Stage shows a page', 'auto', false],
+    ['the document opens without a Stage', 'headless', false],
+  ] as const)(
+    "with the document's actions off, only the page's own run once %s (%s, off: %s)",
+    async (_when, openSequence, off) => {
+      const { capability } = harness({ openSequence, triggers: { document: !off } });
+      const ran: string[] = [];
+      capability.registerExecutor('named', (node) => {
+        if (node.type === 'named') ran.push(node.name);
+        return { status: 'executed' };
+      });
+      if (openSequence === 'auto') {
+        capability.reportPageState({
+          placed: true,
+          cause: 'programmatic',
+          currentPage: PAGE,
+          visiblePages: [PAGE],
+        });
+      }
+      await vi.waitFor(() => expect(ran).toContain('LastPage'));
+      expect(ran).toEqual(off ? ['LastPage'] : ['PrevPage', 'LastPage']);
+    },
+  );
 
   it('the script environment is no setting: the settings hold enabled and identity only', () => {
     const { capability } = harness({

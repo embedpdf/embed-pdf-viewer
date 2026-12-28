@@ -53,11 +53,13 @@ export const pickFile = (options: PickFileOptions = {}): Promise<File | null> =>
   pickImageFile({ accept: '*/*', ...options });
 
 /**
- * Hand bytes to the user as a browser download (a one-shot `<a download>`).
- * The DOM half of "download this attachment" — pair with the annotation
- * capability's `downloadAttachment` or the document `attachments.download`.
+ * Give the user a file as a browser download: a `File` under its own name, or bytes under the
+ * name given. This is what the viewer does when the app gives it no `saveFile` of its own, so an
+ * app's `saveFile` calls it for the files it leaves to the browser.
  */
-export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: string): void {
+export function saveFile(file: File): void;
+export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: string): void;
+export function saveFile(bytes: Uint8Array | Blob, name?: unknown, mimeType?: string): void {
   const blob =
     bytes instanceof Blob
       ? bytes
@@ -65,7 +67,9 @@ export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: stri
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = name;
+  // Given to a viewer as it is (`saveFile={saveFile}`), it's called with the file and what the
+  // file is: only text is a name.
+  anchor.download = typeof name === 'string' ? name : ((bytes as Partial<File>).name ?? '');
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
   anchor.click();

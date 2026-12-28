@@ -223,7 +223,8 @@ describe('browserPrinter and PDFs', () => {
     expect(first.frame.isConnected).toBe(true);
     expect(revoked).toEqual([]);
 
-    const second = await stagePdf(printer, 'Contract');
+    // Also a PDF of another printer: an app may make one at every render.
+    const second = await stagePdf(browserPrinter(), 'Contract');
     expect(first.frame.isConnected).toBe(false);
     expect(revoked).toEqual(['about:blank#pdf-0']);
     // Never printed: gone at once.

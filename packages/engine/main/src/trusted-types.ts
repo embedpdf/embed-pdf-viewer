@@ -61,7 +61,12 @@ export function startWorker(url: string, options?: WorkerOptions): Worker {
   return new Worker(scriptUrl as string, options);
 }
 
-/** A blob: URL of `source`, allowed until `revoke()`. */
+/**
+ * A blob: URL of `source`, allowed until `revoke()`. Start it as a classic worker, with no
+ * `type`: on a page with an opaque origin (a sandboxed frame), Chromium fails to load a module
+ * worker from a blob: URL, and every browser starts a classic one. So `source` must run as a
+ * classic script: no `import`, `export` or `import.meta`.
+ */
 export function createWorkerBlobUrl(source: string): { url: string; revoke: () => void } {
   const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   allowWorkerUrl(url);

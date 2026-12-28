@@ -12,6 +12,10 @@ const LIVE_KEYS: Readonly<Record<LiveConfigKey, true>> = {
   features: true,
   disable: true,
   readOnly: true,
+  openUri: true,
+  saveFile: true,
+  alert: true,
+  printer: true,
   fetch: true,
   sync: true,
   appState: true,
@@ -19,7 +23,8 @@ const LIVE_KEYS: Readonly<Record<LiveConfigKey, true>> = {
 
 /**
  * The live keys of `config` the element takes from a spread: the names its properties have in lower
- * case, or `readOnly`, which Svelte spells back. `appState` isn't one: `<PDFViewer>` sets it.
+ * case, or `readOnly`, which Svelte spells back. `openUri`, `saveFile` and `appState` aren't:
+ * `<PDFViewer>` sets them.
  */
 export function liveConfigOf(config: Partial<Record<LiveConfigKey, unknown>>) {
   return {
@@ -29,6 +34,8 @@ export function liveConfigOf(config: Partial<Record<LiveConfigKey, unknown>>) {
     features: config.features,
     disable: config.disable,
     readOnly: config.readOnly,
+    alert: config.alert,
+    printer: config.printer,
     fetch: config.fetch,
     sync: config.sync,
   };

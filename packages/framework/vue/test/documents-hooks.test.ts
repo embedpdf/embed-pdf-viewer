@@ -217,7 +217,7 @@ describe('useActionsSettings', () => {
     kernel.settingsOf(ActionsToken).updateSettings({ policy: { uri: { hover: 'block' } } });
     await settle();
     expect(latest(settings)).toMatchObject({
-      policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'report' } },
+      policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'report' } },
     });
   });
 
@@ -250,21 +250,22 @@ describe('useActionsUiAdapter', () => {
 
   it('installs the adapter for the document, reads the handlers late, and removes it on unmount', async () => {
     const opened: string[] = [];
-    const diagnostics: string[] = [];
+    const statuses: string[] = [];
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const handlers = ref<ActionsUiHandlers>({ openUri: (uri) => opened.push(`first ${uri}`) });
     const shown = ref(true);
     const Adapter = probe(() => {
       useActionsUiAdapter(handlers);
     });
-    const Diagnostics = probe(() => {
+    const Statuses = probe(() => {
       useActionsEvent(
-        (actions) => actions.onDiagnosticReported,
-        ({ code }) => diagnostics.push(code),
+        (actions) => actions.onExecuted,
+        ({ result }) => statuses.push(result.nodes[0]!.status),
       );
     });
     const { kernel } = await viewerWith(
       plugins,
-      () => [shown.value ? h(Adapter) : null, h(Diagnostics)],
+      () => [shown.value ? h(Adapter) : null, h(Statuses)],
       engine,
     );
     await kernel.documents.open({ kind: 'bytes', id: 'doc', bytes: new Uint8Array() });
@@ -283,12 +284,15 @@ describe('useActionsUiAdapter', () => {
     expect(install).not.toHaveBeenCalled();
     install.mockRestore();
 
-    // Unmounted, the adapter is gone: the link is reported instead of opened.
+    // Unmounted, the adapter is gone: the viewer opens the link itself.
+    expect(open).not.toHaveBeenCalled();
     shown.value = false;
     await settle();
     await actions.execute(websiteLink, click);
     expect(opened).toHaveLength(2);
-    expect(diagnostics).toContain('no-adapter');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual(['executed', 'executed', 'executed']);
+    open.mockRestore();
   });
 });
 

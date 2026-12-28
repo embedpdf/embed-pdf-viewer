@@ -230,17 +230,18 @@ export class DocumentService {
   private readonly baseHandles = new Map<string, LocalFileHandle>();
   private readonly layerArtifactHandles = new Map<string, LocalFileHandle>();
   /**
-   * The layer-session fence: sessionKey → the `layers.current_version` the
-   * worker materialization embodies (0 = opened fresh, before any row).
+   * The layer-session fence: every layer session open in the worker, by
+   * sessionKey → the `layers.current_version` it embodies (0 = opened fresh,
+   * before any row), or `'stale'` when it embodies none.
    *
    * A worker layer session is a write-through cache of the durable layer
    * artifact. This map is what makes that cache honest: a session may only
    * serve a mutation when its entry equals the row's `current_version` —
-   * otherwise it is a stale materialization from another replica's past
-   * and must reload (close + reopen from the current artifact) first.
-   * Absent entry = no live session (never opened, invalidated, or evicted).
+   * otherwise it must reload (close + reopen from the current artifact)
+   * first. A stale session is still an open one: its entry goes only once
+   * the worker closed it, so the idle sweep and the per-document cap see it.
    */
-  private readonly layerSessionVersions = new Map<string, number>();
+  private readonly layerSessionVersions = new Map<string, number | 'stale'>();
   /**
    * The layer's last object number as its worker session reported it on
    * opening (session key → number): where its object number counter starts
@@ -279,7 +280,9 @@ export class DocumentService {
   /**
    * When each layer was last asked for (session key → the layer and the
    * time): what the idle sweep and the per-document cap read to pick the
-   * sessions nobody is using.
+   * sessions nobody is using. Opening a session makes its entry and closing
+   * it drops it: an open session without one would never be closed. The
+   * sweep drops an entry that has no session.
    */
   private readonly layerTouches = new Map<
     string,
@@ -866,14 +869,14 @@ export class DocumentService {
     const key = layerSessionKey(docId, layerName);
     await this.awaitLayerWriteSettled(key);
     await this.layerOpens.get(key)?.catch(() => undefined);
-    this.layerTouches.delete(key);
     this.layerWriteMarks.delete(key);
-    await this.closeLayerOnPool(docId, layerName);
+    await this.closeLayerSession(key, docId, layerName);
   }
 
-  /** Mark a layer session stale: the next fresh-ensure reloads it. */
+  /** Mark an open layer session stale: the next fresh-ensure reloads it. */
   invalidateLayerSession(docId: string, layerName: string): void {
-    this.layerSessionVersions.delete(layerSessionKey(docId, layerName));
+    const key = layerSessionKey(docId, layerName);
+    if (this.layerSessionVersions.has(key)) this.layerSessionVersions.set(key, 'stale');
   }
 
   /**
@@ -928,26 +931,24 @@ export class DocumentService {
   /**
    * Record that the live session now embodies `version` — called by the
    * layer write pipeline after its commit transaction wins the CAS (the
-   * worker applied the mutation, so its state is the new version). Guarded
-   * on the entry still existing: if the pool evicted the doc mid-commit,
-   * the worker session is gone and must not be resurrected as "fresh".
+   * worker applied the mutation, so its state is the new version). Only a
+   * session that embodied a version advances: a stale one stays stale, and
+   * one the pool evicted mid-commit is gone.
    */
   advanceLayerSession(docId: string, layerName: string, version: number): void {
     const key = layerSessionKey(docId, layerName);
     const alignedGen = this.writeAlignGens.get(key);
     this.writeAlignGens.delete(key);
-    // Existing law: if the pool evicted the doc mid-commit, the worker
-    // session is gone and must not be resurrected as "fresh".
-    if (!this.layerSessionVersions.has(key)) return;
-    // Completed law (host mode): the session that applied this write
-    // lived under `alignedGen`. If the engine has respawned since, any
-    // session that exists now was opened from the pre-commit artifact —
-    // a reader recreating the entry must not get it blessed with the
-    // committed version. Invalidate; the next touch reloads at the new
-    // durable head. (Inline pool: generation is constant 0, this branch
-    // is unreachable, pre-host semantics bit-identical.)
+    if (typeof this.layerSessionVersions.get(key) !== 'number') return;
+    // Host mode: the session that applied this write lived under
+    // `alignedGen`. If the engine has respawned since, any session that
+    // exists now was opened from the pre-commit artifact — a reader
+    // recreating the entry must not get it blessed with the committed
+    // version. Invalidate; the next touch reloads at the new durable head.
+    // (Inline pool: generation is constant 0, this branch is unreachable,
+    // pre-host semantics bit-identical.)
     if (alignedGen === undefined || alignedGen !== this.pool.generationFor(docId)) {
-      this.layerSessionVersions.delete(key);
+      this.invalidateLayerSession(docId, layerName);
       return;
     }
     this.layerSessionVersions.set(key, version);
@@ -974,15 +975,14 @@ export class DocumentService {
   }
 
   /**
-   * Drop one layer session: forget its fence entry, tell the worker to
-   * close the session (`layer.close` is idempotent and layer-scoped — the
-   * base document, sibling layers, and the pool binding stay intact), and
-   * release the pinned artifact file handle.
+   * Drop one layer session: tell the worker to close it (`layer.close` is
+   * idempotent and layer-scoped — the base document, sibling layers, and the
+   * pool binding stay intact), then forget what was kept for it. Stale from
+   * the start, so it serves nothing more; still open if the close fails.
    */
   private async closeLayerOnPool(docId: string, layerName: string): Promise<void> {
     const key = layerSessionKey(docId, layerName);
-    this.layerSessionVersions.delete(key);
-    this.layerOpenObjectNumbers.delete(key);
+    this.invalidateLayerSession(docId, layerName);
     try {
       await this.pool.run(docId, (jobId) =>
         wirePack({
@@ -1001,6 +1001,9 @@ export class DocumentService {
         throw err;
       }
     }
+    this.layerSessionVersions.delete(key);
+    this.layerTouches.delete(key);
+    this.layerOpenObjectNumbers.delete(key);
     this.releaseLayerArtifactHandle(key);
   }
 
@@ -1009,7 +1012,8 @@ export class DocumentService {
    * `layerSessionIdleMs`. A session with a write in flight, or one opening
    * or closing, stays. A request that races the close finds the session
    * gone and reopens it: reads through `runReadWithReopen`, writes through
-   * the rebase retry, both on `DocNotOpen`. Returns how many it closed.
+   * the rebase retry, both on `DocNotOpen`. A close that fails leaves the
+   * session to the next sweep. Returns how many it closed.
    */
   async closeIdleLayerSessions(now: number): Promise<number> {
     const closing: Promise<void>[] = [];
@@ -1036,7 +1040,7 @@ export class DocumentService {
     this.layerTouches.set(layerSessionKey(docId, layerName), { docId, layerName, at: Date.now() });
   }
 
-  /** A live session nothing is writing, opening or closing. */
+  /** An open session nothing is writing, opening or closing. */
   private canCloseLayerSession(key: string): boolean {
     return (
       this.layerSessionVersions.has(key) &&
@@ -1045,13 +1049,18 @@ export class DocumentService {
     );
   }
 
+  /** A session on its way out: closed on purpose, or by a reload, which trims again. */
+  private isLayerSessionClosing(key: string): boolean {
+    return this.layerSessionVersions.get(key) === 'stale' && this.layerOpens.has(key);
+  }
+
   /**
-   * Close one layer session on purpose (idle or over the cap). Registered as
-   * the key's open-in-flight, so a request that arrives meanwhile waits for
-   * the close and then reopens instead of dispatching into a closing session.
+   * Close one layer session on purpose (idle, over the cap or deleted).
+   * Registered as the key's open-in-flight, so a request that arrives
+   * meanwhile waits for the close and then reopens instead of dispatching
+   * into a closing session.
    */
   private closeLayerSession(key: string, docId: string, layerName: string): Promise<void> {
-    this.layerTouches.delete(key);
     const closing: Promise<void> = this.closeLayerOnPool(docId, layerName).finally(() => {
       if (this.layerOpens.get(key) === closing) this.layerOpens.delete(key);
     });
@@ -1063,15 +1072,17 @@ export class DocumentService {
    * Keep a document within `maxLayerSessionsPerDoc` after `opened` joined it:
    * close its longest-unasked sessions beyond the cap. Not awaited — the
    * request that opened a session doesn't wait for others to close. A close
-   * that fails leaves its worker session to that layer's next reload, which
-   * closes before it opens.
+   * that fails leaves the session to the next trim or sweep.
    */
   private trimLayerSessions(docId: string, opened: string): void {
-    const live = [...this.layerTouches].filter(
-      ([key, touch]) => touch.docId === docId && this.layerSessionVersions.has(key),
+    const staying = [...this.layerTouches].filter(
+      ([key, touch]) =>
+        touch.docId === docId &&
+        this.layerSessionVersions.has(key) &&
+        !this.isLayerSessionClosing(key),
     );
-    let excess = live.length - this.maxLayerSessionsPerDoc;
-    for (const [key, touch] of live.sort(([, a], [, b]) => a.at - b.at)) {
+    let excess = staying.length - this.maxLayerSessionsPerDoc;
+    for (const [key, touch] of staying.sort(([, a], [, b]) => a.at - b.at)) {
       if (excess <= 0) return;
       if (key === opened || !this.canCloseLayerSession(key)) continue;
       void this.closeLayerSession(key, docId, touch.layerName).catch(() => undefined);
@@ -2394,6 +2405,7 @@ export class DocumentService {
       // The fence entry: this session is a materialization of exactly the
       // layer version whose artifact was just opened (0 = fresh, no row).
       this.layerSessionVersions.set(sessionKey, layer?.currentVersion ?? 0);
+      this.touchLayer(docId, layerName);
       this.trimLayerSessions(docId, sessionKey);
     } finally {
       layerHandle?.release();

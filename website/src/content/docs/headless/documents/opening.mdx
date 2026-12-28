@@ -283,7 +283,7 @@ empty `id` and `status: 'loading'`, so a component that shows it never has to ch
 | `name`              | The name its tab shows, from `open()` or `rename()`                                                          |
 | `status`            | `'loading'`, `'locked'`, `'ready'` or `'error'`                                                              |
 | `pageCount`         | How many pages it has; `0` until it's ready                                                                  |
-| `hasUnsavedChanges` | Whether it has changes that weren't downloaded yet. [Warn before changes are lost](saving#warn-before-changes-are-lost) |
+| `hasUnsavedChanges` | Whether it has changes that weren't saved or downloaded yet. [Warn before changes are lost](saving#warn-before-changes-are-lost) |
 | `passwordProvided`  | When it's locked: whether a password was tried and was wrong                                                 |
 | `error`             | Why it couldn't be opened, when `status` is `'error'`: `{ code, message }`                                   |
 | `openRequest`      | When it's from a grant: the passphrase or the questions it waits for, to open or to go on               |
@@ -301,6 +301,7 @@ Every open document, with the same fields, comes from [`useDocumentsState()`](ta
 | `onOpenFailed`   | A document couldn't be opened                       | `documentId`, `error`       |
 | `onLocked`       | A document needs a password                         | `documentId`, `passwordProvided` |
 | `onClosed`       | A document was closed                               | `documentId`                |
+| `onIdChanged`    | A document's temporary id became its own            | `documentId`, `previousDocumentId` |
 | `onPagesChanged` | Pages were added, removed, moved or rotated         | `documentId`, `pages`, `revision` |
 
 Switching the active document is on [Several documents](tabs#events).

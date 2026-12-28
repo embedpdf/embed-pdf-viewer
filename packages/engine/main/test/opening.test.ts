@@ -1,8 +1,8 @@
 /**
  * Opening documents: every input kind opens a locked file locked, a wrong
  * password says so on the prompt, the owner password lifts the file's own
- * restrictions, the refusals name what they refuse, and an aborted open leaves
- * its id free to open again.
+ * restrictions, the refusals name what they refuse, and an open that hands its
+ * caller no document leaves its id free to open again.
  * `encrypted.pdf` is PDFium's: user password `1234` (no copy, no print),
  * owner password `5678`.
  */
@@ -303,6 +303,50 @@ describe('opening', () => {
       expect(isAbortError(await rejection(left))).toBe(true);
 
       const doc = await again;
+      expect((await doc.pages.list()).pageCount).toBe(1);
+      await doc.close();
+    });
+  });
+
+  // The worker's answer takes a few microtasks to reach the caller, so the
+  // abort is tried after each of them.
+  test('an open aborted around the worker’s answer is aborted, or hands its document over', async () => {
+    await withEngine(async (engine) => {
+      const bytes = await plain();
+      const warm = await engine.open({ kind: 'bytes', bytes });
+      await warm.close();
+
+      const outcomes = new Set<string>();
+      for (let turns = 0; turns <= 10; turns++) {
+        const input: OpenInput = { kind: 'bytes', id: `after-${turns}`, bytes };
+        const left = engine.open(input);
+        for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+        left.abort('left');
+        try {
+          await (await left).close();
+          outcomes.add('handed over');
+        } catch (error) {
+          expect(isAbortError(error)).toBe(true);
+          outcomes.add('aborted');
+        }
+
+        const doc = await engine.open(input);
+        expect((await doc.pages.list()).pageCount).toBe(1);
+        await doc.close();
+      }
+      expect([...outcomes]).toEqual(['aborted', 'handed over']);
+    });
+  });
+
+  test('an open refused once the file is read leaves its id free', async () => {
+    await withEngine(async (engine) => {
+      const input: OpenInput = { kind: 'bytes', id: 'welcome', bytes: await plain() };
+      const refused = await rejection(
+        engine.open(input, { scope: ['doc.open', 'annotations:delete:self'] }),
+      );
+      expect(refused).toMatchObject({ message: expect.stringContaining('userId') });
+
+      const doc = await engine.open(input);
       expect((await doc.pages.list()).pageCount).toBe(1);
       await doc.close();
     });

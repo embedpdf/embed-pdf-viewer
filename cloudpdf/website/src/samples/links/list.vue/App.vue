@@ -7,7 +7,6 @@ import { interactionPlugin } from '@embedpdf/vue/interaction';
 import { actionsPlugin } from '@embedpdf/vue/actions';
 import { LinkLayer, linkPlugin } from '@embedpdf/vue/link';
 import { cloudEngine } from '@cloudpdf/engine';
-import BrowserActions from './BrowserActions.vue';
 import LinkList from './LinkList.vue';
 
 import '../list.css';
@@ -23,7 +22,6 @@ const links: OpenInput = { kind: 'grant', grant: 'shr_xs-9Y5qwuYrJ2BKtWzuo_2xy' 
   <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: links }]">
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
-      <BrowserActions />
       <div class="layout">
         <LinkList />
         <Stage class="stage">

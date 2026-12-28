@@ -20,6 +20,11 @@ export type EventHook<T> = (
 export interface EventHookSource<T> {
   readonly on: EventHook<T>;
   emit(event: T): void;
+  /**
+   * Whether anyone listens now. For an event that asks for something (a form's submit), so its
+   * owner can say that nobody took it.
+   */
+  hasListeners(): boolean;
   destroy(): void;
 }
 
@@ -60,6 +65,7 @@ export function createEventHook<T = void>(
         }
       }
     },
+    hasListeners: () => listeners !== null && listeners.size > 0,
     destroy() {
       listeners = null;
     },

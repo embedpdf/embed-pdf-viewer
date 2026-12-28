@@ -1376,10 +1376,8 @@ function runCandidateDigestTests(
 
   test("digest: a signed revision's /ID gets a new second half; an encrypted file keeps its first", async () => {
     if (!supported()) return;
-    const [first, second] = await Promise.all([
-      signed(fx(), signature()),
-      signed(fx(), signature()),
-    ]).then((files) => files.map(lastFileIdentifier));
+    const first = lastFileIdentifier(await signed(fx(), signature()));
+    const second = lastFileIdentifier(await signed(fx(), signature()));
     expect(first?.changing).toMatch(/^[0-9a-f]{32}$/);
     expect(second?.changing).toMatch(/^[0-9a-f]{32}$/);
     expect(first!.changing === second!.changing).toBe(false);

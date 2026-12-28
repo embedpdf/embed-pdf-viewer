@@ -1,35 +1,52 @@
 /**
- * The registration slots: every port a sibling or the embedder installs. One
- * owner: the slots live here; areas read them at call time (never captured),
+ * The registration slots: every port a sibling or the embedder installs, but
+ * the UI adapters (`ui.ts`). One owner: the slots live here; areas read them at call time (never captured),
  * and every disposer is identity-safe (it clears a slot only while the
  * registrant is still current). Executors are last-wins. No capability read
  * exposes a slot, so installing one wakes no reader.
  */
 import type { Unsubscribe } from '@embedpdf/core';
-import type { PdfActionType } from '@embedpdf/engine-core/runtime';
+import type { PdfActionNode, PdfActionType } from '@embedpdf/engine-core/runtime';
 
-import type { ActionExecutor, ActionSubmitHandler, ActionUiAdapter } from '../contract';
+import type { ActionDiagnostic, ActionSubmitHandler } from '../contract';
 import type {
   ActionsHostCapability,
   AnnotationCommitSink,
   FormCommitSink,
   FormFocus,
   FormReader,
+  HostActionContext,
+  HostActionExecutor,
+  PageNavigator,
+  SubmitAnnouncer,
   SubmitResolver,
 } from '../host-contract';
 import type { ActionsEvents } from './events';
 
+/**
+ * An executor as the runner calls it. What it tells `diagnose` is reported, and is in the result
+ * of the run: that is how the scripts' own executor says what its rules stopped.
+ */
+export type ActionPortExecutor = (
+  node: PdfActionNode,
+  actionContext: HostActionContext,
+  diagnose: (diagnostic: ActionDiagnostic) => void,
+) => ReturnType<HostActionExecutor>;
+
 export interface ActionPorts {
-  readonly executors: Map<PdfActionType, ActionExecutor>;
+  readonly executors: Map<PdfActionType, ActionPortExecutor>;
   annotCommitSink: AnnotationCommitSink | null;
   formCommitSink: FormCommitSink | null;
   /** The form plugin's form, as the user sees it. */
   formReader: FormReader | null;
   /** The form plugin's cursor, for `field.setFocus()`. */
   formFocus: FormFocus | null;
-  uiAdapter: ActionUiAdapter | null;
-  /** Sink 1 of the submit chain (consent = installation). */
+  /** The Stage, for a script's `this.pageNum = n`. */
+  pageNavigator: PageNavigator | null;
+  /** The app's handler for submits, before anyone else. */
   submitHandler: ActionSubmitHandler | null;
+  /** The form plugin's `onSubmitted`. */
+  submitAnnouncer: SubmitAnnouncer | null;
   /** The form plugin's dataset resolver: the one door every submit resolves through. */
   submitResolver: SubmitResolver | null;
 }
@@ -41,8 +58,9 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
     formCommitSink: null,
     formReader: null,
     formFocus: null,
-    uiAdapter: null,
+    pageNavigator: null,
     submitHandler: null,
+    submitAnnouncer: null,
     submitResolver: null,
   };
   const api = {
@@ -53,9 +71,11 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
           { action: type },
         );
       }
-      ports.executors.set(type, executor);
+      // Someone else's executor says what went wrong in what it returns.
+      const registered: ActionPortExecutor = (node, actionContext) => executor(node, actionContext);
+      ports.executors.set(type, registered);
       return () => {
-        if (ports.executors.get(type) === executor) ports.executors.delete(type);
+        if (ports.executors.get(type) === registered) ports.executors.delete(type);
       };
     },
     registerAnnotCommitSink: (sink): Unsubscribe => {
@@ -82,11 +102,23 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
         if (ports.formFocus === focus) ports.formFocus = null;
       };
     },
+    registerPageNavigator: (navigator): Unsubscribe => {
+      ports.pageNavigator = navigator;
+      return () => {
+        if (ports.pageNavigator === navigator) ports.pageNavigator = null;
+      };
+    },
     setSubmitHandler: (handler): Unsubscribe => {
       ports.submitHandler = handler;
-      // Not an open-sequence release: that stays the UI adapter's role.
+      // Not a sign that someone is looking: only a UI adapter starts the opening actions.
       return () => {
         if (ports.submitHandler === handler) ports.submitHandler = null;
+      };
+    },
+    registerSubmitAnnouncer: (announcer): Unsubscribe => {
+      ports.submitAnnouncer = announcer;
+      return () => {
+        if (ports.submitAnnouncer === announcer) ports.submitAnnouncer = null;
       };
     },
     registerSubmitResolver: (resolver): Unsubscribe => {

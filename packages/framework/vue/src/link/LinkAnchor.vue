@@ -1,8 +1,10 @@
 <!--
   One link's clickable area: a real <a>, on purpose. A website gets an `href`,
   so middle-click, "copy link", the status-bar preview and keyboard focus come
-  for free. A click or a key follows the link through the plugin's
-  `activate()`, so every way of following one fires `onActivated`. With the
+  for free; when the app opens links itself (`<Viewer :open-uri>`) it has none,
+  so every way of following one reaches the app's function. A click or a key
+  follows the link through the plugin's `activate()`, so every way of following
+  one fires `onActivated`. With the
   actions plugin, the link's own PDF events (enter, exit, down, up, focus,
   blur) go to it from here: these anchors are the link's pixels.
 -->
@@ -27,9 +29,12 @@ const props = defineProps<{
 
 const page = usePage();
 
-// Its box, its label, and a native `href` only for a website with nothing chained after it.
+// Its box, its label, and a native `href` only for a website the browser opens, with nothing
+// chained after it.
 const anchor = computed(() =>
-  linkAnchorOf(props.item, page.value.transform, (item) => props.layer.link.getLabel(item)),
+  linkAnchorOf(props.item, page.value.transform, (item) => props.layer.link.getLabel(item), {
+    appOpensLinks: props.layer.appOpensLinks,
+  }),
 );
 const box = computed(() => anchor.value.box);
 const href = computed(() => anchor.value.href);
@@ -46,7 +51,7 @@ function onClick(event: MouseEvent): void {
   // background tab, a new window).
   if (href.value && isModifiedClick(event)) return;
   // Every other click follows the link through the plugin, which opens a
-  // website through this binding's opener.
+  // website the app's way or in a new tab.
   event.preventDefault();
   follow();
 }

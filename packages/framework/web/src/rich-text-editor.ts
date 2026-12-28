@@ -28,6 +28,7 @@
  * the appearance stream is the truth.
  */
 
+import { scrollToShow } from './scroll-to-show';
 import { observeWebFonts } from './web-font';
 import {
   firstLineShiftFor,
@@ -716,6 +717,7 @@ export function attachRichTextEditor(
 ): RichTextEditorBinding {
   const root = element as unknown as EditorRoot;
   const doc = element.ownerDocument;
+  const previousOverflowAnchor = element.style.overflowAnchor;
   // Inside a shadow tree (a custom-element viewer) the document's own
   // `activeElement` and selection are retargeted to the host: focus and the
   // selection have to be read from the shadow root instead.
@@ -753,6 +755,22 @@ export function attachRichTextEditor(
     const start = offsetOfPosition(root, { node: anchor, offset: range.startOffset });
     const end = offsetOfPosition(root, { node: focus, offset: range.endOffset });
     return { start: Math.min(start, end), end: Math.max(start, end) };
+  };
+
+  /** Where the caret is drawn in the window. */
+  const caretRect = (): DOMRect | null => {
+    const selection = liveRange();
+    if (!selection || !contains(root, selection.endContainer as unknown as EditorNode)) return null;
+    const { endContainer: node, endOffset: offset } = selection;
+    const caret = doc.createRange();
+    caret.setStart(node, offset);
+    // An empty line has no text to measure: its `<br>` stands where the caret is.
+    const placeholder = node.childNodes[offset];
+    return (
+      caret.getClientRects()[0] ??
+      (placeholder as Partial<Element> | undefined)?.getBoundingClientRect?.() ??
+      null
+    );
   };
 
   const select = (range: RichTextEditorRange) => {
@@ -817,6 +835,9 @@ export function attachRichTextEditor(
     const measure = measureFor(body);
     const lineHeight = lineModelFor(body.family, measure, familyOf).lineHeight;
     const shift = firstLineShiftFor(body.family, size, measure, familyOf);
+    // Splitting a line can move the text the browser anchors the website to.
+    // On a turned page a line's width becomes a vertical scroll of the website.
+    element.style.overflowAnchor = 'none';
     element.style.lineHeight = String(lineHeight);
     for (const run of runs) run.node.style.lineHeight = String(run.lineHeight);
     applyFirstLineShift(root, shift);
@@ -880,6 +901,9 @@ export function attachRichTextEditor(
     // execCommand keeps the browser's own undo stack and caret handling for
     // the insertion; the resulting `input` event serialises as usual.
     doc.execCommand('insertText', false, text);
+    // Chrome scrolls to the caret for what someone types, not for a command from code.
+    const caret = caretRect();
+    if (caret) scrollToShow(element, () => caretRect() ?? caret);
   };
   // A composition reports its text and the caret after it once, when it ends:
   // the caret moving through it is no move of the host's (a style chosen at
@@ -926,6 +950,7 @@ export function attachRichTextEditor(
     select,
     detach() {
       stopObservingFonts();
+      element.style.overflowAnchor = previousOverflowAnchor;
       element.removeEventListener('input', onInput);
       element.removeEventListener('compositionstart', onCompositionStart);
       element.removeEventListener('compositionend', onCompositionEnd);

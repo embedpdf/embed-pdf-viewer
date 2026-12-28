@@ -1,7 +1,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent } from '@testing-library/svelte';
-import { commandsPlugin } from '../../src/commands';
+import { CommandsToken, commandsPlugin } from '../../src/commands';
 import { custom, group, item, useStripView, type BarSchema } from '../../src/toolbar';
 import { CounterToken, bytesInput, counterPlugin } from '../fixtures/counter-plugin';
 import Probes from '../fixtures/Probes.svelte';
@@ -83,6 +83,29 @@ const split = (root: HTMLElement, selector: string) => {
 };
 
 describe('Toolbar', () => {
+  it('leaves a command that fails to onExecutionFailed, with no rejection of its own', async () => {
+    withWidth(1000);
+    const run = vi.fn(() => Promise.reject(new Error('offline')));
+    const { kernel, view } = await viewerWith(commands(run), ToolbarHarness, {
+      bar,
+      drawCommands: true,
+    });
+    await kernel.documents.open(bytesInput('a'));
+    flushSync();
+    const failed = vi.fn();
+    kernel.capability(CommandsToken).onExecutionFailed(failed);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      await fireEvent.click(split(view.container, '[data-command]').live[2]!);
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+      await new Promise((done) => setTimeout(done));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
   it('draws every command that fits through the command snippet, and runs it for the document', async () => {
     withWidth(1000);
     const run = vi.fn();

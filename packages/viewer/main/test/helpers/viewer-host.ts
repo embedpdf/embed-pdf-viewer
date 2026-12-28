@@ -40,9 +40,12 @@ const TYPES: Record<string, string> = {
  * Every page runs under the policy of docs/content/viewer/concepts/security.mdx, so each test
  * also checks that what it does in the viewer violates nothing.
  */
-const strict = strictPages();
+const policies: ReturnType<typeof strictPages>[] = [];
 const expectNoViolations = () =>
-  expect(strict.takeViolations(), 'violations of the published policy').toEqual([]);
+  expect(
+    policies.flatMap((policy) => policy.takeViolations()),
+    'violations of the published policy',
+  ).toEqual([]);
 afterEach(expectNoViolations);
 // A report can arrive after its test ended.
 afterAll(expectNoViolations);
@@ -50,6 +53,13 @@ afterAll(expectNoViolations);
 export interface ViewerHost {
   readonly origin: string;
   close(): Promise<void>;
+}
+
+export interface ServeOptions {
+  /** What the pages need beside the published policy: sources, by directive. */
+  sources?: Readonly<Record<string, string[]>>;
+  /** Lets a page of any origin read the files, as a page in a sandboxed frame has to. */
+  cors?: boolean;
 }
 
 /**
@@ -60,7 +70,11 @@ export interface ViewerHost {
  */
 export async function serveViewer(
   pages: Readonly<Record<string, string | Buffer>>,
+  { sources, cors = false }: ServeOptions = {},
 ): Promise<ViewerHost> {
+  const strict = strictPages(sources);
+  policies.push(strict);
+  const headers = { ...strict.headers, ...(cors && { 'access-control-allow-origin': '*' }) };
   const assets = new Map<string, { body: Buffer | string; type: string }>();
   const walk = (directory: string, prefix: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -88,7 +102,7 @@ export async function serveViewer(
       response.writeHead(404).end();
       return;
     }
-    response.writeHead(200, { ...strict.headers, 'content-type': asset.type });
+    response.writeHead(200, { ...headers, 'content-type': asset.type });
     response.end(asset.body);
   });
   const origin = await new Promise<string>((ok) => {
@@ -108,11 +122,14 @@ export async function launchChromium(): Promise<Browser> {
   }
 }
 
+/** A page or one of its frames: what the waits need of either. */
+type Shown = Pick<Page, 'evaluate' | 'waitForFunction'>;
+
 /**
  * Wait until the viewer shows the opened document: its pages are counted, where the page number
  * reads them (a document of one page has no page number to show), and the chrome has drawn them.
  */
-export async function waitForDocument(page: Page): Promise<void> {
+export async function waitForDocument(page: Shown): Promise<void> {
   await page.waitForFunction(
     () => {
       const element = document.querySelector('embedpdf-viewer') as
@@ -149,7 +166,7 @@ export function setPageStyle(page: Page, id: string, css: string): Promise<void>
 }
 
 /** Let the viewer render and run its effects: two frames. */
-export function frames(page: Page): Promise<unknown> {
+export function frames(page: Shown): Promise<unknown> {
   return page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );

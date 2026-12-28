@@ -15,9 +15,10 @@
  * inside the next one. On the server it renders the empty element, and the viewer starts in the
  * browser: nothing here, or in the viewer it imports, touches the DOM when imported.
  *
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `fetch`, `sync` and `appState` follow their inputs:
- * the element changes them in place. Every other key is read once, when the viewer starts; a later change is ignored
- * (development warns once), and a new `@if` branch mounts a new viewer with it.
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`, `alert`,
+ * `printer`, `fetch`, `sync` and `appState` follow their inputs: the element changes them in place. Every
+ * other key is read once, when the viewer starts; a later change is ignored (development warns
+ * once), and a new `@if` branch mounts a new viewer with it.
  */
 import { isPlatformBrowser, NgTemplateOutlet } from '@angular/common';
 import {
@@ -71,6 +72,10 @@ const LIVE_KEYS: readonly LiveConfigKey[] = [
   'features',
   'disable',
   'readOnly',
+  'openUri',
+  'saveFile',
+  'alert',
+  'printer',
   'fetch',
   'sync',
   'appState',
@@ -176,6 +181,23 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
   readonly disable: ConfigInput<'disable'> = input<ElementConfig['disable']>();
   /** Every feature that changes the document off, or all but `except`. Follows its input. */
   readonly readOnly: ConfigInput<'readOnly'> = input<ElementConfig['readOnly']>();
+  /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked, and `{ documentId }`. Follows its input.
+   */
+  readonly openUri: ConfigInput<'openUri'> = input<ElementConfig['openUri']>();
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`. Follows its input.
+   */
+  readonly saveFile: ConfigInput<'saveFile'> = input<ElementConfig['saveFile']>();
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. Follows its input.
+   */
+  readonly alert: ConfigInput<'alert'> = input<ElementConfig['alert']>();
+  /** Where prints go: your own printer, in place of the browser's dialog. Follows its input. */
+  readonly printer: ConfigInput<'printer'> = input<ElementConfig['printer']>();
   readonly layout: ConfigInput<'layout'> = input<ElementConfig['layout']>();
   /** The size the layout is for at every width, or `'auto'` to measure. Read once. */
   readonly size: ConfigInput<'size'> = input<ElementConfig['size']>();
@@ -239,6 +261,10 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
       features: this.features(),
       disable: this.disable(),
       readOnly: this.readOnly(),
+      openUri: this.openUri(),
+      saveFile: this.saveFile(),
+      alert: this.alert(),
+      printer: this.printer(),
       layout: this.layout(),
       size: this.size(),
       touch: this.touch(),
@@ -313,6 +339,10 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
     element.features = config.features;
     element.disable = config.disable;
     element.readOnly = config.readOnly;
+    element.openUri = config.openUri;
+    element.saveFile = config.saveFile;
+    element.alert = config.alert;
+    element.printer = config.printer;
     element.fetch = config.fetch;
     element.sync = config.sync;
     element.appState = config.appState;

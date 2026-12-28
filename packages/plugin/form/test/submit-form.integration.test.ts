@@ -8,10 +8,15 @@ import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
 import { createLocalEngine } from '@embedpdf/engine';
 import type { AnnotationRef } from '@embedpdf/engine-core/runtime';
 import { actionsPlugin, ActionsToken } from '@embedpdf/plugin-actions';
-import type { ActionDiagnostic, ActionSubmitRequest } from '@embedpdf/plugin-actions';
+import type {
+  ActionDiagnostic,
+  ActionsConfig,
+  ActionSubmitRequest,
+} from '@embedpdf/plugin-actions';
 import { annotationPlugin } from '@embedpdf/plugin-annotation';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 
+import type { FormSubmittedEvent } from '../src/contract';
 import { formPlugin } from '../src/form.plugin';
 import { FormToken } from '../src/host-contract';
 
@@ -29,13 +34,13 @@ const fixturePath = resolve(
 );
 
 /**
- * Form submission on a real engine: SubmitForm buttons (and a
- * scripted doc.submitForm) resolve ISO-exact datasets through the form
- * resolver and land in the embedder handler — the sink chain's consent
- * boundary. Nothing auto-networks; without a sink the node blocks with a
- * named diagnostic.
+ * Form submission on a real engine: SubmitForm buttons (and a scripted
+ * doc.submitForm) resolve ISO-exact datasets through the form resolver, fire
+ * the form's `onSubmitted`, and land in the embedder handler when the app
+ * installed one. Nothing auto-networks; when nobody takes the answers the node
+ * blocks with a named diagnostic.
  */
-async function boot() {
+async function boot(config: ActionsConfig = {}) {
   const engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
   const kernel = createKernel({
     engine,
@@ -50,6 +55,7 @@ async function boot() {
           utcOffsetMinutes: () => 0,
           randomSeed: () => 7,
         },
+        ...config,
       }),
       annotationPlugin(),
       formPlugin(),
@@ -152,12 +158,78 @@ describe('the Phase-4 submit gate: ISO-exact datasets to the embedder handler', 
     expect(request.entries).toEqual([{ name: 'plain', value: 'visible' }]);
   });
 
-  it('no sink installed: the node blocks with no-submit-sink — nothing ever leaves the viewer', async () => {
+  it('nobody takes it: the node blocks with no-submit-sink — nothing ever leaves the viewer', async () => {
     await using harness = await boot();
     await harness.press('btnParent');
     expect(harness.requests).toHaveLength(0);
     expect(harness.diagnostics.some((diagnostic) => diagnostic.code === 'no-submit-sink')).toBe(
       true,
     );
+  });
+});
+
+describe('onSubmitted', () => {
+  /** The events a listener gets, and what stops it listening. */
+  const listen = (form: Awaited<ReturnType<typeof boot>>['form']) => {
+    const submitted: FormSubmittedEvent[] = [];
+    return { submitted, stop: form.onSubmitted((event) => void submitted.push(event)) };
+  };
+
+  it('gives the answers and what the PDF asks for, from a button and from a script', async () => {
+    await using harness = await boot();
+    const { submitted } = listen(harness.form);
+    await harness.press('btnParent');
+    await harness.press('btnJs');
+    expect(submitted).toEqual([
+      {
+        entries: [
+          { name: 'parent.c1', value: 'child-one' },
+          { name: 'parent.c2', value: 'child-two' },
+        ],
+        url: 'https://home.test/parent',
+        method: 'post',
+        format: 'fdf',
+      },
+      {
+        entries: [{ name: 'plain', value: 'visible' }],
+        url: 'https://home.test/js',
+        method: 'post',
+        format: 'xfdf',
+      },
+    ]);
+    expect(harness.diagnostics.map(({ code }) => code)).not.toContain('no-submit-sink');
+  });
+
+  it('is enough on its own, and nobody took the submit once the last listener left', async () => {
+    await using harness = await boot();
+    const { submitted, stop } = listen(harness.form);
+    await harness.press('btnParent');
+    expect(harness.diagnostics).toEqual([]);
+    stop();
+    await harness.press('btnParent');
+    expect(submitted).toHaveLength(1);
+    expect(harness.diagnostics.map(({ code }) => code)).toEqual(['no-submit-sink']);
+  });
+
+  it('fires as well when the app installed a submit handler, which still gets them', async () => {
+    await using harness = await boot();
+    const { submitted } = listen(harness.form);
+    harness.installHandler();
+    await harness.press('btnParent');
+    expect(submitted).toHaveLength(1);
+    expect(harness.requests).toHaveLength(1);
+    expect(submitted[0]!.entries).toEqual(harness.requests[0]!.entries);
+  });
+
+  it("doesn't fire for a submit the policy refuses", async () => {
+    await using harness = await boot({ policy: { 'submit-form': { user: 'block' } } });
+    const { submitted } = listen(harness.form);
+    const statuses: string[] = [];
+    harness.actions.onExecuted(({ result }) =>
+      statuses.push(...result.nodes.map(({ status }) => status)),
+    );
+    await harness.press('btnParent');
+    expect(submitted).toEqual([]);
+    expect(statuses).toEqual(['blocked']);
   });
 });

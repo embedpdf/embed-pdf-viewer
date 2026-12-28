@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { useActionsUiAdapter } from '@embedpdf/svelte/actions';
-  import { toast } from './toast';
+  import { Viewer } from '@embedpdf/svelte/runtime';
+  import { engine, plugins } from './pdf';
+  import MessageDialog from './MessageDialog.svelte';
 
-  useActionsUiAdapter({
-    openUri: (uri) => {
-      if (confirm(`Open ${uri}?`)) window.open(uri, '_blank', 'noopener');
-    },
-    alert: (message) => toast(message),
-  });
+  let messages = $state<string[]>([]);
 </script>
 
-<!-- your viewer -->
+<Viewer {engine} {plugins} alert={(message) => messages.push(message)}>
+  <!-- your pages -->
+</Viewer>
+{#if messages.length > 0}
+  <MessageDialog message={messages[0]!} onclose={() => messages.shift()} />
+{/if}

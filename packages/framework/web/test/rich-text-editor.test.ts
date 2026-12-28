@@ -379,6 +379,15 @@ function host(): RichTextEditorHost & {
 describe('attachRichTextEditor', () => {
   const initial: RichTextEditorDocument = { paragraphs: [{ runs: [{ text: 'hello' }] }] };
 
+  it('excludes the text from scroll anchoring only while the editor is attached', () => {
+    const element = fakeEditor().el as unknown as HTMLElement;
+    element.style.overflowAnchor = 'auto';
+    const binding = attachRichTextEditor(element, host(), { document: initial, scale: 1 });
+    expect(element.style.overflowAnchor).toBe('none');
+    binding.detach();
+    expect(element.style.overflowAnchor).toBe('auto');
+  });
+
   it('refreshes body and run faces after fonts load without replacing text or composition', () => {
     let loaded = false;
     const {

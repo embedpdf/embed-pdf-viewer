@@ -1,12 +1,7 @@
 <!-- The rules for websites, changed while the app runs, and what happens when the link runs. -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import {
-  useActions,
-  useActionsEvent,
-  useActionsSettings,
-  useActionsUiAdapter,
-} from '@embedpdf/vue/actions';
+import { onMounted } from 'vue';
+import { useActions, useActionsEvent, useActionsSettings } from '@embedpdf/vue/actions';
 import type {
   ActionContext,
   ActionOrigin,
@@ -50,20 +45,16 @@ const STARTS: ReadonlyArray<{ label: string; context: ActionContext }> = [
     },
   },
 ];
-const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
+const RULES: readonly ActionPolicyDecision[] = ['allow', 'report', 'block'];
+
+defineProps<{ log: string[] }>();
+const emit = defineEmits<{ note: [line: string] }>();
 
 const actions = useActions();
 const rules = useActionsSettings((settings) => settings.policy.uri);
-const log = ref<string[]>([]);
-const note = (line: string) => {
-  log.value = [line, ...log.value].slice(0, 6);
-};
-
-// Instead of opening a tab, the adapter notes the website it was given.
-useActionsUiAdapter({ openUri: (uri) => note(`Your adapter got ${uri}`) });
 useActionsEvent(
   (capability) => capability.onDiagnosticReported,
-  ({ code, action }) => note(`The ${action} action was not run: ${code}`),
+  ({ code, action }) => emit('note', `The ${action} action was not run: ${code}`),
 );
 
 const run = (context: ActionContext) => actions.execute(websiteLink, context);

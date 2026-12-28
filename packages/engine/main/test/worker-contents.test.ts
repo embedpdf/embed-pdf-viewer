@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
 import { standardFontProgram } from '@embedpdf/core-fonts';
@@ -35,5 +36,12 @@ describe.each(['embedpdf-worker.js', 'inline-transport.js'])('workers/%s', (file
 
   it(`takes at most ${GZIP_LIMIT_BYTES} bytes gzipped`, () => {
     expect(gzipSync(code, { level: 9 }).byteLength).toBeLessThanOrEqual(GZIP_LIMIT_BYTES);
+  });
+});
+
+describe.each(['embedpdf-worker.js', 'encoder-worker.js'])('workers/%s', (file) => {
+  it('parses as a classic script, as it starts from a blob: URL', () => {
+    const code = readFileSync(resolve(root, 'workers', file), 'utf8');
+    expect(() => new Script(code)).not.toThrow();
   });
 });

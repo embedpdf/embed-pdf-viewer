@@ -22,7 +22,8 @@ export class StampLibraries {
   protected readonly stamp = inject(EpdfStamp);
 
   constructor() {
-    void restoreStampLibraries(this.stamp, store); // import every stored library
+    // Import every stored library. A browser can refuse its storage.
+    restoreStampLibraries(this.stamp, store).catch((error) => console.warn(error));
     const stop = persistStampLibraries(this.stamp, store, { except: ['embedpdf-standard'] });
     inject(DestroyRef).onDestroy(stop);
   }

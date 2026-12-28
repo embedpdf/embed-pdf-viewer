@@ -1,16 +1,12 @@
 <!-- The annotations are part of the document: the downloaded PDF has every one. -->
 <script setup lang="ts">
-import { saveFile, useDocument, useDocuments } from '@embedpdf/vue/runtime';
+import { useDocument, useDocuments } from '@embedpdf/vue/runtime';
 import { useInteraction, useInteractionState } from '@embedpdf/vue/interaction';
 
 const documents = useDocuments();
 const interaction = useInteraction();
 const { activeToolId } = useInteractionState();
 const { hasUnsavedChanges } = useDocument();
-
-async function download() {
-  saveFile(await documents.download(), 'annotated.pdf');
-}
 </script>
 
 <template>
@@ -23,7 +19,7 @@ async function download() {
     >
       Pen
     </button>
-    <button type="button" class="button" @click="download">Download the PDF</button>
+    <button type="button" class="button" @click="documents.save()">Download the PDF</button>
     <span class="spacer" />
     <output class="readout">{{ hasUnsavedChanges ? 'Unsaved changes' : 'All saved' }}</output>
   </div>

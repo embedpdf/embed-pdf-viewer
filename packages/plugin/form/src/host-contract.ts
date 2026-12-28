@@ -17,12 +17,15 @@ import type {
 import type {
   ActionContext,
   ActionDiagnostic,
-  ActionOrigin,
   ActionSubmitRequest,
   PdfAnnotationEventKind,
   SubmitIntent,
 } from '@embedpdf/plugin-actions/contract';
-import type { FormCommitSinkResult } from '@embedpdf/plugin-actions/contract/host';
+import type {
+  FormCommitSinkResult,
+  FormFocusRules,
+  StartedBy,
+} from '@embedpdf/plugin-actions/contract/host';
 import type { FontCss } from '@embedpdf/plugin-fonts/contract';
 import type { AppearancePicture } from '@embedpdf/plugin-render/contract/host';
 
@@ -171,11 +174,14 @@ export interface FormHostCapability extends FormCapability {
     widget: AnnotationRef,
     event: PdfAnnotationEventKind,
   ): void;
-  /** Run a ResetForm action: reset the fields it names (or all but them), then recalculate. */
+  /**
+   * Run a ResetForm action: reset the fields it names (or all but them), then recalculate. What the
+   * calculations ask for counts for `actionContext`.
+   */
   resetFormAction(
     fields: PdfActionTargetRef[] | null,
     exclude: boolean,
-    origin?: ActionOrigin,
+    actionContext: ActionContext,
   ): Promise<FormCommitResult>;
   /** The fields a SubmitForm action sends: the form as the user sees it, once every fill on its way is answered. */
   resolveSubmitDataset(
@@ -187,8 +193,19 @@ export interface FormHostCapability extends FormCapability {
    * Write what a document script changed in the fields, with the calculations a value causes,
    * as one change: shown at once, sent once the script's transaction ends. Never rejects; a
    * change it can't stage reports why, and the engine's refusal comes through the change queue.
+   * What the calculations ask for counts for what started the script.
    */
-  commitScriptFormEffects(effects: FormEffect[]): Promise<FormCommitSinkResult>;
+  commitScriptFormEffects(
+    effects: FormEffect[],
+    startedBy: StartedBy,
+  ): Promise<FormCommitSinkResult>;
+  /**
+   * `focus()` for a script (`field.setFocus()`): the focus and blur scripts of the boxes the
+   * cursor moves between then count for what started it. `false` too for a document that opens
+   * once the app or the user chose a page, and for a field out of view that `rules` keep there:
+   * the view and the cursor stay.
+   */
+  focusForScript(field: FormFieldRef, startedBy: StartedBy, rules: FormFocusRules): boolean;
   /**
    * The text someone is typing in a field, before it's written (write/typing.ts): a keystroke
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape

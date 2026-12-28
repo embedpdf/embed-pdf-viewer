@@ -5,20 +5,20 @@
  * `doc.pages.assemble`; extract goes with `documents.download` and `doc.download`, so `readOnly`
  * keeps it. And the page menu, which each thumbnail opens, holds them.
  */
-import { createKernel, toPageRef, type Engine, type Kernel } from '@embedpdf/core';
+import {
+  createKernel,
+  toPageRef,
+  type Engine,
+  type Kernel,
+  type SaveFileContext,
+} from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
 import { CHANGE_FIXTURE_PDF, OUTLINE_FIXTURE_PDF } from '@embedpdf/engine-core/conformance';
 import { commandsPlugin } from '@embedpdf/plugin-commands';
 import { CommandsToken } from '@embedpdf/plugin-commands/contract/host';
 import { historyPlugin, HistoryToken } from '@embedpdf/plugin-history';
 import { pageEditPlugin, PageEditToken } from '@embedpdf/plugin-page-edit';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-
-const saved = vi.hoisted(() => [] as { bytes: Uint8Array; name: string; type?: string }[]);
-vi.mock('@embedpdf/web', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@embedpdf/web')>()),
-  saveFile: (bytes: Uint8Array, name: string, type?: string) => saved.push({ bytes, name, type }),
-}));
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { DEFAULT_LAYOUT } from '../../../chrome/src/config/chrome';
 import { defaultCommands } from '../../../chrome/src/config/commands';
@@ -41,6 +41,7 @@ async function viewerWith(
   options: { features?: Features; readOnly?: boolean; scope?: readonly string[] } = {},
 ) {
   const { disabledCategories, disabledCommands } = disabledSettingsOf(options);
+  const saved: { file: File; context: SaveFileContext }[] = [];
   const kernel = createKernel({
     engine,
     plugins: [
@@ -48,6 +49,7 @@ async function viewerWith(
       historyPlugin(),
       commandsPlugin({ commands: pageCommands, disabledCategories, disabledCommands }),
     ],
+    settings: { saveFile: (file, context) => saved.push({ file, context }) },
   });
   await kernel.documents.open(
     { kind: 'bytes', id: `pages-${Math.random()}`, bytes: CHANGE_FIXTURE_PDF.slice() },
@@ -55,6 +57,7 @@ async function viewerWith(
   );
   return {
     kernel,
+    saved,
     commands: kernel.capability(CommandsToken),
     pageEdit: kernel.capability(PageEditToken),
     history: kernel.capability(HistoryToken),
@@ -136,13 +139,17 @@ describe('the page commands', () => {
   });
 
   it('extract the selection as a PDF named after the document', async () => {
-    const { kernel, commands, pageEdit } = await viewerWith();
-    saved.length = 0;
+    const { kernel, saved, commands, pageEdit } = await viewerWith();
     pageEdit.select([SECOND]);
     await commands.execute('page:extract');
     expect(saved).toHaveLength(1);
-    expect(saved[0]).toMatchObject({ name: 'Report-pages.pdf', type: 'application/pdf' });
-    expect(new TextDecoder().decode(saved[0]!.bytes.slice(0, 5))).toBe('%PDF-');
+    const { file, context } = saved[0]!;
+    expect(file).toMatchObject({ name: 'Report-pages.pdf', type: 'application/pdf' });
+    expect(await file.slice(0, 5).text()).toBe('%PDF-');
+    expect(context).toEqual({
+      kind: 'pages',
+      documentId: kernel.documents.getActiveId(),
+    });
     expect(orderOf(kernel)).toEqual([3, 4]);
     await kernel.destroy();
   });

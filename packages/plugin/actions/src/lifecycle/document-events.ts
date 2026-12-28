@@ -21,14 +21,16 @@ import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
 import type { ActionsServices } from '../services';
 import type { ActionsOpenSequence } from './open-sequence';
+import { originOfRequest } from './opening';
 
 export function createDocumentEvents(
   services: Pick<
     ActionsServices,
     | 'events'
+    | 'policy'
     | 'catalog'
     | 'queue'
-    | 'ports'
+    | 'ui'
     | 'authority'
     | 'documentPrint'
     | 'printLatch'
@@ -40,9 +42,10 @@ export function createDocumentEvents(
   { runAndEmit }: DispatchCore,
 ) {
   const { reportDiagnostic } = services.events;
+  const { permits } = services.policy;
   const { readDocumentActions, DOC_EVENT_TREES } = services.catalog;
   const { enqueue, budget } = services.queue;
-  const ports = services.ports.slots;
+  const { ui } = services;
   const { allowsPrint } = services.authority;
   const { documentPrint } = services;
   const printLatch = services.printLatch;
@@ -94,14 +97,16 @@ export function createDocumentEvents(
    * (including `runDocumentVerb('print')`'s body) a nested request is
    * suppressed with `reentrant-print`.
    *
-   * With the kernel's print, a user's request starts `documents.print()` and
+   * With the kernel's print, a request starts `documents.print()` and
    * returns: the kernel runs /WP and /DP around the dialog through this
    * plugin's `aroundPrint` wrap, a `runDocumentVerb('print')` that waits for
-   * the current queue operation, so it is never awaited here. A hover or
-   * lifecycle request never opens the dialog.
+   * the current queue operation, so it is never awaited here. The runner
+   * applied the `print` rule to the verb; a script's request (`uiContext`)
+   * meets it here.
    *
-   * Without a printer: /WP → `ports.uiAdapter.print` exactly once → /DP,
-   * with the latch reset in `finally`. An adapter throw skips /DP (the latch
+   * Without a printer: /WP → the UI adapter's `print` exactly once → /DP,
+   * with the latch reset in `finally`. The adapter gets every script's
+   * request and decides for itself. An adapter throw skips /DP (the latch
    * still resets). /DP fires when the adapter call returns, since a browser
    * cannot observe dialog completion.
    */
@@ -122,9 +127,8 @@ export function createDocumentEvents(
       return { status: 'blocked', detail: 'doc.print is not allowed' };
     }
     if (documentPrint.available()) {
-      if (uiContext && uiContext.origin !== 'user') {
-        diagnose({ code: 'blocked', message: `print: a ${uiContext.origin} request never prints` });
-        return { status: 'blocked', detail: `${uiContext.origin} print request` };
+      if (uiContext && !permits('print', originOfRequest(uiContext), diagnose)) {
+        return { status: 'blocked' };
       }
       documentPrint.start().catch((error: unknown) =>
         diagnose({
@@ -134,17 +138,17 @@ export function createDocumentEvents(
       );
       return { status: 'executed' };
     }
-    if (!ports.uiAdapter) {
+    if (!ui.adapterWith('print')) {
       diagnose({ code: 'no-adapter', message: 'print: no UI adapter installed' });
       return { status: 'no-executor', detail: 'no UI adapter installed' };
     }
     printLatch.active = true;
     try {
       await runDocEventTreeSafe('will-print', diagnose);
-      const adapter = ports.uiAdapter;
+      const adapter = ui.adapterWith('print');
       if (!adapter) return { status: 'no-executor', detail: 'UI adapter uninstalled mid-print' };
-      if (uiContext) adapter.print(uiContext);
-      else adapter.print();
+      if (uiContext) adapter.print?.(uiContext);
+      else adapter.print?.();
       await runDocEventTreeSafe('did-print', diagnose);
       return { status: 'executed' };
     } finally {
@@ -152,9 +156,36 @@ export function createDocumentEvents(
     }
   };
 
+  /** One queue operation of a save, with one script budget for all it runs. */
+  const inSaveTurn = <T>(
+    body: (diagnose: (diagnostic: ActionDiagnostic) => void) => Promise<T>,
+  ): Promise<T> =>
+    enqueue(() => {
+      budget.scriptNodes = 0;
+      return body((diagnostic) => reportDiagnostic(diagnostic, { source: { kind: 'document' } }));
+    });
+
+  /**
+   * The two halves of a save (`documents.save()`), each a queue operation of its own: /WS with
+   * the read, so what it changes is in the bytes, and /DS once the file is saved. What saves the
+   * file runs between them, outside the queue: the document's links and buttons work while a
+   * large file uploads, and the app may read the document again.
+   */
+  const readForSave = <T>(read: () => Promise<T>): Promise<T> =>
+    inSaveTurn(async (diagnose) => {
+      await runDocEventTreeSafe('will-save', diagnose);
+      return read();
+    });
+  const didSave = (): Promise<void> =>
+    inSaveTurn(async (diagnose) => {
+      await runDocEventTreeSafe('did-save', diagnose);
+    });
+
   return {
     runDocumentEventOp,
     firePrintThroughAdapter,
+    readForSave,
+    didSave,
     api: {
       runDocumentVerb: <T>(
         verb: 'save' | 'print',

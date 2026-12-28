@@ -10,6 +10,7 @@ import type {
   SettingsApi,
 } from '@embedpdf/core';
 import { Viewer } from '../src/runtime';
+import type { ViewerProps } from '../src/runtime';
 
 /**
  * A document plugin with a small state, its declaration, its settings, and a
@@ -100,7 +101,7 @@ const handleFor = (id: string) =>
     close: () => Promise.resolve(),
   }) as unknown as DocumentHandle;
 
-const counterEngine = {
+export const counterEngine = {
   open: (input: { id?: string }) => Promise.resolve(handleFor(input.id ?? 'doc')),
   destroy: () => Promise.resolve(),
 } as unknown as Engine;
@@ -116,10 +117,11 @@ export async function viewerWith(
   plugins: AnyPlugin[],
   children: React.ReactNode,
   engine: Engine = counterEngine,
+  props: Partial<ViewerProps> = {},
 ) {
   let kernel: Kernel | null = null;
-  const element = (content: React.ReactNode) => (
-    <Viewer engine={engine} plugins={plugins} onReady={(ready) => (kernel = ready)}>
+  const element = (content: React.ReactNode, given = props) => (
+    <Viewer engine={engine} plugins={plugins} onReady={(ready) => (kernel = ready)} {...given}>
       <div data-testid="mounted">{content}</div>
     </Viewer>
   );
@@ -127,6 +129,7 @@ export async function viewerWith(
   await waitFor(() => getByTestId('mounted'));
   return {
     kernel: kernel as unknown as Kernel,
-    rerender: (content: React.ReactNode) => rerender(element(content)),
+    rerender: (content: React.ReactNode, given?: Partial<ViewerProps>) =>
+      rerender(element(content, given)),
   };
 }

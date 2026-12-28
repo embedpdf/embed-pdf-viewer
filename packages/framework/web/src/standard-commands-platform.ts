@@ -1,11 +1,9 @@
 /**
- * The browser's part of the command lists that reach it: the selection's
- * (`createSelectionCommands`), the snapshot's (`createRenderCommands`) and
- * the document's (`createDocumentCommands`). Each takes the members it needs:
- * copying the selected text or the snapshot's picture, and handing the user a
- * file as a download. Every framework adapter builds its lists, and so its
- * `standardCommands`, from this one object. Printing is the kernel's, with
- * `browserPrinter()`.
+ * The browser's part of the command lists that reach it: copying the selected
+ * text (`createSelectionCommands`) and the snapshot's picture
+ * (`createRenderCommands`). Every framework adapter builds its lists, and so
+ * its `standardCommands`, with these. Saving and printing are the kernel's,
+ * with `browserPlatform()` and `browserPrinter()`.
  */
 import { copyImage, copySelection } from './clipboard';
 import { saveFile } from './file-picker';
@@ -14,6 +12,10 @@ import { saveFile } from './file-picker';
 export interface StandardCommandsBrowser {
   copySelection: typeof copySelection;
   copyImage: typeof copyImage;
+  /**
+   * A file as a browser download, for a kernel made without a `platform`. A list made with it
+   * saves its own way, past the viewer's `saveFile`.
+   */
   saveFile(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
 }
 

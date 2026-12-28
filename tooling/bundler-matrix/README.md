@@ -57,11 +57,11 @@ the app's origin is a failure of the delivery model, whatever else passed.
 ## Dev servers
 
 A variant with `dev` in place of `script` runs the app's dev server, not a
-build: `angular+serve` (`ng serve`) and `vite+dev`. Both prebundle packages
-with Vite's optimizer, which up to Vite 7 moves a package into a cache folder
-and leaves its worker files and `embedpdf.wasm` behind. The engine has to see
-that and start from `blob:` workers and its dev copy of the WebAssembly
-(`@embedpdf/engine/dev-wasm`).
+build: `angular+serve` (`ng serve`), `vite+dev` and `next-16-turbopack+dev`.
+The first two prebundle packages with Vite's optimizer, which up to Vite 7
+moves a package into a cache folder and leaves its worker files and
+`embedpdf.wasm` behind. The engine has to see that and start from `blob:`
+workers and its dev copy of the WebAssembly (`@embedpdf/engine/dev-wasm`).
 
 A dev server prebundles only what comes from `node_modules`, and inside this
 workspace the packages are links with the workspace `package.json`. So a dev
@@ -80,6 +80,25 @@ A dev row has no policy (a dev server adds scripts of its own to the page),
 and no sizes. `wasm delivery` reads `inline chunk` where the engine started
 from its dev copy and `file in node_modules` where the dev server served the
 file, as Vite 8 does.
+
+## The native package
+
+The engine has a native package per platform for Node, and a bundler that builds
+for a server can reach it. Next.js builds a client component for the server
+too, so its Turbopack build follows the engine's Node entry, and one `require`
+of a `.node` file that Turbopack recognizes fails the build and `next dev`.
+
+`"native": true` in a `matrix.json` entry marks a row that tests this: the
+`next-16-turbopack` rows. Their page imports the engine statically, as an app
+does. Such a row only means something with the native package in place, so the
+runner stops when its files are missing (`native-package.mjs`), and a dev row
+installs its pack too. Fetch the files for your platform with:
+
+```sh
+pnpm --filter @embedpdf/engine-runtime fetch:payload darwin-arm64
+```
+
+The `next-turbopack` and `next-webpack` rows stay on Next 15.
 
 ## The strict policy
 

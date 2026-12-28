@@ -56,6 +56,25 @@ export type {
   ViewerSync,
 } from '@embedpdf/viewer-chrome';
 
+// Links, saving, a PDF's messages and printing: what the `openUri`, `saveFile`, `alert` and `printer`
+// configs take, and the viewer's own way to do each (a new tab, a download, the browser's print
+// dialog), for what yours leaves to it. The browser's `alert()` needs no import.
+export { browserPrinter, openExternalUri, saveFile } from '@embedpdf/viewer-chrome';
+export type {
+  Alert,
+  AlertContext,
+  AppContext,
+  HostPrinter,
+  OpenUri,
+  PrintSheet,
+  SaveFile,
+  SaveFileContext,
+  SaveFileKind,
+  SaveFileResult,
+  SaveOptions,
+  StagedPrint,
+} from '@embedpdf/viewer-chrome';
+
 // The drive door: `el.viewer` speaks these tokens (the public capability
 // lenses). This re-export list is the CDN's public-API act — see the chrome's
 // index for the curation rule.

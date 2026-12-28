@@ -6,7 +6,6 @@
   import { actionsPlugin } from '@embedpdf/svelte/actions';
   import { LinkLayer, linkPlugin } from '@embedpdf/svelte/link';
   import { cloudEngine } from '@cloudpdf/engine';
-  import BrowserActions from './BrowserActions.svelte';
 
   import '../basic.css';
 
@@ -28,7 +27,6 @@
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <BrowserActions />
     <p class="hint">
       Every blue label is a link. Click one, or press Tab to reach it and Enter to follow it.
     </p>

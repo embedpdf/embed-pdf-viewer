@@ -1,10 +1,15 @@
 /**
  * @embedpdf/plugin-actions/contract/host: the host lens, what sibling
  * plugins (stage, annotation, link, form) need to register commit sinks,
- * the submit resolver, script realms and the page-state report. Same
- * runtime token as the public one, typed wider.
+ * the submit resolver and announcer, the page navigator, script realms and
+ * the page-state report. Same runtime token as the public one, typed wider.
  */
-import { createHostToken, type DocumentMeta, type Unsubscribe } from '@embedpdf/core';
+import {
+  createHostToken,
+  type DocumentMeta,
+  type OperationOptions,
+  type Unsubscribe,
+} from '@embedpdf/core';
 import type {
   ScriptAnnotEffect,
   ScriptBudget,
@@ -18,15 +23,19 @@ import type {
   FormEffect,
   FormSnapshot,
   PageRef,
+  PdfActionNode,
+  PdfActionType,
 } from '@embedpdf/engine-core/runtime';
 
 import type {
   ActionContext,
   ActionDiagnostic,
+  ActionExecutorResult,
   ActionOrigin,
   ActionsCapability,
-  ActionSource,
   ActionSubmitRequest,
+  ActionTrigger,
+  ActionTriggerResult,
   SubmitIntent,
 } from './contract';
 import { ActionsToken as PublicActionsToken } from './token';
@@ -49,6 +58,44 @@ export interface PageStateReport {
   /** False until layout exists; pre-placement reports are ignored. */
   placed: boolean;
   cause: 'user' | 'programmatic';
+}
+
+// ── who asked ──
+
+/**
+ * What set a script going. What the script asks for (a message, a submit, a print, another page)
+ * counts for it, and so does what the script causes: the calculations after a field it changes,
+ * the focus script of a box it puts the cursor in, the blur script of the box the cursor leaves.
+ */
+export interface StartedBy extends Partial<ActionContext> {
+  readonly origin: ActionOrigin;
+  /**
+   * What it may do with the view and the cursor; left out: move them, as a click does.
+   * `'opening'`: the document opens and says where its view starts, until the app or the user
+   * chose a place. `'stays'`: neither moves, for something that runs by itself while someone may
+   * be reading: the document's own scripts when they start long after it opened, and
+   * calculations that run again.
+   */
+  readonly view?: 'opening' | 'stays';
+}
+
+/** An action's context, with what the action may do with the view. */
+export type HostActionContext = ActionContext & Pick<StartedBy, 'view'>;
+
+/** An executor of a sibling plugin: the Stage's asks what an action may do with the view. */
+export type HostActionExecutor = (
+  node: PdfActionNode,
+  actionContext: HostActionContext,
+) => Promise<ActionExecutorResult> | ActionExecutorResult;
+
+/** Options for `dispatch` from a sibling plugin. */
+export interface DispatchOptions extends OperationOptions {
+  /**
+   * What caused the trigger, when a script did: a focus event the user has no part in. Its
+   * actions then count for that instead of the user, and may do with the view what it may. It
+   * never makes a trigger the user's.
+   */
+  readonly startedBy?: StartedBy;
 }
 
 // ── owner commit sinks ──
@@ -87,14 +134,33 @@ export interface FormCommitSinkResult {
   /** Why the change couldn't be made, when it couldn't. */
   error?: string;
 }
-/** The form plugin's document commit: a script run's form effects, written as one change. */
-export type FormCommitSink = (effects: FormEffect[]) => Promise<FormCommitSinkResult>;
+/**
+ * The form plugin's document commit: a script run's form effects, written as one change.
+ * What the calculations of the change ask for counts for what started the script, so a script a
+ * page started never submits the form as the user.
+ */
+export type FormCommitSink = (
+  effects: FormEffect[],
+  startedBy: StartedBy,
+) => Promise<FormCommitSinkResult>;
+
+/** How a script puts the cursor in a field. */
+export interface FormFocusRules {
+  /**
+   * Whether a field that isn't in view may be brought into it: the `goto` rule. Asked only for
+   * such a field, since a `'report'` rule then says that it stopped the script.
+   */
+  mayMoveView(): boolean;
+}
 
 /**
  * The form plugin's cursor: put it in the field with this full name, as a script's
- * `field.setFocus()` asks. `false` when the form can't (no such field, or one the user can't fill in).
+ * `field.setFocus()` asks. `false` when the cursor stays where it is: no such field, one the user
+ * can't fill in, one out of view that may not be brought into it, or a document that opens while
+ * the app or the user already chose a page. The focus and blur scripts that follow count for what
+ * started the script.
  */
-export type FormFocus = (field: string) => boolean;
+export type FormFocus = (field: string, startedBy: StartedBy, rules: FormFocusRules) => boolean;
 
 /**
  * The form as the user sees it: the form plugin's fields and widgets with this session's pending
@@ -107,22 +173,20 @@ export type FormReader = () => FormSnapshot | null;
  * Which realm produced a script result. `'document'` = this document's own
  * realm: every effect targets the viewer document. `'detached'` = a realm
  * minted for a document that is not displayed (a stamp asset): it has no
- * document surface, so only alerts reach the adapter — print, page
+ * document surface, so only its alerts reach the user — print, page
  * navigation, and submit are suppressed with a diagnostic rather than
  * acting on the wrong document.
  */
 export type ScriptRealmKind = 'document' | 'detached';
 
-/** What a script transaction surfaced besides document effects. */
-export interface ScriptSurfaceResult {
+/** What a script transaction surfaced besides document effects, and what set the script going. */
+export interface ScriptSurfaceResult extends StartedBy {
   uiEffects: ScriptUiEffect[];
   diagnostics: ScriptDiagnostic[];
   error?: ScriptExecutionError;
-  origin: ActionOrigin;
+  /** `boot`: the document's own scripts, which started with this one. */
   phase: 'boot' | 'user';
   realm: ScriptRealmKind;
-  /** What started the script, when an action did: `onScriptFailed` and diagnostics carry it. */
-  source?: ActionSource;
 }
 
 /** A K/V/C/F transaction's result as the form controller reports it: effects
@@ -182,9 +246,22 @@ export type SubmitResolver = (
   diagnose: (diagnostic: ActionDiagnostic) => void,
 ) => Promise<ActionSubmitRequest>;
 
+/** Tells the form's listeners about a submit. Answers false when nobody listens. */
+export type SubmitAnnouncer = (request: ActionSubmitRequest) => boolean;
+
+/**
+ * Goes to the page a script asks for. Answers false, and stays, when what started the script may
+ * not move the view (its `view`).
+ */
+export type PageNavigator = (pageIndex: number, startedBy: StartedBy) => boolean;
+
 /** The host lens, plugin-to-plugin only: import the token from
  *  `@embedpdf/plugin-actions/contract/host`, never from application code. */
 export interface ActionsHostCapability extends ActionsCapability {
+  /** `dispatch()` for a sibling plugin, which can say that a script caused the trigger. */
+  dispatch(trigger: ActionTrigger, options?: DispatchOptions): Promise<ActionTriggerResult>;
+  /** `registerExecutor()` for a sibling plugin, which also learns what the action may do with the view. */
+  registerExecutor(type: PdfActionType, executor: HostActionExecutor): Unsubscribe;
   /** The annotation plugin's commit sink for script and Hide annotation effects. Identity-safe. */
   registerAnnotCommitSink(sink: AnnotationCommitSink): Unsubscribe;
   /** The form plugin's commit sink for script and Hide form effects. Identity-safe. */
@@ -226,9 +303,14 @@ export interface ActionsHostCapability extends ActionsCapability {
    *  user phase); the one place that split lives. */
   surfaceScriptCommit(
     commit: ScriptCommitSurface,
-    context: { origin: ActionOrigin; realm: ScriptRealmKind; source?: ActionSource },
+    startedBy: StartedBy & { readonly realm: ScriptRealmKind },
   ): void;
-  /** The stage's page-truth report (see {@link PageStateReport}). */
+  /** The Stage, for a script's `this.pageNum = n`. Identity-safe. */
+  registerPageNavigator(navigator: PageNavigator): Unsubscribe;
+  /**
+   * The Stage's page-truth report (see {@link PageStateReport}). The first one starts the
+   * document's opening actions: someone is looking at a page.
+   */
   reportPageState(report: PageStateReport): void;
   /**
    * The form plugin's dataset resolver: both submit sources (action nodes
@@ -237,6 +319,8 @@ export interface ActionsHostCapability extends ActionsCapability {
    * without it every submit blocks with `no-submit-resolver`.
    */
   registerSubmitResolver(resolver: SubmitResolver): Unsubscribe;
+  /** The form plugin's `onSubmitted`, for every submit that has its values. Identity-safe. */
+  registerSubmitAnnouncer(announcer: SubmitAnnouncer): Unsubscribe;
 }
 
 export const ActionsToken = createHostToken<ActionsHostCapability>(PublicActionsToken);

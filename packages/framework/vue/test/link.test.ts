@@ -13,7 +13,8 @@ import { bytesInput, probe, settle, until, viewerWith } from './counter-plugin';
 /**
  * The link layer against a real kernel: the `#link` slot gets the link and the
  * layer's own anchor, and every click follows the link through the plugin,
- * which opens a website through the opener this binding registers.
+ * which opens a website through the opener this binding registers, or with the
+ * viewer's own `openUri`.
  */
 
 const box = { x: 0, y: 0, width: 600, height: 800 };
@@ -78,13 +79,18 @@ const context = makePageContext(
 );
 
 /** The page, once the document is open: a layer renders inside a page. */
-async function mountPage(content: () => VNodeChild) {
+async function mountPage(content: () => VNodeChild, props: Record<string, unknown> = {}) {
   const ready = ref(false);
   const Page = probe(() => {
     providePage(shallowRef(context));
     return () => (ready.value ? content() : null);
   });
-  const viewer = await viewerWith([interactionPlugin(), linkPlugin()], () => h(Page), engine);
+  const viewer = await viewerWith(
+    [interactionPlugin(), linkPlugin()],
+    () => h(Page),
+    engine,
+    props,
+  );
   await viewer.kernel.documents.open(bytesInput('doc'));
   ready.value = true;
   await settle();
@@ -139,6 +145,37 @@ describe('LinkLayer', () => {
     await until(() => document.querySelectorAll('a').length === 2);
     document.querySelector('a')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
     expect(stagePresses).toHaveLength(0);
+  });
+
+  it('with an `openUri`, every way of following a website reaches it, and the browser none', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const openUri = vi.fn();
+    const { wrapper } = await mountPage(() => h(LinkLayer), { openUri });
+    await until(() => document.querySelectorAll('a').length === 2);
+    const [website, script] = Array.from(document.querySelectorAll('a'));
+
+    expect(website!.hasAttribute('href')).toBe(false);
+    expect(website!.title).toBe('https://example.com/');
+    for (const keys of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }]) {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, ...keys });
+      // `false`: the browser does nothing with the click itself.
+      expect(website!.dispatchEvent(click)).toBe(false);
+    }
+    website!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(openUri.mock.calls).toEqual(
+      Array.from({ length: 5 }, () => ['https://example.com/', { documentId: 'doc' }]),
+    );
+    script!.click();
+    expect(openUri).toHaveBeenCalledTimes(5);
+
+    // Taken away while the viewer runs, the link is the browser's again.
+    await wrapper.setProps({ openUri: undefined });
+    await settle();
+    expect(website!.getAttribute('href')).toBe('https://example.com/');
+    expect(open).not.toHaveBeenCalled();
+    website!.click();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(openUri).toHaveBeenCalledTimes(5);
   });
 
   it('opens a website from code while a component uses useLink()', async () => {

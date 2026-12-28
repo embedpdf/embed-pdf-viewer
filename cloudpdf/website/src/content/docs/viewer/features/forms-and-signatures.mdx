@@ -34,6 +34,21 @@ forms](/docs/headless/forms#methods) for every method.
 > **Try it:** the name and email came from `importValues()` as the form opened. Pick a plan and
 > tick the terms: the values under the viewer follow.
 
+## Get the answers when people submit
+
+A PDF form can have a Submit button. The viewer sends nothing by itself. It gives your app the
+answers, and you decide where they go. Listen on each document as it opens:
+
+```js
+viewer.documents.onOpened(({ documentId }) => {
+  const form = viewer.forDocument(documentId).get('form');
+  form.onSubmitted(({ entries }) => sendAnswers(entries)); // to your own server
+});
+```
+
+The event also carries the address the PDF names, `url`. Whoever made the PDF wrote it, so don't send
+the answers there without checking it. See [Submit a form](/docs/headless/forms#submit-a-form).
+
 ## Take people to a field
 
 Tab and Shift+Tab move through the fields in the document's order, from page to page, and the view

@@ -3,11 +3,18 @@
  * The clipboard wiring: a selection the user may not copy is refused on Ctrl/Cmd+C and on a
  * copy, and said so (against a fake document); with an element as its target, it takes keys
  * and copies only while focus is inside that element, Edit → Copy's at the body included, and
- * reads the DOM selection from the element's root (against happy-dom).
+ * reads the DOM selection from the element's root (against happy-dom). Where the Clipboard API is
+ * missing or refuses, text is copied through a copy event of the page's own, which no other
+ * listener answers.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { copyImage, wireSelectionClipboard, type ClipboardSelectionSource } from '../src/clipboard';
+import {
+  copyImage,
+  copySelection,
+  wireSelectionClipboard,
+  type ClipboardSelectionSource,
+} from '../src/clipboard';
 
 /** A document stand-in that dispatches to its listeners by type. */
 function fakeDocument() {
@@ -271,6 +278,93 @@ describe('wireSelectionClipboard with an element as target', () => {
     pressCopy(shadow.getElementById('pages')!);
     await settle();
     expect(writeText).toHaveBeenCalledWith('selected text');
+  });
+});
+
+describe('copySelection', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(document, 'execCommand');
+  });
+
+  const selected = { readText: async () => 'selected text' };
+  const refusal = new DOMException('Write permission denied.', 'NotAllowedError');
+  const refusing = { writeText: vi.fn(() => Promise.reject(refusal)) };
+
+  /**
+   * The browser's `execCommand('copy')`: a copy event at the body, whose data becomes the
+   * clipboard's when the event is prevented. `clipboard.text` is what was written.
+   */
+  function browserCopy({ allowed = true } = {}) {
+    const clipboard: { text: string | null } = { text: null };
+    const execCommand = vi.fn((command: string) => {
+      if (command !== 'copy' || !allowed) return false;
+      const data = new Map<string, string>();
+      const event = new Event('copy', { bubbles: true, cancelable: true, composed: true });
+      const clipboardData = { setData: (type: string, text: string) => data.set(type, text) };
+      Object.defineProperty(event, 'clipboardData', { value: clipboardData });
+      document.body.dispatchEvent(event);
+      if (event.defaultPrevented) clipboard.text = data.get('text/plain') ?? '';
+      return true;
+    });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    return { clipboard, execCommand };
+  }
+
+  it('writes through the Clipboard API, and starts no copy event when that works', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const { execCommand } = browserCopy();
+    await expect(copySelection(selected)).resolves.toBe('selected text');
+    expect(writeText).toHaveBeenCalledWith('selected text');
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is missing, as on a page over plain http', undefined],
+    ['refuses, as in a frame without the permission', refusing],
+  ])('copies through a copy event when the Clipboard API %s', async (_case, api) => {
+    vi.stubGlobal('navigator', { clipboard: api });
+    const { clipboard } = browserCopy();
+    await expect(copySelection(selected)).resolves.toBe('selected text');
+    expect(clipboard.text).toBe('selected text');
+  });
+
+  it('answers that copy event itself, and leaves the next one to the page', async () => {
+    vi.stubGlobal('navigator', { clipboard: undefined });
+    const { clipboard } = browserCopy();
+    const page = vi.fn();
+    document.addEventListener('copy', page, { capture: true });
+    // Another viewer's selection, waiting for a copy at the body.
+    const other = committedSelection();
+    vi.mocked(other.selection.readText).mockResolvedValue('other text');
+    const unwire = wireSelectionClipboard(other.selection);
+    await other.commit();
+
+    await copySelection(selected);
+    expect(clipboard.text).toBe('selected text');
+    expect(page).not.toHaveBeenCalled();
+
+    copyFrom(document.body);
+    expect(page).toHaveBeenCalledTimes(1);
+    unwire();
+    document.removeEventListener('copy', page, { capture: true });
+  });
+
+  it('writes nothing for an empty selection', async () => {
+    vi.stubGlobal('navigator', { clipboard: undefined });
+    const { execCommand } = browserCopy();
+    await expect(copySelection({ readText: async () => '' })).resolves.toBe('');
+    expect(execCommand).not.toHaveBeenCalled();
+  });
+
+  it('rejects when the browser refuses both ways', async () => {
+    const { clipboard } = browserCopy({ allowed: false });
+    vi.stubGlobal('navigator', { clipboard: refusing });
+    await expect(copySelection(selected)).rejects.toBe(refusal);
+    vi.stubGlobal('navigator', { clipboard: undefined });
+    await expect(copySelection(selected)).rejects.toMatchObject({ name: 'NotAllowedError' });
+    expect(clipboard.text).toBeNull();
   });
 });
 

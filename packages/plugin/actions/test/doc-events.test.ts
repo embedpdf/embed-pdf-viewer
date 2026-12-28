@@ -139,7 +139,7 @@ function docHarness(options: {
   });
   const diagnostics: ActionDiagnosticReportedEvent[] = [];
   capability.onDiagnosticReported((diagnostic) => diagnostics.push(diagnostic));
-  return { capability, log, diagnostics, readCallCount: () => readCalls };
+  return { ctx, capability, log, diagnostics, readCallCount: () => readCalls };
 }
 
 describe('document lifecycle events (/WC, /WS, /DS, /WP, /DP)', () => {
@@ -337,6 +337,62 @@ describe('document lifecycle events (/WC, /WS, /DS, /WP, /DP)', () => {
     expect(second.status).toBe('executed');
     expect(log).toEqual(['ws']);
     expect(readCallCount()).toBe(2);
+  });
+});
+
+describe('saving the document (documents.save())', () => {
+  const trees = { willSave: tree(script('ws')), didSave: tree(script('ds')) };
+  const read = (log: string[]) => async () => {
+    log.push('read');
+    return new Uint8Array([1]);
+  };
+
+  it('runs /WS with the read, and /DS once the file is saved', async () => {
+    const { ctx, log } = docHarness({ trees });
+    await ctx.save(read(log), async () => void log.push('saved'));
+    expect(log).toEqual(['ws', 'read', 'saved', 'ds']);
+  });
+
+  it('lets a link of the document work while the file is on its way', async () => {
+    const { ctx, capability, log } = docHarness({ trees });
+    let uploaded!: () => void;
+    const upload = new Promise<void>((resolve) => (uploaded = resolve));
+    const saving = ctx.save(read(log), () => upload);
+    await tick();
+
+    // Awaited before the upload ends: with the upload in the queue this would never answer.
+    await capability.execute(tree(script('link')), USER);
+    expect(log).toEqual(['ws', 'read', 'link']);
+    uploaded();
+    await saving;
+    expect(log).toEqual(['ws', 'read', 'link', 'ds']);
+  });
+
+  it('lets the app read the document again while it saves it, and runs /DS once, after', async () => {
+    const { ctx, log } = docHarness({ trees });
+    await ctx.save(read(log), async () => void (await ctx.download(read(log))));
+    expect(log).toEqual(['ws', 'read', 'ws', 'read', 'ds']);
+  });
+
+  it('runs no /DS when the save failed', async () => {
+    const { ctx, log } = docHarness({ trees });
+    await expect(ctx.save(read(log), () => Promise.reject(new Error('offline')))).rejects.toThrow(
+      'offline',
+    );
+    expect(log).toEqual(['ws', 'read']);
+  });
+
+  it('saves though /WS and /DS fail', async () => {
+    const { ctx, capability, log } = docHarness({ trees });
+    capability.registerExecutor('javascript', () => ({ status: 'failed', error: 'broke' }));
+    await ctx.save(read(log), async () => void log.push('saved'));
+    expect(log).toEqual(['read', 'saved']);
+  });
+
+  it('a download still runs both around its read', async () => {
+    const { ctx, log } = docHarness({ trees });
+    await ctx.download(read(log));
+    expect(log).toEqual(['ws', 'read', 'ds']);
   });
 });
 

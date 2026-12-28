@@ -14,14 +14,28 @@
 import { createEventHook, type EventHook } from './event-hook';
 import { hasOwn, isPlainObject, sameValue } from './same-value';
 
-/** A change to one setting: plain objects go deeper, arrays and functions are given whole. */
-type DeepPartialValue<V> = V extends readonly unknown[] | ((...args: never[]) => unknown)
+type AnyFunction = (...args: never[]) => unknown;
+
+/** Whether an object has a function of its own, as a printer or a signing key does. */
+type HasFunction<V> = true extends {
+  [K in keyof V]-?: NonNullable<V[K]> extends AnyFunction ? true : false;
+}[keyof V]
+  ? true
+  : false;
+
+/**
+ * A change to one setting: plain objects go deeper. Arrays and functions are given whole, and so
+ * is an object with a function of its own: half a printer can't print.
+ */
+type DeepPartialValue<V> = V extends readonly unknown[] | AnyFunction
   ? V
   : V extends object
-    ? DeepPartial<V>
+    ? HasFunction<V> extends true
+      ? V
+      : DeepPartial<V>
     : V;
 
-/** Every field optional, down through the plain objects. */
+/** Every field optional, down through the plain objects that hold no function. */
 export type DeepPartial<T> = { readonly [K in keyof T]?: DeepPartialValue<T[K]> };
 
 /** A setting's name, or its path inside a group of settings: `'identity'`, `'snapshot.box'`. */
@@ -53,7 +67,8 @@ export interface SettingsDeclaration<T> {
   /**
    * Settings that are one value each, such as a person or a box's colors, by name or by their
    * path inside a group (`'snapshot.box'`): a change replaces them whole instead of merging into
-   * them, and what it leaves out takes its default, so nothing of the previous value stays.
+   * them, and what it leaves out takes its default, so nothing of the previous value stays. Name
+   * every setting that is an object with a function of its own here: its type takes it whole only.
    */
   readonly whole?: readonly SettingPath<T>[];
 }

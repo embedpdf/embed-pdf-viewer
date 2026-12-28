@@ -210,7 +210,7 @@ export function createArrival(
       },
       nextPage: (options) => whenPlaced(placement, options, (go) => step(1, go)),
       previousPage: (options) => whenPlaced(placement, options, (go) => step(-1, go)),
-      resetView,
+      resetView: () => whenPlaced(placement, undefined, resetView),
     } satisfies Partial<StageHostCapability>,
   };
 }

@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Viewer, DocumentGate, usePageList } from '@embedpdf/react/runtime';
 import type { OpenInput, PageDestination, PageInfo } from '@embedpdf/react/runtime';
 import { Stage, stagePlugin, useStage, useStageState } from '@embedpdf/react/stage';
@@ -17,44 +16,37 @@ const welcome = async (): Promise<OpenInput> => {
 };
 // [!/doc-source]
 
-// Destinations as a link, a bookmark or the document's opening view give them.
-const destinationsFor = (pages: readonly PageInfo[]) => {
-  const pageAt = (index: number) => (pages[index] ?? pages[pages.length - 1]).ref;
-  return [
+// A short table of contents. Each entry is a destination, as a bookmark or a link gives one.
+const contentsOf = (pages: readonly PageInfo[]) =>
+  [
+    // The title in the top-left corner, at 100%.
+    { label: 'Title', destination: { kind: 'xyz', page: pages[0].ref, x: 40, y: 120, zoom: 1 } },
+    // The quote, filling the view.
     {
-      label: 'xyz: page 3 at (72, 100), 200%',
-      destination: { kind: 'xyz', page: pageAt(2), x: 72, y: 100, zoom: 2 },
+      label: 'Quote',
+      destination: { kind: 'fitR', page: pages[1].ref, x: 310, y: 473, width: 262, height: 123 },
     },
-    { label: 'fit: all of page 2', destination: { kind: 'fit', page: pageAt(1) } },
-    { label: 'fitH: page 1 from y = 300', destination: { kind: 'fitH', page: pageAt(0), y: 300 } },
-    {
-      label: 'fitR: a box on page 4',
-      destination: { kind: 'fitR', page: pageAt(3), x: 72, y: 420, width: 260, height: 160 },
-    },
+    // The page's full width, from the first row of the timeline.
+    { label: 'Timeline', destination: { kind: 'fitH', page: pages[2].ref, y: 242 } },
+    // The whole page, since it's one diagram.
+    { label: 'Workflows', destination: { kind: 'fit', page: pages[3].ref } },
   ] satisfies { label: string; destination: PageDestination }[];
-};
 
 function Destinations() {
   const stage = useStage();
   const pages = usePageList();
   const { zoomLevel, currentPageIndex } = useStageState();
-  const destinations = destinationsFor(pages);
-
-  // Open where the first destination points.
-  useEffect(() => {
-    if (pages.length > 0) stage.goToDestination(destinationsFor(pages)[0].destination);
-  }, [stage, pages]);
 
   return (
     <div className="toolbar">
-      {destinations.map(({ label, destination }) => (
+      {contentsOf(pages).map(({ label, destination }) => (
         <button
           key={label}
           type="button"
           className="button"
           onClick={() => stage.goToDestination(destination)}
         >
-          {label}
+          {label} <code>{destination.kind}</code>
         </button>
       ))}
       <output className="badge">

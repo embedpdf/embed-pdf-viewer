@@ -3,13 +3,15 @@
   a website gets an `href`, so a middle click, "copy link", the status-bar preview and keyboard
   focus work as in any page. A click or a key follows the link through the plugin's `activate()`,
   so every way of following one fires `onActivated`; the plugin opens websites through the opener
-  this binding registers.
+  this binding registers. When the app opens links itself (`<Viewer openUri>`), no anchor has an
+  `href`, so every way of following one reaches the app's function.
 
   The layer stands down while the active tool doesn't enable `link-nav`: the annotation layer
   owns links then (select, move, resize). While a tool can edit annotations, a link attached to
   another annotation is that annotation's, and its anchor stands down too.
 -->
 <script lang="ts">
+  import { PlatformToken } from '@embedpdf/core';
   import { ActionsToken, createHoverPump } from '@embedpdf/plugin-actions/contract';
   import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
   import { LinkToken, type Link } from '@embedpdf/plugin-link';
@@ -60,6 +62,11 @@
     shallowArray,
   );
   const engaged = useOptionalSelector(LinkHostToken, (lens) => lens.isNavigationEngaged(), false);
+  const appOpensLinks = useOptionalSelector(
+    PlatformToken,
+    (platform) => platform.isReplaced('openUri'),
+    false,
+  );
   // One owner per pixel: while the active tool can edit annotations, a link attached to another
   // annotation belongs to it, and its anchor stands down. Standalone links navigate under any
   // tool that enables `link-nav`.
@@ -122,9 +129,10 @@
         item,
         page.transform,
         (link) => capability.current?.getLabel(link) ?? '',
+        { appOpensLinks: appOpensLinks.current },
       )}
-      <!-- Its box, its label, and a native `href` only for a website with nothing chained after
-           it. -->
+      <!-- Its box, its label, and a native `href` only for a website the browser opens, with
+           nothing chained after it. -->
       <!-- The layer's own anchor; a `link` snippet draws around it. -->
       {#snippet native()}
         <!-- `role` stays: an anchor without `href` (a page destination) has no role of its own. -->

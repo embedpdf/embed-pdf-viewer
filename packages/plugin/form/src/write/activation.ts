@@ -5,14 +5,14 @@
  */
 import { PluginError, type OperationOptions } from '@embedpdf/core';
 import { type AnnotationRef, type FormFieldRef } from '@embedpdf/engine-core/runtime';
-import { ActionsToken, createHoverPump } from '@embedpdf/plugin-actions/contract';
-import type { ActionSource } from '@embedpdf/plugin-actions/contract';
+import { createHoverPump, type ActionSource } from '@embedpdf/plugin-actions/contract';
 
 import type { FormCommitResult, WidgetActivationResult } from '../contract';
 import type { FormHostCapability } from '../host-contract';
 import { fieldForWidget, widgetRowOf } from '../model';
 import { widgetObjectOf } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
+import { THE_USER } from '../services/scripting';
 import type { Fills } from './fill';
 
 export function createActivation(
@@ -20,7 +20,7 @@ export function createActivation(
   services: Pick<FormServices, 'fields' | 'siblings' | 'scripting' | 'cursor'>,
   { fill }: Fills,
 ) {
-  const { fields, scripting, cursor } = services;
+  const { fields, siblings, scripting, cursor } = services;
 
   /** The widget's activation action, from its row in the form. */
   const annotationActivation = async (ref: AnnotationRef) => {
@@ -54,7 +54,7 @@ export function createActivation(
       };
     }
     const { result } = await fill(
-      { ops: [], scripts: { kind: 'activate', field: ref, action }, origin: 'user' },
+      { ops: [], scripts: { kind: 'activate', field: ref, action }, startedBy: THE_USER },
       options,
     );
     return result;
@@ -99,7 +99,7 @@ export function createActivation(
       activateWidget: async (annotationRef, options): Promise<WidgetActivationResult> => {
         const field = fieldForWidget(fields.view(), widgetObjectOf(annotationRef));
         if (!field) throw new PluginError('not-found', 'form', 'no form field owns this widget');
-        const actions = ctx.tryGet(ActionsToken);
+        const actions = siblings.actions();
         if (actions) {
           const result = await ctx.cancellable(
             options?.signal,
@@ -122,8 +122,11 @@ export function createActivation(
         };
       },
       notifyWidgetEvent: (fieldRef, annotationRef, event) => {
-        if (event === 'focus' || event === 'blur') cursor.note(event, fieldRef, annotationRef);
-        const actions = ctx.tryGet(ActionsToken);
+        const startedBy =
+          event === 'focus' || event === 'blur'
+            ? cursor.note(event, fieldRef, annotationRef)
+            : THE_USER;
+        const actions = siblings.actions();
         if (!actions) return;
         const source = widgetSource(fieldRef, annotationRef);
         if (event === 'cursorEnter' || event === 'cursorExit') {
@@ -151,13 +154,16 @@ export function createActivation(
         // rejects, the dispatcher's queue orders them, and results surface
         // through the actions events. The dispatcher also applies the rule
         // that /A shadows the up event (ISO 32000-2 Table 197).
-        void actions.dispatch({
-          type: 'annotation',
-          event,
-          annotation: annotationRef,
-          page: annotationRef.page,
-          source,
-        });
+        void actions.dispatch(
+          {
+            type: 'annotation',
+            event,
+            annotation: annotationRef,
+            page: annotationRef.page,
+            source,
+          },
+          { startedBy },
+        );
       },
     } satisfies Partial<FormHostCapability>,
   };

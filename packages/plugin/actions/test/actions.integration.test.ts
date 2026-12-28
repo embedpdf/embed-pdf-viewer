@@ -47,7 +47,11 @@ describe('plugin-actions integration (real engine)', () => {
 
   beforeAll(async () => {
     engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
-    kernel = createKernel({ engine, plugins: [actionsPlugin()] });
+    kernel = createKernel({
+      engine,
+      plugins: [actionsPlugin()],
+      platform: { addressOf: (uri) => uri, openUri: () => {}, saveFile: () => {} },
+    });
     const bytes = new Uint8Array(await readFile(fixturePath));
     await kernel.documents.open({ kind: 'bytes', id: 'action-payloads', bytes });
     actions = kernel.capability(ActionsToken) as ActionsHostCapability;

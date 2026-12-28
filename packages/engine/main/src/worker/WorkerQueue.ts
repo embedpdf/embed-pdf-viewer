@@ -74,6 +74,19 @@ export interface JobLine extends JobPlace {
 /** Where a document's calls queue: the worker queue, with the facts of the handle they're made through. */
 export interface JobQueue {
   enqueue<R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R>;
+  /**
+   * {@link enqueue} for a job whose answer its caller has to give back
+   * ({@link releaseOf}): an open document, a prepared signing. The call
+   * resolves with what `take` makes of the answer, in the step that finishes
+   * the job, so an abort comes either before it, and the queue gives the
+   * answer back, or after it, and does nothing: the caller has it. That also
+   * holds while a promise `take` returned is still on its way. Hand out this
+   * promise itself: around one that awaits it, an abort could fall in between.
+   */
+  acquire<T>(
+    spec: JobSpec,
+    take: (payload: WorkerResultPayload) => T | PromiseLike<T>,
+  ): AbortablePromise<T>;
 }
 
 interface Job {
@@ -102,14 +115,15 @@ interface Job {
    * when the worker answers that it stopped, the job goes back in line.
    */
   preempted: boolean;
+  /** Throws what the call's `take` throws (see {@link JobQueue.acquire}). */
   resolve: (payload: WorkerResultPayload) => void;
   reject: (err: unknown) => void;
   /**
    * Once true, any subsequent response from the worker is ignored and the
    * caller sees AbortError instead. This makes the abort contract hold
    * even when the host completes the work faster than the abort message
-   * can propagate. A document the worker opened anyway is closed
-   * ({@link WorkerQueue.closeAbandoned}).
+   * can propagate. A document the worker opened anyway is closed, and a
+   * signing it prepared is cancelled ({@link WorkerQueue.giveBack}).
    */
   aborted: boolean;
   abortReason: unknown;
@@ -131,9 +145,9 @@ interface Job {
  *   page it half loaded.
  * - `abort()` before the job is sent removes it: it never reaches the worker.
  *   After, it sends an AbortRequest; the worker rejects when it next checks
- *   its signal, and the caller sees an AbortError either way. An open can't
- *   stop part way: when the worker opened the document anyway, the queue
- *   closes it ({@link closeAbandoned}).
+ *   its signal, and the caller sees an AbortError either way. Opening a
+ *   document and preparing a signing can't stop part way: when the worker did
+ *   it anyway, the queue gives it back ({@link giveBack}).
  */
 export class WorkerQueue implements JobQueue {
   /** Every job not done yet, sent or not, in call order. */
@@ -163,20 +177,32 @@ export class WorkerQueue implements JobQueue {
 
   /** The same queue, every job queued through it carrying `facts` (see `DocumentHandle.with`). */
   withFacts(facts: CallFacts): JobQueue {
-    return { enqueue: (spec) => this.enqueue(spec, facts) };
+    return {
+      enqueue: (spec) => this.enqueue(spec, facts),
+      acquire: (spec, take) => this.acquire(spec, take, facts),
+    };
   }
 
   enqueue<R extends WorkerResultPayload>(
     spec: JobSpec,
     facts: CallFacts = {},
   ): AbortablePromise<R> {
-    return this.enqueueAt(this.jobs.length, spec, facts);
+    return this.enqueueAt(this.jobs.length, spec, (payload) => payload as R, facts);
   }
 
-  /** {@link enqueue}, with the job at `place` in line instead of last. */
-  private enqueueAt<R extends WorkerResultPayload>(
+  acquire<T>(
+    spec: JobSpec,
+    take: (payload: WorkerResultPayload) => T | PromiseLike<T>,
+    facts: CallFacts = {},
+  ): AbortablePromise<T> {
+    return this.enqueueAt(this.jobs.length, spec, take, facts);
+  }
+
+  /** {@link acquire}, with the job at `place` in line instead of last. */
+  private enqueueAt<R>(
     place: number,
     spec: JobSpec,
+    take: (payload: WorkerResultPayload) => R | PromiseLike<R>,
     facts: CallFacts = {},
   ): AbortablePromise<R> {
     if (this.destroyed) {
@@ -255,7 +281,7 @@ export class WorkerQueue implements JobQueue {
         sent: false,
         preempted: false,
         onAbandoned: spec.onAbandoned,
-        resolve: (payload) => resolve(payload as R),
+        resolve: (payload) => resolve(take(payload)),
         reject,
         aborted: false,
         abortReason: undefined,
@@ -589,10 +615,14 @@ export class WorkerQueue implements JobQueue {
         );
       result.hasPending = await binding.open(result.recoveryBase, signal, async (checkpoint) => {
         if (signal.aborted) throw new AbortError();
-        const restored = await this.enqueueAt<WorkerResultPayload>(this.jobs.indexOf(job), {
-          buildPack: (jobId) =>
-            wirePack({ kind: 'sync.restore', effect: 'open', jobId, docId, checkpoint }),
-        });
+        const restored = await this.enqueueAt(
+          this.jobs.indexOf(job),
+          {
+            buildPack: (jobId) =>
+              wirePack({ kind: 'sync.restore', effect: 'open', jobId, docId, checkpoint }),
+          },
+          (payload) => payload,
+        );
         if (restored.tag !== 'sync.restore')
           throw new EngineError(EngineErrorCode.WireFormat, 'sync: unexpected restore result');
         return restored.hasPending;
@@ -605,7 +635,7 @@ export class WorkerQueue implements JobQueue {
       binding.abandon();
       if (result.tag === 'open') {
         this.writers.delete(docId);
-        this.closeAbandoned(place, docId);
+        this.giveBack(place, job, result);
       }
       job.reject(error);
       this.tick();
@@ -622,11 +652,14 @@ export class WorkerQueue implements JobQueue {
         const payload = msg.result;
         queueMicrotask(() => job.onAbandoned?.(payload));
       }
-      if (msg.kind === 'resolve' && msg.result.tag === 'open') {
-        this.closeAbandoned(place, msg.result.docId);
-      }
+      if (msg.kind === 'resolve') this.giveBack(place, job, msg.result);
     } else if (msg.kind === 'resolve') {
-      job.resolve(msg.result);
+      try {
+        job.resolve(msg.result);
+      } catch (error) {
+        job.reject(error);
+        this.giveBack(place, job, msg.result);
+      }
     } else {
       const err = deserializeError(msg.error);
       if (err.code === EngineErrorCode.Aborted) {
@@ -640,16 +673,17 @@ export class WorkerQueue implements JobQueue {
   }
 
   /**
-   * Closes a document the worker opened after its caller aborted the open (an
-   * open can't stop part way). The caller never gets a handle to close it, and
-   * the worker refuses to open its id again while it's open. The close takes
-   * the open's `place` in line, so a job asked after the open, such as opening
-   * that id again, waits for it.
+   * Gives back an answer its caller never got: it aborted the call, or `take`
+   * threw. Nobody else could, and the worker would refuse what comes after it:
+   * opening the document's id again, or any write while a signing is pending.
+   * This takes the job's `place` in line, so whatever was asked after the job
+   * waits for it.
    */
-  private closeAbandoned(place: number, docId: string): void {
-    void this.enqueueAt(place, {
-      buildPack: (jobId: JobId) => wirePack({ kind: 'close', effect: 'close', jobId, docId }),
-    }).catch(() => {}); // only a shutdown rejects it, and that closes every document
+  private giveBack(place: number, job: Job, answer: WorkerResultPayload): void {
+    const buildPack = releaseOf(job, answer);
+    if (!buildPack) return;
+    // Rejected only after a shutdown or on a stopped document, where nothing comes after it.
+    void this.enqueueAt(place, { buildPack }, () => undefined).catch(() => {});
   }
 
   async shutdown(): Promise<void> {
@@ -735,6 +769,22 @@ function lineOf(request: WorkerJobRequest): JobPlace {
     docId: 'docId' in request ? request.docId : undefined,
     ...('page' in request && request.page ? { page: request.page } : {}),
   };
+}
+
+/** The request that gives a job's answer back to the worker; null when there is nothing to. */
+function releaseOf({ docId }: Job, answer: WorkerResultPayload): JobSpec['buildPack'] | null {
+  if (docId === undefined) return null;
+  switch (answer.tag) {
+    case 'open':
+      return (jobId) => wirePack({ kind: 'close', effect: 'close', jobId, docId });
+    case 'signatures.prepare': {
+      const { signingId } = answer.result;
+      return (jobId) =>
+        wirePack({ kind: 'signatures.cancel', effect: 'session', jobId, docId, signingId });
+    }
+    default:
+      return null;
+  }
 }
 
 /** Whether the worker answered that the job stopped on an abort. */

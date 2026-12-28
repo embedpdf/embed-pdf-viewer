@@ -561,6 +561,7 @@ export function noticingSyncChanges(
   guard?: ScopeGuard,
 ): JobQueue {
   return {
+    acquire: (spec, take) => queue.acquire(spec, take), // no write: nothing to send
     enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> => {
       // The write is asked for at this call: a handler added after it doesn't get it.
       const ask = table.ask();

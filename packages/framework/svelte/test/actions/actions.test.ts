@@ -62,7 +62,7 @@ describe('useActionsSettings', () => {
     kernel.settingsOf(ActionsToken).updateSettings({ policy: { uri: { hover: 'block' } } });
     flushSync();
     expect(latest(settings.seen)).toMatchObject({
-      policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'report' } },
+      policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'report' } },
     });
   });
 
@@ -91,7 +91,7 @@ describe('useActionsUiAdapter', () => {
 
   it('installs the adapter for the document, reads the handlers late, and removes it with the component', async () => {
     const opened: string[] = [];
-    const diagnostics: string[] = [];
+    const statuses: string[] = [];
     let handlers: ActionsUiHandlers = { openUri: (uri) => opened.push(`first ${uri}`) };
     const adapter = probe(
       () => useActionsUiAdapter(() => handlers),
@@ -100,12 +100,13 @@ describe('useActionsUiAdapter', () => {
     const listener = probe(
       () =>
         useActionsEvent(
-          (actions) => actions.onDiagnosticReported,
-          ({ code }) => diagnostics.push(code),
+          (actions) => actions.onExecuted,
+          ({ result }) => statuses.push(result.nodes[0]!.status),
         ),
       () => 0,
     );
     const control: { hide?: () => void } = {};
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { kernel } = await viewerWith(
       plugins,
       Toggled,
@@ -128,12 +129,15 @@ describe('useActionsUiAdapter', () => {
     expect(install).not.toHaveBeenCalled();
     install.mockRestore();
 
-    // Gone with its component: the link is reported instead of opened.
+    // Gone with its component: the viewer opens the link itself.
+    expect(open).not.toHaveBeenCalled();
     control.hide!();
     flushSync();
     await actions.execute(websiteLink, click);
     expect(opened).toHaveLength(2);
-    expect(diagnostics).toContain('no-adapter');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(statuses).toEqual(['executed', 'executed', 'executed']);
+    open.mockRestore();
   });
 
   it('installs it again for the next document in scope', async () => {

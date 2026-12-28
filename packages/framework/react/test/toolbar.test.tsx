@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent } from '@testing-library/react';
-import { commandsPlugin } from '../src/commands';
+import { CommandsToken, commandsPlugin } from '../src/commands';
 import type { ResolvedCommand } from '../src/commands';
 import { Toolbar, custom, group, item, useStripView } from '../src/toolbar';
 import type { BarSchema, StripView } from '../src/toolbar';
@@ -77,6 +77,23 @@ describe('<Toolbar>', () => {
 
     fireEvent.click(live('button.cmd')[0]!);
     expect(run.one).toHaveBeenCalled();
+  });
+
+  it('leaves a command that fails to onExecutionFailed, with no rejection of its own', async () => {
+    const kernel = await mountToolbar(<Toolbar bar={bar} renderCommand={renderCommand} />);
+    const failed = vi.fn();
+    kernel.capability(CommandsToken).onExecutionFailed(failed);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      run.one.mockRejectedValueOnce(new Error('offline'));
+      fireEvent.click(live('button.cmd')[0]!);
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+      await new Promise((done) => setTimeout(done));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 
   it('moves what does not fit into the "More" menu, whose rows run and close it', async () => {

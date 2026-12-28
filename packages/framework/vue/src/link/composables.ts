@@ -4,6 +4,7 @@
  * `<LinkLayer>` share.
  */
 import { watch } from 'vue';
+import { PlatformToken } from '@embedpdf/core';
 import type { EventHook } from '@embedpdf/core';
 import type { ActionsCapability, HoverPump } from '@embedpdf/plugin-actions/contract';
 import { LinkToken } from '@embedpdf/plugin-link';
@@ -11,7 +12,6 @@ import type { LinkCapability } from '@embedpdf/plugin-link';
 // The binding opens websites for the plugin: a host fact.
 import { LinkToken as LinkHostToken } from '@embedpdf/plugin-link/contract/host';
 import type { StageCapability } from '@embedpdf/plugin-stage/contract';
-import { openExternalUri } from '@embedpdf/web';
 import { useCapability, useCapabilityEvent, useOptionalCapability } from '../runtime/capabilities';
 
 /** What every anchor of one `<LinkLayer>` shares. */
@@ -23,20 +23,22 @@ export interface LinkLayerContext {
   actions: ActionsCapability | null;
   /** One per layer, so leaving one link and entering the next stay in order. */
   pump: HoverPump | null;
+  /** The app gave the viewer an `openUri`: no anchor has an `href` then. */
+  appOpensLinks: boolean;
 }
 
 /**
- * Hand the link plugin this binding's website opener (`openExternalUri`)
- * while the component lives: an allowed address opens in a new tab, anything
- * else is refused and the plugin reports it. Registered again for another
- * document.
+ * Hand the link plugin the viewer's website opener while the component lives:
+ * an allowed address opens in a new tab, anything else is refused and the
+ * plugin reports it. Registered again for another document.
  */
 export function useUriOpener(): void {
   const host = useOptionalCapability(LinkHostToken);
+  const platform = useOptionalCapability(PlatformToken);
   watch(
-    host,
-    (link, _previous, onCleanup) => {
-      if (link) onCleanup(link.registerUriOpener(openExternalUri));
+    [host, platform],
+    ([link, way], _previous, onCleanup) => {
+      if (link && way) onCleanup(link.registerUriOpener(way.openUri));
     },
     { immediate: true },
   );
@@ -45,7 +47,7 @@ export function useUriOpener(): void {
 /**
  * The link API (`listLinks`, `activate`, …) for app code. The object never
  * changes. While a component uses it, `activate()` opens a website in a new
- * tab.
+ * tab, or with the viewer's own `openUri`.
  */
 export function useLink(): LinkCapability {
   useUriOpener();

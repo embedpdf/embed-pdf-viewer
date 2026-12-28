@@ -66,6 +66,22 @@ describe('createEventHook', () => {
   });
 });
 
+describe('whether anyone listens', () => {
+  it('follows the listeners, and is no once the hook is gone', () => {
+    const hook = createEventHook<void>();
+    expect(hook.hasListeners()).toBe(false);
+    const stopFirst = hook.on(() => {});
+    const stopSecond = hook.on(() => {});
+    stopFirst();
+    expect(hook.hasListeners()).toBe(true);
+    stopSecond();
+    expect(hook.hasListeners()).toBe(false);
+    hook.on(() => {});
+    hook.destroy();
+    expect(hook.hasListeners()).toBe(false);
+  });
+});
+
 describe('createSerialQueue', () => {
   it('runs operations one at a time in submission order', async () => {
     const enqueue = createSerialQueue('test');

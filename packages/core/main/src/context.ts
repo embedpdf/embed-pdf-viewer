@@ -16,6 +16,7 @@ import { createSerialQueue, type SerialQueue } from './serial-queue';
 import { cancellable } from './cancellable';
 import { findPage, pageOf } from './page-of';
 import { fieldPermissionDenied, permissionDenied, sessionAllows } from './permissions';
+import { BUILT_IN_TOKENS } from './order';
 import type { Settings, SettingsStore } from './settings';
 import type { SettleFlush } from './settle';
 import type { SliceLease, Store } from './store';
@@ -60,6 +61,8 @@ export interface SessionRef {
   readonly settleFlushes: Set<SettleFlush>;
   /** What runs around each read of the document's file, first registered outermost. */
   readonly downloadWraps: DownloadWrap[];
+  /** What runs once a save of the document worked, last registered first. */
+  readonly saveFollowUps: SaveFollowUp[];
   /** What runs around each print of the document, first registered outermost. */
   readonly printWraps: PrintWrap[];
   /** The document's change queue, shared by its plugins (`ctx.changes`). */
@@ -68,8 +71,17 @@ export interface SessionRef {
   readonly pageView: PageViewController;
 }
 
-/** Something of the document's own that runs around a download: it gets the read and returns its bytes. */
-export type DownloadWrap = (read: () => Promise<Uint8Array>) => Promise<Uint8Array>;
+/**
+ * Something of the document's own that runs around a read of its file: it gets the read and
+ * returns its bytes. `saving` says that the file still has to be saved after it.
+ */
+export type DownloadWrap = (
+  read: () => Promise<Uint8Array>,
+  call: { readonly saving: boolean },
+) => Promise<Uint8Array>;
+
+/** Something of the document's own that runs once a save of it worked. */
+export type SaveFollowUp = () => Promise<void> | void;
 
 /** Something of the document's own that runs around a print: it gets the print and resolves when it did. */
 export type PrintWrap = (print: () => Promise<void>) => Promise<void>;
@@ -79,6 +91,37 @@ export const runWrapped = <T>(
   wraps: readonly ((inner: () => Promise<T>) => Promise<T>)[],
   run: () => Promise<T>,
 ): Promise<T> => wraps.reduceRight<() => Promise<T>>((inner, wrap) => () => wrap(inner), run)();
+
+/** `read`, inside every download wrap: for a save (`saving`), or as the whole of a download. */
+export const readWrapped = (
+  wraps: readonly DownloadWrap[],
+  read: () => Promise<Uint8Array>,
+  saving: boolean,
+): Promise<Uint8Array> =>
+  runWrapped(
+    wraps.map((wrap) => (inner: () => Promise<Uint8Array>) => wrap(inner, { saving })),
+    read,
+  );
+
+/**
+ * Run what follows a save, one after another, as the download wraps end: the first one last. The
+ * file is stored, so one that fails is only reported, and the others still run. None runs once
+ * the document closed (`lifetime`).
+ */
+export async function runSaveFollowUps(
+  followUps: readonly SaveFollowUp[],
+  lifetime: AbortSignal,
+  report: (error: unknown) => void,
+): Promise<void> {
+  for (const followUp of [...followUps].reverse()) {
+    if (lifetime.aborted) return;
+    try {
+      await cancellable('documents', undefined, Promise.resolve(followUp()), lifetime);
+    } catch (error) {
+      if (!lifetime.aborted) report(error);
+    }
+  }
+}
 
 /**
  * Everything a context needs from the kernel, injected so this module has no cycles
@@ -108,13 +151,13 @@ export interface ContextServices {
 
 /**
  * The tokens a plugin may resolve: its declared `requires` and `optional`, its
- * own token, and the always-available documents token. Resolving anything else
+ * own token, and the two every kernel has (the documents and the platform). Resolving anything else
  * is a lie in the dependency graph (the kernel cannot order or validate what it
  * does not know about), so in development it throws with the remedy.
  */
 function declaredTokens(plugin: AnyPlugin): Set<CapabilityToken<unknown>> {
   const declared = new Set<CapabilityToken<unknown>>([
-    DocumentsToken,
+    ...BUILT_IN_TOKENS,
     ...(plugin.requires ?? []),
     ...(plugin.optional ?? []),
   ]);
@@ -433,6 +476,18 @@ export function createPluginContext(
       scope.defer(() => {
         const index = session.downloadWraps.indexOf(wrap);
         if (index >= 0) session.downloadWraps.splice(index, 1);
+      });
+    },
+    afterSave(run) {
+      if (!session) {
+        throw new Error(
+          `[kernel] workspace plugin "${plugin.id}" has no document to save; ctx.afterSave() is for document-scoped plugins.`,
+        );
+      }
+      session.saveFollowUps.push(run);
+      scope.defer(() => {
+        const index = session.saveFollowUps.indexOf(run);
+        if (index >= 0) session.saveFollowUps.splice(index, 1);
       });
     },
     aroundPrint(wrap) {

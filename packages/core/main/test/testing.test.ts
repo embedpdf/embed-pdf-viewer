@@ -89,4 +89,24 @@ describe('createTestContext', () => {
     await ctx.download(read);
     expect(log).toEqual(['read']);
   });
+
+  it('saves inside what a plugin wrapped around the read, and runs what follows a save', async () => {
+    const ctx = make();
+    const log: string[] = [];
+    ctx.aroundDownload(async (read, { saving }) => {
+      log.push(`before, ${saving ? 'saving' : 'downloading'}`);
+      return read();
+    });
+    ctx.afterSave(() => void log.push('after'));
+    const read = async () => new Uint8Array([1]);
+    await ctx.save(read, async (bytes) => void log.push(`saved ${bytes.length}`));
+    expect(log).toEqual(['before, saving', 'saved 1', 'after']);
+    log.length = 0;
+    await expect(ctx.save(read, () => Promise.reject(new Error('offline')))).rejects.toThrow();
+    expect(log).toEqual(['before, saving']);
+    await ctx.destroy();
+    log.length = 0;
+    await ctx.save(read, async () => {});
+    expect(log).toEqual([]);
+  });
 });

@@ -137,8 +137,9 @@ export function useStripView(bar: BarSchema | undefined): StripView | null {
         ? null
         : {
             groups,
+            // A failing command reports itself through the commands' onExecutionFailed.
             execute: (id: string) =>
-              void commands.execute(id, { documentId: documentId ?? undefined }),
+              void commands.execute(id, { documentId: documentId ?? undefined }).catch(() => {}),
           },
     [groups, commands, documentId],
   );
@@ -646,8 +647,9 @@ export function Toolbar({
 
   const resolveCmd = (id: string): ResolvedCommand | null =>
     commands.resolveCommand(id, documentId ?? undefined);
+  // A failing command reports itself through the commands' onExecutionFailed.
   const executeCmd = (id: string) =>
-    void commands.execute(id, { documentId: documentId ?? undefined });
+    void commands.execute(id, { documentId: documentId ?? undefined }).catch(() => {});
 
   // Structure → visible structure → fit → parts (core-ui's `layoutToolbar`).
   // Cheap enough to run per render: O(items), and items is ~dozens.

@@ -6,7 +6,9 @@
  * and keyboard focus for free). A click or a key follows the link through
  * the plugin's `activate()`, so every way of following one fires
  * `onActivated`; the plugin opens websites through the opener this binding
- * registers. The layer stands down entirely while the active tool doesn't
+ * registers. When the app opens links itself (`<Viewer openUri>`), no anchor
+ * has an `href`, so every way of following one reaches the app's function.
+ * The layer stands down entirely while the active tool doesn't
  * enable `link-nav` — the annotation plane owns links then (select / move /
  * resize / retarget through the selection editor).
  */
@@ -28,10 +30,9 @@ import {
   linkActivateContextOf,
   linkAnchorOf,
   navigableLinksOf,
-  openExternalUri,
   sendLinkEvent,
 } from '@embedpdf/web';
-import type { EventHook } from '@embedpdf/core';
+import { PlatformToken, type EventHook } from '@embedpdf/core';
 
 import {
   shallowArray,
@@ -65,13 +66,14 @@ function LinkAnchor({
 }
 
 /**
- * Hand the link plugin this binding's website opener (`openExternalUri`)
- * while the component is mounted: an allowed address opens in a new tab,
- * anything else is refused and the plugin reports it.
+ * Hand the link plugin the viewer's website opener while the component is
+ * mounted: an allowed address opens in a new tab, anything else is refused
+ * and the plugin reports it.
  */
 function useUriOpener(): void {
   const host = useOptionalCapability(LinkHostToken);
-  useEffect(() => host?.registerUriOpener(openExternalUri), [host]);
+  const platform = useCapability(PlatformToken);
+  useEffect(() => host?.registerUriOpener(platform.openUri), [host, platform]);
 }
 
 /** What `renderLink` receives for each link. */
@@ -105,6 +107,7 @@ export function LinkLayer({ renderLink }: LinkLayerProps = {}) {
   const linkPump = useMemo(() => (actions ? createHoverPump(actions.dispatch) : null), [actions]);
   const items = useSelector(LinkToken, (link) => link.listLinks(page.ref), shallowArray);
   const engaged = useSelector(LinkHostToken, (link) => link.isNavigationEngaged());
+  const appOpensLinks = useSelector(PlatformToken, (platform) => platform.isReplaced('openUri'));
   // One owner per pixel: an attached link is a property of its parent — while
   // the active tool can edit annotations, the parent owns those pixels and
   // the anchor stands down (select/move/resize work; no tooltip, no swallowed
@@ -128,9 +131,13 @@ export function LinkLayer({ renderLink }: LinkLayerProps = {}) {
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
       {visible.map((item) => {
-        // Its box, its label, and a native href only for a website with nothing chained after it.
-        const { box, href, label } = linkAnchorOf(item, page.transform, (each) =>
-          link.getLabel(each),
+        // Its box, its label, and a native href only for a website the browser opens, with
+        // nothing chained after it.
+        const { box, href, label } = linkAnchorOf(
+          item,
+          page.transform,
+          (each) => link.getLabel(each),
+          { appOpensLinks },
         );
         const context = linkActivateContextOf(item, page.ref, stage);
         const native = (
@@ -148,7 +155,7 @@ export function LinkLayer({ renderLink }: LinkLayerProps = {}) {
               // behaviour (a background tab, a new window).
               if (href && isModifiedClick(event)) return;
               // Every other click follows the link through the plugin, which
-              // opens a website through this binding's opener.
+              // opens a website the app's way or in a new tab.
               event.preventDefault();
               link.activate(item, context);
             }}
@@ -183,7 +190,8 @@ export function LinkLayer({ renderLink }: LinkLayerProps = {}) {
 
 /**
  * The link capability (`listLinks`, `activate`, …) for app code. While a
- * component uses it, `activate()` opens a website in a new tab.
+ * component uses it, `activate()` opens a website in a new tab, or with the
+ * viewer's own `openUri`.
  */
 export function useLink(): LinkCapability {
   useUriOpener();

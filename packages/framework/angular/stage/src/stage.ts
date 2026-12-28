@@ -11,8 +11,9 @@
  * `[(zoom)]` bind the current page index and the zoom level.
  *
  * `[document]` opens a document for this Stage and follows the value: a new source opens, the
- * old document closes. `[epdfDocumentScope]` shows one that's already open, by its id. `[token]`
- * makes it a second view, registered with `withStage({ token })`.
+ * old document closes. The Stage shows that document and no other: no pages while it loads, or
+ * when it can't be opened. `[epdfDocumentScope]` shows one that's already open, by its id.
+ * `[token]` makes it a second view, registered with `withStage({ token })`.
  *
  * Without a document it shows no pages and its signals read their empty values; a method
  * called then refuses with `not-ready`.
@@ -66,24 +67,18 @@ const frameEqual = (left: PageFrame, right: PageFrame) =>
   left.left === right.left;
 
 /**
- * The document a Stage shows: its `[document]`, which no scope stands in for, else the one the
- * scope on it names, else the one of the scope around it. The Stage and what's inside it read
- * it, so it's made before the Stage itself, which puts its inputs here.
+ * The document a Stage shows: the one its `[document]` opened, else the one the scope on it
+ * names, else the one of the scope around it. The Stage and what's inside it read it, so it's
+ * made before the Stage itself, which puts its own scope here.
  */
 @Injectable()
 class StageDocument implements EpdfDocumentScopeRef {
   private readonly parent = inject(EPDF_DOCUMENT_SCOPE, { optional: true, skipSelf: true });
-  /** The document `[document]` opened, once it has its id. */
+  /** The document `[document]` opened, from the moment its tab is there. */
   readonly opened = signal<string | null>(null);
-  /** The Stage's `[document]`. */
-  source: Signal<OpenSource | null | undefined> = signal(undefined);
   /** The Stage's `[epdfDocumentScope]`. */
   named: Signal<string | undefined> = signal(undefined);
-  readonly id = computed(() => {
-    // Null until it's open, which follows the active document: opening one makes it that.
-    if (this.source()) return this.opened();
-    return this.named() ?? this.parent?.id() ?? null;
-  });
+  readonly id = computed(() => this.opened() ?? this.named() ?? this.parent?.id() ?? null);
 }
 
 @Component({
@@ -283,7 +278,6 @@ export class EpdfStage extends EpdfStageRef {
 
   constructor() {
     super();
-    this.ownDocument.source = this.document;
     this.ownDocument.named = this.epdfDocumentScope;
     this.followDocumentInput();
     this.followPageAndZoom();
@@ -297,23 +291,22 @@ export class EpdfStage extends EpdfStageRef {
       const kernel = this.host.kernel();
       if (!source || !kernel || this.host.status() !== 'ready') return;
       untracked(() => {
-        const cancel = new AbortController();
-        const opening = kernel.documents.open(source, { signal: cancel.signal });
-        // The new tab is the active one at once; its id is final when the open resolves.
-        let id = kernel.documents.getActiveId();
-        opening.then(
-          ({ document }) => {
-            id = document.id;
-            if (!cancel.signal.aborted) this.ownDocument.opened.set(document.id);
-          },
-          () => {
-            // Its tab shows why it couldn't be opened.
-          },
+        const { documents } = kernel;
+        const { opened } = this.ownDocument;
+        const alreadyOpen = documents.getOrder();
+        // Its tab is there at once, and shows why when it can't be opened.
+        const [id] = documents.openAll([{ source }]);
+        opened.set(id);
+        // When another document has the id already, the Stage shows that one and leaves it open.
+        const isOwn = documents.has(id) && !alreadyOpen.includes(id);
+        const stopFollowing = documents.onIdChanged(({ documentId, previousDocumentId }) =>
+          opened.update((current) => (current === previousDocumentId ? documentId : current)),
         );
         onCleanup(() => {
-          cancel.abort();
-          this.ownDocument.opened.set(null);
-          if (id && kernel.documents.has(id)) void kernel.documents.close(id).catch(() => {});
+          stopFollowing();
+          const openedId = opened();
+          opened.set(null);
+          if (isOwn && openedId) void documents.close(openedId).catch(() => {});
         });
       });
     });

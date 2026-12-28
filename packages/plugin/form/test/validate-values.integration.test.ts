@@ -659,15 +659,16 @@ describe('validateValues() and the form’s own scripts', () => {
           invalid: [['code', 'Three capitals']],
         });
       }
-      // The greeting of each check's own engine went with that engine.
-      expect(checked.alerts).toEqual([]);
+      // The document greets once, as it opens. The greeting of each check's own engine went with
+      // that engine.
+      expect(checked.alerts).toEqual(['Opened']);
       for (const { form } of [checked, control]) {
         // The first write is the count's first call in the form's own scripts, checked or not.
         expect((await form.setValue(ref('once'), { value: 'y' })).status).toBe('applied');
         expect((await form.setValue(ref('code'), { value: 'ABC' })).status).toBe('applied');
         expect((await form.setValue(ref('once'), { value: 'z' })).status).toBe('rejected');
       }
-      // The form's own scripts greet once, with the first write, in both sessions.
+      // No write greets again, checked or not.
       expect(checked.alerts).toEqual(['Opened', 'Asked before']);
       expect(control.alerts).toEqual(checked.alerts);
       // A check after the edits hears the first call again: it is no edit.

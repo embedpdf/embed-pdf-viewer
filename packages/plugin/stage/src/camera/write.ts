@@ -186,8 +186,10 @@ export function createCameraWrite(
   };
 
   /** Tag what drives the next camera or cursor change (see `StageModel.motionCause`). */
-  const markCause = (cause: StageModel['motionCause']): void =>
+  const markCause = (cause: StageModel['motionCause']): void => {
+    if (cause === 'user') placement.chosen = true;
     ctx.state.update(setMotionCause, cause);
+  };
 
   return {
     gesture,

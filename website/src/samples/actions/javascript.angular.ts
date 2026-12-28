@@ -12,7 +12,6 @@ import type { OpenInput } from '@embedpdf/angular/runtime';
 import {
   EpdfActions,
   withActions,
-  withActionsUi,
   type ActionContext,
   type PdfActionTree,
 } from '@embedpdf/angular/actions';
@@ -111,15 +110,15 @@ export class ScriptConsole {
   providers: [
     ScriptOutput,
     provideEmbedPdf(
-      { engine: () => localEngine(), initialDocuments: [{ source: links }] },
+      {
+        engine: () => localEngine(),
+        initialDocuments: [{ source: links }],
+        // Instead of the browser's alert, a line below the script.
+        alert: (message) => inject(ScriptOutput).show('alert', message),
+      },
       // JavaScript on, and two fields scripts often ask for about the user.
       withActions({
         javascript: { enabled: true, identity: { name: 'Dana Smith', corporation: 'Acme' } },
-      }),
-      // A script's alert goes to your UI adapter: here, a line below the script.
-      withActionsUi(() => {
-        const output = inject(ScriptOutput);
-        return { alert: (message) => output.show('alert', message) };
       }),
     ),
   ],
