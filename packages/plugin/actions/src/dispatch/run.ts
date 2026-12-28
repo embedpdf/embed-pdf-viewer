@@ -13,14 +13,13 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import type {
-  ActionContext,
   ActionDiagnostic,
   ActionDispatchResult,
   ActionExecutorResult,
   ActionNodeResult,
   ActionNodeStatus,
 } from '../contract';
-import type { AnnotationCommitEntry } from '../host-contract';
+import type { AnnotationCommitEntry, HostActionContext } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
 import { DOCUMENT_TYPES, isPrintVerb } from '../services/policy';
 import { intentOfPayload } from '../submit/intent';
@@ -43,7 +42,7 @@ export function createRunner(
 
   async function run(
     tree: PdfActionTree,
-    actionContext: ActionContext,
+    actionContext: HostActionContext,
     signal?: AbortSignal,
   ): Promise<ActionDispatchResult> {
     const diagnostics: ActionDiagnostic[] = [];
@@ -146,6 +145,7 @@ export function createRunner(
         }
         const result = await ports.formCommitSink(
           fieldRefs.map((ref) => ({ kind: 'setDisplay', ref, display })),
+          actionContext,
         );
         if (result.status === 'failed') {
           failedDetail = result.error ?? 'failed';
@@ -289,7 +289,7 @@ export function createRunner(
                 diagnoseNode({ code: 'blocked', message: 'uri: this address must not open' });
               } else {
                 result.status = 'no-executor';
-                diagnoseNode({ code: 'no-adapter', message: 'uri: no UI adapter installed' });
+                diagnoseNode({ code: 'no-adapter', message: 'uri: nobody opens it' });
               }
               return;
             }

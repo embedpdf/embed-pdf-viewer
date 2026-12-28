@@ -16,7 +16,7 @@ import type { StageCameraWrite } from '../camera/write';
 import type { StageHostCapability } from '../host-contract';
 import { patchSettings, setCursor, type StageModel } from '../model';
 import type { StageServices } from '../services';
-import { whenPlaced } from '../services/placement-latch';
+import { mayMoveView, navigateFor, whenPlaced } from '../services/placement-latch';
 import type { StageArrival } from './arrive';
 
 export function createReveal(
@@ -224,7 +224,15 @@ export function createReveal(
     );
   };
 
+  const revealFor: StageHostCapability['revealFor'] = (startedBy, page, options) =>
+    navigateFor(placement, startedBy, (go) => reveal(page, { ...options, ...go }));
+
   return {
-    api: { reveal, goToDestination } satisfies Partial<StageHostCapability>,
+    api: {
+      reveal,
+      goToDestination,
+      revealFor,
+      mayMoveView: (startedBy) => mayMoveView(placement, startedBy),
+    } satisfies Partial<StageHostCapability>,
   };
 }

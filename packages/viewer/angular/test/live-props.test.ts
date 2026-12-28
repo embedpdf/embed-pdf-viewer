@@ -3,7 +3,7 @@
  * `readOnly` and `src` change the running viewer in place, the same viewer and kernel
  * throughout; `(panelResize)` runs the handler as the template has it now; a new `[sync]`
  * connects each document that opens with the latest connection, and a new `[openUri]` opens each
- * link, and so do `saveFile` and `printer`; and a changed read-once input is ignored with one warning naming it.
+ * link, and so do `saveFile`, `printer` and `alert`; and a changed read-once input is ignored with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -226,12 +226,21 @@ describe('<epdf-pdf-viewer> live inputs', () => {
     expect(await sameViewer()).toBe(true);
   });
 
-  it('saves files and prints with the latest saveFile and printer, without mounting again', async () => {
-    const saveAndPrint = () =>
+  it('saves, prints and shows messages with the latest functions, without mounting again', async () => {
+    const saveAndPrintAndSay = () =>
       page.evaluate(async () => {
-        const { documents } = (window.__viewerCheck as LivePropsRecord).viewers[0]!;
+        const viewer = (window.__viewerCheck as LivePropsRecord).viewers[0]!;
+        const { documents } = viewer;
         await documents.save();
         await documents.print();
+        // As a script in the PDF does after a click; only a host's own code has this method typed.
+        (viewer as any).get('actions').surfaceScriptResult({
+          uiEffects: [{ type: 'alert', message: 'Hello', icon: 0 }],
+          diagnostics: [],
+          origin: 'user',
+          phase: 'user',
+          realm: 'document',
+        });
       });
     const setTag = (tag: string) =>
       page.evaluate((next) => (window.__viewerCheck as LivePropsRecord).setTag(next), tag);
@@ -239,13 +248,15 @@ describe('<epdf-pdf-viewer> live inputs', () => {
     for (const tag of ['sixth', 'seventh']) {
       await setTag(tag);
       await page.waitForTimeout(100);
-      await saveAndPrint();
+      await saveAndPrintAndSay();
     }
     expect(await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).saved)).toEqual([
       'sixth together.pdf',
       'sixth print together',
+      'sixth says Hello',
       'seventh together.pdf',
       'seventh print together',
+      'seventh says Hello',
     ]);
     expect(await sameViewer()).toBe(true);
   });

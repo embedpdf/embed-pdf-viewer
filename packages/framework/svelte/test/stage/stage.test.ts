@@ -1,8 +1,9 @@
 import { flushSync } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import { waitFor } from '@testing-library/svelte';
-import { createCapabilityToken } from '@embedpdf/core';
-import type { CapabilityToken } from '@embedpdf/core';
+import { createCapabilityToken, toPageRef } from '@embedpdf/core';
+import type { CapabilityToken, Engine } from '@embedpdf/core';
+import { actionsPlugin } from '../../src/actions';
 import type { StageHostCapability } from '@embedpdf/plugin-stage/contract/host';
 import {
   DEFAULT_SETTINGS,
@@ -158,6 +159,43 @@ describe('<Stage>', () => {
     await view.rerender({ contentProps: { seen, pageIndex: 0, zoom: 2 } });
     flushSync();
     await waitFor(() => expect(stage.getZoomLevel()).toBe(2));
+  });
+
+  it('opens on the page the PDF names, unless the owner’s page is another one', async () => {
+    /** Three pages; the document opens on its third. */
+    const opensOnItsThird = (): Engine => {
+      const engine = pagedEngine(3);
+      const actions = {
+        get: async () => ({
+          openDestination: { kind: 'fit', page: toPageRef(3) },
+          openAction: null,
+          nameTreeScripts: [],
+        }),
+      };
+      const open = async (input: never) => Object.assign(await engine.open(input), { actions });
+      return { ...engine, open } as unknown as Engine;
+    };
+    // A bound page that starts at the first one is where the Stage starts too: no choice yet.
+    for (const [pageIndex, opensOn] of [
+      [undefined, 2],
+      [0, 2],
+      [1, 1],
+    ] as const) {
+      const seen = { pageIndex: [] as unknown[], zoom: [] as unknown[] };
+      const props = { seen, ...(pageIndex === undefined ? {} : { pageIndex }) };
+      const plugins = [actionsPlugin(), stagePlugin()];
+      const { kernel, view } = await viewerWith(plugins, StageHarness, props, opensOnItsThird());
+      await kernel.documents.open(bytesInput('a'));
+      flushSync();
+      kernel.capability(asHost(StageToken)).setViewportSize({ width: 800, height: 600 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      flushSync();
+      expect(kernel.capability(StageToken).getCurrentPageIndex(), `bound ${pageIndex}`).toBe(
+        opensOn,
+      );
+      expect(latest(seen.pageIndex)).toBe(opensOn);
+      view.unmount();
+    }
   });
 
   describe('a layer that reads its page as it goes away', () => {

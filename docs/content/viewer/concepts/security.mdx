@@ -185,8 +185,11 @@ untrusted:
   links. `javascript:` and `file:` links do nothing, and so does a link relative to the document,
   such as `/account`, which would otherwise open a page of your own app. Your own
   [`openUri`](../documents#open-links-your-own-way) gets the same four kinds and no other.
-- **Form submissions** never send anything by themselves. A form's submit button tells your code,
-  and you decide where the data goes. See [Actions & scripts](/docs/headless/documents/actions).
+- **Form submissions** never send anything by themselves. A form's submit button gives your code the
+  answers, and you decide where they go. See
+  [Get the answers when people submit](../features/forms-and-signatures#get-the-answers-when-people-submit).
+- **Messages** a script shows are plain text, in the browser's alert or in
+  [your own dialog](../documents#show-messages-your-own-way), and only when the user did something.
 
 ## Good to know
 

@@ -27,7 +27,7 @@ export interface ActionsServices {
   readonly events: ActionsEvents;
   readonly policy: ActionsPolicy;
   readonly ports: ReturnType<typeof createPorts>;
-  /** What the app and the browser install to open an address, alert, or move the view. */
+  /** Who opens an address, shows a message or moves the view: the app's adapter, or the viewer. */
   readonly ui: ActionUi;
   readonly queue: ActionsQueue;
   readonly catalog: ActionsCatalog;
@@ -47,7 +47,7 @@ export function createServices(ctx: ActionsContext): ActionsServices {
     events,
     policy: createPolicy(ctx),
     ports,
-    ui: createActionUi(ctx),
+    ui: createActionUi(ctx, ports.slots),
     queue: createQueue(ctx),
     catalog: createCatalog(ctx),
     form: createForm(ctx, ports.slots),

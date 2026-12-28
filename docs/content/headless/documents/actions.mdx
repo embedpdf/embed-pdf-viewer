@@ -7,15 +7,18 @@ description: "Decide what a PDF may do by itself: links, buttons, form calculati
 
 A PDF can do things by itself: a button that resets a form, a field that adds up others, a link that
 opens a website, a script that runs when the document opens. The actions plugin runs them, with
-rules you choose.<Fw only={['react', 'vue', 'svelte']}> Register it, and install the browser's way to open websites and show
-alerts once, near the top of your viewer:</Fw><Fw only="angular"> Add `withActions()` to `provideEmbedPdf()`, and `withActionsUi()` for the
-browser's way to open websites and show alerts:</Fw>
+rules you choose.<Fw only={['react', 'vue', 'svelte']}> Register it:</Fw><Fw only="angular"> Add `withActions()` to `provideEmbedPdf()`:</Fw>
 
 <Snippet name="documents/actions-setup" />
 
-Without <Fw only={['react', 'vue', 'svelte']}>`useActionsUiAdapter()`</Fw><Fw only="angular">`withActionsUi()`</Fw>, the plugin still prints and runs what stays inside the
-viewer, such as going to a page or resetting a form, but it shows no alert, and opens a website only
-with [your own `openUri`](../viewing/links#open-websites-your-own-way).
+Websites then open in a new tab, a script's message shows in the browser's alert, and a document
+opens on the page its author chose. You can change each one, or turn it off:
+
+| What the viewer does               | Your own way                                             | Off                                       |
+| :--------------------------------- | :------------------------------------------------------- | :---------------------------------------- |
+| Opens a website in a new tab       | [`openUri`](../viewing/links#open-websites-your-own-way) | An `openUri` that does nothing            |
+| Shows a script's message           | [`alert`](#show-messages-your-own-way)                   | An `alert` that does nothing              |
+| Runs the document's opening actions | [Go to a page yourself](#when-opening-actions-run)       | The setting `openSequence: 'off'`         |
 
 ## What runs
 
@@ -27,7 +30,7 @@ with [your own `openUri`](../viewing/links#open-websites-your-own-way).
 | Reset a form                       | Runs                                                              |
 | Open a website                     | Opens in a new tab, or your own way, when the user clicked; reported otherwise |
 | Print                              | Prints the document when the user clicked; never on its own       |
-| Submit a form                      | Goes to your submit handler when the user clicked; never on its own |
+| Submit a form                      | Gives your app the answers when the user clicked; never on its own |
 | JavaScript                         | Off, until you turn it on                                         |
 
 Actions that start a program, open another file on the user's computer, play media or import data
@@ -56,26 +59,36 @@ actionsPlugin({
 
 <Example name="actions/javascript" />
 
-## How websites open, and alerts
+A website that an action opens goes the way of any link: to a new tab after a safety check, or to
+[your own `openUri`](../viewing/links#open-websites-your-own-way). A script can't open one:
+`app.launchURL()` and `getURL()` are blocked. A Print button in the PDF, or a script that prints,
+prints the document as [`documents.print()`](saving#print) does.
 
-A website that an action opens goes the way of any link: to a new tab after a safety check, or to the
-`openUri` you give the viewer. See
-[Open websites your own way](../viewing/links#open-websites-your-own-way). A script can't open one:
-`app.launchURL()` and `getURL()` are blocked.
+## Show messages your own way
 
-A script's alert shows the browser's alert. Replace it with your own:
+A script can show the user a message, such as "Please enter a date". It shows in the browser's
+alert. Give the viewer an `alert` to show it in your own dialog instead:
 
 <Snippet name="documents/actions-ui" />
 
-| Handler    | Called when              |
-| :--------- | :----------------------- |
-| `alert`    | A script shows a message |
-| `goToPage` | A script moves to a page |
+It gets the message and `{ documentId, title }`: the document it comes from, and the title the script
+gave it, or `null`. Nothing waits for your dialog: the script runs on, so a second message can come
+while the first one is still open. A new function is used from the next message on, and without one
+(or with `null`) messages are the browser's again.
 
-A handler you leave out keeps the browser's way.
+- **Only a document's messages come here,** never a message of the viewer itself.
+- **A message shows only when the user did something,** such as clicking a button or filling in a
+  field. A script that runs by itself, as the document or a page opens or before it's saved or
+  printed, shows none.
 
-Printing needs no handler: a Print button in the PDF, or a script that prints, prints the document as
-[`documents.print()`](saving#print) does.
+## Submit a form
+
+A PDF form can have a Submit button. The viewer sends nothing by itself. It gives your app the
+answers, and you decide where they go:
+
+<Snippet name="forms/submitted" />
+
+See [Submit a form](../forms#submit-a-form).
 
 ## Change the rules
 
@@ -94,7 +107,7 @@ actionsPlugin({
 | Rule        | Means                                                    |
 | :---------- | :------------------------------------------------------- |
 | `'allow'`   | Run it                                                   |
-| `'adapter'` | Open a website the browser's way, or [yours](../viewing/links#open-websites-your-own-way); hand a form submit to your submit handler |
+| `'adapter'` | Open a website the browser's way, or [yours](../viewing/links#open-websites-your-own-way); give your app the answers of a [form submit](#submit-a-form) |
 | `'report'`  | Don't run it; report it in <Fw only={['react', 'vue', 'svelte']}>`onDiagnosticReported`</Fw><Fw only="angular">`diagnosticReported$`</Fw> |
 | `'block'`   | Don't run it                                             |
 
@@ -128,8 +141,8 @@ Everything `useActions()` gives you.
 | `dispatch(trigger)`                                          | Reports that something happened, such as a click on a link or a page opening, and runs the actions behind it. The viewer does this for its own clicks and pages. Never rejects: problems come back in the result. |
 | `readActionTree(source)`                                      | Reads the actions behind a link or button, a form field, a page, the document or an outline item, without running them. Resolves `null` when there are none. |
 | `isScriptingEnabled()`                                       | Whether this document's JavaScript runs: it's turned on and the script engine started. [Turn on JavaScript](#turn-on-javascript)               |
-| `setUiAdapter(adapter)`                                      | Installs your own handlers for this document, such as `alert`, before the ones installed earlier, and returns a function that removes them. `useActionsUiAdapter()` does this for you. [How websites open, and alerts](#how-websites-open-and-alerts) |
-| `setSubmitHandler(handler)`                                  | Sets the function a form's Submit button hands its values to, with the address the PDF names. The viewer never sends them anywhere itself. Returns a function that removes it. |
+| `setUiAdapter(adapter)`                                      | Deprecated, and so is <Fw only={['react', 'vue', 'svelte']}>`useActionsUiAdapter()`</Fw><Fw only="angular">`withActionsUi()`</Fw>: give the viewer an [`openUri`](../viewing/links#open-websites-your-own-way) and an [`alert`](#show-messages-your-own-way). Goes in 4.0. |
+| `setSubmitHandler(handler)`                                  | Deprecated: listen to the form plugin's <Fw only={['react', 'vue', 'svelte']}>`onSubmitted`</Fw><Fw only="angular">`submitted$`</Fw>. Goes in 4.0. [Submit a form](../forms#submit-a-form) |
 | `registerExecutor(type, executor)`                           | Runs one kind of action, such as `'goto'`, with your own code in place of the built-in one. Returns a function that removes it.               |
 | `runDocumentVerb(verb, operation)`                           | Runs your own save (`'save'`) or print (`'print'`) between the document's before and after actions, and resolves with what `operation` returns. `download()` and `print()` do this by themselves. |
 | `prepareClose()`                                             | Runs the document's closing actions. Call it before `documents.close()`, which skips them.                                                    |
@@ -154,7 +167,7 @@ Set them when you register the plugin, and change them while the app runs with
 | `javascript.identity` | Who scripts think the user is, on top of the document's user   | the document's user |
 | `policy`              | The rules above, per kind of action and per origin             | as in the table   |
 | `triggers`            | Run actions of the `document`, its `page`s, or `annotation`s   | all `true`        |
-| `openSequence`        | When the document's opening actions run: `'auto'`, `'headless'` (as the document opens, for an app without a Stage), `'off'`. A change applies to documents whose opening actions haven't run yet | `'auto'` |
+| `openSequence`        | When the document's opening actions run: `'auto'` (once its first page shows), `'headless'` (as the document opens, for an app without a Stage), `'off'`. A change applies to documents whose opening actions haven't run yet. [When opening actions run](#when-opening-actions-run) | `'auto'` |
 
 ## Events
 
@@ -179,9 +192,13 @@ is reported, never run.
 
 ### When opening actions run
 
-With `openSequence: 'auto'`, the actions a document runs when it opens wait for the first sign of a
-person: the UI adapter being installed, or a first click. So a document that plays a script on open
-doesn't do it in a background tab nobody has looked at.
+A PDF can say what happens when it opens: go to a page, or run a script. With `openSequence:
+'auto'`, that happens once the document's first page shows. So a document in a tab nobody has looked
+at runs nothing.
+
+The page a PDF opens on is a suggestion. When your app or the user already moved the view, with
+`goToPage()`, a view you restored or a scroll, the view stays where it is. To open every document on
+its first page, set `openSequence: 'off'`: the document's opening scripts then don't run either.
 
 ### Scripts and forms
 

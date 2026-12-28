@@ -65,7 +65,7 @@ type GivenFunctions = Omit<AppFunctionsInput, 'printer'> &
   Pick<DeepPartial<ViewerSettings>, 'printer'>;
 
 /**
- * Settings of the viewer with the app's functions (`openUri`, `saveFile`, `fetch`, and a
+ * Settings of the viewer with the app's functions (`openUri`, `saveFile`, `alert`, `fetch`, and a
  * `printer`'s methods) in `injector`'s context, so they may `inject()` its services. A function
  * or printer given again gets the same one in return, and one that already runs there is left as
  * it is: giving the viewer what it has changes no setting.
@@ -109,6 +109,7 @@ function functionsInContext(injector: Injector) {
     ...settings,
     ...('openUri' in settings ? { openUri: wrap(settings.openUri) } : {}),
     ...('saveFile' in settings ? { saveFile: wrap(settings.saveFile) } : {}),
+    ...('alert' in settings ? { alert: wrap(settings.alert) } : {}),
     ...('printer' in settings
       ? { printer: wrapPrinter(settings.printer as HostPrinter | null) }
       : {}),

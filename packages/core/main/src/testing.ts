@@ -248,11 +248,12 @@ function testDocuments(metaOf: () => DocumentMeta): DocumentsCapability {
   } satisfies DocumentsCapability;
 }
 
-/** A platform that takes the addresses a browser opens, as they are written, opens nothing and keeps no file. */
+/** A platform that takes the addresses a browser opens, as they are written, opens nothing, keeps no file and shows no message. */
 const testPlatform: PlatformCapability = {
   addressOf: (uri) => (/^(https?|mailto|tel):/i.test(uri) ? uri : null),
   openUri: (uri) => testPlatform.addressOf(uri) !== null,
   saveFile: async () => ({ status: 'saved' }),
+  alert: () => {},
   isReplaced: () => false,
 };
 

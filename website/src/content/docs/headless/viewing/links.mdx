@@ -39,7 +39,8 @@ only [addresses the viewer would open itself](#which-links-never-run) reach it.
 
 While there is an `openUri`, a link carries no address the browser could open by itself, so a middle
 click or "Open link in new tab" can't go past your app. A new function is used from the next link on,
-and without one (or with `null`) links are the browser's again.
+and without one (or with `null`) links are the browser's again. An `openUri` that does nothing,
+`() => {}`, opens no website at all.
 
 ## Change how links look
 

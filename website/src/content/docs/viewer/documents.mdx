@@ -250,7 +250,42 @@ and a script in the PDF can't open anything: see
 has no address the browser could open by itself, so a middle click can't go past your app.
 
 `openUri` follows its prop: the next link opens with the new one, and `null` gives links back to the
-browser.
+browser. An `openUri` that does nothing, `() => {}`, opens no website at all.
+
+## Show messages your own way
+
+A script in a PDF can show the user a message, such as "Please enter a date". It shows in the
+browser's alert. Give the viewer an `alert` to show it in your own dialog instead:
+
+```js
+{
+  alert: (message) => showDialog(message),
+}
+```
+
+Your function gets the message, the document it comes from, and the title the script gave it, or
+`null`: `alert: (message, { documentId, title }) => …`. Only a document's messages come here, never a
+message of the viewer itself, and only when the user did something, such as clicking a button or
+filling in a field.
+
+`alert` follows its prop: the next message goes to the new one, and `null` gives messages back to the
+browser. An `alert` that does nothing, `() => {}`, shows none.
+
+## The page a document opens on
+
+A PDF can say which page it opens on, and the viewer goes there. When your app or the user already
+moved the view, it stays where it is. To open every document on its first page, turn the document's
+opening actions off:
+
+```js
+{
+  plugins: {
+    actions: { openSequence: 'off' },
+  },
+}
+```
+
+A script the document runs as it opens then doesn't run either.
 
 ## Download and print
 

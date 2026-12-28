@@ -17,11 +17,24 @@
   const links: OpenInput = { kind: 'grant', grant: 'shr_xs-9Y5qwuYrJ2BKtWzuo_2xy' };
 </script>
 
-<Viewer {engine} {plugins} initialDocuments={[{ source: links }]}>
+<script lang="ts">
+  let output = $state<{ kind: 'alert' | 'error'; text: string }[]>([]);
+  const show = (kind: 'alert' | 'error', text: string) => {
+    output = [{ kind, text }, ...output].slice(0, 5);
+  };
+</script>
+
+<!-- Instead of the browser's alert, a script's message is a line below it. -->
+<Viewer
+  {engine}
+  {plugins}
+  initialDocuments={[{ source: links }]}
+  alert={(message) => show('alert', message)}
+>
   <DocumentGate>
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <ScriptConsole />
+    <ScriptConsole {output} {show} />
   </DocumentGate>
 </Viewer>

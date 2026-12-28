@@ -46,6 +46,8 @@ export { createAppFunctionsFollower } from './app-functions';
 export type { AppFunctions, AppFunctionsInput } from './app-functions';
 export { PlatformToken } from './platform';
 export type {
+  Alert,
+  AlertContext,
   AppContext,
   HostPlatform,
   OpenUri,

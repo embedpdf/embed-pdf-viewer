@@ -56,11 +56,13 @@ export type {
   ViewerSync,
 } from '@embedpdf/viewer-chrome';
 
-// Links, saving and printing: what the `openUri`, `saveFile` and `printer` configs take, and the
-// viewer's own way to do each (a new tab, a download, the browser's print dialog), for what yours
-// leaves to it.
+// Links, saving, a PDF's messages and printing: what the `openUri`, `saveFile`, `alert` and `printer`
+// configs take, and the viewer's own way to do each (a new tab, a download, the browser's print
+// dialog), for what yours leaves to it. The browser's `alert()` needs no import.
 export { browserPrinter, openExternalUri, saveFile } from '@embedpdf/viewer-chrome';
 export type {
+  Alert,
+  AlertContext,
   AppContext,
   HostPrinter,
   OpenUri,

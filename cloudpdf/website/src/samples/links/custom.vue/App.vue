@@ -8,7 +8,6 @@ import { interactionPlugin } from '@embedpdf/vue/interaction';
 import { actionsPlugin } from '@embedpdf/vue/actions';
 import { LinkLayer, linkPlugin } from '@embedpdf/vue/link';
 import { cloudEngine } from '@cloudpdf/engine';
-import BrowserActions from './BrowserActions.vue';
 
 import '../custom.css';
 
@@ -25,12 +24,9 @@ const shown = ref(true);
   <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: links }]">
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
-      <BrowserActions />
       <div class="toolbar">
         <div class="segmented" role="group" aria-label="Link areas">
-          <button type="button" :aria-pressed="shown" @click="shown = true">
-            Show link areas
-          </button>
+          <button type="button" :aria-pressed="shown" @click="shown = true">Show link areas</button>
           <button type="button" :aria-pressed="!shown" @click="shown = false">
             As the PDF has them
           </button>

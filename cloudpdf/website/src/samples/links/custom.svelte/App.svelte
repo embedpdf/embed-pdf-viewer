@@ -6,7 +6,6 @@
   import { actionsPlugin } from '@embedpdf/svelte/actions';
   import { LinkLayer, linkPlugin } from '@embedpdf/svelte/link';
   import { cloudEngine } from '@cloudpdf/engine';
-  import BrowserActions from './BrowserActions.svelte';
 
   import '../custom.css';
 
@@ -32,7 +31,6 @@
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <BrowserActions />
     <div class="toolbar">
       <div class="segmented" role="group" aria-label="Link areas">
         <button type="button" aria-pressed={shown} onclick={() => (shown = true)}>

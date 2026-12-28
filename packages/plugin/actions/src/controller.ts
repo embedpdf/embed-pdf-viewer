@@ -64,7 +64,6 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
     ports.api,
     realm.api,
     surface.api,
-    pageLifecycle.api,
     openSequence.api,
     documentEvents.api,
     dispatcher.api,
@@ -84,7 +83,7 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
       // lifecycle-annotation cache.
       ctx.listen(ctx.doc.events, (event) => triggers.invalidate(event));
       // Fires the open sequence at once for 'headless', releases the page
-      // barrier for 'off', and waits for an adapter or user activity for 'auto'.
+      // barrier for 'off', and waits for a sign of someone for 'auto'.
       openSequence.arm();
       // The document's save actions (/WS, /DS) run around every download of its file, so
       // what WillSave changes is in the bytes. A save's DidSave waits until the file is saved.

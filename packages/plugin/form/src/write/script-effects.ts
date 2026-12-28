@@ -59,7 +59,7 @@ export function createScriptEffects(
   return {
     api: {
       resolveSubmitDataset,
-      commitScriptFormEffects: async (effects) => {
+      commitScriptFormEffects: async (effects, startedBy) => {
         try {
           // A field the session may not fill in is refused here, at once: the script learns
           // its write failed, as it would from the engine.
@@ -75,7 +75,7 @@ export function createScriptEffects(
           fillSoon({
             ops: formEffectOps(effects),
             scripts: recalculates ? { kind: 'recalculate' } : null,
-            origin: 'user',
+            startedBy,
           });
           return { status: 'applied' };
         } catch (error) {

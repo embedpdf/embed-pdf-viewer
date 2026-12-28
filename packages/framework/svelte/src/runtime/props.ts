@@ -4,6 +4,7 @@
  */
 import type { Snippet } from 'svelte';
 import type {
+  Alert,
   AnyPlugin,
   Engine,
   EngineFactory,
@@ -86,6 +87,15 @@ export interface ViewerProps {
    * own way, for the files you leave to it. Left out or `null`: a download.
    */
   saveFile?: SaveFile | null;
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. Written inline it is fine: each message calls the latest one. Left out or `null`:
+   * the browser's `alert()`.
+   */
+  alert?: Alert | null;
   /**
    * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
    * the latest one.

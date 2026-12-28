@@ -186,6 +186,7 @@ const PROPERTIES = [
   'readOnly',
   'openUri',
   'saveFile',
+  'alert',
   'printer',
   'fetch',
   'sync',
@@ -242,7 +243,7 @@ export class EmbedPdfViewerElement extends ElementBase {
   /** The ids of `src` documents still closing, which a new one must not take. */
   #closing = new Set<string>();
   /**
-   * The `openUri`, `saveFile`, `printer` and `fetch` the viewer gets for the config's: one of
+   * The `openUri`, `saveFile`, `alert`, `printer` and `fetch` the viewer gets for the config's: one of
    * each, which calls the latest one given, so one written again at every render is no change to
    * the viewer.
    */
@@ -340,6 +341,17 @@ export class EmbedPdfViewerElement extends ElementBase {
   }
   get saveFile(): ElementConfig['saveFile'] {
     return this.config.saveFile;
+  }
+
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. The next message uses a new one.
+   */
+  set alert(alert: ElementConfig['alert']) {
+    this.#change({ alert });
+  }
+  get alert(): ElementConfig['alert'] {
+    return this.config.alert;
   }
 
   /**
@@ -608,6 +620,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       theme,
       openUri,
       saveFile,
+      alert,
       printer,
       fetch,
       sync,
@@ -623,7 +636,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       initialDocuments:
         documents &&
         initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
-      ...this.#followFunctions({ openUri, saveFile, printer, fetch }),
+      ...this.#followFunctions({ openUri, saveFile, alert, printer, fetch }),
       sync: this.#followSync(sync),
       theme,
       themeTarget: this.#wrapper,

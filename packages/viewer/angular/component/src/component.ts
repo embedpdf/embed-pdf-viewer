@@ -15,8 +15,8 @@
  * inside the next one. On the server it renders the empty element, and the viewer starts in the
  * browser: nothing here, or in the viewer it imports, touches the DOM when imported.
  *
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`, `printer`,
- * `fetch`, `sync` and `appState` follow their inputs: the element changes them in place. Every
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`, `alert`,
+ * `printer`, `fetch`, `sync` and `appState` follow their inputs: the element changes them in place. Every
  * other key is read once, when the viewer starts; a later change is ignored (development warns
  * once), and a new `@if` branch mounts a new viewer with it.
  */
@@ -74,6 +74,7 @@ const LIVE_KEYS: readonly LiveConfigKey[] = [
   'readOnly',
   'openUri',
   'saveFile',
+  'alert',
   'printer',
   'fetch',
   'sync',
@@ -190,6 +191,11 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
    * `File`, and `{ kind, documentId }`. Follows its input.
    */
   readonly saveFile: ConfigInput<'saveFile'> = input<ElementConfig['saveFile']>();
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. Follows its input.
+   */
+  readonly alert: ConfigInput<'alert'> = input<ElementConfig['alert']>();
   /** Where prints go: your own printer, in place of the browser's dialog. Follows its input. */
   readonly printer: ConfigInput<'printer'> = input<ElementConfig['printer']>();
   readonly layout: ConfigInput<'layout'> = input<ElementConfig['layout']>();
@@ -257,6 +263,7 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
       readOnly: this.readOnly(),
       openUri: this.openUri(),
       saveFile: this.saveFile(),
+      alert: this.alert(),
       printer: this.printer(),
       layout: this.layout(),
       size: this.size(),
@@ -334,6 +341,7 @@ export abstract class EpdfPdfViewerBase implements EpdfPdfViewerRef, OnInit {
     element.readOnly = config.readOnly;
     element.openUri = config.openUri;
     element.saveFile = config.saveFile;
+    element.alert = config.alert;
     element.printer = config.printer;
     element.fetch = config.fetch;
     element.sync = config.sync;

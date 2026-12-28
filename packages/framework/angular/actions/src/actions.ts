@@ -1,13 +1,7 @@
 /**
- * The actions plugin's service and features. The plugin runs a PDF's actions and has no DOM:
- * showing a script's alert and moving the view are the app's job. `withActionsUi()` installs the
- * browser's defaults, and your own handlers before them. Without it, an action that needs the UI
- * is reported with a `no-adapter` diagnostic instead of running; a website still opens when the
- * config has an `openUri`.
- *
- * The defaults themselves (which effects may show for which start, the browser fallbacks) are
- * `@embedpdf/web`'s `createDefaultActionsUiAdapter`, written once for every framework; this file
- * is the Angular glue.
+ * The actions plugin's service and features. A PDF's links, messages and page moves need nothing
+ * from here: the viewer opens and shows them, with the config's `openUri` and `alert` when it has
+ * them.
  */
 import { DestroyRef, inject, Injectable, untracked } from '@angular/core';
 import {
@@ -20,16 +14,11 @@ import {
 import {
   actionsPlugin,
   ActionsToken,
+  type ActionsCapability,
   type ActionsConfig,
   type ActionUiAdapter,
 } from '@embedpdf/plugin-actions';
-// The browser's defaults are a host's to install, behind the app's handlers.
-import {
-  ActionsToken as ActionsHostToken,
-  type ActionsHostCapability,
-} from '@embedpdf/plugin-actions/contract/host';
-import { StageToken, type StageCapability } from '@embedpdf/plugin-stage/contract';
-import { createDefaultActionsUiAdapter, latestActionsUiHandlers } from '@embedpdf/web';
+import { latestActionsUiHandlers } from '@embedpdf/web';
 
 /**
  * The actions of the document in scope (`[epdfDocumentScope]`), else the active one:
@@ -72,24 +61,20 @@ export function withActions(config?: ActionsConfig): EmbedPdfFeature {
   return { plugins: [actionsPlugin(config)], services: [EpdfActions] };
 }
 
-/** Your own handlers for any of the adapter's effects: `alert`, `goToPage`. */
+/**
+ * Your own handlers for the active document's actions: `openUri`, `alert`, `goToPage`.
+ * @deprecated Give `provideEmbedPdf()` an `openUri` and an `alert`. Goes in 4.0.
+ */
 export type ActionsUiHandlers = Partial<ActionUiAdapter>;
 
 /**
- * The UI of the active document's actions: `handlers`, and the browser's defaults behind them.
- * `handlers` may be a function, which runs once in an injection context, so your handlers can use
- * your services:
- *
- *   withActionsUi(() => {
- *     const toasts = inject(Toasts);
- *     return { alert: (message) => toasts.show(message) };
- *   })
- *
- * It follows the active document, and the Stage showing it for page moves, and is installed in
- * the same change that makes a document ready, before anything inside it can run an action.
- * Installing it is also the first sign of a person that lets a document's opening actions run
- * (`openSequence: 'auto'`), so a document opened in a background tab waits until it's shown.
- * The `doc.print` permission is checked by the plugin, before any handler runs.
+ * Give the active document's actions handlers of your own. `handlers` may be a function, which
+ * runs once in an injection context, so your handlers can use your services. They follow the
+ * active document, and are installed in the same change that makes a document ready, before
+ * anything inside it can run an action. Without a handler it does nothing: links open, messages
+ * show and scripts go to a page by themselves.
+ * @deprecated Give `provideEmbedPdf()` an `openUri` and an `alert`: they serve every document, get
+ * its id, and may use `inject()`. Goes in 4.0.
  */
 export function withActionsUi(
   handlers?: ActionsUiHandlers | (() => ActionsUiHandlers),
@@ -109,35 +94,21 @@ function installActionsUi(handlers?: ActionsUiHandlers | (() => ActionsUiHandler
   }
   const given = typeof handlers === 'function' ? handlers() : handlers;
   const own = latestActionsUiHandlers(() => given);
-  const activeDocument = () => null;
-  const actions = new CapabilityBinding(host, () => ActionsHostToken, activeDocument).capability;
-  const stage = new CapabilityBinding(host, () => StageToken, activeDocument).capability;
+  const actions = new CapabilityBinding(
+    host,
+    () => ActionsToken,
+    () => null,
+  ).capability;
 
-  let installed: {
-    actions: ActionsHostCapability;
-    stage: StageCapability | null;
-    remove: () => void;
-  } | null = null;
+  let installed: { actions: ActionsCapability; remove: () => void } | null = null;
   // On every change of the kernel, not in an effect: the adapter is there in the same change
   // that makes a document ready, so an action run as the document's UI appears finds it.
   const follow = () =>
     untracked(() => {
       const current = actions();
-      const view = stage();
-      if (installed?.actions === current && installed.stage === view) return;
+      if (installed?.actions === current) return;
       installed?.remove();
-      installed = null;
-      if (!current) return;
-      // The app's first: installing a UI can start the document's opening actions.
-      const removeOwn = current.setUiAdapter(own);
-      const removeDefaults = current.setDefaultUiAdapter(
-        createDefaultActionsUiAdapter({ goToPage: (pageIndex) => view?.goToPage(pageIndex) }),
-      );
-      const remove = () => {
-        removeOwn();
-        removeDefaults();
-      };
-      installed = { actions: current, stage: view, remove };
+      installed = current && { actions: current, remove: current.setUiAdapter(own) };
     });
   const stop = host.subscribe(follow);
   follow();

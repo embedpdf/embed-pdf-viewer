@@ -6,7 +6,6 @@
   import { actionsPlugin } from '@embedpdf/svelte/actions';
   import { LinkLayer, linkPlugin } from '@embedpdf/svelte/link';
   import { cloudEngine } from '@cloudpdf/engine';
-  import BrowserActions from './BrowserActions.svelte';
   import LinkList from './LinkList.svelte';
 
   import '../list.css';
@@ -29,7 +28,6 @@
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <BrowserActions />
     <div class="layout">
       <LinkList />
       <Stage class="stage">

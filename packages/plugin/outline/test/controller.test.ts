@@ -130,6 +130,7 @@ describe('activate', () => {
       addressOf: (uri) => uri,
       openUri,
       saveFile: async () => ({ status: 'saved' }),
+      alert: () => {},
       isReplaced: () => true,
     };
     const { outline } = await harness([[PlatformToken, platform]]);

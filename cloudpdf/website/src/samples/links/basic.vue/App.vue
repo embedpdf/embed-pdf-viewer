@@ -7,7 +7,6 @@ import { interactionPlugin } from '@embedpdf/vue/interaction';
 import { actionsPlugin } from '@embedpdf/vue/actions';
 import { LinkLayer, linkPlugin } from '@embedpdf/vue/link';
 import { cloudEngine } from '@cloudpdf/engine';
-import BrowserActions from './BrowserActions.vue';
 
 import '../basic.css';
 
@@ -22,7 +21,6 @@ const links: OpenInput = { kind: 'grant', grant: 'shr_xs-9Y5qwuYrJ2BKtWzuo_2xy' 
   <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: links }]">
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
-      <BrowserActions />
       <p class="hint">
         Every blue label is a link. Click one, or press Tab to reach it and Enter to follow it.
       </p>

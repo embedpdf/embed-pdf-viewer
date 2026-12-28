@@ -481,10 +481,11 @@ export function createKernel(config: {
    */
   fetch?: HostFetch;
   /**
-   * The host's way out of the viewer: which addresses in a document may open, and how one opens
-   * and a file saves where the app's settings give no `openUri` and no `saveFile`. A browser
-   * passes `browserPlatform()` from `@embedpdf/web`. Without one no address opens, also not with
-   * the app's `openUri`, and only the app's `saveFile` saves.
+   * The host's way out of the viewer: which addresses in a document may open, and how one opens,
+   * a file saves and a document's message shows where the app's settings give no `openUri`, no
+   * `saveFile` and no `alert`. A browser passes `browserPlatform()` from `@embedpdf/web`. Without
+   * one no address opens, also not with the app's `openUri`, and only the app's `saveFile` and
+   * `alert` save and show anything.
    */
   platform?: HostPlatform;
 }): Kernel {
