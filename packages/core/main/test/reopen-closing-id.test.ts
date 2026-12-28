@@ -1,6 +1,3 @@
-import { setFlagsFromString } from 'node:v8';
-import { runInNewContext } from 'node:vm';
-
 import {
   LOCAL_ENGINE_BRAND,
   type DocumentHandle,
@@ -8,7 +5,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
-import { bytesInput, makeHandle, settle } from './helpers';
+import { bytesInput, isFreed, makeHandle, settle } from './helpers';
 import { createKernel } from '../src/kernel';
 
 /**
@@ -58,24 +55,6 @@ function strictEngine(
   } as unknown as Engine;
   return { engine, log };
 }
-
-/** A reference that doesn't keep its object in memory (`WeakRef`, newer than the compiled `lib`). */
-const weakly = (target: object): { deref(): object | undefined } =>
-  new (
-    globalThis as unknown as {
-      WeakRef: new (target: object) => { deref(): object | undefined };
-    }
-  ).WeakRef(target);
-
-/** Wait until nothing holds the object any more. */
-const isFreed = async (target: { deref(): object | undefined }) => {
-  setFlagsFromString('--expose-gc');
-  const collectGarbage = runInNewContext('gc') as () => void;
-  await vi.waitFor(() => {
-    collectGarbage();
-    expect(target.deref() === undefined).toBe(true);
-  });
-};
 
 const boot = (engine: Engine) => {
   const report = vi.fn();
@@ -409,7 +388,7 @@ describe('a closed document whose id another one has', () => {
     const openLarge = async () => {
       const input = { ...bytesInput('a'), bytes: new Uint8Array(1_000_000) };
       await documents.open(input);
-      return weakly(input.bytes);
+      return new WeakRef(input.bytes);
     };
     const bytes = await openLarge();
 
@@ -438,7 +417,7 @@ describe('a URL opened under the id of a document that is still closing', () => 
     const closing = documents.close('a');
     const reopened = documents.open({ kind: 'url', id: 'a', url: '/a.pdf' });
     reopened.catch(() => {});
-    return { documents, download, closing, reopened, bytes: weakly(input.bytes) };
+    return { documents, download, closing, reopened, bytes: new WeakRef(input.bytes) };
   };
 
   it('frees the closed document while the download still runs', async () => {

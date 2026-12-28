@@ -14,8 +14,8 @@ import {
   DocumentsToken,
   isPluginError,
   memo,
-  memoByKey,
   PluginError,
+  sharedByKey,
   toPluginError,
   toPluginErrorInfo,
   type CapabilityToken,
@@ -74,14 +74,12 @@ const pressableOf = (definition: CommandDefinition): boolean =>
 
 /**
  * What one command's derivations answer for a document, as values a memo can compare: the
- * entry, the translate function and its label's `labelParams` (as JSON, so equal values compare
- * equal), the accent colors, the enabled/active/visible flags, and the keys of the sentences that
- * say why it's disabled: the scope doesn't allow it (when it shows disabled for that), or a lock
- * holds its setting. The label and the sentences are translated from these, only when one of them
- * changes.
+ * translate function and its label's `labelParams` (as JSON, so equal values compare equal), the
+ * accent colors, the enabled/active/visible flags, and the keys of the sentences that say why
+ * it's disabled: the scope doesn't allow it (when it shows disabled for that), or a lock holds its
+ * setting. The label and the sentences are translated from these, only when one of them changes.
  */
 type Answers = readonly [
-  entry: RegisteredCommand | null,
   translate: Translate | null,
   labelParams: string | undefined,
   accentPrimary: string | undefined,
@@ -93,19 +91,17 @@ type Answers = readonly [
   lockedKey: string | null,
 ];
 
-const NOT_REGISTERED: Answers = [
-  null,
-  null,
-  undefined,
-  undefined,
-  undefined,
-  false,
-  false,
-  false,
-  null,
-  null,
-];
 const NO_NAMES: readonly string[] = [];
+
+/** What one document's commands show. Each read gives the same object until its answer changes. */
+interface DocumentReads {
+  /** A command as a button shows it, or `null` for an unknown id. */
+  resolve(id: string): ResolvedCommand | null;
+  /** Every command's id. */
+  ids(): readonly string[];
+  /** Every command, resolved. */
+  list(): readonly ResolvedCommand[];
+}
 
 const accentOf = (primary?: string, secondary?: string): IconAccent | undefined =>
   primary === undefined && secondary === undefined
@@ -143,7 +139,7 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
   ): CommandContext => {
     const target = documentId ?? ctx.get(DocumentsToken).getActiveId();
     const get = <T>(token: CapabilityToken<T>): T =>
-      target ? ctx.forDocument(token, target) : ctx.get(token);
+      target === null ? ctx.get(token) : ctx.forDocument(token, target);
     return {
       documentId: target,
       appState: settings.get().appState,
@@ -161,22 +157,25 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
   };
 
   /**
-   * The context a document's derivations read (`''` is the active document): the same object
-   * until the store changes. It keeps the capabilities it finds, which stay the same objects
-   * until then.
+   * The context each document's derivations read (`undefined` is the active one), a new one once
+   * the store changes. It keeps the capabilities it finds, which stay the same objects until
+   * then. Commands asked together share it, and nothing here holds it after that: held, it would
+   * keep a closed document's plugins in memory.
    */
-  const contextByDocument = memoByKey(
-    (_documentKey: string) => [ctx.storeChangeCount()],
-    (documentKey): CommandContext => {
-      const context = commandContext(documentKey || undefined);
-      const found = new Map<CapabilityToken<unknown>, unknown>();
-      const tryGet = <T>(token: CapabilityToken<T>): T | null => {
-        if (!found.has(token)) found.set(token, context.tryGet(token));
-        return found.get(token) as T | null;
-      };
-      return { ...context, tryGet, get: (token) => tryGet(token) ?? context.get(token) };
-    },
+  const contexts = memo(
+    () => [ctx.storeChangeCount()],
+    () =>
+      sharedByKey((documentId: string | undefined): CommandContext => {
+        const context = commandContext(documentId);
+        const found = new Map<CapabilityToken<unknown>, unknown>();
+        const tryGet = <T>(token: CapabilityToken<T>): T | null => {
+          if (!found.has(token)) found.set(token, context.tryGet(token));
+          return found.get(token) as T | null;
+        };
+        return { ...context, tryGet, get: (token) => tryGet(token) ?? context.get(token) };
+      }),
   );
+  const contextFor = (documentId: string | undefined): CommandContext => contexts()(documentId);
 
   /** A family's command for one name, made once so it keeps its identity. */
   const familyCommands = new WeakMap<CommandFamily, Map<string, RegisteredCommand>>();
@@ -205,14 +204,18 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     return family ? familyCommand(family, id.slice(family.prefix.length)) : null;
   };
 
-  /** Every command with its own definition (not a family's), each id once. */
-  const definedCommands = memo(
+  /**
+   * Every command with its own definition (not a family's), each id once. Nothing stores the list:
+   * a stored one would keep a removed command, and what its functions captured, until the next read.
+   */
+  const definedCommands = (): readonly RegisteredCommand[] => {
+    const entries = new Map(configured().commands);
+    for (const [id, entry] of registered) entries.set(id, entry);
+    return [...entries.values()];
+  };
+  const definedIds = memo(
     () => [registeredVersion, configured()],
-    (_version, { commands }) => {
-      const entries = new Map(commands);
-      for (const [id, entry] of registered) entries.set(id, entry);
-      return [...entries.values()];
-    },
+    () => definedCommands().map((entry) => entry.definition.id),
   );
 
   // Derivations run against live state: without one, the command is what
@@ -300,7 +303,6 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     const labelParams = labelParamsOf(definition, context);
     const accent = deriveAccent(definition.iconAccent, context);
     return [
-      entry,
       translateOf(context),
       labelParams === undefined ? undefined : JSON.stringify(labelParams),
       accent?.primary,
@@ -313,112 +315,125 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     ];
   };
 
+  /** The reads each result came from: whoever holds the result holds them too. */
+  const readsBehind = new WeakMap<object, DocumentReads>();
+
   /**
-   * One document's commands as buttons show them, by id (`''` is the active document). A
-   * command's derivations are asked at most once per store change, however many readers ask for
-   * it; its resolved object is built again, label and sentences translated, only when one of their
-   * answers changed.
+   * One document's reads (`undefined` is the active one), kept while anyone holds a result of
+   * theirs: asked again, they give that same object. Once nobody does they go, whether the
+   * document is open, closed or never was.
    */
-  const documentResolution = (documentKey: string) => {
-    const answersById = memoByKey(
-      (_id: string) => [ctx.storeChangeCount()],
-      (id): Answers => {
-        const entry = entryOf(id);
-        return entry ? answersOf(entry, contextByDocument(documentKey)) : NOT_REGISTERED;
-      },
-    );
-    return memoByKey(
-      (id: string): Answers => answersById(id),
-      (
-        _id,
-        entry,
-        translate,
-        labelParams,
-        accentPrimary,
-        accentSecondary,
-        enabled,
-        active,
-        visible,
-        notAllowedKey,
-        lockedKey,
-      ): ResolvedCommand | null => {
-        if (!entry) return null;
-        const params = labelParams === undefined ? undefined : JSON.parse(labelParams);
-        const label = labelOf(entry.definition, params, translate);
-        const disabledReason =
-          notAllowedKey !== null
-            ? notAllowedMessage(notAllowedKey, label, translate)
-            : lockedKey !== null
-              ? lockedMessage(lockedKey, label, translate)
-              : undefined;
-        return {
-          id: entry.definition.id,
-          label,
-          icon: entry.definition.icon,
-          iconAccent: accentOf(accentPrimary, accentSecondary),
-          shortcuts: entry.shortcuts,
-          menu: entry.definition.menu,
+  const readsFor = sharedByKey((documentId: string | undefined): DocumentReads => {
+    const handOut = <T extends object>(result: T): T => {
+      readsBehind.set(result, reads);
+      return result;
+    };
+
+    // A command's derivations are asked at most once per store change, however many readers ask
+    // for it; its resolved object is built again, label and sentences translated, only when one
+    // of their answers changed.
+    const resolverOf = (entry: RegisteredCommand): (() => ResolvedCommand) => {
+      const { definition } = entry;
+      const answers = memo(
+        () => [ctx.storeChangeCount()],
+        () => answersOf(entry, contextFor(documentId)),
+      );
+      return memo(
+        answers,
+        (
+          translate,
+          labelParams,
+          accentPrimary,
+          accentSecondary,
           enabled,
           active,
-          pressable: pressableOf(entry.definition),
           visible,
-          categories: entry.definition.categories ?? [],
-          ...(disabledReason === undefined ? {} : { disabledReason }),
-        };
+          notAllowedKey,
+          lockedKey,
+        ) => {
+          const params = labelParams === undefined ? undefined : JSON.parse(labelParams);
+          const label = labelOf(definition, params, translate);
+          const disabledReason =
+            notAllowedKey !== null
+              ? notAllowedMessage(notAllowedKey, label, translate)
+              : lockedKey !== null
+                ? lockedMessage(lockedKey, label, translate)
+                : undefined;
+          return handOut({
+            id: definition.id,
+            label,
+            icon: definition.icon,
+            iconAccent: accentOf(accentPrimary, accentSecondary),
+            shortcuts: entry.shortcuts,
+            menu: definition.menu,
+            enabled,
+            active,
+            pressable: pressableOf(definition),
+            visible,
+            categories: definition.categories ?? [],
+            ...(disabledReason === undefined ? {} : { disabledReason }),
+          });
+        },
+      );
+    };
+    /** Each command's resolver, by the command and not its id, so a removed command isn't kept. */
+    const resolvers = new WeakMap<RegisteredCommand, () => ResolvedCommand>();
+    const resolve = (id: string): ResolvedCommand | null => {
+      const entry = entryOf(id);
+      if (!entry) return null;
+      let resolver = resolvers.get(entry);
+      if (!resolver) {
+        resolver = resolverOf(entry);
+        resolvers.set(entry, resolver);
+      }
+      return resolver();
+    };
+
+    // The defined commands in the order they were added, then each family's names that no
+    // defined command took.
+    const ids = memo(
+      (): readonly unknown[] => {
+        const { families } = configured();
+        const context = contextFor(documentId);
+        return [definedIds(), families, ...families.map((family) => namesOf(family, context))];
+      },
+      (...inputs): readonly string[] => {
+        const [defined, families, ...names] = inputs as [
+          readonly string[],
+          readonly CommandFamily[],
+          ...(readonly string[])[],
+        ];
+        const listed = [...defined];
+        const taken = new Set(listed);
+        families.forEach((family, index) => {
+          for (const name of names[index] ?? NO_NAMES) {
+            const id = `${family.prefix}${name}`;
+            if (taken.has(id)) continue;
+            taken.add(id);
+            listed.push(id);
+          }
+        });
+        return handOut(listed);
       },
     );
-  };
-  /** Each document's resolution, made the first time the document is asked about. */
-  const resolutionByDocument = memoByKey((_documentKey: string) => [], documentResolution);
-  const resolveCommand = (id: string, documentId?: string): ResolvedCommand | null =>
-    resolutionByDocument(documentId ?? '')(id);
+    const list = memo(
+      () => ids().map(resolve),
+      (...resolved) =>
+        handOut(resolved.filter((command): command is ResolvedCommand => command !== null)),
+    );
 
-  /**
-   * Every command's id for a document (`''` is the active one): the defined ones in the order
-   * they were added, then each family's names that no defined command took.
-   */
-  const idsByDocument = memoByKey(
-    (documentKey: string): readonly unknown[] => {
-      const config = configured();
-      const context = contextByDocument(documentKey);
-      return [
-        definedCommands(),
-        config,
-        ...config.families.map((family) => namesOf(family, context)),
-      ];
-    },
-    (_documentKey, ...inputs): readonly string[] => {
-      const [defined, { families }, ...names] = inputs as [
-        readonly RegisteredCommand[],
-        ConfiguredCommands,
-        ...(readonly string[])[],
-      ];
-      const ids = defined.map((entry) => entry.definition.id);
-      const taken = new Set(ids);
-      families.forEach((family, index) => {
-        for (const name of names[index] ?? NO_NAMES) {
-          const id = `${family.prefix}${name}`;
-          if (taken.has(id)) continue;
-          taken.add(id);
-          ids.push(id);
-        }
-      });
-      return ids;
-    },
-  );
-  const commandsByDocument = memoByKey(
-    (documentKey: string) =>
-      idsByDocument(documentKey).map((id) => resolveCommand(id, documentKey || undefined)),
-    (_documentKey, ...resolved) =>
-      resolved.filter((command): command is ResolvedCommand => command !== null),
-  );
+    const reads: DocumentReads = { resolve, ids, list };
+    return reads;
+  });
+  const resolveCommand = (id: string, documentId?: string): ResolvedCommand | null =>
+    readsFor(documentId).resolve(id);
   const listCommands = (documentId?: string): readonly ResolvedCommand[] =>
-    commandsByDocument(documentId ?? '');
+    readsFor(documentId).list();
 
   const listShortcuts = memo(
-    () => [definedCommands()],
-    (entries) =>
-      entries.flatMap((entry) =>
+    () => [registeredVersion, configured()],
+    () =>
+      definedCommands().flatMap((entry) =>
         entry.shortcuts.map((shortcut) => ({ commandId: entry.definition.id, shortcut })),
       ),
   );
@@ -449,7 +464,7 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     if (!entry) return { status: 'rejected', reason: 'not-found' };
     // Asked at this moment, not as of the last store change: a run goes by what the command
     // answers now, also when something outside the viewer changed it since.
-    const now = availabilityOf(entry.definition, contextByDocument(documentId ?? ''));
+    const now = availabilityOf(entry.definition, contextFor(documentId));
     if (!now.visible) return { status: 'rejected', reason: 'hidden' };
     if (!now.enabled) return { status: 'rejected', reason: 'disabled' };
     const context = commandContext(documentId, { args, signal });
@@ -508,7 +523,7 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     },
     hasCommand: (id) => entryOf(id) !== null,
     getCommand: (id) => entryOf(id)?.definition ?? null,
-    listCommandIds: () => idsByDocument(''),
+    listCommandIds: () => readsFor(undefined).ids(),
     resolveCommand,
     listCommands,
     searchCommands: (query, documentId) => {
@@ -526,12 +541,12 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     canExecute: (id, documentId) => {
       const entry = entryOf(id);
       if (!entry) return false;
-      const now = availabilityOf(entry.definition, contextByDocument(documentId ?? ''));
+      const now = availabilityOf(entry.definition, contextFor(documentId));
       return now.enabled && now.visible;
     },
     getRefusal: (id, documentId) => {
       const entry = entryOf(id);
-      return entry ? refusalOf(entry.definition, contextByDocument(documentId ?? '')) : null;
+      return entry ? refusalOf(entry.definition, contextFor(documentId)) : null;
     },
     ...turningOff,
     onExecuted: executed.on,
@@ -543,7 +558,7 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
       for (const entry of definedCommands()) {
         if (options.inTextField && !entry.definition.shortcutInTextFields) continue;
         if (!entry.parsed.some((shortcut) => matchShortcut(shortcut, stroke, options))) continue;
-        const context = contextByDocument('');
+        const context = contextFor(undefined);
         const refusal = refusalOf(entry.definition, context);
         const visible = derive(entry.definition.visible, context, true);
         if (!refusal) {

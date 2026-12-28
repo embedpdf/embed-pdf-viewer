@@ -159,7 +159,9 @@ something is, is read through a getter. Details: [`events.md`](./events.md).
 - Reads are synchronous and pure: `get*`, `list*`, `is*`, `has*`, `can*`.
 - A read returns the same object until its inputs change, so adapter
   selectors compare with `Object.is`. Build such reads with `memo` and
-  `memoByKey` from `@embedpdf/core`, not with hand-written caches.
+  `memoByKey` from `@embedpdf/core`, not with hand-written caches. A workspace
+  plugin outlives its documents, so what it caches by document comes from
+  `sharedByKey`, which lets go of what nobody holds.
 - Reads never start engine work. Loading starts with `ensureLoaded(page)`, or
   by the mirror itself.
 

@@ -24,6 +24,7 @@ import { findPage } from './page-of';
 import { isPdf } from './pdf-header';
 import { permissionDenied, sessionAllows } from './permissions';
 import { settle } from './settle';
+import { sharedByKey } from './shared-by-key';
 import {
   createSettingsStore,
   type DeepPartial,
@@ -409,8 +410,6 @@ interface DocumentSession extends SessionRef {
    * store holds its notifications while a document's plugins are built.)
    */
   building: Set<AnyPlugin>;
-  /** Workspace capabilities as seen from this document's scope (`PluginDefinition.inScope`), by token. */
-  views: Map<CapabilityToken<unknown>, unknown>;
   /** `connect` halves of `create()`, run once every instance of the document is built. */
   connectors: Map<AnyPlugin, () => void>;
   /** The edits being finished before the close, once a close that waits for them began. */
@@ -510,16 +509,26 @@ export function createKernel(config: {
       report,
       documentId,
     });
-  /** How each workspace capability looks from inside a document's scope, by token. The
-   *  documents and the platform are built in, so their views are declared here; plugins declare
-   *  theirs. */
-  const inScopeByToken = new Map<CapabilityToken<unknown>, NonNullable<AnyPlugin['inScope']>>([
-    [DocumentsToken, documentsInScope],
-    [PlatformToken, (_platform, documentId: string) => platformFor(documentId)],
-  ]);
+  /**
+   * How each workspace capability looks from inside a document's scope, by token: a view for the
+   * document's id, open or not. The documents and the platform are built in, so their views are
+   * declared here; plugins declare theirs (`PluginDefinition.inScope`).
+   */
+  const scopedViews = new Map<CapabilityToken<unknown>, (documentId: string) => object>();
+  const declareView = (
+    token: CapabilityToken<unknown>,
+    inScope: NonNullable<AnyPlugin['inScope']>,
+  ): void => {
+    scopedViews.set(
+      token,
+      sharedByKey((documentId: string) => inScope(workspaceCapabilities.get(token), documentId)),
+    );
+  };
+  declareView(DocumentsToken, documentsInScope);
+  declareView(PlatformToken, (_platform, documentId) => platformFor(documentId));
   for (const plugin of plan.ordered) {
     if (plugin.token && plugin.inScope && !isDocumentScoped(plugin)) {
-      inScopeByToken.set(plugin.token, plugin.inScope);
+      declareView(plugin.token, plugin.inScope);
     }
   }
 
@@ -545,21 +554,30 @@ export function createKernel(config: {
     ])
       hook.destroy();
   });
+  /** The active document as `onActiveChanged` last gave it. */
+  let announcedActiveId: string | null = null;
+  let isWritingCore = false;
   /**
-   * Every core write goes through here so an active-tab change is observed exactly once.
+   * Every core write goes through here so an active-tab change is observed exactly once, also
+   * when `written` or a subscriber changes it again: the outermost write says it at the end.
    * `written` runs once the state has changed, before the store's subscribers read it.
    */
   const setCore = (patch: Partial<CoreState>, written?: () => void): void => {
-    const before = store.getCore().activeId;
+    const isNested = isWritingCore;
+    isWritingCore = true;
     const release = store.hold();
     try {
       store.setCore(patch);
       written?.();
     } finally {
       release();
+      isWritingCore = isNested;
     }
-    const after = store.getCore().activeId;
-    if (before !== after) activeChanged.emit({ documentId: after, previousDocumentId: before });
+    const { activeId } = store.getCore();
+    if (isNested || activeId === announcedActiveId) return;
+    const previousDocumentId = announcedActiveId;
+    announcedActiveId = activeId;
+    activeChanged.emit({ documentId: activeId, previousDocumentId });
   };
   const sessions = new Map<string, DocumentSession>();
   /**
@@ -661,7 +679,6 @@ export function createKernel(config: {
       signal: cancel.signal,
       capabilities: new Map(),
       building: new Set(),
-      views: new Map(),
       connectors: new Map(),
       finishing: null,
       closeWait: null,
@@ -774,7 +791,6 @@ export function createKernel(config: {
     claimId(session, nextId);
     sessions.delete(previousId);
     session.id = nextId;
-    session.views.clear(); // a view is bound to the id it was built for
     const slot = core.pending[previousId];
     if (slot) {
       const { [previousId]: _moved, ...pending } = core.pending;
@@ -824,7 +840,6 @@ export function createKernel(config: {
     });
     await session.scope.destroy();
     if (hasId(session)) sessions.delete(session.id);
-    session.views.clear();
     closed.emit({ documentId: session.id });
   }
 
@@ -1504,24 +1519,18 @@ export function createKernel(config: {
 
   /**
    * A workspace capability as a document's scope sees it: the view its plugin declares
-   * (`inScope`), built once per document and kept on the session, so it is the same object on
-   * every call and goes when the document closes. Without a document, or for a document the
-   * kernel doesn't know, it is the capability itself.
+   * (`inScope`), the same object on every call while anyone holds it. The scope keeps to its
+   * document, open or not: one that isn't has no pages, and its calls refuse. Only without a
+   * document is it the capability itself, which follows the active one.
    */
   function workspaceViewOf<T>(
     token: CapabilityToken<T>,
     capability: T,
     documentId: string | undefined,
   ): T {
-    const inScope = inScopeByToken.get(token);
-    const session = documentId === undefined ? undefined : sessions.get(documentId);
-    if (!inScope || !session) return capability;
-    let view = session.views.get(token);
-    if (view === undefined) {
-      view = inScope(capability, session.id);
-      session.views.set(token, view);
-    }
-    return view as T;
+    if (documentId === undefined) return capability;
+    const viewFor = scopedViews.get(token);
+    return viewFor ? (viewFor(documentId) as T) : capability;
   }
 
   function resolveCapability<T>(token: CapabilityToken<T>, documentId?: string): T {

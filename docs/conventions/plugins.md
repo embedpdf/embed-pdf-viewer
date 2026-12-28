@@ -73,7 +73,7 @@ without `state` is stateless (`void`), and one without `settings` has
 | `state`    | `() => State`: the initial session state, built for every instance. Omit for a stateless plugin.                                                                                                                                     |
 | `settings` | `{ defaults, registered }`: the plugin's settings, what the app registered over the defaults. The kernel builds their store when it plans the plugin list; `ctx.settings()` reads it. See [Settings and state](#settings-and-state). |
 | `create`   | `(ctx) => { api, connect? }`: builds one instance.                                                                                                                                                                                   |
-| `inScope`  | Workspace plugins that take a document: `(api, documentId) => api`, the capability as seen from inside that document's scope, where calls that leave out the document use it. The kernel builds it once per document.                |
+| `inScope`  | Workspace plugins that take a document: `(api, documentId) => api`, the capability as seen from inside that document's scope, where calls that leave out the document use it, open or not. It keeps no state of its own.             |
 
 Configuration is an argument of the factory: its settings go into the
 definition (see [Settings and state](#settings-and-state)), and anything else

@@ -157,6 +157,12 @@ describe('documents · lifecycle events', () => {
   });
 });
 
+const start = async (engine: Engine) => {
+  const kernel = createKernel({ engine, plugins: [] });
+  await kernel.start();
+  return kernel;
+};
+
 /**
  * A tab opens under a temporary id when its source is a function or names no id. `onIdChanged`
  * says when it gets its own, before anything else hears of it.
@@ -174,12 +180,6 @@ describe('documents · onIdChanged', () => {
           : Promise.resolve(handle ?? makeHandle(input.id ?? 'doc')),
       destroy: () => Promise.resolve(),
     } as unknown as Engine;
-  };
-
-  const start = async (engine: Engine) => {
-    const kernel = createKernel({ engine, plugins: [] });
-    await kernel.start();
-    return kernel;
   };
 
   it.each([
@@ -269,6 +269,70 @@ describe('documents · onIdChanged', () => {
     documents.onIdChanged(({ documentId }) => void documents.close(documentId));
     await expect(documents.open(noId)).rejects.toMatchObject({ code: 'operation-cancelled' });
     expect(documents.list()).toEqual([]);
+    await kernel.destroy();
+  });
+
+  it('says once which document is active when a listener selects the document', async () => {
+    const kernel = await start(immediateEngine());
+    const { documents } = kernel;
+    await documents.open(bytesInput('other'));
+    const log: string[] = [];
+    documents.onIdChanged(({ documentId }) => {
+      log.push('id');
+      documents.setActive(documentId);
+    });
+    const stop = kernel.subscribe(() => {
+      if (!documents.has('doc')) return;
+      log.push('subscriber');
+      stop();
+    });
+    documents.onActiveChanged(({ previousDocumentId, documentId }) =>
+      log.push(`active: ${previousDocumentId} -> ${documentId}`),
+    );
+
+    await documents.open(noId, { activate: false });
+    expect(log).toEqual(['id', 'subscriber', 'active: other -> doc']);
+    await kernel.destroy();
+  });
+});
+
+describe('documents · onActiveChanged', () => {
+  it('fires once, after every subscriber has read, when a subscriber selects another tab', async () => {
+    const kernel = await start(immediateEngine());
+    const { documents } = kernel;
+    for (const id of ['a', 'b', 'c']) await documents.open(bytesInput(id));
+    const log: string[] = [];
+    const stops = [
+      kernel.subscribe(() => {
+        if (documents.getActiveId() === 'a') documents.setActive('b');
+      }),
+      kernel.subscribe(() => log.push(`read: ${documents.getActiveId()}`)),
+      documents.onActiveChanged(({ previousDocumentId, documentId }) =>
+        log.push(`active: ${previousDocumentId} -> ${documentId}`),
+      ),
+    ];
+
+    documents.setActive('a');
+    expect(log.at(-1)).toBe('active: c -> b');
+    expect(log.filter((entry) => entry.startsWith('active'))).toHaveLength(1);
+    for (const stop of stops) stop();
+    await kernel.destroy();
+  });
+
+  it('stays quiet when a subscriber selects the active document again', async () => {
+    const kernel = await start(immediateEngine());
+    const { documents } = kernel;
+    for (const id of ['a', 'b']) await documents.open(bytesInput(id));
+    const changes: (string | null)[] = [];
+    documents.onActiveChanged(({ documentId }) => changes.push(documentId));
+    const stop = kernel.subscribe(() => {
+      if (documents.getActiveId() === 'a') documents.setActive('b');
+    });
+
+    documents.setActive('a');
+    expect(documents.getActiveId()).toBe('b');
+    expect(changes).toEqual([]);
+    stop();
     await kernel.destroy();
   });
 });

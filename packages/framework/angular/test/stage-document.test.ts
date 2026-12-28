@@ -251,6 +251,21 @@ describe.each(sources)('<epdf-stage [document]> with %s', (_kind, sourceOf) => {
     expect([...documents.getOrder()].sort()).toEqual(['other', 'slow']);
   });
 
+  it('leaves a document open that got the id after its own was closed', async () => {
+    const { two, documents, shows } = await twoStages();
+    two.first.set(sourceOf('first'));
+    two.second.set(sourceOf('other'));
+    await shows(0, { id: 'first', status: 'ready' });
+    await shows(1, { id: 'other', status: 'ready' });
+
+    const closing = documents.close('first');
+    const replacement = documents.open({ kind: 'bytes', id: 'first', bytes: bytesOf('first') });
+    two.firstShown.set(false);
+    await Promise.all([closing, replacement]);
+    await shows(0, { id: 'other', status: 'ready' });
+    expect([...documents.getOrder()].sort()).toEqual(['first', 'other']);
+  });
+
   it('shows that its document is locked, and its pages once it is unlocked', async () => {
     const { two, documents, shows } = await twoStages();
     two.first.set(sourceOf('locked'));
@@ -261,6 +276,79 @@ describe.each(sources)('<epdf-stage [document]> with %s', (_kind, sourceOf) => {
 
     await documents.unlock('locked', { password: 'hunter2' });
     await shows(0, { id: 'locked', status: 'ready', pages: 1 });
+  });
+});
+
+/** A Stage with a document of its own, and a scope that names a document, on it or around it. */
+@Component({
+  selector: 'test-scoped',
+  imports: [EpdfStage, EpdfPageTemplate, EpdfDocumentScope, Shown],
+  template: `
+    @if (around()) {
+      <div [epdfDocumentScope]="scope()">
+        <epdf-stage [document]="source()">
+          <ng-template epdfPage><i class="page"></i></ng-template>
+          <test-shown />
+        </epdf-stage>
+      </div>
+    } @else {
+      <epdf-stage [epdfDocumentScope]="scope()" [document]="source()">
+        <ng-template epdfPage><i class="page"></i></ng-template>
+        <test-shown />
+      </epdf-stage>
+    }
+  `,
+})
+class Scoped {
+  readonly around = signal(false);
+  readonly scope = signal('slow');
+  readonly source = signal<OpenSource | undefined>(undefined);
+}
+
+describe.each(sources)('<epdf-stage [document]> with %s, and a scope', (_kind, sourceOf) => {
+  it.each([
+    ['on the Stage that names its document', false, 'slow'],
+    ['around the Stage that names its document', true, 'slow'],
+    ['on the Stage that names another', false, 'other'],
+    ['around the Stage that names another', true, 'other'],
+  ] as const)('%s, stays on its own when another is active', async (_place, around, scope) => {
+    const { engine, next } = heldEngine();
+    const fixture = await mount(
+      viewerHost({
+        imports: [Scoped],
+        features: [withStage()],
+        config: { engine },
+        template: '<test-scoped />',
+      }),
+    );
+    const { documents } = kernelOf(fixture);
+    const scoped = fixture.debugElement.query(By.directive(Scoped)).componentInstance as Scoped;
+    const shows = (expected: { id?: string; status: string; pages: number }) =>
+      vi.waitFor(async () => {
+        await fixture.whenStable();
+        const { document } = fixture.debugElement.query(By.directive(Shown))
+          .componentInstance as Shown;
+        const pages = (fixture.nativeElement as HTMLElement).querySelectorAll('.page').length;
+        expect({ id: document.id(), status: document.status(), pages }).toMatchObject(expected);
+      });
+    scoped.around.set(around);
+    scoped.scope.set(scope);
+    scoped.source.set(sourceOf('slow'));
+    const opening = await next();
+    await documents.open({ kind: 'bytes', id: 'other', bytes: bytesOf('other') });
+    expect(documents.getActiveId()).toBe('other');
+    await shows({ status: 'loading', pages: 0 });
+
+    opening.fail();
+    await shows({ status: 'error', pages: 0 });
+
+    const failed = documents.list().find((document) => document.status === 'error')!;
+    const retried = documents.retry(failed.id);
+    await shows({ status: 'loading', pages: 0 });
+    (await next()).open();
+    await retried;
+    await shows({ id: 'slow', status: 'ready', pages: 1 });
+    expect(documents.getActiveId()).toBe('other');
   });
 });
 
