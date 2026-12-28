@@ -2,7 +2,7 @@
  * The Download button on a real engine: it saves the document with every change, under the
  * document's name, with `.pdf` added when the name has none.
  */
-import { createKernel, type Engine } from '@embedpdf/core';
+import { createKernel, type Engine, type HostPrinter } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
 import { CHANGE_FIXTURE_PDF } from '@embedpdf/engine-core/conformance';
 import { commandsPlugin } from '@embedpdf/plugin-commands';
@@ -43,5 +43,27 @@ describe('document:download', () => {
     expect(file.name).toBe('Quarterly report.pdf');
     expect(await file.slice(0, 5).text()).toBe('%PDF-');
     expect((await downloadAs('scan.PDF')).name).toBe('scan.PDF');
+  });
+
+  it('runs only for a document that is open, and so does Print', async () => {
+    const kernel = createKernel({
+      engine,
+      plugins: [commandsPlugin({ commands: defaultCommands })],
+      settings: { saveFile: () => {} },
+      printer: {
+        print: () => Promise.reject(new Error('not printed here')),
+      } as unknown as HostPrinter,
+    });
+    const id = `closed-${Math.random()}`;
+    await kernel.documents.open({ kind: 'bytes', id, bytes: CHANGE_FIXTURE_PDF.slice() });
+    const commands = kernel.capability(CommandsToken, id);
+    const canRun = () => [
+      commands.canExecute('document:download'),
+      commands.canExecute('document:print'),
+    ];
+    expect(canRun()).toEqual([true, true]);
+    await kernel.documents.close(id);
+    expect(canRun()).toEqual([false, false]);
+    await kernel.destroy();
   });
 });

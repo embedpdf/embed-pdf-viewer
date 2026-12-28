@@ -577,7 +577,7 @@ export const defaultCommands: CommandDefinition[] = [
         throw error;
       }
     },
-    enabled: (commandContext) => commandContext.documentId != null,
+    enabled: (commandContext) => commandContext.tryGet(DocumentsToken)?.canDownload() ?? false,
   },
   {
     id: 'document:print',
@@ -589,7 +589,7 @@ export const defaultCommands: CommandDefinition[] = [
     notAllowedKey: 'commands.notAllowed.doc-print',
     // The dialog chooses the pages and prepares them; its Print button opens the browser's.
     modal: PRINT_DIALOG,
-    enabled: (commandContext) => commandContext.documentId != null,
+    enabled: (commandContext) => commandContext.tryGet(DocumentsToken)?.canPrint() ?? false,
   },
   // ── page settings (spread / scroll / rotate) ────────────────────────────
   spread('view:single-page', 'none', 'commands.spread.none', 'singlePage'),

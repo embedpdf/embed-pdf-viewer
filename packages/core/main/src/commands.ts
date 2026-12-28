@@ -44,7 +44,7 @@ export function createDocumentCommands(
           ...saving,
         });
       },
-      enabled: (context) => context.documentId !== null,
+      enabled: (context) => context.tryGet(DocumentsToken)?.canDownload() ?? false,
     },
     {
       id: 'document:print',
@@ -61,7 +61,7 @@ export function createDocumentCommands(
         const documents = context.get(DocumentsToken);
         await documents.print(context.documentId ?? undefined, { signal: context.signal });
       },
-      enabled: (context) => context.documentId !== null,
+      enabled: (context) => context.tryGet(DocumentsToken)?.canPrint() ?? false,
     },
   ];
 }
