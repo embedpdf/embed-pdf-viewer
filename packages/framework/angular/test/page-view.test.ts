@@ -4,11 +4,11 @@
  * keeps `class` on its outer box, and sizes the page by its width before it's turned: a page
  * turned a quarter shows its height across.
  */
-import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Engine } from '@embedpdf/core';
-import { EpdfDocumentScope, injectPage } from '@embedpdf/angular/runtime';
+import { EpdfDocument, EpdfDocumentScope, injectPage } from '@embedpdf/angular/runtime';
 import {
   InteractionToken,
   withInteraction,
@@ -43,6 +43,16 @@ class PageProbe {
 })
 class DocumentProbe {
   protected readonly page = injectPage('test-document-probe');
+}
+
+/** Shows the document the services injected inside a page view act on. */
+@Component({
+  selector: 'test-service-probe',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `{{ document.id() }}`,
+})
+class ServiceProbe {
+  protected readonly document = inject(EpdfDocument);
 }
 
 const text = (element: Element | null) => element?.textContent?.replace(/\s+/g, ' ').trim();
@@ -135,6 +145,34 @@ describe('<epdf-page-view>', () => {
     expect(text(root.querySelector('.scoped test-document-probe'))).toBe('b');
     expect(text(root.querySelector('.active test-document-probe'))).toBe('a');
     expect(text(root.querySelector('.given test-document-probe'))).toBe('b');
+  });
+
+  it('shows the document [epdfDocumentScope] on the page view itself names', async () => {
+    const fixture = await mount(
+      viewerHost({
+        imports: [EpdfPageView, EpdfDocumentScope, DocumentProbe, ServiceProbe],
+        template: `
+          <div [epdfDocumentScope]="'a'">
+            <epdf-page-view [page]="0" [epdfDocumentScope]="'b'" class="scoped">
+              <test-document-probe /><test-service-probe />
+            </epdf-page-view>
+          </div>
+          <epdf-page-view [page]="0" [epdfDocumentScope]="'a'" documentId="b" class="given">
+            <test-document-probe /><test-service-probe />
+          </epdf-page-view>
+        `,
+      }),
+    );
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b'));
+    kernel.documents.setActive('a');
+    await fixture.whenStable();
+    const root = fixture.nativeElement as HTMLElement;
+    for (const view of ['.scoped', '.given']) {
+      expect(text(root.querySelector(`${view} test-document-probe`))).toBe('b');
+      expect(text(root.querySelector(`${view} test-service-probe`))).toBe('b');
+    }
   });
 
   it('draws the chrome template around the page, with the page', async () => {

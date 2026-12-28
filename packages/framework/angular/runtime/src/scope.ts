@@ -1,7 +1,7 @@
 /**
  * Which document a part of the template talks to, and whether it has one:
  *
- *   <div [epdfDocumentScope]="id">       everything inside talks to that document
+ *   <div [epdfDocumentScope]="id">       it and everything inside talk to that document
  *   <epdf-stage *epdfDocumentGate="let document; fallback: opening; locked: locked; error: failed">
  *
  * The gate is a structural directive on purpose: a template really defers creating what's
@@ -28,11 +28,15 @@ import { EPDF_SCOPED_SERVICES } from './provide';
 import { EPDF_DOCUMENT_SCOPE, type EpdfDocumentScopeRef } from './tokens';
 
 /**
- * Binds everything inside the element to one document: services injected there, the Stage
- * and its layers act on it instead of the active document.
+ * Binds the element and everything inside it to one document: services injected there, the
+ * Stage and its layers act on it instead of the active document.
+ *
+ * `<epdf-stage>` and `<epdf-page-view>` have an `epdfDocumentScope` input of their own instead.
+ * On one element a directive's providers replace the component's, so with this directive on it
+ * a Stage could no longer give what's inside it its document and itself.
  */
 @Directive({
-  selector: '[epdfDocumentScope]',
+  selector: '[epdfDocumentScope]:not(epdf-stage):not(epdf-page-view)',
   providers: [
     { provide: EPDF_DOCUMENT_SCOPE, useExisting: forwardRef(() => EpdfDocumentScope) },
     // A service injected inside gets an instance of its own here, bound to this document.
