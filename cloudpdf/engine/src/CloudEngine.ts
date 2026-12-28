@@ -71,9 +71,7 @@ export class CloudEngine implements Engine {
 
   open(input: OpenInput, options?: OpenOptions): AbortablePromise<DocumentHandle> {
     if (this.destroyed) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),
-      );
+      return AbortablePromise.rejectReason(engineDestroyed());
     }
     // What the session may do and who it acts for come from the document's
     // token, not from `options`: the same `OpenOptions` on both engines keeps
@@ -149,6 +147,7 @@ export class CloudEngine implements Engine {
           (raw) => DocumentHeadSchema.parse(raw),
           signal,
         );
+        if (this.destroyed) throw engineDestroyed();
         const handle = new CloudDocumentHandle(
           docHttp,
           head.id,
@@ -222,6 +221,7 @@ export class CloudEngine implements Engine {
         (raw) => DocumentHeadSchema.parse(raw),
         signal,
       );
+      if (this.destroyed) throw engineDestroyed();
       // Before the handle, so whatever closes it stops the renewing.
       const stopRenewing = grantSession?.keepAlive();
       const handle = new CloudDocumentHandle(
@@ -250,7 +250,8 @@ export class CloudEngine implements Engine {
 
   /**
    * Close every document this engine opened (their event streams stop), then
-   * refuse new opens. As on the local engine, a handle is unusable after.
+   * refuse new opens, and those still waiting for their document's head. As on
+   * the local engine, a handle is unusable after.
    */
   destroy(): AbortablePromise<void> {
     if (this.destroyed) return AbortablePromise.resolveValue<void>(undefined);
@@ -261,6 +262,10 @@ export class CloudEngine implements Engine {
       await Promise.all(open.map((handle) => handle.close()));
     });
   }
+}
+
+function engineDestroyed(): EngineError {
+  return new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed');
 }
 
 /**

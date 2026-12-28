@@ -263,6 +263,36 @@ describe('grant sessions (SDK)', () => {
     }
   });
 
+  test('a grant open whose engine is destroyed before the head came never renews', async () => {
+    await seedDocument('doc-destroyed-grant');
+    const grant = await createGrant({
+      docId: 'doc-destroyed-grant',
+      scope: ['doc.open'],
+      origins: ['https://acme.com'],
+    });
+    const browser = browserFetch('https://acme.com');
+    const asked: string[] = [];
+    const engine = cloudEngine({
+      baseUrl: fx.baseUrl,
+      fetch: async (input, init) => {
+        asked.push(String(input));
+        const answer = await browser(input, init);
+        if (String(input).endsWith('/head')) await engine.destroy();
+        return answer;
+      },
+    });
+    const renew = vi.spyOn(GrantSessionSource.prototype, 'keepAlive');
+    try {
+      await expect(engine.open({ kind: 'grant', grant })).rejects.toMatchObject({
+        code: EngineErrorCode.RuntimeUnavailable,
+      });
+      expect(renew).not.toHaveBeenCalled();
+      expect(asked.at(-1)).toMatch(/\/head$/);
+    } finally {
+      renew.mockRestore();
+    }
+  });
+
   // The open's last answer takes a few microtasks to become the caller's
   // document, so the caller leaves after each of them.
   test.each([
