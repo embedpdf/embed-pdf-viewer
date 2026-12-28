@@ -201,6 +201,29 @@ describe('the page a PDF opens on', () => {
     expect(booted.opened).toEqual(['https://a.test/']);
   });
 
+  it("doesn't count when the document's own actions are off", async () => {
+    await using booted = await boot(OPENS_ON_PAGE_3, {
+      config: { triggers: { document: false } },
+    });
+    booted.show();
+    await vi.waitFor(() => expect(booted.completed).toHaveBeenCalled());
+    expect(booted.statuses).toEqual([]);
+    expect(booted.stage.getCurrentPageIndex()).toBe(0);
+  });
+
+  it.each([
+    ['resetView()', (stage: StageHostCapability) => stage.resetView()],
+    ['goToFirstPage()', (stage: StageHostCapability) => stage.goToFirstPage()],
+  ])('gives way to a %s asked for before the first page shows', async (_verb, go) => {
+    await using booted = await boot(OPENS_ON_PAGE_3);
+    // An adapter starts the opening actions at once: the page they ask for waits for the Stage.
+    booted.actions.setUiAdapter({});
+    await vi.waitFor(() => expect(booted.completed).toHaveBeenCalled());
+    go(booted.stage);
+    booted.show();
+    expect(booted.stage.getCurrentPageIndex()).toBe(0);
+  });
+
   it('is where an action goes later, even though someone chose a page', async () => {
     await using booted = await boot('');
     booted.show();
