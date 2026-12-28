@@ -1,6 +1,7 @@
 import { createHostToken, type PageRef, type Unsubscribe } from '@embedpdf/core';
 import type { Point, Rect } from '@embedpdf/core-geometry';
 import type { Camera, ScrollMetrics, Size } from '@embedpdf/core-stage';
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import type {
   RevealOptions,
@@ -81,10 +82,16 @@ export interface StageHostCapability extends StageCapability {
   /** Re-resolve the zoom intent against the current scene (wired to the page registry). */
   refit(): void;
   /**
-   * `reveal()` for a document that opens, which says where its view starts: it lands at once, and
-   * only while neither the app nor the user chose a place. `false` once one did: the view stays.
+   * `reveal()` for a script, or for the user or the app (no `view` in `startedBy`). `false`, and
+   * the view stays, when what started it may not move the view (`mayMoveView`). A document that
+   * opens says where its view starts, so its reveal lands at once.
    */
-  revealForDocument(page: PageRef, options?: RevealOptions): boolean;
+  revealFor(startedBy: StartedBy, page: PageRef, options?: RevealOptions): boolean;
+  /**
+   * Whether what set a script going may still move the view: a document that opens may until the
+   * app or the user chose a place, and one that runs while someone may be reading never.
+   */
+  mayMoveView(startedBy: StartedBy): boolean;
   /** This lens's identity — the stage plugin id; pointer samples are stamped with it. */
   getLensId(): string;
 }

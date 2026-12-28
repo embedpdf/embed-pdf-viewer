@@ -27,7 +27,7 @@ import type {
   ActionTriggerResult,
   PdfNamedAction,
 } from '../contract';
-import type { DispatchOptions } from '../host-contract';
+import type { DispatchOptions, HostActionContext, StartedBy } from '../host-contract';
 import type { ActionsDocumentEvents } from '../lifecycle/document-events';
 import type { ActionsOpenSequence } from '../lifecycle/open-sequence';
 import type { ActionsContext, ActionsServices } from '../services';
@@ -76,7 +76,7 @@ export function createDispatcher(
    *  `execute`; called inline per step by the queued trigger resolver). */
   const runAndEmit = async (
     tree: PdfActionTree,
-    actionContext: ActionContext,
+    actionContext: HostActionContext,
     signal?: AbortSignal,
   ): Promise<ActionDispatchResult> => {
     const result = await run(tree, actionContext, signal);
@@ -110,7 +110,7 @@ export function createDispatcher(
 
   const runSteps = async (
     steps: Array<{ source: ActionSource; tree: PdfActionTree }>,
-    origin: ActionOrigin,
+    { origin, view }: StartedBy,
     event: ActionTriggerEvent,
     diagnostics: ActionDiagnostic[],
     signal: AbortSignal | undefined,
@@ -118,7 +118,11 @@ export function createDispatcher(
     const results: ActionStepResult[] = [];
     for (const step of steps) {
       if (signal?.aborted) break;
-      const result = await runAndEmit(step.tree, { origin, source: step.source, event }, signal);
+      const result = await runAndEmit(
+        step.tree,
+        { origin, source: step.source, event, view },
+        signal,
+      );
       results.push({ source: step.source, tree: step.tree, result });
     }
     if (signal?.aborted) return { status: 'cancelled', steps: results, diagnostics };
@@ -129,7 +133,7 @@ export function createDispatcher(
    *  submission order is execution order. Never throws. */
   const resolveAndRun = async (
     trigger: ActionTrigger,
-    origin: ActionOrigin,
+    startedBy: StartedBy,
     signal: AbortSignal | undefined,
   ): Promise<ActionTriggerResult> => {
     const diagnostics: ActionDiagnostic[] = [];
@@ -161,14 +165,20 @@ export function createDispatcher(
           const tree = annotation?.actions?.[event];
           if (!tree?.root && !tree?.incomplete) return { status: 'inert', steps: [], diagnostics };
           const source = sourceOfTrigger(trigger);
-          return await runSteps([{ source, tree }], origin, eventOf(trigger), diagnostics, signal);
+          return await runSteps(
+            [{ source, tree }],
+            startedBy,
+            eventOf(trigger),
+            diagnostics,
+            signal,
+          );
         }
         case 'page': {
           // A shared read other triggers may wait on too: never aborted, only not awaited further.
           const lifecycle = await lifecycleAnnotationsOf(trigger.page);
           const pageActions = ctx.getPage(trigger.page)?.actions;
           const steps = planPageSteps(trigger.event, trigger.page, pageActions, lifecycle);
-          return await runSteps(steps, origin, eventOf(trigger), diagnostics, signal);
+          return await runSteps(steps, startedBy, eventOf(trigger), diagnostics, signal);
         }
         case 'document': {
           if (trigger.event !== 'open') {
@@ -210,7 +220,7 @@ export function createDispatcher(
     if (origin === 'user') noteUserActivity();
     return enqueue(() => {
       budget.scriptNodes = 0; // one script budget per dispatch
-      return resolveAndRun(trigger, origin, signal);
+      return resolveAndRun(trigger, { origin, view: options?.startedBy?.view }, signal);
     }, options).catch(
       // Only a signal that fired while the trigger waited for its turn gets
       // here: resolveAndRun itself never throws.

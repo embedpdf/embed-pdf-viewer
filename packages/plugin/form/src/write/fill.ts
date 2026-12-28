@@ -396,7 +396,7 @@ export function createFill(
       const pipeline = scripting.controller();
       if (pipeline) {
         await pipeline.transaction((scripts) =>
-          recalculateNow(scripts, { origin: 'lifecycle', readerStays: true }),
+          recalculateNow(scripts, { origin: 'lifecycle', view: 'stays' }),
         );
       }
     });

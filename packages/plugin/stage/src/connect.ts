@@ -8,7 +8,6 @@
 import type { PluginContext } from '@embedpdf/core';
 import {
   ActionsToken,
-  isOpening,
   type ActionExecutorResult,
   type ActionsHostCapability,
 } from '@embedpdf/plugin-actions/contract/host';
@@ -16,7 +15,7 @@ import {
 import type { GoToOptions } from './contract';
 import type { StageHostCapability } from './host-contract';
 import type { StageModel } from './model';
-import { navigateForDocument, type PlacementLatch } from './services/placement-latch';
+import { navigateFor, type PlacementLatch } from './services/placement-latch';
 import { connectWorkingSet } from './working-set';
 
 /** The id of the main lens; additional lenses register under their own id. */
@@ -99,9 +98,9 @@ function feedPageState(
  * walk. They move the view by its own `scrollBehavior` setting, as a link
  * does. /N Print is not handled here: the dispatcher owns it.
  *
- * What the document asks for as it opens is different: it says where the view
- * starts. So it lands at once, and only while neither the app nor the user
- * chose a place.
+ * Not everything may move it (`navigateFor`): what the document asks for as it
+ * opens says where the view starts, and counts only while neither the app nor
+ * the user chose a place.
  */
 function registerNavigation(
   ctx: PluginContext<StageModel>,
@@ -109,12 +108,6 @@ function registerNavigation(
   actions: ActionsHostCapability,
   placement: PlacementLatch,
 ): void {
-  /** Navigate for a document that opens, or as any action does. Answers whether it did. */
-  const navigate = (opening: boolean, go: (options?: GoToOptions) => void): boolean => {
-    if (opening) return navigateForDocument(placement, () => go({ behavior: 'instant' }));
-    go();
-    return true;
-  };
   const settle = (navigated: boolean): ActionExecutorResult =>
     navigated
       ? { status: 'executed' }
@@ -127,7 +120,7 @@ function registerNavigation(
       if (!ctx.getPage(destination.page))
         return { status: 'failed', error: 'the destination page is not in this document' };
       return settle(
-        navigate(isOpening(actionContext), (options) =>
+        navigateFor(placement, actionContext, (options) =>
           stage.goToDestination(destination, options),
         ),
       );
@@ -136,24 +129,25 @@ function registerNavigation(
   ctx.cleanup(
     actions.registerExecutor('named', (node, actionContext) => {
       if (node.type !== 'named') return { status: 'inert', reason: 'not a named node' };
-      const opening = isOpening(actionContext);
+      const go = (navigate: (options?: GoToOptions) => void) =>
+        settle(navigateFor(placement, actionContext, navigate));
       switch (node.name) {
         case 'NextPage':
-          return settle(navigate(opening, (options) => stage.nextPage(options)));
+          return go((options) => stage.nextPage(options));
         case 'PrevPage':
-          return settle(navigate(opening, (options) => stage.previousPage(options)));
+          return go((options) => stage.previousPage(options));
         case 'FirstPage':
-          return settle(navigate(opening, (options) => stage.goToFirstPage(options)));
+          return go((options) => stage.goToFirstPage(options));
         case 'LastPage':
-          return settle(navigate(opening, (options) => stage.goToLastPage(options)));
+          return go((options) => stage.goToLastPage(options));
         default:
           return { status: 'inert', reason: `unknown named action '${node.name}'` };
       }
     }),
   );
   ctx.cleanup(
-    actions.registerPageNavigator((pageIndex, { opening }) =>
-      navigate(opening, (options) => stage.goToPage(pageIndex, options)),
+    actions.registerPageNavigator((pageIndex, startedBy) =>
+      navigateFor(placement, startedBy, (options) => stage.goToPage(pageIndex, options)),
     ),
   );
 }

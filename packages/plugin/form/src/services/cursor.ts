@@ -3,9 +3,9 @@
  * one. The plugin decides where the cursor goes (`write/focus.ts`); the box's control takes it.
  * The form layer lends a focus target for each box on screen (`attach`), a browser's from
  * `@embedpdf/web`, a native shell's its own. A box on a page that isn't on screen is brought into
- * view through the Stage first, and takes the cursor when its control arrives; asked for and not
- * there within two seconds, it never does, so a late page can't take the cursor from wherever the
- * user went meanwhile.
+ * view through the Stage first, and takes the cursor when its control arrives. It never does when
+ * it isn't there within two seconds, or once the view is on another page: a late box can't take
+ * the cursor from wherever the user went meanwhile, to a place nobody sees.
  *
  * Not every box has a control: a signature field with nothing to sign it is only its picture.
  * Its target says it takes no cursor (`takesCursor`), and the cursor passes over a box on screen
@@ -21,14 +21,15 @@
  * arrives. That can be much later: a browser window the user isn't in says it when they come
  * to it.
  */
-import type { Mirror } from '@embedpdf/core';
+import type { Mirror, PageInfo } from '@embedpdf/core';
 import type {
   AnnotationRef,
   ChangeOp,
   FormFieldRef,
+  PageRef,
   WidgetAnnotation,
 } from '@embedpdf/engine-core/runtime';
-import { isOpening, type StartedBy } from '@embedpdf/plugin-actions/contract/host';
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 import { StageToken } from '@embedpdf/plugin-stage/contract/host';
 
 import type { FormFocusTarget } from '../host-contract';
@@ -68,6 +69,7 @@ interface Cause {
 /** A box asked for that isn't on screen yet. */
 interface Pending {
   readonly widget: number;
+  readonly page: PageRef;
   readonly entry: CursorEntry;
   /** Ends the wait for its page. */
   readonly expire: () => void;
@@ -84,7 +86,7 @@ export type CursorMove =
   | 'taken'
   /** Its control takes no cursor: the move passes over the box. */
   | 'declined'
-  /** No Stage can bring it into view, or a document that opens may no longer move the view. */
+  /** No Stage can bring it into view, or what asked for it may not move the view. */
   | 'unreachable';
 
 export interface FormCursor {
@@ -161,6 +163,14 @@ export function createCursor(
     pending = null;
   };
 
+  /** Whether nobody went elsewhere since a box was asked for: the view is still on its page. */
+  const stillAskedFor = ({ page, entry }: Pending): boolean => {
+    const stage = ctx.tryGet(StageToken);
+    if (!stage) return true;
+    const isItsPage = ({ ref }: PageInfo) => ref.objectNumber === page.objectNumber;
+    return stage.mayMoveView(entry.startedBy) && stage.listCurrentPages().some(isItsPage);
+  };
+
   /**
    * A box asked for came in holding nothing to focus. It is given the turn to draw what does (a
    * control of an app's own may render after its box), and if nothing in it takes the cursor
@@ -174,13 +184,15 @@ export function createCursor(
       // Gone again within the turn: it's still awaited.
       if (!now) return;
       clearPending();
+      if (!stillAskedFor(waiting)) return;
       if (!enter(now, waiting.widget, waiting.entry)) waiting.entry.onward?.();
     });
   };
 
   /** The box asked for has come in: its control takes the cursor, or gets its turn to. */
   const arrive = (waiting: Pending, target: FormFocusTarget) => {
-    if (!enter(target, waiting.widget, waiting.entry)) settleLater(waiting);
+    if (!stillAskedFor(waiting)) clearPending();
+    else if (!enter(target, waiting.widget, waiting.entry)) settleLater(waiting);
     else if (pending === waiting) clearPending();
   };
 
@@ -226,14 +238,14 @@ export function createCursor(
       if (hidesIt) hidden = { widget: focused.widget, startedBy };
     },
     goTo(row, entry) {
+      const { startedBy } = entry;
+      if (startedBy.view === 'stays') return 'unreachable';
       const widget = widgetObjectOf(row.ref);
       const shown = targets.get(widget);
       // On screen, and it says it holds nothing to focus: the view stays where it is.
       if (shown && !takes(shown)) return 'declined';
       const stage = ctx.tryGet(StageToken);
-      if (stage && isOpening(entry.startedBy)) {
-        if (!stage.revealForDocument(row.page, { rect: row.rect })) return 'unreachable';
-      } else stage?.reveal(row.page, { rect: row.rect });
+      if (stage && !stage.revealFor(startedBy, row.page, { rect: row.rect })) return 'unreachable';
       clearPending();
       // Read again: a host may draw the box, and lend its control, as the view moves.
       const target = targets.get(widget);
@@ -243,6 +255,7 @@ export function createCursor(
       if (!stage) return 'unreachable';
       const waiting: Pending = {
         widget,
+        page: row.page,
         entry,
         expire: ctx.clock.after(PENDING_MS, () => {
           if (pending === waiting) clearPending();

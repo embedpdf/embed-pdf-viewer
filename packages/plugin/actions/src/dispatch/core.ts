@@ -8,14 +8,10 @@
  */
 import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
 
-import type {
-  ActionContext,
-  ActionDispatchResult,
-  ActionTrigger,
-  ActionTriggerResult,
-} from '../contract';
+import type { ActionDispatchResult, ActionTrigger, ActionTriggerResult } from '../contract';
+import type { HostActionContext } from '../host-contract';
 
 export interface DispatchCore {
   dispatch(trigger: ActionTrigger): Promise<ActionTriggerResult>;
-  runAndEmit(tree: PdfActionTree, actionContext: ActionContext): Promise<ActionDispatchResult>;
+  runAndEmit(tree: PdfActionTree, actionContext: HostActionContext): Promise<ActionDispatchResult>;
 }

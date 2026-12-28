@@ -23,11 +23,14 @@ import type {
   FormEffect,
   FormSnapshot,
   PageRef,
+  PdfActionNode,
+  PdfActionType,
 } from '@embedpdf/engine-core/runtime';
 
 import type {
   ActionContext,
   ActionDiagnostic,
+  ActionExecutorResult,
   ActionOrigin,
   ActionsCapability,
   ActionSubmitRequest,
@@ -67,22 +70,30 @@ export interface PageStateReport {
 export interface StartedBy extends Partial<ActionContext> {
   readonly origin: ActionOrigin;
   /**
-   * The view and the cursor stay where they are, whatever the script asks: it runs by itself
-   * while someone may be reading. The document's own scripts are that when they start long after
-   * it opened, and so are calculations that run again.
+   * What it may do with the view and the cursor; left out: move them, as a click does.
+   * `'opening'`: the document opens and says where its view starts, until the app or the user
+   * chose a place. `'stays'`: neither moves, for something that runs by itself while someone may
+   * be reading: the document's own scripts when they start long after it opened, and
+   * calculations that run again.
    */
-  readonly readerStays?: true;
+  readonly view?: 'opening' | 'stays';
 }
 
-/** Whether something runs because the document opens. */
-export const isOpening = ({ event }: Partial<ActionContext>): boolean =>
-  event?.type === 'document' && event.event === 'open';
+/** An action's context, with what the action may do with the view. */
+export type HostActionContext = ActionContext & Pick<StartedBy, 'view'>;
+
+/** An executor of a sibling plugin: the Stage's asks what an action may do with the view. */
+export type HostActionExecutor = (
+  node: PdfActionNode,
+  actionContext: HostActionContext,
+) => Promise<ActionExecutorResult> | ActionExecutorResult;
 
 /** Options for `dispatch` from a sibling plugin. */
 export interface DispatchOptions extends OperationOptions {
   /**
    * What caused the trigger, when a script did: a focus event the user has no part in. Its
-   * actions then count for that instead of the user. It never makes a trigger the user's.
+   * actions then count for that instead of the user, and may do with the view what it may. It
+   * never makes a trigger the user's.
    */
   readonly startedBy?: StartedBy;
 }
@@ -229,16 +240,18 @@ export type SubmitResolver = (
 export type SubmitAnnouncer = (request: ActionSubmitRequest) => boolean;
 
 /**
- * Goes to the page a script asks for. `opening` is one it asks for because the document opens:
- * answers false, and stays, when the app or the user already chose where the view is.
+ * Goes to the page a script asks for. Answers false, and stays, when what started the script may
+ * not move the view (its `view`).
  */
-export type PageNavigator = (pageIndex: number, options: { readonly opening: boolean }) => boolean;
+export type PageNavigator = (pageIndex: number, startedBy: StartedBy) => boolean;
 
 /** The host lens, plugin-to-plugin only: import the token from
  *  `@embedpdf/plugin-actions/contract/host`, never from application code. */
 export interface ActionsHostCapability extends ActionsCapability {
   /** `dispatch()` for a sibling plugin, which can say that a script caused the trigger. */
   dispatch(trigger: ActionTrigger, options?: DispatchOptions): Promise<ActionTriggerResult>;
+  /** `registerExecutor()` for a sibling plugin, which also learns what the action may do with the view. */
+  registerExecutor(type: PdfActionType, executor: HostActionExecutor): Unsubscribe;
   /** The annotation plugin's commit sink for script and Hide annotation effects. Identity-safe. */
   registerAnnotCommitSink(sink: AnnotationCommitSink): Unsubscribe;
   /** The form plugin's commit sink for script and Hide form effects. Identity-safe. */

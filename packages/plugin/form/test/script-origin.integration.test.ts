@@ -10,7 +10,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createKernel } from '@embedpdf/core';
 import { createQuickJsSandbox } from '@embedpdf/core-js-sandbox';
 import { createLocalEngine } from '@embedpdf/engine';
-import type { AnnotationRef, DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
+import {
+  toFieldRef,
+  type AnnotationRef,
+  type DocumentHandle,
+  type Engine,
+} from '@embedpdf/engine-core/runtime';
 import { actionsPlugin, ActionsToken } from '@embedpdf/plugin-actions';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import { stagePlugin } from '@embedpdf/plugin-stage';
@@ -89,6 +94,7 @@ function orderForm({
 }
 
 describe('who asked for what a script does', () => {
+  type Shown = Awaited<ReturnType<typeof show>>;
   let engine: Engine;
   beforeAll(async () => {
     engine = await createLocalEngine({ runtime: { prefer: 'wasm' } });
@@ -446,6 +452,83 @@ describe('who asked for what a script does', () => {
   });
 
   describe('the reader stays where they are', () => {
+    // The document puts the cursor in the quantity as it opens, in a window the user isn't in. The
+    // control says so when they come to it: by then they are on the second page.
+    const TO_PAGE_3 = 'this.pageNum = 2;';
+    it.each<[string, Entries]>([
+      ['asks for a page', { quantity: `/AA << /Fo ${script(TO_PAGE_3)} >>` }],
+      [
+        'is an action that goes to one',
+        { quantity: '/AA << /Fo << /S /GoTo /D [7 0 R /Fit] >> >>' },
+      ],
+      ['is an action that names one', { quantity: '/AA << /Fo << /S /Named /N /LastPage >> >>' }],
+      ['puts the cursor in a box on one', { quantity: `/AA << /Fo ${goesInto('note')} >>` }],
+      [
+        'changes a field whose calculation asks for one',
+        {
+          quantity: `/AA << /Fo ${CHANGES_QUANTITY} >>`,
+          calculation: `event.value = 6; ${TO_PAGE_3}`,
+        },
+      ],
+    ])(
+      'when the focus script of a box the document put the cursor in %s',
+      async (_what, entries) => {
+        const catalog = `/OpenAction ${goesInto('quantity')}`;
+        await using shown = await show({ catalog, ...entries }, { elsewhere: true });
+        await shown.asked();
+        shown.stage.goToPage(1, { behavior: 'instant' });
+        shown.comeToWindow();
+        await shown.asked();
+        expect(shown.stage.getCurrentPageIndex()).toBe(1);
+        expect(shown.cursor()).toBe('quantity');
+      },
+    );
+
+    it('but where they chose no page, that script says where the document opens', async () => {
+      await using shown = await show({
+        catalog: `/OpenAction ${goesInto('quantity')}`,
+        quantity: `/AA << /Fo ${script(TO_PAGE_3)} >>`,
+      });
+      await vi.waitFor(() => expect(shown.stage.getCurrentPageIndex()).toBe(2));
+    });
+
+    it("when the document's own scripts, started late, hide the box they are in", async () => {
+      await using shown = await show({
+        catalog: `/Names << /JavaScript << /Names [(start) ${script("this.getField('quantity').display = display.hidden;")}] >> >>`,
+        quantity: `/AA << /Bl ${script(TO_PAGE_3)} >>`,
+        totalEvents: `/E ${script('var passed = true;')}`,
+      });
+      shown.enter('quantity');
+      await shown.hover('total');
+      shown.leave();
+      await shown.asked();
+      expect(shown.stage.getCurrentPageIndex()).toBe(0);
+    });
+
+    // A box whose page comes in after the reader went to another: whoever asked for the cursor.
+    it.each<[string, Entries, (shown: Shown) => unknown]>([
+      ['a document that opens', { catalog: `/OpenAction ${goesInto('note')}` }, () => {}],
+      ['a button they clicked', { quantity: `/A ${goesInto('note')}` }, (shown) => shown.click()],
+      ['the app', {}, (shown) => shown.form.focus(toFieldRef('note'))],
+    ])('when %s asked for a box that comes in late', async (_who, entries, ask) => {
+      await using shown = await show(entries);
+      await ask(shown);
+      await vi.waitFor(() => expect(shown.stage.getCurrentPageIndex()).toBe(2));
+      shown.stage.goToPage(0, { behavior: 'instant' });
+      shown.draw('note');
+      await shown.asked();
+      expect(shown.stage.getCurrentPageIndex()).toBe(0);
+      expect(shown.cursor()).toBeNull();
+    });
+
+    it('and the cursor still goes into a late box on the page they are on', async () => {
+      await using shown = await show({});
+      shown.form.focus(toFieldRef('note'));
+      shown.stage.goToPage(2, { behavior: 'instant' });
+      shown.draw('note');
+      expect(shown.cursor()).toBe('note');
+    });
+
     it('when a document that opens puts the cursor in a box, on a page the app chose', async () => {
       await using shown = await show(
         { catalog: `/OpenAction ${goesInto('quantity')}` },

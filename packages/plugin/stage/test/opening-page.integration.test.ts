@@ -131,15 +131,20 @@ describe('the page a PDF opens on', () => {
     await using booted = await boot('');
     const [, second, third] = booted.pages;
     const spot = { rect: { x: 50, y: 700, width: 200, height: 20 } };
+    const opening = { origin: 'lifecycle', view: 'opening' } as const;
     // Before the first view too: it is where the view starts.
-    expect(booted.stage.revealForDocument(second!, spot)).toBe(true);
+    expect(booted.stage.revealFor(opening, second!, spot)).toBe(true);
     booted.show();
     expect(booted.stage.getCurrentPageIndex()).toBe(1);
-    expect(booted.stage.revealForDocument(third!, spot)).toBe(true);
+    expect(booted.stage.revealFor(opening, third!, spot)).toBe(true);
     expect(booted.stage.getCurrentPageIndex()).toBe(2);
     booted.stage.goToPage(4, { behavior: 'instant' });
-    expect(booted.stage.revealForDocument(second!, spot)).toBe(false);
+    expect(booted.stage.revealFor(opening, second!, spot)).toBe(false);
+    expect(booted.stage.revealFor({ ...opening, view: 'stays' }, second!, spot)).toBe(false);
     expect(booted.stage.getCurrentPageIndex()).toBe(4);
+    // What the user started moves the view whatever was chosen.
+    expect(booted.stage.revealFor({ origin: 'user' }, second!, spot)).toBe(true);
+    expect(booted.stage.getCurrentPageIndex()).toBe(1);
   });
 
   it('never moves a reader who is somewhere else, whatever they click first', async () => {
@@ -202,7 +207,7 @@ describe('the page a PDF opens on', () => {
         origin: 'lifecycle',
         phase: 'user',
         realm: 'document',
-        event: { type: 'document', event: 'open' },
+        view: 'opening',
       });
       expect(booted.stage.getCurrentPageIndex()).toBe(chosen ? 1 : 3);
     }

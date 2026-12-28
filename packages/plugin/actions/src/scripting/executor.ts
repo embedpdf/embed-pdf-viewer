@@ -150,11 +150,9 @@ export function registerScriptExecutor(
           uiEffects: splitExternal(boot, 'boot'),
           diagnostics: boot.diagnostics,
           ...(boot.error ? { error: boot.error } : {}),
-          origin: actionContext.origin,
+          ...actionContext,
           phase: 'boot',
           realm: 'document',
-          source,
-          event: actionContext.event,
         });
         if (boot.formEffects.length || boot.annotEffects.length) {
           built = await scriptWorldFor(pageObjectNumber);
@@ -168,11 +166,9 @@ export function registerScriptExecutor(
         uiEffects: splitExternal(output, 'user'),
         diagnostics: output.diagnostics,
         ...(output.error ? { error: output.error } : {}),
-        origin: actionContext.origin,
+        ...actionContext,
         phase: 'user',
         realm: 'document',
-        source,
-        event: actionContext.event,
       });
       if (output.error) return { status: 'failed', error: output.error.message };
       const failure = await commitScriptOutput(output, actionContext, diagnose);

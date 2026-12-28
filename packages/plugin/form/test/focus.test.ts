@@ -150,6 +150,17 @@ async function form({
 } = {}) {
   const time = manualClock();
   const reveal = vi.fn();
+  /** The Stage's side: it goes to the page of the box it brings into view, and stays there. */
+  let shownPage = P1;
+  const view = {
+    revealFor: (_startedBy: unknown, page: typeof P1, options: unknown) => {
+      reveal(page, options);
+      shownPage = page;
+      return true;
+    },
+    mayMoveView: () => true,
+    listCurrentPages: () => [{ ref: shownPage }],
+  };
   const apply = vi.fn(async () => ({ items: [], meta: { undoable: true } }));
   const ctx = createTestContext({
     id: 'form',
@@ -166,7 +177,7 @@ async function form({
           getActiveTool: () => ({ id: 'pointer', enables: new Set(['form-fill']) }),
         },
       ],
-      ...(stage ? [[StageToken, { reveal }] as const] : []),
+      ...(stage ? [[StageToken, view] as const] : []),
     ],
     doc: {
       forms: { list: vi.fn(async () => ({ ...snapshot, widgets, fields })), create: vi.fn() },

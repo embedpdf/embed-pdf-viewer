@@ -8,13 +8,14 @@
 import type { Unsubscribe } from '@embedpdf/core';
 import type { PdfActionType } from '@embedpdf/engine-core/runtime';
 
-import type { ActionExecutor, ActionSubmitHandler } from '../contract';
+import type { ActionSubmitHandler } from '../contract';
 import type {
   ActionsHostCapability,
   AnnotationCommitSink,
   FormCommitSink,
   FormFocus,
   FormReader,
+  HostActionExecutor,
   PageNavigator,
   SubmitAnnouncer,
   SubmitResolver,
@@ -22,7 +23,7 @@ import type {
 import type { ActionsEvents } from './events';
 
 export interface ActionPorts {
-  readonly executors: Map<PdfActionType, ActionExecutor>;
+  readonly executors: Map<PdfActionType, HostActionExecutor>;
   annotCommitSink: AnnotationCommitSink | null;
   formCommitSink: FormCommitSink | null;
   /** The form plugin's form, as the user sees it. */

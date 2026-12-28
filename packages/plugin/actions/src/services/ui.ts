@@ -10,7 +10,7 @@
 import { PlatformToken, type Unsubscribe } from '@embedpdf/core';
 
 import type { ActionOrigin, ActionUiAdapter, ActionUiContext } from '../contract';
-import { isOpening, type StartedBy } from '../host-contract';
+import type { StartedBy } from '../host-contract';
 import type { ActionsContext } from './context';
 import type { ActionPorts } from './ports';
 
@@ -105,8 +105,8 @@ export function createActionUi(ctx: ActionsContext, ports: Pick<ActionPorts, 'pa
       return DONE;
     },
     /**
-     * Go to the page a script asks for. The one it asks for because the document opens, the
-     * Stage leaves alone once the app or the user chose another.
+     * Go to the page a script asks for. The Stage knows whether what started the script may still
+     * move the view.
      */
     goToPage(pageIndex: number, uiContext: ActionUiContext, startedBy: StartedBy): UiEffectOutcome {
       const adapter = adapterWith('goToPage');
@@ -115,8 +115,7 @@ export function createActionUi(ctx: ActionsContext, ports: Pick<ActionPorts, 'pa
         return DONE;
       }
       if (turnedOff.size > 0 || !ports.pageNavigator) return NOBODY;
-      if (startedBy.readerStays) return withheld('the reader is already on a page');
-      return ports.pageNavigator(pageIndex, { opening: isOpening(startedBy) })
+      return ports.pageNavigator(pageIndex, startedBy)
         ? DONE
         : withheld('the app or the user already chose a page');
     },

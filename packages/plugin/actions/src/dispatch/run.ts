@@ -13,14 +13,13 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import type {
-  ActionContext,
   ActionDiagnostic,
   ActionDispatchResult,
   ActionExecutorResult,
   ActionNodeResult,
   ActionNodeStatus,
 } from '../contract';
-import type { AnnotationCommitEntry } from '../host-contract';
+import type { AnnotationCommitEntry, HostActionContext } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
 import { DOCUMENT_TYPES, isPrintVerb } from '../services/policy';
 import { intentOfPayload } from '../submit/intent';
@@ -43,7 +42,7 @@ export function createRunner(
 
   async function run(
     tree: PdfActionTree,
-    actionContext: ActionContext,
+    actionContext: HostActionContext,
     signal?: AbortSignal,
   ): Promise<ActionDispatchResult> {
     const diagnostics: ActionDiagnostic[] = [];

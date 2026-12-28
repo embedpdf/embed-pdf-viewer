@@ -67,6 +67,27 @@ const FOCUSING_PDF = pdfOf([
      /P 3 0 R /MK << /BG [0.8 0.8 0.8] >> /A ${script('this.getField("name").setFocus();')} >>`,
 ]);
 
+/**
+ * Eleven pages, a field on the first and one on the last. The document puts the cursor in the
+ * field `name` as it opens. The first page's field asks for the second page once it has it.
+ */
+const focusingPdf = (name: 'near' | 'far') => {
+  const pages = Array.from({ length: 11 }, (_, index) => `${index + 5} 0 R`);
+  return pdfOf([
+    `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R] >>
+       /OpenAction ${script(`this.getField("${name}").setFocus();`)} >>`,
+    `<< /Type /Pages /Kids [${pages.join(' ')}] /Count 11 >>`,
+    `<< /Type /Annot /Subtype /Widget /FT /Tx /T (near) /Rect [72 700 320 720] /F 4 /P 5 0 R
+       /DA (/Helv 12 Tf 0 g) /AA << /Fo ${script('this.pageNum = 1;')} >> >>`,
+    `<< /Type /Annot /Subtype /Widget /FT /Tx /T (far) /Rect [72 700 320 720] /F 4 /P 15 0 R
+       /DA (/Helv 12 Tf 0 g) >>`,
+    ...pages.map((_, index) => {
+      const fields = index === 0 ? '/Annots [3 0 R]' : index === 10 ? '/Annots [4 0 R]' : '';
+      return `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ${fields} >>`;
+    }),
+  ]);
+};
+
 /** A viewer of a PDF, the asking one if not said; `config` is the page's own source. */
 const pageWith = (
   config: string,
@@ -122,6 +143,22 @@ const focusPage = pageWith(
   FOCUSING_PDF,
 );
 
+/** A viewer whose app goes to a page of its own as soon as the document's opening actions ran. */
+const leavingPage = (name: 'near' | 'far', pageIndex: number) =>
+  pageWith(
+    `
+    documents: [{ src: bytes, id: 'a', name: 'A' }],
+    onReady: (viewer) => {
+      viewer.documents.onOpened(({ documentId }) => {
+        const own = viewer.forDocument(documentId);
+        own.get('actions').onOpenSequenceCompleted(() =>
+          own.get('stage').goToPage(${pageIndex}, { behavior: 'instant' }),
+        );
+      });
+    },`,
+    focusingPdf(name),
+  );
+
 declare global {
   interface Window {
     // The same shape the other viewer tests give it.
@@ -144,6 +181,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
       '/plain.html': plainPage,
       '/app.html': appPage,
       '/focus.html': focusPage,
+      '/near.html': leavingPage('near', 2),
+      '/far.html': leavingPage('far', 9),
     });
     browser = await launchChromium();
     context = await browser.newContext({ viewport: { width: 1100, height: 760 } });
@@ -255,6 +294,26 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
     expect(await pageOf(tab, 'b')).toBe(1);
     await tab.close();
   });
+
+  // The first field's focus script runs, and the last page's field comes in, once the app is on a
+  // page of its own.
+  it.each([
+    ['/near.html', 2, 'near'],
+    ['/far.html', 9, null],
+  ])(
+    'stays on the page the app chose, whatever a field the cursor goes to does (%s)',
+    async (path, page, cursor) => {
+      const tab = await open(path);
+      await expect.poll(() => pageOf(tab, 'a')).toBe(page);
+      await tab.waitForTimeout(500);
+      expect(await pageOf(tab, 'a')).toBe(page);
+      const cursorIn = await tab.evaluate(
+        () => window.element.viewer.forDocument('a').get('form').getFocusedField()?.name ?? null,
+      );
+      expect(cursorIn).toBe(cursor);
+      await tab.close();
+    },
+  );
 
   it('counts a cursor the document moved as nobody’s, and one a click moved as the user’s', async () => {
     const tab = await open('/focus.html');

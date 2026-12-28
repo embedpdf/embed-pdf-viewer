@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ActionContext, ActionOrigin, ActionUiAdapter } from '../src/contract';
 import { createActionsController } from '../src/controller';
-import type { PageNavigator } from '../src/host-contract';
+import type { PageNavigator, StartedBy } from '../src/host-contract';
 import { createActionsTestContext } from './helpers/context';
 
 const USER: ActionContext = {
@@ -82,7 +82,13 @@ function harness({ replaced = false }: { replaced?: boolean } = {}) {
       origin = 'user',
       phase = 'user',
       event = USER.event,
-    }: { origin?: ActionOrigin; phase?: 'boot' | 'user'; event?: ActionContext['event'] } = {},
+      view,
+    }: {
+      origin?: ActionOrigin;
+      phase?: 'boot' | 'user';
+      event?: ActionContext['event'];
+      view?: StartedBy['view'];
+    } = {},
   ) =>
     actions.surfaceScriptResult({
       uiEffects: [effect.type === 'alert' ? { icon: 0, ...effect } : effect],
@@ -91,6 +97,7 @@ function harness({ replaced = false }: { replaced?: boolean } = {}) {
       phase,
       realm: 'document',
       event,
+      view,
     });
   return { actions, opened, shown, withheld, problems, opens, open, surface, viewer };
 }
@@ -215,12 +222,12 @@ describe('a message of the PDF', () => {
 });
 
 describe('a page a script goes to', () => {
-  /** The Stage's side: it says where it went, and refuses an opening move once `chosen`. */
+  /** The Stage's side: it says where it went, and refuses a move that may not move the view. */
   const stageOf = (actions: ReturnType<typeof harness>['actions'], { chosen = false } = {}) => {
     const went: string[] = [];
-    const navigator: PageNavigator = (pageIndex, { opening }) => {
-      if (opening && chosen) return false;
-      went.push(`${opening ? 'opening' : 'later'} ${pageIndex}`);
+    const navigator: PageNavigator = (pageIndex, { view }) => {
+      if (view === 'stays' || (view === 'opening' && chosen)) return false;
+      went.push(`${view ?? 'later'} ${pageIndex}`);
       return true;
     };
     actions.registerPageNavigator(navigator);
@@ -232,7 +239,7 @@ describe('a page a script goes to', () => {
     const { actions, problems, surface } = harness();
     const went = stageOf(actions);
     surface(PAGE);
-    surface(PAGE, { origin: 'lifecycle', event: OPENING.event });
+    surface(PAGE, { origin: 'lifecycle', view: 'opening' });
     expect(went).toEqual(['later 2', 'opening 2']);
     expect(problems).toEqual([]);
   });
@@ -240,7 +247,7 @@ describe('a page a script goes to', () => {
   it('says it was left alone when the Stage shows a page someone chose', () => {
     const { actions, withheld, surface } = harness();
     stageOf(actions, { chosen: true });
-    surface(PAGE, { origin: 'lifecycle', event: OPENING.event });
+    surface(PAGE, { origin: 'lifecycle', view: 'opening' });
     expect(withheld).toEqual([
       {
         code: 'ui-effect-suppressed',

@@ -141,6 +141,24 @@ describe('actions public contract', () => {
     expect(origins).toEqual(['user', 'hover', 'lifecycle', 'hover']);
   });
 
+  it('a trigger a script caused may do with the view what that script may', async () => {
+    const { capability } = harness({ openSequence: 'off' });
+    const contexts: unknown[] = [];
+    capability.registerExecutor('named', async (_node, { event, view }) => {
+      contexts.push([event.type, view]);
+      return { status: 'executed' };
+    });
+    const click = { type: 'activate', annotation: ANNOT, page: PAGE } as const;
+    await capability.dispatch(click);
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle', view: 'opening' } });
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle', view: 'stays' } });
+    expect(contexts).toEqual([
+      ['activate', undefined],
+      ['activate', 'opening'],
+      ['activate', 'stays'],
+    ]);
+  });
+
   it("a 'report' rule reports the action it stops; a 'block' rule stops it quietly", async () => {
     const { capability } = harness({
       openSequence: 'off',

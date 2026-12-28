@@ -35,14 +35,14 @@ export function createScriptSurface(
   const printLatch = services.printLatch;
 
   const surfaceScriptResult = (result: ScriptSurfaceResult): void => {
-    const { origin, event, readerStays } = result;
+    const { origin, event, view } = result;
     const uiContext = { origin, phase: result.phase };
     const source = result.source ?? null;
     /** What the requests count for: the document's own scripts never count for the first one. */
     const startedBy: StartedBy =
       result.phase === 'boot'
         ? ownScriptsStartedBy(result)
-        : { origin, source: result.source, event, readerStays };
+        : { origin, source: result.source, event, view };
     const nobody = (effect: 'alert' | 'goToPage' | 'print'): void =>
       reportDiagnostic(
         { code: 'no-adapter', message: `script ${effect}: nobody takes it` },
@@ -117,7 +117,7 @@ export function createScriptSurface(
       }
       // The cursor into a field is the form plugin's, not the app's UI.
       if (effect.type === 'focusField') {
-        if (startedBy.readerStays || !ports.formFocus?.(effect.field, startedBy)) {
+        if (!ports.formFocus?.(effect.field, startedBy)) {
           scriptDiagnosticReported.emit({
             code: 'ui-effect-suppressed',
             message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen, or someone is already reading`,
