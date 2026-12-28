@@ -242,6 +242,7 @@ function testDocuments(metaOf: () => DocumentMeta): DocumentsCapability {
     onOpenFailed: never,
     onLocked: never,
     onClosed: never,
+    onIdChanged: never,
     onActiveChanged: never,
     onPagesChanged: never,
     onUnsavedChangesChanged: never,

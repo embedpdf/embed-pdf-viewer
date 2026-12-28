@@ -102,6 +102,7 @@ export class EpdfDocuments extends pluginService({
     'onOpenFailed',
     'onLocked',
     'onClosed',
+    'onIdChanged',
     'onActiveChanged',
     'onPagesChanged',
     'onUnsavedChangesChanged',
