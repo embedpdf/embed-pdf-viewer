@@ -52,3 +52,22 @@ test.each([0, 1, 2, 8])('a signing is announced in its turn, behind %i reads', a
     await engine.destroy();
   }
 });
+
+test('a document closed after prepare has no more signing events to deliver', async () => {
+  const bytes = new Uint8Array(
+    await readFile(resolve(__dirname, 'fixtures', 'unsigned_sigfield.pdf')),
+  );
+  const engine = createLocalEngine({ runtime: { prefer: 'wasm' } });
+  try {
+    const doc = await engine.open({ kind: 'bytes', bytes }, { scope: ['*'] });
+    const seen: string[] = [];
+    doc.events.on('signatures.prepared', () => seen.push('prepared'));
+    const pending = doc.signatures.prepare({ field: SIG });
+    await doc.close();
+    seen.push('closed');
+    await pending;
+    expect(seen).toEqual(['prepared', 'closed']);
+  } finally {
+    await engine.destroy();
+  }
+});

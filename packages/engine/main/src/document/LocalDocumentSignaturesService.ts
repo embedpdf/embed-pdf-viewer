@@ -167,17 +167,15 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
       if (!field) {
         throw new EngineError(EngineErrorCode.Unknown, 'the prepared signing names no field');
       }
-      // Announced a task later: all that the answers before this one set off
-      // is done by then, so their events come first.
-      return new Promise<SignaturePrepared>((resolve) => {
-        setTimeout(() => {
-          this.publisher.publishWrite(write.opId, {
-            type: 'signatures.prepared',
-            ...prepared,
-            field,
-          });
-          resolve(prepared);
+      // Announced as `cancel` and `complete` announce theirs: in the order the
+      // worker answered, and before a timer or a close can come in between.
+      return this.await(AbortablePromise.resolveValue(payload), 'signatures.prepare', () => {
+        this.publisher.publishWrite(write.opId, {
+          type: 'signatures.prepared',
+          ...prepared,
+          field,
         });
+        return prepared;
       });
     });
   }
