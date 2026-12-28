@@ -70,6 +70,7 @@ export class EpdfSignature extends pluginService({
     'placeMark',
     'setTarget',
     'requestInspection',
+    'reveal',
     'refresh',
     'validate',
     'validateField',

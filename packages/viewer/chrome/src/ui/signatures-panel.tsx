@@ -10,8 +10,8 @@
  *   signature field to sign it, click anywhere else to drop it as a stamp.
  *
  * Below the people: the signature fields of this document, signed or not,
- * with their verdicts — click an unsigned one to target it, a signed one to
- * inspect it.
+ * with their verdicts. A click brings the field into view, and targets an
+ * unsigned one or opens the inspector on a signed one.
  */
 import { useEffect, useState } from 'react';
 import { useInteractionState } from '@embedpdf/react/interaction';
@@ -34,6 +34,7 @@ import { Icon } from './icons';
 import { HEADLINE_KEYS, HEADLINE_TONES, headlineOf } from './signature-headline';
 import { lacksValidationInfo, validationInfoReason } from './signature-result';
 import { useLibraryExport } from './library-export';
+import { useCloseOnPick } from './sheet';
 import { restoreStampLibrariesOnce } from './stamp-store';
 import { TooltipButton } from './tooltip';
 
@@ -308,6 +309,7 @@ function MarkThumb({
 function DocumentSignatures() {
   const t = useT();
   const signature = useSignature();
+  const closeOnPick = useCloseOnPick();
   // Every signature field, signed or not; the signed ones carry their verdict in the state.
   const snapshot = useSelector(SignatureToken, (capability) => capability.getSnapshot());
   const signed = useSignatureState((state) => state.signatures);
@@ -338,6 +340,16 @@ function DocumentSignatures() {
     (target.kind === 'fqn'
       ? target.name === dto.fieldName
       : target.objectNumber === (dto.field.kind === 'objectNumber' ? dto.field.objectNumber : -1));
+  const goTo = (dto: Signature) => {
+    signature.reveal(dto.field);
+    if (dto.signed) {
+      signature.requestInspection(dto.field);
+      closeOnPick();
+    } else {
+      // The panel stays, over the pages too: the mark for the field is picked in it.
+      signature.setTarget(dto.field);
+    }
+  };
   const validate = () => {
     setValidating(true);
     void signature
@@ -379,11 +391,7 @@ function DocumentSignatures() {
               <li key={dto.index}>
                 <button
                   type="button"
-                  onClick={() =>
-                    dto.signed
-                      ? signature.requestInspection(dto.field)
-                      : signature.setTarget(dto.field)
-                  }
+                  onClick={() => goTo(dto)}
                   className={`hover:bg-hover flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm ${
                     isTarget(dto) ? 'bg-accent-light' : ''
                   }`}

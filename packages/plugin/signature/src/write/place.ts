@@ -21,10 +21,11 @@ import { verb } from '../services/errors';
 
 export function createTarget(
   ctx: SignatureContext,
-  { events }: Pick<SignatureServices, 'events'>,
+  { events, siblings }: Pick<SignatureServices, 'events' | 'siblings'>,
   { findSignature }: Pick<SignatureReads, 'findSignature'>,
 ) {
   const { inspectionRequested } = events;
+  const { form, stage } = siblings;
   /** One field, whether a ref names it by object number or by name. */
   const sameField = (left: FormFieldRef, right: FormFieldRef): boolean => {
     if (sameFieldRef(left, right)) return true;
@@ -36,11 +37,24 @@ export function createTarget(
     const current = ctx.state.get().target;
     if (current && sameField(current, field)) ctx.state.update(setTarget, null);
   };
+  const reveal: SignatureCapability['reveal'] = (field) => {
+    const widget = findSignature(field)?.widget;
+    const row = widget && form.getWidget(widget);
+    // A box of no size shows nowhere.
+    if (!row || row.rect.width <= 0 || row.rect.height <= 0) return;
+    // A third down the view, as a comment lands, which leaves room for what opens under it.
+    stage()?.reveal(row.page, {
+      rect: row.rect,
+      align: { x: 'center', y: 0.35 },
+      behavior: 'smooth',
+    });
+  };
   return {
     clearIfTarget,
     api: {
       setTarget: (field) => ctx.state.update(setTarget, field),
       requestInspection: (field) => inspectionRequested.emit({ field }),
+      reveal,
     } satisfies Partial<SignatureCapability>,
   };
 }
