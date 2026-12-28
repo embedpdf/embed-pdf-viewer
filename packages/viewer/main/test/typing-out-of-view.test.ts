@@ -92,6 +92,7 @@ interface Box {
 interface ViewerWindow {
   element: {
     viewer: {
+      commands: { execute(id: string): void };
       get(name: 'form'): { focus(field: { kind: 'fqn'; name: string }): boolean };
       get(name: 'stage'): {
         panBy(dx: number, dy: number): void;
@@ -101,7 +102,13 @@ interface ViewerWindow {
       get(name: 'annotation'): {
         create(
           pageIndex: number,
-          comment: { subtype: 'free-text'; box: Box; contents: string; fontSize: number },
+          comment: {
+            subtype: 'free-text';
+            box: Box;
+            contents: string;
+            fontSize: number;
+            rotation: number;
+          },
         ): Promise<{ annotation: { ref: unknown } }>;
         text: { begin(ref: unknown): void };
       };
@@ -217,15 +224,15 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
   const startAbove = async (tab: Page, px: number) =>
     pan(tab, 0, TOOLBAR_PX - px - (await focused(tab)).top);
   /** Put a comment on the first page, with the cursor before its text. */
-  const writeComment = async (tab: Page, box: Box, contents: string) => {
+  const writeComment = async (tab: Page, box: Box, contents: string, rotation = 0) => {
     await tab.evaluate(
-      async ({ box, contents }) => {
+      async ({ box, contents, rotation }) => {
         const annotation = (window as unknown as ViewerWindow).element.viewer.get('annotation');
-        const comment = { subtype: 'free-text', box, contents, fontSize: 12 } as const;
+        const comment = { subtype: 'free-text', box, contents, fontSize: 12, rotation } as const;
         const made = await annotation.create(0, comment);
         annotation.text.begin(made.annotation.ref);
       },
-      { box, contents },
+      { box, contents, rotation },
     );
     await cursorIsIn(tab);
     // The browser may have scrolled the website for the focus.
@@ -452,5 +459,79 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
       expect(await websiteScroll(tab)).toBe(website);
     }
     await tab.close();
+  });
+
+  describe('a paste in a comment smaller than its text', () => {
+    /** Beside the text area, however it is turned. */
+    const SMALL = { x: 60, y: 220, width: 200, height: 60 };
+
+    /** Whether the caret is drawn, and not on a part of the text the comment cuts off. */
+    const caretShows = (tab: Page) =>
+      cursorField(tab).evaluate((editor) => {
+        const root = editor.getRootNode() as ShadowRoot & { getSelection(): Selection };
+        const { endContainer, endOffset } = root.getSelection().getRangeAt(0);
+        const caret = document.createRange();
+        caret.setStart(endContainer, endOffset);
+        const { left, top, height, width } = caret.getClientRects()[0]!;
+        // At the start of a line it is on the comment's edge, where a point counts as outside.
+        return [-2, 0, 2].some((dx) =>
+          [-2, 0, 2].some((dy) =>
+            editor.contains(root.elementFromPoint(left + width / 2 + dx, top + height / 2 + dy)),
+          ),
+        );
+      });
+    const scrolled = (tab: Page) => cursorField(tab).evaluate((editor) => editor.scrollTop);
+
+    describe.each([
+      ['as it is', 1, 0, 0],
+      ['shrunk with the page', 0.5, 0, 0],
+      ['enlarged with the page', 2, 0, 0],
+      ['on a page turned to the right', 1, 1, 0],
+      ['on a page upside down', 1, 2, 0],
+      ['on a page turned to the left, shrunk', 0.5, 3, 0],
+      ['turned by itself', 1, 0, 30],
+      ['turned by itself on a turned page, shrunk', 0.5, 1, 200],
+    ])('%s', (_, zoom, quarterTurns, rotation) => {
+      const write = async (contents: string) => {
+        const tab = await open('/form.html');
+        for (let turn = 0; turn < quarterTurns; turn++) {
+          await tab.evaluate(() =>
+            (window as unknown as ViewerWindow).element.viewer.commands.execute(
+              'view:rotate-clockwise',
+            ),
+          );
+          await frames(tab);
+        }
+        await zoomTo(tab, zoom);
+        await writeComment(tab, SMALL, contents, rotation);
+        // Turning the pages can take it out of view.
+        const { left, top, right, bottom } = await focused(tab);
+        await pan(tab, (VIEWER.width - left - right) / 2, (VIEWER.height - top - bottom) / 2);
+        expect(await caretShows(tab)).toBe(true);
+        return tab;
+      };
+
+      it('scrolls the comment to the caret after a long text', async () => {
+        const tab = await write('note');
+        const website = await websiteScroll(tab);
+        await paste(tab, `${'line\n'.repeat(12)}last`);
+        await expect.poll(() => caretShows(tab), PATIENT).toBe(true);
+        expect(await scrolled(tab)).toBeGreaterThan(0);
+        expect(await websiteScroll(tab)).toBe(website);
+        await tab.close();
+      });
+
+      it('leaves the comment where it is while the caret shows', async () => {
+        const tab = await write('long note\n'.repeat(18));
+        const website = await websiteScroll(tab);
+        await paste(tab, 'A little longer');
+        await frames(tab);
+        expect((await focused(tab)).text).toContain('A little longer');
+        expect(await caretShows(tab)).toBe(true);
+        expect(await scrolled(tab)).toBe(0);
+        expect(await websiteScroll(tab)).toBe(website);
+        await tab.close();
+      });
+    });
   });
 });

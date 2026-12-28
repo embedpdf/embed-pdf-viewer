@@ -20,6 +20,8 @@ function layOut(element: HTMLElement, left: number, top: number, width: number, 
     );
   };
   Object.defineProperties(element, {
+    offsetWidth: { value: width },
+    offsetHeight: { value: height },
     clientWidth: { value: width },
     clientHeight: { value: height },
   });
