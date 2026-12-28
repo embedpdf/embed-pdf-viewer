@@ -206,6 +206,45 @@ describe('commands of a document that closed', () => {
     await kernel.destroy();
   });
 
+  it('lets a removed command go, with the plugin its functions captured', async () => {
+    const { kernel, commands } = await started();
+    await kernel.documents.open(openDocument('shown'));
+    const toolbar = [
+      commands.resolveCommand('add-note'),
+      commands.resolveCommand('add-note', 'shown'),
+    ];
+    const reads: ((id: string) => unknown)[] = [
+      () => commands.resolveCommand('approve'),
+      () => commands.resolveCommand('approve', 'shown'),
+      (id) => commands.resolveCommand('approve', id),
+      () => commands.listCommands(),
+      () => commands.listCommandIds(),
+      () => commands.listShortcuts(),
+      (id) => commands.execute('approve', { documentId: id }),
+    ];
+    /** Read a command that captures its document's plugin, then remove it and close the document. */
+    const readOnce = async (id: string, read: (id: string) => unknown) => {
+      await kernel.documents.open(openDocument(id), { activate: false });
+      const notes = kernel.capability(NotesToken, id);
+      const remove = commands.registerCommand({
+        id: 'approve',
+        label: 'Approve',
+        shortcut: 'a',
+        enabled: () => notes.canAdd(),
+      });
+      await read(id);
+      remove();
+      await kernel.documents.close(id);
+      return new WeakRef(notes);
+    };
+    for (const [index, read] of reads.entries()) {
+      await isFreed(await readOnce(`document-${index}`, read));
+    }
+    expect(commands.resolveCommand('approve')).toBeNull();
+    expect(commands.resolveCommand('add-note', 'shown')).toBe(toolbar[1]);
+    await kernel.destroy();
+  });
+
   it('gives the same objects while someone holds one, for an id that is open or not', async () => {
     const { kernel, commands } = await started();
     await kernel.documents.open(openDocument('open'));

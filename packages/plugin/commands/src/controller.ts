@@ -14,7 +14,6 @@ import {
   DocumentsToken,
   isPluginError,
   memo,
-  memoByKey,
   PluginError,
   sharedByKey,
   toPluginError,
@@ -75,14 +74,12 @@ const pressableOf = (definition: CommandDefinition): boolean =>
 
 /**
  * What one command's derivations answer for a document, as values a memo can compare: the
- * entry, the translate function and its label's `labelParams` (as JSON, so equal values compare
- * equal), the accent colors, the enabled/active/visible flags, and the keys of the sentences that
- * say why it's disabled: the scope doesn't allow it (when it shows disabled for that), or a lock
- * holds its setting. The label and the sentences are translated from these, only when one of them
- * changes.
+ * translate function and its label's `labelParams` (as JSON, so equal values compare equal), the
+ * accent colors, the enabled/active/visible flags, and the keys of the sentences that say why
+ * it's disabled: the scope doesn't allow it (when it shows disabled for that), or a lock holds its
+ * setting. The label and the sentences are translated from these, only when one of them changes.
  */
 type Answers = readonly [
-  entry: RegisteredCommand | null,
   translate: Translate | null,
   labelParams: string | undefined,
   accentPrimary: string | undefined,
@@ -94,18 +91,6 @@ type Answers = readonly [
   lockedKey: string | null,
 ];
 
-const NOT_REGISTERED: Answers = [
-  null,
-  null,
-  undefined,
-  undefined,
-  undefined,
-  false,
-  false,
-  false,
-  null,
-  null,
-];
 const NO_NAMES: readonly string[] = [];
 
 /** What one document's commands show. Each read gives the same object until its answer changes. */
@@ -219,14 +204,18 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     return family ? familyCommand(family, id.slice(family.prefix.length)) : null;
   };
 
-  /** Every command with its own definition (not a family's), each id once. */
-  const definedCommands = memo(
+  /**
+   * Every command with its own definition (not a family's), each id once. Nothing stores the list:
+   * a stored one would keep a removed command, and what its functions captured, until the next read.
+   */
+  const definedCommands = (): readonly RegisteredCommand[] => {
+    const entries = new Map(configured().commands);
+    for (const [id, entry] of registered) entries.set(id, entry);
+    return [...entries.values()];
+  };
+  const definedIds = memo(
     () => [registeredVersion, configured()],
-    (_version, { commands }) => {
-      const entries = new Map(commands);
-      for (const [id, entry] of registered) entries.set(id, entry);
-      return [...entries.values()];
-    },
+    () => definedCommands().map((entry) => entry.definition.id),
   );
 
   // Derivations run against live state: without one, the command is what
@@ -314,7 +303,6 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     const labelParams = labelParamsOf(definition, context);
     const accent = deriveAccent(definition.iconAccent, context);
     return [
-      entry,
       translateOf(context),
       labelParams === undefined ? undefined : JSON.stringify(labelParams),
       accent?.primary,
@@ -341,76 +329,81 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
       return result;
     };
 
-    const answersById = memoByKey(
-      (_id: string) => [ctx.storeChangeCount()],
-      (id): Answers => {
-        const entry = entryOf(id);
-        return entry ? answersOf(entry, contextFor(documentId)) : NOT_REGISTERED;
-      },
-    );
     // A command's derivations are asked at most once per store change, however many readers ask
     // for it; its resolved object is built again, label and sentences translated, only when one
     // of their answers changed.
-    const resolve = memoByKey(
-      (id: string): Answers => answersById(id),
-      (
-        _id,
-        entry,
-        translate,
-        labelParams,
-        accentPrimary,
-        accentSecondary,
-        enabled,
-        active,
-        visible,
-        notAllowedKey,
-        lockedKey,
-      ): ResolvedCommand | null => {
-        if (!entry) return null;
-        const params = labelParams === undefined ? undefined : JSON.parse(labelParams);
-        const label = labelOf(entry.definition, params, translate);
-        const disabledReason =
-          notAllowedKey !== null
-            ? notAllowedMessage(notAllowedKey, label, translate)
-            : lockedKey !== null
-              ? lockedMessage(lockedKey, label, translate)
-              : undefined;
-        return handOut({
-          id: entry.definition.id,
-          label,
-          icon: entry.definition.icon,
-          iconAccent: accentOf(accentPrimary, accentSecondary),
-          shortcuts: entry.shortcuts,
-          menu: entry.definition.menu,
+    const resolverOf = (entry: RegisteredCommand): (() => ResolvedCommand) => {
+      const { definition } = entry;
+      const answers = memo(
+        () => [ctx.storeChangeCount()],
+        () => answersOf(entry, contextFor(documentId)),
+      );
+      return memo(
+        answers,
+        (
+          translate,
+          labelParams,
+          accentPrimary,
+          accentSecondary,
           enabled,
           active,
-          pressable: pressableOf(entry.definition),
           visible,
-          categories: entry.definition.categories ?? [],
-          ...(disabledReason === undefined ? {} : { disabledReason }),
-        });
-      },
-    );
+          notAllowedKey,
+          lockedKey,
+        ) => {
+          const params = labelParams === undefined ? undefined : JSON.parse(labelParams);
+          const label = labelOf(definition, params, translate);
+          const disabledReason =
+            notAllowedKey !== null
+              ? notAllowedMessage(notAllowedKey, label, translate)
+              : lockedKey !== null
+                ? lockedMessage(lockedKey, label, translate)
+                : undefined;
+          return handOut({
+            id: definition.id,
+            label,
+            icon: definition.icon,
+            iconAccent: accentOf(accentPrimary, accentSecondary),
+            shortcuts: entry.shortcuts,
+            menu: definition.menu,
+            enabled,
+            active,
+            pressable: pressableOf(definition),
+            visible,
+            categories: definition.categories ?? [],
+            ...(disabledReason === undefined ? {} : { disabledReason }),
+          });
+        },
+      );
+    };
+    /** Each command's resolver, by the command and not its id, so a removed command isn't kept. */
+    const resolvers = new WeakMap<RegisteredCommand, () => ResolvedCommand>();
+    const resolve = (id: string): ResolvedCommand | null => {
+      const entry = entryOf(id);
+      if (!entry) return null;
+      let resolver = resolvers.get(entry);
+      if (!resolver) {
+        resolver = resolverOf(entry);
+        resolvers.set(entry, resolver);
+      }
+      return resolver();
+    };
 
     // The defined commands in the order they were added, then each family's names that no
     // defined command took.
     const ids = memo(
       (): readonly unknown[] => {
-        const config = configured();
+        const { families } = configured();
         const context = contextFor(documentId);
-        return [
-          definedCommands(),
-          config,
-          ...config.families.map((family) => namesOf(family, context)),
-        ];
+        return [definedIds(), families, ...families.map((family) => namesOf(family, context))];
       },
       (...inputs): readonly string[] => {
-        const [defined, { families }, ...names] = inputs as [
-          readonly RegisteredCommand[],
-          ConfiguredCommands,
+        const [defined, families, ...names] = inputs as [
+          readonly string[],
+          readonly CommandFamily[],
           ...(readonly string[])[],
         ];
-        const listed = defined.map((entry) => entry.definition.id);
+        const listed = [...defined];
         const taken = new Set(listed);
         families.forEach((family, index) => {
           for (const name of names[index] ?? NO_NAMES) {
@@ -424,7 +417,7 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
       },
     );
     const list = memo(
-      () => ids().map((id) => resolve(id)),
+      () => ids().map(resolve),
       (...resolved) =>
         handOut(resolved.filter((command): command is ResolvedCommand => command !== null)),
     );
@@ -438,9 +431,9 @@ export function createCommandsController(ctx: PluginContext<void, CommandsSettin
     readsFor(documentId).list();
 
   const listShortcuts = memo(
-    () => [definedCommands()],
-    (entries) =>
-      entries.flatMap((entry) =>
+    () => [registeredVersion, configured()],
+    () =>
+      definedCommands().flatMap((entry) =>
         entry.shortcuts.map((shortcut) => ({ commandId: entry.definition.id, shortcut })),
       ),
   );

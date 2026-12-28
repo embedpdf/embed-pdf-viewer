@@ -23,4 +23,9 @@ describe('sharedByKey', () => {
     expect(create).toHaveBeenCalledOnce();
     expect(shared('a')).toBe(again);
   });
+
+  it('takes no objects as keys: one that refers to its value would keep it from being freed', () => {
+    // @ts-expect-error A key is a primitive.
+    sharedByKey((key: object) => ({ key }));
+  });
 });
