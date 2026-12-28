@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { createKernel } from '@embedpdf/core';
+import { createKernel, toPageRef } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
 import { actionsPlugin, type ActionsConfig } from '@embedpdf/plugin-actions';
 import {
@@ -99,6 +99,7 @@ describe('the page a PDF opens on', () => {
     actions.onExecuted(({ result }) => statuses.push(result.nodes[0]?.status ?? 'none'));
     return {
       stage,
+      pages: Array.from({ length: PAGE_COUNT }, (_, index) => toPageRef(pageObject(index))),
       actions,
       opened,
       completed,
@@ -124,6 +125,21 @@ describe('the page a PDF opens on', () => {
     const arrived = booted.stage.getCamera();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(booted.stage.getCamera()).toEqual(arrived);
+  });
+
+  it('shows a spot it asks for as it opens, until the app or the user chose a place', async () => {
+    await using booted = await boot('');
+    const [, second, third] = booted.pages;
+    const spot = { rect: { x: 50, y: 700, width: 200, height: 20 } };
+    // Before the first view too: it is where the view starts.
+    expect(booted.stage.revealForDocument(second!, spot)).toBe(true);
+    booted.show();
+    expect(booted.stage.getCurrentPageIndex()).toBe(1);
+    expect(booted.stage.revealForDocument(third!, spot)).toBe(true);
+    expect(booted.stage.getCurrentPageIndex()).toBe(2);
+    booted.stage.goToPage(4, { behavior: 'instant' });
+    expect(booted.stage.revealForDocument(second!, spot)).toBe(false);
+    expect(booted.stage.getCurrentPageIndex()).toBe(4);
   });
 
   it('never moves a reader who is somewhere else, whatever they click first', async () => {

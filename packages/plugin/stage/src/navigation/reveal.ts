@@ -16,7 +16,7 @@ import type { StageCameraWrite } from '../camera/write';
 import type { StageHostCapability } from '../host-contract';
 import { patchSettings, setCursor, type StageModel } from '../model';
 import type { StageServices } from '../services';
-import { whenPlaced } from '../services/placement-latch';
+import { navigateForDocument, whenPlaced } from '../services/placement-latch';
 import type { StageArrival } from './arrive';
 
 export function createReveal(
@@ -224,7 +224,10 @@ export function createReveal(
     );
   };
 
+  const revealForDocument = (page: PageRef, options?: RevealOptions): boolean =>
+    navigateForDocument(placement, () => reveal(page, { ...options, behavior: 'instant' }));
+
   return {
-    api: { reveal, goToDestination } satisfies Partial<StageHostCapability>,
+    api: { reveal, goToDestination, revealForDocument } satisfies Partial<StageHostCapability>,
   };
 }

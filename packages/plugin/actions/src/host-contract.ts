@@ -4,7 +4,12 @@
  * the submit resolver and announcer, the page navigator, script realms and
  * the page-state report. Same runtime token as the public one, typed wider.
  */
-import { createHostToken, type DocumentMeta, type Unsubscribe } from '@embedpdf/core';
+import {
+  createHostToken,
+  type DocumentMeta,
+  type OperationOptions,
+  type Unsubscribe,
+} from '@embedpdf/core';
 import type {
   ScriptAnnotEffect,
   ScriptBudget,
@@ -25,9 +30,9 @@ import type {
   ActionDiagnostic,
   ActionOrigin,
   ActionsCapability,
-  ActionSource,
   ActionSubmitRequest,
-  ActionTriggerEvent,
+  ActionTrigger,
+  ActionTriggerResult,
   SubmitIntent,
 } from './contract';
 import { ActionsToken as PublicActionsToken } from './token';
@@ -50,6 +55,36 @@ export interface PageStateReport {
   /** False until layout exists; pre-placement reports are ignored. */
   placed: boolean;
   cause: 'user' | 'programmatic';
+}
+
+// ── who asked ──
+
+/**
+ * What set a script going. What the script asks for (a message, a submit, a print, another page)
+ * counts for it, and so does what the script causes: the calculations after a field it changes,
+ * the focus script of a box it puts the cursor in, the blur script of the box the cursor leaves.
+ */
+export interface StartedBy extends Partial<ActionContext> {
+  readonly origin: ActionOrigin;
+  /**
+   * The view and the cursor stay where they are, whatever the script asks: it runs by itself
+   * while someone may be reading. The document's own scripts are that when they start long after
+   * it opened, and so are calculations that run again.
+   */
+  readonly readerStays?: true;
+}
+
+/** Whether something runs because the document opens. */
+export const isOpening = ({ event }: Partial<ActionContext>): boolean =>
+  event?.type === 'document' && event.event === 'open';
+
+/** Options for `dispatch` from a sibling plugin. */
+export interface DispatchOptions extends OperationOptions {
+  /**
+   * What caused the trigger, when a script did: a focus event the user has no part in. Its
+   * actions then count for that instead of the user. It never makes a trigger the user's.
+   */
+  readonly startedBy?: StartedBy;
 }
 
 // ── owner commit sinks ──
@@ -90,19 +125,21 @@ export interface FormCommitSinkResult {
 }
 /**
  * The form plugin's document commit: a script run's form effects, written as one change.
- * `actionContext` is what started the script; what the calculations of the change ask for counts
- * for the same, so a script a page started never submits the form as the user.
+ * What the calculations of the change ask for counts for what started the script, so a script a
+ * page started never submits the form as the user.
  */
 export type FormCommitSink = (
   effects: FormEffect[],
-  actionContext: ActionContext,
+  startedBy: StartedBy,
 ) => Promise<FormCommitSinkResult>;
 
 /**
  * The form plugin's cursor: put it in the field with this full name, as a script's
- * `field.setFocus()` asks. `false` when the form can't (no such field, or one the user can't fill in).
+ * `field.setFocus()` asks. `false` when the cursor stays where it is: no such field, one the user
+ * can't fill in, or a document that opens while the app or the user already chose a page. The
+ * focus and blur scripts that follow count for what started the script.
  */
-export type FormFocus = (field: string) => boolean;
+export type FormFocus = (field: string, startedBy: StartedBy) => boolean;
 
 /**
  * The form as the user sees it: the form plugin's fields and widgets with this session's pending
@@ -121,18 +158,14 @@ export type FormReader = () => FormSnapshot | null;
  */
 export type ScriptRealmKind = 'document' | 'detached';
 
-/** What a script transaction surfaced besides document effects. */
-export interface ScriptSurfaceResult {
+/** What a script transaction surfaced besides document effects, and what set the script going. */
+export interface ScriptSurfaceResult extends StartedBy {
   uiEffects: ScriptUiEffect[];
   diagnostics: ScriptDiagnostic[];
   error?: ScriptExecutionError;
-  origin: ActionOrigin;
+  /** `boot`: the document's own scripts, which started with this one. */
   phase: 'boot' | 'user';
   realm: ScriptRealmKind;
-  /** What started the script, when an action did: `onScriptFailed` and diagnostics carry it. */
-  source?: ActionSource;
-  /** What happened that ran the script, when an action did. */
-  event?: ActionTriggerEvent;
 }
 
 /** A K/V/C/F transaction's result as the form controller reports it: effects
@@ -204,6 +237,8 @@ export type PageNavigator = (pageIndex: number, options: { readonly opening: boo
 /** The host lens, plugin-to-plugin only: import the token from
  *  `@embedpdf/plugin-actions/contract/host`, never from application code. */
 export interface ActionsHostCapability extends ActionsCapability {
+  /** `dispatch()` for a sibling plugin, which can say that a script caused the trigger. */
+  dispatch(trigger: ActionTrigger, options?: DispatchOptions): Promise<ActionTriggerResult>;
   /** The annotation plugin's commit sink for script and Hide annotation effects. Identity-safe. */
   registerAnnotCommitSink(sink: AnnotationCommitSink): Unsubscribe;
   /** The form plugin's commit sink for script and Hide form effects. Identity-safe. */
@@ -242,16 +277,10 @@ export interface ActionsHostCapability extends ActionsCapability {
   surfaceScriptResult(result: ScriptSurfaceResult): void;
   /** Surface a K/V/C/F commit result: splits boot-phase and user-phase
    *  effects into their own surfaces (diagnostics and the error ride the
-   *  user phase); the one place that split lives. `context` says what set the
-   *  scripts going: `source` and `event` when an action did. */
+   *  user phase); the one place that split lives. */
   surfaceScriptCommit(
     commit: ScriptCommitSurface,
-    context: {
-      origin: ActionOrigin;
-      realm: ScriptRealmKind;
-      source?: ActionSource;
-      event?: ActionTriggerEvent;
-    },
+    startedBy: StartedBy & { readonly realm: ScriptRealmKind },
   ): void;
   /** The Stage, for a script's `this.pageNum = n`. Identity-safe. */
   registerPageNavigator(navigator: PageNavigator): Unsubscribe;

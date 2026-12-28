@@ -10,6 +10,7 @@
 import { PlatformToken, type Unsubscribe } from '@embedpdf/core';
 
 import type { ActionOrigin, ActionUiAdapter, ActionUiContext } from '../contract';
+import { isOpening, type StartedBy } from '../host-contract';
 import type { ActionsContext } from './context';
 import type { ActionPorts } from './ports';
 
@@ -104,26 +105,18 @@ export function createActionUi(ctx: ActionsContext, ports: Pick<ActionPorts, 'pa
       return DONE;
     },
     /**
-     * Go to the page a script asks for: `opening` for one it asks for because the document
-     * opens. The Stage leaves that page alone once the app or the user chose another.
+     * Go to the page a script asks for. The one it asks for because the document opens, the
+     * Stage leaves alone once the app or the user chose another.
      */
-    goToPage(
-      pageIndex: number,
-      uiContext: ActionUiContext,
-      { opening }: { opening: boolean },
-    ): UiEffectOutcome {
+    goToPage(pageIndex: number, uiContext: ActionUiContext, startedBy: StartedBy): UiEffectOutcome {
       const adapter = adapterWith('goToPage');
       if (adapter) {
         adapter.goToPage?.(pageIndex, uiContext);
         return DONE;
       }
       if (turnedOff.size > 0 || !ports.pageNavigator) return NOBODY;
-      // A document's own scripts start with the first script that runs. When that is a click or a
-      // value the user filled in, the document has long been open, and its page is the user's.
-      if (uiContext.phase === 'boot' && uiContext.origin === 'user') {
-        return withheld('the document opened before this script ran');
-      }
-      return ports.pageNavigator(pageIndex, { opening })
+      if (startedBy.readerStays) return withheld('the reader is already on a page');
+      return ports.pageNavigator(pageIndex, { opening: isOpening(startedBy) })
         ? DONE
         : withheld('the app or the user already chose a page');
     },

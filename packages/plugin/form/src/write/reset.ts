@@ -6,13 +6,14 @@
  */
 import type { OperationOptions } from '@embedpdf/core';
 import type { FormField, FormFieldRef, PdfActionTargetRef } from '@embedpdf/engine-core/runtime';
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import type { FormCommitResult } from '../contract';
 import { resolveFieldSelection } from '../field-selection';
 import type { FormHostCapability } from '../host-contract';
 import { fieldByRef, fieldsWithChangedValues } from '../model';
 import type { FormContext, FormServices } from '../services';
-import { THE_USER, type StartedBy } from '../services/scripting';
+import { THE_USER } from '../services/scripting';
 import type { FillOutcome, Fills } from './fill';
 
 /** A reset of no fields: what the executor reports as inert. */

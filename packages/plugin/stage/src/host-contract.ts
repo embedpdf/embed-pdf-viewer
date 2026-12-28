@@ -2,7 +2,13 @@ import { createHostToken, type PageRef, type Unsubscribe } from '@embedpdf/core'
 import type { Point, Rect } from '@embedpdf/core-geometry';
 import type { Camera, ScrollMetrics, Size } from '@embedpdf/core-stage';
 
-import type { StageCapability, StageViewState, ViewportPoint, ViewportRect } from './contract';
+import type {
+  RevealOptions,
+  StageCapability,
+  StageViewState,
+  ViewportPoint,
+  ViewportRect,
+} from './contract';
 import { StageToken as PublicStageToken } from './token';
 
 export * from './contract';
@@ -74,6 +80,11 @@ export interface StageHostCapability extends StageCapability {
   placeInitial(): void;
   /** Re-resolve the zoom intent against the current scene (wired to the page registry). */
   refit(): void;
+  /**
+   * `reveal()` for a document that opens, which says where its view starts: it lands at once, and
+   * only while neither the app nor the user chose a place. `false` once one did: the view stays.
+   */
+  revealForDocument(page: PageRef, options?: RevealOptions): boolean;
   /** This lens's identity — the stage plugin id; pointer samples are stamped with it. */
   getLensId(): string;
 }

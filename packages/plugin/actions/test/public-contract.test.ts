@@ -125,6 +125,22 @@ describe('actions public contract', () => {
     expect(noPrint.capability.canExecuteNamed('NextPage')).toBe(true);
   });
 
+  it('a trigger a script caused counts for what started the script, and never for the user', async () => {
+    const { capability } = harness({ openSequence: 'off' });
+    const origins: string[] = [];
+    capability.registerExecutor('named', async (_node, { origin }) => {
+      origins.push(origin);
+      return { status: 'executed' };
+    });
+    const click = { type: 'activate', annotation: ANNOT, page: PAGE } as const;
+    const hover = { ...click, type: 'annotation', event: 'cursorEnter' } as const;
+    await capability.dispatch(click);
+    await capability.dispatch(click, { startedBy: { origin: 'hover' } });
+    await capability.dispatch(click, { startedBy: { origin: 'lifecycle' } });
+    await capability.dispatch(hover, { startedBy: { origin: 'user' } });
+    expect(origins).toEqual(['user', 'hover', 'lifecycle', 'hover']);
+  });
+
   it("a 'report' rule reports the action it stops; a 'block' rule stops it quietly", async () => {
     const { capability } = harness({
       openSequence: 'off',

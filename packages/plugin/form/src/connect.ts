@@ -92,13 +92,18 @@ export function connectForm(
   // Script form effects are written through this plugin, which owns the fields, and scripts
   // read the form as the user sees it, with the fills still on their way.
   ctx.cleanup(
-    actions.registerFormCommitSink((effects, actionContext) =>
-      form.commitScriptFormEffects(effects, actionContext),
+    actions.registerFormCommitSink((effects, startedBy) =>
+      form.commitScriptFormEffects(effects, startedBy),
     ),
   );
   ctx.cleanup(actions.registerFormReader(() => form.getSnapshot()));
-  // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does.
-  ctx.cleanup(actions.registerFormFocus((name) => form.focus(toFieldRef(name))));
+  // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does, for what
+  // started the script.
+  ctx.cleanup(
+    actions.registerFormFocus((name, startedBy) =>
+      form.focusForScript(toFieldRef(name), startedBy),
+    ),
+  );
   ctx.cleanup(
     actions.registerSubmitResolver((intent, actionContext, diagnose) =>
       form.resolveSubmitDataset(intent, actionContext, diagnose),

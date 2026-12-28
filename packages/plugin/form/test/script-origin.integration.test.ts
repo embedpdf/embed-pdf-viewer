@@ -2,7 +2,8 @@
  * Who asked for what a document's scripts do, on a real engine. When a script changes a field, the
  * calculations that follow count for whatever started that script: a click or a value is the
  * user's; a page that shows, a pointer that passes or a document that opens is not. So only a user
- * submits the form, prints it, or gets a message about it.
+ * submits the form, prints it, or gets a message about it. The same goes for the cursor: a box a
+ * script puts it in, takes it from or hides runs its own focus and blur scripts for that script.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -27,9 +28,13 @@ const ASKS = `
   this.print();
   this.pageNum = 1;
 `;
+/** Asks for everything a script can, but another page. */
+const ASKS_HERE = ASKS.replace('this.pageNum = 1;', '');
 /** Doubles the quantity, and asks for everything a script can. */
 const CALCULATES = `event.value = 2 * Number(this.getField('quantity').value); ${ASKS}`;
 const CHANGES_QUANTITY = script("this.getField('quantity').value = '3';");
+/** Puts the cursor in a field. */
+const goesInto = (name: string) => script(`this.getField('${name}').setFocus();`);
 
 interface Entries {
   /** Of the catalog. */
@@ -40,20 +45,35 @@ interface Entries {
   readonly quantity?: string;
   /** What the total's calculation runs. */
   readonly calculation?: string;
+  /** Of the total's box, beside its calculation: its other events. */
+  readonly totalEvents?: string;
+  /** Of the note's box, on the third page. */
+  readonly note?: string;
 }
 
-/** A PDF of three pages; the first has a quantity, and a total calculated from it. */
-function orderForm({ catalog, page, quantity, calculation = CALCULATES }: Entries): Uint8Array {
-  const field = (name: string, y: number) =>
-    `/Type /Annot /Subtype /Widget /P 5 0 R /FT /Tx /T (${name}) /Rect [20 ${y} 220 ${y + 20}] /V (1) /DV (4) /F 4`;
+/**
+ * A PDF of three pages; the first has a quantity, and a total calculated from it, the third a
+ * note.
+ */
+function orderForm({
+  catalog,
+  page,
+  quantity,
+  calculation = CALCULATES,
+  totalEvents,
+  note,
+}: Entries): Uint8Array {
+  const field = (name: string, y: number, onPage = 5) =>
+    `/Type /Annot /Subtype /Widget /P ${onPage} 0 R /FT /Tx /T (${name}) /Rect [20 ${y} 220 ${y + 20}] /V (1) /DV (4) /F 4`;
   const objects = [
-    `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R] /CO [4 0 R] /DA (/Helv 10 Tf 0 g) >> ${catalog ?? ''} >>`,
+    `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R 8 0 R] /CO [4 0 R] /DA (/Helv 10 Tf 0 g) >> ${catalog ?? ''} >>`,
     '<< /Type /Pages /Count 3 /Kids [5 0 R 6 0 R 7 0 R] >>',
     `<< ${field('quantity', 500)} ${quantity ?? ''} >>`,
-    `<< ${field('total', 450)} /AA << /C ${script(calculation)} >> >>`,
+    `<< ${field('total', 450)} /AA << /C ${script(calculation)} ${totalEvents ?? ''} >> >>`,
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [3 0 R 4 0 R] ${page ?? ''} >>`,
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R] >>',
+    `<< ${field('note', 500, 7)} ${note ?? ''} >>`,
   ];
   let text = '%PDF-1.7\n';
   const offsets = objects.map((body, index) => {
@@ -76,10 +96,13 @@ describe('who asked for what a script does', () => {
   afterAll(() => engine.destroy());
 
   /**
-   * Opens `entries`' form and shows it, on `page` when the app chose one. `refuseNext()` makes the
-   * engine refuse the next write.
+   * Opens `entries`' form and shows it, on `page` when the app chose one, and in a window the user
+   * isn't in with `elsewhere`. `refuseNext()` makes the engine refuse the next write.
    */
-  async function show(entries: Entries, { page }: { page?: number } = {}) {
+  async function show(
+    entries: Entries,
+    { page, elsewhere = false }: { page?: number; elsewhere?: boolean } = {},
+  ) {
     let refusals = 0;
     /** The document with writes the test can have refused. */
     const refusing = (doc: DocumentHandle): DocumentHandle =>
@@ -126,22 +149,61 @@ describe('who asked for what a script does', () => {
     form.onSubmitted(submitted);
     const opened = vi.fn();
     actions.onOpenSequenceCompleted(opened);
-    if (page !== undefined) stage.goToPage(page);
-    stage.setViewportSize({ width: 800, height: 600 });
-    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
-
     const field = (name: string) => {
       const found = form.getSnapshot()?.fields.find((candidate) => candidate.name === name);
       if (!found) throw new Error(`field '${name}' is missing`);
       return found;
     };
-    const box = (): AnnotationRef => {
-      const widget = field('quantity').widgets[0]!;
+    const box = (name = 'quantity'): AnnotationRef => {
+      const widget = field(name).widgets[0]!;
       return { kind: 'objectNumber', page: widget.page!, objectNumber: widget.objectNumber };
     };
+
+    // The boxes' controls, as a browser has them: the cursor leaves one as it goes into another,
+    // and only the browser's window having the keyboard makes it say so at once.
+    let inside: string | null = null;
+    let keyboard = true;
+    let unsaid: Array<() => void> = [];
+    const say = (name: string, event: 'focus' | 'blur') => {
+      const tell = () => form.notifyWidgetEvent(field(name).ref, box(name), event);
+      if (keyboard) tell();
+      else unsaid.push(tell);
+    };
+    const leave = () => {
+      const left = inside;
+      inside = null;
+      if (left) say(left, 'blur');
+    };
+    const enter = (name: string) => {
+      if (inside === name) return;
+      leave();
+      inside = name;
+      say(name, 'focus');
+    };
+    /** Draws a field's box. The first page's are there from the start. */
+    const draw = (name: string) => form.attachFocusTarget(box(name), { focus: () => enter(name) });
+    draw('quantity');
+    draw('total');
+    keyboard = !elsewhere;
+
+    if (page !== undefined) stage.goToPage(page);
+    stage.setViewportSize({ width: 800, height: 600 });
+    await vi.waitFor(() => expect(opened).toHaveBeenCalled());
+
     return {
       form,
       stage,
+      draw,
+      /** The user puts the cursor in a field, or takes it out of the one it's in. */
+      enter,
+      leave,
+      /** The user comes to the window the viewer is in: what happened there is said now. */
+      comeToWindow: () => {
+        keyboard = true;
+        for (const tell of unsaid.splice(0)) tell();
+      },
+      /** The field the cursor is in. */
+      cursor: () => form.getFocusedField()?.name ?? null,
       /** The total, once the calculations wrote it. */
       calculated: (total: string) =>
         vi.waitFor(() =>
@@ -149,12 +211,12 @@ describe('who asked for what a script does', () => {
         ),
       type: (value: string) => form.setValue(field('quantity').ref, { value }),
       click: () => form.activateWidget(box()),
-      hover: () =>
+      hover: (name?: string, event: 'cursorEnter' | 'cursorExit' = 'cursorEnter') =>
         actions.dispatch({
           type: 'annotation',
-          event: 'cursorEnter',
-          annotation: box(),
-          page: box().page,
+          event,
+          annotation: box(name),
+          page: box(name).page,
         }),
       refuseNext: () => void (refusals = 1),
       /** What the user got: how often the form was submitted and printed, and every message. */
@@ -222,15 +284,188 @@ describe('who asked for what a script does', () => {
       await shown.click();
       await shown.calculated('6');
       expect(await shown.asked()).toEqual(NOTHING);
+      // The document opened long before the click: the reader stays on their page.
+      expect(shown.stage.getCurrentPageIndex()).toBe(0);
+    });
+
+    it("the document's own scripts, which a pointer that passes starts", async () => {
+      await using shown = await show({
+        catalog: `/Names << /JavaScript << /Names [(start) ${script(ASKS)}] >> >>`,
+        quantity: `/AA << /E ${script('var passed = true;')} >>`,
+      });
+      await shown.hover();
+      expect(await shown.asked()).toEqual(NOTHING);
+      expect(shown.stage.getCurrentPageIndex()).toBe(0);
     });
 
     it('the calculations again, after the engine refused a value', async () => {
       await using shown = await show({});
       shown.refuseNext();
-      await expect(shown.type('3')).rejects.toThrow('refused');
+      const refused = expect(shown.type('3')).rejects.toThrow('refused');
+      await vi.waitFor(() => expect(shown.stage.getCurrentPageIndex()).toBe(1));
+      shown.stage.goToPage(2, { behavior: 'instant' });
+      await refused;
       await shown.calculated('2');
-      // Once, for the value the user gave.
+      // Once, for the value the user gave, and the page they went to since stays.
       expect(await shown.asked()).toEqual(ONCE);
+      expect(shown.stage.getCurrentPageIndex()).toBe(2);
+    });
+  });
+
+  describe('nobody moved the cursor', () => {
+    const ASKS_ON_FOCUS = `/AA << /Fo ${script(ASKS_HERE)} >>`;
+    const ASKS_ON_BLUR = `/AA << /Bl ${script(ASKS_HERE)} >>`;
+
+    it('a document that opens puts it in a box', async () => {
+      await using shown = await show({
+        catalog: `/OpenAction ${goesInto('quantity')}`,
+        quantity: ASKS_ON_FOCUS,
+      });
+      await vi.waitFor(() => expect(shown.cursor()).toBe('quantity'));
+      expect(await shown.asked()).toEqual(NOTHING);
+    });
+
+    it('a document that opens in a window the user comes to later', async () => {
+      await using shown = await show(
+        { catalog: `/OpenAction ${goesInto('quantity')}`, quantity: ASKS_ON_FOCUS },
+        { elsewhere: true },
+      );
+      await shown.asked();
+      shown.comeToWindow();
+      expect(shown.cursor()).toBe('quantity');
+      expect(await shown.asked()).toEqual(NOTHING);
+    });
+
+    it('a document that opens puts it in a box on a page that comes in later', async () => {
+      await using shown = await show({
+        catalog: `/OpenAction ${goesInto('note')}`,
+        note: ASKS_ON_FOCUS,
+      });
+      await vi.waitFor(() => expect(shown.stage.getCurrentPageIndex()).toBe(2));
+      shown.draw('note');
+      expect(shown.cursor()).toBe('note');
+      expect(await shown.asked()).toEqual(NOTHING);
+    });
+
+    it('a page that shows puts it in a box', async () => {
+      await using shown = await show({
+        page: `/AA << /O ${goesInto('quantity')} >>`,
+        quantity: ASKS_ON_FOCUS,
+      });
+      await vi.waitFor(() => expect(shown.cursor()).toBe('quantity'));
+      expect(await shown.asked()).toEqual(NOTHING);
+    });
+
+    // A pointer that passes may show a message, as from its own script.
+    const MESSAGE = { ...NOTHING, messages: ['asked'] };
+
+    it('a pointer that passes puts it in a box', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${goesInto('quantity')}`,
+        quantity: ASKS_ON_FOCUS,
+      });
+      await shown.hover('total');
+      expect(shown.cursor()).toBe('quantity');
+      expect(await shown.asked()).toEqual(MESSAGE);
+    });
+
+    it('a pointer that passes takes it out of a box', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${goesInto('total')}`,
+        quantity: ASKS_ON_BLUR,
+      });
+      shown.enter('quantity');
+      await shown.hover('total');
+      expect(shown.cursor()).toBe('total');
+      expect(await shown.asked()).toEqual(MESSAGE);
+    });
+
+    it('a pointer that passes hides the box it is in', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${script("this.getField('quantity').display = display.hidden;")}`,
+        quantity: ASKS_ON_BLUR,
+      });
+      shown.enter('quantity');
+      await shown.hover('total');
+      // The box goes from the page, and the cursor with it.
+      shown.leave();
+      expect(await shown.asked()).toEqual(MESSAGE);
+    });
+
+    it('a pointer that passes changes a field, whose calculation hides the box it is in', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${CHANGES_QUANTITY}`,
+        quantity: ASKS_ON_BLUR,
+        calculation: `event.value = String(Number(this.getField('quantity').value) * 2);
+          this.getField('quantity').display = display.hidden;`,
+      });
+      shown.enter('quantity');
+      await shown.hover('total');
+      await shown.calculated('6');
+      shown.leave();
+      expect(await shown.asked()).toEqual(MESSAGE);
+    });
+
+    it('a box hidden and shown again is one the user leaves', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${script("this.getField('quantity').display = display.hidden;")}
+          /X ${script("this.getField('quantity').display = display.visible;")}`,
+        quantity: ASKS_ON_BLUR,
+      });
+      shown.enter('quantity');
+      await shown.hover('total');
+      await shown.hover('total', 'cursorExit');
+      shown.leave();
+      expect(await shown.asked()).toEqual(ONCE);
+    });
+
+    it('a script that asks for the box it is in already changes nothing', async () => {
+      await using shown = await show({
+        totalEvents: `/E ${goesInto('quantity')}`,
+        quantity: ASKS_ON_FOCUS,
+      });
+      shown.enter('quantity');
+      expect(await shown.asked()).toEqual(ONCE);
+      await shown.hover('total');
+      shown.leave();
+      shown.enter('quantity');
+      // Its focus script ran twice, both times for the user.
+      const twice = { submitted: 2, printed: 2, messages: ['asked', 'asked'] };
+      expect(await shown.asked()).toEqual(twice);
+    });
+
+    it('and the next move is the user’s again', async () => {
+      await using shown = await show({
+        catalog: `/OpenAction ${goesInto('quantity')}`,
+        quantity: ASKS_ON_BLUR,
+      });
+      await vi.waitFor(() => expect(shown.cursor()).toBe('quantity'));
+      shown.enter('total');
+      expect(await shown.asked()).toEqual(ONCE);
+    });
+  });
+
+  describe('the reader stays where they are', () => {
+    it('when a document that opens puts the cursor in a box, on a page the app chose', async () => {
+      await using shown = await show(
+        { catalog: `/OpenAction ${goesInto('quantity')}` },
+        { page: 2 },
+      );
+      expect(await shown.asked()).toEqual(NOTHING);
+      expect(shown.stage.getCurrentPageIndex()).toBe(2);
+      expect(shown.cursor()).toBeNull();
+    });
+
+    it("when their first click starts the document's own scripts, which move the cursor", async () => {
+      await using shown = await show({
+        catalog: `/Names << /JavaScript << /Names [(start) ${goesInto('note')}] >> >>`,
+        quantity: `/A ${script('var clicked = true;')}`,
+      });
+      shown.draw('note');
+      await shown.click();
+      await shown.asked();
+      expect(shown.stage.getCurrentPageIndex()).toBe(0);
+      expect(shown.cursor()).toBeNull();
     });
   });
 
@@ -240,6 +475,18 @@ describe('who asked for what a script does', () => {
       await shown.type('3');
       expect(await shown.asked()).toEqual(ONCE);
       expect(shown.stage.getCurrentPageIndex()).toBe(1);
+    });
+
+    it('with a click on a button whose script puts the cursor in a box', async () => {
+      await using shown = await show({
+        quantity: `/A ${goesInto('note')}`,
+        note: `/AA << /Fo ${script(ASKS_HERE)} >>`,
+      });
+      await shown.click();
+      expect(shown.stage.getCurrentPageIndex()).toBe(2);
+      shown.draw('note');
+      expect(shown.cursor()).toBe('note');
+      expect(await shown.asked()).toEqual(ONCE);
     });
 
     it('with a click on a button whose script changes a field', async () => {

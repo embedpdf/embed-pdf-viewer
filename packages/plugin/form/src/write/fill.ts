@@ -33,13 +33,14 @@ import {
   type PdfActionTree,
 } from '@embedpdf/engine-core/runtime';
 
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
+
 import { ownFormatOf, standsInForKeystroke, type OwnFormatOutcome } from './own-format';
 import type { FormCommitResult } from '../contract';
 import { fieldByKey, fieldByRef, fieldKeyOf, type FieldIndex } from '../model';
 import type { FormScriptResult, FormScripts } from '../scripting/controller';
 import { scriptError } from '../scripting/results';
 import type { FormContext, FormServices } from '../services';
-import type { StartedBy } from '../services/scripting';
 import { fieldsNamedBy, predictFormOp, undoLookOf, withFieldsFrom } from '../sync/predict';
 
 /** The scripts a fill runs before it is sent, when the document's scripts run. */
@@ -109,7 +110,12 @@ const sameValue = (left: FormField | null, right: FormField | null): boolean =>
 
 export function createFill(
   ctx: FormContext,
-  { fields, scripting, enqueue }: Pick<FormServices, 'fields' | 'scripting' | 'enqueue'>,
+  {
+    fields,
+    scripting,
+    cursor,
+    enqueue,
+  }: Pick<FormServices, 'fields' | 'scripting' | 'cursor' | 'enqueue'>,
 ) {
   const labelOf = (request: FillRequest, index: FieldIndex, ops: readonly ChangeOp[]) =>
     request.label ?? { key: 'form.fill', count: fieldsNamedBy(index, ops).length };
@@ -119,6 +125,7 @@ export function createFill(
     const before = fields.view();
     const shown = request.ops.reduce(predictFormOp, before);
     if (request.ops.length === 0) return { request, before, shown, hold: null };
+    cursor.hides(request.ops, request.startedBy);
     const hold = ctx.changes.hold(labelOf(request, before, request.ops));
     hold.set(request.ops, undoLookOf(before, request.ops));
     return { request, before, shown, hold };
@@ -149,6 +156,7 @@ export function createFill(
       hold?.cancel();
       return { script, changes: [], after: fields.view() };
     }
+    cursor.hides(ops, request.startedBy);
     if (!hold) {
       const label = labelOf(request, fields.view(), ops);
       const change = ctx.changes.stage({ label, ops, undo: undoLookOf(baseOf(begun), ops) });
@@ -188,11 +196,9 @@ export function createFill(
     const script = await scripts.recalculate(shown);
     scripting.surface(script, startedBy);
     if (script.status !== 'accepted' || script.effects.length === 0) return;
-    ctx.changes.stage({
-      label: RECALCULATE_LABEL,
-      ops: formEffectOps(script.effects),
-      history: false,
-    });
+    const ops = formEffectOps(script.effects);
+    cursor.hides(ops, startedBy);
+    ctx.changes.stage({ label: RECALCULATE_LABEL, ops, history: false });
   };
 
   /** Step 2: the scripts, against the view. */
@@ -382,14 +388,16 @@ export function createFill(
 
   // A fill the engine refused leaves the view, and the fills after it were calculated with its
   // values: the calculations run again against what is left. The user didn't start these: the
-  // message or the submit their fill caused came with the fill.
+  // message, the submit or the page their fill caused came with the fill.
   let recalculating = false;
   const recalculate = (): Promise<void> =>
     enqueue(async () => {
       recalculating = false;
       const pipeline = scripting.controller();
       if (pipeline) {
-        await pipeline.transaction((scripts) => recalculateNow(scripts, { origin: 'lifecycle' }));
+        await pipeline.transaction((scripts) =>
+          recalculateNow(scripts, { origin: 'lifecycle', readerStays: true }),
+        );
       }
     });
   ctx.changes.onSettled((settled) => {

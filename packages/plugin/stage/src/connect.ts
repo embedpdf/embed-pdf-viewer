@@ -8,7 +8,7 @@
 import type { PluginContext } from '@embedpdf/core';
 import {
   ActionsToken,
-  type ActionContext,
+  isOpening,
   type ActionExecutorResult,
   type ActionsHostCapability,
 } from '@embedpdf/plugin-actions/contract/host';
@@ -91,10 +91,6 @@ function feedPageState(
     },
   );
 }
-
-/** Whether an action runs because the document opens. */
-const isOpening = ({ event }: ActionContext): boolean =>
-  event.type === 'document' && event.event === 'open';
 
 /**
  * The GoTo and Named page verbs and a script's `this.pageNum = n`, for the

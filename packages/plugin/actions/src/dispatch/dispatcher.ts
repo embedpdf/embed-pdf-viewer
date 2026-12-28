@@ -27,6 +27,7 @@ import type {
   ActionTriggerResult,
   PdfNamedAction,
 } from '../contract';
+import type { DispatchOptions } from '../host-contract';
 import type { ActionsDocumentEvents } from '../lifecycle/document-events';
 import type { ActionsOpenSequence } from '../lifecycle/open-sequence';
 import type { ActionsContext, ActionsServices } from '../services';
@@ -128,6 +129,7 @@ export function createDispatcher(
    *  submission order is execution order. Never throws. */
   const resolveAndRun = async (
     trigger: ActionTrigger,
+    origin: ActionOrigin,
     signal: AbortSignal | undefined,
   ): Promise<ActionTriggerResult> => {
     const diagnostics: ActionDiagnostic[] = [];
@@ -145,7 +147,6 @@ export function createDispatcher(
         });
         return { status: 'inert', steps: [], diagnostics };
       }
-      const origin = triggerOriginOf(trigger);
       switch (trigger.type) {
         case 'activate':
         case 'annotation': {
@@ -197,16 +198,19 @@ export function createDispatcher(
 
   const dispatch = (
     trigger: ActionTrigger,
-    options?: OperationOptions,
+    options?: DispatchOptions,
   ): Promise<ActionTriggerResult> => {
     const signal = options?.signal;
+    const own = triggerOriginOf(trigger);
+    // A script can take the user out of a trigger, never put them in one.
+    const origin = own === 'user' ? (options?.startedBy?.origin ?? own) : own;
     // A user-origin trigger is user activity (it arms the open sequence and
     // resets the cascade budget), noted before taking the queue slot, so an
     // armed open sequence runs first.
-    if (triggerOriginOf(trigger) === 'user') noteUserActivity();
+    if (origin === 'user') noteUserActivity();
     return enqueue(() => {
       budget.scriptNodes = 0; // one script budget per dispatch
-      return resolveAndRun(trigger, signal);
+      return resolveAndRun(trigger, origin, signal);
     }, options).catch(
       // Only a signal that fired while the trigger waited for its turn gets
       // here: resolveAndRun itself never throws.

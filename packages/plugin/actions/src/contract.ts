@@ -169,7 +169,8 @@ export const eventOf = (trigger: ActionTrigger): ActionTriggerEvent => {
 };
 
 /** The one origin mapping, derived by the dispatcher and never claimed by a
- *  caller: a feed cannot launder a hover into a user gesture. */
+ *  caller: a feed cannot launder a hover into a user gesture. A sibling plugin can only take
+ *  the user out of one, when a script caused it (the host lens's `dispatch`). */
 export const triggerOriginOf = (trigger: ActionTrigger): ActionOrigin => {
   switch (trigger.type) {
     case 'activate':

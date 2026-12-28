@@ -7,8 +7,7 @@
  * (`validateValues()`) runs it whatever the setting says, in a realm of the
  * check's own. This plugin owns only the pipeline.
  */
-import type { ActionContext } from '@embedpdf/plugin-actions/contract';
-import type { ScriptCommitSurface } from '@embedpdf/plugin-actions/contract/host';
+import type { ScriptCommitSurface, StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import { formHasScripts, type FieldIndex } from '../model';
 import {
@@ -19,11 +18,6 @@ import {
 import type { FormContext } from './context';
 import type { FormSiblings } from './siblings';
 
-/**
- * What set a write's scripts going: the user, or the action of the document that ran. What the
- * scripts ask for counts for it.
- */
-export type StartedBy = Pick<ActionContext, 'origin'> & Partial<ActionContext>;
 /** The user, or the app's code for them. */
 export const THE_USER: StartedBy = { origin: 'user' };
 

@@ -8,14 +8,14 @@
  * transaction). Such effects here come from the form pipeline's K/V/C/F path;
  * a print goes to the kernel's print when the host gave a printer.
  */
-import type { ActionOrigin, ActionSource, ActionTriggerEvent } from '../contract';
 import type {
   ActionsHostCapability,
   ScriptCommitSurface,
   ScriptRealmKind,
   ScriptSurfaceResult,
+  StartedBy,
 } from '../host-contract';
-import { askedByUser, OPENING } from '../lifecycle/opening';
+import { askedByUser, ownScriptsStartedBy } from '../lifecycle/opening';
 import type { ActionsServices } from '../services';
 import { intentOfSubmitEffect } from '../submit/intent';
 import type { ActionsSubmit } from '../submit/perform';
@@ -35,12 +35,14 @@ export function createScriptSurface(
   const printLatch = services.printLatch;
 
   const surfaceScriptResult = (result: ScriptSurfaceResult): void => {
-    const uiContext = { origin: result.origin, phase: result.phase };
+    const { origin, event, readerStays } = result;
+    const uiContext = { origin, phase: result.phase };
     const source = result.source ?? null;
-    /** What a script asks for as the document opens: its start-up scripts and its open action. */
-    const opening =
-      result.phase === 'boot' ||
-      (result.event?.type === 'document' && result.event.event === 'open');
+    /** What the requests count for: the document's own scripts never count for the first one. */
+    const startedBy: StartedBy =
+      result.phase === 'boot'
+        ? ownScriptsStartedBy(result)
+        : { origin, source: result.source, event, readerStays };
     const nobody = (effect: 'alert' | 'goToPage' | 'print'): void =>
       reportDiagnostic(
         { code: 'no-adapter', message: `script ${effect}: nobody takes it` },
@@ -64,13 +66,11 @@ export function createScriptSurface(
         // diagnostics all live inside performSubmit.
         void performSubmit(
           intentOfSubmitEffect(effect),
-          result.phase === 'boot'
-            ? OPENING
-            : {
-                origin: result.origin,
-                source: result.source ?? { kind: 'api' },
-                event: result.event ?? { type: 'activate' },
-              },
+          {
+            origin: startedBy.origin,
+            source: startedBy.source ?? { kind: 'api' },
+            event: startedBy.event ?? { type: 'activate' },
+          },
           (diagnostic) => reportDiagnostic(diagnostic, { action: 'javascript', source }),
         );
         continue;
@@ -117,10 +117,10 @@ export function createScriptSurface(
       }
       // The cursor into a field is the form plugin's, not the app's UI.
       if (effect.type === 'focusField') {
-        if (!ports.formFocus?.(effect.field)) {
+        if (startedBy.readerStays || !ports.formFocus?.(effect.field, startedBy)) {
           scriptDiagnosticReported.emit({
             code: 'ui-effect-suppressed',
-            message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen`,
+            message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen, or someone is already reading`,
           });
         }
         continue;
@@ -134,7 +134,7 @@ export function createScriptSurface(
       const outcome =
         effect.type === 'alert'
           ? ui.alert(effect, uiContext)
-          : ui.goToPage(effect.pageIndex, uiContext, { opening });
+          : ui.goToPage(effect.pageIndex, uiContext, startedBy);
       if (outcome.status === 'nobody') nobody(effect.type);
       else if (outcome.status === 'withheld') {
         scriptDiagnosticReported.emit({
@@ -152,12 +152,7 @@ export function createScriptSurface(
    *  diagnostics and the error). */
   const surfaceScriptCommit = (
     commit: ScriptCommitSurface,
-    context: {
-      origin: ActionOrigin;
-      realm: ScriptRealmKind;
-      source?: ActionSource;
-      event?: ActionTriggerEvent;
-    },
+    startedBy: StartedBy & { readonly realm: ScriptRealmKind },
   ): void => {
     const phases: Array<'boot' | 'user'> = ['boot', 'user'];
     for (const phase of phases) {
@@ -167,11 +162,8 @@ export function createScriptSurface(
         uiEffects,
         diagnostics: phase === 'user' ? commit.diagnostics : [],
         ...(phase === 'user' && commit.error ? { error: commit.error } : {}),
-        origin: context.origin,
+        ...startedBy,
         phase,
-        realm: context.realm,
-        ...(context.source ? { source: context.source } : {}),
-        ...(context.event ? { event: context.event } : {}),
       });
     }
   };

@@ -13,8 +13,8 @@ import type {
   ActionOrigin,
   ActionsScriptEnvironment,
 } from '../contract';
-import type { AnnotationCommitEntry } from '../host-contract';
-import { OPENING } from '../lifecycle/opening';
+import type { AnnotationCommitEntry, StartedBy } from '../host-contract';
+import { ownScriptsStartedBy } from '../lifecycle/opening';
 import type { ActionsContext, ActionsServices } from '../services';
 import { intentOfSubmitEffect } from '../submit/intent';
 import type { ActionsSubmit } from '../submit/perform';
@@ -47,12 +47,11 @@ export function registerScriptExecutor(
 
   /** Commit one run's document effects through the owner sinks in the
    *  declared order (form first, then annotations); the first failure skips
-   *  the rest across both streams. `actionContext` is what started the run:
-   *  the calculations its form effects cause count for the same. Returns the
-   *  failure summary, if any. */
+   *  the rest across both streams. The calculations its form effects cause
+   *  count for what started the run. Returns the failure summary, if any. */
   const commitScriptOutput = async (
     output: ScriptOutput,
-    actionContext: ActionContext,
+    startedBy: StartedBy,
     diagnose: (diagnostic: ActionDiagnostic) => void,
   ): Promise<string | null> => {
     let failure: string | null = null;
@@ -63,7 +62,7 @@ export function registerScriptExecutor(
           message: `script form effects dropped: no form commit sink registered (${output.formEffects.length})`,
         });
       } else {
-        const result = await ports.formCommitSink(output.formEffects, actionContext);
+        const result = await ports.formCommitSink(output.formEffects, startedBy);
         if (result.status === 'failed') failure = `form effects: ${result.error ?? 'failed'}`;
       }
     }
@@ -146,7 +145,7 @@ export function registerScriptExecutor(
         // Boot effects belong to this first transaction; a boot fault only
         // degrades, never blocks. Refetch the world afterwards so the run
         // sees post-boot truth.
-        await commitScriptOutput(boot, OPENING, diagnose);
+        await commitScriptOutput(boot, ownScriptsStartedBy(actionContext), diagnose);
         surfaceScriptResult({
           uiEffects: splitExternal(boot, 'boot'),
           diagnostics: boot.diagnostics,
@@ -188,7 +187,7 @@ export function registerScriptExecutor(
       } else {
         await performSubmit(
           intentOfSubmitEffect(entry.effect),
-          entry.phase === 'boot' ? OPENING : actionContext,
+          entry.phase === 'boot' ? ownScriptsStartedBy(actionContext) : actionContext,
           diagnose,
         );
       }

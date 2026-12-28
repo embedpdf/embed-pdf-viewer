@@ -49,8 +49,29 @@ const ASKING_PDF = pdfOf([
      /P 5 0 R /DA (/Helv 12 Tf 0 g) >>`,
 ]);
 
-/** A viewer of that PDF; `config` is the page's own source. */
-const pageWith = (config: string) => `<!doctype html><html><head><meta charset="utf-8">
+/**
+ * One page: a field that asks for everything when the cursor comes into it, another field, and a
+ * button. The document puts the cursor in the asking field as it opens, and so does the button.
+ */
+const FOCUSING_PDF = pdfOf([
+  `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] >>
+     /OpenAction ${script('this.getField("name").setFocus();')} >>`,
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R 5 0 R 6 0 R] >>',
+  `<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Dana) /Rect [72 700 320 720] /F 4
+     /P 3 0 R /DA (/Helv 12 Tf 0 g)
+     /AA << /Fo ${script('app.alert("Here"); this.submitForm("https://orders.example.test/");')} >> >>`,
+  `<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /Rect [72 660 320 680] /F 4
+     /P 3 0 R /DA (/Helv 12 Tf 0 g) >>`,
+  `<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (go) /Rect [72 620 320 640] /F 4
+     /P 3 0 R /MK << /BG [0.8 0.8 0.8] >> /A ${script('this.getField("name").setFocus();')} >>`,
+]);
+
+/** A viewer of a PDF, the asking one if not said; `config` is the page's own source. */
+const pageWith = (
+  config: string,
+  pdf = ASKING_PDF,
+) => `<!doctype html><html><head><meta charset="utf-8">
 <title>what a PDF asks</title>
 <style>
   body { margin: 0; }
@@ -60,7 +81,7 @@ const pageWith = (config: string) => `<!doctype html><html><head><meta charset="
 <div id="viewer"></div>
 <script type="module">
   import EmbedPDF from '/embedpdf.js';
-  const bytes = ${bytesSource(ASKING_PDF)};
+  const bytes = ${bytesSource(pdf)};
   window.seen = [];
   window.alert = (message) => window.seen.push('browser ' + message);
   window.showAs = (label) => (message, { title, documentId }) =>
@@ -88,6 +109,19 @@ const appPage = pageWith(`
       });
     },`);
 
+/** The form that moves the cursor, and what it sends. */
+const focusPage = pageWith(
+  `
+    documents: [{ src: bytes, id: 'a', name: 'A' }],
+    onReady: (viewer) => {
+      viewer.documents.onOpened(({ documentId }) => {
+        viewer.forDocument(documentId).get('form')
+          .onSubmitted(({ url }) => window.seen.push('submitted to ' + url));
+      });
+    },`,
+  FOCUSING_PDF,
+);
+
 declare global {
   interface Window {
     // The same shape the other viewer tests give it.
@@ -106,7 +140,11 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
   const opened: string[] = [];
 
   beforeAll(async () => {
-    host = await serveViewer({ '/plain.html': plainPage, '/app.html': appPage });
+    host = await serveViewer({
+      '/plain.html': plainPage,
+      '/app.html': appPage,
+      '/focus.html': focusPage,
+    });
     browser = await launchChromium();
     context = await browser.newContext({ viewport: { width: 1100, height: 760 } });
     // A new tab asks for its address: nothing in this test may reach another host.
@@ -215,6 +253,35 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
     await waitForDocument(tab);
     await tab.waitForTimeout(500);
     expect(await pageOf(tab, 'b')).toBe(1);
+    await tab.close();
+  });
+
+  it('counts a cursor the document moved as nobody’s, and one a click moved as the user’s', async () => {
+    const tab = await open('/focus.html');
+    const cursorIn = () =>
+      tab.evaluate(
+        () => window.element.viewer.forDocument('a').get('form').getFocusedField()?.name ?? null,
+      );
+    await expect.poll(cursorIn).toBe('name');
+    // Nobody is there as it opens: no message, and nothing is sent.
+    expect(await seen(tab, 0)).toEqual([]);
+
+    const box = (await tab.evaluate(() => {
+      let root: Element | null = document.activeElement;
+      while (root?.shadowRoot?.activeElement) root = root.shadowRoot.activeElement;
+      const { x, y, width, height } = root!.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2, height };
+    }))!;
+    // Each box is two box heights below the one before it.
+    await tab.mouse.click(box.x, box.y + 2 * box.height);
+    await expect.poll(cursorIn).toBe('other');
+    expect(await seen(tab, 0)).toEqual([]);
+    await tab.mouse.click(box.x, box.y + 4 * box.height);
+    await expect.poll(cursorIn).toBe('name');
+    expect(await seen(tab, 2)).toEqual([
+      'browser Here',
+      'submitted to https://orders.example.test/',
+    ]);
     await tab.close();
   });
 });

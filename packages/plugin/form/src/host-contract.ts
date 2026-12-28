@@ -21,7 +21,7 @@ import type {
   PdfAnnotationEventKind,
   SubmitIntent,
 } from '@embedpdf/plugin-actions/contract';
-import type { FormCommitSinkResult } from '@embedpdf/plugin-actions/contract/host';
+import type { FormCommitSinkResult, StartedBy } from '@embedpdf/plugin-actions/contract/host';
 import type { FontCss } from '@embedpdf/plugin-fonts/contract';
 import type { AppearancePicture } from '@embedpdf/plugin-render/contract/host';
 
@@ -189,12 +189,18 @@ export interface FormHostCapability extends FormCapability {
    * Write what a document script changed in the fields, with the calculations a value causes,
    * as one change: shown at once, sent once the script's transaction ends. Never rejects; a
    * change it can't stage reports why, and the engine's refusal comes through the change queue.
-   * `actionContext` is what started the script: what the calculations ask for counts for it.
+   * What the calculations ask for counts for what started the script.
    */
   commitScriptFormEffects(
     effects: FormEffect[],
-    actionContext: ActionContext,
+    startedBy: StartedBy,
   ): Promise<FormCommitSinkResult>;
+  /**
+   * `focus()` for a script (`field.setFocus()`): the focus and blur scripts of the boxes the
+   * cursor moves between then count for what started it. `false` too for a document that opens
+   * once the app or the user chose a page: the view and the cursor stay.
+   */
+  focusForScript(field: FormFieldRef, startedBy: StartedBy): boolean;
   /**
    * The text someone is typing in a field, before it's written (write/typing.ts): a keystroke
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape
