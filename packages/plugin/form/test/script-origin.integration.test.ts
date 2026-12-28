@@ -55,6 +55,8 @@ const goesInto = (name: string) => script(`this.getField('${name}').setFocus();`
 interface Entries {
   /** Of the catalog. */
   readonly catalog?: string;
+  /** The annotation on the first page can have a different name from the one on page 3. */
+  readonly firstMarkName?: string;
   /** Of the first page. */
   readonly page?: string;
   /** Of the quantity's box. */
@@ -69,10 +71,11 @@ interface Entries {
 
 /**
  * A PDF of three pages; the first has a quantity, and a total calculated from it, the third a
- * note. Both have a square with the name `mark`, whose text says which page it's on.
+ * note. Both have a square, whose text says which page it's on.
  */
 function orderForm({
   catalog,
+  firstMarkName = 'mark',
   page,
   quantity,
   calculation = CALCULATES,
@@ -81,8 +84,8 @@ function orderForm({
 }: Entries): Uint8Array {
   const field = (name: string, y: number, onPage = 5) =>
     `/Type /Annot /Subtype /Widget /P ${onPage} 0 R /FT /Tx /T (${name}) /Rect [20 ${y} 220 ${y + 20}] /V (1) /DV (4) /F 4`;
-  const mark = (onPage: number) =>
-    `/Type /Annot /Subtype /Square /P ${onPage} 0 R /Rect [100 210 200 310] /F 4 /NM (mark)`;
+  const mark = (onPage: number, name: string) =>
+    `/Type /Annot /Subtype /Square /P ${onPage} 0 R /Rect [100 210 200 310] /F 4 /NM (${name})`;
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R 8 0 R] /CO [4 0 R] /DA (/Helv 10 Tf 0 g) >> ${catalog ?? ''} >>`,
     '<< /Type /Pages /Count 3 /Kids [5 0 R 6 0 R 7 0 R] >>',
@@ -92,8 +95,8 @@ function orderForm({
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R 10 0 R] >>',
     `<< ${field('note', 500, 7)} ${note ?? ''} >>`,
-    `<< ${mark(5)} /Contents (on page 1) >>`,
-    `<< ${mark(7)} /Contents (on page 3) >>`,
+    `<< ${mark(5, firstMarkName)} /Contents (on page 1) >>`,
+    `<< ${mark(7, 'mark')} /Contents (on page 3) >>`,
   ];
   let text = '%PDF-1.7\n';
   const offsets = objects.map((body, index) => {
@@ -589,6 +592,16 @@ describe('who asked for what a script does', () => {
     });
   });
 
+  it('reads the page a field is on, in a button and in a calculation', async () => {
+    await using shown = await show({
+      quantity: `/A ${script("this.getField('note').value = 'from page ' + event.target.page;")}`,
+      calculation: "event.value = this.getField('note').page;",
+    });
+    await shown.click();
+    expect(shown.value('note')).toEqual({ kind: 'scalar', value: 'from page 0' });
+    await shown.calculated('2');
+  });
+
   describe('the annotations a script finds', () => {
     /** Says in the note which mark it finds on a page. */
     const finds = (page: string) =>
@@ -597,6 +610,20 @@ describe('who asked for what a script does', () => {
       );
     const saves = (shown: Shown) =>
       shown.actions.dispatch({ type: 'document', event: 'will-save' });
+
+    it.each([
+      ['its own page', 'event.target.page'],
+      ['no page', 'undefined'],
+    ])('while page 3 shows: a button that asks for %s finds no mark there', async (_what, page) => {
+      await using shown = await show({
+        calculation: DOUBLES,
+        firstMarkName: 'other',
+        quantity: `/A ${finds(page)}`,
+      });
+      shown.stage.goToPage(2, { behavior: 'instant' });
+      await shown.click();
+      expect(shown.value('note')).toEqual({ kind: 'scalar', value: 'none' });
+    });
 
     it.each<[string, string, string, Entries, (shown: Shown) => unknown]>([
       [

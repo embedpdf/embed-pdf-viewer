@@ -99,7 +99,7 @@ export function createScriptWorld(
     return {
       snapshot,
       world: {
-        fields: scriptFieldsFromSnapshot(snapshot),
+        fields: scriptFieldsFromSnapshot(snapshot, ctx.document()?.pages),
         annots: annots.flat(),
         annotPages,
         annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= pages.length,
