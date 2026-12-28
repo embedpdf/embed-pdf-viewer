@@ -10,6 +10,8 @@ export function createShownPage(ctx: ActionsContext) {
     note({ placed, currentPage }: PageStateReport): void {
       if (placed) shown = currentPage;
     },
+    /** The page, or `null` when no Stage shows one. */
+    ref: (): PageRef | null => (shown && ctx.getPage(shown) ? shown : null),
     /** Its place in the document, from zero, or `null` when no Stage shows one. */
     index: (): number | null => (shown && ctx.getPage(shown)?.index) ?? null,
   };

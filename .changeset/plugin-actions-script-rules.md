@@ -9,7 +9,7 @@ A PDF's scripts follow the `policy` setting, like its buttons and links. When a 
 - **To let a PDF print itself and show messages as it opens,** as Acrobat does, register `actionsPlugin({ policy: { print: { lifecycle: 'allow' }, alert: { lifecycle: 'allow' } } })`.
 - **A document's start-up scripts run as it opens,** once its first page shows. Before, they waited for the user's first click or value, so a field they fill in stayed empty until then. They run only with JavaScript on. One that fills in a field gives the document unsaved changes as it opens. To leave them out, set `policy: { javascript: { lifecycle: 'block' } }` or `openSequence: 'off'`: other scripts can still use the functions they define.
 - **What a start-up script changes happens once.** Before, it happened again after a script that was stopped for running too long, and could overwrite what the user had filled in since.
-- **`this.pageNum` is the page that shows.** Before, the script of a button, a link or a page always read the first page, so a "next page" button never got past the second one.
+- **`this.pageNum` is the page that shows.** Before, the script of a button, a link or a page always read the first page, so a "next page" button never got past the second one. A script finds the annotations of that page with `getAnnot()`, beside those of its own page.
 - **The result of an action lists what its script was stopped from doing,** as `onDiagnosticReported` reports it. The result of the opening says whether the start-up scripts ran.
 - **`'allow'` works for every rule,** and is now the default where `'adapter'` was. `'adapter'` means the same and goes in 4.0.
 

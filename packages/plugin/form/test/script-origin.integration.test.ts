@@ -69,7 +69,7 @@ interface Entries {
 
 /**
  * A PDF of three pages; the first has a quantity, and a total calculated from it, the third a
- * note.
+ * note. Both have a square with the name `mark`, whose text says which page it's on.
  */
 function orderForm({
   catalog,
@@ -81,15 +81,19 @@ function orderForm({
 }: Entries): Uint8Array {
   const field = (name: string, y: number, onPage = 5) =>
     `/Type /Annot /Subtype /Widget /P ${onPage} 0 R /FT /Tx /T (${name}) /Rect [20 ${y} 220 ${y + 20}] /V (1) /DV (4) /F 4`;
+  const mark = (onPage: number) =>
+    `/Type /Annot /Subtype /Square /P ${onPage} 0 R /Rect [100 210 200 310] /F 4 /NM (mark)`;
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R 4 0 R 8 0 R] /CO [4 0 R] /DA (/Helv 10 Tf 0 g) >> ${catalog ?? ''} >>`,
     '<< /Type /Pages /Count 3 /Kids [5 0 R 6 0 R 7 0 R] >>',
     `<< ${field('quantity', 500)} ${quantity ?? ''} >>`,
     `<< ${field('total', 450)} /AA << /C ${script(calculation)} ${totalEvents ?? ''} >> >>`,
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [3 0 R 4 0 R] ${page ?? ''} >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [3 0 R 4 0 R 9 0 R] ${page ?? ''} >>`,
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [8 0 R 10 0 R] >>',
     `<< ${field('note', 500, 7)} ${note ?? ''} >>`,
+    `<< ${mark(5)} /Contents (on page 1) >>`,
+    `<< ${mark(7)} /Contents (on page 3) >>`,
   ];
   let text = '%PDF-1.7\n';
   const offsets = objects.map((body, index) => {
@@ -582,6 +586,62 @@ describe('who asked for what a script does', () => {
       await shown.calculated('1');
       const { invalid } = await shown.form.validateValues();
       expect(invalid.map(({ message }) => message)).toEqual(['on 1']);
+    });
+  });
+
+  describe('the annotations a script finds', () => {
+    /** Says in the note which mark it finds on a page. */
+    const finds = (page: string) =>
+      script(
+        `var mark = this.getAnnot(${page}, 'mark'); this.getField('note').value = mark ? mark.contents : 'none';`,
+      );
+    const saves = (shown: Shown) =>
+      shown.actions.dispatch({ type: 'document', event: 'will-save' });
+
+    it.each<[string, string, string, Entries, (shown: Shown) => unknown]>([
+      [
+        'a button',
+        'the page that shows',
+        'on page 3',
+        { quantity: `/A ${finds('this.pageNum')}` },
+        (shown) => shown.click(),
+      ],
+      [
+        'a button',
+        'its own page',
+        'on page 1',
+        { quantity: `/A ${finds('event.target.page')}` },
+        (shown) => shown.click(),
+      ],
+      [
+        "the document's own script",
+        'the page that shows',
+        'on page 3',
+        { catalog: `/AA << /WS ${finds('this.pageNum')} >>` },
+        saves,
+      ],
+      [
+        "the document's own script",
+        'the first page',
+        'on page 1',
+        { catalog: `/AA << /WS ${finds('0')} >>` },
+        saves,
+      ],
+    ])('while page 3 shows: %s, those of %s', async (_who, _page, found, entries, act) => {
+      await using shown = await show({ calculation: DOUBLES, ...entries });
+      shown.stage.goToPage(2, { behavior: 'instant' });
+      await act(shown);
+      await vi.waitFor(() => expect(shown.value('note')).toEqual({ kind: 'scalar', value: found }));
+    });
+
+    it.each([
+      ['the page it opens on', 'this.pageNum', 'on page 3'],
+      ['the first page', '0', 'on page 1'],
+    ])('as the document opens on page 3: those of %s', async (_page, page, found) => {
+      await using shown = await show({
+        catalog: `/OpenAction [7 0 R /Fit] ${startUp(finds(page))}`,
+      });
+      await vi.waitFor(() => expect(shown.value('note')).toEqual({ kind: 'scalar', value: found }));
     });
   });
 
