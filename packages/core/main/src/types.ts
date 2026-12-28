@@ -978,6 +978,10 @@ export interface DocumentLockedEvent {
 export interface DocumentClosedEvent {
   readonly documentId: string;
 }
+export interface DocumentIdChangedEvent {
+  readonly documentId: string;
+  readonly previousDocumentId: string;
+}
 export interface DocumentActiveChangedEvent {
   readonly documentId: string | null;
   readonly previousDocumentId: string | null;
@@ -1015,12 +1019,13 @@ export interface DocumentsCapability {
   canOpenFiles(): boolean;
   /**
    * Open a failed document (`status: 'error'`) again, with the same source and options, in its
-   * own tab: it keeps its id and its place, and the active document stays the active one. A
-   * document from a grant that waited for its passphrase or the visitor's answers
-   * (`openRequest`) opens with `passphrase` or `identity`; a ready one the grant asks again
-   * (`openRequest`) goes on with them, as the same visitor. Resolves like `open()`. Rejects
-   * `invalid-input` for a document that didn't fail and isn't asked, or answers for one not from
-   * a grant; `permission-denied` while the grant still asks, and `openRequest` says what.
+   * own tab: it keeps its place, and its id unless that was temporary (`onIdChanged`), and the
+   * active document stays the active one. A document from a grant that waited for its
+   * passphrase or the visitor's answers (`openRequest`) opens with `passphrase` or `identity`; a
+   * ready one the grant asks again (`openRequest`) goes on with them, as the same visitor.
+   * Resolves like `open()`. Rejects `invalid-input` for a document that didn't fail and isn't
+   * asked, or answers for one not from a grant; `permission-denied` while the grant still asks,
+   * and `openRequest` says what.
    */
   retry(id: string, options?: RetryOptions): Promise<OpenDocumentResult>;
   /**
@@ -1038,7 +1043,7 @@ export interface DocumentsCapability {
    * Open several documents, as `initialDocuments` does: every tab appears at once, in array
    * order, and the one marked `active` (else the first) becomes the active one, decided now, so
    * a slow document never steals the focus. A failure shows in that document's `status`
-   * instead of rejecting. Returns the tabs' ids.
+   * instead of rejecting. Returns the tabs' ids; `onIdChanged` says when one changes.
    */
   openAll(documents: readonly InitialDocument[]): readonly string[];
   /**
@@ -1155,6 +1160,13 @@ export interface DocumentsCapability {
   readonly onLocked: EventHook<DocumentLockedEvent>;
   /** A document was closed, after its resources were released. */
   readonly onClosed: EventHook<DocumentClosedEvent>;
+  /**
+   * A document got its own id while it opens, in place of the temporary one its tab started
+   * with: its source is a function, or names no id. A retry of a failed document can do this
+   * too. Every method answers to the new id already, and the event comes before anything reads
+   * the documents again.
+   */
+  readonly onIdChanged: EventHook<DocumentIdChangedEvent>;
   /** Another document became the active one. */
   readonly onActiveChanged: EventHook<DocumentActiveChangedEvent>;
   /** Pages were added, removed, moved or rotated. */

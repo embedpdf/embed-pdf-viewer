@@ -301,6 +301,7 @@ Every open document, with the same fields, comes from [`useDocumentsState()`](ta
 | `onOpenFailed`   | A document couldn't be opened                       | `documentId`, `error`       |
 | `onLocked`       | A document needs a password                         | `documentId`, `passwordProvided` |
 | `onClosed`       | A document was closed                               | `documentId`                |
+| `onIdChanged`    | A document's temporary id became its own            | `documentId`, `previousDocumentId` |
 | `onPagesChanged` | Pages were added, removed, moved or rotated         | `documentId`, `pages`, `revision` |
 
 Switching the active document is on [Several documents](tabs#events).
