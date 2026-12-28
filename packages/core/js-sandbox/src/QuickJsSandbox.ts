@@ -10,6 +10,7 @@ import {
 import {
   newQuickJSWASMModuleFromVariant,
   type QuickJSContext,
+  type QuickJSHandle,
   type QuickJSRuntime,
   type QuickJSWASMModule,
 } from 'quickjs-emscripten-core';
@@ -127,8 +128,11 @@ function failedOutput(
 }
 
 export class QuickJsSandbox implements ScriptSandbox {
+  readonly asksForAnnots = true;
   private readonly runtime: QuickJSRuntime;
   private readonly context: QuickJSContext;
+  /** The realm's own `JSON.parse`, taken before a script could replace it. */
+  private readonly parseJson: QuickJSHandle;
   private hasBooted = false;
   private isDisposed = false;
 
@@ -161,6 +165,7 @@ export class QuickJsSandbox implements ScriptSandbox {
   private constructor(runtime: QuickJSRuntime, context: QuickJSContext) {
     this.runtime = runtime;
     this.context = context;
+    this.parseJson = context.unwrapResult(context.evalCode('JSON.parse'));
   }
 
   get destroyed(): boolean {
@@ -190,6 +195,7 @@ export class QuickJsSandbox implements ScriptSandbox {
   destroy(): void {
     if (this.isDisposed) return;
     this.isDisposed = true;
+    this.parseJson.dispose();
     this.context.dispose();
     this.runtime.dispose();
   }
@@ -207,6 +213,40 @@ export class QuickJsSandbox implements ScriptSandbox {
     }
   }
 
+  /**
+   * Evaluate `program`, a function, and call it with what answers a page's annotations.
+   * `offTheClock` runs work that isn't the script's.
+   */
+  private call(
+    program: string,
+    annotsOnPage: ScriptInput['annotsOnPage'],
+    offTheClock: <T>(work: () => T) => T,
+  ) {
+    const { context } = this;
+    const evaluated = context.evalCode(program, 'embedpdf-acrojs-event.js', { type: 'global' });
+    if (evaluated.error) return evaluated;
+    const askAnnots = annotsOnPage
+      ? context.newFunction('askAnnots', (pageIndex) =>
+          offTheClock(() => {
+            const annots = annotsOnPage(context.getNumber(pageIndex));
+            if (!annots) return context.null;
+            const json = context.newString(JSON.stringify(annots));
+            try {
+              return context.callFunction(this.parseJson, context.undefined, json);
+            } finally {
+              json.dispose();
+            }
+          }),
+        )
+      : context.undefined;
+    try {
+      return context.callFunction(evaluated.value, context.undefined, askAnnots);
+    } finally {
+      askAnnots.dispose();
+      evaluated.value.dispose();
+    }
+  }
+
   private invoke(
     method: '__acrojsBoot' | '__acrojsRun',
     firstArgument: string[] | string,
@@ -216,19 +256,33 @@ export class QuickJsSandbox implements ScriptSandbox {
     this.runtime.setMemoryLimit(budget.maxMemoryBytes);
     this.runtime.setMaxStackSize(budget.maxStackBytes);
 
-    const deadline = Date.now() + budget.maxExecutionMs;
+    let deadline = Date.now() + budget.maxExecutionMs;
     let interrupted = false;
     this.runtime.setInterruptHandler(() => {
       interrupted = Date.now() >= deadline;
       return interrupted;
     });
 
+    // Handing a page's annotations over doesn't count as the script's time. A run asks for a page
+    // once, so the document bounds what it takes.
+    const offTheClock = <T>(work: () => T): T => {
+      const left = deadline - Date.now();
+      deadline = Infinity;
+      try {
+        return work();
+      } finally {
+        deadline = Date.now() + left;
+      }
+    };
+
     let dumped: unknown;
     try {
-      const call = `globalThis.${method}(${JSON.stringify(firstArgument)},${JSON.stringify(
-        input,
-      )},${JSON.stringify({ maxEffects: budget.maxEffects })})`;
-      const result = this.context.evalCode(call, 'embedpdf-acrojs-event.js', { type: 'global' });
+      // The program is a function of `askAnnots`: the host's answer reaches the prelude as an
+      // argument, and no script finds it among its globals.
+      const program = `(askAnnots) => globalThis.${method}(${JSON.stringify(
+        firstArgument,
+      )},${JSON.stringify(input)},${JSON.stringify({ maxEffects: budget.maxEffects })},askAnnots)`;
+      const result = this.call(program, input.annotsOnPage, offTheClock);
       if (result.error) {
         dumped = this.context.dump(result.error);
         result.error.dispose();

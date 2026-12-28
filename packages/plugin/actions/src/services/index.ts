@@ -1,12 +1,13 @@
 /**
  * Plugin-private services every area is built on: the settings, the events,
  * the policy decision, the registration ports, the serial queue, the catalog
- * read, the form, the page that shows, session authority, the UI an action
- * may need, the kernel's print and the print latch.
+ * read, the form, the annotations, the page that shows, session authority, the
+ * UI an action may need, the kernel's print and the print latch.
  */
 import type { Settings } from '@embedpdf/core';
 
 import type { ActionsSettings } from '../contract';
+import { createAnnotations, type ActionsAnnotations } from './annotations';
 import { createAuthority } from './authority';
 import { createCatalog, type ActionsCatalog } from './catalog';
 import type { ActionsContext } from './context';
@@ -34,6 +35,8 @@ export interface ActionsServices {
   readonly catalog: ActionsCatalog;
   /** The form scripts and dispatch read: the form plugin's view, else the engine's. */
   readonly form: ActionsForm;
+  /** The annotations scripts read: the annotation plugin's view, else the engine's. */
+  readonly annotations: ActionsAnnotations;
   readonly shownPage: ShownPage;
   readonly authority: ReturnType<typeof createAuthority>;
   /** The kernel's print, when the host gave it a printer. */
@@ -53,6 +56,7 @@ export function createServices(ctx: ActionsContext): ActionsServices {
     queue: createQueue(ctx),
     catalog: createCatalog(ctx),
     form: createForm(ctx, ports.slots),
+    annotations: createAnnotations(ctx, ports.slots),
     shownPage: createShownPage(ctx),
     authority: createAuthority(ctx),
     documentPrint: createDocumentPrint(ctx),

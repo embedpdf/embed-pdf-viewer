@@ -15,10 +15,16 @@ import type {
   ScriptSandboxFactory,
 } from './types';
 
-/** The per-run world a caller supplies (fields snapshot, prefetched annots
- *  plane, the event). Document/identity/environment come from the host. */
+/** The per-run world a caller supplies (fields snapshot, the annotations,
+ *  the event). Document/identity/environment come from the host. */
 export interface ScriptWorldInput {
   fields: ScriptFieldInput[];
+  /**
+   * The annotations of a page, by zero-based index, or `null` for a page whose annotations can't
+   * be read. A sandbox that can't ask (`ScriptSandbox.asksForAnnots`) is given those of
+   * `annotPages`.
+   */
+  annotsOnPage?: (pageIndex: number) => ScriptAnnotInput[] | null;
   annots?: ScriptAnnotInput[];
   annotPages?: number[];
   annotsCoverDocument?: boolean;
@@ -132,7 +138,24 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     return sandboxPromise;
   };
 
-  const inputFor = (world: ScriptWorldInput): ScriptInput => ({
+  /** A world's annotations, the way this sandbox takes them. */
+  const annotsFor = (
+    { annotsOnPage, annotPages = [], annotsCoverDocument, annots }: ScriptWorldInput,
+    sandbox: ScriptSandbox,
+  ): Pick<ScriptInput, 'annotsOnPage' | 'annots' | 'annotPages' | 'annotsCoverDocument'> => {
+    if (annotsOnPage && sandbox.asksForAnnots) return { annotsOnPage };
+    return {
+      ...(annotsOnPage
+        ? { annots: annotPages.flatMap((page) => annotsOnPage(page) ?? []) }
+        : annots
+          ? { annots }
+          : {}),
+      ...(annotPages.length ? { annotPages } : {}),
+      ...(annotsCoverDocument !== undefined ? { annotsCoverDocument } : {}),
+    };
+  };
+
+  const inputFor = (world: ScriptWorldInput, sandbox: ScriptSandbox): ScriptInput => ({
     document: {
       ...options.document(),
       ...(world.pageNumber !== undefined ? { pageNumber: world.pageNumber } : {}),
@@ -140,11 +163,7 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     identity: options.identity(),
     environment: options.environment(sequence++),
     fields: world.fields,
-    ...(world.annots ? { annots: world.annots } : {}),
-    ...(world.annotPages ? { annotPages: world.annotPages } : {}),
-    ...(world.annotsCoverDocument !== undefined
-      ? { annotsCoverDocument: world.annotsCoverDocument }
-      : {}),
+    ...annotsFor(world, sandbox),
     event: world.event,
   });
 
@@ -189,7 +208,7 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     if (sources.length === 0) return null;
     const output = sandbox.boot(
       sources,
-      inputFor({ ...world, event: { kind: 'name-tree-boot' } }),
+      inputFor({ ...world, event: { kind: 'name-tree-boot' } }, sandbox),
       runBudget ?? budget,
     );
     noteFault(sandbox);
@@ -206,7 +225,7 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
       pendingBoot = await bootNow(world, runBudget);
     }
     const sandbox = await ensureSandbox();
-    const output = sandbox.run(program, inputFor(world), runBudget ?? budget);
+    const output = sandbox.run(program, inputFor(world, sandbox), runBudget ?? budget);
     noteFault(sandbox);
     return output;
   };

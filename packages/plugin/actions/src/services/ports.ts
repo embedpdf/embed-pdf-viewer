@@ -12,6 +12,7 @@ import type { ActionDiagnostic, ActionSubmitHandler } from '../contract';
 import type {
   ActionsHostCapability,
   AnnotationCommitSink,
+  AnnotationReader,
   FormCommitSink,
   FormFocus,
   FormReader,
@@ -36,6 +37,8 @@ export type ActionPortExecutor = (
 export interface ActionPorts {
   readonly executors: Map<PdfActionType, ActionPortExecutor>;
   annotCommitSink: AnnotationCommitSink | null;
+  /** The annotation plugin's annotations, as the user sees them. */
+  annotReader: AnnotationReader | null;
   formCommitSink: FormCommitSink | null;
   /** The form plugin's form, as the user sees it. */
   formReader: FormReader | null;
@@ -55,6 +58,7 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
   const ports: ActionPorts = {
     executors: new Map(),
     annotCommitSink: null,
+    annotReader: null,
     formCommitSink: null,
     formReader: null,
     formFocus: null,
@@ -82,6 +86,12 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
       ports.annotCommitSink = sink;
       return () => {
         if (ports.annotCommitSink === sink) ports.annotCommitSink = null;
+      };
+    },
+    registerAnnotReader: (reader): Unsubscribe => {
+      ports.annotReader = reader;
+      return () => {
+        if (ports.annotReader === reader) ports.annotReader = null;
       };
     },
     registerFormCommitSink: (sink): Unsubscribe => {

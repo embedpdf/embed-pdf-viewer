@@ -19,6 +19,7 @@ import type {
   ScriptUiEffect,
 } from '@embedpdf/core-acrojs';
 import type {
+  Annotation,
   DocumentHandle,
   FormEffect,
   FormSnapshot,
@@ -170,6 +171,14 @@ export type FormFocus = (field: string, startedBy: StartedBy, rules: FormFocusRu
 export type FormReader = () => FormSnapshot | null;
 
 /**
+ * The document's annotations as the user sees them: the annotation plugin's, with this session's
+ * changes that are still on their way. It waits for a read that is running, and answers what lists
+ * them, or `null` when they can't be read. The list is only made for a script that asks for
+ * annotations. What scripts read instead of the engine, so they find every page's.
+ */
+export type AnnotationReader = () => Promise<(() => readonly Annotation[]) | null>;
+
+/**
  * Which realm produced a script result. `'document'` = this document's own
  * realm: every effect targets the viewer document. `'detached'` = a realm
  * minted for a document that is not displayed (a stamp asset): it has no
@@ -264,6 +273,11 @@ export interface ActionsHostCapability extends ActionsCapability {
   registerExecutor(type: PdfActionType, executor: HostActionExecutor): Unsubscribe;
   /** The annotation plugin's commit sink for script and Hide annotation effects. Identity-safe. */
   registerAnnotCommitSink(sink: AnnotationCommitSink): Unsubscribe;
+  /**
+   * The annotation plugin's annotations, which scripts read. Without one they read the engine, and
+   * find the annotations of their own page and of the page that shows. Identity-safe.
+   */
+  registerAnnotReader(reader: AnnotationReader): Unsubscribe;
   /** The form plugin's commit sink for script and Hide form effects. Identity-safe. */
   registerFormCommitSink(sink: FormCommitSink): Unsubscribe;
   /** The form plugin's form, which scripts and dispatch read; without one they read the engine. Identity-safe. */

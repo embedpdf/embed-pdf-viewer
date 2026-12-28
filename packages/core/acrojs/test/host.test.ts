@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createScriptHost, seedFrom } from '../src/host';
 import type { ScriptWorldInput } from '../src/host';
-import type { ScriptInput, ScriptOutput, ScriptSandbox } from '../src/types';
+import type { ScriptAnnotInput, ScriptInput, ScriptOutput, ScriptSandbox } from '../src/types';
 
 const output = (over: Partial<ScriptOutput> = {}): ScriptOutput => ({
   event: { rc: true, value: null, change: '', selStart: 0, selEnd: 0 },
@@ -127,6 +127,27 @@ describe('createScriptHost', () => {
     expect(seeds[0]).not.toBe(seeds[1]);
     expect(seeds[0]).toBe(seedFrom('doc-1', 0));
     expect(seeds[1]).toBe(seedFrom('doc-1', 1));
+  });
+
+  it('lets a sandbox ask for annotations, and gives one that cannot those of the pages at hand', async () => {
+    const annot = (page: number) => ({ page }) as ScriptAnnotInput;
+    const annotsOnPage = (page: number) => (page === 1 ? null : [annot(page)]);
+    const annotated = { ...world(), annotsOnPage, annotPages: [2, 1], annotsCoverDocument: false };
+    const given = async (asksForAnnots: boolean) => {
+      const fake = fakeSandboxFactory();
+      const sandboxFactory = async () => Object.assign(await fake.factory(), { asksForAnnots });
+      await makeHost({ ...fake, factory: sandboxFactory }, []).transaction((txn) =>
+        txn.run('event', annotated),
+      );
+      const { annotsOnPage, annots, annotPages, annotsCoverDocument } = fake.inputs[0]!;
+      return { annotsOnPage, annots, annotPages, annotsCoverDocument };
+    };
+    expect(await given(true)).toEqual({ annotsOnPage });
+    expect(await given(false)).toEqual({
+      annots: [annot(2)],
+      annotPages: [2, 1],
+      annotsCoverDocument: false,
+    });
   });
 
   it('rejects transactions after dispose and disposes the sandbox', async () => {

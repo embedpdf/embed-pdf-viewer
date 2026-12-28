@@ -17,20 +17,20 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
   };
   type AnnotationRecord = {
     input: AnyRecord;
-    /** Writable-key snapshots: original vs current — effects are the diff. */
-    original: AnyRecord;
-    current: AnyRecord;
-    wrapper: AnyRecord;
+    /** Every writable value, from the script's first write on: the effects are what differs from `input`. */
+    written: AnyRecord | null;
   };
+  type AskAnnots = (pageIndex: number) => AnyRecord[] | null;
   type RunState = {
     input: AnyRecord;
     fields: FieldRecord[];
     fieldsByName: Map<string, FieldRecord>;
     fieldsByRef: Map<string, FieldRecord>;
+    /** The annotations scripts asked for, in the order they came: the effects follow it. */
     annots: AnnotationRecord[];
-    annotsByPage: Map<number, AnnotationRecord[]>;
-    annotPages: Set<number>;
-    annotsCoverDocument: boolean;
+    /** The same, as a script holds them, by page. */
+    annotsByPage: Map<number, AnyRecord[]>;
+    askAnnots: AskAnnots | null;
     event: AnyRecord;
     resetRefs: AnyRecord[];
     resetKeys: Set<string>;
@@ -225,81 +225,151 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
   };
   const cloneAnnotValue = (value: unknown): unknown => (Array.isArray(value) ? [...value] : value);
 
-  const makeAnnot = (record: AnnotationRecord): AnyRecord => {
+  // What a script reads of an annotation and may write, as the annotation has it.
+  const ANNOT_VALUES: Record<string, (input: AnyRecord) => unknown> = {
+    strokeColor: (input) => input.strokeColor ?? ['T'],
+    fillColor: (input) => input.fillColor ?? ['T'],
+    opacity: (input) => Number(input.opacity ?? 1),
+    width: (input) => Number(input.width ?? 1),
+    borderStyle: (input) => String(input.borderStyle ?? 'S'),
+    dash: (input) => input.dash ?? [],
+    rect: (input) => input.rect ?? [0, 0, 0, 0],
+    contents: (input) => String(input.contents ?? ''),
+    hidden: (input) => Boolean(input.hidden),
+    print: (input) => Boolean(input.print),
+    readOnly: (input) => Boolean(input.readOnly),
+    locked: (input) => Boolean(input.locked),
+    noView: (input) => Boolean(input.noView),
+    toggleNoView: (input) => Boolean(input.toggleNoView),
+  };
+  const annotValue = (record: AnnotationRecord, key: string): unknown =>
+    cloneAnnotValue(record.written ? record.written[key] : ANNOT_VALUES[key](record.input));
+  const annotValues = (record: AnnotationRecord): AnyRecord => {
+    const values: AnyRecord = {};
+    for (const key of Object.keys(ANNOT_VALUES)) values[key] = annotValue(record, key);
+    return values;
+  };
+
+  const writeAnnot = (
+    record: AnnotationRecord,
+    key: string,
+    value: unknown,
+    validate: (value: unknown) => boolean,
+  ): void => {
     const input = record.input;
     const subtype = String(input.subtype);
-    const writable = ANNOT_WRITABLE[subtype] ?? [];
-    const wrapper: AnyRecord = {};
-    const stage = (key: string, value: unknown, validate: (value: unknown) => boolean): void => {
-      // Flags and contents are writable on every script-addressable subtype;
-      // appearance keys follow the per-subtype matrix.
-      if (key !== 'contents' && ANNOT_FLAG_KEYS.indexOf(key) < 0 && writable.indexOf(key) < 0) {
-        diagnostic(
-          'unsupported-api',
-          `Annot.${key} is not writable on subtype '${subtype}' (write ignored)`,
-        );
-        return;
-      }
-      if (input.opaqueBody && ANNOT_FLAG_KEYS.indexOf(key) < 0 && key !== 'contents') {
-        diagnostic(
-          'unsupported-api',
-          `Annot.${key}: '${subtype}' has an opaque appearance (write ignored)`,
-        );
-        return;
-      }
-      if (!validate(value)) {
-        diagnostic('invalid-field-value', `Annot.${key}: invalid value (write ignored)`);
-        return;
-      }
-      record.current[key] = cloneAnnotValue(value);
-    };
-    const prop = (key: string, validate: (value: unknown) => boolean): PropertyDescriptor => ({
+    const allowed = ANNOT_WRITABLE[subtype] ?? [];
+    // Flags and contents are writable on every script-addressable subtype;
+    // appearance keys follow the per-subtype matrix.
+    if (key !== 'contents' && ANNOT_FLAG_KEYS.indexOf(key) < 0 && allowed.indexOf(key) < 0) {
+      diagnostic(
+        'unsupported-api',
+        `Annot.${key} is not writable on subtype '${subtype}' (write ignored)`,
+      );
+      return;
+    }
+    if (input.opaqueBody && ANNOT_FLAG_KEYS.indexOf(key) < 0 && key !== 'contents') {
+      diagnostic(
+        'unsupported-api',
+        `Annot.${key}: '${subtype}' has an opaque appearance (write ignored)`,
+      );
+      return;
+    }
+    if (!validate(value)) {
+      diagnostic('invalid-field-value', `Annot.${key}: invalid value (write ignored)`);
+      return;
+    }
+    record.written ??= annotValues(record);
+    record.written[key] = cloneAnnotValue(value);
+  };
+
+  // Every annotation a script holds shares this prototype: a page can have thousands of them, and
+  // each costs a script's time budget only what the script reads of it.
+  const annotRecords = new WeakMap<object, AnnotationRecord>();
+  const recordOf = (annot: unknown) => annotRecords.get(annot as object) as AnnotationRecord;
+  const annotPrototype: AnyRecord = {};
+  const readable = (read: (input: AnyRecord) => unknown): PropertyDescriptor => ({
+    enumerable: true,
+    get(this: unknown) {
+      return read(recordOf(this).input);
+    },
+  });
+  const writable = (key: string, validate: (value: unknown) => boolean): PropertyDescriptor => ({
+    enumerable: true,
+    get(this: unknown) {
+      return annotValue(recordOf(this), key);
+    },
+    set(this: unknown, value: unknown) {
+      writeAnnot(recordOf(this), key, value, validate);
+    },
+  });
+  const isNum = (value: unknown) => typeof value === 'number' && isFinite(value);
+  const isBool = (value: unknown) => typeof value === 'boolean';
+  Object.defineProperties(annotPrototype, {
+    name: readable((input) => String(input.name ?? '')),
+    type: readable((input) => ACROBAT_TYPE[String(input.subtype)] ?? String(input.subtype)),
+    page: readable((input) => Number(input.page ?? 0)),
+    author: readable((input) => String(input.author ?? '')),
+    subject: readable((input) => String(input.subject ?? '')),
+    strokeColor: writable('strokeColor', isColorArray),
+    fillColor: writable('fillColor', isColorArray),
+    opacity: writable(
+      'opacity',
+      (value) => isNum(value) && Number(value) >= 0 && Number(value) <= 1,
+    ),
+    width: writable('width', (value) => isNum(value) && Number(value) >= 0),
+    style: writable('borderStyle', (value) => value === 'S' || value === 'D'),
+    dash: writable('dash', (value) => Array.isArray(value) && value.every(isNum)),
+    rect: writable(
+      'rect',
+      (value) => Array.isArray(value) && value.length === 4 && value.every(isNum),
+    ),
+    contents: writable('contents', (value) => typeof value === 'string'),
+    hidden: writable('hidden', isBool),
+    print: writable('print', isBool),
+    readOnly: writable('readOnly', isBool),
+    lock: writable('locked', isBool),
+    noView: writable('noView', isBool),
+    toggleNoView: writable('toggleNoView', isBool),
+    doc: { enumerable: false, get: () => doc },
+    getProps: {
       enumerable: true,
-      get: () => cloneAnnotValue(record.current[key]),
-      set: (value: unknown) => stage(key, value, validate),
-    });
-    const isNum = (value: unknown) => typeof value === 'number' && isFinite(value);
-    const isBool = (value: unknown) => typeof value === 'boolean';
-    Object.defineProperties(wrapper, {
-      name: { enumerable: true, get: () => String(input.name ?? '') },
-      type: { enumerable: true, get: () => ACROBAT_TYPE[subtype] ?? subtype },
-      page: { enumerable: true, get: () => Number(input.page ?? 0) },
-      author: { enumerable: true, get: () => String(input.author ?? '') },
-      subject: { enumerable: true, get: () => String(input.subject ?? '') },
-      strokeColor: prop('strokeColor', isColorArray),
-      fillColor: prop('fillColor', isColorArray),
-      opacity: prop('opacity', (value) => isNum(value) && Number(value) >= 0 && Number(value) <= 1),
-      width: prop('width', (value) => isNum(value) && Number(value) >= 0),
-      style: prop('borderStyle', (value) => value === 'S' || value === 'D'),
-      dash: prop('dash', (value) => Array.isArray(value) && value.every(isNum)),
-      rect: prop(
-        'rect',
-        (value) => Array.isArray(value) && value.length === 4 && value.every(isNum),
-      ),
-      contents: prop('contents', (value) => typeof value === 'string'),
-      hidden: prop('hidden', isBool),
-      print: prop('print', isBool),
-      readOnly: prop('readOnly', isBool),
-      lock: prop('locked', isBool),
-      noView: prop('noView', isBool),
-      toggleNoView: prop('toggleNoView', isBool),
-      doc: { enumerable: false, get: () => doc },
-    });
-    wrapper.getProps = () => {
-      const out: AnyRecord = {};
-      for (const key of Object.keys(record.current))
-        out[key] = cloneAnnotValue(record.current[key]);
-      return out;
-    };
-    wrapper.setProps = (props: unknown) => {
-      const source = (props ?? {}) as AnyRecord;
-      for (const key of Object.keys(source)) {
-        const alias = key === 'style' ? 'borderStyle' : key === 'lock' ? 'locked' : key;
-        void alias;
-        (wrapper as AnyRecord)[key] = source[key];
-      }
-    };
-    return wrapper;
+      value(this: unknown) {
+        return annotValues(recordOf(this));
+      },
+    },
+    setProps: {
+      enumerable: true,
+      value(this: AnyRecord, props: unknown) {
+        const source = (props ?? {}) as AnyRecord;
+        for (const key of Object.keys(source)) this[key] = source[key];
+      },
+    },
+  });
+
+  /** Take a page's annotations into the run, as a script holds them. */
+  const addAnnots = (run: RunState, page: number, inputs: AnyRecord[]): AnyRecord[] => {
+    const annots = run.annotsByPage.get(page) ?? [];
+    run.annotsByPage.set(page, annots);
+    for (const input of inputs) {
+      const record: AnnotationRecord = { input, written: null };
+      const annot = Object.create(annotPrototype) as AnyRecord;
+      annotRecords.set(annot, record);
+      run.annots.push(record);
+      annots.push(annot);
+    }
+    return annots;
+  };
+
+  /**
+   * A page's annotations: the ones the run started with, or what the host answers when a script
+   * first names the page. `null` when it has none to give.
+   */
+  const annotsOn = (run: RunState, page: number): AnyRecord[] | null => {
+    const known = run.annotsByPage.get(page);
+    if (known) return known;
+    const answer = run.askAnnots ? run.askAnnots(page) : null;
+    return answer ? addAnnots(run, page, answer) : null;
   };
 
   /** Acrobat takes arguments in order, or one object that names them. */
@@ -309,24 +379,39 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     if (!state) return null;
     const nPage = namesArguments(pageOrArgs) ? pageOrArgs.nPage : pageOrArgs;
     if (nPage === undefined || nPage === null) {
-      if (!state.annotsCoverDocument) {
+      const pages: number[] = [];
+      if (state.askAnnots) {
+        const { pageCount } = state.input.document as AnyRecord;
+        for (let page = 0; page < Number(pageCount ?? 0); page += 1) pages.push(page);
+      } else {
+        for (const page of state.annotsByPage.keys()) pages.push(page);
+        pages.sort((left, right) => left - right);
+      }
+      let whole = Boolean(state.askAnnots ?? state.input.annotsCoverDocument);
+      const found: AnyRecord[] = [];
+      for (const page of pages) {
+        const annots = annotsOn(state, page);
+        if (!annots) whole = false;
+        else for (const annot of annots) found.push(annot);
+      }
+      if (!whole) {
         diagnostic(
           'unsupported-api',
-          'getAnnots: whole-document search is limited to the prefetched pages (compatibility deviation)',
+          'getAnnots: the whole-document search is limited to the pages whose annotations this script can read',
         );
       }
-      return state.annots.length ? state.annots.map((record) => record.wrapper) : null;
+      return found.length ? found : null;
     }
     const page = Math.trunc(Number(nPage));
-    if (!state.annotPages.has(page)) {
+    const annots = Number.isNaN(page) ? null : annotsOn(state, page);
+    if (!annots) {
       diagnostic(
         'unsupported-api',
-        `getAnnots: page ${String(nPage)} is outside the prefetched annots plane (compatibility deviation)`,
+        `getAnnots: this script can't read the annotations of page ${String(nPage)}`,
       );
       return null;
     }
-    const records = state.annotsByPage.get(page) ?? [];
-    return records.length ? records.map((record) => record.wrapper) : null;
+    return annots.length ? [...annots] : null;
   };
   const getAnnot = (pageOrArgs: unknown, name?: unknown): AnyRecord | null => {
     const { nPage, cName } = namesArguments(pageOrArgs)
@@ -341,7 +426,7 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     const records = getAnnots(nPage);
     if (!records) return null;
     for (const wrapper of records) {
-      if (String((wrapper as AnyRecord).name) === String(cName)) return wrapper;
+      if (String(wrapper.name) === String(cName)) return wrapper;
     }
     return null;
   };
@@ -545,7 +630,7 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     },
   };
 
-  const begin = (input: AnyRecord, budget?: AnyRecord): void => {
+  const begin = (input: AnyRecord, budget?: AnyRecord, askAnnots?: AskAnnots): void => {
     const fields: FieldRecord[] = ((input.fields as AnyRecord[] | undefined) ?? []).map((field) => {
       const record: FieldRecord = {
         input: field,
@@ -560,41 +645,6 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     });
     const fieldsByName = new Map(fields.map((field) => [String(field.input.name), field]));
     const fieldsByRef = new Map(fields.map((field) => [refKey(field.input.ref), field]));
-    const annots: AnnotationRecord[] = ((input.annots as AnyRecord[] | undefined) ?? []).map(
-      (annotation) => {
-        const writableSnapshot = (): AnyRecord => ({
-          strokeColor: cloneAnnotValue(annotation.strokeColor ?? ['T']),
-          fillColor: cloneAnnotValue(annotation.fillColor ?? ['T']),
-          opacity: Number(annotation.opacity ?? 1),
-          width: Number(annotation.width ?? 1),
-          borderStyle: String(annotation.borderStyle ?? 'S'),
-          dash: cloneAnnotValue(annotation.dash ?? []),
-          rect: cloneAnnotValue(annotation.rect ?? [0, 0, 0, 0]),
-          contents: String(annotation.contents ?? ''),
-          hidden: Boolean(annotation.hidden),
-          print: Boolean(annotation.print),
-          readOnly: Boolean(annotation.readOnly),
-          locked: Boolean(annotation.locked),
-          noView: Boolean(annotation.noView),
-          toggleNoView: Boolean(annotation.toggleNoView),
-        });
-        const record: AnnotationRecord = {
-          input: annotation,
-          original: writableSnapshot(),
-          current: writableSnapshot(),
-          wrapper: {},
-        };
-        record.wrapper = makeAnnot(record);
-        return record;
-      },
-    );
-    const annotsByPage = new Map<number, AnnotationRecord[]>();
-    for (const record of annots) {
-      const page = Number(record.input.page ?? 0);
-      const bucket = annotsByPage.get(page);
-      if (bucket) bucket.push(record);
-      else annotsByPage.set(page, [record]);
-    }
     const eventInput = (input.event ?? {}) as AnyRecord;
     const target = fieldsByRef.get(refKey(eventInput.target));
     const source = fieldsByRef.get(refKey(eventInput.source));
@@ -636,12 +686,9 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
       fields,
       fieldsByName,
       fieldsByRef,
-      annots,
-      annotsByPage,
-      annotPages: new Set(
-        ((input.annotPages as unknown[] | undefined) ?? []).map((page) => Math.trunc(Number(page))),
-      ),
-      annotsCoverDocument: Boolean(input.annotsCoverDocument),
+      annots: [],
+      annotsByPage: new Map(),
+      askAnnots: askAnnots ?? null,
       event,
       resetRefs: [],
       resetKeys: new Set(),
@@ -650,6 +697,12 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
       randomState: Number((input.environment as AnyRecord | undefined)?.randomSeed ?? 1) >>> 0,
       maxEffects: Math.max(1, Math.trunc(Number(budget?.maxEffects ?? 256))),
     };
+    for (const page of (input.annotPages as unknown[] | undefined) ?? []) {
+      addAnnots(state, Math.trunc(Number(page)), []);
+    }
+    for (const annot of (input.annots as AnyRecord[] | undefined) ?? []) {
+      addAnnots(state, Number(annot.page ?? 0), [annot]);
+    }
     host.event = event;
     host.identity = { ...((input.identity as AnyRecord | undefined) ?? {}) };
   };
@@ -724,18 +777,19 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
       });
     }
     // Annot effects: the canonical per-annot diff, exactly the fields model —
-    // last write wins per key, ordered by the input plane's annot order.
+    // last write wins per key, in the order the annotations came to the run.
     const annotEffects: AnyRecord[] = [];
-    for (const record of state.annots) {
+    for (const { input, written } of state.annots) {
+      if (!written) continue;
       const patch: AnyRecord = {};
       const flags: AnyRecord = {};
-      for (const key of Object.keys(record.current)) {
-        if (sameAnnotValue(record.current[key], record.original[key])) continue;
-        if (ANNOT_FLAG_KEYS.indexOf(key) >= 0) flags[key] = record.current[key];
-        else patch[key] = cloneAnnotValue(record.current[key]);
+      for (const key of Object.keys(written)) {
+        if (sameAnnotValue(written[key], ANNOT_VALUES[key](input))) continue;
+        if (ANNOT_FLAG_KEYS.indexOf(key) >= 0) flags[key] = written[key];
+        else patch[key] = cloneAnnotValue(written[key]);
       }
       if (Object.keys(flags).length > 0) patch.flags = flags;
-      if (Object.keys(patch).length > 0) annotEffects.push({ ref: record.input.ref, patch });
+      if (Object.keys(patch).length > 0) annotEffects.push({ ref: input.ref, patch });
     }
 
     const totalEffects = formEffects.length + annotEffects.length + state.uiEffects.length;
@@ -780,8 +834,13 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     return (0, eval)(source);
   };
 
-  const boot = (sources: unknown, input: unknown, budget?: unknown): AnyRecord => {
-    begin(input as AnyRecord, budget as AnyRecord | undefined);
+  const boot = (
+    sources: unknown,
+    input: unknown,
+    budget?: unknown,
+    askAnnots?: unknown,
+  ): AnyRecord => {
+    begin(input as AnyRecord, budget as AnyRecord | undefined, askAnnots as AskAnnots | undefined);
     try {
       for (const source of (sources as unknown[]) ?? []) evaluate(String(source));
       return finish();
@@ -789,8 +848,13 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
       return failed(error);
     }
   };
-  const run = (source: unknown, input: unknown, budget?: unknown): AnyRecord => {
-    begin(input as AnyRecord, budget as AnyRecord | undefined);
+  const run = (
+    source: unknown,
+    input: unknown,
+    budget?: unknown,
+    askAnnots?: unknown,
+  ): AnyRecord => {
+    begin(input as AnyRecord, budget as AnyRecord | undefined, askAnnots as AskAnnots | undefined);
     try {
       evaluate(String(source));
       return finish();

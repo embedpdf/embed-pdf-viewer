@@ -1,9 +1,8 @@
 /**
- * Script world building (a page-scoped prefetch: the form as the user sees it
- * plus the annotations of the page the action runs on and of the page that
- * shows) and the event bridge between two standards: the /AA keys are ISO
- * 32000-2 Table 200; the event names live in the JavaScript API layer (ISO
- * 21757-1, Acrobat).
+ * Script world building (the form and the annotations as the user sees them)
+ * and the event bridge between two standards: the /AA keys are ISO 32000-2
+ * Table 200; the event names live in the JavaScript API layer (ISO 21757-1,
+ * Acrobat).
  */
 import { scriptFieldsFromSnapshot } from '@embedpdf/core-acrojs';
 import type {
@@ -13,14 +12,19 @@ import type {
   ScriptWorldInput,
 } from '@embedpdf/core-acrojs';
 import { pdfRectOf, rgbOf, toPageRef } from '@embedpdf/engine-core/runtime';
-import type { FormSnapshot, PageObjectNumber, PageRef } from '@embedpdf/engine-core/runtime';
+import type {
+  Annotation,
+  FormSnapshot,
+  PageObjectNumber,
+  PageRef,
+} from '@embedpdf/engine-core/runtime';
 
 import type { ActionContext } from '../contract';
 import type { ActionsContext, ActionsServices } from '../services';
 
 export function createScriptWorld(
   ctx: ActionsContext,
-  { form, shownPage }: Pick<ActionsServices, 'form' | 'shownPage'>,
+  { form, annotations, shownPage }: Pick<ActionsServices, 'form' | 'annotations' | 'shownPage'>,
 ) {
   // Acrobat's JavaScript keeps colors as color arrays, so they convert here, at its edge.
   const engineColorToArray = (color: string | null | undefined): ScriptColorArray => {
@@ -31,13 +35,15 @@ export function createScriptWorld(
 
   const pageIndexOf = (page: PageRef): number => ctx.getPage(page)?.index ?? 0;
 
-  /** A page's annotations, as a script reads them. */
-  const annotsOf = async (page: PageRef): Promise<ScriptAnnotInput[]> => {
+  /** The annotations a page holds, as a script reads them. */
+  const scriptAnnotsOf = (
+    page: PageRef,
+    annotationsOnPage: readonly Annotation[],
+  ): ScriptAnnotInput[] => {
     const layout = ctx.getPage(page);
     const pageIndex = pageIndexOf(page);
-    const { annotations } = await ctx.doc.page(page).annotations.list();
     return (
-      annotations
+      annotationsOnPage
         // Script-addressable = everything except links and widgets (they are
         // Link and Field objects in Acrobat and separate planes here).
         .filter(
@@ -92,17 +98,23 @@ export function createScriptWorld(
     // The page the script belongs to, and the one it reads as `this.pageNum`: the page that shows
     // now. The view can move on while the annotations are read.
     const shown = shownPage.ref();
-    const pages = shown && shown.objectNumber !== pageObjectNumber ? [page, shown] : [page];
+    const atHand = shown && shown.objectNumber !== pageObjectNumber ? [page, shown] : [page];
     const pageNumber = pageIndexOf(shown ?? page);
-    const annotPages = pages.map(pageIndexOf);
-    const annots = await Promise.all(pages.map(annotsOf));
+    const annotPages = atHand.map(pageIndexOf);
+    const annotationsOf = await annotations.read(atHand);
     return {
       snapshot,
       world: {
         fields: scriptFieldsFromSnapshot(snapshot, ctx.document()?.pages),
-        annots: annots.flat(),
+        annotsOnPage: (pageIndex) => {
+          const asked = ctx.document()?.pages[pageIndex]?.ref;
+          // A page the document doesn't have holds none.
+          if (!asked) return [];
+          const onPage = annotationsOf(asked);
+          return onPage && scriptAnnotsOf(asked, onPage);
+        },
         annotPages,
-        annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= pages.length,
+        annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= atHand.length,
         pageNumber,
       },
     };

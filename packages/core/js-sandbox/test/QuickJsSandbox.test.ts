@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_SCRIPT_BUDGET,
   type AcroJsVmGlobal,
+  type ScriptAnnotInput,
   type ScriptBudget,
   type ScriptInput,
   type ScriptOutput,
@@ -167,6 +168,83 @@ describe('QuickJsSandbox', () => {
     expect(out.error?.kind).toBe('budget');
     expect(out.formEffects).toEqual([]);
     expect(vm.destroyed).toBe(true);
+  });
+
+  describe("asked for a page's annotations", () => {
+    const annot = (page: number, index: number) =>
+      ({
+        ref: {
+          kind: 'objectNumber',
+          page: { kind: 'objectNumber', objectNumber: 3 },
+          objectNumber: index,
+        },
+        name: `${page}:${index}`,
+        subtype: 'square',
+        page,
+        contents: 'A note',
+      }) as unknown as ScriptAnnotInput;
+    const reading = (annotsOnPage: ScriptInput['annotsOnPage'], pageCount = 2): ScriptInput => ({
+      ...input('widget-activate'),
+      document: { ...input().document, pageCount },
+      annotsOnPage,
+    });
+
+    it('answers once a run, also after a script replaced what reads the answer', async () => {
+      const vm = await sandbox();
+      const asked: number[] = [];
+      const pages = reading((page) => {
+        asked.push(page);
+        return [annot(page, asked.length)];
+      });
+      const source = `JSON.parse = function () { return []; };
+        event.value = this.getAnnot(1, '1:1').name + this.getAnnots({ nPage: 1 }).length;`;
+      expect(vm.run(source, pages).event.value).toBe('1:11');
+      expect(asked).toEqual([1]);
+      expect(vm.run('event.value = this.getAnnots({ nPage: 1 })[0].name;', pages).event.value).toBe(
+        '1:2',
+      );
+      expect(asked).toEqual([1, 1]);
+    });
+
+    it('gives a script no other way to ask', async () => {
+      const vm = await sandbox();
+      const source = `event.value = [typeof askAnnots, Object.getOwnPropertyNames(globalThis)
+        .filter(function (name) { return /annot/i.test(name); }).sort().join()].join(' ');`;
+      expect(
+        vm.run(
+          source,
+          reading(() => []),
+        ).event.value,
+      ).toBe('undefined getAnnot,getAnnots');
+    });
+
+    it("doesn't count handing them over as the script's time, and still stops one that never ends", async () => {
+      const slow = (page: number) => {
+        const until = Date.now() + 40;
+        while (Date.now() < until);
+        return [annot(page, 1)];
+      };
+      const vm = await sandbox();
+      const pages = reading(slow, 4);
+      expect(vm.run('event.value = String(this.getAnnots().length);', pages)).toMatchObject({
+        event: { value: '4' },
+        diagnostics: [],
+      });
+      expect(vm.run('this.getAnnots(); while (true) {}', pages).error?.kind).toBe('budget');
+      expect(vm.destroyed).toBe(true);
+    });
+
+    it('fails the script, not the realm, when the host cannot answer', async () => {
+      const vm = await sandbox();
+      const broken = reading(() => {
+        throw new Error('gone');
+      });
+      expect(vm.run('this.getAnnots();', broken).error).toMatchObject({
+        kind: 'exception',
+        message: 'gone',
+      });
+      expect(vm.run("event.value = 'on';", broken).event.value).toBe('on');
+    });
   });
 
   it('releases every QuickJS result handle across repeated runs', async () => {

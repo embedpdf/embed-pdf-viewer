@@ -1,7 +1,7 @@
 /**
  * The annotation plugin's wiring, run once every capability exists: its tools
  * and pointer handlers on the interaction hub, the markup bridge to the
- * selection plugin, and the annotation commit sink on the actions plugin.
+ * selection plugin, and what scripts read and write on the actions plugin.
  * Every registration is released with the document.
  */
 import { ActionsToken as ActionsHostToken } from '@embedpdf/plugin-actions/contract/host';
@@ -26,11 +26,18 @@ export function connectAnnotation(
   const interaction = ctx.get(InteractionToken);
   const selection = ctx.tryGet(SelectionToken);
 
-  // Script effects that hide or show annotations are written through this plugin.
+  // Scripts write annotations through this plugin, and read them as the user sees them, on every
+  // page.
   const actions = ctx.tryGet(ActionsHostToken);
   if (actions) {
     ctx.cleanup(
       actions.registerAnnotCommitSink((entries) => annotation.commitScriptEffects(entries)),
+    );
+    ctx.cleanup(
+      actions.registerAnnotReader(async () => {
+        await annotation.whenSynced();
+        return annotation.getStatus() === 'ready' ? () => annotation.list() : null;
+      }),
     );
   }
 
