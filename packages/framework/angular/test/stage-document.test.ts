@@ -251,6 +251,21 @@ describe.each(sources)('<epdf-stage [document]> with %s', (_kind, sourceOf) => {
     expect([...documents.getOrder()].sort()).toEqual(['other', 'slow']);
   });
 
+  it('leaves a document open that got the id after its own was closed', async () => {
+    const { two, documents, shows } = await twoStages();
+    two.first.set(sourceOf('first'));
+    two.second.set(sourceOf('other'));
+    await shows(0, { id: 'first', status: 'ready' });
+    await shows(1, { id: 'other', status: 'ready' });
+
+    const closing = documents.close('first');
+    const replacement = documents.open({ kind: 'bytes', id: 'first', bytes: bytesOf('first') });
+    two.firstShown.set(false);
+    await Promise.all([closing, replacement]);
+    await shows(0, { id: 'other', status: 'ready' });
+    expect([...documents.getOrder()].sort()).toEqual(['first', 'other']);
+  });
+
   it('shows that its document is locked, and its pages once it is unlocked', async () => {
     const { two, documents, shows } = await twoStages();
     two.first.set(sourceOf('locked'));
