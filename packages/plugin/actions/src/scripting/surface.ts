@@ -37,7 +37,11 @@ export function createScriptSurface(
   const { documentPrint } = services;
   const printLatch = services.printLatch;
 
-  const surfaceScriptResult = (result: ScriptSurfaceResult): void => {
+  /** `report` takes the diagnostics, for a script whose run has a result that lists them. */
+  const surfaceScriptResult = (
+    result: ScriptSurfaceResult,
+    report?: (diagnostic: ActionDiagnostic) => void,
+  ): void => {
     const { origin, event, view } = result;
     const uiContext = { origin, phase: result.phase };
     const source = result.source ?? null;
@@ -46,8 +50,10 @@ export function createScriptSurface(
       result.phase === 'boot'
         ? ownScriptsStartedBy(result)
         : { origin, source: result.source, event, view };
-    const diagnose = (diagnostic: ActionDiagnostic): void =>
-      reportDiagnostic(diagnostic, { action: 'javascript', source });
+    const diagnose =
+      report ??
+      ((diagnostic: ActionDiagnostic): void =>
+        reportDiagnostic(diagnostic, { action: 'javascript', source }));
     const nobody = (effect: 'alert' | 'goToPage' | 'print'): void =>
       diagnose({ code: 'no-adapter', message: `script ${effect}: nobody takes it` });
     for (const effect of result.uiEffects) {
@@ -110,8 +116,14 @@ export function createScriptSurface(
       // The cursor into a field is the form plugin's, not the app's UI. A field that isn't in
       // view takes the view with it, which is going to a page.
       if (effect.type === 'focusField') {
-        const moveView = policy.allows('goto', startedBy.origin);
-        if (!ports.formFocus?.(effect.field, startedBy, { moveView })) {
+        let stoppedByRule = false;
+        const mayMoveView = (): boolean => {
+          const may = policy.permits('goto', startedBy.origin, diagnose);
+          stoppedByRule = !may;
+          return may;
+        };
+        const moved = ports.formFocus?.(effect.field, startedBy, { mayMoveView }) ?? false;
+        if (!moved && !stoppedByRule) {
           scriptDiagnosticReported.emit({
             code: 'ui-effect-suppressed',
             message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen, or the view must stay where it is`,

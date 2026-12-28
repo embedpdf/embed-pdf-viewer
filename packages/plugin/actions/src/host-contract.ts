@@ -146,8 +146,11 @@ export type FormCommitSink = (
 
 /** How a script puts the cursor in a field. */
 export interface FormFocusRules {
-  /** Whether a field that isn't in view may be brought into it: the `goto` rule. */
-  readonly moveView: boolean;
+  /**
+   * Whether a field that isn't in view may be brought into it: the `goto` rule. Asked only for
+   * such a field, since a `'report'` rule then says that it stopped the script.
+   */
+  mayMoveView(): boolean;
 }
 
 /**

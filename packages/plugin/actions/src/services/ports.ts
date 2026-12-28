@@ -6,15 +6,16 @@
  * exposes a slot, so installing one wakes no reader.
  */
 import type { Unsubscribe } from '@embedpdf/core';
-import type { PdfActionType } from '@embedpdf/engine-core/runtime';
+import type { PdfActionNode, PdfActionType } from '@embedpdf/engine-core/runtime';
 
-import type { ActionSubmitHandler } from '../contract';
+import type { ActionDiagnostic, ActionSubmitHandler } from '../contract';
 import type {
   ActionsHostCapability,
   AnnotationCommitSink,
   FormCommitSink,
   FormFocus,
   FormReader,
+  HostActionContext,
   HostActionExecutor,
   PageNavigator,
   SubmitAnnouncer,
@@ -22,8 +23,18 @@ import type {
 } from '../host-contract';
 import type { ActionsEvents } from './events';
 
+/**
+ * An executor as the runner calls it. What it tells `diagnose` is reported, and is in the result
+ * of the run: that is how the scripts' own executor says what its rules stopped.
+ */
+export type ActionPortExecutor = (
+  node: PdfActionNode,
+  actionContext: HostActionContext,
+  diagnose: (diagnostic: ActionDiagnostic) => void,
+) => ReturnType<HostActionExecutor>;
+
 export interface ActionPorts {
-  readonly executors: Map<PdfActionType, HostActionExecutor>;
+  readonly executors: Map<PdfActionType, ActionPortExecutor>;
   annotCommitSink: AnnotationCommitSink | null;
   formCommitSink: FormCommitSink | null;
   /** The form plugin's form, as the user sees it. */
@@ -60,9 +71,11 @@ export function createPorts({ reportDiagnostic }: Pick<ActionsEvents, 'reportDia
           { action: type },
         );
       }
-      ports.executors.set(type, executor);
+      // Someone else's executor says what went wrong in what it returns.
+      const registered: ActionPortExecutor = (node, actionContext) => executor(node, actionContext);
+      ports.executors.set(type, registered);
       return () => {
-        if (ports.executors.get(type) === executor) ports.executors.delete(type);
+        if (ports.executors.get(type) === registered) ports.executors.delete(type);
       };
     },
     registerAnnotCommitSink: (sink): Unsubscribe => {

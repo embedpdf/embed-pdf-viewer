@@ -9,12 +9,23 @@
  */
 import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
 
-import type { ActionDispatchResult, ActionTrigger, ActionTriggerResult } from '../contract';
+import type {
+  ActionDiagnostic,
+  ActionDispatchResult,
+  ActionTrigger,
+  ActionTriggerResult,
+} from '../contract';
 import type { HostActionContext } from '../host-contract';
 
 export interface DispatchCore {
   dispatch(trigger: ActionTrigger): Promise<ActionTriggerResult>;
   runAndEmit(tree: PdfActionTree, actionContext: HostActionContext): Promise<ActionDispatchResult>;
-  /** Run the document's start-up scripts, unless a script that ran already started them. */
-  startOwnScripts(): Promise<void>;
+  /**
+   * Run the document's start-up scripts: `'executed'`, `'partial'` when one of them failed, or
+   * `null` when there was nothing to run, because a script that ran already started them or
+   * JavaScript is off.
+   */
+  startOwnScripts(
+    diagnose: (diagnostic: ActionDiagnostic) => void,
+  ): Promise<'executed' | 'partial' | null>;
 }

@@ -40,7 +40,7 @@ DocumentTriggerEvent [TypeAliasDeclaration] (from packages/plugin/actions/src/co
 FormCommitSink [TypeAliasDeclaration]: export type FormCommitSink = ( effects: FormEffect[], startedBy: StartedBy, ) => Promise<FormCommitSinkResult>;
 FormCommitSinkResult [InterfaceDeclaration]: export interface FormCommitSinkResult{ status: 'applied' | 'failed'; error?: string; }
 FormFocus [TypeAliasDeclaration]: export type FormFocus = (field: string, startedBy: StartedBy, rules: FormFocusRules) => boolean;
-FormFocusRules [InterfaceDeclaration]: export interface FormFocusRules{ readonly moveView: boolean; }
+FormFocusRules [InterfaceDeclaration]: export interface FormFocusRules{ mayMoveView(): boolean; }
 FormReader [TypeAliasDeclaration]: export type FormReader = () => FormSnapshot | null;
 HostActionContext [TypeAliasDeclaration]: export type HostActionContext = ActionContext & Pick<StartedBy, 'view'>;
 HostActionExecutor [TypeAliasDeclaration]: export type HostActionExecutor = ( node: PdfActionNode, actionContext: HostActionContext, ) => Promise<ActionExecutorResult> | ActionExecutorResult;

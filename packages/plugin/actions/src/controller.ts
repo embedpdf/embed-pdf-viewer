@@ -39,7 +39,7 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
   const core: DispatchCore = {
     dispatch: (trigger) => dispatcher.dispatch(trigger),
     runAndEmit: (tree, actionContext) => dispatcher.runAndEmit(tree, actionContext),
-    startOwnScripts: () => scripts.startOwnScripts(),
+    startOwnScripts: (diagnose) => scripts.startOwnScripts(diagnose),
   };
 
   const environment = config.javascript ?? {};
@@ -47,7 +47,7 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
   const realm = createRealm(ctx, services, environment);
   const surface = createScriptSurface(services, submit);
   const pageLifecycle = createPageLifecycle(ctx, services, core);
-  const openSequence = createOpenSequence(services, pageLifecycle, core);
+  const openSequence = createOpenSequence(services, pageLifecycle, realm, core);
   const documentEvents = createDocumentEvents(services, openSequence, core);
   const triggers = createTriggers(ctx, services);
   const runner = createRunner(ctx, services, submit, documentEvents);

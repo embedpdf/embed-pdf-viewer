@@ -35,6 +35,7 @@ import {
 } from '../model';
 import { isEmptyIn, widgetObjectOf } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
+import type { CursorEntry } from '../services/cursor';
 import { THE_USER } from '../services/scripting';
 
 /** A place Tab stops at: a box, the field it belongs to, and where it comes in Tab's order. */
@@ -121,22 +122,26 @@ export function createFocus(
     ref: FormFieldRef,
     options: FormFocusOptions,
     startedBy: StartedBy,
-    { moveView }: FormFocusRules = { moveView: true },
+    rules?: FormFocusRules,
   ): boolean => {
     const index = fields.view();
     const field = fieldByRef(index, ref);
     if (!field || !rights.takesInput(field)) return false;
-    const select = options.select ?? false;
+    const entry: CursorEntry = {
+      select: options.select ?? false,
+      startedBy,
+      ...(rules && { mayMoveView: () => rules.mayMoveView() }),
+    };
     if (options.widget) {
       const widget = widgetObjectOf(options.widget);
       if (fieldForWidget(index, widget) !== field) return false;
       const row = order().rows.find((candidate) => widgetObjectOf(candidate.ref) === widget);
-      return row ? cursor.goTo(row, { select, startedBy, moveView }) === 'taken' : false;
+      return row ? cursor.goTo(row, entry) === 'taken' : false;
     }
     // The field's first stop that takes the cursor.
     for (const stop of order().stops) {
       if (stop.field !== field) continue;
-      const move = cursor.goTo(boxAt(stop, false), { select, startedBy, moveView });
+      const move = cursor.goTo(boxAt(stop, false), entry);
       if (move !== 'declined') return move === 'taken';
     }
     return false;
@@ -194,7 +199,6 @@ export function createFocus(
       const move = cursor.goTo(boxAt(stop, backward), {
         select: true,
         startedBy: THE_USER,
-        moveView: true,
         onward,
       });
       if (move !== 'declined') return move === 'taken';
@@ -226,8 +230,7 @@ export function createFocus(
     const here = buttons.findIndex((row) => widgetObjectOf(row.ref) === widget);
     if (here < 0 || buttons.length < 2) return false;
     const next = buttons[(here + (backward ? buttons.length - 1 : 1)) % buttons.length]!;
-    const entry = { select: false, startedBy: THE_USER, moveView: true };
-    if (cursor.goTo(next, entry) !== 'taken') return false;
+    if (cursor.goTo(next, { select: false, startedBy: THE_USER }) !== 'taken') return false;
     // As a click on it: the value first, then its action (Acrobat's order).
     const button = radioButtonOf(field, widgetObjectOf(next.ref));
     if (button) {

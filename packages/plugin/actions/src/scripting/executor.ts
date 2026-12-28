@@ -10,12 +10,12 @@ import type { ScriptOutput, ScriptTransaction, ScriptUiEffect } from '@embedpdf/
 import type { PageObjectNumber } from '@embedpdf/engine-core/runtime';
 
 import type {
-  ActionContext,
   ActionDiagnostic,
   ActionNodeStatus,
   ActionOrigin,
   ActionsScriptEnvironment,
 } from '../contract';
+import type { DispatchCore } from '../dispatch/core';
 import type { AnnotationCommitEntry, HostActionContext, StartedBy } from '../host-contract';
 import { OPENING, ownScriptsStartedBy } from '../lifecycle/opening';
 import type { ActionsContext, ActionsServices } from '../services';
@@ -25,9 +25,12 @@ import type { ActionsRealm } from './realm';
 import type { ActionsScriptSurface } from './surface';
 import { createScriptWorld } from './world';
 
+/** Takes a diagnostic of a run: it's reported, and is in the result of the run. */
+type Diagnose = (diagnostic: ActionDiagnostic) => void;
+
 type FirePrint = (
   uiContext: { origin: ActionOrigin; phase: 'boot' | 'user' } | undefined,
-  diagnose: (diagnostic: ActionDiagnostic) => void,
+  diagnose: Diagnose,
 ) => Promise<{ status: ActionNodeStatus; detail?: string }>;
 
 /** The default cap on JavaScript nodes one dispatch may run. */
@@ -41,14 +44,13 @@ interface External {
 
 export function createScripts(
   ctx: ActionsContext,
-  services: Pick<ActionsServices, 'events' | 'ports' | 'queue' | 'form'>,
+  services: Pick<ActionsServices, 'ports' | 'queue' | 'form'>,
   environment: ActionsScriptEnvironment,
   { scriptHost }: Pick<ActionsRealm, 'scriptHost'>,
   { performSubmit }: ActionsSubmit,
   { surfaceScriptResult }: Pick<ActionsScriptSurface, 'surfaceScriptResult'>,
   documentEvents: { firePrintThroughAdapter: FirePrint },
 ) {
-  const { reportDiagnostic } = services.events;
   const ports = services.ports.slots;
   const { budget } = services.queue;
   const { firePrintThroughAdapter } = documentEvents;
@@ -61,7 +63,7 @@ export function createScripts(
   const commitScriptOutput = async (
     output: ScriptOutput,
     startedBy: StartedBy,
-    diagnose: (diagnostic: ActionDiagnostic) => void,
+    diagnose: Diagnose,
   ): Promise<string | null> => {
     let failure: string | null = null;
     if (output.formEffects.length > 0) {
@@ -102,11 +104,6 @@ export function createScripts(
     return failure;
   };
 
-  const diagnoseFor =
-    ({ source }: ActionContext) =>
-    (diagnostic: ActionDiagnostic): void =>
-      reportDiagnostic(diagnostic, { action: 'javascript', source });
-
   // Print and submit effects are external: the /WP and /DP wrap runs
   // action trees (which may need their own host transactions) and the
   // submit dataset must be resolved from post-commit truth, so both run
@@ -125,8 +122,8 @@ export function createScripts(
   const replayExternal = async (
     external: readonly External[],
     actionContext: HostActionContext,
+    diagnose: Diagnose,
   ): Promise<void> => {
-    const diagnose = diagnoseFor(actionContext);
     for (const { effect, phase } of external) {
       if (effect.type === 'print') {
         await firePrintThroughAdapter({ origin: actionContext.origin, phase }, diagnose);
@@ -143,47 +140,62 @@ export function createScripts(
   /**
    * Run the document's start-up scripts in this transaction, unless they ran. Their effects
    * belong to it, and what went wrong in them only degrades, never blocks. Answers the world a
-   * script that follows runs in: read again when they changed something.
+   * script that follows runs in, read again when they changed something, and what became of them,
+   * `null` when they ran before.
    */
   const startIn = async (
     transaction: ScriptTransaction,
     pageObjectNumber: PageObjectNumber,
     actionContext: HostActionContext,
     external: External[],
+    diagnose: Diagnose,
   ) => {
     const built = await scriptWorldFor(pageObjectNumber);
     const boot = await transaction.boot({
       ...built.world,
       event: { kind: 'name-tree-boot', type: 'Doc', name: 'Open' },
     });
-    if (!boot) return built;
-    await commitScriptOutput(boot, ownScriptsStartedBy(actionContext), diagnoseFor(actionContext));
-    surfaceScriptResult({
-      uiEffects: splitExternal(boot, 'boot', external),
-      diagnostics: boot.diagnostics,
-      ...(boot.error ? { error: boot.error } : {}),
-      ...actionContext,
-      phase: 'boot',
-      realm: 'document',
-    });
+    if (!boot) return { built, startUp: null };
+    const failure = await commitScriptOutput(boot, ownScriptsStartedBy(actionContext), diagnose);
+    surfaceScriptResult(
+      {
+        uiEffects: splitExternal(boot, 'boot', external),
+        diagnostics: boot.diagnostics,
+        ...(boot.error ? { error: boot.error } : {}),
+        ...actionContext,
+        phase: 'boot',
+        realm: 'document',
+      },
+      diagnose,
+    );
     const changed = boot.formEffects.length > 0 || boot.annotEffects.length > 0;
-    return changed ? scriptWorldFor(pageObjectNumber) : built;
+    return {
+      built: changed ? await scriptWorldFor(pageObjectNumber) : built,
+      startUp: { error: boot.error?.message, failed: Boolean(boot.error ?? failure) },
+    };
   };
 
   const firstPage = () => ctx.document()?.pages[0]?.ref.objectNumber;
 
-  /** Run the document's start-up scripts as it opens, unless a script that ran already started them. */
-  const startOwnScripts = async (): Promise<void> => {
+  /** The document's start-up scripts as it opens (see {@link DispatchCore}). */
+  const startOwnScripts: DispatchCore['startOwnScripts'] = async (diagnose) => {
     const page = firstPage();
-    if (!scriptHost || page === undefined) return;
+    if (!scriptHost || page === undefined) return null;
     const external: External[] = [];
-    await scriptHost.transaction((transaction) => startIn(transaction, page, OPENING, external));
-    await replayExternal(external, OPENING);
+    const { startUp } = await scriptHost.transaction((transaction) =>
+      startIn(transaction, page, OPENING, external, diagnose),
+    );
+    await replayExternal(external, OPENING, diagnose);
+    if (!startUp) return null;
+    if (startUp.error !== undefined) {
+      diagnose({ code: 'executor-failed', message: `start-up scripts: ${startUp.error}` });
+    }
+    return startUp.failed ? 'partial' : 'executed';
   };
 
   if (!scriptHost) return { startOwnScripts };
   const nodeLimit = environment.maxScriptNodesPerDispatch ?? DEFAULT_SCRIPT_NODES_PER_DISPATCH;
-  ports.executors.set('javascript', async (node, actionContext) => {
+  ports.executors.set('javascript', async (node, actionContext, diagnose) => {
     if (node.type !== 'javascript') return { status: 'inert', reason: 'not a JS node' };
     if (budget.scriptNodes >= nodeLimit) {
       return {
@@ -206,24 +218,33 @@ export function createScripts(
     const outcome = await scriptHost.transaction<
       { status: 'executed' } | { status: 'failed'; error: string }
     >(async (transaction) => {
-      const built = await startIn(transaction, pageObjectNumber, actionContext, external);
+      const { built } = await startIn(
+        transaction,
+        pageObjectNumber,
+        actionContext,
+        external,
+        diagnose,
+      );
       const output = await transaction.run(node.script, {
         ...built.world,
         event: scriptEventFor(actionContext, built.snapshot),
       });
-      surfaceScriptResult({
-        uiEffects: splitExternal(output, 'user', external),
-        diagnostics: output.diagnostics,
-        ...(output.error ? { error: output.error } : {}),
-        ...actionContext,
-        phase: 'user',
-        realm: 'document',
-      });
+      surfaceScriptResult(
+        {
+          uiEffects: splitExternal(output, 'user', external),
+          diagnostics: output.diagnostics,
+          ...(output.error ? { error: output.error } : {}),
+          ...actionContext,
+          phase: 'user',
+          realm: 'document',
+        },
+        diagnose,
+      );
       if (output.error) return { status: 'failed', error: output.error.message };
-      const failure = await commitScriptOutput(output, actionContext, diagnoseFor(actionContext));
+      const failure = await commitScriptOutput(output, actionContext, diagnose);
       return failure ? { status: 'failed', error: failure } : { status: 'executed' };
     });
-    await replayExternal(external, actionContext);
+    await replayExternal(external, actionContext, diagnose);
     return outcome;
   });
   return { startOwnScripts };

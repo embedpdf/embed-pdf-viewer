@@ -227,7 +227,7 @@ export function createRunner(
           return;
         }
         try {
-          settle(result, await executor(node, actionContext));
+          settle(result, await executor(node, actionContext, diagnoseNode));
         } catch (error) {
           settle(result, {
             status: 'failed',
@@ -316,7 +316,7 @@ export function createRunner(
             return;
           }
           try {
-            settle(result, await executor(node, actionContext));
+            settle(result, await executor(node, actionContext, diagnoseNode));
           } catch (error) {
             settle(result, {
               status: 'failed',

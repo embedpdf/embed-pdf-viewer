@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ScriptOutput } from '@embedpdf/core-acrojs';
 import type { ScriptSandbox } from '@embedpdf/core-js-sandbox';
 import { toPageRef } from '@embedpdf/engine-core/runtime';
 import type {
@@ -19,8 +20,9 @@ import type {
   ActionDiagnosticReportedEvent,
   ActionExecutedEvent,
   ActionOrigin,
-  ActionsConfig,
   ActionTrigger,
+  ActionTriggerResult,
+  ActionsConfig,
 } from '../src/host-contract';
 import { createActionsTestContext } from './helpers/context';
 
@@ -559,13 +561,17 @@ describe('the document-open barrier + lifecycle coordinator', () => {
   });
 
   describe('with a start-up script', () => {
-    /** Opens a document whose scripts' engine, once it loads, notes the start-up scripts' run. */
+    /**
+     * Opens a document whose scripts' engine, once it loads, notes the start-up scripts' run.
+     * `boots` is what they give, beside nothing.
+     */
     const opened = async (
       docActions: NonNullable<Parameters<typeof harness>[0]>['docActions'],
       config: ActionsConfig = {},
-      boots: () => void = () => {},
+      boots: () => Partial<ScriptOutput> | void = () => {},
     ) => {
       const loads = vi.fn();
+      const results: ActionTriggerResult[] = [];
       const fixture = harness({
         docActions,
         pages: [{ pageObjectNumber: 1, actions: { open: tree(named('O-1')) } }],
@@ -580,8 +586,7 @@ describe('the document-open barrier + lifecycle coordinator', () => {
                 disposed: false,
                 boot: () => {
                   fixture.seam.push('start-up');
-                  boots();
-                  return { event: {}, ...output };
+                  return { event: {}, ...output, ...boots() };
                 },
                 run: () => ({ event: {}, ...output }),
                 dispose: () => {},
@@ -590,6 +595,7 @@ describe('the document-open barrier + lifecycle coordinator', () => {
           },
         },
       });
+      fixture.capability.onOpenSequenceCompleted(({ result }) => results.push(result));
       fixture.capability.reportPageState({
         currentPage: toPageRef(1),
         visiblePages: [toPageRef(1)],
@@ -597,7 +603,8 @@ describe('the document-open barrier + lifecycle coordinator', () => {
         cause: 'programmatic',
       });
       await vi.waitFor(() => expect(fixture.seam).toContain('named:O-1'));
-      return { ...fixture, loads };
+      expect(results).toHaveLength(1);
+      return { ...fixture, loads, result: results[0]! };
     };
 
     it.each([
@@ -617,7 +624,7 @@ describe('the document-open barrier + lifecycle coordinator', () => {
     });
 
     it('goes on with the opening action when the script fails to start', async () => {
-      const { seam, diagnostics } = await opened(
+      const { seam, diagnostics, result } = await opened(
         { openAction: tree(named('OpenAction')), startUp: 'start();' },
         {},
         () => {
@@ -626,6 +633,37 @@ describe('the document-open barrier + lifecycle coordinator', () => {
       );
       expect(seam).toEqual(['start-up', 'named:OpenAction', 'named:O-1']);
       expect(diagnostics.map(({ code }) => code)).toEqual(['trigger-failed']);
+      expect(result).toMatchObject({
+        status: 'partial',
+        diagnostics: [{ code: 'trigger-failed' }],
+      });
+    });
+
+    it('says in the result what became of it, though it has no step', async () => {
+      const ran = await opened({ startUp: 'start();' });
+      expect(ran.result).toEqual({ status: 'executed', steps: [], diagnostics: [] });
+
+      const broke = await opened({ startUp: 'start();' }, {}, () => ({
+        error: { kind: 'exception', message: 'start is not a function' },
+      }));
+      expect(broke.result).toEqual({
+        status: 'partial',
+        steps: [],
+        diagnostics: [
+          { code: 'executor-failed', message: 'start-up scripts: start is not a function' },
+        ],
+      });
+      expect(broke.diagnostics.map(({ code }) => code)).toEqual(['executor-failed']);
+
+      const stopped = await opened(
+        { startUp: 'start();' },
+        { policy: { javascript: { lifecycle: 'report' } } },
+      );
+      expect(stopped.result).toMatchObject({
+        status: 'inert',
+        steps: [],
+        diagnostics: [{ code: 'blocked' }],
+      });
     });
 
     it('loads no script engine for a document without one, or that may not run it', async () => {

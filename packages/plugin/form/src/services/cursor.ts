@@ -56,8 +56,8 @@ export interface CursorEntry {
   readonly select: boolean;
   /** Who moves it: the focus and blur scripts it causes count for them. */
   readonly startedBy: StartedBy;
-  /** Whether a box that isn't in view may be brought into it. */
-  readonly moveView: boolean;
+  /** Whether a box that isn't in view may be brought into it, asked only for such a box. */
+  readonly mayMoveView?: () => boolean;
   /** Where the cursor goes instead, if the box comes in holding nothing to focus. */
   readonly onward?: () => void;
 }
@@ -240,14 +240,16 @@ export function createCursor(
       if (hidesIt) hidden = { widget: focused.widget, startedBy };
     },
     goTo(row, entry) {
-      const { startedBy, moveView } = entry;
+      const { startedBy, mayMoveView } = entry;
       if (startedBy.view === 'stays') return 'unreachable';
       const widget = widgetObjectOf(row.ref);
       const shown = targets.get(widget);
       // On screen, and it says it holds nothing to focus: the view stays where it is.
       if (shown && !takes(shown)) return 'declined';
       const stage = ctx.tryGet(StageToken);
-      if (stage && !moveView && !stage.isInView(row.page, row.rect)) return 'unreachable';
+      if (stage && mayMoveView && !stage.isInView(row.page, row.rect) && !mayMoveView()) {
+        return 'unreachable';
+      }
       if (stage && !stage.revealFor(startedBy, row.page, { rect: row.rect })) return 'unreachable';
       clearPending();
       // Read again: a host may draw the box, and lend its control, as the view moves.

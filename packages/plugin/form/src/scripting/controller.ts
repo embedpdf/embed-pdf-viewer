@@ -301,8 +301,8 @@ export class FormScriptingController {
     }
 
     const meta = this.options.document();
-    // Document/identity/environment are host-owned now; the world carries the
-    // per-field current page for `this.pageNum`.
+    // The document, the identity and the environment are the realm's. Without a Stage that shows
+    // a page, `this.pageNum` is the field's.
     const pageNumber = pageNumberFor(meta, target);
     const budget = this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET;
     const { uiEffects, diagnostics, consume, run } = passesOf(txn, budget);

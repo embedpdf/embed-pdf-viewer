@@ -342,16 +342,30 @@ describe('the rule for what a script asks', () => {
     expect(shown).toEqual(['browser -: Two']);
   });
 
-  it("'goto' says whether the cursor may take the view with it", () => {
-    for (const decision of ['allow', 'block'] as const) {
-      const { actions, surface } = harness({ config: always('goto', decision) });
-      const focus = vi.fn(() => true);
-      actions.registerFormFocus(focus);
-      surface({ type: 'focusField', field: 'email' });
-      expect(focus).toHaveBeenCalledWith('email', expect.anything(), {
-        moveView: decision === 'allow',
+  describe("'goto' says whether the cursor may take the view with it", () => {
+    /** A script puts the cursor in a field; the form asks whether it may move the view for it. */
+    const focus = (decision: ActionPolicyDecision, inView: boolean) => {
+      const { actions, problems, withheld, surface } = harness({
+        config: always('goto', decision),
       });
-    }
+      const taken: boolean[] = [];
+      actions.registerFormFocus((_field, _startedBy, { mayMoveView }) => {
+        taken.push(inView || mayMoveView());
+        return taken.at(-1)!;
+      });
+      surface({ type: 'focusField', field: 'email' });
+      return { taken: taken[0], problems, withheld: withheld.map(({ code }) => code) };
+    };
+
+    it('and says that it stopped one as it says that of any page move', () => {
+      expect(focus('allow', false)).toEqual({ taken: true, problems: [], withheld: [] });
+      expect(focus('report', false)).toEqual({ taken: false, problems: ['blocked'], withheld: [] });
+      expect(focus('block', false)).toEqual({ taken: false, problems: [], withheld: [] });
+    });
+
+    it('but not for a field in view, which moves nothing', () => {
+      expect(focus('report', true)).toEqual({ taken: true, problems: [], withheld: [] });
+    });
   });
 
   it("leaves the document's handler alone: it gets every request and decides itself", () => {

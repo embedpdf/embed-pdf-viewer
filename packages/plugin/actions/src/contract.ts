@@ -260,8 +260,12 @@ export interface ActionStepResult {
 export interface ActionTriggerResult {
   /** `'cancelled'`: the caller's signal fired before or while the trigger ran. */
   readonly status: 'executed' | 'partial' | 'inert' | 'refused' | 'cancelled';
+  /**
+   * One per tree that ran. The document's start-up scripts run together and have none: what
+   * became of them is in `status`, and why in `diagnostics`.
+   */
   readonly steps: ActionStepResult[];
-  /** Trigger-level diagnostics (disabled family, resolution failure);
+  /** Trigger-level diagnostics (disabled family, resolution failure, start-up scripts);
    *  per-node diagnostics live inside each step's `result`. */
   readonly diagnostics: ActionDiagnostic[];
 }

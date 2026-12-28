@@ -19,7 +19,12 @@ import {
   type DocumentHandle,
   type Engine,
 } from '@embedpdf/engine-core/runtime';
-import { actionsPlugin, ActionsToken, type ActionsConfig } from '@embedpdf/plugin-actions';
+import {
+  actionsPlugin,
+  ActionsToken,
+  type ActionsConfig,
+  type OpenSequenceCompletedEvent,
+} from '@embedpdf/plugin-actions';
 import { interactionPlugin } from '@embedpdf/plugin-interaction';
 import { stagePlugin } from '@embedpdf/plugin-stage';
 import { StageToken } from '@embedpdf/plugin-stage/contract/host';
@@ -168,7 +173,7 @@ describe('who asked for what a script does', () => {
     await form.refresh();
     const submitted = vi.fn();
     form.onSubmitted(submitted);
-    const opened = vi.fn();
+    const opened = vi.fn<(event: OpenSequenceCompletedEvent) => void>();
     actions.onOpenSequenceCompleted(opened);
     const field = (name: string) => {
       const found = form.getSnapshot()?.fields.find((candidate) => candidate.name === name);
@@ -214,7 +219,13 @@ describe('who asked for what a script does', () => {
 
     return {
       form,
+      actions,
       stage,
+      /** What the document's opening actions came to. */
+      opening: () => opened.mock.calls[0]?.[0].result,
+      /** A field's value. */
+      value: (name: string) => field(name).valueEntry,
+      fill: (name: string, value: string) => form.setValue(field(name).ref, { value }),
       draw,
       /** The user puts the cursor in a field, or takes it out of the one it's in. */
       enter,
@@ -232,7 +243,7 @@ describe('who asked for what a script does', () => {
           expect(field('total').valueEntry).toEqual({ kind: 'scalar', value: total }),
         ),
       type: (value: string) => form.setValue(field('quantity').ref, { value }),
-      click: () => form.activateWidget(box()),
+      click: (name?: string) => form.activateWidget(box(name)),
       hover: (name?: string, event: 'cursorEnter' | 'cursorExit' = 'cursorEnter') =>
         actions.dispatch({
           type: 'annotation',
@@ -309,6 +320,8 @@ describe('who asked for what a script does', () => {
       await shown.calculated('6');
       expect(await shown.asked()).toEqual(NOTHING);
       expect(shown.stage.getCurrentPageIndex()).toBe(0);
+      // The value ran them, so there was nothing left to do as the document opened.
+      expect(shown.opening()).toEqual({ status: 'inert', steps: [], diagnostics: [] });
     });
 
     it('the calculations again, after the engine refused a value', async () => {
@@ -541,6 +554,91 @@ describe('who asked for what a script does', () => {
     });
   });
 
+  describe("the page a script reads as 'this.pageNum'", () => {
+    it.each([
+      ['this.pageNum++;', 1, 2],
+      ['this.pageNum = this.pageNum - 1;', 2, 1],
+    ])('is the one that shows: %s on page %i goes to %i', async (source, from, to) => {
+      await using shown = await show({ quantity: `/A ${script(source)}` });
+      shown.stage.goToPage(from, { behavior: 'instant' });
+      await shown.click();
+      await vi.waitFor(() => expect(shown.stage.getCurrentPageIndex()).toBe(to));
+    });
+
+    it('is the one the document opens on for its start-up scripts', async () => {
+      await using shown = await show({
+        catalog: `/OpenAction [7 0 R /Fit] ${startUp(script("this.getField('note').value = this.pageNum;"))}`,
+      });
+      await vi.waitFor(() => expect(shown.value('note')).toEqual({ kind: 'scalar', value: '2' }));
+    });
+
+    it("is the same for a field's own scripts, also when the form checks a value", async () => {
+      await using shown = await show({
+        quantity: `/AA << /V ${script("app.alert('on ' + this.pageNum); event.rc = false;")} >>`,
+        calculation: 'event.value = this.pageNum;',
+      });
+      shown.stage.goToPage(1, { behavior: 'instant' });
+      await shown.fill('note', 'x');
+      await shown.calculated('1');
+      const { invalid } = await shown.form.validateValues();
+      expect(invalid.map(({ message }) => message)).toEqual(['on 1']);
+    });
+  });
+
+  describe('what a start-up script does counts once, as the document opens', () => {
+    const START = "this.getField('note').value = 'changed'; this.print();";
+    const PRINTS: ActionsConfig['policy'] = { print: { lifecycle: 'allow' } };
+
+    it('and is in the result of the opening', async () => {
+      await using shown = await show({ catalog: startUp(CHANGES_QUANTITY), calculation: DOUBLES });
+      await shown.calculated('6');
+      expect(shown.opening()).toEqual({ status: 'executed', steps: [], diagnostics: [] });
+    });
+
+    it.each<[string, ActionsConfig]>([
+      ['scripts that run by themselves', { policy: { javascript: { lifecycle: 'block' } } }],
+      ['document actions', { triggers: { document: false } }],
+      ['opening actions', { openSequence: 'off' }],
+    ])('and stays out when the app allows %s after that', async (_what, config) => {
+      await using shown = await show(
+        {
+          catalog: startUp(script(`${START} function plus(n) { return n + 1; }`)),
+          quantity: `/A ${script("app.alert('three is ' + plus(2));")}`,
+          calculation: DOUBLES,
+        },
+        { config: { ...config, policy: { ...config.policy, ...PRINTS } } },
+      );
+      shown.actions.updateSettings({
+        policy: { javascript: { lifecycle: 'allow' } },
+        triggers: { document: true },
+        openSequence: 'auto',
+      });
+      await shown.click();
+      expect(await shown.asked()).toEqual({ ...NOTHING, messages: ['three is 3'] });
+      expect(shown.value('note')).toEqual({ kind: 'scalar', value: '1' });
+    });
+
+    it('and not again after a script that never ends, which starts the scripts anew', async () => {
+      await using shown = await show(
+        {
+          catalog: startUp(script(`${START} function mine(v) { return v == 'mine'; }`)),
+          quantity: `/A ${script("if (mine(this.getField('note').value)) while (true) {}")}`,
+          note: `/A ${script("app.alert(mine('mine') ? 'works' : 'broken');")}`,
+          calculation: DOUBLES,
+        },
+        { config: { policy: PRINTS } },
+      );
+      await vi.waitFor(() =>
+        expect(shown.value('note')).toEqual({ kind: 'scalar', value: 'changed' }),
+      );
+      await shown.fill('note', 'mine');
+      await shown.click();
+      await shown.click('note');
+      expect(await shown.asked()).toEqual({ submitted: 0, printed: 1, messages: ['works'] });
+      expect(shown.value('note')).toEqual({ kind: 'scalar', value: 'mine' });
+    });
+  });
+
   describe('the user asked', () => {
     it('with a value', async () => {
       await using shown = await show({});
@@ -627,16 +725,46 @@ describe('who asked for what a script does', () => {
       }
     });
 
-    it("'goto' keeps a script's cursor out of a box that isn't in view", async () => {
+    it.each([
+      ['block', []],
+      ['report', ['blocked']],
+    ] as const)(
+      "'goto' set to '%s' keeps a script's cursor out of a box that isn't in view",
+      async (decision, codes) => {
+        await using shown = await show(
+          { quantity: `/A ${goesInto('note')}` },
+          { config: { policy: { goto: { user: decision } } } },
+        );
+        const reported: string[] = [];
+        shown.actions.onDiagnosticReported(({ code }) => reported.push(code));
+        shown.actions.onScriptDiagnosticReported(({ code }) => reported.push(code));
+        shown.draw('note');
+        await shown.click();
+        await shown.asked();
+        expect(shown.cursor()).toBeNull();
+        expect(shown.stage.getCurrentPageIndex()).toBe(0);
+        // As for a script that goes to a page, and nothing beside it.
+        expect(reported).toEqual(codes);
+      },
+    );
+
+    it("what they stop a script from is in the action's result, and reported once", async () => {
       await using shown = await show(
-        { quantity: `/A ${goesInto('note')}` },
-        { config: { policy: { goto: BLOCK } } },
+        { quantity: `/A ${script("this.print(); app.alert('message');")}` },
+        { config: { policy: { alert: { user: 'report' }, print: { user: 'report' } } } },
       );
-      shown.draw('note');
-      await shown.click();
-      await shown.asked();
-      expect(shown.cursor()).toBeNull();
-      expect(shown.stage.getCurrentPageIndex()).toBe(0);
+      const reported: string[] = [];
+      shown.actions.onDiagnosticReported(({ code }) => reported.push(code));
+      const activation = await shown.click();
+      expect(await shown.asked()).toEqual(NOTHING);
+      expect(reported).toEqual(['blocked', 'blocked']);
+      const listed = [/^alert:/, /^print:/].map((message) => ({
+        code: 'blocked',
+        message: expect.stringMatching(message),
+      }));
+      expect(activation).toMatchObject({
+        result: { steps: [{ result: { diagnostics: listed } }] },
+      });
     });
 
     it("'goto' lets a script's cursor into a box that is in view, which moves nothing", async () => {

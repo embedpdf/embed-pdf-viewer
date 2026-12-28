@@ -9,6 +9,7 @@ import {
   javaScriptProgramFromActionTree,
   type ScriptOutput,
   type ScriptTransaction,
+  type ScriptWorldInput,
 } from '@embedpdf/core-acrojs';
 
 import type { ActionsScriptEnvironment } from '../contract';
@@ -27,7 +28,7 @@ function mint(realms: ScriptRealmFactory, target: ScriptRealmTarget) {
   };
 }
 
-/** What a start-up script leaves when it may do nothing: its functions, and what went wrong. */
+/** What the start-up scripts leave when they may do nothing: their functions, and what went wrong. */
 const withoutEffects = (output: ScriptOutput): ScriptOutput => ({
   ...output,
   formEffects: [],
@@ -37,7 +38,12 @@ const withoutEffects = (output: ScriptOutput): ScriptOutput => ({
 
 export function createRealm(
   ctx: ActionsContext,
-  { catalog, policy, settings }: Pick<ActionsServices, 'catalog' | 'policy' | 'settings'>,
+  {
+    catalog,
+    policy,
+    settings,
+    shownPage,
+  }: Pick<ActionsServices, 'catalog' | 'policy' | 'settings' | 'shownPage'>,
   environment: ActionsScriptEnvironment,
 ) {
   const { readDocumentActions } = catalog;
@@ -61,31 +67,62 @@ export function createRealm(
   };
   const host = realms ? realms.realmFor(own) : null;
   if (host) ctx.cleanup(() => host.destroy());
-  // The other scripts need the functions the start-up scripts define, so those always run in the
-  // realm. What they change and ask for is dropped here, for whichever script starts them, when
-  // the document may do nothing by itself.
+
+  // `this.pageNum` is the page that shows, whichever plugin runs the script. Without a Stage it's
+  // the page the script belongs to.
+  const atShownPage = ({ boot, run }: ScriptTransaction): ScriptTransaction => {
+    const here = (world: ScriptWorldInput): ScriptWorldInput => ({
+      ...world,
+      pageNumber: shownPage.index() ?? world.pageNumber,
+    });
+    return {
+      boot: (world, budget) => boot(here(world), budget),
+      run: (program, world, budget) => run(program, here(world), budget),
+    };
+  };
+
+  // The start-up scripts always run in the realm, since the other scripts need the functions they
+  // define, and they run again in a realm built anew after a script broke it. What they change and
+  // ask for counts once: as the document opens, or with the first script when that comes earlier,
+  // and only when the document may do something by itself then.
+  let startUpCounts = true;
   const scriptHost = host && {
     transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>): Promise<T> =>
-      host.transaction((transaction) =>
-        body({
-          ...transaction,
+      host.transaction((transaction) => {
+        const { boot, run } = atShownPage(transaction);
+        return body({
+          run,
           boot: async (world, budget) => {
-            const output = await transaction.boot(world, budget);
-            return output && !policy.startsScripts() ? withoutEffects(output) : output;
+            const output = await boot(world, budget);
+            if (!output) return null;
+            const counts = startUpCounts && policy.startsScripts();
+            startUpCounts = false;
+            return counts ? output : withoutEffects(output);
           },
-        }),
-      ),
+        });
+      }),
   };
 
   return {
     scriptHost,
+    /** The document has opened: what its start-up scripts didn't do by now stays out. */
+    endStartUp: (): void => {
+      startUpCounts = false;
+    },
     api: {
       isScriptingEnabled: () => scriptHost !== null,
       ...(scriptHost && realms
         ? {
             scriptRealm: { ...scriptHost, budget: realms.budget },
             createDetachedScriptRealm: (target) => mint(realms, target),
-            createScratchScriptRealm: () => mint(realms, own),
+            createScratchScriptRealm: () => {
+              const scratch = mint(realms, own);
+              return {
+                ...scratch,
+                transaction: (body) =>
+                  scratch.transaction((transaction) => body(atShownPage(transaction))),
+              };
+            },
           }
         : {}),
     } satisfies Partial<ActionsHostCapability>,

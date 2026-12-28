@@ -84,6 +84,7 @@ export function createScriptWorld(ctx: ActionsContext, { form }: Pick<ActionsSer
         annots,
         annotPages: [pageIndex],
         annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= 1,
+        pageNumber: pageIndex,
       },
     };
   };

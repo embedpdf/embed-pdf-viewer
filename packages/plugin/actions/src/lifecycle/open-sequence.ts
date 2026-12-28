@@ -17,17 +17,22 @@ import type { ActionDiagnostic, ActionStepResult, ActionTriggerResult } from '..
 import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
 import type { ActionsHostCapability } from '../host-contract';
+import type { ActionsRealm } from '../scripting/realm';
 import type { ActionsServices } from '../services';
 import { OPENING } from './opening';
 import type { ActionsPageLifecycle } from './page-lifecycle';
 
 export function createOpenSequence(
-  services: Pick<ActionsServices, 'events' | 'policy' | 'catalog' | 'queue' | 'ui' | 'settings'>,
+  services: Pick<
+    ActionsServices,
+    'events' | 'policy' | 'catalog' | 'queue' | 'ui' | 'settings' | 'shownPage'
+  >,
   {
     releaseBarrier,
     resetCascade,
     reportPageState,
   }: Pick<ActionsPageLifecycle, 'releaseBarrier' | 'resetCascade' | 'reportPageState'>,
+  { endStartUp }: Pick<ActionsRealm, 'endStartUp'>,
   { runAndEmit, startOwnScripts }: DispatchCore,
 ) {
   const { reportDiagnostic, openSequenceCompleted } = services.events;
@@ -43,21 +48,23 @@ export function createOpenSequence(
   /**
    * Run the document's start-up scripts, when it has any: without one, the script engine isn't
    * loaded. They follow the rule for scripts that run by themselves. What goes wrong here never
-   * keeps the opening action from running.
+   * keeps the opening action from running. Answers what became of them, `null` when they had no
+   * turn here.
    */
   const startScripts = async (
     { nameTreeScripts }: DocumentActionsSnapshot,
     diagnose: (diagnostic: ActionDiagnostic) => void,
-  ): Promise<void> => {
-    if (nameTreeScripts.length === 0) return;
-    if (!services.policy.permits('javascript', OPENING.origin, diagnose)) return;
+  ): Promise<ActionTriggerResult['status'] | null> => {
+    if (nameTreeScripts.length === 0) return null;
+    if (!services.policy.permits('javascript', OPENING.origin, diagnose)) return 'inert';
     try {
-      await startOwnScripts();
+      return await startOwnScripts(diagnose);
     } catch (error) {
       diagnose({
         code: 'trigger-failed',
         message: `start-up scripts: ${error instanceof Error ? error.message : String(error)}`,
       });
+      return 'partial';
     }
   };
 
@@ -87,6 +94,7 @@ export function createOpenSequence(
   const runOpenSequenceOp = async (): Promise<ActionTriggerResult> => {
     const diagnostics: ActionDiagnostic[] = [];
     const steps: ActionStepResult[] = [];
+    let startUp: ActionTriggerResult['status'] | null = null;
     try {
       // With the document's triggers off its own actions stay out; the page actions still follow.
       const snapshot = services.settings.get().triggers.document
@@ -100,7 +108,7 @@ export function createOpenSequence(
         };
         const view = openingView(snapshot);
         if (view) await runOpening(view);
-        await startScripts(snapshot, (diagnostic) => {
+        startUp = await startScripts(snapshot, (diagnostic) => {
           diagnostics.push(diagnostic);
           reportDiagnostic(diagnostic, { action: 'javascript', source: OPENING.source });
         });
@@ -116,12 +124,13 @@ export function createOpenSequence(
       diagnostics.push(diagnostic);
       reportDiagnostic(diagnostic, { source: { kind: 'document' } });
     } finally {
+      endStartUp();
       // Release after the document steps, on every path; page-open emission
       // enqueues behind this operation (never awaited here: awaiting our own
       // queue would deadlock).
       releaseBarrier(true);
     }
-    const result = foldSteps(steps, diagnostics);
+    const result = foldSteps(steps, diagnostics, startUp);
     openSequenceCompleted.emit({ result });
     return result;
   };
@@ -144,6 +153,7 @@ export function createOpenSequence(
     if (mode() === 'off') {
       // The sequence never runs, but feeds must not buffer forever.
       openFired = true;
+      endStartUp();
       releaseBarrier(false);
       return;
     }
@@ -187,6 +197,7 @@ export function createOpenSequence(
         return remove;
       },
       reportPageState: (report): void => {
+        services.shownPage.note(report);
         reportPageState(report);
         // The report is in first: the first page /O fires for the page that shows.
         if (report.placed) noteSomeone();
