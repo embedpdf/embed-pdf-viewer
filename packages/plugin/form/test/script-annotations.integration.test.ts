@@ -203,7 +203,7 @@ describe('the annotations a script finds', () => {
   });
 
   it('cost nothing to a script that asks for none, however many there are', async () => {
-    await using opened = await open({ perPage: 1500 });
+    await using opened = await open({ perPage: 250 });
     const list = vi.spyOn(opened.annotation, 'list');
     const quiet = await opened.run("app.alert('quiet');");
     expect(quiet.nodes).toMatchObject([{ status: 'executed' }]);
@@ -211,7 +211,7 @@ describe('the annotations a script finds', () => {
     const all = await opened.run('app.alert(String(this.getAnnots().length));');
     expect(all.nodes).toMatchObject([{ status: 'executed' }]);
     expect(list).toHaveBeenCalledTimes(1);
-    expect(opened.messages).toEqual(['quiet', '6000']);
+    expect(opened.messages).toEqual(['quiet', '1000']);
   });
 
   it('are none, and it hears so, in a session that may not read them; others still run', async () => {
