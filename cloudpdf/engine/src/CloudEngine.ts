@@ -222,7 +222,8 @@ export class CloudEngine implements Engine {
         (raw) => DocumentHeadSchema.parse(raw),
         signal,
       );
-      let stopRenewing = () => {};
+      // Before the handle, so whatever closes it stops the renewing.
+      const stopRenewing = grantSession?.keepAlive();
       const handle = new CloudDocumentHandle(
         docHttp,
         head.id,
@@ -231,7 +232,7 @@ export class CloudEngine implements Engine {
         token,
         () => {
           this.handles.delete(handle);
-          stopRenewing();
+          stopRenewing?.();
         },
         grantSession,
       );
@@ -242,7 +243,6 @@ export class CloudEngine implements Engine {
         await handle.close();
         throw error;
       }
-      if (grantSession) stopRenewing = grantSession.keepAlive();
       warnUnusedOpenOptions(options, handle, grantSession ? 'grant' : 'token');
       return handle;
     });

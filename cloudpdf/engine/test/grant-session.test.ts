@@ -264,11 +264,20 @@ describe('grant sessions (SDK)', () => {
   });
 
   // The open's last answer takes a few microtasks to become the caller's
-  // document, so the abort is tried after each of them.
-  test('an aborted grant open renews no session, unless it hands its document over', async () => {
-    await seedDocument('doc-aborted-grant');
+  // document, so the caller leaves after each of them.
+  test.each([
+    { how: 'aborted', abort: true, destroy: false, outcomes: ['aborted', 'handed over'] },
+    { how: 'destroyed', abort: false, destroy: true, outcomes: ['handed over'] },
+    {
+      how: 'aborted and destroyed',
+      abort: true,
+      destroy: true,
+      outcomes: ['aborted', 'handed over'],
+    },
+  ])('a grant open $how at any moment renews no session it left', async (leave) => {
+    await seedDocument('doc-left-grant');
     const grant = await createGrant({
-      docId: 'doc-aborted-grant',
+      docId: 'doc-left-grant',
       scope: ['doc.open'],
       origins: ['https://acme.com'],
     });
@@ -286,26 +295,25 @@ describe('grant sessions (SDK)', () => {
     });
     let afterManifest = () => {};
     const browser = browserFetch('https://acme.com');
-    const engine = cloudEngine({
-      baseUrl: fx.baseUrl,
-      fetch: async (input, init) => {
-        const answer = await browser(input, init);
-        if (!String(input).includes('/manifest@')) return answer;
-        const body: unknown = await answer.json();
-        answer.json = async () => {
-          afterManifest();
-          return body;
-        };
-        return answer;
-      },
-    });
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const answer = await browser(input, init);
+      if (!String(input).includes('/manifest@')) return answer;
+      const body: unknown = await answer.json();
+      answer.json = async () => {
+        afterManifest();
+        return body;
+      };
+      return answer;
+    };
     try {
       const outcomes = new Set<string>();
       for (let turns = 0; turns <= 20; turns++) {
+        const engine = cloudEngine({ baseUrl: fx.baseUrl, fetch });
         const left = engine.open({ kind: 'grant', grant });
         afterManifest = async () => {
           for (let turn = 0; turn < turns; turn++) await Promise.resolve();
-          left.abort('left');
+          if (leave.abort) left.abort('left');
+          if (leave.destroy) void engine.destroy();
         };
         try {
           await (await left).close();
@@ -315,11 +323,11 @@ describe('grant sessions (SDK)', () => {
           outcomes.add('aborted');
         }
         await new Promise((resolve) => setTimeout(resolve));
-        expect(renewing, `aborted after ${turns} microtasks`).toBe(0);
+        expect(renewing, `left after ${turns} microtasks`).toBe(0);
+        await engine.destroy();
       }
-      expect([...outcomes]).toEqual(['aborted', 'handed over']);
+      expect([...outcomes]).toEqual(leave.outcomes);
     } finally {
-      await engine.destroy();
       spy.mockRestore();
     }
   });

@@ -206,6 +206,19 @@ describe('WorkerQueue', () => {
     expect(sent.map((request) => request.kind)).toEqual(['open.fatMem']);
   });
 
+  test('nor does one while a promise of the document is on its way', async () => {
+    const { transport, sent, opened } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    let ready!: (document: string) => void;
+    const later = new Promise<string>((resolve) => (ready = resolve));
+    const call = queue.acquire(open('a'), () => later);
+    opened(sent[0]!.jobId, 'a');
+    call.abort('late');
+    ready('the document');
+    await expect(call).resolves.toBe('the document');
+    expect(sent.map((request) => request.kind)).toEqual(['open.fatMem']);
+  });
+
   test('closes a document whose answer could not be taken, before an open asked after it', async () => {
     const { transport, sent, answer, opened } = fakeTransport();
     const queue = new WorkerQueue(transport);

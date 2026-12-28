@@ -79,11 +79,14 @@ export interface JobQueue {
    * ({@link releaseOf}): an open document, a prepared signing. The call
    * resolves with what `take` makes of the answer, in the step that finishes
    * the job, so an abort comes either before it, and the queue gives the
-   * answer back, or after it, and does nothing: the caller has it. Hand out
-   * this promise itself: around one that awaits it, an abort could fall in
-   * between.
+   * answer back, or after it, and does nothing: the caller has it. That also
+   * holds while a promise `take` returned is still on its way. Hand out this
+   * promise itself: around one that awaits it, an abort could fall in between.
    */
-  acquire<T>(spec: JobSpec, take: (payload: WorkerResultPayload) => T): AbortablePromise<T>;
+  acquire<T>(
+    spec: JobSpec,
+    take: (payload: WorkerResultPayload) => T | PromiseLike<T>,
+  ): AbortablePromise<T>;
 }
 
 interface Job {
@@ -189,7 +192,7 @@ export class WorkerQueue implements JobQueue {
 
   acquire<T>(
     spec: JobSpec,
-    take: (payload: WorkerResultPayload) => T,
+    take: (payload: WorkerResultPayload) => T | PromiseLike<T>,
     facts: CallFacts = {},
   ): AbortablePromise<T> {
     return this.enqueueAt(this.jobs.length, spec, take, facts);
@@ -199,7 +202,7 @@ export class WorkerQueue implements JobQueue {
   private enqueueAt<R>(
     place: number,
     spec: JobSpec,
-    take: (payload: WorkerResultPayload) => R,
+    take: (payload: WorkerResultPayload) => R | PromiseLike<R>,
     facts: CallFacts = {},
   ): AbortablePromise<R> {
     if (this.destroyed) {

@@ -159,26 +159,24 @@ export class LocalDocumentSignaturesService implements DocumentSignaturesService
     };
     // The field that was named, or the one the engine made.
     const fieldOf = (prepared: SignaturePrepared) => input.field ?? prepared.field;
-    const call = this.queue.acquire(spec, (payload) => {
-      if (payload.tag !== 'signatures.prepare') {
-        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
-      }
-      if (!fieldOf(payload.result)) {
+    return this.queue.acquire(spec, (payload) => {
+      if (payload.tag === 'signatures.prepare' && !fieldOf(payload.result)) {
         throw new EngineError(EngineErrorCode.Unknown, 'the prepared signing names no field');
       }
-      return payload.result;
+      // Announced as every other write is, so the events keep the order of the calls.
+      return this.await(
+        AbortablePromise.resolveValue(payload),
+        'signatures.prepare',
+        (prepared) => {
+          this.publisher.publishWrite(write.opId, {
+            type: 'signatures.prepared',
+            ...prepared.result,
+            field: fieldOf(prepared.result)!,
+          });
+          return prepared.result;
+        },
+      );
     });
-    // Heard here, before the caller that is handed the promise below.
-    call.then(
-      (prepared) =>
-        this.publisher.publishWrite(write.opId, {
-          type: 'signatures.prepared',
-          ...prepared,
-          field: fieldOf(prepared)!,
-        }),
-      () => undefined,
-    );
-    return call;
   }
 
   complete(
