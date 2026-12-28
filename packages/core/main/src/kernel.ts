@@ -61,6 +61,7 @@ import {
   type DocumentOpenFailedEvent,
   type DocumentLockedEvent,
   type DocumentClosedEvent,
+  type DocumentIdChangedEvent,
   type DocumentActiveChangedEvent,
   type DocumentPagesChangedEvent,
   type DocumentUnsavedChangesChangedEvent,
@@ -536,6 +537,7 @@ export function createKernel(config: {
   const openFailed = createEventHook<DocumentOpenFailedEvent>(report);
   const locked = createEventHook<DocumentLockedEvent>(report);
   const closed = createEventHook<DocumentClosedEvent>(report);
+  const idChanged = createEventHook<DocumentIdChangedEvent>(report);
   const activeChanged = createEventHook<DocumentActiveChangedEvent>(report);
   const pagesChanged = createEventHook<DocumentPagesChangedEvent>(report);
   const unsavedChangesChanged = createEventHook<DocumentUnsavedChangesChangedEvent>(report);
@@ -545,18 +547,37 @@ export function createKernel(config: {
       openFailed,
       locked,
       closed,
+      idChanged,
       activeChanged,
       pagesChanged,
       unsavedChangesChanged,
     ])
       hook.destroy();
   });
-  /** Every core write goes through here so an active-tab change is observed exactly once. */
-  const setCore = (patch: Partial<CoreState>): void => {
-    const before = store.getCore().activeId;
-    store.setCore(patch);
-    const after = store.getCore().activeId;
-    if (before !== after) activeChanged.emit({ documentId: after, previousDocumentId: before });
+  /** The active document as `onActiveChanged` last gave it. */
+  let announcedActiveId: string | null = null;
+  let isWritingCore = false;
+  /**
+   * Every core write goes through here so an active-tab change is observed exactly once, also
+   * when `written` or a subscriber changes it again: the outermost write says it at the end.
+   * `written` runs once the state has changed, before the store's subscribers read it.
+   */
+  const setCore = (patch: Partial<CoreState>, written?: () => void): void => {
+    const isNested = isWritingCore;
+    isWritingCore = true;
+    const release = store.hold();
+    try {
+      store.setCore(patch);
+      written?.();
+    } finally {
+      release();
+      isWritingCore = isNested;
+    }
+    const { activeId } = store.getCore();
+    if (isNested || activeId === announcedActiveId) return;
+    const previousDocumentId = announcedActiveId;
+    announcedActiveId = activeId;
+    activeChanged.emit({ documentId: activeId, previousDocumentId });
   };
   const sessions = new Map<string, DocumentSession>();
   /**
@@ -773,11 +794,16 @@ export function createKernel(config: {
     const slot = core.pending[previousId];
     if (slot) {
       const { [previousId]: _moved, ...pending } = core.pending;
-      setCore({
-        pending: { ...pending, [nextId]: { ...slot, id: nextId } },
-        order: core.order.map((id) => (id === previousId ? nextId : id)),
-        activeId: core.activeId === previousId ? nextId : core.activeId,
-      });
+      setCore(
+        {
+          pending: { ...pending, [nextId]: { ...slot, id: nextId } },
+          order: core.order.map((id) => (id === previousId ? nextId : id)),
+          activeId: core.activeId === previousId ? nextId : core.activeId,
+        },
+        // First of all, so whoever keeps the id has the new one when anything reads again.
+        () => idChanged.emit({ documentId: nextId, previousDocumentId: previousId }),
+      );
+      checkpoint(session); // a listener may have closed it
     }
   }
 
@@ -2095,7 +2121,7 @@ export function createKernel(config: {
         initialDocuments.findIndex((initialDocument) => initialDocument.active),
       );
       // The returned ids are the reserved slots: a thunk source's ticket is
-      // rekeyed to the real id on resolve (`onOpened` carries the final id).
+      // rekeyed to the real id on resolve (`onIdChanged`).
       return initialDocuments.map(({ source, active: _active, ...options }, index) => {
         try {
           const { session, done } = reserveAndOpen(source, {
@@ -2201,6 +2227,7 @@ export function createKernel(config: {
     onOpenFailed: openFailed.on,
     onLocked: locked.on,
     onClosed: closed.on,
+    onIdChanged: idChanged.on,
     onActiveChanged: activeChanged.on,
     onPagesChanged: pagesChanged.on,
     onUnsavedChangesChanged: unsavedChangesChanged.on,
