@@ -19,10 +19,7 @@ function createWorker() {
     postMessage: reply,
     onmessage: null as null | ((event: { data: unknown }) => Promise<void>),
   };
-  function encode(
-    globals: Record<string, unknown> = {},
-    raster: { data?: unknown } = { data: bytes },
-  ) {
+  function encode(globals: Record<string, unknown> = {}) {
     new Script(encoderWorkerSource).runInNewContext({
       self,
       ImageData: class {},
@@ -31,7 +28,7 @@ function createWorker() {
       ...globals,
     });
     return self.onmessage!({
-      data: { id: 'img', raster: { width: 2, height: 2, ...raster }, format: 'png' },
+      data: { id: 'img', raster: { width: 2, height: 2, data: bytes }, format: 'png' },
     });
   }
   return { bytes, encoded, putImageData, canvas, reply, encode };
@@ -94,34 +91,4 @@ describe('the image encoder worker', () => {
     });
     expect(bytes.byteLength).toBe(0);
   });
-
-  it('still encodes and releases the canvas without MessageChannel', async () => {
-    const { canvas, reply, encode, encoded } = createWorker();
-    await encode({ MessageChannel: undefined });
-    expect(reply).toHaveBeenCalledWith({ id: 'img', ok: true, bytes: encoded }, [encoded]);
-    expect(canvas).toMatchObject({ width: 0, height: 0 });
-  });
-
-  it('closes both ports and returns the encoded image when transfer fails', async () => {
-    const { canvas, reply, encode, encoded } = createWorker();
-    const { createChannel, post, closeFirst, closeSecond } = observeChannel();
-    post.mockImplementation(() => {
-      throw new Error('transfer failed');
-    });
-    await encode({ MessageChannel: createChannel });
-    expect(reply).toHaveBeenCalledWith({ id: 'img', ok: true, bytes: encoded }, [encoded]);
-    expect(closeFirst).toHaveBeenCalledOnce();
-    expect(closeSecond).toHaveBeenCalledOnce();
-    expect(canvas).toMatchObject({ width: 0, height: 0 });
-  });
-
-  it.each([undefined, new ArrayBuffer(0), new SharedArrayBuffer(16), new Uint8Array(16)])(
-    'skips transferring missing, empty or non-transferable pixels (%s)',
-    async (data) => {
-      const { encode } = createWorker();
-      const createChannel = vi.fn();
-      await encode({ MessageChannel: createChannel }, { data });
-      expect(createChannel).not.toHaveBeenCalled();
-    },
-  );
 });

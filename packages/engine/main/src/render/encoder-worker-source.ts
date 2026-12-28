@@ -11,22 +11,14 @@
  * as a blob and as a plain file.
  */
 export const encoderWorkerSource = `
+// The pixels live outside the JavaScript heap, so dropping the last reference
+// frees nothing until a garbage collection. Posted to a port, they are freed as
+// the ports close. A closed port does not take them, so the post comes first.
 function releasePixels(bytes) {
-  if (typeof MessageChannel === 'undefined' || !bytes || !bytes.byteLength ||
-      Object.prototype.toString.call(bytes) !== '[object ArrayBuffer]') return;
-
-  // Chromium takes the backing store only while the port is open.
-  // Transferring to a zero-length buffer can leave the memory resident.
-  let channel;
-  try {
-    channel = new MessageChannel();
-    channel.port1.postMessage(null, [bytes]);
-  } catch {
-    // Garbage collection can reclaim the pixels if the transfer fails.
-  } finally {
-    channel?.port1.close();
-    channel?.port2.close();
-  }
+  const { port1, port2 } = new MessageChannel();
+  port1.postMessage(null, [bytes]);
+  port1.close();
+  port2.close();
 }
 
 self.onmessage = async (event) => {
@@ -51,7 +43,7 @@ self.onmessage = async (event) => {
   } catch (err) {
     self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) });
   } finally {
-    releasePixels(bytes);
+    if (bytes) releasePixels(bytes);
     if (canvas) {
       canvas.width = 0;
       canvas.height = 0;
