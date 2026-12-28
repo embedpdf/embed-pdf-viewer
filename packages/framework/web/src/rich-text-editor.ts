@@ -28,6 +28,7 @@
  * the appearance stream is the truth.
  */
 
+import { scrollToShow } from './scroll-to-show';
 import { observeWebFonts } from './web-font';
 import {
   firstLineShiftFor,
@@ -755,6 +756,22 @@ export function attachRichTextEditor(
     return { start: Math.min(start, end), end: Math.max(start, end) };
   };
 
+  /** Where the caret is drawn in the window. */
+  const caretRect = (): DOMRect | null => {
+    const selection = liveRange();
+    if (!selection || !contains(root, selection.endContainer as unknown as EditorNode)) return null;
+    const { endContainer: node, endOffset: offset } = selection;
+    const caret = doc.createRange();
+    caret.setStart(node, offset);
+    // An empty line has no text to measure: its `<br>` stands where the caret is.
+    const placeholder = node.childNodes[offset];
+    return (
+      caret.getClientRects()[0] ??
+      (placeholder as Partial<Element> | undefined)?.getBoundingClientRect?.() ??
+      null
+    );
+  };
+
   const select = (range: RichTextEditorRange) => {
     const selection = doc.getSelection();
     if (!selection) return;
@@ -880,6 +897,9 @@ export function attachRichTextEditor(
     // execCommand keeps the browser's own undo stack and caret handling for
     // the insertion; the resulting `input` event serialises as usual.
     doc.execCommand('insertText', false, text);
+    // Chrome scrolls to the caret for what someone types, not for a command from code.
+    const caret = caretRect();
+    if (caret) scrollToShow(element, () => caretRect() ?? caret);
   };
   // A composition reports its text and the caret after it once, when it ends:
   // the caret moving through it is no move of the host's (a style chosen at

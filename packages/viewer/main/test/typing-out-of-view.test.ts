@@ -1,5 +1,5 @@
 /**
- * Typing in a field that's out of view, in a real browser: the pages move until the caret shows,
+ * Typing where the cursor is out of view, in a real browser: the pages move until the caret shows,
  * as a web page does, and the website around the viewer stays where it is.
  *
  * Runs against the built snippet (`pnpm build` first).
@@ -20,16 +20,18 @@ import {
   type ViewerHost,
 } from './helpers/viewer-host';
 
-const LINES = Array.from({ length: 44 }, (_, line) => `line ${line}`).join('\\r');
+const LAST_LINE = 43;
+const LINES = Array.from({ length: LAST_LINE + 1 }, (_, line) => `line ${line}`).join('\\r');
 
 /**
  * Six pages. The first has a field on the left and, beside it, a text area as tall as the page.
- * The third has a field on the right. `catalog` is what the document does as it opens.
+ * The second has a right-aligned field nearly as wide as the page, the third a field on the right.
+ * `catalog` is what the document does as it opens.
  */
 const fieldsPdf = (catalog = '') =>
   pdfOf([
     `<< /Type /Catalog /Pages 2 0 R ${catalog}
-       /AcroForm << /Fields [3 0 R 4 0 R 5 0 R] /DA (/Helv 12 Tf 0 g) >> >>`,
+       /AcroForm << /Fields [3 0 R 4 0 R 5 0 R 12 0 R] /DA (/Helv 12 Tf 0 g) >> >>`,
     '<< /Type /Pages /Kids [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] /Count 6 >>',
     `<< /Type /Annot /Subtype /Widget /FT /Tx /T (first) /Rect [100 390 250 410] /F 4 /P 6 0 R
        /DA (/Helv 12 Tf 0 g) >>`,
@@ -38,23 +40,33 @@ const fieldsPdf = (catalog = '') =>
     `<< /Type /Annot /Subtype /Widget /FT /Tx /T (third) /Rect [400 390 550 410] /F 4 /P 8 0 R
        /DA (/Helv 12 Tf 0 g) >>`,
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [3 0 R 4 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [12 0 R] >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>',
     ...Array(3).fill('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>'),
+    `<< /Type /Annot /Subtype /Widget /FT /Tx /Q 2 /T (wide) /Rect [50 390 562 410] /F 4 /P 7 0 R
+       /DA (/Helv 12 Tf 0 g) >>`,
   ]);
+
+/** The viewer's toolbar, above the pages. */
+const TOOLBAR_PX = 48;
+const VIEWER = { width: 1100, height: 700 };
+/** Where the viewer is on the website, which is scrolled to it. */
+const VIEWER_TOP = 1200;
+/** A line of the text area at zoom 2. */
+const LINE_PX = 37;
 
 /** A website taller than the window, scrolled to the viewer in the middle of it. */
 const page = (pdf: Uint8Array) => `<!doctype html><html><head><meta charset="utf-8">
 <title>typing out of view</title>
 <style>
-  body { margin: 0; padding: 1200px 0; }
-  #viewer { width: 1100px; height: 700px; display: block; }
+  body { margin: 0; padding: ${VIEWER_TOP}px 0; }
+  #viewer { width: ${VIEWER.width}px; height: ${VIEWER.height}px; display: block; }
 </style></head>
 <body>
 <div id="viewer"></div>
 <script type="module">
   import EmbedPDF from '/embedpdf.js';
-  document.documentElement.scrollTop = 1200;
+  document.documentElement.scrollTop = ${VIEWER_TOP};
   window.element = EmbedPDF.init({
     target: '#viewer',
     documents: [{ src: ${bytesSource(pdf)}, id: 'form', name: 'Form' }],
@@ -69,27 +81,46 @@ const PAGES = {
   ),
 };
 
-/** The viewer's `form` and `stage`, as far as these tests ask them for something. */
-interface FormWindow {
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The viewer's plugins, as far as these tests ask them for something. */
+interface ViewerWindow {
   element: {
     viewer: {
-      get(name: 'form'): { focus(field: { kind: 'fqn'; name: string }): unknown };
+      get(name: 'form'): { focus(field: { kind: 'fqn'; name: string }): boolean };
       get(name: 'stage'): {
         panBy(dx: number, dy: number): void;
         goToPage(pageIndex: number, options: { behavior: 'instant' }): void;
         zoomTo(zoom: number): void;
       };
+      get(name: 'annotation'): {
+        create(
+          pageIndex: number,
+          comment: { subtype: 'free-text'; box: Box; contents: string; fontSize: number },
+        ): Promise<{ annotation: { ref: unknown } }>;
+        text: { begin(ref: unknown): void };
+      };
     };
   };
 }
 
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
+
+/** For the checks that wait on something: a busy machine is slow to get there. */
+const PATIENT = { timeout: 15_000 };
+
+/** The field or the comment with the cursor. */
+const cursorField = (tab: Page) =>
+  tab.locator('input:focus, textarea:focus, [contenteditable]:focus');
+
 /** The field with the cursor: its box in the viewer's, and its text. */
 const focused = (tab: Page) =>
-  tab.evaluate(() => {
-    let field = document.activeElement as HTMLInputElement;
-    while (field.shadowRoot?.activeElement) {
-      field = field.shadowRoot.activeElement as HTMLInputElement;
-    }
+  cursorField(tab).evaluate((field) => {
     const box = field.getBoundingClientRect();
     const viewer = document.querySelector('#viewer')!.getBoundingClientRect();
     return {
@@ -97,18 +128,32 @@ const focused = (tab: Page) =>
       top: Math.round(box.top - viewer.top),
       right: Math.round(box.right - viewer.left),
       bottom: Math.round(box.bottom - viewer.top),
-      text: field.value,
+      text: (field as TextControl).value ?? field.textContent,
     };
   });
-const websiteScroll = (tab: Page) => tab.evaluate(() => window.scrollY);
 
-/** The viewer's toolbar, above the pages. */
-const TOOLBAR_PX = 48;
-const VIEWER = { width: 1100, height: 700 };
+/** The caret of the comment with the cursor, in the viewer's box. */
+const commentCaret = (tab: Page) =>
+  cursorField(tab).evaluate((editor) => {
+    // Chrome tells the selection inside a shadow root to the root alone.
+    const root = editor.getRootNode() as unknown as { getSelection(): Selection };
+    const { endContainer, endOffset } = root.getSelection().getRangeAt(0);
+    const caret = document.createRange();
+    caret.setStart(endContainer, endOffset);
+    const { top, bottom } = caret.getClientRects()[0]!;
+    const viewer = document.querySelector('#viewer')!.getBoundingClientRect();
+    return { top: Math.round(top - viewer.top), bottom: Math.round(bottom - viewer.top) };
+  });
+
+const websiteScroll = (tab: Page) => tab.evaluate(() => window.scrollY);
 
 /** Whether a field shows, at least in part: the browser scrolls no further than the caret. */
 const shows = ({ left, top, right, bottom }: Awaited<ReturnType<typeof focused>>) =>
   right > 0 && left < VIEWER.width && bottom > TOOLBAR_PX && top < VIEWER.height;
+
+/** Whether a caret shows whole; the browser rounds. */
+const inView = ({ top, bottom }: Awaited<ReturnType<typeof commentCaret>>) =>
+  top >= TOOLBAR_PX - 1 && bottom <= VIEWER.height + 1;
 
 describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out of view', () => {
   let host: ViewerHost;
@@ -130,30 +175,70 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     await frames(tab);
     return tab;
   };
-  /** Wait for a field to have the cursor and for the view to have followed it. */
+  /** Wait for a field to have the cursor and for the view to have followed it: it stands still. */
   const cursorIsIn = async (tab: Page) => {
-    await tab.waitForFunction(() => {
-      let active = document.activeElement;
-      while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-      return active?.matches('input, textarea');
+    await cursorField(tab).waitFor({ state: 'attached' });
+    await cursorField(tab).evaluate(async (field) => {
+      let at = '';
+      for (let still = 0; still < 10; still++) {
+        await new Promise((done) => setTimeout(() => requestAnimationFrame(done), 40));
+        const { x, y } = field.getBoundingClientRect();
+        if (at !== `${x} ${y}`) still = 0;
+        at = `${x} ${y}`;
+      }
     });
-    await tab.waitForTimeout(400);
   };
   const cursorTo = async (tab: Page, name: string) => {
-    await tab.evaluate((field) => {
-      (window as unknown as FormWindow).element.viewer
-        .get('form')
-        .focus({ kind: 'fqn', name: field });
-    }, name);
+    // Until the document's fields are read, there is none to put the cursor in.
+    await tab.waitForFunction(
+      (field) =>
+        (window as unknown as ViewerWindow).element.viewer
+          .get('form')
+          .focus({ kind: 'fqn', name: field }),
+      name,
+    );
     await cursorIsIn(tab);
+  };
+  const zoomTo = async (tab: Page, zoom: number) => {
+    await tab.evaluate(
+      (level) => (window as unknown as ViewerWindow).element.viewer.get('stage').zoomTo(level),
+      zoom,
+    );
+    await frames(tab);
   };
   const pan = async (tab: Page, dx: number, dy: number) => {
     await tab.evaluate(
-      ([x, y]) => (window as unknown as FormWindow).element.viewer.get('stage').panBy(x!, y!),
+      ([x, y]) => (window as unknown as ViewerWindow).element.viewer.get('stage').panBy(x!, y!),
       [dx, dy],
     );
     await frames(tab);
   };
+  /** Move the pages until the field with the cursor starts `px` above the view. */
+  const startAbove = async (tab: Page, px: number) =>
+    pan(tab, 0, TOOLBAR_PX - px - (await focused(tab)).top);
+  /** Put a comment on the first page, with the cursor before its text. */
+  const writeComment = async (tab: Page, box: Box, contents: string) => {
+    await tab.evaluate(
+      async ({ box, contents }) => {
+        const annotation = (window as unknown as ViewerWindow).element.viewer.get('annotation');
+        const comment = { subtype: 'free-text', box, contents, fontSize: 12 } as const;
+        const made = await annotation.create(0, comment);
+        annotation.text.begin(made.annotation.ref);
+      },
+      { box, contents },
+    );
+    await cursorIsIn(tab);
+    // The browser may have scrolled the website for the focus.
+    await tab.evaluate((top) => scrollTo(0, top), VIEWER_TOP);
+  };
+  /** Paste, with no clipboard of the machine's involved. */
+  const paste = (tab: Page, text: string) =>
+    cursorField(tab).evaluate((field, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', pasted);
+      const init = { clipboardData, bubbles: true, composed: true, cancelable: true };
+      field.dispatchEvent(new ClipboardEvent('paste', init));
+    }, text);
 
   it.each([
     ['above', 'first', 1, 0, -900],
@@ -162,11 +247,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     ['to the right', 'third', 4, 3000, 0],
   ])('brings back a field %s', async (_, name, zoom, dx, dy) => {
     const tab = await open('/form.html');
-    await tab.evaluate(
-      (level) => (window as unknown as FormWindow).element.viewer.get('stage').zoomTo(level),
-      zoom,
-    );
-    await frames(tab);
+    await zoomTo(tab, zoom);
     await cursorTo(tab, name);
     await pan(tab, dx, dy);
     expect(shows(await focused(tab))).toBe(false);
@@ -178,7 +259,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     expect(shows(await focused(tab))).toBe(false);
 
     await tab.keyboard.type('z');
-    await expect.poll(async () => shows(await focused(tab))).toBe(true);
+    await expect.poll(async () => shows(await focused(tab)), PATIENT).toBe(true);
     expect((await focused(tab)).text).toBe('z');
     expect(await websiteScroll(tab)).toBe(website);
     await tab.close();
@@ -189,15 +270,15 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     await cursorTo(tab, 'first');
     const { left, top } = await focused(tab);
     const website = await websiteScroll(tab);
-    await tab.mouse.click(left + 10, top + 10 + 1200 - website);
+    await tab.mouse.click(left + 10, top + 10 + VIEWER_TOP - website);
     await tab.keyboard.type('ab');
     for (let notch = 0; notch < 6; notch++) await tab.mouse.wheel(0, 200);
-    await expect.poll(async () => shows(await focused(tab))).toBe(false);
+    await expect.poll(async () => shows(await focused(tab)), PATIENT).toBe(false);
     // The wheel's scroll comes to rest.
     await tab.waitForTimeout(500);
 
     await tab.keyboard.press('ArrowLeft');
-    await expect.poll(async () => shows(await focused(tab))).toBe(true);
+    await expect.poll(async () => shows(await focused(tab)), PATIENT).toBe(true);
     await tab.keyboard.type('z');
     expect((await focused(tab)).text).toBe('azb');
     expect(await websiteScroll(tab)).toBe(website);
@@ -209,7 +290,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     await cursorIsIn(tab);
     expect(shows(await focused(tab))).toBe(true);
     await tab.evaluate(() =>
-      (window as unknown as FormWindow).element.viewer
+      (window as unknown as ViewerWindow).element.viewer
         .get('stage')
         .goToPage(2, { behavior: 'instant' }),
     );
@@ -217,7 +298,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     expect(shows(await focused(tab))).toBe(false);
 
     await tab.keyboard.type('z');
-    await expect.poll(async () => shows(await focused(tab))).toBe(true);
+    await expect.poll(async () => shows(await focused(tab)), PATIENT).toBe(true);
     expect((await focused(tab)).text).toBe('z');
     await tab.close();
   });
@@ -226,48 +307,150 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
     const tab = await open('/form.html');
     await cursorTo(tab, 'first');
     // Part of the field is above the pages' top edge, its text isn't.
-    await pan(tab, 0, TOOLBAR_PX - 2 - (await focused(tab)).top);
+    await startAbove(tab, 2);
     const before = await focused(tab);
     await tab.keyboard.type('z');
-    await frames(tab);
-    await tab.waitForTimeout(100);
+    await cursorIsIn(tab);
     expect(await focused(tab)).toEqual({ ...before, text: 'z' });
     await tab.close();
   });
 
+  /** Put the caret before a line of the text area with the cursor. */
+  const caretBeforeLine = (tab: Page, line: number) =>
+    cursorField(tab).evaluate((area, at) => {
+      const { value } = area as HTMLTextAreaElement;
+      const offset = value.indexOf(`line ${at}`);
+      (area as HTMLTextAreaElement).setSelectionRange(offset, offset);
+    }, line);
+
   it('goes to the caret of a text area larger than the view, not to its top', async () => {
     const tab = await open('/form.html');
-    await tab.evaluate(() =>
-      (window as unknown as FormWindow).element.viewer.get('stage').zoomTo(2),
-    );
-    await frames(tab);
+    await zoomTo(tab, 2);
     await cursorTo(tab, 'letter');
-    /** Put the caret before line `line`, and the text area's top `top` px above the pages' edge. */
-    const caretAt = async (line: number, top: number) => {
-      await tab.evaluate((at) => {
-        let area = document.activeElement as HTMLTextAreaElement;
-        while (area.shadowRoot?.activeElement) {
-          area = area.shadowRoot.activeElement as HTMLTextAreaElement;
-        }
-        const offset = area.value.indexOf(`line ${at}`);
-        area.setSelectionRange(offset, offset);
-      }, line);
-      await pan(tab, 0, TOOLBAR_PX - top - (await focused(tab)).top);
-    };
     const website = await websiteScroll(tab);
 
-    // The view is 652 px tall and a line 37. Line 20 is 740 px down: hidden with 900 px of the
-    // text area above the edge, which leaves enough of it to fill the view.
-    await caretAt(20, 900);
+    // The view is 652 px tall. Line 20 is 740 px down: hidden with 900 px of the text area above
+    // the edge, which leaves enough of it to fill the view.
+    await caretBeforeLine(tab, 20);
+    await startAbove(tab, 900);
     await tab.keyboard.type('z');
-    await expect.poll(async () => (await focused(tab)).top).toBeGreaterThan(-740);
+    await expect.poll(async () => (await focused(tab)).top, PATIENT).toBeGreaterThan(-740);
     expect((await focused(tab)).top).toBeLessThan(-100);
 
     // Line 40 is 1480 px down: with 100 px above the edge, the browser has to scroll down.
-    await caretAt(40, 100);
+    await caretBeforeLine(tab, 40);
+    await startAbove(tab, 100);
     await tab.keyboard.type('z');
-    await expect.poll(async () => (await focused(tab)).top).toBeLessThan(-740);
+    await expect.poll(async () => (await focused(tab)).top, PATIENT).toBeLessThan(-740);
     expect(await websiteScroll(tab)).toBe(website);
+    await tab.close();
+  });
+
+  const [toStart, toEnd] =
+    process.platform === 'darwin'
+      ? ['Meta+ArrowUp', 'Meta+ArrowDown']
+      : ['Control+Home', 'Control+End'];
+
+  it.each([
+    ['the end is jumped to', 7, 180, LAST_LINE, (tab: Page) => tab.keyboard.press(toEnd!)],
+    ['the start is jumped to', LAST_LINE, 1100, 0, (tab: Page) => tab.keyboard.press(toStart!)],
+    ['22 lines go in', 7, 180, 29, (tab: Page) => tab.keyboard.insertText('Hi\n'.repeat(22))],
+  ])(
+    'follows the caret through a text area larger than the view when %s',
+    async (_, from, above, to, move) => {
+      const tab = await open('/form.html');
+      await zoomTo(tab, 2);
+      await cursorTo(tab, 'letter');
+      // The line it starts from shows; the text area goes on above the view and below it.
+      await caretBeforeLine(tab, from);
+      await startAbove(tab, above);
+      const website = await websiteScroll(tab);
+
+      await move(tab);
+      const caretLine = await cursorField(tab).evaluate((field) => {
+        const area = field as HTMLTextAreaElement;
+        return area.value.slice(0, area.selectionEnd).split('\n').length - 1;
+      });
+      expect(caretLine).toBe(to);
+      const lineTop = async () => (await focused(tab)).top + LINE_PX * to;
+      await expect.poll(lineTop, PATIENT).toBeLessThan(VIEWER.height);
+      await expect.poll(lineTop, PATIENT).toBeGreaterThan(TOOLBAR_PX - LINE_PX);
+      expect(await websiteScroll(tab)).toBe(website);
+      await tab.close();
+    },
+  );
+
+  it('shows what is typed on the right of a field wider than the view', async () => {
+    const tab = await open('/form.html');
+    await zoomTo(tab, 3);
+    await cursorTo(tab, 'wide');
+    await pan(tab, -350 - (await focused(tab)).left, 0);
+    expect((await focused(tab)).right).toBeGreaterThan(VIEWER.width + 300);
+    await tab.keyboard.type('z');
+    // The text ends about 8 px before the field does.
+    await expect
+      .poll(async () => (await focused(tab)).right, PATIENT)
+      .toBeLessThan(VIEWER.width + 20);
+    expect((await focused(tab)).text).toBe('z');
+    await tab.close();
+  });
+
+  const NOTE = { x: 100, y: 220, width: 100, height: 60 };
+
+  it.each([
+    ['above', 0, -1500],
+    ['below', 0, 1500],
+    ['to the left', -1500, 0],
+  ])('brings back a comment %s that is pasted in', async (_, dx, dy) => {
+    const tab = await open('/form.html');
+    await zoomTo(tab, 3);
+    await writeComment(tab, NOTE, 'note');
+    await pan(tab, dx, dy);
+    expect(shows(await focused(tab))).toBe(false);
+    const website = await websiteScroll(tab);
+    await paste(tab, 'Pasted ');
+    await expect.poll(async () => shows(await focused(tab)), PATIENT).toBe(true);
+    expect((await focused(tab)).text).toBe('Pasted note');
+    expect(await websiteScroll(tab)).toBe(website);
+    await tab.close();
+  });
+
+  it('leaves the view where it is for a paste in a comment that shows', async () => {
+    const tab = await open('/form.html');
+    await writeComment(tab, NOTE, 'note');
+    const { left, top } = await focused(tab);
+    await paste(tab, 'Pasted ');
+    await cursorIsIn(tab);
+    expect(await focused(tab)).toMatchObject({ left, top, text: 'Pasted note' });
+    await tab.close();
+  });
+
+  it.each([
+    ['typed', (tab: Page) => tab.keyboard.type('z')],
+    ['pasted', (tab: Page) => paste(tab, 'z')],
+  ])('goes to the caret of a comment that fills the view when text is %s', async (_, write) => {
+    const tab = await open('/form.html');
+    await zoomTo(tab, 2);
+    await writeComment(tab, { x: 60, y: 40, width: 480, height: 700 }, 'word '.repeat(700));
+    await startAbove(tab, 350);
+    const { left, top, bottom } = await focused(tab);
+    expect(top).toBeLessThan(TOOLBAR_PX);
+    expect(bottom).toBeGreaterThan(VIEWER.height);
+    const website = await websiteScroll(tab);
+
+    // In the first lines, which are above the view, then in the last ones, below it.
+    for (const offset of [200, 3400]) {
+      await cursorField(tab).evaluate((editor, at) => {
+        const text = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT).nextNode()!;
+        getSelection()!.setBaseAndExtent(text, at, text, at);
+      }, offset);
+      await startAbove(tab, 350);
+      expect(inView(await commentCaret(tab))).toBe(false);
+      await write(tab);
+      await expect.poll(async () => inView(await commentCaret(tab)), PATIENT).toBe(true);
+      expect((await focused(tab)).left).toBe(left);
+      expect(await websiteScroll(tab)).toBe(website);
+    }
     await tab.close();
   });
 });
