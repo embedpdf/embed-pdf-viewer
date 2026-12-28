@@ -275,26 +275,31 @@ async function encodeOnMainThread(
     );
   }
   const canvas = document.createElement('canvas');
-  canvas.width = raster.width;
-  canvas.height = raster.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new EngineError(EngineErrorCode.RuntimeUnavailable, '2D canvas context is unavailable');
-  }
-  ctx.putImageData(
-    new ImageData(new Uint8ClampedArray(raster.data), raster.width, raster.height),
-    0,
-    0,
-  );
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (value) => (value ? resolve(value) : reject(new Error('canvas.toBlob returned null'))),
-      mimeTypeOf(format),
-      quality,
+  try {
+    canvas.width = raster.width;
+    canvas.height = raster.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new EngineError(EngineErrorCode.RuntimeUnavailable, '2D canvas context is unavailable');
+    }
+    ctx.putImageData(
+      new ImageData(new Uint8ClampedArray(raster.data), raster.width, raster.height),
+      0,
+      0,
     );
-  });
-  if (signal.aborted) throw new EngineError(EngineErrorCode.Aborted, 'image encoding aborted');
-  return new Uint8Array(await blob.arrayBuffer());
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (value) => (value ? resolve(value) : reject(new Error('canvas.toBlob returned null'))),
+        mimeTypeOf(format),
+        quality,
+      );
+    });
+    if (signal.aborted) throw new EngineError(EngineErrorCode.Aborted, 'image encoding aborted');
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 function mimeTypeOf(format: PageRenderEncodedFormat): string {

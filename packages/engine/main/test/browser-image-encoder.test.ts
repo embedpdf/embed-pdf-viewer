@@ -150,3 +150,38 @@ describe('BrowserImageEncoder worker sourcing', () => {
     encoder.destroy();
   });
 });
+
+describe('BrowserImageEncoder on the main thread', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['succeeds', 'is aborted', 'fails'])(
+    'releases the canvas and preserves the caller’s pixels when encoding %s',
+    async (outcome) => {
+      const controller = new AbortController();
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ putImageData: vi.fn() }),
+        toBlob(callback: BlobCallback) {
+          if (outcome === 'is aborted') controller.abort();
+          callback(outcome === 'fails' ? null : new Blob(['encoded']));
+        },
+      };
+      vi.stubGlobal('document', { createElement: () => canvas });
+      vi.stubGlobal('ImageData', class {});
+
+      const encoder = new BrowserImageEncoder({ worker: false });
+      const input = { ...raster, data: raster.data.slice(0) };
+      const result = encoder.encode(input, options, controller.signal);
+      if (outcome === 'fails') {
+        await expect(result).rejects.toThrow('canvas.toBlob returned null');
+      } else if (outcome === 'is aborted') {
+        await expect(result).rejects.toThrow('image encoding aborted');
+      } else {
+        await expect(result).resolves.toMatchObject({ source: { kind: 'bytes' } });
+      }
+      expect(canvas).toMatchObject({ width: 0, height: 0 });
+      expect(new Uint8Array(input.data)).toEqual(new Uint8Array(raster.data));
+    },
+  );
+});
