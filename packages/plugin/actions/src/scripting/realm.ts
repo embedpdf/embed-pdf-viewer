@@ -13,7 +13,7 @@ import {
 } from '@embedpdf/core-acrojs';
 
 import type { ActionsScriptEnvironment } from '../contract';
-import type { ActionsHostCapability, ScriptRealmTarget } from '../host-contract';
+import type { ActionsHostCapability, ScriptRealmPort, ScriptRealmTarget } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
 import { createScriptRealmFactory, type ScriptRealmFactory } from './environment';
 
@@ -68,16 +68,23 @@ export function createRealm(
   const host = realms ? realms.realmFor(own) : null;
   if (host) ctx.cleanup(() => host.destroy());
 
-  // `this.pageNum` is the page that shows, whichever plugin runs the script. Without a Stage it's
-  // the page the script belongs to.
-  const atShownPage = ({ boot, run }: ScriptTransaction): ScriptTransaction => {
+  // `this.pageNum` is the page that shows, also for a script another plugin runs in this realm.
+  // Without a Stage it's the page the script belongs to. An action's script doesn't pass here: its
+  // world has the page already, read together with that page's annotations.
+  const atShownPage = <Realm extends ScriptRealmPort>(realm: Realm): Realm => {
     const here = (world: ScriptWorldInput): ScriptWorldInput => ({
       ...world,
       pageNumber: shownPage.index() ?? world.pageNumber,
     });
     return {
-      boot: (world, budget) => boot(here(world), budget),
-      run: (program, world, budget) => run(program, here(world), budget),
+      ...realm,
+      transaction: (body) =>
+        realm.transaction(({ boot, run }) =>
+          body({
+            boot: (world, budget) => boot(here(world), budget),
+            run: (program, world, budget) => run(program, here(world), budget),
+          }),
+        ),
     };
   };
 
@@ -88,9 +95,8 @@ export function createRealm(
   let startUpCounts = true;
   const scriptHost = host && {
     transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>): Promise<T> =>
-      host.transaction((transaction) => {
-        const { boot, run } = atShownPage(transaction);
-        return body({
+      host.transaction(({ boot, run }) =>
+        body({
           run,
           boot: async (world, budget) => {
             const output = await boot(world, budget);
@@ -99,8 +105,8 @@ export function createRealm(
             startUpCounts = false;
             return counts ? output : withoutEffects(output);
           },
-        });
-      }),
+        }),
+      ),
   };
 
   return {
@@ -113,16 +119,9 @@ export function createRealm(
       isScriptingEnabled: () => scriptHost !== null,
       ...(scriptHost && realms
         ? {
-            scriptRealm: { ...scriptHost, budget: realms.budget },
+            scriptRealm: atShownPage({ ...scriptHost, budget: realms.budget }),
             createDetachedScriptRealm: (target) => mint(realms, target),
-            createScratchScriptRealm: () => {
-              const scratch = mint(realms, own);
-              return {
-                ...scratch,
-                transaction: (body) =>
-                  scratch.transaction((transaction) => body(atShownPage(transaction))),
-              };
-            },
+            createScratchScriptRealm: () => atShownPage(mint(realms, own)),
           }
         : {}),
     } satisfies Partial<ActionsHostCapability>,

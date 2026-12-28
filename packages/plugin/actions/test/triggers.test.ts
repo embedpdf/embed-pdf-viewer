@@ -193,6 +193,47 @@ describe('triggerOriginOf', () => {
 });
 
 describe('queued trigger resolution', () => {
+  it('keeps this.pageNum with the annotations read for that action while the reader scrolls', async () => {
+    const show = (page: number): void =>
+      capability.reportPageState({
+        currentPage: toPageRef(page),
+        visiblePages: [toPageRef(page)],
+        placed: true,
+        cause: 'user',
+      });
+    const { capability } = harness({
+      config: {
+        openSequence: 'off',
+        triggers: { page: false, annotation: false },
+        javascript: { enabled: true },
+      },
+      pages: [{ pageObjectNumber: 1 }, { pageObjectNumber: 2 }],
+      listDelay: async () => show(2),
+    });
+    const messages: string[] = [];
+    capability.setUiAdapter({
+      openUri: () => {},
+      print: () => {},
+      alert: (message) => messages.push(message),
+    });
+    const read = () =>
+      capability.execute(
+        tree(script("this.getAnnot(this.pageNum, 'mark'); app.alert(String(this.pageNum));")),
+        {
+          origin: 'user',
+          source: { kind: 'api' },
+          event: { type: 'activate' },
+        },
+      );
+    const diagnostic = vi.fn();
+    capability.onScriptDiagnosticReported(diagnostic);
+    show(1);
+    await read();
+    await read();
+    expect(messages).toEqual(['0', '1']);
+    expect(diagnostic).not.toHaveBeenCalled();
+  });
+
   it('preserves submission order even when the first resolution is slower', async () => {
     // Close's lookup resolves after open's would have: the queue must still
     // run close → open.

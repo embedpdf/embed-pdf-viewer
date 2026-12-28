@@ -89,18 +89,21 @@ export function createScriptWorld(
   ): Promise<{ snapshot: FormSnapshot; world: Omit<ScriptWorldInput, 'event'> }> => {
     const page = toPageRef(pageObjectNumber);
     const snapshot = await form.read();
-    // The page the script belongs to, and the one it reads as `this.pageNum`.
+    // The page the script belongs to, and the one it reads as `this.pageNum`: the page that shows
+    // now. The view can move on while the annotations are read.
     const shown = shownPage.ref();
     const pages = shown && shown.objectNumber !== pageObjectNumber ? [page, shown] : [page];
+    const pageNumber = pageIndexOf(shown ?? page);
+    const annotPages = pages.map(pageIndexOf);
     const annots = await Promise.all(pages.map(annotsOf));
     return {
       snapshot,
       world: {
         fields: scriptFieldsFromSnapshot(snapshot),
         annots: annots.flat(),
-        annotPages: pages.map(pageIndexOf),
+        annotPages,
         annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= pages.length,
-        pageNumber: pageIndexOf(page),
+        pageNumber,
       },
     };
   };
