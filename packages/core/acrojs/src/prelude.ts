@@ -65,9 +65,19 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     diagnostic('blocked-network', `${api} is blocked by the scripting policy`);
     return undefined;
   };
-  const numberValue = (value: unknown): number => {
+  /** One comma, with digits right after it and no point further on. */
+  const DECIMAL_COMMA = /^[^,]*,\d+[^,.]*$/;
+  const numberValue = (value: unknown, decimalComma = false): number => {
     if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
-    const parsed = Number(String(value ?? '').replace(/[^0-9+\-.]/g, ''));
+    let text = String(value ?? '');
+    // Without a style to go by, a bare '1,234' is a group of three digits, not a decimal.
+    if (
+      DECIMAL_COMMA.test(text) &&
+      (decimalComma || text.includes('.') || !/(^|\D)[1-9]\d{0,2},\d{3}(\D|$)/.test(text))
+    ) {
+      text = text.replace(/\./g, '').replace(',', '.');
+    }
+    const parsed = Number(text.replace(/[^0-9+\-.]/g, ''));
     return Number.isFinite(parsed) ? parsed : 0;
   };
   const displayToCode = (display: string): number =>
@@ -896,6 +906,22 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
                 : values.reduce((left, right) => left + right, 0);
     if (state) state.event.value = value;
   };
+  /** Digit group and decimal mark of each separator style, as Acrobat numbers them. */
+  const SEPARATORS = [
+    [',', '.'],
+    ['', '.'],
+    ['.', ','],
+    ['', ','],
+    ["'", '.'],
+  ];
+  const styledNumber = (value: unknown, scale: number, decimals: unknown, style: unknown) => {
+    const [group, mark] = SEPARATORS[Math.trunc(Number(style))] ?? ['', '.'];
+    const places = Math.max(0, Math.min(10, Math.trunc(Number(decimals))));
+    const amount = numberValue(value, mark === ',') * scale;
+    const [whole, fraction] = amount.toFixed(places).split('.');
+    const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, group);
+    return fraction === undefined ? grouped : `${grouped}${mark}${fraction}`;
+  };
   host.AFNumber_Format = (
     decimals: unknown,
     separatorStyle: unknown,
@@ -905,19 +931,13 @@ export function installAcroJs(globalObject: Record<string, unknown>): void {
     prepend: unknown,
   ): void => {
     if (!state) return;
-    const places = Math.max(0, Math.min(10, Math.trunc(Number(decimals))));
-    let formatted = numberValue(state.event.value).toFixed(places);
-    if (Number(separatorStyle) === 0 || Number(separatorStyle) === 2) {
-      const [whole, fraction] = formatted.split('.');
-      formatted = `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction === undefined ? '' : `.${fraction}`}`;
-    }
+    const formatted = styledNumber(state.event.value, 1, decimals, separatorStyle);
     const symbol = String(currency ?? '');
     state.event.value = prepend ? `${symbol}${formatted}` : `${formatted}${symbol}`;
   };
-  host.AFPercent_Format = (decimals: unknown): void => {
+  host.AFPercent_Format = (decimals: unknown, separatorStyle: unknown): void => {
     if (!state) return;
-    const places = Math.max(0, Math.min(10, Math.trunc(Number(decimals))));
-    state.event.value = `${(numberValue(state.event.value) * 100).toFixed(places)}%`;
+    state.event.value = `${styledNumber(state.event.value, 100, decimals, separatorStyle)}%`;
   };
   // ── Acrobat AF support library ─────────────────────────────────────────
   // Deterministic subset of Acrobat's AFxxx forms helpers. Everything reads

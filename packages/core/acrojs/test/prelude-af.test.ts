@@ -126,6 +126,49 @@ describe('AF number helpers', () => {
     );
   });
 
+  it('AFNumber_Format writes and reads the separators of each style', () => {
+    const format = (style: number, value: string) =>
+      formatEvent(`AFNumber_Format(2, ${style}, 0, 0, "", true);`, value).event.value;
+    expect([0, 1, 2, 3, 4].map((style) => format(style, '-1234567.5'))).toEqual([
+      '-1,234,567.50',
+      '-1234567.50',
+      '-1.234.567,50',
+      '-1234567,50',
+      "-1'234'567.50",
+    ]);
+    expect(format(0, '1,234.56')).toBe('1,234.56');
+    expect(format(0, '1,234')).toBe('1,234.00');
+    expect(format(2, '1234,56')).toBe('1.234,56');
+    expect(format(2, '1.234,56')).toBe('1.234,56');
+    expect(format(2, '1,234')).toBe('1,23');
+    expect(format(3, '1234,56')).toBe('1234,56');
+    expect(format(2, '1,234.56')).toBe('1.234,56');
+  });
+
+  it('AFPercent_Format writes and reads the separators of each style', () => {
+    expect(formatEvent(`AFPercent_Format(2, 1);`, '0.125').event.value).toBe('12.50%');
+    expect(formatEvent(`AFPercent_Format(1, 2);`, '0,125').event.value).toBe('12,5%');
+    expect(formatEvent(`AFPercent_Format(0, 2);`, '12,5').event.value).toBe('1.250%');
+  });
+
+  it('AFSimple_Calculate reads decimal commas and digit groups', () => {
+    const sum = (left: string, right: string) => {
+      const run = createVm().__acrojsRun(
+        `AFSimple_Calculate("SUM", ["left", "right"]);`,
+        input([field('left', left), field('right', right), field('total', '')], {
+          kind: 'field-calculate',
+          target: ref('total'),
+          value: '',
+        }),
+      );
+      return plain(run).event.value;
+    };
+    expect(sum('1,5', '2,5')).toBe(4);
+    expect(sum('1.234,50', '0,125')).toBe(1234.625);
+    expect(sum('1,234', '1,234.5')).toBe(2468.5);
+    expect(sum('$12.50, incl', '1')).toBe(13.5);
+  });
+
   it('AFNumber_Keystroke strips the configured currency before validating', () => {
     const output = commitKeystroke(`AFNumber_Keystroke(2, 0, 0, 0, "€", true);`, '€ 12');
     expect(output.event.rc).toBe(true);
