@@ -717,6 +717,7 @@ export function attachRichTextEditor(
 ): RichTextEditorBinding {
   const root = element as unknown as EditorRoot;
   const doc = element.ownerDocument;
+  const previousOverflowAnchor = element.style.overflowAnchor;
   // Inside a shadow tree (a custom-element viewer) the document's own
   // `activeElement` and selection are retargeted to the host: focus and the
   // selection have to be read from the shadow root instead.
@@ -834,6 +835,9 @@ export function attachRichTextEditor(
     const measure = measureFor(body);
     const lineHeight = lineModelFor(body.family, measure, familyOf).lineHeight;
     const shift = firstLineShiftFor(body.family, size, measure, familyOf);
+    // Splitting a line can move the text the browser anchors the website to.
+    // On a turned page a line's width becomes a vertical scroll of the website.
+    element.style.overflowAnchor = 'none';
     element.style.lineHeight = String(lineHeight);
     for (const run of runs) run.node.style.lineHeight = String(run.lineHeight);
     applyFirstLineShift(root, shift);
@@ -946,6 +950,7 @@ export function attachRichTextEditor(
     select,
     detach() {
       stopObservingFonts();
+      element.style.overflowAnchor = previousOverflowAnchor;
       element.removeEventListener('input', onInput);
       element.removeEventListener('compositionstart', onCompositionStart);
       element.removeEventListener('compositionend', onCompositionEnd);

@@ -482,6 +482,35 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('typing in a field out o
       });
     const scrolled = (tab: Page) => cursorField(tab).evaluate((editor) => editor.scrollTop);
 
+    it('keeps the website still for a multiline paste in a partly visible rotated comment', async () => {
+      const tab = await open('/form.html');
+      try {
+        await tab.evaluate(() =>
+          (window as unknown as ViewerWindow).element.viewer.commands.execute(
+            'view:rotate-clockwise',
+          ),
+        );
+        await frames(tab);
+        await zoomTo(tab, 2);
+        await writeComment(tab, { x: 150, y: 220, width: 200, height: 60 }, 'note');
+        const { left, top } = await focused(tab);
+        // The editor extends below the window. Its first line starts in view.
+        await pan(tab, 420 - left, 300 - top);
+        await cursorIsIn(tab);
+        expect((await focused(tab)).bottom).toBeGreaterThan(VIEWER.height);
+        expect(await caretShows(tab)).toBe(true);
+        const website = await websiteScroll(tab);
+        await paste(tab, 'line\n'.repeat(12) + 'last');
+        await frames(tab);
+        expect((await focused(tab)).text).toContain('last');
+        expect(await scrolled(tab)).toBeGreaterThan(0);
+        expect(await caretShows(tab)).toBe(true);
+        expect(await websiteScroll(tab)).toBe(website);
+      } finally {
+        await tab.close();
+      }
+    });
+
     describe.each([
       ['as it is', 1, 0, 0],
       ['shrunk with the page', 0.5, 0, 0],
