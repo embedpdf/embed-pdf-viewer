@@ -913,6 +913,28 @@ describe('a signing that is cancelled', () => {
     }
   });
 
+  it('a cancelled two-phase signing leaves the document editable', async () => {
+    const doc = await openDoc();
+    try {
+      const { signature } = makeSignature(doc, {});
+      await signature.refresh();
+      const controller = new AbortController();
+      const pending = signature.prepareSignature({ field: SIG }, { signal: controller.signal });
+      const timer = setTimeout(() => controller.abort(), 0);
+      const result = await pending.catch((error: unknown) => {
+        expect(error).toMatchObject({ code: 'operation-cancelled' });
+        return null;
+      });
+      clearTimeout(timer);
+      if (result) await signature.cancelPending();
+      await settle(0);
+      await doc.forms.setValue({ kind: 'fqn', name: 'group.total' }, { value: 'still open' });
+      expect(signature.getPending()).toBeNull();
+    } finally {
+      await doc.close();
+    }
+  });
+
   it('prepareSignature() with a signal that already fired writes no typed text and prepares nothing', async () => {
     const doc = await openDoc();
     try {

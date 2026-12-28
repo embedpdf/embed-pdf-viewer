@@ -71,9 +71,7 @@ export class CloudEngine implements Engine {
 
   open(input: OpenInput, options?: OpenOptions): AbortablePromise<DocumentHandle> {
     if (this.destroyed) {
-      return AbortablePromise.rejectReason(
-        new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed'),
-      );
+      return AbortablePromise.rejectReason(engineDestroyed());
     }
     // What the session may do and who it acts for come from the document's
     // token, not from `options`: the same `OpenOptions` on both engines keeps
@@ -126,7 +124,7 @@ export class CloudEngine implements Engine {
         sessionId: newSessionId(),
         ...(input.token ? { token: input.token } : {}),
       });
-      return AbortablePromise.run<DocumentHandle>(async (signal) => {
+      return handingOver(async (signal) => {
         let layerName = input.layerName ?? DEFAULT_LAYER_NAME;
         // Resolve the bearer once so we have it for the layer-name
         // claim and for the security service's local-fallback scope/
@@ -149,6 +147,7 @@ export class CloudEngine implements Engine {
           (raw) => DocumentHeadSchema.parse(raw),
           signal,
         );
+        if (this.destroyed) throw engineDestroyed();
         const handle = new CloudDocumentHandle(
           docHttp,
           head.id,
@@ -197,7 +196,7 @@ export class CloudEngine implements Engine {
     grantSession: GrantSessionSource | null,
     options: OpenOptions | undefined,
   ): AbortablePromise<DocumentHandle> {
-    return AbortablePromise.run<DocumentHandle>(async (signal) => {
+    return handingOver(async (signal) => {
       // A grant session keeps and renews its own token, so its client asks it every time.
       const docHttp = this.http.forDocument({
         sessionId: newSessionId(),
@@ -222,7 +221,9 @@ export class CloudEngine implements Engine {
         (raw) => DocumentHeadSchema.parse(raw),
         signal,
       );
-      let stopRenewing = () => {};
+      if (this.destroyed) throw engineDestroyed();
+      // Before the handle, so whatever closes it stops the renewing.
+      const stopRenewing = grantSession?.keepAlive();
       const handle = new CloudDocumentHandle(
         docHttp,
         head.id,
@@ -231,7 +232,7 @@ export class CloudEngine implements Engine {
         token,
         () => {
           this.handles.delete(handle);
-          stopRenewing();
+          stopRenewing?.();
         },
         grantSession,
       );
@@ -242,7 +243,6 @@ export class CloudEngine implements Engine {
         await handle.close();
         throw error;
       }
-      if (grantSession) stopRenewing = grantSession.keepAlive();
       warnUnusedOpenOptions(options, handle, grantSession ? 'grant' : 'token');
       return handle;
     });
@@ -250,7 +250,8 @@ export class CloudEngine implements Engine {
 
   /**
    * Close every document this engine opened (their event streams stop), then
-   * refuse new opens. As on the local engine, a handle is unusable after.
+   * refuse new opens, and those still waiting for their document's head. As on
+   * the local engine, a handle is unusable after.
    */
   destroy(): AbortablePromise<void> {
     if (this.destroyed) return AbortablePromise.resolveValue<void>(undefined);
@@ -263,6 +264,10 @@ export class CloudEngine implements Engine {
   }
 }
 
+function engineDestroyed(): EngineError {
+  return new EngineError(EngineErrorCode.RuntimeUnavailable, 'engine destroyed');
+}
+
 /**
  * A session id for a document being opened. Every open is its own session,
  * even a second open of the same document on this engine. The id stamps the
@@ -273,6 +278,21 @@ export class CloudEngine implements Engine {
  */
 function newSessionId(): string {
   return `cloud:${generateUuid()}`;
+}
+
+/**
+ * An open as its caller's call. One aborted before the caller has the document
+ * closes it: nobody else could, and a grant's would go on renewing its session.
+ */
+function handingOver(
+  open: (signal: AbortSignal) => Promise<CloudDocumentHandle>,
+): AbortablePromise<DocumentHandle> {
+  return new AbortablePromise((resolve, reject, _progress, signal) => {
+    open(signal).then((handle) => {
+      if (signal.aborted) void handle.close();
+      else resolve(handle);
+    }, reject);
+  });
 }
 
 /**

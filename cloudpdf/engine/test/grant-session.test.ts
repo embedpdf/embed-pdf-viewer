@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Kysely } from 'kysely';
 import {
   createSqliteDb,
@@ -17,9 +17,14 @@ import {
 } from '@cloudpdf/server';
 import { buildAppForTesting } from '../../server/src/app/buildApp';
 import { createValidTestLicenseGate } from '../../server/src/licensing/testing';
-import { EngineError, EngineErrorCode } from '@embedpdf/engine-core/runtime';
+import { EngineError, EngineErrorCode, isAbortError } from '@embedpdf/engine-core/runtime';
 import { cloudEngine } from '../src/index';
-import { exchangeGrant, grantSessionSource, GrantExchangeError } from '../src/grant';
+import {
+  exchangeGrant,
+  grantSessionSource,
+  GrantExchangeError,
+  GrantSessionSource,
+} from '../src/grant';
 
 /**
  * SDK side of the no-backend embed flow, at both levels:
@@ -255,6 +260,105 @@ describe('grant sessions (SDK)', () => {
       expect(counter.exchanges).toBe(1);
     } finally {
       await engine.destroy();
+    }
+  });
+
+  test('a grant open whose engine is destroyed before the head came never renews', async () => {
+    await seedDocument('doc-destroyed-grant');
+    const grant = await createGrant({
+      docId: 'doc-destroyed-grant',
+      scope: ['doc.open'],
+      origins: ['https://acme.com'],
+    });
+    const browser = browserFetch('https://acme.com');
+    const asked: string[] = [];
+    const engine = cloudEngine({
+      baseUrl: fx.baseUrl,
+      fetch: async (input, init) => {
+        asked.push(String(input));
+        const answer = await browser(input, init);
+        if (String(input).endsWith('/head')) await engine.destroy();
+        return answer;
+      },
+    });
+    const renew = vi.spyOn(GrantSessionSource.prototype, 'keepAlive');
+    try {
+      await expect(engine.open({ kind: 'grant', grant })).rejects.toMatchObject({
+        code: EngineErrorCode.RuntimeUnavailable,
+      });
+      expect(renew).not.toHaveBeenCalled();
+      expect(asked.at(-1)).toMatch(/\/head$/);
+    } finally {
+      renew.mockRestore();
+    }
+  });
+
+  // The open's last answer takes a few microtasks to become the caller's
+  // document, so the caller leaves after each of them.
+  test.each([
+    { how: 'aborted', abort: true, destroy: false, outcomes: ['aborted', 'handed over'] },
+    { how: 'destroyed', abort: false, destroy: true, outcomes: ['handed over'] },
+    {
+      how: 'aborted and destroyed',
+      abort: true,
+      destroy: true,
+      outcomes: ['aborted', 'handed over'],
+    },
+  ])('a grant open $how at any moment renews no session it left', async (leave) => {
+    await seedDocument('doc-left-grant');
+    const grant = await createGrant({
+      docId: 'doc-left-grant',
+      scope: ['doc.open'],
+      origins: ['https://acme.com'],
+    });
+    let renewing = 0;
+    const { keepAlive } = GrantSessionSource.prototype;
+    const spy = vi.spyOn(GrantSessionSource.prototype, 'keepAlive').mockImplementation(function (
+      this: GrantSessionSource,
+    ) {
+      const stop = keepAlive.call(this);
+      renewing++;
+      return () => {
+        stop();
+        renewing--;
+      };
+    });
+    let afterManifest = () => {};
+    const browser = browserFetch('https://acme.com');
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const answer = await browser(input, init);
+      if (!String(input).includes('/manifest@')) return answer;
+      const body: unknown = await answer.json();
+      answer.json = async () => {
+        afterManifest();
+        return body;
+      };
+      return answer;
+    };
+    try {
+      const outcomes = new Set<string>();
+      for (let turns = 0; turns <= 20; turns++) {
+        const engine = cloudEngine({ baseUrl: fx.baseUrl, fetch });
+        const left = engine.open({ kind: 'grant', grant });
+        afterManifest = async () => {
+          for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+          if (leave.abort) left.abort('left');
+          if (leave.destroy) void engine.destroy();
+        };
+        try {
+          await (await left).close();
+          outcomes.add('handed over');
+        } catch (error) {
+          expect(isAbortError(error)).toBe(true);
+          outcomes.add('aborted');
+        }
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(renewing, `left after ${turns} microtasks`).toBe(0);
+        await engine.destroy();
+      }
+      expect([...outcomes]).toEqual(leave.outcomes);
+    } finally {
+      spy.mockRestore();
     }
   });
 

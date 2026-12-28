@@ -42,17 +42,20 @@ const loadCoreFonts = (): Promise<CoreFonts> => (coreFonts ??= import('@embedpdf
  */
 export function noticingFontChanges(queue: JobQueue, publisher: SessionEventPublisher): JobQueue {
   return {
-    enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> =>
-      AbortablePromise.run<R>(async (signal) => {
-        const submission = queue.enqueue<R>(spec);
-        const onAbort = () => submission.abort(signal.reason);
-        if (signal.aborted) onAbort();
-        else signal.addEventListener('abort', onAbort, { once: true });
-        const payload = await submission;
-        const opId = fontsChangedBy(payload);
-        if (opId !== null) publisher.noteFontsChanged(opId);
-        return payload;
-      }),
+    acquire: (spec, take) => queue.acquire(spec, take), // no write: no font changes
+    enqueue: <R extends WorkerResultPayload>(spec: JobSpec): AbortablePromise<R> => {
+      const submission = queue.enqueue<R>(spec);
+      // Listened to, not awaited around: a step more would announce this write
+      // behind a signing the worker answered after it.
+      submission.then(
+        (payload) => {
+          const opId = fontsChangedBy(payload);
+          if (opId !== null) publisher.noteFontsChanged(opId);
+        },
+        () => undefined,
+      );
+      return submission;
+    },
   };
 }
 
