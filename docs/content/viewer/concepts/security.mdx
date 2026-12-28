@@ -185,6 +185,8 @@ untrusted:
   links. `javascript:` and `file:` links do nothing, and so does a link relative to the document,
   such as `/account`, which would otherwise open a page of your own app. Your own
   [`openUri`](../documents#open-links-your-own-way) gets the same four kinds and no other.
+- **Printing** happens only when the user asks for it. A PDF that prints itself as it opens can't,
+  unless [you let it](../documents#let-a-pdf-print-itself).
 - **Form submissions** never send anything by themselves. A form's submit button gives your code the
   answers, and you decide where they go. See
   [Get the answers when people submit](../features/forms-and-signatures#get-the-answers-when-people-submit).

@@ -78,11 +78,7 @@ export function createActionUi(ctx: ActionsContext, ports: Pick<ActionPorts, 'pa
       if (turnedOff.size > 0 && !platform.isReplaced('openUri')) return 'nobody';
       return platform.openUri(uri) ? 'opened' : 'refused';
     },
-    /**
-     * Show a script's message. An adapter gets every one and decides for itself. The viewer
-     * leaves out the ones nobody asked for: what a document says while it opens, as a page comes
-     * up, or around a save and a print, which is often a complaint about the PDF app.
-     */
+    /** Show a script's message. */
     alert(
       { message, icon, title }: { message: string; icon: number; title?: string },
       uiContext: ActionUiContext,
@@ -98,9 +94,6 @@ export function createActionUi(ctx: ActionsContext, ports: Pick<ActionPorts, 'pa
       }
       const platform = ctx.get(PlatformToken);
       if (turnedOff.size > 0 && !platform.isReplaced('alert')) return NOBODY;
-      if (uiContext.origin === 'lifecycle' || uiContext.phase === 'boot') {
-        return withheld('the user did nothing that asked for it');
-      }
       platform.alert(message, { title: title ?? null });
       return DONE;
     },

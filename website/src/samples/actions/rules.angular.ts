@@ -61,7 +61,7 @@ const STARTS: ReadonlyArray<{ label: string; context: ActionContext }> = [
     },
   },
 ];
-const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
+const RULES: readonly ActionPolicyDecision[] = ['allow', 'report', 'block'];
 
 /** What happened to the link, newest first. */
 @Injectable()
@@ -155,7 +155,7 @@ export class WebsiteRules {
       },
       // Websites open only on a click, as the page's example registers it.
       withActions({
-        policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'block' } },
+        policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'block' } },
       }),
     ),
   ],

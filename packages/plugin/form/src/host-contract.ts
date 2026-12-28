@@ -21,7 +21,11 @@ import type {
   PdfAnnotationEventKind,
   SubmitIntent,
 } from '@embedpdf/plugin-actions/contract';
-import type { FormCommitSinkResult, StartedBy } from '@embedpdf/plugin-actions/contract/host';
+import type {
+  FormCommitSinkResult,
+  FormFocusRules,
+  StartedBy,
+} from '@embedpdf/plugin-actions/contract/host';
 import type { FontCss } from '@embedpdf/plugin-fonts/contract';
 import type { AppearancePicture } from '@embedpdf/plugin-render/contract/host';
 
@@ -198,9 +202,10 @@ export interface FormHostCapability extends FormCapability {
   /**
    * `focus()` for a script (`field.setFocus()`): the focus and blur scripts of the boxes the
    * cursor moves between then count for what started it. `false` too for a document that opens
-   * once the app or the user chose a page: the view and the cursor stay.
+   * once the app or the user chose a page, and for a field out of view that `rules` keep there:
+   * the view and the cursor stay.
    */
-  focusForScript(field: FormFieldRef, startedBy: StartedBy): boolean;
+  focusForScript(field: FormFieldRef, startedBy: StartedBy, rules: FormFocusRules): boolean;
   /**
    * The text someone is typing in a field, before it's written (write/typing.ts): a keystroke
    * calls `draftText`, blur or Enter `commitDraftText` (the field's scripts run then), Escape

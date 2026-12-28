@@ -92,6 +92,8 @@ export interface StageHostCapability extends StageCapability {
    * app or the user chose a place, and one that runs while someone may be reading never.
    */
   mayMoveView(startedBy: StartedBy): boolean;
+  /** Whether a spot on a page (`rect`, in the page's units) is in view as a whole: revealing it moves nothing. */
+  isInView(page: PageRef, rect: Rect): boolean;
   /** This lens's identity — the stage plugin id; pointer samples are stamped with it. */
   getLensId(): string;
 }

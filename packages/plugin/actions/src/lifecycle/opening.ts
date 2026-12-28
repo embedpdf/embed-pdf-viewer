@@ -1,9 +1,10 @@
 /**
  * What a document does by itself as it opens: its opening actions, and its own scripts (the
- * catalog's name tree), which start with the first script that runs. That can be a script the user
- * started, so what the document's own scripts ask for never counts as the user's.
+ * catalog's name tree). Those start with its opening actions, or with the first script that runs
+ * before them. That can be a script the user started, so what the document's own scripts ask for
+ * never counts as the user's.
  */
-import type { ActionUiContext } from '../contract';
+import type { ActionOrigin, ActionUiContext } from '../contract';
 import type { HostActionContext, StartedBy } from '../host-contract';
 
 /** The context of everything a document does by itself as it opens. */
@@ -24,6 +25,6 @@ const OPENING_LATE: HostActionContext = { ...OPENING, view: 'stays' };
 export const ownScriptsStartedBy = (first: StartedBy): HostActionContext =>
   first.view === 'opening' || first.event?.type === 'page' ? OPENING : OPENING_LATE;
 
-/** Whether the user started the script that asks: not the document's own, not a page or a hover. */
-export const askedByUser = ({ origin, phase }: ActionUiContext): boolean =>
-  origin === 'user' && phase !== 'boot';
+/** The origin the rules read for what a script asks: the document's own scripts never count as the user's. */
+export const originOfRequest = ({ origin, phase }: ActionUiContext): ActionOrigin =>
+  phase === 'boot' ? 'lifecycle' : origin;

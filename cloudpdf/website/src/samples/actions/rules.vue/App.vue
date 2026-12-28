@@ -12,7 +12,7 @@ const engine = cloudEngine();
 // Websites open only on a click, as the page's example registers it.
 const plugins = [
   actionsPlugin({
-    policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'block' } },
+    policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'block' } },
   }),
 ];
 

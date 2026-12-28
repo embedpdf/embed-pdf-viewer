@@ -1,8 +1,9 @@
 /**
  * Script world building (a page-scoped prefetch: the form as the user sees it
- * plus the annotations of the page the action runs on) and the event bridge between
- * two standards: the /AA keys are ISO 32000-2 Table 200; the event names
- * live in the JavaScript API layer (ISO 21757-1, Acrobat).
+ * plus the annotations of the page the action runs on and of the page that
+ * shows) and the event bridge between two standards: the /AA keys are ISO
+ * 32000-2 Table 200; the event names live in the JavaScript API layer (ISO
+ * 21757-1, Acrobat).
  */
 import { scriptFieldsFromSnapshot } from '@embedpdf/core-acrojs';
 import type {
@@ -12,12 +13,15 @@ import type {
   ScriptWorldInput,
 } from '@embedpdf/core-acrojs';
 import { pdfRectOf, rgbOf, toPageRef } from '@embedpdf/engine-core/runtime';
-import type { FormSnapshot, PageObjectNumber } from '@embedpdf/engine-core/runtime';
+import type { FormSnapshot, PageObjectNumber, PageRef } from '@embedpdf/engine-core/runtime';
 
 import type { ActionContext } from '../contract';
 import type { ActionsContext, ActionsServices } from '../services';
 
-export function createScriptWorld(ctx: ActionsContext, { form }: Pick<ActionsServices, 'form'>) {
+export function createScriptWorld(
+  ctx: ActionsContext,
+  { form, shownPage }: Pick<ActionsServices, 'form' | 'shownPage'>,
+) {
   // Acrobat's JavaScript keeps colors as color arrays, so they convert here, at its edge.
   const engineColorToArray = (color: string | null | undefined): ScriptColorArray => {
     if (!color) return ['T'];
@@ -25,65 +29,81 @@ export function createScriptWorld(ctx: ActionsContext, { form }: Pick<ActionsSer
     return ['RGB', r / 255, g / 255, b / 255];
   };
 
+  const pageIndexOf = (page: PageRef): number => ctx.getPage(page)?.index ?? 0;
+
+  /** A page's annotations, as a script reads them. */
+  const annotsOf = async (page: PageRef): Promise<ScriptAnnotInput[]> => {
+    const layout = ctx.getPage(page);
+    const pageIndex = pageIndexOf(page);
+    const { annotations } = await ctx.doc.page(page).annotations.list();
+    return (
+      annotations
+        // Script-addressable = everything except links and widgets (they are
+        // Link and Field objects in Acrobat and separate planes here).
+        .filter(
+          (annotation) => annotation.subtype !== 'link' && !annotation.subtype.startsWith('widget'),
+        )
+        .map((annotation) => {
+          // Acrobat's JavaScript keeps an annotation's rect in the file's
+          // numbers, [x_ll, y_ll, x_ur, y_ur], so it converts here, at its edge.
+          const inFile = layout ? pdfRectOf(annotation.rect, layout.pdfCropBox) : null;
+          const styled = annotation as unknown as {
+            color?: string;
+            interiorColor?: string | null;
+            opacity?: number;
+            strokeWidth?: number;
+            borderStyle?: string;
+            dashArray?: number[];
+          };
+          return {
+            ref: annotation.ref,
+            name: annotation.nm ?? '',
+            subtype: annotation.subtype,
+            page: pageIndex,
+            rect: (inFile
+              ? [inFile.left, inFile.bottom, inFile.right, inFile.top]
+              : [0, 0, 0, 0]) as [number, number, number, number],
+            contents: annotation.contents ?? '',
+            author: annotation.author ?? '',
+            subject: annotation.subject ?? '',
+            strokeColor: engineColorToArray(styled.color),
+            fillColor: engineColorToArray(styled.interiorColor),
+            opacity: styled.opacity ?? 1,
+            width: styled.strokeWidth ?? 1,
+            borderStyle: styled.borderStyle === 'dashed' ? ('D' as const) : ('S' as const),
+            dash: styled.dashArray ?? [],
+            hidden: annotation.hidden,
+            print: annotation.print,
+            readOnly: annotation.readOnly,
+            locked: annotation.locked,
+            noView: annotation.noView,
+            toggleNoView: annotation.toggleNoView,
+            opaqueBody: annotation.subtype === 'stamp',
+          };
+        })
+    );
+  };
+
   const scriptWorldFor = async (
     pageObjectNumber: PageObjectNumber,
   ): Promise<{ snapshot: FormSnapshot; world: Omit<ScriptWorldInput, 'event'> }> => {
     const page = toPageRef(pageObjectNumber);
     const snapshot = await form.read();
-    const layout = ctx.getPage(page);
-    const pageIndex = Math.max(0, layout?.index ?? -1);
-    const { annotations } = await ctx.doc.page(page).annotations.list();
-    const annots: ScriptAnnotInput[] = annotations
-      // Script-addressable = everything except links and widgets (they are
-      // Link and Field objects in Acrobat and separate planes here).
-      .filter(
-        (annotation) => annotation.subtype !== 'link' && !annotation.subtype.startsWith('widget'),
-      )
-      .map((annotation) => {
-        // Acrobat's JavaScript keeps an annotation's rect in the file's
-        // numbers, [x_ll, y_ll, x_ur, y_ur], so it converts here, at its edge.
-        const inFile = layout ? pdfRectOf(annotation.rect, layout.pdfCropBox) : null;
-        const styled = annotation as unknown as {
-          color?: string;
-          interiorColor?: string | null;
-          opacity?: number;
-          strokeWidth?: number;
-          borderStyle?: string;
-          dashArray?: number[];
-        };
-        return {
-          ref: annotation.ref,
-          name: annotation.nm ?? '',
-          subtype: annotation.subtype,
-          page: pageIndex,
-          rect: (inFile
-            ? [inFile.left, inFile.bottom, inFile.right, inFile.top]
-            : [0, 0, 0, 0]) as [number, number, number, number],
-          contents: annotation.contents ?? '',
-          author: annotation.author ?? '',
-          subject: annotation.subject ?? '',
-          strokeColor: engineColorToArray(styled.color),
-          fillColor: engineColorToArray(styled.interiorColor),
-          opacity: styled.opacity ?? 1,
-          width: styled.strokeWidth ?? 1,
-          borderStyle: styled.borderStyle === 'dashed' ? ('D' as const) : ('S' as const),
-          dash: styled.dashArray ?? [],
-          hidden: annotation.hidden,
-          print: annotation.print,
-          readOnly: annotation.readOnly,
-          locked: annotation.locked,
-          noView: annotation.noView,
-          toggleNoView: annotation.toggleNoView,
-          opaqueBody: annotation.subtype === 'stamp',
-        };
-      });
+    // The page the script belongs to, and the one it reads as `this.pageNum`: the page that shows
+    // now. The view can move on while the annotations are read.
+    const shown = shownPage.ref();
+    const pages = shown && shown.objectNumber !== pageObjectNumber ? [page, shown] : [page];
+    const pageNumber = pageIndexOf(shown ?? page);
+    const annotPages = pages.map(pageIndexOf);
+    const annots = await Promise.all(pages.map(annotsOf));
     return {
       snapshot,
       world: {
-        fields: scriptFieldsFromSnapshot(snapshot),
-        annots,
-        annotPages: [pageIndex],
-        annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= 1,
+        fields: scriptFieldsFromSnapshot(snapshot, ctx.document()?.pages),
+        annots: annots.flat(),
+        annotPages,
+        annotsCoverDocument: (ctx.document()?.pageCount ?? 0) <= pages.length,
+        pageNumber,
       },
     };
   };

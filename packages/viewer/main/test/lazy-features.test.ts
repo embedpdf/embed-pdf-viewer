@@ -91,7 +91,18 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8">
 <div id="viewer"></div>
 <script type="module">
   import EmbedPDF from '/embedpdf.js';
-  window.element = EmbedPDF.init({ target: '#viewer', src: '/sample.pdf', theme: 'light' });
+  window.element = EmbedPDF.init({
+    target: '#viewer',
+    src: '/sample.pdf',
+    theme: 'light',
+    onReady: (viewer) => {
+      viewer.documents.onOpened(({ documentId }) => {
+        viewer.forDocument(documentId).get('actions').onOpenSequenceCompleted(() => {
+          window.startedUp = true;
+        });
+      });
+    },
+  });
   // When the document first shows: the frame its page count appears in.
   const watch = () => {
     if (/1 \\/ \\d+/.test(window.element.shadowRoot?.textContent ?? '')) {
@@ -107,6 +118,8 @@ declare global {
     // The same shape the other viewer tests give it.
     element: HTMLElement & Record<string, unknown> & { viewer: any; config: any };
     shownAt?: number;
+    /** Set once the document's start-up scripts and opening actions ran. */
+    startedUp?: boolean;
   }
 }
 
@@ -172,6 +185,9 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))("a feature's code", () =
   });
 
   it('opens without fetching anything once fetched', async () => {
+    // The document has start-up scripts, which bring in the script engine: no feature's code.
+    await tab.waitForFunction(() => window.startedUp);
+    await tab.waitForTimeout(500);
     const before = scripts.length;
     for (const { open } of FEATURES) {
       if (!open) continue;

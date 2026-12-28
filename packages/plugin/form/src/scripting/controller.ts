@@ -223,7 +223,10 @@ export class FormScriptingController {
     await this.options.transaction((txn) =>
       txn.run(
         '',
-        { fields: scriptFieldsFromSnapshot(form), event: { kind: 'name-tree-boot' } },
+        {
+          fields: scriptFieldsFromSnapshot(form, this.options.document()?.pages),
+          event: { kind: 'name-tree-boot' },
+        },
         budget,
       ),
     );
@@ -274,7 +277,7 @@ export class FormScriptingController {
     // The scripts know the field by its own ref, whichever ref asked for it.
     const ref = target.ref;
 
-    const original = scriptFieldsFromSnapshot(snapshot);
+    const original = scriptFieldsFromSnapshot(snapshot, this.options.document()?.pages);
     const overlay: Overlay = {
       original,
       fields: cloneFields(original),
@@ -301,8 +304,8 @@ export class FormScriptingController {
     }
 
     const meta = this.options.document();
-    // Document/identity/environment are host-owned now; the world carries the
-    // per-field current page for `this.pageNum`.
+    // The document, the identity and the environment are the realm's. Without a Stage that shows
+    // a page, `this.pageNum` is the field's.
     const pageNumber = pageNumberFor(meta, target);
     const budget = this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET;
     const { uiEffects, diagnostics, consume, run } = passesOf(txn, budget);
@@ -621,7 +624,7 @@ export class FormScriptingController {
     const target = snapshotField(snapshot, asked);
     if (!target) return failed(scriptError(`Form field '${refKey(asked)}' no longer exists`));
     const ref = target.ref;
-    const fields = scriptFieldsFromSnapshot(snapshot);
+    const fields = scriptFieldsFromSnapshot(snapshot, this.options.document()?.pages);
     const held = fieldByRef(fields, ref);
     if (!held) return failed(scriptError(`Form field '${refKey(ref)}' has no script view`));
 

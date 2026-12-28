@@ -128,6 +128,25 @@ describe('AcroJS prelude', () => {
     expect(out.diagnostics).toEqual([]);
   });
 
+  it("gives a field's page as a number, or each widget's when it has more than one", () => {
+    const vm = createVm();
+    const output = vm.__acrojsRun(
+      `var page = function (name) { return JSON.stringify(this.getField(name).page); };
+       event.value = [page('one'), page('two'), page('none'), String(page('unknown'))].join(' ');`,
+      input(
+        [
+          field('one', '', { pages: [3] }),
+          field('two', '', { pages: [0, 2] }),
+          field('none', '', { pages: [] }),
+          field('unknown', ''),
+        ],
+        { kind: 'widget-activate' },
+      ),
+    );
+    expect(output.error).toBeUndefined();
+    expect(output.event.value).toBe('3 [0,2] -1 undefined');
+  });
+
   it('uses only the injected identity, clock and timezone for dynamic text', () => {
     const vm = createVm();
     const out = plain(

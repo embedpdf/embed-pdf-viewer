@@ -65,7 +65,7 @@ export function createDispatcher(
   { runDocumentEventOp }: Pick<ActionsDocumentEvents, 'runDocumentEventOp'>,
 ) {
   const { executed, reportDiagnostic } = services.events;
-  const { decisionFor } = services.policy;
+  const { decisionFor, lets } = services.policy;
   const { allowsPrint } = services.authority;
   const { enqueue, budget } = services.queue;
   const { readDocumentActions, DOC_EVENT_TREES } = services.catalog;
@@ -105,7 +105,7 @@ export function createDispatcher(
   const canExecute = (tree: PdfActionTree, actionContext: ActionContext): boolean => {
     if (tree.incomplete || !tree.root) return false;
     const decision = decisionFor(tree.root, actionContext.origin);
-    return decision === 'allow' || decision === 'adapter';
+    return decision !== 'never' && decision !== 'unsupported' && lets(decision);
   };
 
   const runSteps = async (

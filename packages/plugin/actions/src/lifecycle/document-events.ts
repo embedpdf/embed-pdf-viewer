@@ -21,12 +21,13 @@ import type { DispatchCore } from '../dispatch/core';
 import { foldSteps } from '../dispatch/fold';
 import type { ActionsServices } from '../services';
 import type { ActionsOpenSequence } from './open-sequence';
-import { askedByUser } from './opening';
+import { originOfRequest } from './opening';
 
 export function createDocumentEvents(
   services: Pick<
     ActionsServices,
     | 'events'
+    | 'policy'
     | 'catalog'
     | 'queue'
     | 'ui'
@@ -41,6 +42,7 @@ export function createDocumentEvents(
   { runAndEmit }: DispatchCore,
 ) {
   const { reportDiagnostic } = services.events;
+  const { permits } = services.policy;
   const { readDocumentActions, DOC_EVENT_TREES } = services.catalog;
   const { enqueue, budget } = services.queue;
   const { ui } = services;
@@ -95,14 +97,16 @@ export function createDocumentEvents(
    * (including `runDocumentVerb('print')`'s body) a nested request is
    * suppressed with `reentrant-print`.
    *
-   * With the kernel's print, a user's request starts `documents.print()` and
+   * With the kernel's print, a request starts `documents.print()` and
    * returns: the kernel runs /WP and /DP around the dialog through this
    * plugin's `aroundPrint` wrap, a `runDocumentVerb('print')` that waits for
-   * the current queue operation, so it is never awaited here. Only what the
-   * user asked for opens the dialog.
+   * the current queue operation, so it is never awaited here. The runner
+   * applied the `print` rule to the verb; a script's request (`uiContext`)
+   * meets it here.
    *
    * Without a printer: /WP → the UI adapter's `print` exactly once → /DP,
-   * with the latch reset in `finally`. An adapter throw skips /DP (the latch
+   * with the latch reset in `finally`. The adapter gets every script's
+   * request and decides for itself. An adapter throw skips /DP (the latch
    * still resets). /DP fires when the adapter call returns, since a browser
    * cannot observe dialog completion.
    */
@@ -123,9 +127,8 @@ export function createDocumentEvents(
       return { status: 'blocked', detail: 'doc.print is not allowed' };
     }
     if (documentPrint.available()) {
-      if (uiContext && !askedByUser(uiContext)) {
-        diagnose({ code: 'blocked', message: 'print: only a request of the user prints' });
-        return { status: 'blocked', detail: 'the user did nothing that asked for it' };
+      if (uiContext && !permits('print', originOfRequest(uiContext), diagnose)) {
+        return { status: 'blocked' };
       }
       documentPrint.start().catch((error: unknown) =>
         diagnose({

@@ -47,7 +47,7 @@
       },
     },
   ];
-  const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
+  const RULES: readonly ActionPolicyDecision[] = ['allow', 'report', 'block'];
 
   let { log, note }: { log: string[]; note: (line: string) => void } = $props();
 

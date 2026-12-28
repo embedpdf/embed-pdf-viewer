@@ -1,13 +1,16 @@
 /**
  * The surface door: the one place a script's result reaches the user and the
- * diagnostics. Print
- * and submitForm effects from the actions plane never reach it (the
- * JavaScript executor extracts them and routes them through
- * `firePrintThroughAdapter` and `performSubmit` after the transaction, since
- * the /WP and /DP wrap and the post-commit dataset must run outside the host
- * transaction). Such effects here come from the form pipeline's K/V/C/F path;
- * a print goes to the kernel's print when the host gave a printer.
+ * diagnostics. Each request follows the rule of its kind (`policy`), as an
+ * action of the document that asks the same does. The app's deprecated UI
+ * adapter gets every request and decides for itself. Print and submitForm
+ * effects from the actions plane never reach this door (the JavaScript
+ * executor extracts them and routes them through `firePrintThroughAdapter`
+ * and `performSubmit` after the transaction, since the /WP and /DP wrap and
+ * the post-commit dataset must run outside the host transaction). Such effects
+ * here come from the form pipeline's K/V/C/F path; a print goes to the
+ * kernel's print when the host gave a printer.
  */
+import type { ActionDiagnostic } from '../contract';
 import type {
   ActionsHostCapability,
   ScriptCommitSurface,
@@ -15,7 +18,7 @@ import type {
   ScriptSurfaceResult,
   StartedBy,
 } from '../host-contract';
-import { askedByUser, ownScriptsStartedBy } from '../lifecycle/opening';
+import { ownScriptsStartedBy } from '../lifecycle/opening';
 import type { ActionsServices } from '../services';
 import { intentOfSubmitEffect } from '../submit/intent';
 import type { ActionsSubmit } from '../submit/perform';
@@ -23,18 +26,22 @@ import type { ActionsSubmit } from '../submit/perform';
 export function createScriptSurface(
   services: Pick<
     ActionsServices,
-    'events' | 'ports' | 'ui' | 'authority' | 'documentPrint' | 'printLatch'
+    'events' | 'policy' | 'ports' | 'ui' | 'authority' | 'documentPrint' | 'printLatch'
   >,
   { performSubmit }: ActionsSubmit,
 ) {
   const { reportDiagnostic, scriptDiagnosticReported, scriptFailed } = services.events;
   const ports = services.ports.slots;
-  const { ui } = services;
+  const { policy, ui } = services;
   const { allowsPrint } = services.authority;
   const { documentPrint } = services;
   const printLatch = services.printLatch;
 
-  const surfaceScriptResult = (result: ScriptSurfaceResult): void => {
+  /** `report` takes the diagnostics, for a script whose run has a result that lists them. */
+  const surfaceScriptResult = (
+    result: ScriptSurfaceResult,
+    report?: (diagnostic: ActionDiagnostic) => void,
+  ): void => {
     const { origin, event, view } = result;
     const uiContext = { origin, phase: result.phase };
     const source = result.source ?? null;
@@ -43,11 +50,12 @@ export function createScriptSurface(
       result.phase === 'boot'
         ? ownScriptsStartedBy(result)
         : { origin, source: result.source, event, view };
+    const diagnose =
+      report ??
+      ((diagnostic: ActionDiagnostic): void =>
+        reportDiagnostic(diagnostic, { action: 'javascript', source }));
     const nobody = (effect: 'alert' | 'goToPage' | 'print'): void =>
-      reportDiagnostic(
-        { code: 'no-adapter', message: `script ${effect}: nobody takes it` },
-        { action: 'javascript', source },
-      );
+      diagnose({ code: 'no-adapter', message: `script ${effect}: nobody takes it` });
     for (const effect of result.uiEffects) {
       // A detached realm has no document surface: the document it scripted
       // is not displayed, and this door's print, goto and submit act on this
@@ -71,7 +79,7 @@ export function createScriptSurface(
             source: startedBy.source ?? { kind: 'api' },
             event: startedBy.event ?? { type: 'activate' },
           },
-          (diagnostic) => reportDiagnostic(diagnostic, { action: 'javascript', source }),
+          diagnose,
         );
         continue;
       }
@@ -94,33 +102,31 @@ export function createScriptSurface(
         });
         continue;
       }
-      // With the kernel's print, a print the user asked for prints the document, and the kernel
-      // runs /WP and /DP around it.
+      // The kernel's print runs /WP and /DP around it.
       if (effect.type === 'print' && documentPrint.available()) {
-        if (!askedByUser(uiContext)) {
-          scriptDiagnosticReported.emit({
-            code: 'ui-effect-suppressed',
-            message: 'script print request withheld: the user did nothing that asked for it',
-          });
-          continue;
-        }
+        if (!policy.permits('print', startedBy.origin, diagnose)) continue;
         documentPrint.start().catch((error: unknown) =>
-          reportDiagnostic(
-            {
-              code: 'trigger-failed',
-              message: `print: ${error instanceof Error ? error.message : String(error)}`,
-            },
-            { action: 'javascript', source },
-          ),
+          diagnose({
+            code: 'trigger-failed',
+            message: `print: ${error instanceof Error ? error.message : String(error)}`,
+          }),
         );
         continue;
       }
-      // The cursor into a field is the form plugin's, not the app's UI.
+      // The cursor into a field is the form plugin's, not the app's UI. A field that isn't in
+      // view takes the view with it, which is going to a page.
       if (effect.type === 'focusField') {
-        if (!ports.formFocus?.(effect.field, startedBy)) {
+        let stoppedByRule = false;
+        const mayMoveView = (): boolean => {
+          const may = policy.permits('goto', startedBy.origin, diagnose);
+          stoppedByRule = !may;
+          return may;
+        };
+        const moved = ports.formFocus?.(effect.field, startedBy, { mayMoveView }) ?? false;
+        if (!moved && !stoppedByRule) {
           scriptDiagnosticReported.emit({
             code: 'ui-effect-suppressed',
-            message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen, or someone is already reading`,
+            message: `script setFocus on "${effect.field}" withheld: no such field to fill in on screen, or the view must stay where it is`,
           });
         }
         continue;
@@ -131,6 +137,9 @@ export function createScriptSurface(
         else nobody('print');
         continue;
       }
+      const [rule, handler] =
+        effect.type === 'alert' ? (['alert', 'alert'] as const) : (['goto', 'goToPage'] as const);
+      if (!ui.adapterWith(handler) && !policy.permits(rule, startedBy.origin, diagnose)) continue;
       const outcome =
         effect.type === 'alert'
           ? ui.alert(effect, uiContext)

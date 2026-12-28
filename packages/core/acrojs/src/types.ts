@@ -29,6 +29,11 @@ export interface ScriptFieldInput {
   options?: ScriptFieldOption[];
   /** A checkbox's or radio group's widget export values, in widget order (Acrobat `exportValues`). */
   exportValues?: string[];
+  /**
+   * The zero-based page of each of its widgets, in widget order, and `-1` for one on no page
+   * (Acrobat `page`). Absent when the host doesn't say.
+   */
+  pages?: number[];
 }
 
 export interface ScriptIdentity {

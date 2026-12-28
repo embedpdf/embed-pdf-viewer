@@ -260,8 +260,12 @@ export interface ActionStepResult {
 export interface ActionTriggerResult {
   /** `'cancelled'`: the caller's signal fired before or while the trigger ran. */
   readonly status: 'executed' | 'partial' | 'inert' | 'refused' | 'cancelled';
+  /**
+   * One per tree that ran. The document's start-up scripts run together and have none: what
+   * became of them is in `status`, and why in `diagnostics`.
+   */
   readonly steps: ActionStepResult[];
-  /** Trigger-level diagnostics (disabled family, resolution failure);
+  /** Trigger-level diagnostics (disabled family, resolution failure, start-up scripts);
    *  per-node diagnostics live inside each step's `result`. */
   readonly diagnostics: ActionDiagnostic[];
 }
@@ -306,30 +310,55 @@ export interface ScriptFailedEvent {
 
 // ── policy ─────────────────────────────────────────────────────────────────
 
-/** The decision per type and origin. `allow` executes; `adapter` hands it to
- *  who takes it outside the document (a website to the viewer's `openUri` or
- *  a new tab, a print to the viewer's print, a submit to the form's
- *  `onSubmitted`); `report` records a blocked node without executing; `block`
- *  refuses. The `launch`,
- *  `goto-remote`, `goto-embedded` and media types are fixed `'never'` and
- *  not configurable. */
+/**
+ * What a rule decides. `'allow'` lets it happen: the viewer goes to the page, prints, shows the
+ * message, opens the website, or gives the form's `onSubmitted` the answers. `'report'` stops it
+ * and says so in `onDiagnosticReported`. `'block'` stops it quietly. `'adapter'` means the same
+ * as `'allow'` and goes in 4.0: write `'allow'`.
+ */
 export type ActionPolicyDecision = 'allow' | 'adapter' | 'report' | 'block';
 export type ActionPolicyRow = Readonly<Record<ActionOrigin, ActionPolicyDecision>>;
 
+/**
+ * The rules, one row per kind of thing a document can do, each with a decision per origin.
+ *
+ * What a document asks of the viewer (`goto`, `print`, `submit-form`, `alert`) follows its row
+ * whoever asks: an action of the document or one of its scripts. What a script changes in the
+ * document itself, such as a field it resets or hides, belongs to running the script and follows
+ * `javascript`, so a script's changes happen together or not at all.
+ *
+ * Starting a program, opening another file and playing media never happen, and a script never
+ * opens a website; no rule changes that.
+ */
 export interface ActionPolicy {
+  /**
+   * Going to a page or a destination, also from a script: `this.pageNum = n`, or a
+   * `field.setFocus()` on a field that isn't in view.
+   */
   readonly goto: ActionPolicyRow;
+  /** The next, previous, first and last page. */
   readonly named: ActionPolicyRow;
+  /** Showing or hiding form fields and annotations. */
   readonly hide: ActionPolicyRow;
   readonly 'reset-form': ActionPolicyRow;
+  /**
+   * Running a script of the document. `lifecycle` includes its start-up scripts: stopped, they
+   * change nothing and ask for nothing, and other scripts can still use the functions they
+   * define. The scripts that check, calculate and format form fields run whatever this says, or
+   * a form would show wrong totals; `javascript.enabled` turns those off with the rest.
+   */
   readonly javascript: ActionPolicyRow;
+  /** Opening a website. */
   readonly uri: ActionPolicyRow;
-  /** The Named `Print` verb, owned by policy and the viewer's print, never the
-   *  stage. (An Acrobat-compatible extension: ISO 32000-2 Table 215 defines
-   *  only the four page verbs; an unrecognized name "shall take no action".) */
+  /**
+   * Printing the document: the Named `Print` action and a script's `print()`. (ISO 32000-2
+   * Table 215 defines only the four page verbs; `Print` is how Acrobat extends them.)
+   */
   readonly print: ActionPolicyRow;
-  /** SubmitForm: `'adapter'` fires the form's `onSubmitted`. Default: user
-   *  origin only; hover and lifecycle submits stay blocked. */
+  /** Submitting the form: the SubmitForm action and a script's `submitForm()`. */
   readonly 'submit-form': ActionPolicyRow;
+  /** Showing a script's message (`app.alert()`). */
+  readonly alert: ActionPolicyRow;
 }
 
 /** Who scripts think the user is: fields over the document's user, or a function that returns them. */
@@ -354,11 +383,11 @@ export interface ActionsSettings {
     readonly annotation: boolean;
   };
   /**
-   * When the document's opening actions run (the open destination, then the
-   * catalog /OpenAction, then the first page's /O). `'auto'` runs them once,
-   * when the Stage first shows a page of the document; without a Stage, at the
-   * first click on an action. `'headless'` runs them as the document opens,
-   * for an app without a Stage. `'off'` never runs them. The page they ask
+   * When the document's opening actions run (the page it opens on, its
+   * start-up scripts, the catalog /OpenAction, then the first page's /O).
+   * `'auto'` runs them once, when the Stage first shows a page of the
+   * document; without a Stage, at the first click on an action. `'headless'`
+   * runs them as the document opens, for an app without a Stage. `'off'` never runs them. The page they ask
    * for is left alone when your app or the user already chose one.
    */
   readonly openSequence: 'auto' | 'headless' | 'off';
@@ -379,10 +408,12 @@ export const ACTIONS_DEFAULTS: ActionsSettings = {
     'reset-form': { user: 'allow', hover: 'allow', lifecycle: 'allow' },
     javascript: { user: 'allow', hover: 'allow', lifecycle: 'allow' },
     // No tab opens by itself: only a real click opens one.
-    uri: { user: 'adapter', hover: 'report', lifecycle: 'report' },
-    print: { user: 'adapter', hover: 'block', lifecycle: 'block' },
+    uri: { user: 'allow', hover: 'report', lifecycle: 'report' },
+    print: { user: 'allow', hover: 'block', lifecycle: 'block' },
     // The app hears of a submit only on a click.
-    'submit-form': { user: 'adapter', hover: 'block', lifecycle: 'block' },
+    'submit-form': { user: 'allow', hover: 'block', lifecycle: 'block' },
+    // What a document says by itself is often a complaint about the PDF app.
+    alert: { user: 'allow', hover: 'allow', lifecycle: 'report' },
   },
   triggers: { document: true, page: true, annotation: true },
   openSequence: 'auto',
@@ -437,11 +468,11 @@ export type ActionExecutor = (
 ) => Promise<ActionExecutorResult> | ActionExecutorResult;
 
 /** The origin and phase every script-produced UI request carries. An adapter
- *  receives every request and decides for itself; the viewer's own way leaves
- *  out the messages nobody asked for (origin `'lifecycle'`, phase `'boot'`). */
+ *  receives every request and decides for itself; the policy decides for the
+ *  viewer's own way, where phase `'boot'` counts as `'lifecycle'`. */
 export interface ActionUiContext {
   readonly origin: ActionOrigin;
-  /** Script-model axis: `'boot'` = name-tree/document-open boot scripts. */
+  /** `'boot'`: the document's start-up scripts, whatever started them. */
   readonly phase: 'boot' | 'user';
 }
 

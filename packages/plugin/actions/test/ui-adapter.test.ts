@@ -9,7 +9,14 @@ import type { ScriptDiagnostic } from '@embedpdf/core-acrojs';
 import type { PdfActionTree } from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ActionContext, ActionOrigin, ActionUiAdapter } from '../src/contract';
+import type {
+  ActionContext,
+  ActionOrigin,
+  ActionPolicy,
+  ActionPolicyDecision,
+  ActionsConfig,
+  ActionUiAdapter,
+} from '../src/contract';
 import { createActionsController } from '../src/controller';
 import type { PageNavigator, StartedBy } from '../src/host-contract';
 import { createActionsTestContext } from './helpers/context';
@@ -35,7 +42,10 @@ const ALLOWED = /^(https?|mailto|tel):/;
  * The platform of a viewer whose app gave its own functions, or none; `opened` and `shown` name
  * who got an address or a message.
  */
-function harness({ replaced = false }: { replaced?: boolean } = {}) {
+function harness({
+  replaced = false,
+  config,
+}: { replaced?: boolean; config?: ActionsConfig } = {}) {
   const opened: string[] = [];
   const shown: string[] = [];
   const viewer = { replaced };
@@ -53,11 +63,11 @@ function harness({ replaced = false }: { replaced?: boolean } = {}) {
     alert: (message, { title }) => void shown.push(`${who()} ${title ?? '-'}: ${message}`),
     isReplaced: () => viewer.replaced,
   };
-  const ctx = createActionsTestContext({
-    id: 'actions',
-    capabilities: [[PlatformToken, platform]],
-  });
-  const actions = ctx.connect(createActionsController(ctx));
+  const ctx = createActionsTestContext(
+    { id: 'actions', capabilities: [[PlatformToken, platform]] },
+    config,
+  );
+  const actions = ctx.connect(createActionsController(ctx, config));
   const withheld: ScriptDiagnostic[] = [];
   actions.onScriptDiagnosticReported((diagnostic) => withheld.push(diagnostic));
   const problems: string[] = [];
@@ -77,7 +87,8 @@ function harness({ replaced = false }: { replaced?: boolean } = {}) {
   const surface = (
     effect:
       | { type: 'alert'; message: string; title?: string }
-      | { type: 'goToPage'; pageIndex: number },
+      | { type: 'goToPage'; pageIndex: number }
+      | { type: 'focusField'; field: string },
     {
       origin = 'user',
       phase = 'user',
@@ -199,12 +210,22 @@ describe('a message of the PDF', () => {
   it('is left out when nobody asked for it, and says so', () => {
     for (const replaced of [false, true]) {
       for (const when of UNASKED) {
-        const { shown, withheld, problems, surface } = harness({ replaced });
+        const { shown, problems, surface } = harness({ replaced });
         surface(HELLO, when);
         expect(shown).toEqual([]);
-        expect(withheld.map(({ code }) => code)).toEqual(['ui-effect-suppressed']);
-        expect(problems).toEqual([]);
+        expect(problems).toEqual(['blocked']);
       }
+    }
+  });
+
+  it('shows though nobody asked for it, when the rules allow that', () => {
+    for (const when of UNASKED) {
+      const { shown, problems, surface } = harness({
+        config: { policy: { alert: { lifecycle: 'allow' } } },
+      });
+      surface(HELLO, when);
+      expect(shown).toEqual(['browser Form: Hello']);
+      expect(problems).toEqual([]);
     }
   });
 
@@ -275,6 +296,88 @@ describe('a page a script goes to', () => {
     surface(PAGE);
     expect(goToPage).toHaveBeenCalledTimes(1);
     expect(went).toEqual([]);
+  });
+});
+
+describe('the rule for what a script asks', () => {
+  const ROWS = [
+    ['alert', 'a message', { type: 'alert', message: 'Hello' }],
+    ['goto', 'another page', { type: 'goToPage', pageIndex: 2 }],
+  ] as const satisfies ReadonlyArray<
+    readonly [keyof ActionPolicy, string, Parameters<ReturnType<typeof harness>['surface']>[0]]
+  >;
+  /** One rule for every origin. */
+  const always = (kind: keyof ActionPolicy, decision: ActionPolicyDecision): ActionsConfig => ({
+    policy: { [kind]: { user: decision, hover: decision, lifecycle: decision } },
+  });
+  /** Asks once per origin; answers what happened and what was said about it. */
+  const ask = (config: ActionsConfig, effect: (typeof ROWS)[number][2]) => {
+    const { actions, shown, problems, withheld, surface } = harness({ config });
+    const went: number[] = [];
+    actions.registerPageNavigator((pageIndex) => went.push(pageIndex) > 0);
+    for (const origin of ['user', 'hover', 'lifecycle'] as const) surface(effect, { origin });
+    return { happened: shown.length + went.length, problems, withheld };
+  };
+
+  it.each(ROWS)("'%s' decides for %s, for every origin", (kind, _what, effect) => {
+    for (const decision of ['allow', 'adapter'] as const) {
+      expect(ask(always(kind, decision), effect)).toMatchObject({ happened: 3, problems: [] });
+    }
+    // `report` says that it stopped something, `block` stops it quietly.
+    const said = ['blocked', 'blocked', 'blocked'];
+    expect(ask(always(kind, 'report'), effect)).toMatchObject({ happened: 0, problems: said });
+    expect(ask(always(kind, 'block'), effect)).toMatchObject({
+      happened: 0,
+      problems: [],
+      withheld: [],
+    });
+  });
+
+  it('a change applies to the next request', () => {
+    const { actions, shown, surface } = harness();
+    actions.updateSettings({ policy: { alert: { user: 'block' } } });
+    surface({ type: 'alert', message: 'One' });
+    actions.updateSettings({ policy: { alert: { user: 'allow' } } });
+    surface({ type: 'alert', message: 'Two' });
+    expect(shown).toEqual(['browser -: Two']);
+  });
+
+  describe("'goto' says whether the cursor may take the view with it", () => {
+    /** A script puts the cursor in a field; the form asks whether it may move the view for it. */
+    const focus = (decision: ActionPolicyDecision, inView: boolean) => {
+      const { actions, problems, withheld, surface } = harness({
+        config: always('goto', decision),
+      });
+      const taken: boolean[] = [];
+      actions.registerFormFocus((_field, _startedBy, { mayMoveView }) => {
+        taken.push(inView || mayMoveView());
+        return taken.at(-1)!;
+      });
+      surface({ type: 'focusField', field: 'email' });
+      return { taken: taken[0], problems, withheld: withheld.map(({ code }) => code) };
+    };
+
+    it('and says that it stopped one as it says that of any page move', () => {
+      expect(focus('allow', false)).toEqual({ taken: true, problems: [], withheld: [] });
+      expect(focus('report', false)).toEqual({ taken: false, problems: ['blocked'], withheld: [] });
+      expect(focus('block', false)).toEqual({ taken: false, problems: [], withheld: [] });
+    });
+
+    it('but not for a field in view, which moves nothing', () => {
+      expect(focus('report', true)).toEqual({ taken: true, problems: [], withheld: [] });
+    });
+  });
+
+  it("leaves the document's handler alone: it gets every request and decides itself", () => {
+    const { actions, surface } = harness({
+      config: { policy: { alert: { user: 'block' }, goto: { user: 'block' } } },
+    });
+    const adapter = { alert: vi.fn(), goToPage: vi.fn() };
+    actions.setUiAdapter(adapter);
+    surface({ type: 'alert', message: 'Hello' });
+    surface({ type: 'goToPage', pageIndex: 2 });
+    expect(adapter.alert).toHaveBeenCalledTimes(1);
+    expect(adapter.goToPage).toHaveBeenCalledTimes(1);
   });
 });
 

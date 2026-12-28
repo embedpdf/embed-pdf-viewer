@@ -45,7 +45,7 @@ const STARTS: ReadonlyArray<{ label: string; context: ActionContext }> = [
     },
   },
 ];
-const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
+const RULES: readonly ActionPolicyDecision[] = ['allow', 'report', 'block'];
 
 defineProps<{ log: string[] }>();
 const emit = defineEmits<{ note: [line: string] }>();
