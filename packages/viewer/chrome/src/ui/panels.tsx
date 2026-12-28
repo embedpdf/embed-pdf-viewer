@@ -120,7 +120,7 @@ const BUILT_IN_CONTENT: ReadonlyMap<string, BuiltInContent> = new Map<string, Bu
   ['measurement', { draw: (documentId) => <MeasurementSection key={documentId ?? 'none'} /> }],
   ['style', { draw: () => <AnnotationStylePanel /> }],
   ['stamps', { draw: () => <StampsPanel /> }],
-  ['signatures', { draw: () => <SignaturesPanel /> }],
+  ['signatures', { draw: () => <SignaturesPanel />, list: true }],
   ['redaction', { draw: () => <RedactionPanel /> }],
   // The form's fields and their settings: each document's own.
   ['form-design', { draw: (documentId) => <FormDesignPanel key={documentId ?? 'none'} /> }],

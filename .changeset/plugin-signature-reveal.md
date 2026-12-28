@@ -1,0 +1,5 @@
+---
+'@embedpdf/plugin-signature': minor
+---
+
+`reveal(field)` scrolls to a signature field, signed or not, for a list of a document's signatures of your own.

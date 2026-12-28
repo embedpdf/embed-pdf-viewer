@@ -2,6 +2,7 @@ import { definePlugin } from '@embedpdf/core';
 import { AnnotationToken } from '@embedpdf/plugin-annotation/contract';
 import { FormToken } from '@embedpdf/plugin-form/contract';
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
+import { StageToken } from '@embedpdf/plugin-stage/contract';
 import { StampToken } from '@embedpdf/plugin-stamp/contract';
 
 import { SIGNATURE_DEFAULTS, SignatureToken, type SignatureConfig } from './contract';
@@ -28,7 +29,7 @@ export const signaturePlugin = (config?: SignatureConfig) =>
     token: SignatureToken,
     scope: 'document',
     requires: [FormToken],
-    optional: [InteractionToken, StampToken, AnnotationToken],
+    optional: [InteractionToken, StampToken, AnnotationToken, StageToken],
     state: initialSignatureModel,
     // A signing key, a timestamp authority, a revocation source and a trust port are one
     // value each: a change replaces them, never merges into them.
