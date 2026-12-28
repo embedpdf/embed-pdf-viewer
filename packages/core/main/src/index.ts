@@ -12,6 +12,7 @@ export { createLatestLane } from './lanes';
 export { guardHandle } from './guarded-handle';
 export { memo, memoByKey } from './memo';
 export { isPdf } from './pdf-header';
+export { sharedByKey } from './shared-by-key';
 export { reload } from './mirror';
 export type { Mirror, MirrorChange, MirrorReload, MirrorSpec } from './mirror';
 export type { PageMirror, PageMirrorChange, PageMirrorSpec } from './page-mirror';

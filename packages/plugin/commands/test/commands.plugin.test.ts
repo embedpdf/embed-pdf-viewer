@@ -1,10 +1,18 @@
-import { createKernel, DocumentsToken, type DocumentHandle, type Engine } from '@embedpdf/core';
+import {
+  createCapabilityToken,
+  createKernel,
+  DocumentsToken,
+  type AnyPlugin,
+  type DocumentHandle,
+  type Engine,
+} from '@embedpdf/core';
 import { createDocumentCommands } from '@embedpdf/core/commands';
 import { describe, expect, it, vi } from 'vitest';
 
 import { i18nPlugin } from '@embedpdf/plugin-i18n';
 import { I18nToken } from '@embedpdf/plugin-i18n/contract';
 
+import { isFreed } from '../../../core/main/test/helpers';
 import { commandsPlugin } from '../src/commands.plugin';
 import type { CommandDefinition } from '../src/contract';
 import { CommandsToken } from '../src/host-contract';
@@ -146,6 +154,129 @@ describe('commands in a document scope', () => {
     expect(kernel.capability(CommandsToken, 'a')).toBe(inA);
     expect(kernel.tryCapability(CommandsToken, 'a')).toBe(inA);
     expect(inA.matchStroke).toBe(kernel.capability(CommandsToken).matchStroke); // the host lens stays
+    await kernel.destroy();
+  });
+});
+
+describe('commands of a document that closed', () => {
+  const NotesToken = createCapabilityToken<{ canAdd(): boolean }>('notes');
+  /** A plugin each document has an instance of, which goes with the document. */
+  const notesPlugin: AnyPlugin = {
+    id: 'notes',
+    scope: 'document',
+    token: NotesToken,
+    create: () => ({ api: { canAdd: () => true } }),
+  };
+  const addNote: CommandDefinition = {
+    id: 'add-note',
+    label: 'Add a note',
+    enabled: (context) => context.get(NotesToken).canAdd(),
+  };
+
+  async function started() {
+    const plugins = [notesPlugin, commandsPlugin({ commands: [addNote] })];
+    const kernel = createKernel({ engine, plugins });
+    await kernel.start();
+    return { kernel, commands: kernel.capability(CommandsToken) };
+  }
+
+  it("lets the document's plugins go, also while someone holds what a command showed", async () => {
+    const { kernel, commands } = await started();
+    const press = { key: 'x', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+    const reads: ((id: string) => unknown)[] = [
+      (id) => commands.resolveCommand('add-note', id),
+      () => commands.resolveCommand('add-note'), // the active document
+      (id) => commands.listCommands(id),
+      () => commands.listCommandIds(),
+      (id) => commands.canExecute('add-note', id),
+      (id) => commands.getRefusal('add-note', id),
+      () => commands.matchStroke(press, { isMac: false }),
+      (id) => commands.execute('add-note', { documentId: id }),
+    ];
+    const held: unknown[] = [];
+    for (const [index, read] of reads.entries()) {
+      const id = `document-${index}`;
+      await kernel.documents.open(openDocument(id));
+      held.push(await read(id));
+      const notes = new WeakRef(kernel.capability(NotesToken, id));
+      await kernel.documents.close(id);
+      await isFreed(notes);
+    }
+    expect(held[0]).toMatchObject({ id: 'add-note', enabled: true });
+    await kernel.destroy();
+  });
+
+  it('lets a removed command go, with the plugin its functions captured', async () => {
+    const { kernel, commands } = await started();
+    await kernel.documents.open(openDocument('shown'));
+    const toolbar = [
+      commands.resolveCommand('add-note'),
+      commands.resolveCommand('add-note', 'shown'),
+    ];
+    const reads: ((id: string) => unknown)[] = [
+      () => commands.resolveCommand('approve'),
+      () => commands.resolveCommand('approve', 'shown'),
+      (id) => commands.resolveCommand('approve', id),
+      () => commands.listCommands(),
+      () => commands.listCommandIds(),
+      () => commands.listShortcuts(),
+      (id) => commands.execute('approve', { documentId: id }),
+    ];
+    /** Read a command that captures its document's plugin, then remove it and close the document. */
+    const readOnce = async (id: string, read: (id: string) => unknown) => {
+      await kernel.documents.open(openDocument(id), { activate: false });
+      const notes = kernel.capability(NotesToken, id);
+      const remove = commands.registerCommand({
+        id: 'approve',
+        label: 'Approve',
+        shortcut: 'a',
+        enabled: () => notes.canAdd(),
+      });
+      await read(id);
+      remove();
+      await kernel.documents.close(id);
+      return new WeakRef(notes);
+    };
+    for (const [index, read] of reads.entries()) {
+      await isFreed(await readOnce(`document-${index}`, read));
+    }
+    expect(commands.resolveCommand('approve')).toBeNull();
+    expect(commands.resolveCommand('add-note', 'shown')).toBe(toolbar[1]);
+    await kernel.destroy();
+  });
+
+  it('gives the same objects while someone holds one, for an id that is open or not', async () => {
+    const { kernel, commands } = await started();
+    await kernel.documents.open(openDocument('open'));
+    await kernel.documents.open(openDocument('closed'));
+    await kernel.documents.close('closed');
+    for (const id of [undefined, 'open', 'closed', 'never', '']) {
+      const resolved = commands.resolveCommand('add-note', id);
+      const listed = commands.listCommands(id);
+      const ids = commands.listCommandIds();
+      const expectSame = () => {
+        expect(commands.resolveCommand('add-note', id)).toBe(resolved);
+        expect(commands.listCommands(id)).toBe(listed);
+        expect(commands.listCommandIds()).toBe(ids);
+      };
+      await isFreed(new WeakRef({})); // a collection ran
+      expectSame();
+      commands.updateSettings({ appState: {} }); // every command is asked again
+      expectSame();
+    }
+    await kernel.destroy();
+  });
+
+  it('keeps nothing once nobody holds it, and answers the same when asked again', async () => {
+    const { kernel, commands } = await started();
+    await kernel.documents.open(openDocument('closed'));
+    await kernel.documents.close('closed');
+    for (const id of ['closed', 'never', '']) {
+      await isFreed(new WeakRef(commands.resolveCommand('add-note', id)!));
+      await isFreed(new WeakRef(commands.listCommands(id)));
+      expect(commands.resolveCommand('add-note', id)).toMatchObject({ enabled: false });
+      expect(commands.listCommands(id)).toEqual([commands.resolveCommand('add-note', id)]);
+    }
     await kernel.destroy();
   });
 });
