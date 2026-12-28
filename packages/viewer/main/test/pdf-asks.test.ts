@@ -2,7 +2,8 @@
  * What a PDF asks of the viewer, with nothing set up: a website opens in a tab, a script's message
  * shows in the browser, the document opens on the page it names, and a submitted form's answers
  * reach `onSubmitted`. The `alert` config shows the messages the app's way and changes in place.
- * What the document says without being asked, as it opens, shows nowhere.
+ * What the document asks without being asked itself, as it opens, happens only where the app's
+ * rules (`plugins: { actions: { policy } }`) let it, whether a script or an action asks.
  *
  * Runs against the built snippet (`pnpm build` first).
  */
@@ -88,6 +89,23 @@ const focusingPdf = (name: 'near' | 'far') => {
   ]);
 };
 
+/**
+ * Two pages. Its start-up script fills in a field, and asks for a message and a print; its
+ * opening action goes to the second page and prints too.
+ */
+const STARTING_PDF = pdfOf([
+  `<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >>
+     /Names << /JavaScript << /Names [(start) ${script(
+       'this.getField("date").value = "Today"; app.alert("Welcome"); this.print();',
+     )}] >> >>
+     /OpenAction << /S /GoTo /D [4 0 R /Fit] /Next << /S /Named /N /Print >> >> >>`,
+  '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>',
+  `<< /Type /Annot /Subtype /Widget /FT /Tx /T (date) /Rect [72 600 320 620] /F 4
+     /P 3 0 R /DA (/Helv 12 Tf 0 g) >>`,
+]);
+
 /** A viewer of a PDF, the asking one if not said; `config` is the page's own source. */
 const pageWith = (
   config: string,
@@ -159,6 +177,18 @@ const leavingPage = (name: 'near' | 'far', pageIndex: number) =>
     focusingPdf(name),
   );
 
+/** The document that does things by itself, under the app's rules; a print is seen, not printed. */
+const startingPage = (policy: string) =>
+  pageWith(
+    `
+    documents: [{ src: bytes, id: 'a', name: 'A' }],
+    printer: {
+      stage: async () => ({ print: async () => void window.seen.push('printed'), destroy() {} }),
+    },
+    plugins: { actions: { policy: ${policy} } },`,
+    STARTING_PDF,
+  );
+
 declare global {
   interface Window {
     // The same shape the other viewer tests give it.
@@ -183,6 +213,11 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
       '/focus.html': focusPage,
       '/near.html': leavingPage('near', 2),
       '/far.html': leavingPage('far', 9),
+      '/start.html': startingPage('{}'),
+      '/start-allowed.html': startingPage(
+        "{ print: { lifecycle: 'allow' }, alert: { lifecycle: 'allow' } }",
+      ),
+      '/start-blocked.html': startingPage("{ javascript: { lifecycle: 'block' } }"),
     });
     browser = await launchChromium();
     context = await browser.newContext({ viewport: { width: 1100, height: 760 } });
@@ -341,6 +376,29 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('what a PDF asks of the 
       'browser Here',
       'submitted to https://orders.example.test/',
     ]);
+    await tab.close();
+  });
+
+  // Nobody clicked: what happens is the document's own doing, and the rules decide about it.
+  it.each([
+    ['fills in a field', '/start.html', 'Today', []],
+    [
+      'says and prints too, once it may',
+      '/start-allowed.html',
+      'Today',
+      ['browser Welcome', 'printed', 'printed'],
+    ],
+    ['does nothing once its scripts may not run', '/start-blocked.html', '', []],
+  ])('a start-up script %s as the document opens', async (_what, path, date, asked) => {
+    const tab = await open(path);
+    // The opening action is no script: it goes to its page whatever the rule for scripts.
+    await expect.poll(() => pageOf(tab, 'a')).toBe(1);
+    expect(await seen(tab, asked.length)).toEqual(asked);
+    expect(await seen(tab, 0)).toEqual([]);
+    const value = await tab.evaluate(
+      () => window.element.viewer.forDocument('a').get('form').getSnapshot().fields[0].value,
+    );
+    expect(value).toBe(date);
     await tab.close();
   });
 });

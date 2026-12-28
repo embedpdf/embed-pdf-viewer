@@ -224,6 +224,23 @@ export function createReveal(
     );
   };
 
+  const isInView: StageHostCapability['isInView'] = (page, rect) => {
+    const index = indexOfTarget(page);
+    if (index === null || !placement.started) return false;
+    const current = buildScene();
+    // In paged flow the scene holds one item: a page that isn't in it doesn't show.
+    const item = paged()
+      ? current.items.find(({ pages }) => pages.some(({ pageIndex }) => pageIndex === index))
+      : current.items[itemIndexOfPage(index)];
+    if (!item) return false;
+    const { x, y, width, height } = worldRectForContent(item, index, rect);
+    const { x: atX, y: atY, zoom } = camera();
+    const { left, right, top, bottom } = padding();
+    const across = revealAxis(undefined, atX, x, width, viewport().width, zoom, false, left, right);
+    const down = revealAxis(undefined, atY, y, height, viewport().height, zoom, false, top, bottom);
+    return across === atX && down === atY;
+  };
+
   const revealFor: StageHostCapability['revealFor'] = (startedBy, page, options) =>
     navigateFor(placement, startedBy, (go) => reveal(page, { ...options, ...go }));
 
@@ -233,6 +250,7 @@ export function createReveal(
       goToDestination,
       revealFor,
       mayMoveView: (startedBy) => mayMoveView(placement, startedBy),
+      isInView,
     } satisfies Partial<StageHostCapability>,
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { ScriptSandbox } from '@embedpdf/core-js-sandbox';
 import { toPageRef } from '@embedpdf/engine-core/runtime';
 import type {
   AnnotationRef,
@@ -71,6 +72,8 @@ function harness(options?: {
   docActions?: {
     openAction?: PdfActionTree | null;
     openDestination?: { kind: 'fit'; page: PageRef } | null;
+    /** The source of the document's one start-up script. */
+    startUp?: string;
   };
   /** Awaited inside each annotations.list, for reversed-resolution tests. */
   listDelay?: (pageObjectNumber: number) => Promise<void>;
@@ -106,6 +109,9 @@ function harness(options?: {
           ? {
               actions: {
                 get: async () => ({
+                  nameTreeScripts: options.docActions?.startUp
+                    ? [{ name: 'start', action: tree(script(options.docActions.startUp)) }]
+                    : [],
                   openAction: options.docActions?.openAction ?? null,
                   openDestination: options.docActions?.openDestination ?? null,
                 }),
@@ -550,6 +556,94 @@ describe('the document-open barrier + lifecycle coordinator', () => {
     fixture.capability.setUiAdapter({ openUri: () => {}, print: () => {} });
     await fixture.drain();
     expect(fixture.seam).toEqual(['goto:3', 'named:OpenAction', 'named:O-3']);
+  });
+
+  describe('with a start-up script', () => {
+    /** Opens a document whose scripts' engine, once it loads, notes the start-up scripts' run. */
+    const opened = async (
+      docActions: NonNullable<Parameters<typeof harness>[0]>['docActions'],
+      config: ActionsConfig = {},
+      boots: () => void = () => {},
+    ) => {
+      const loads = vi.fn();
+      const fixture = harness({
+        docActions,
+        pages: [{ pageObjectNumber: 1, actions: { open: tree(named('O-1')) } }],
+        config: {
+          ...config,
+          javascript: {
+            enabled: true,
+            sandboxFactory: async () => {
+              loads();
+              const output = { formEffects: [], annotEffects: [], uiEffects: [], diagnostics: [] };
+              return {
+                disposed: false,
+                boot: () => {
+                  fixture.seam.push('start-up');
+                  boots();
+                  return { event: {}, ...output };
+                },
+                run: () => ({ event: {}, ...output }),
+                dispose: () => {},
+              } as unknown as ScriptSandbox;
+            },
+          },
+        },
+      });
+      fixture.capability.reportPageState({
+        currentPage: toPageRef(1),
+        visiblePages: [toPageRef(1)],
+        placed: true,
+        cause: 'programmatic',
+      });
+      await vi.waitFor(() => expect(fixture.seam).toContain('named:O-1'));
+      return { ...fixture, loads };
+    };
+
+    it.each([
+      ['a destination', { openDestination: { kind: 'fit' as const, page: toPageRef(3) } }],
+      ['an action that only goes there', { openAction: tree(goto(3)) }],
+    ])('shows the page %s names first, once, and then runs it', async (_what, docActions) => {
+      const { seam } = await opened({ ...docActions, startUp: 'start();' });
+      expect(seam).toEqual(['goto:3', 'start-up', 'named:O-1']);
+    });
+
+    it('runs it before an opening action that does more, which may use its functions', async () => {
+      const { seam } = await opened({
+        openAction: tree(goto(3, [named('more')])),
+        startUp: 'start();',
+      });
+      expect(seam).toEqual(['start-up', 'goto:3', 'named:more', 'named:O-1']);
+    });
+
+    it('goes on with the opening action when the script fails to start', async () => {
+      const { seam, diagnostics } = await opened(
+        { openAction: tree(named('OpenAction')), startUp: 'start();' },
+        {},
+        () => {
+          throw new Error('no engine');
+        },
+      );
+      expect(seam).toEqual(['start-up', 'named:OpenAction', 'named:O-1']);
+      expect(diagnostics.map(({ code }) => code)).toEqual(['trigger-failed']);
+    });
+
+    it('loads no script engine for a document without one, or that may not run it', async () => {
+      const plain = await opened({ openAction: tree(goto(3)) });
+      expect(plain.loads).not.toHaveBeenCalled();
+
+      for (const [decision, codes] of [
+        ['report', ['blocked']],
+        ['block', []],
+      ] as const) {
+        const stopped = await opened(
+          { startUp: 'start();' },
+          { policy: { javascript: { lifecycle: decision } } },
+        );
+        expect(stopped.loads).not.toHaveBeenCalled();
+        expect(stopped.diagnostics.map(({ code }) => code)).toEqual(codes);
+      }
+    });
   });
 
   it('auto: the first user-origin dispatch fires the sequence AHEAD of itself', async () => {

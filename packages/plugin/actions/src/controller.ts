@@ -18,7 +18,7 @@ import type { ActionsHostCapability } from './host-contract';
 import { createDocumentEvents } from './lifecycle/document-events';
 import { createOpenSequence } from './lifecycle/open-sequence';
 import { createPageLifecycle } from './lifecycle/page-lifecycle';
-import { registerScriptExecutor } from './scripting/executor';
+import { createScripts } from './scripting/executor';
 import { createRealm } from './scripting/realm';
 import { createScriptSurface } from './scripting/surface';
 import { createServices, type ActionsContext } from './services';
@@ -33,11 +33,13 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
   const services = createServices(ctx);
   const { events, ports, settings } = services;
 
-  // The lifecycle areas dispatch and run trees through the dispatcher that
-  // is assembled last, bound late and explicitly (see `dispatch/core.ts`).
+  // The lifecycle areas run trees and scripts through the dispatcher and the
+  // scripts that are assembled last, bound late and explicitly (see
+  // `dispatch/core.ts`).
   const core: DispatchCore = {
     dispatch: (trigger) => dispatcher.dispatch(trigger),
     runAndEmit: (tree, actionContext) => dispatcher.runAndEmit(tree, actionContext),
+    startOwnScripts: () => scripts.startOwnScripts(),
   };
 
   const environment = config.javascript ?? {};
@@ -57,7 +59,7 @@ export function createActionsController(ctx: ActionsContext, config: ActionsConf
     openSequence,
     documentEvents,
   );
-  registerScriptExecutor(ctx, services, environment, realm, submit, surface, documentEvents);
+  const scripts = createScripts(ctx, services, environment, realm, submit, surface, documentEvents);
 
   const api: ActionsHostCapability = composeApi('actions', [
     settings.api,

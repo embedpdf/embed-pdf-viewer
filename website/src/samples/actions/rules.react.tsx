@@ -19,7 +19,7 @@ const engine = localEngine();
 // Websites open only on a click, as the page's example registers it.
 const plugins = [
   actionsPlugin({
-    policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'block' } },
+    policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'block' } },
   }),
 ];
 
@@ -64,7 +64,7 @@ const STARTS: ReadonlyArray<{ label: string; context: ActionContext }> = [
     },
   },
 ];
-const RULES: readonly ActionPolicyDecision[] = ['allow', 'adapter', 'report', 'block'];
+const RULES: readonly ActionPolicyDecision[] = ['allow', 'report', 'block'];
 
 // The rules for websites, changed while the app runs, and what happens when the link runs.
 function WebsiteRules({ log, note }: { log: string[]; note: (line: string) => void }) {

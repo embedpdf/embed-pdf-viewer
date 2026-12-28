@@ -271,6 +271,9 @@ filling in a field.
 `alert` follows its prop: the next message goes to the new one, and `null` gives messages back to the
 browser. An `alert` that does nothing, `() => {}`, shows none.
 
+To show what a PDF says by itself too, such as a welcome as it opens, change the rule for messages:
+`plugins: { actions: { policy: { alert: { lifecycle: 'allow' } } } }`.
+
 ## The page a document opens on
 
 A PDF can say which page it opens on, and the viewer goes there. When your app or the user already
@@ -319,6 +322,22 @@ await viewer.documents.print();
 An app with a print path of its own, such as a desktop app, gives the viewer a `printer`. Every
 print then goes to it instead of the browser's print dialog, from the **Print** button, your code or
 a script in the PDF. See [Print your own way](/docs/headless/documents/saving#print-your-own-way).
+
+### Let a PDF print itself
+
+Some PDFs ask to print as they open, such as a shipping label. The viewer prints only when the user
+asks for it, so nothing happens. To let those PDFs print, as Acrobat does:
+
+```js
+{
+  plugins: {
+    actions: { policy: { print: { lifecycle: 'allow' } } },
+  },
+}
+```
+
+[Change the rules](/docs/headless/documents/actions#change-the-rules) has the rule for everything
+else a PDF can do by itself.
 
 ## Take a snapshot
 
@@ -415,8 +434,9 @@ lose when the tab closes.
 ## Warn before changes are lost
 
 When someone closes a tab or leaves the page with unsaved changes, the viewer asks first. Unsaved
-means changed since it opened or since the last save or download: anything the file would carry, whether
-the user changed it or your code did, such as form values from `importValues()` or a form `reset()`.
+means changed since it opened or since the last save or download: anything the file would carry,
+whoever changed it. That can be the user, your code, such as form values from `importValues()` or a
+form `reset()`, or a script the PDF runs as it opens, such as one that fills in today's date.
 `viewer.documents.get().hasUnsavedChanges` tells you the same, and `onUnsavedChangesChanged` fires
 when it changes:
 

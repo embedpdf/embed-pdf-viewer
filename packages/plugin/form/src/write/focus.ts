@@ -21,7 +21,7 @@ import type {
   WidgetAnnotation,
 } from '@embedpdf/engine-core/runtime';
 
-import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
+import type { FormFocusRules, StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import type { FormCapability, FormFocusNextOptions, FormFocusOptions } from '../contract';
 import type { FormHostCapability } from '../host-contract';
@@ -121,6 +121,7 @@ export function createFocus(
     ref: FormFieldRef,
     options: FormFocusOptions,
     startedBy: StartedBy,
+    { moveView }: FormFocusRules = { moveView: true },
   ): boolean => {
     const index = fields.view();
     const field = fieldByRef(index, ref);
@@ -130,12 +131,12 @@ export function createFocus(
       const widget = widgetObjectOf(options.widget);
       if (fieldForWidget(index, widget) !== field) return false;
       const row = order().rows.find((candidate) => widgetObjectOf(candidate.ref) === widget);
-      return row ? cursor.goTo(row, { select, startedBy }) === 'taken' : false;
+      return row ? cursor.goTo(row, { select, startedBy, moveView }) === 'taken' : false;
     }
     // The field's first stop that takes the cursor.
     for (const stop of order().stops) {
       if (stop.field !== field) continue;
-      const move = cursor.goTo(boxAt(stop, false), { select, startedBy });
+      const move = cursor.goTo(boxAt(stop, false), { select, startedBy, moveView });
       if (move !== 'declined') return move === 'taken';
     }
     return false;
@@ -143,8 +144,8 @@ export function createFocus(
 
   const focus: FormHostCapability['focus'] = (ref, options = {}) =>
     goToField(ref, options, THE_USER);
-  const focusForScript: FormHostCapability['focusForScript'] = (ref, startedBy) =>
-    goToField(ref, {}, startedBy);
+  const focusForScript: FormHostCapability['focusForScript'] = (ref, startedBy, rules) =>
+    goToField(ref, {}, startedBy, rules);
 
   /**
    * Move the cursor to the next stop after a box (`from`; `null`: from the start), as Tab does:
@@ -193,6 +194,7 @@ export function createFocus(
       const move = cursor.goTo(boxAt(stop, backward), {
         select: true,
         startedBy: THE_USER,
+        moveView: true,
         onward,
       });
       if (move !== 'declined') return move === 'taken';
@@ -224,7 +226,8 @@ export function createFocus(
     const here = buttons.findIndex((row) => widgetObjectOf(row.ref) === widget);
     if (here < 0 || buttons.length < 2) return false;
     const next = buttons[(here + (backward ? buttons.length - 1 : 1)) % buttons.length]!;
-    if (cursor.goTo(next, { select: false, startedBy: THE_USER }) !== 'taken') return false;
+    const entry = { select: false, startedBy: THE_USER, moveView: true };
+    if (cursor.goTo(next, entry) !== 'taken') return false;
     // As a click on it: the value first, then its action (Acrobat's order).
     const button = radioButtonOf(field, widgetObjectOf(next.ref));
     if (button) {

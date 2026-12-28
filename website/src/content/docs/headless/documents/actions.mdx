@@ -32,10 +32,12 @@ opens on the page its author chose. You can change each one, or turn it off:
 | Reset a form                       | Runs                                                              |
 | Open a website                     | Opens in a new tab, or your own way, when the user clicked; reported otherwise |
 | Print                              | Prints the document when the user clicked; never on its own       |
+| Show a message                     | Shows in the browser's alert, or your own way, when the user did something; reported otherwise |
 | Submit a form                      | Gives your app the answers when the user clicked; never on its own |
 | JavaScript                         | Off, until you turn it on                                         |
 
-Actions that start a program, open another file on the user's computer, play media or import data
+A script that asks for one of these gets the same answer as an action. You can
+[change the rules](#change-the-rules). Actions that start a program, open another file on the user's computer, play media or import data
 never run.
 
 ## Turn on JavaScript
@@ -81,7 +83,7 @@ while the first one is still open. A new function is used from the next message 
 - **Only a document's messages come here,** never a message of the viewer itself.
 - **A message shows only when the user did something,** such as clicking a button or filling in a
   field. A script that runs by itself, as the document or a page opens or before it's saved or
-  printed, shows none.
+  printed, shows none. To show those too, [change the rule](#change-the-rules) for `alert`.
 
 ## Submit a form
 
@@ -94,30 +96,63 @@ See [Submit a form](../forms#submit-a-form).
 
 ## Change the rules
 
-Each kind of action has a rule for each way it can start: a click by the user (`user`), the pointer
-moving over something (`hover`), or the document opening or closing (`lifecycle`):
+Each thing a PDF can do has a rule for each way it can start: the user doing something, such as a
+click (`user`), the pointer moving over something (`hover`), or the document itself, as it opens,
+shows a page, saves, prints or closes (`lifecycle`):
 
 ```ts
 actionsPlugin({
   policy: {
-    uri: { user: 'adapter', hover: 'block', lifecycle: 'block' }, // websites only on click
+    uri: { user: 'allow', hover: 'block', lifecycle: 'block' }, // websites only on click
     javascript: { lifecycle: 'block' }, // no scripts when the document opens
   },
 });
 ```
 
-| Rule        | Means                                                    |
-| :---------- | :------------------------------------------------------- |
-| `'allow'`   | Run it                                                   |
-| `'adapter'` | Open a website the browser's way, or [yours](../viewing/links#open-websites-your-own-way); give your app the answers of a [form submit](#submit-a-form) |
-| `'report'`  | Don't run it; report it in <Fw only={['react', 'vue', 'svelte']}>`onDiagnosticReported`</Fw><Fw only="angular">`diagnosticReported$`</Fw> |
-| `'block'`   | Don't run it                                             |
+| Rule       | Means                                                    |
+| :--------- | :------------------------------------------------------- |
+| `'allow'`  | It happens                                               |
+| `'report'` | It doesn't happen, and <Fw only={['react', 'vue', 'svelte']}>`onDiagnosticReported`</Fw><Fw only="angular">`diagnosticReported$`</Fw> says so |
+| `'block'`  | It doesn't happen                                        |
+
+What you leave out keeps its default:
+
+| Rule for      | Decides about                                                       | `user`    | `hover`    | `lifecycle` |
+| :------------ | :------------------------------------------------------------------ | :-------- | :--------- | :---------- |
+| `goto`        | Going to a page or a destination                                    | `'allow'` | `'allow'`  | `'allow'`   |
+| `named`       | The next, previous, first and last page                             | `'allow'` | `'allow'`  | `'allow'`   |
+| `uri`         | Opening a website                                                   | `'allow'` | `'report'` | `'report'`  |
+| `print`       | Printing the document                                               | `'allow'` | `'block'`  | `'block'`   |
+| `submit-form` | Giving your app the answers of a [form submit](#submit-a-form)      | `'allow'` | `'block'`  | `'block'`   |
+| `alert`       | Showing a script's [message](#show-messages-your-own-way)           | `'allow'` | `'allow'`  | `'report'`  |
+| `hide`        | Showing or hiding a form field or an annotation                     | `'allow'` | `'allow'`  | `'allow'`   |
+| `reset-form`  | Resetting a form                                                    | `'allow'` | `'allow'`  | `'allow'`   |
+| `javascript`  | Running a script, once [JavaScript is on](#turn-on-javascript)      | `'allow'` | `'allow'`  | `'allow'`   |
+
+**A script follows the same rules.** When it prints, submits the form, shows a message or goes to a
+page, the rule for that decides, as it does for a button. What a script changes in the document
+itself, such as a field it fills in, hides or resets, follows `javascript` alone. Two things no rule
+changes: a script never opens a website, and the scripts that calculate, check and format form fields
+always run while JavaScript is on, so a form never shows a wrong total.
+
+Some PDFs print themselves as they open, such as a shipping label or a ticket. Acrobat lets them, and
+shows what they say on opening. To do the same:
+
+```ts
+actionsPlugin({
+  javascript: { enabled: true },
+  policy: { print: { lifecycle: 'allow' }, alert: { lifecycle: 'allow' } },
+});
+```
 
 The rules can change while the app runs, for example when the user trusts a document:
 
 ```ts
 actions.updateSettings({ policy: { javascript: { lifecycle: 'allow' } } });
 ```
+
+A change applies to what happens next. The document's opening actions run once, so what a rule stopped
+as it opened stays out until the document opens again.
 
 <Example name="actions/rules" />
 
@@ -197,6 +232,11 @@ is reported, never run.
 A PDF can say what happens when it opens: go to a page, or run a script. With `openSequence:
 'auto'`, that happens once the document's first page shows. So a document in a tab nobody has looked
 at runs nothing.
+
+It goes to its page first and then runs its scripts. One that fills in a field, such as today's date,
+changes the document: it then has unsaved changes before anyone touched it. To leave those scripts
+out, set the rule `javascript: { lifecycle: 'block' }`. The functions they define still work for the
+other scripts, so calculations that use them stay right.
 
 The page a PDF opens on is a suggestion. When your app or the user already moved the view, with
 `goToPage()`, a view you restored or a scroll, the view stays where it is. To open every document on

@@ -100,8 +100,8 @@ export function connectForm(
   // A script's `field.setFocus()` puts the cursor in the field, as `focus()` does, for what
   // started the script.
   ctx.cleanup(
-    actions.registerFormFocus((name, startedBy) =>
-      form.focusForScript(toFieldRef(name), startedBy),
+    actions.registerFormFocus((name, startedBy, rules) =>
+      form.focusForScript(toFieldRef(name), startedBy, rules),
     ),
   );
   ctx.cleanup(

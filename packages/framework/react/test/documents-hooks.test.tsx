@@ -161,7 +161,7 @@ describe('useActionsSettings', () => {
       kernel.settingsOf(ActionsToken).updateSettings({ policy: { uri: { hover: 'block' } } }),
     );
     expect(latest(renders)).toMatchObject({
-      policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'report' } },
+      policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'report' } },
     });
 
     const policies: unknown[] = [];

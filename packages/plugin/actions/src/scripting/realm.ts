@@ -5,7 +5,11 @@
  * realm here, and on demand (host lens) detached realms and scratch realms of
  * this document: one environment, any number of isolated realms.
  */
-import { javaScriptProgramFromActionTree, type ScriptTransaction } from '@embedpdf/core-acrojs';
+import {
+  javaScriptProgramFromActionTree,
+  type ScriptOutput,
+  type ScriptTransaction,
+} from '@embedpdf/core-acrojs';
 
 import type { ActionsScriptEnvironment } from '../contract';
 import type { ActionsHostCapability, ScriptRealmTarget } from '../host-contract';
@@ -23,9 +27,17 @@ function mint(realms: ScriptRealmFactory, target: ScriptRealmTarget) {
   };
 }
 
+/** What a start-up script leaves when it may do nothing: its functions, and what went wrong. */
+const withoutEffects = (output: ScriptOutput): ScriptOutput => ({
+  ...output,
+  formEffects: [],
+  annotEffects: [],
+  uiEffects: [],
+});
+
 export function createRealm(
   ctx: ActionsContext,
-  { catalog, settings }: Pick<ActionsServices, 'catalog' | 'settings'>,
+  { catalog, policy, settings }: Pick<ActionsServices, 'catalog' | 'policy' | 'settings'>,
   environment: ActionsScriptEnvironment,
 ) {
   const { readDocumentActions } = catalog;
@@ -47,8 +59,23 @@ export function createRealm(
       );
     },
   };
-  const scriptHost = realms ? realms.realmFor(own) : null;
-  if (scriptHost) ctx.cleanup(() => scriptHost.destroy());
+  const host = realms ? realms.realmFor(own) : null;
+  if (host) ctx.cleanup(() => host.destroy());
+  // The other scripts need the functions the start-up scripts define, so those always run in the
+  // realm. What they change and ask for is dropped here, for whichever script starts them, when
+  // the document may do nothing by itself.
+  const scriptHost = host && {
+    transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>): Promise<T> =>
+      host.transaction((transaction) =>
+        body({
+          ...transaction,
+          boot: async (world, budget) => {
+            const output = await transaction.boot(world, budget);
+            return output && !policy.startsScripts() ? withoutEffects(output) : output;
+          },
+        }),
+      ),
+  };
 
   return {
     scriptHost,
@@ -56,11 +83,7 @@ export function createRealm(
       isScriptingEnabled: () => scriptHost !== null,
       ...(scriptHost && realms
         ? {
-            scriptRealm: {
-              transaction: <T>(body: (transaction: ScriptTransaction) => Promise<T>) =>
-                scriptHost.transaction(body),
-              budget: realms.budget,
-            },
+            scriptRealm: { ...scriptHost, budget: realms.budget },
             createDetachedScriptRealm: (target) => mint(realms, target),
             createScratchScriptRealm: () => mint(realms, own),
           }

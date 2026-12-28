@@ -37,15 +37,7 @@ export function createSubmit(
     actionContext: ActionContext,
     diagnose: (diagnostic: ActionDiagnostic) => void,
   ): Promise<{ status: ActionNodeStatus; detail?: string }> => {
-    const decision = policy.current()['submit-form'][actionContext.origin];
-    if (decision !== 'adapter' && decision !== 'allow') {
-      // `block` refuses quietly; `report` says so.
-      if (decision === 'report') {
-        diagnose({
-          code: 'blocked',
-          message: `submit-form: policy 'report' for origin '${actionContext.origin}'`,
-        });
-      }
+    if (!policy.permits('submit-form', actionContext.origin, diagnose)) {
       return { status: 'blocked' };
     }
     if (!ports.submitResolver) {

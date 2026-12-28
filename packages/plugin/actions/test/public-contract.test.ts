@@ -251,7 +251,7 @@ describe('actions public contract', () => {
     });
     const before = capability.getSettings();
     expect(before).toBe(capability.getSettings());
-    expect(before.policy.uri).toEqual({ user: 'adapter', hover: 'allow', lifecycle: 'report' });
+    expect(before.policy.uri).toEqual({ user: 'allow', hover: 'allow', lifecycle: 'report' });
     const context = {
       origin: 'user' as const,
       source: { kind: 'api' as const },
@@ -272,7 +272,7 @@ describe('actions public contract', () => {
     // Reset goes back to what was registered, not to the defaults.
     capability.resetSettings();
     expect(capability.getSettings().policy.uri).toEqual({
-      user: 'adapter',
+      user: 'allow',
       hover: 'allow',
       lifecycle: 'report',
     });

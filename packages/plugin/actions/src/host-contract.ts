@@ -144,13 +144,20 @@ export type FormCommitSink = (
   startedBy: StartedBy,
 ) => Promise<FormCommitSinkResult>;
 
+/** How a script puts the cursor in a field. */
+export interface FormFocusRules {
+  /** Whether a field that isn't in view may be brought into it: the `goto` rule. */
+  readonly moveView: boolean;
+}
+
 /**
  * The form plugin's cursor: put it in the field with this full name, as a script's
  * `field.setFocus()` asks. `false` when the cursor stays where it is: no such field, one the user
- * can't fill in, or a document that opens while the app or the user already chose a page. The
- * focus and blur scripts that follow count for what started the script.
+ * can't fill in, one out of view that may not be brought into it, or a document that opens while
+ * the app or the user already chose a page. The focus and blur scripts that follow count for what
+ * started the script.
  */
-export type FormFocus = (field: string, startedBy: StartedBy) => boolean;
+export type FormFocus = (field: string, startedBy: StartedBy, rules: FormFocusRules) => boolean;
 
 /**
  * The form as the user sees it: the form plugin's fields and widgets with this session's pending

@@ -217,7 +217,7 @@ describe('useActionsSettings', () => {
     kernel.settingsOf(ActionsToken).updateSettings({ policy: { uri: { hover: 'block' } } });
     await settle();
     expect(latest(settings)).toMatchObject({
-      policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'report' } },
+      policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'report' } },
     });
   });
 
