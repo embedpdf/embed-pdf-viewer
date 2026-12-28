@@ -42,7 +42,7 @@ import { buildRoleMutationForm } from './buildMutationForm';
 import { assertServerTakesMark, markPart } from './signatureMark';
 import type { ManifestAccessor } from './CloudDocumentHandle';
 import type { CloudWrites } from './CloudWrites';
-import type { HttpClient } from '../transport/HttpClient';
+import type { HttpClient, RequestOptions } from '../transport/HttpClient';
 import { serverLacks } from '../transport/serverVersion';
 
 /**
@@ -59,7 +59,7 @@ import { serverLacks } from '../transport/serverVersion';
  * Signing is the server's two-phase protocol over the same wire shapes
  * the local engine uses. `prepare` and `complete` change the manifest in
  * ways no delta carries (a completion moves the layer's `baseSha256`
- * itself), so both refresh it before returning.
+ * itself), so both renew it before returning.
  *
  * Validation data (the certificates, OCSP responses and CRLs the file holds
  * for its signatures) is a layer read pinned by `docVersion` and a write
@@ -215,9 +215,11 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     if (rejected) return rejected;
     const lacking = input.field ? null : this.serverLacksMadeField(input.kind ?? 'signature');
     if (lacking) return AbortablePromise.rejectReason(lacking);
-    return AbortablePromise.run<SignaturePrepared>(async (signal) => {
+    // Resolved by hand, in the step that announces the signing: an abort comes
+    // either before it, and the signing is cancelled, or too late to matter.
+    return new AbortablePromise<SignaturePrepared>((resolve, reject, _progress, signal) => {
       const opId = opIdOf(options);
-      return this.writes.run(opId, signal, async (write) => {
+      const preparing = this.writes.run(opId, signal, async (write) => {
         const { appearance, ...rest } = input;
         // A signing with no mark sends no part: only a mark is checked.
         const read = await resolveSignatureAppearance(appearance ?? null);
@@ -236,8 +238,16 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
           ),
         );
         // Prepare is a layer write (layerVersion, working, docVersion moved)
-        // that returns no mutation envelope: refresh, don't guess.
-        await this.manifest.refresh(signal);
+        // that returns no mutation envelope: read it again, don't guess.
+        await this.manifest.renew();
+        // Its caller left. Nobody else could cancel the signing, and it keeps
+        // every other write out until it expires.
+        if (signal.aborted) {
+          await this.sendCancel(prepared.signingId, new AbortController().signal, {
+            write: { opId: opIdOf(undefined) },
+          });
+          return;
+        }
         // The field asked for, or the one the engine made.
         const field = input.field ?? prepared.field;
         if (!field) {
@@ -246,13 +256,14 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
             'the server prepared a signing and named no field',
           );
         }
+        resolve(prepared);
         this.publisher.publishWrite(opId, {
           type: 'signatures.prepared',
           ...prepared,
           field,
         });
-        return prepared;
       });
+      preparing.catch(reject);
     });
   }
 
@@ -276,9 +287,9 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
         );
         // A publish changes the whole manifest in substance (baseSha256,
         // baseSizeBytes, layerVersion, working, every promoted page pin, the
-        // plane pointers, the scopes): refresh on `completed` and on a
+        // plane pointers, the scopes): renew on `completed` and on a
         // replay alike, then announce the new version.
-        await this.manifest.refresh(signal);
+        await this.manifest.renew();
         if (result.status === 'completed') {
           this.publisher.publishWrite(
             opId,
@@ -297,14 +308,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     return AbortablePromise.run<SignatureCancelResult>(async (signal) => {
       const opId = opIdOf(options);
       return this.writes.run(opId, signal, async (write) => {
-        const result = await write.send((sent) =>
-          this.http.deleteJson(
-            wirePaths.layerSignatureCancel(this.docId, this.layerName, signingId),
-            (raw) => SignatureCancelResultSchema.parse(raw),
-            signal,
-            sent,
-          ),
-        );
+        const result = await write.send((sent) => this.sendCancel(signingId, signal, sent));
         if (result.status === 'cancelled') {
           this.publisher.publishWrite(opId, { type: 'signatures.cancelled', signingId });
         }
@@ -376,6 +380,19 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
         return result;
       });
     });
+  }
+
+  private sendCancel(
+    signingId: string,
+    signal: AbortSignal,
+    options: RequestOptions,
+  ): Promise<SignatureCancelResult> {
+    return this.http.deleteJson(
+      wirePaths.layerSignatureCancel(this.docId, this.layerName, signingId),
+      (raw) => SignatureCancelResultSchema.parse(raw),
+      signal,
+      options,
+    );
   }
 
   /** The refusal of something that arrived with validation data, on a server older than that. */

@@ -94,6 +94,12 @@ export interface ManifestAccessor {
   /** Force re-fetch of `/head` + `/manifest@docVersion=N`; replaces the cache. */
   refresh(signal: AbortSignal): Promise<CloudManifest>;
   /**
+   * Replace the cache after a write that moved the manifest in ways no delta
+   * carries. The write is made by then, so nothing fails here: when the fetch
+   * does, the next read fetches it.
+   */
+  renew(): Promise<void>;
+  /**
    * Absorb mutation-returned state/cache deltas when safe. `owns` names the
    * planes this mutation kind takes ownership of (the monotone-flip
    * rule): annotation/form writes own `annotations`; flatten and
@@ -295,6 +301,10 @@ export class CloudDocumentHandle implements DocumentHandle {
     this.manifestAccessor = {
       get: (signal) => this.getManifest(signal),
       refresh: (signal) => this.refreshManifest(signal),
+      renew: async () => {
+        this.manifestCache = null;
+        await this.startManifestFetch({ allowInitialHead: false }).catch(() => undefined);
+      },
       apply: (meta, owns) => {
         noticeFonts(meta);
         this.absorbMutation(meta, owns);

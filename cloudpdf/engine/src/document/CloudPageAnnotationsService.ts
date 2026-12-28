@@ -56,9 +56,9 @@ import type { HttpClient } from '../transport/HttpClient';
 
 /**
  * Cloud-side page annotation service. Mirrors the local wiring: each
- * call produces an `AbortablePromise` that propagates `signal.abort()`
- * down to `fetch` and validates the JSON response with the wire-stable
- * Zod schema.
+ * call produces an `AbortablePromise` that passes its signal down to the
+ * `HttpClient` and validates the JSON response with the wire-stable Zod
+ * schema.
  *
  * Reads use immutable versioned layer URLs discovered from the
  * manifest. Mutations use unversioned layer URLs and are never cached.

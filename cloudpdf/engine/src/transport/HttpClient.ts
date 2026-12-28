@@ -130,7 +130,8 @@ export interface WriteRequest {
 export interface RequestOptions {
   /**
    * A write: sent as the editing session with its `Idempotency-Key`, and
-   * sent again with the same key after a network failure.
+   * sent again with the same key after a network failure. Once it is out, no
+   * abort stops it: the server may have made it, and only its answer says so.
    */
   readonly write?: WriteRequest;
   /** Sent as the editing session though not a write: `/access`, the bulk reservation. */
@@ -623,10 +624,16 @@ export class HttpClient {
     // shed before dispatch, `EngineRestarting` = the apply never landed)
     // — both mean nothing happened, so retrying is method-agnostic-safe,
     // mutations included. A foreign 503 is returned without a retry.
+    //
+    // An abort never stops a write that is out: the server may have made it,
+    // and only its answer says so. It does stop one that isn't out yet, or
+    // that the server refused and that waits to go again.
+    let stop = init.signal ?? null;
     for (let attempt = 0, networkFailures = 0, refusedOnce = false; ; attempt++) {
+      if (stop?.aborted) throw new AbortError(stop.reason ?? 'aborted');
       let res: Response;
       try {
-        res = await this.execute(url, { ...init, headers });
+        res = await this.execute(url, { ...init, headers, signal: write ? null : stop });
       } catch (err) {
         // A write that may or may not have landed goes again under the same
         // key: the server answers a repeat with what the first one committed.
@@ -640,9 +647,11 @@ export class HttpClient {
           throw err;
         }
         networkFailures++;
+        // Lost, and perhaps made: from here on only an answer ends it.
+        stop = null;
         const waitMs = wait * (0.9 + 0.2 * Math.random());
         this.onRetry?.({ path, code: EngineErrorCode.Network, attempt, waitMs });
-        await sleepRacingAbort(waitMs, init.signal ?? null);
+        await sleepRacingAbort(waitMs, stop);
         continue;
       }
       // A refused token was kept past its time (revoked, or a clock ahead of
@@ -686,7 +695,7 @@ export class HttpClient {
         : HttpClient.RETRY_AFTER_DEFAULT_MS;
       const waitMs = base * (0.9 + 0.2 * Math.random());
       this.onRetry?.({ path, code, attempt, waitMs });
-      await sleepRacingAbort(waitMs, init.signal ?? null);
+      await sleepRacingAbort(waitMs, stop);
     }
   }
 

@@ -90,6 +90,11 @@ interface Batch {
  * (reading a file to upload, say) happens meanwhile; its turn ends when it
  * settles, after the event it publishes.
  *
+ * An abort takes a write out of the line until its request is out. From then
+ * on the server may have made it, so it runs to its answer, and absorbs and
+ * announces it though its caller left: after `send`, a write waits for
+ * nothing its abort could end.
+ *
  * Changes (`doc.apply`) called one after another share a place: while the
  * write before them is in flight they wait together, and go out as one
  * request when their turn comes, each answered on its own.
