@@ -16,10 +16,9 @@ import {
   type PagePosition,
 } from '@embedpdf/react/page-edit';
 import { DocumentsToken, PlatformToken, type PageRef } from '@embedpdf/react/runtime';
-import { pickFile } from '@embedpdf/web';
 import { fileOf } from './file-of';
 
-import { isPdfFile } from './open-files';
+import { isPdfFile, PDF_ACCEPT } from './open-files';
 
 type Ctx = Parameters<NonNullable<CommandDefinition['run']>>[0];
 
@@ -73,13 +72,15 @@ function insertPositionOf(commandContext: Ctx): PagePosition {
   return last ? { after: last.ref } : 'end';
 }
 
-/** The PDFs the caller passed, else the one the user picks: empty when they close the dialog. */
+/** The PDFs the caller passed, else the one the user picks: empty when they pick none. */
 async function filesToInsert(commandContext: Ctx): Promise<readonly File[]> {
   const given = argsOf(commandContext).files;
   if (given) return given.filter(isPdfFile);
-  // The dialog opens before anything is awaited: a browser opens it only inside the click or key
-  // that asked for it.
-  const picked = await pickFile({ accept: `.pdf,${PDF_TYPE}` });
+  // The user is asked before anything is awaited: a browser opens its dialog only inside the click
+  // or key that asked for it.
+  const picked = await commandContext
+    .get(PlatformToken)
+    .pickFile({ kind: 'pages', accept: PDF_ACCEPT });
   return picked ? [picked] : [];
 }
 

@@ -4,7 +4,13 @@
  * `canOpenFiles: false`) never offers it, and gone with `documents.open` turned off. Given files,
  * it opens each as a new tab named after the file.
  */
-import { createKernel, type DocumentHandle, type Engine, type OpenInput } from '@embedpdf/core';
+import {
+  createKernel,
+  type DocumentHandle,
+  type Engine,
+  type OpenInput,
+  type PickFile,
+} from '@embedpdf/core';
 import { commandsPlugin } from '@embedpdf/plugin-commands';
 import { CommandsToken } from '@embedpdf/plugin-commands/contract/host';
 import { describe, expect, it, vi } from 'vitest';
@@ -98,6 +104,24 @@ describe('document:open', () => {
     await vi.waitFor(() => expect(opening).toHaveBeenCalledTimes(2));
     expect(opened.map((input) => input.kind)).toEqual(['bytes', 'bytes']);
     expect(kernel.documents.getActive()?.name).toBe('Contract');
+    await kernel.destroy();
+  });
+
+  it('asks the user for a file without one, and opens nothing when they pick none', async () => {
+    const { kernel, commands, opened } = await viewerWith(true);
+    const answers = [pdf('Contract.pdf'), null];
+    const pickFile = vi.fn<PickFile>(() => answers.shift() ?? null);
+    kernel.updateSettings({ pickFile });
+    await commands.execute('document:open');
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    // A document open already isn't the one the file goes into.
+    await commands.execute('document:open');
+    expect(kernel.documents.list().map((document) => document.name)).toEqual(['Contract']);
+    const request = { kind: 'document', accept: '.pdf,application/pdf', documentId: null };
+    expect(pickFile.mock.calls).toEqual([
+      [{ ...request, tool: null }],
+      [{ ...request, tool: null }],
+    ]);
     await kernel.destroy();
   });
 

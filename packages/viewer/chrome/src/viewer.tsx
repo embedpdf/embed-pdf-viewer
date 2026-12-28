@@ -16,7 +16,7 @@
  * translations, theme — renders at t≈0; only the pages wait on the engine.
  * Customization is mount-time, except `theme`, `locale`, `features`, `disable`,
  * `readOnly` and `appState`, which follow their props (see {@link FollowProps}),
- * and `openUri`, `saveFile`, `alert` and `printer`, which the headless
+ * and `openUri`, `saveFile`, `pickFile`, `alert` and `printer`, which the headless
  * `<Viewer>` follows; changing any other prop on a mounted viewer does not rebuild the
  * workspace.
  */
@@ -34,6 +34,7 @@ import type {
   Identity,
   InitialDocument,
   OpenUri,
+  PickFile,
   SaveFile,
   ViewerSync,
 } from '@embedpdf/react/runtime';
@@ -249,6 +250,15 @@ export interface ViewerCustomization<AppState = any> {
    * save calls the latest one. Left out or `null`: a download.
    */
   saveFile?: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. Follows its prop; written inline it is fine, and each time calls the latest one. Left
+   * out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
   /**
    * How the viewer shows a message from the PDF: your own function, in place of the browser's
    * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
@@ -469,6 +479,7 @@ export function FullViewer({
   theme,
   openUri,
   saveFile,
+  pickFile,
   alert,
   printer,
   themeTarget,
@@ -640,9 +651,9 @@ export function FullViewer({
           extends: 'line',
           defaults: { lineEndings: { start: 'none', end: 'open-arrow' } },
         },
-        // The Insert tab's Image button: a `stamp` preset whose payload comes
-        // from the file-picker port, narrowed to rasters. Click the spot, the
-        // dialog opens, the picture lands there. Its own tool id (not `stamp`)
+        // The Insert tab's Image button: a `stamp` preset whose picture the
+        // user picks, narrowed to rasters. Click the spot, the dialog opens,
+        // the picture lands there. Its own tool id (not `stamp`)
         // keeps it out of the stamp panel's armed state and gives it its own
         // cursor icon.
         {
@@ -721,6 +732,7 @@ export function FullViewer({
         initialDocuments={initialDocuments}
         openUri={openUri}
         saveFile={saveFile}
+        pickFile={pickFile}
         alert={alert}
         printer={printer}
         fetch={fetch}

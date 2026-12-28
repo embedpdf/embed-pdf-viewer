@@ -1,7 +1,8 @@
 /**
  * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri`, `saveFile`,
- * `printer`, `alert` and `appState` change on a running viewer without mounting a new one, a callback prop calls its latest function, and a
- * changed prop of any other key is ignored with one warning in development (`LiveProps.svelte`).
+ * `pickFile`, `printer`, `alert` and `appState` change on a running viewer without mounting a new
+ * one, a callback prop calls its latest function, and a changed prop of any other key is ignored
+ * with one warning in development (`LiveProps.svelte`).
  * `live-props.test.ts` drives it.
  */
 import { EmbedPdfViewerElement } from '@embedpdf/viewer-svelte';
@@ -22,7 +23,7 @@ export interface LiveConfig {
   appState: { approved: boolean };
   /** Whether the page gives an `openUri`. */
   opensLinks: boolean;
-  /** Whether the page gives a `saveFile`, a `printer` and an `alert`. */
+  /** Whether the page gives a `saveFile`, a `pickFile`, a `printer` and an `alert`. */
   saves: boolean;
 }
 
@@ -40,8 +41,8 @@ export interface LivePropsRecord {
   /** What `openUri` got, as `<tag> <address>`: the tag of the function it came from. */
   readonly opened: string[];
   /**
-   * What `saveFile`, `printer` and `alert` got, as `<tag> <file>`, `<tag> print <name>` and
-   * `<tag> says <message>`: the tag of the
+   * What `saveFile`, `pickFile`, `printer` and `alert` got, as `<tag> <file>`,
+   * `<tag> picks <kind>`, `<tag> print <name>` and `<tag> says <message>`: the tag of the
    * function they came from.
    */
   readonly saved: string[];

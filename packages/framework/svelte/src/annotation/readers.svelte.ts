@@ -195,27 +195,25 @@ export function useCommentThread(
 // ── the file picker ──────────────────────────────────────────────────────────
 
 /**
- * The default file-picker provider: the browser's file dialog (from `@embedpdf/web`), honouring
- * the tool's `accept` filter. The adapter fulfils the plugin's DOM-free port; the dialog lives
- * here, never in the plugin.
+ * The browser's file dialog as a provider, honouring the tool's `accept` filter.
+ * @deprecated The `stamp` and `attachment` tools open the dialog by themselves. For a `pickFile` of
+ * your own that leaves some files to it, import `pickFile`. Goes in 4.0.
  */
 export const filePickerProvider: FilePickerProvider = pickRequestedFile;
 
 /**
- * Install the file-picker provider for the document in scope: the one port behind every
- * click-then-pick tool (a stamp's `'prompt'` source, the file-attachment tool). Call it once, in a
- * component around the pages (not in a page layer). Without an argument it installs
- * {@link filePickerProvider}, so those tools work out of the box; pass your own provider (an
- * asset library, a cloud drive: switch on `request.subtype` / `request.toolId`), or `null` to
- * make them do nothing. Removed when the component goes away. The provider is read once.
+ * Give the `stamp` and `attachment` tools of the document in scope a file from your own function,
+ * for as long as the component lives, or `null` to turn them off. Call it once, in a component
+ * around the pages (not in a page layer). The function is read once. Without one it does nothing:
+ * those tools open the file dialog by themselves.
+ * @deprecated Give `<Viewer>` a `pickFile`: it serves every document, and gets its id and the tool
+ * that asks. Goes in 4.0.
  */
-export function useFilePickerProvider(
-  provider: FilePickerProvider | null = filePickerProvider,
-): void {
+export function useFilePickerProvider(provider?: FilePickerProvider | null): void {
   const capability = useOptionalCapability(AnnotationToken);
   $effect(() => {
     const annotation = capability.current;
-    if (!annotation) return;
+    if (!annotation || provider === undefined) return;
     // One port per document: a second caller silently replaces the first.
     return untrack(() =>
       installFilePickerProvider(annotation, provider, () =>

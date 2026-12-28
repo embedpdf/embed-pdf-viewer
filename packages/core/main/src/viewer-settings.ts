@@ -1,10 +1,10 @@
 /**
  * The viewer's own settings: what every document it opens gets unless the document says
  * otherwise (who the user is, what they may do, how its annotations sync), the functions the app
- * gives in place of the viewer's own way (how a link opens, a file saves, a document's message
- * shows, a print prints), and what every plugin's colors fall back to (the accent, the page). The
- * kernel keeps one store of them (`kernel.getSettings()`), so every framework adapter reads and
- * changes the same values: React's `<Viewer>` from its props.
+ * gives in place of the viewer's own way (how a link opens, a file saves or is picked, a document's
+ * message shows, a print prints), and what every plugin's colors fall back to (the accent, the
+ * page). The kernel keeps one store of them (`kernel.getSettings()`), so every framework adapter
+ * reads and changes the same values: React's `<Viewer>` from its props.
  *
  * The colors are the last step of the lookup `@embedpdf/web`'s `paint()` builds: a part's CSS
  * variable, the variables of what it follows, then its setting, and the viewer's accent last.
@@ -61,6 +61,7 @@ export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
   annotationNamePrefix: null,
   openUri: null,
   saveFile: null,
+  pickFile: null,
   alert: null,
   printer: null,
   fetch: null,
@@ -96,6 +97,7 @@ export function viewerSettingsOf({
   annotationNamePrefix,
   openUri,
   saveFile,
+  pickFile,
   alert,
   printer,
   fetch,
@@ -109,6 +111,7 @@ export function viewerSettingsOf({
     annotationNamePrefix: annotationNamePrefix ?? null,
     openUri: openUri ?? null,
     saveFile: saveFile ?? null,
+    pickFile: pickFile ?? null,
     alert: alert ?? null,
     printer: printer ?? null,
     fetch: fetch ?? null,

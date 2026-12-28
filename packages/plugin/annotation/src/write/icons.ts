@@ -80,11 +80,11 @@ export function createIcons(
   /**
    * The one click-to-place entry the place handler forwards every down to —
    * armed payload first, then the active tool's kind decides:
-   *   - stamp        → the source spec (fixed bytes, or the file-picker port)
+   *   - stamp        → the source spec (fixed bytes, or a file the user picks)
    *   - note (text)  → place immediately (no payload)
-   *   - attachment   → spot first, file second: the file-picker port opens
-   *                    inside the click gesture, and placement lands when it
-   *                    resolves (dropped on cancel, or if the tool/document
+   *   - attachment   → spot first, file second: the user is asked for it
+   *                    inside the click gesture, and placement lands when it's
+   *                    picked (dropped on cancel, or if the tool/document
    *                    changed while the picker was open).
    * Returns whether the click was consumed.
    */

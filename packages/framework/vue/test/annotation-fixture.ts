@@ -67,7 +67,13 @@ function pageContext(
 }
 
 /** The fixture open in a viewer, with `layer` drawn on its first page. */
-export async function mountLayer(layer: () => VNodeChild, rotation: 0 | 90 = 0, zoom = 1) {
+export async function mountLayer(
+  layer: () => VNodeChild,
+  rotation: 0 | 90 = 0,
+  zoom = 1,
+  /** More props of the viewer. */
+  props: Record<string, unknown> = {},
+) {
   const bytes = new Uint8Array(await readFile(fixturePath));
   // happy-dom's browser-shaped globals would steer the default wasm
   // resolution toward fetch(); hand the binary over directly instead.
@@ -83,6 +89,7 @@ export async function mountLayer(layer: () => VNodeChild, rotation: 0 | 90 = 0, 
     [interactionPlugin(), annotationPlugin()],
     () => h(Page),
     engine,
+    props,
   );
   await kernel.documents.open({ kind: 'bytes', id: 'notes', bytes });
   const annotation = await eventually(() => {
@@ -102,4 +109,3 @@ export async function mountLayer(layer: () => VNodeChild, rotation: 0 | 90 = 0, 
   };
   return { annotation, kernel: kernel as Kernel, close };
 }
-

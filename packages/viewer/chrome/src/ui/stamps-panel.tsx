@@ -17,7 +17,7 @@
  * open it on a library (`annotation:stamp-from-selection` → "My stamps")
  * through the surface's open props.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useInteractionState } from '@embedpdf/react/interaction';
 import {
   useStamp,
@@ -28,6 +28,7 @@ import {
 } from '@embedpdf/react/stamp';
 import { useSurface } from '@embedpdf/react/shell';
 import { useI18nState, useT } from '@embedpdf/react/i18n';
+import { PlatformToken, useKernel } from '@embedpdf/react/runtime';
 import { useStampSettings } from '../config-context';
 import { ensureAppLibraries } from '../config/app-stamps';
 import {
@@ -35,6 +36,7 @@ import {
   ensureDefaultLibrary,
   resolveStampsLocale,
 } from '../config/default-stamps';
+import { PDF_ACCEPT } from '../config/open-files';
 import { Icon } from './icons';
 import { useLibraryExport } from './library-export';
 import { restoreStampLibrariesOnce } from './stamp-store';
@@ -44,6 +46,7 @@ const ALL = 'all';
 
 export function StampsPanel() {
   const t = useT();
+  const kernel = useKernel();
   const stamp = useStamp();
   const exportLibrary = useLibraryExport();
   const { standard, sidebar, libraries: appLibraries } = useStampSettings();
@@ -54,7 +57,6 @@ export function StampsPanel() {
   const { activeToolId } = useInteractionState();
   const { locale } = useI18nState();
   const surface = useSurface('stamps');
-  const fileRef = useRef<HTMLInputElement>(null);
   const [armedId, setArmedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<'loading' | 'importing' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +124,22 @@ export function StampsPanel() {
         setError(t('demo.stampsImportError'));
       })
       .finally(() => setBusy(null));
+  };
+
+  /**
+   * Ask the user for a library. It belongs to the viewer and not to the document open beside it, so
+   * the platform is the viewer's: an app's `pickFile` gets no document id.
+   */
+  const pickLibrary = () => {
+    setError(null);
+    kernel
+      .capability(PlatformToken)
+      .pickFile({ kind: 'stamp-library', accept: PDF_ACCEPT })
+      .then((file) => file && importPdf(file))
+      .catch((error: unknown) => {
+        console.error('[embedpdf] picking a stamp library failed:', error);
+        setError(t('demo.stampsImportError'));
+      });
   };
 
   /** The library as the PDF it is — title, registry, artwork — for Acrobat
@@ -247,7 +265,7 @@ export function StampsPanel() {
               {...tooltip}
               type="button"
               disabled={busy != null}
-              onClick={() => fileRef.current?.click()}
+              onClick={pickLibrary}
               className="border-border text-fg hover:bg-hover flex w-full items-center justify-center gap-2 rounded-md border px-3 py-1.5 text-sm disabled:opacity-40"
             >
               <Icon name="rubberStampPlus" size={16} />
@@ -255,17 +273,6 @@ export function StampsPanel() {
             </button>
           )}
         </WithTooltip>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/pdf"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = ''; // allow re-picking the same file
-            if (file) importPdf(file);
-          }}
-        />
       </div>
     </div>
   );

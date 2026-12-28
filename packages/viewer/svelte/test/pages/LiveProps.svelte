@@ -4,6 +4,7 @@
     PDFViewer,
     clientSync,
     type HostPrinter,
+    type PickFileRequest,
     type PanelResizeEvent,
   } from '@embedpdf/viewer-svelte';
   import type { LiveConfig, LivePropsRecord } from './live-props';
@@ -49,6 +50,14 @@
   /** A new function for each tag: each save calls the latest one. */
   const saveFileAs = (said: string) => (file: File) => record.saved.push(`${said} ${file.name}`);
 
+  /** A new function for each tag, which picks nothing: each time calls the latest one. */
+  const pickFileAs =
+    (said: string) =>
+    ({ kind }: PickFileRequest) => {
+      record.saved.push(`${said} picks ${kind}`);
+      return null;
+    };
+
   /** A new function for each tag: each message calls the latest one. */
   const alertAs = (said: string) => (message: string) =>
     record.saved.push(`${said} says ${message}`);
@@ -69,6 +78,7 @@
   sync={syncAs(tag)}
   openUri={page.opensLinks ? openUriAs(tag) : undefined}
   saveFile={page.saves ? saveFileAs(tag) : undefined}
+  pickFile={page.saves ? pickFileAs(tag) : undefined}
   alert={page.saves ? alertAs(tag) : undefined}
   printer={page.saves ? printerAs(tag) : undefined}
   commands={[

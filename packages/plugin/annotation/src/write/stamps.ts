@@ -458,7 +458,7 @@ export function createStamps(
   /**
    * Click-to-place: resolve the active tool's source spec. Fixed `bytes` place
    * once read (read once per source, as the ghost shows them); a `'prompt'`
-   * source asks the installed provider, then places on resolve — dropping the
+   * source asks the user for a file, then places it — dropping the
    * placement if it was cancelled, or if the tool or document changed while
    * the picker was open (the intent expired).
    */
@@ -480,7 +480,7 @@ export function createStamps(
       );
       return true;
     }
-    // kind === 'prompt' — needs the environment: the one file-picker port.
+    // kind === 'prompt': the user picks the file.
     return filePicker.promptAt(tool, pageObjectNumber, point, (picked) => {
       const source = picked.data instanceof ArrayBuffer ? new Uint8Array(picked.data) : picked.data;
       void readStampSource(source).then((stamp) =>

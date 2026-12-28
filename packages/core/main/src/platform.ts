@@ -1,13 +1,15 @@
 /**
  * What the viewer does outside itself: opening a website, an email address or a phone number,
- * saving a file, and showing a message of the document's. Two sides give a way to do each. The
- * host's (`createKernel({ platform })`, `browserPlatform()` from `@embedpdf/web`) also says which
- * addresses may open at all. The app's own is a setting of the viewer (`ViewerSettings.openUri`,
- * `saveFile`, `alert`), and wins over the host's.
+ * saving a file, asking the user for one, and showing a message of the document's. Two sides give a
+ * way to do each. The host's (`createKernel({ platform })`, `browserPlatform()` from
+ * `@embedpdf/web`) also says which addresses may open at all. The app's own is a setting of the
+ * viewer (`ViewerSettings.openUri`, `saveFile`, `pickFile`, `alert`), and wins over the host's.
  *
  * Plugins, commands and an app's own components ask {@link PlatformToken}, which every kernel
  * has, and never choose between the two themselves.
  */
+import type { PagePoint, PageRef } from '@embedpdf/engine-core/runtime';
+
 import { PluginError, toPluginError } from './errors';
 import type { CapabilityToken } from './types';
 
@@ -63,6 +65,62 @@ export interface SaveFileContext extends AppContext {
  */
 export type SaveFile = (file: File, context: SaveFileContext) => unknown;
 
+/**
+ * What a file the user picks is for:
+ *
+ * - `'document'`: a document to open.
+ * - `'pages'`: a PDF whose pages go into the document.
+ * - `'attachment'`: a file the document will carry.
+ * - `'stamp'`: a picture to place on a page.
+ * - `'stamp-library'`: a stamp library to add.
+ * - `'signature'`: a picture of a signature or initials to save.
+ *
+ * A plugin of your own may name its own, and a later version may add one.
+ */
+export type PickFileKind =
+  | 'document'
+  | 'pages'
+  | 'attachment'
+  | 'stamp'
+  | 'stamp-library'
+  | 'signature'
+  | (string & {});
+
+/** The tool that asks for a file, and where the user clicked with it. */
+export interface PickFileTool {
+  /** The tool's id, such as `'stamp'`. */
+  readonly id: string;
+  /** The page that was clicked: the file is placed there. */
+  readonly page: PageRef;
+  /** Where on the page, in its own space: points from the top left, y down. */
+  readonly point: PagePoint;
+}
+
+/** What a file is for, and which files make sense. */
+export interface PickFileRequest extends AppContext {
+  /**
+   * The id of the document the file goes into, or null when it goes into none: a document to open,
+   * a stamp library, a signature.
+   */
+  readonly documentId: string | null;
+  /** What the file is for. */
+  readonly kind: PickFileKind;
+  /**
+   * Which files make sense, as an `<input accept>` says it (`'.pdf,application/pdf'`), or null for
+   * any. A hint for your dialog: the viewer looks at the file itself.
+   */
+  readonly accept: string | null;
+  /** The tool that asks, or null when no tool does. */
+  readonly tool: PickFileTool | null;
+}
+
+/**
+ * Asks the user for a file the viewer needs, and answers it, or null when the user picks none. It
+ * is called while the user's click is handled. Rejecting with an `AbortError` counts as picking
+ * none too (what `showOpenFilePicker()` does by itself); any other error is a failure.
+ */
+export type PickFile = (request: PickFileRequest) => File | null | Promise<File | null>;
+
 /** What a message is called, and the document it comes from. */
 export interface AlertContext extends AppContext {
   /** The title the document gives its message, or null when it gives none. */
@@ -94,6 +152,11 @@ export interface HostPlatform {
   openUri(address: string): void;
   /** Give the user the file, under its name: a browser downloads it. */
   saveFile(file: File): void | Promise<void>;
+  /**
+   * Ask the user for a file, and answer it, or null when they pick none: a browser opens its file
+   * dialog. A host without it asks for none.
+   */
+  pickFile?(request: PickFileRequest): Promise<File | null>;
   /** Show the user a message of the document's. A host without it shows none. */
   alert?(message: string): void;
 }
@@ -116,12 +179,25 @@ export interface PlatformCapability {
    */
   saveFile(file: File, options: { readonly kind: SaveFileKind }): Promise<SaveFileResult>;
   /**
+   * Ask the user for a file with the app's `pickFile` when it gave one, and the host's way
+   * otherwise. `kind` tells the app what the file is for. Call it while the user's click is
+   * handled, before anything is awaited: a browser opens its dialog only then. Resolves null when
+   * the user picked none; rejects when picking failed, and `unsupported` when nobody picks files.
+   */
+  pickFile(options: {
+    readonly kind: PickFileKind;
+    /** Which files make sense, as an `<input accept>` says it. Left out or null: any. */
+    readonly accept?: string | null;
+    /** The tool that asks, and where the user clicked with it. Left out or null: none does. */
+    readonly tool?: PickFileTool | null;
+  }): Promise<File | null>;
+  /**
    * Show a message of the document's with the app's `alert` when it gave one, and the host's way
    * otherwise. Nothing waits for it.
    */
   alert(message: string, options: { readonly title: string | null }): void;
   /** Whether the app gave the viewer a function of its own in place of the host's way. */
-  isReplaced(name: 'openUri' | 'saveFile' | 'alert'): boolean;
+  isReplaced(name: 'openUri' | 'saveFile' | 'pickFile' | 'alert'): boolean;
 }
 
 /**
@@ -135,6 +211,7 @@ export const PlatformToken: CapabilityToken<PlatformCapability> = { name: 'platf
 interface PlatformFunctions {
   readonly openUri: OpenUri | null;
   readonly saveFile: SaveFile | null;
+  readonly pickFile: PickFile | null;
   readonly alert: Alert | null;
 }
 
@@ -166,6 +243,17 @@ export async function handOver(
     if (failure.code === 'operation-cancelled') return { status: 'cancelled' };
     throw failure;
   }
+}
+
+/** Who asks the user for a file: the app's function, else the host. Throws `unsupported` with neither. */
+function pickerOf(host: HostPlatform | undefined, pickFile: PickFile | null): PickFile {
+  if (pickFile) return pickFile;
+  if (host?.pickFile) return (request) => host.pickFile!(request);
+  throw new PluginError(
+    'unsupported',
+    'platform',
+    'nobody picks files: pass createKernel({ platform }), such as browserPlatform() from @embedpdf/web, or a pickFile',
+  );
 }
 
 /**
@@ -207,6 +295,18 @@ export function createPlatform({
     },
     saveFile: async (file, { kind }) =>
       handOver(saverOf(host, functions().saveFile), file, { documentId, kind }),
+    async pickFile({ kind, accept = null, tool = null }) {
+      const pick = pickerOf(host, functions().pickFile);
+      try {
+        // A document to open doesn't go into the one that shows, from which the user opens it.
+        const goesInto = kind === 'document' ? null : documentId;
+        return (await pick({ documentId: goesInto, kind, accept, tool })) ?? null;
+      } catch (error) {
+        const failure = toPluginError('platform', error);
+        if (failure.code === 'operation-cancelled') return null;
+        throw failure;
+      }
+    },
     alert(message, { title }) {
       const { alert } = functions();
       callAndReport('alert', () =>

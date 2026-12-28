@@ -5,7 +5,8 @@
  * interactive look takes the pointer and one that only draws stays inert; the app's handles
  * draw in place of the layer's; the chrome paints through its CSS variables; the service's
  * signals, `anchorOf()` and `[epdfRichTextEditor]` follow the annotation; typing in the layer's
- * own text box shows at once and writes once; the comments service and `withFilePicker()`.
+ * own text box shows at once and writes once; the comments service, and the file the stamp and
+ * attachment tools ask for, with and without `withFilePicker()`.
  */
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -29,9 +30,11 @@ import {
   createPageContext,
   EPDF_PAGE,
   EpdfKernelHost,
+  EpdfViewer,
   provideEmbedPdf,
   type EmbedPdfFeature,
   type EpdfPageContext,
+  type PickFile,
 } from '@embedpdf/angular/runtime';
 import { EPDF_PROJECTOR, type EpdfProjectorBinding } from '@embedpdf/angular/anchored';
 import { EpdfInteraction, withInteraction } from '@embedpdf/angular/interaction';
@@ -719,19 +722,45 @@ describe('EpdfComments', () => {
   }, 30_000);
 });
 
-describe('withFilePicker()', () => {
-  it('gives the stamp tool its file from the provider; without it the click is declined', async () => {
+describe('the stamp and attachment tools', () => {
+  const POINT = { x: 100, y: 100 };
+
+  /** Click the first page with the stamp tool: whether a tool took the click. */
+  const clickWithStamp = async (features: EmbedPdfFeature[], pickFile?: PickFile) => {
+    const { fixture, annotation, page } = await mountPage('', { features });
+    const { injector } = fixture.debugElement;
+    if (pickFile) injector.get(EpdfViewer).updateSettings({ pickFile });
+    injector.get(EpdfInteraction).activateTool('stamp');
+    return { clicked: annotation.requestStampAt(page, POINT), page };
+  };
+
+  it('ask the viewer’s pickFile, with nothing installed and with a bare withFilePicker()', async () => {
+    for (const features of [[], [withFilePicker()]]) {
+      const pickFile = vi.fn<PickFile>(() => null);
+      const { clicked, page } = await clickWithStamp(features, pickFile);
+      expect(clicked).toBe(true);
+      expect(pickFile.mock.calls).toEqual([
+        [
+          {
+            kind: 'stamp',
+            accept: 'image/png,image/jpeg,application/pdf',
+            documentId: 'notes',
+            tool: { id: 'stamp', page, point: POINT },
+          },
+        ],
+      ]);
+      await teardown();
+    }
+  }, 45_000);
+
+  it('ask withFilePicker()’s function first, and are off when it is null', async () => {
+    const pickFile = vi.fn<PickFile>(() => null);
     const provider = vi.fn<FilePickerProvider>(() => Promise.resolve(null));
-    const withPicker = await mountPage('', { features: [withFilePicker(provider)] });
-    withPicker.fixture.debugElement.injector.get(EpdfInteraction).activateTool('stamp');
-    await vi.waitFor(() =>
-      expect(withPicker.annotation.requestStampAt(withPicker.page, { x: 100, y: 100 })).toBe(true),
-    );
+    expect((await clickWithStamp([withFilePicker(provider)], pickFile)).clicked).toBe(true);
     expect(provider).toHaveBeenCalledWith(expect.objectContaining({ toolId: 'stamp' }));
     await teardown();
 
-    const without = await mountPage('');
-    without.fixture.debugElement.injector.get(EpdfInteraction).activateTool('stamp');
-    expect(without.annotation.requestStampAt(without.page, { x: 100, y: 100 })).toBe(false);
+    expect((await clickWithStamp([withFilePicker(null)], pickFile)).clicked).toBe(false);
+    expect(pickFile).not.toHaveBeenCalled();
   }, 45_000);
 });

@@ -15,7 +15,6 @@ import {
 import type { CommandDefinition } from '@embedpdf/react/commands';
 import { PlatformToken } from '@embedpdf/react/runtime';
 import { ShellToken } from '@embedpdf/react/shell';
-import { pickFile } from '@embedpdf/web';
 import { fileOf } from './file-of';
 
 type Ctx = Parameters<NonNullable<CommandDefinition['run']>>[0];
@@ -84,7 +83,13 @@ export const attachmentCommands: CommandDefinition[] = [
       const attachment = attachmentOf(commandContext);
       if (!attachment) return;
       const given = (commandContext.args as AttachmentAddArgs | undefined)?.files;
-      const files = given ?? [await pickFile()].filter((file): file is File => file !== null);
+      // The user is asked before anything is awaited: a browser opens its dialog only inside the
+      // click that asked for it.
+      const files =
+        given ??
+        [await commandContext.get(PlatformToken).pickFile({ kind: 'attachment' })].filter(
+          (file): file is File => file !== null,
+        );
       if (files.length === 0) return;
       commandContext.tryGet(ShellToken)?.open(ATTACHMENTS_PANEL);
       await attachment.create(files.map((data) => ({ data })));

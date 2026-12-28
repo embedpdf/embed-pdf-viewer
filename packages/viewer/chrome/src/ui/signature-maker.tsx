@@ -12,6 +12,7 @@ import type { MountableFontProgram } from '@embedpdf/core-fonts';
 import { useFontMounts } from '@embedpdf/react/fonts';
 import { useSurface } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
+import { PlatformToken, useKernel } from '@embedpdf/react/runtime';
 import { useStamp, type MarkSource } from '@embedpdf/react/stamp';
 import {
   INITIALS_MARK_NAME,
@@ -19,6 +20,7 @@ import {
   SIGNATURES_LIBRARY_KIND,
 } from '@embedpdf/react/signature';
 import { useSignatureSettings } from '../config-context';
+import { isPdfFile } from '../config/open-files';
 import { Dialog } from './dialog';
 import { Icon } from './icons';
 import { markFontProgram, markFontsOf, type MarkFont } from './signature-fonts';
@@ -29,6 +31,48 @@ const NO_PROGRAMS: readonly MountableFontProgram[] = [];
 type Stroke = Array<{ x: number; y: number }>;
 
 const PAD = { width: 360, height: 120 };
+
+/** The Upload tab: a picture of the mark, or a PDF whose first page it is. */
+function UploadedMark({
+  fileName,
+  onPicked,
+}: {
+  fileName: string | null;
+  onPicked: (file: File) => void;
+}) {
+  const t = useT();
+  const kernel = useKernel();
+  // A file that comes after the user left this tab, or closed the maker, is for nothing.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  // A mark belongs to the viewer and not to the document open beside it, so the platform is the
+  // viewer's: an app's `pickFile` gets no document id.
+  const pick = () => {
+    kernel
+      .capability(PlatformToken)
+      .pickFile({ kind: 'signature', accept: 'image/png,image/jpeg,application/pdf' })
+      .then((file) => {
+        if (file && open.current) onPicked(file);
+      })
+      .catch((error: unknown) => {
+        console.error('[embedpdf] picking a signature failed:', error);
+      });
+  };
+  return (
+    <button
+      type="button"
+      onClick={pick}
+      className="border-border-subtle text-fg-muted hover:bg-hover flex h-24 cursor-pointer items-center justify-center rounded-md border border-dashed text-sm"
+    >
+      {fileName ?? t('demo.makerUploadHint')}
+    </button>
+  );
+}
 
 /** One pad: draw / type / upload, producing a `MarkSource` or null. */
 function MarkPad({
@@ -109,10 +153,10 @@ function MarkPad({
         : null,
     );
   };
-  const pickFile = (file: File) => {
+  const takeFile = (file: File) => {
     setFileName(file.name);
     onChange(
-      file.type === 'application/pdf'
+      isPdfFile(file)
         ? { kind: 'pdf', source: file, pageIndex: 0 }
         : { kind: 'image', source: file },
     );
@@ -203,19 +247,7 @@ function MarkPad({
           </label>
         </div>
       ) : (
-        <label className="border-border-subtle text-fg-muted hover:bg-hover flex h-24 cursor-pointer items-center justify-center rounded-md border border-dashed text-sm">
-          {fileName ?? t('demo.makerUploadHint')}
-          <input
-            type="file"
-            accept="image/png,image/jpeg,application/pdf"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) pickFile(file);
-            }}
-          />
-        </label>
+        <UploadedMark fileName={fileName} onPicked={takeFile} />
       )}
     </div>
   );

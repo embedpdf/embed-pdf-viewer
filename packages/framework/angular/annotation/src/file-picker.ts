@@ -1,12 +1,7 @@
 /**
- * `withFilePicker(provider?)`: where the `stamp` and `attachment` tools get their file after a
- * click. The plugin has no DOM, so it asks a provider, and this feature gives it one: the
- * browser's file dialog by default, or your own function (a stamp library, a cloud drive).
- *
- *   provideEmbedPdf({ engine }, withStage(), withInteraction(), withAnnotation(), withFilePicker())
- *
- * React installs it with a hook in an always-mounted component; in Angular it is app-wide setup,
- * so it is a feature of `provideEmbedPdf()`.
+ * `withFilePicker(provider)`: a function of your own that gives the `stamp` and `attachment` tools
+ * their file after a click. The config's `pickFile` is the newer way: it serves everything the
+ * viewer asks a file for. Without either, those tools open the browser's file dialog.
  */
 import { DestroyRef, inject } from '@angular/core';
 import { devWarn, injectKernelHost, type EmbedPdfFeature } from '@embedpdf/angular/runtime';
@@ -18,20 +13,22 @@ import {
 import { pickRequestedFile } from '@embedpdf/web';
 
 /**
- * The browser's file dialog, filtered by the tool's `accept`: what `withFilePicker()` installs
- * when you give it nothing. A picked `File` carries its own name and type.
+ * The browser's file dialog as a provider, filtered by the tool's `accept`.
+ * @deprecated The `stamp` and `attachment` tools open the dialog by themselves. For a `pickFile` of
+ * your own that leaves some files to it, import `pickFile`. Goes in 4.0.
  */
 export const filePickerProvider: FilePickerProvider = pickRequestedFile;
 
 /**
- * The file dialog behind every click-then-pick tool, for every document the viewer opens.
- * Without an argument it is the browser's dialog ({@link filePickerProvider}); pass your own
- * function to pick from your library (it gets the tool, the page and the point, and returns the
- * file or `null` to cancel), or `null` to make those tools do nothing.
+ * Give the `stamp` and `attachment` tools a file from your own function, in every document the
+ * viewer opens: it gets the tool, the page and the point, and returns the file, or `null` to
+ * cancel. Pass `null` to turn those tools off. Without a function it does nothing: they open the
+ * file dialog by themselves.
+ * @deprecated Give `provideEmbedPdf()` a `pickFile`: it serves everything the viewer asks a file
+ * for, gets the document's id, and may use `inject()`. Goes in 4.0.
  */
-export function withFilePicker(
-  provider: FilePickerProvider | null = filePickerProvider,
-): EmbedPdfFeature {
+export function withFilePicker(provider?: FilePickerProvider | null): EmbedPdfFeature {
+  if (provider === undefined) return { plugins: [] };
   return { plugins: [], setup: () => installFilePicker(provider) };
 }
 
@@ -41,7 +38,7 @@ function installFilePicker(provider: FilePickerProvider | null): void {
   if (!host.provides(AnnotationToken)) {
     devWarn(
       'file-picker-without-annotation',
-      'withFilePicker() has no annotation plugin to give its file dialog to. Add withAnnotation() to provideEmbedPdf().',
+      'withFilePicker() has no annotation plugin to give your function to. Add withAnnotation() to provideEmbedPdf().',
     );
     return;
   }

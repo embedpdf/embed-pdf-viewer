@@ -9,11 +9,7 @@ import {
   useInteraction,
   useInteractionState,
 } from '@embedpdf/react/interaction';
-import {
-  AnnotationLayer,
-  annotationPlugin,
-  useFilePickerProvider,
-} from '@embedpdf/react/annotation';
+import { AnnotationLayer, annotationPlugin } from '@embedpdf/react/annotation';
 import { localEngine } from '@embedpdf/engine';
 
 import './file-picker.css';
@@ -38,9 +34,7 @@ const TOOLS = [
   { id: 'attachment', label: 'Attach a file' },
 ];
 
-// The toolbar is always mounted, so it gives the stamp and attachment tools their file dialog.
 function Toolbar() {
-  useFilePickerProvider();
   const interaction = useInteraction();
   const { activeToolId } = useInteractionState();
 

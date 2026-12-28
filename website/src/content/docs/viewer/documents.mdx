@@ -415,6 +415,66 @@ the browser. For one save only, give it to the call:
 `viewer.documents.download()`. More about both is on
 [Saving & downloading](/docs/headless/documents/saving#save-your-own-way).
 
+## Pick files your own way
+
+When the viewer needs a file, such as a picture for a stamp or a file to attach, the browser's file
+dialog opens. Give the viewer a `pickFile` to ask for it yourself instead: from your own library,
+from a cloud drive, or through a native app.
+
+```js
+{
+  pickFile: async (request) => {
+    if (request.kind !== 'stamp') return pickFile(request);
+    const logo = await showMyLogos();
+    return logo && new File([logo.bytes], logo.name);
+  },
+}
+```
+
+`pickFile()` is the viewer's own way, the browser's dialog. Import it from where the viewer comes
+from.
+
+Your function gets what the file is for and the document it goes into, and returns a `File`, or
+`null` when the user picks none:
+
+<Engine local>
+
+| `kind` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'document'` | A PDF to open | `null` |
+| `'pages'` | A PDF whose pages go into the document | its id |
+| `'attachment'` | Any file, to attach to the document or to a spot on a page | its id |
+| `'stamp'` | A picture or a PDF, for a tool that places one on a page | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A picture or a PDF of the user's signature | `null` |
+
+</Engine>
+
+<Engine cloud>
+
+| `kind` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'pages'` | A PDF whose pages go into the document | its id |
+| `'attachment'` | Any file, to attach to the document or to a spot on a page | its id |
+| `'stamp'` | A picture or a PDF, for a tool that places one on a page | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A picture or a PDF of the user's signature | `null` |
+
+</Engine>
+
+It also gets `accept`, the files that make sense, written as in `<input accept>`, or `null` for any.
+For a file that goes to a spot on a page, `tool` has the tool's `id`, and the `page` and `point` the
+user clicked.
+
+It runs as part of the user's click, so it may open a window or the browser's dialog, as long as it
+does that before it waits for anything. Rejecting with an `AbortError`, as `showOpenFilePicker()`
+does by itself, counts as picking none. Files people drop on the viewer never come here: they've
+picked those already.
+
+`pickFile` follows its prop: the next file is asked for with the new one, and `null` gives it back to
+the browser. A `pickFile` that returns `null`, `() => null`, turns the dialog off. To take the
+buttons away too, [turn the feature off](features/turning-off).
+
 <Engine local>
 
 <CloudPdfCallout

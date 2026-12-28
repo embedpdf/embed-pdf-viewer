@@ -16,6 +16,7 @@ import type {
   Kernel,
   LockedDocumentInfo,
   OpenUri,
+  PickFile,
   SaveFile,
   ViewerPageSettings,
   ViewerSync,
@@ -87,6 +88,15 @@ export interface ViewerProps {
    * own way, for the files you leave to it. Left out or `null`: a download.
    */
   saveFile?: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. Written inline it is fine: each time calls the latest one. `pickFile` is the
+   * viewer's own way, for the files you leave to it. Left out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
   /**
    * How the viewer shows a message from the PDF: your own function, in place of the browser's
    * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so

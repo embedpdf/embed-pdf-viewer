@@ -201,6 +201,7 @@ describe('viewerSettingsOf', () => {
       annotationNamePrefix: null,
       openUri: null,
       saveFile: null,
+      pickFile: null,
       alert: null,
       printer: null,
       fetch: null,

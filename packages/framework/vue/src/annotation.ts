@@ -15,8 +15,7 @@
  * `useAnnotationDefaults()`, `useAnnotationProperties()`,
  * `useAnnotationAnchor()`, and the comments' `useCommentThreads()` and
  * `useCommentThread()`. `useRichTextEditor()` makes your element a text box's
- * editor, and `useFilePickerProvider()` installs the file dialog behind
- * click-then-pick tools.
+ * editor.
  *
  * What isn't Vue lives in `@embedpdf/web`, the same for every framework: the
  * scene as SVG elements, the chrome's paint and pixels, the text box editor,
