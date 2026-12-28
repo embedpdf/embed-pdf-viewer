@@ -41,9 +41,6 @@ import {
 } from './fieldFacts';
 import { opsTheServerLacks } from '../transport/serverVersion';
 
-/** How many `opId`s a handle remembers having published: far more than any retry spans. */
-const PUBLISHED_MEMORY = 4096;
-
 /**
  * `doc.apply` on the cloud: each change takes its place in the document's
  * line of writes, and goes out with the changes called right after it, as
@@ -54,13 +51,10 @@ const PUBLISHED_MEMORY = 4096;
  * know whole, with every change that shares it.
  *
  * A change's events are published once its answer arrives, all sharing its
- * `opId`. A change asked again gets the first answer and publishes nothing:
- * this handle remembers the `opId`s it published.
+ * `opId`. A change asked again gets the first answer and publishes nothing
+ * (see `CloudEventPublisher`).
  */
 export class CloudDocumentChanges {
-  /** The `opId`s this handle published events for, oldest first. */
-  private readonly published = new Set<string>();
-
   constructor(
     private readonly isClosed: () => boolean,
     private readonly manifest: ManifestAccessor,
@@ -121,8 +115,7 @@ export class CloudDocumentChanges {
 
   /**
    * Patch the cached manifest, then publish the change's events (in that
-   * order: listeners reading the manifest see the change), unless this
-   * handle published them already.
+   * order: listeners reading the manifest see the change).
    */
   private absorb(opId: string, change: Change, result: ChangeResult): void {
     this.manifest.apply(result.meta, planesOf(result));
@@ -137,11 +130,6 @@ export class CloudDocumentChanges {
       ) {
         this.manifest.applyPageInsert(result.meta);
       }
-    }
-    if (this.published.has(opId)) return;
-    this.published.add(opId);
-    if (this.published.size > PUBLISHED_MEMORY) {
-      this.published.delete(this.published.values().next().value!);
     }
     const undoOf = isUndoChange(change) ? change.undoOf : undefined;
     this.publisher.publishChange(opId, changeEvents(result), undoOf);

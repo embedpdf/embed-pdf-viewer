@@ -338,6 +338,22 @@ describe('a write aborted after the server made it', () => {
     expect((await doc.metadata.get()).title).toBe('second');
   });
 
+  test('asked again under its `opId`, it is announced once', async () => {
+    const layer = newLayer();
+    const [mine, theirs] = [await open(layer), await open(layer)];
+    const [here, there] = [announcedBy(mine.doc), announcedBy(theirs.doc)];
+    await theirs.doc.metadata.get();
+    const ask = () => mine.doc.metadata.update({ title: 'once' }, { opId: 'asked-again' });
+    await abortTooLate(mine, ask);
+    // Again after the abort, and again by a caller that has its answer.
+    expect((await ask()).metadata.title).toBe('once');
+    expect((await ask()).metadata.title).toBe('once');
+    await mine.doc.metadata.custom.update({ Then: 'another' });
+    await vi.waitFor(() => expect(there).toHaveLength(2), { timeout: 5000 });
+    expect(there).toEqual(['metadata.updated 1/1 remote', 'metadata.customUpdated 1/1 remote']);
+    expect(here).toEqual(['metadata.updated 1/1 local', 'metadata.customUpdated 1/1 local']);
+  });
+
   test('aborted at any moment, it is announced exactly when it was made', async () => {
     const layer = newLayer();
     const [mine, theirs] = [await open(layer), await open(layer)];
@@ -405,6 +421,25 @@ describe('a signing aborted after the server prepared it', () => {
     await expect(call).rejects.toSatisfy(isAbortError);
     await doc.metadata.update({ title: 'free' });
     expect(heard).toEqual(['metadata.updated 1/1 local']);
+  });
+
+  test('asked again under its `opId`, is another signing, announced as one', async () => {
+    const session = await open(newLayer());
+    const { doc } = session;
+    const heard = announcedBy(doc);
+    const options = { opId: 'one-signing' };
+    const prepare = () => doc.signatures.prepare({ field: SIG }, options);
+    await abortTooLate(session, prepare);
+    await doc.signatures.cancel((await prepare()).signingId, options);
+    // Every call of a signing may carry one `opId`: each does something of its own.
+    await doc.signatures.complete(await completionOf(await prepare()), options);
+    expect(heard).toEqual([
+      'signatures.prepared 1/1 local',
+      'signatures.cancelled 1/1 local',
+      'signatures.prepared 1/1 local',
+      'signatures.completed 1/2 local',
+      'document.versioned 2/2 local',
+    ]);
   });
 
   test('is the caller’s once it is announced: aborting then does nothing', async () => {

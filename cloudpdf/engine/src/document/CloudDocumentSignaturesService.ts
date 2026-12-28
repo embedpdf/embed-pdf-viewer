@@ -9,7 +9,6 @@ import {
   type DigestAlgorithm,
   type DocumentSignaturesService,
   type FormFieldRef,
-  type SessionEventPublisher,
   type SignatureCancelResult,
   type SignatureCompleteInput,
   type SignatureCompleteResult,
@@ -41,6 +40,7 @@ import {
 import { buildRoleMutationForm } from './buildMutationForm';
 import { assertServerTakesMark, markPart } from './signatureMark';
 import type { ManifestAccessor } from './CloudDocumentHandle';
+import type { CloudEventPublisher } from './CloudEventPublisher';
 import type { CloudWrites } from './CloudWrites';
 import type { HttpClient, RequestOptions } from '../transport/HttpClient';
 import { serverLacks } from '../transport/serverVersion';
@@ -75,7 +75,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
     private readonly layerName: string,
     private readonly isClosed: () => boolean,
     private readonly manifest: ManifestAccessor,
-    private readonly publisher: SessionEventPublisher,
+    private readonly publisher: CloudEventPublisher,
     private readonly writes: CloudWrites,
   ) {}
 
@@ -257,7 +257,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
           );
         }
         resolve(prepared);
-        this.publisher.publishWrite(opId, {
+        this.publisher.publishSigning(opId, {
           type: 'signatures.prepared',
           ...prepared,
           field,
@@ -289,9 +289,9 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
         // baseSizeBytes, layerVersion, working, every promoted page pin, the
         // plane pointers, the scopes): renew on `completed` and on a
         // replay alike, then announce the new version.
-        await this.manifest.renew();
+        await this.manifest.renew(result.protection);
         if (result.status === 'completed') {
-          this.publisher.publishWrite(
+          this.publisher.publishSigning(
             opId,
             { type: 'signatures.completed', signingId: input.signingId, ...result },
             { type: 'document.versioned', version: result.version },
@@ -310,7 +310,7 @@ export class CloudDocumentSignaturesService implements DocumentSignaturesService
       return this.writes.run(opId, signal, async (write) => {
         const result = await write.send((sent) => this.sendCancel(signingId, signal, sent));
         if (result.status === 'cancelled') {
-          this.publisher.publishWrite(opId, { type: 'signatures.cancelled', signingId });
+          this.publisher.publishSigning(opId, { type: 'signatures.cancelled', signingId });
         }
         return result;
       });
