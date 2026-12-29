@@ -1,5 +1,59 @@
 # @embedpdf/react
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – `<Viewer>` takes an `alert`: a message that a script in a PDF shows goes to it instead of the browser's alert. It gets the message and `{ documentId, title }`:
+
+  ```tsx
+  <Viewer engine={engine} plugins={plugins} alert={(message) => setMessage(message)}>
+  ```
+
+  Written inline is fine: each message calls the latest one, and nothing renders again.
+  - **You no longer need `useActionsUiAdapter()`.** With the actions plugin alone, websites open in a new tab, messages show in the browser's alert, and a PDF opens on the page it names. An app that left it out on purpose turns each off with `openUri` or `alert` as `() => {}`, or the actions plugin's `openSequence: 'off'`.
+  - `useActionsUiAdapter()` is deprecated. The handlers you pass to it work until 4.0.
+  - `useFormEvent((form) => form.onSubmitted, …)` gives you the answers when the user submits a PDF form.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – `<Viewer>` takes an `openUri`: every website, email address and phone number a document opens goes to it instead of a new tab, from a link, a button or a bookmark. It gets the address, already checked, and `{ documentId }`, during the user's click:
+
+  ```tsx
+  <Viewer engine={engine} plugins={plugins} openUri={(uri) => setAsking(uri)}>
+  ```
+
+  Written inline is fine: each link calls the latest one, and nothing renders again. While there is one, links have no `href`, so a middle click can't go past your app. `openExternalUri()`, the viewer's own way, can be imported from `@embedpdf/react/runtime` for the links you leave to it.
+
+- [#1329](https://github.com/embedpdf/embed-pdf-viewer/pull/1329) by [@bobsingor](https://github.com/bobsingor) – `<Viewer>` takes a `pickFile`: when a tool needs a file, it's asked for one instead of the browser's file dialog.
+
+  ```tsx
+  <Viewer
+    engine={engine}
+    plugins={plugins}
+    pickFile={(request) => (request.kind === 'stamp' ? pickStamp() : pickFile(request))}
+  >
+  ```
+
+  It gets `{ kind, accept, documentId, tool }`: what the file is for, which files make sense, the document it goes into, and the tool with the spot the user clicked. It returns a `File`, or `null` when the user picks none. Written inline is fine: each time calls the latest one, and nothing renders again.
+  - **You no longer need `useFilePickerProvider()`.** The stamp and attachment tools open the browser's file dialog by themselves. An app that left it out on purpose turns that off with `pickFile` as `() => null`.
+  - `useFilePickerProvider()` is deprecated. A function you pass to it works until 4.0.
+  - `pickFile()`, the viewer's own way, can be imported from `@embedpdf/react/runtime`, for what you leave to it.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – `<Viewer>` takes a `saveFile` and a `printer`: every file the viewer saves, and every print, goes to them instead of a browser download and the print dialog.
+
+  ```tsx
+  <Viewer
+    engine={engine}
+    plugins={plugins}
+    saveFile={(file, { kind, documentId }) =>
+      kind === 'document' ? upload(documentId, file) : saveFile(file)
+    }
+  >
+  ```
+
+  `saveFile` gets the `File`, what it is (`kind`) and `{ documentId }`. Look at `kind`: a snapshot comes from a document too, and only `'document'` is the document itself. The new `documents.save()` saves the document with it, waits for it, and keeps the changes unsaved when it fails.
+
+  Written inline is fine: each save calls the latest one, and nothing renders again. `saveFile()` and `browserPrinter()`, the viewer's own ways, can be imported from `@embedpdf/react/runtime`; `saveFile()` now also takes a `File`.
+
 ## 3.10.0
 
 ## 3.9.0

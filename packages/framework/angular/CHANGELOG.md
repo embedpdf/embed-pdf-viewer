@@ -1,5 +1,88 @@
 # @embedpdf/angular
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – `provideEmbedPdf()` takes an `alert`: a message that a script in a PDF shows goes to it instead of the browser's alert. It gets the message and `{ documentId, title }`:
+
+  ```ts
+  provideEmbedPdf(
+    { engine, alert: (message) => inject(Messages).add(message) },
+    withActions(),
+  );
+  ```
+
+  It's called in an injection context, so it can use your services.
+  - **You no longer need `withActionsUi()`.** With the actions plugin alone, websites open in a new tab, messages show in the browser's alert, and a PDF opens on the page it names. An app that left it out on purpose turns each off with `openUri` or `alert` as `() => {}`, or the actions plugin's `openSequence: 'off'`.
+  - `withActionsUi()` is deprecated. The handlers you pass to it work until 4.0.
+  - `inject(EpdfForm).submitted$` gives you the answers when the user submits a PDF form.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – `provideEmbedPdf()` takes an `openUri`: every website, email address and phone number a document opens goes to it instead of a new tab, from a link, a button or a bookmark. It gets the address, already checked, and `{ documentId }`, during the user's click:
+
+  ```ts
+  provideEmbedPdf(
+    { engine, openUri: (uri) => inject(LinkDialog).ask(uri) },
+    withStage(),
+    withLink(),
+  );
+  ```
+
+  It is called in an injection context, so it can use `inject()`, and so is the config's `fetch` now. `EpdfViewer.updateSettings({ openUri, fetch })` changes both while the viewer runs.
+
+  While there is one, links have no `href`, so a middle click can't go past your app. `openExternalUri()`, the viewer's own way, can be imported from `@embedpdf/angular/runtime` for the links you leave to it.
+
+- [#1329](https://github.com/embedpdf/embed-pdf-viewer/pull/1329) by [@bobsingor](https://github.com/bobsingor) – `provideEmbedPdf()` takes a `pickFile`: when a tool needs a file, it's asked for one instead of the browser's file dialog.
+
+  ```ts
+  provideEmbedPdf(
+    {
+      engine,
+      pickFile: (request) =>
+        request.kind === 'stamp'
+          ? inject(StampPicker).pick()
+          : pickFile(request),
+    },
+    withAnnotation(),
+  );
+  ```
+
+  It gets `{ kind, accept, documentId, tool }`: what the file is for, which files make sense, the document it goes into, and the tool with the spot the user clicked. It returns a `File`, or `null` when the user picks none. It's called in an injection context, so it can use your services, and `EpdfViewer.updateSettings({ pickFile })` changes it while the viewer runs.
+  - **You no longer need `withFilePicker()`.** The stamp and attachment tools open the browser's file dialog by themselves. An app that left it out on purpose turns that off with `pickFile` as `() => null`.
+  - `withFilePicker()` is deprecated. A function you pass to it works until 4.0.
+  - `pickFile()`, the viewer's own way, can be imported from `@embedpdf/angular/runtime`, for what you leave to it.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – `provideEmbedPdf()` takes a `saveFile` and a `printer`: every file the viewer saves, and every print, goes to them instead of a browser download and the print dialog.
+
+  ```ts
+  provideEmbedPdf(
+    {
+      engine,
+      saveFile: (file, { kind, documentId }) =>
+        kind === 'document'
+          ? inject(Uploads).put(documentId, file)
+          : saveFile(file),
+    },
+    withStage(),
+  );
+  ```
+
+  `saveFile` gets the `File`, what it is (`kind`) and `{ documentId }`. Look at `kind`: a snapshot comes from a document too, and only `'document'` is the document itself. `EpdfDocuments` has a new `save()`: it saves the document with it, waits for it, and keeps the changes unsaved when it fails.
+
+  `saveFile` and the printer's methods are called in an injection context, so they can use `inject()`. `EpdfViewer.updateSettings({ saveFile, printer })` changes both while the viewer runs. `saveFile()` and `browserPrinter()`, the viewer's own ways, can be imported from `@embedpdf/angular/runtime`; `saveFile()` now also takes a `File`.
+
+- [#1330](https://github.com/embedpdf/embed-pdf-viewer/pull/1330) by [@bobsingor](https://github.com/bobsingor) – `EpdfSignature` has `reveal(field)`: it scrolls to a signature field, signed or not, for a list of a document's signatures of your own.
+
+- [#1326](https://github.com/embedpdf/embed-pdf-viewer/pull/1326) by [@bobsingor](https://github.com/bobsingor) – Make `<epdf-stage [document]>` show the document it opened and no other. It showed the active document while its own loaded, after it failed, and even after a retry opened it; now it has no pages until its own document is there. It also closes that document when the source changes or the Stage goes, whatever id the document got by then, and it no longer closes a document it didn't open. `EpdfDocuments` has the new event `idChanged$`.
+
+### Patch Changes
+
+- [#1296](https://github.com/embedpdf/embed-pdf-viewer/pull/1296) by [@bobsingor](https://github.com/bobsingor) – `[epdfDocumentScope]` works on `<epdf-stage>` and `<epdf-page-view>` themselves, not only on an element around them. There, the Stage drew the active document's pages while its zoom, its scrolling and the services inside it acted on the document you named, and `inject(EpdfStageRef)` inside it wasn't that Stage. A Stage's `[document]` and a page view's `[documentId]` still win over the scope.
+
+  Inside a Stage or a page view, read which document you're on with `injectDocumentScope()`: `inject(EpdfDocumentScope)` doesn't find a scope that's on the Stage or the page view itself.
+
+- [#1328](https://github.com/embedpdf/embed-pdf-viewer/pull/1328) by [@bobsingor](https://github.com/bobsingor) – `<epdf-stage [document]>` closes only the document it opened. When that document had been closed and another one was opened under the same id, the Stage closed the other one as its source changed or it went.
+
 ## 3.10.0
 
 ### Patch Changes

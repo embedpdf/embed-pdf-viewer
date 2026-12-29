@@ -1,5 +1,31 @@
 # @embedpdf/viewer-chrome
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – `<FullViewer>` takes an `alert`: a message that a script in a document shows goes to it instead of the browser's alert, with `{ documentId, title }`.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – `<FullViewer>` takes an `openUri`: every website, email address and phone number a document opens goes to it instead of a new tab, and so does the privacy link of a form a grant asks the visitor to fill in. Your own handlers for a document's actions, such as an `alert`, stay when the user switches tabs.
+
+- [#1329](https://github.com/embedpdf/embed-pdf-viewer/pull/1329) by [@bobsingor](https://github.com/bobsingor) – `<FullViewer>` takes a `pickFile`: every file it needs is asked for with it instead of the browser's file dialog. That is a document to open, pages to insert, an attachment, a stamp, a stamp library or a signature: its `kind` says which.
+
+  In the signature maker, the area to upload a picture can be reached with the keyboard.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – `<FullViewer>` takes a `saveFile` and a `printer`: every file it saves goes to `saveFile` instead of a browser download (the document, extracted pages, attachments, snapshots, the signed version of a document, and exported stamps and signatures), and every print goes to `printer`.
+
+  A save that fails makes its command fail, `document:download` and `snapshot:save` included: `commands.execute()` rejects and `onExecutionFailed` hears it.
+
+### Patch Changes
+
+- [#1327](https://github.com/embedpdf/embed-pdf-viewer/pull/1327) by [@bobsingor](https://github.com/bobsingor) – Download and Print are enabled only while their document is open. They were enabled for one that was still loading, waiting for its password or closed, when neither can run.
+
+- [#1330](https://github.com/embedpdf/embed-pdf-viewer/pull/1330) by [@bobsingor](https://github.com/bobsingor) – A click on a signature in the signatures panel scrolls to it and opens its details beside it, and a click on an unsigned field scrolls to that field. With the field on a page out of view, a click seemed to do nothing. On a phone, a tap on a signature also closes the panel, so its details show.
+
+- [#1311](https://github.com/embedpdf/embed-pdf-viewer/pull/1311) by [@bobsingor](https://github.com/bobsingor) – The standard stamps and your own stamp libraries (`plugins.stamp.libraries`) load when the browser refuses the page its storage: for a person who blocks site data or cookies, and in a sandboxed frame. The stamps panel said the built-in stamps could not be loaded, and your own libraries never came in. Stamps and signatures people make there last until the page closes.
+
+  A read of the stored libraries that fails once is tried again when the stamps or signatures panel opens and before anything is saved, so the stored ones still come in. A new "My stamps" library could replace the stored one.
+
 ## 3.10.0
 
 ## 3.9.0

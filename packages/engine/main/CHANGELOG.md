@@ -1,5 +1,21 @@
 # @embedpdf/engine
 
+## 3.11.0
+
+### Patch Changes
+
+- [#1315](https://github.com/embedpdf/embed-pdf-viewer/pull/1315) by [@bobsingor](https://github.com/bobsingor) – Cancelling `engine.open()` just as the document opened no longer leaves it open inside the engine, where its id could not be opened again ("document session already open"). `abort()` now either cancels the open, and the id is free, or comes too late, and the call gives you the document to close.
+
+  The same goes for `doc.signatures.prepare()`: cancelling it could leave a signing pending that nobody had the id of, and every later edit was refused with `SigningPending`. An open refused for its options, such as a scope that needs an `identity`, leaves its id free too.
+
+- [#1322](https://github.com/embedpdf/embed-pdf-viewer/pull/1322) by [@moyangmu](https://github.com/moyangmu) – Reduce memory spikes when scrolling quickly through a PDF by releasing page pixels and canvases as soon as the image encoder finishes with them.
+
+- [#1305](https://github.com/embedpdf/embed-pdf-viewer/pull/1305) by [@bobsingor](https://github.com/bobsingor) – The engine starts in a sandboxed frame (`<iframe sandbox="allow-scripts">`). It took its worker file for one the page may start, because the frame's address is still your site's, and every browser refused it. Now it starts both workers from `blob:` URLs there, so the page's policy needs `worker-src blob:`, and the WebAssembly, like your scripts, needs an `Access-Control-Allow-Origin` header.
+
+  In a frame written with `srcdoc` and no `sandbox`, the workers start from their files, so `worker-src 'self'` is enough.
+
+  `worker: 'inline'` and `encoderWorker: 'inline'` work in a sandboxed frame in Chrome and Edge too. If you start the engine's worker source yourself for this, you can remove that.
+
 ## 3.10.0
 
 ## 3.9.0

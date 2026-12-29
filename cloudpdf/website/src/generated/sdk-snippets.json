@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
-  "canonicalVersion": "3.10.0",
-  "openapiSha256": "c1a43db8f8fe49cdfdd56050079a8c0a706b2e65daf7f7057cc0898318cc2309",
+  "canonicalVersion": "3.11.0",
+  "openapiSha256": "632c63171a6e8cd7b4e95109f469812f635c7d1ebbff201dcef6799bf83b6a1c",
   "languages": {
     "typescript": {
       "label": "TypeScript",
