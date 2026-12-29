@@ -21,6 +21,7 @@ import {
   frames,
   launchChromium,
   serveViewer,
+  settle,
   waitForDocument,
   type ViewerHost,
 } from './helpers/viewer-host';
@@ -223,9 +224,31 @@ const click = async (tab: Page, label: string, scope = '') => {
   await frames(tab);
 };
 
-/** Drag across the line of text at `y`, from `from` to `to`. */
+/** The cursor the viewer shows at a point. */
+const cursorAt = (tab: Page, x: number, y: number) =>
+  tab.evaluate(
+    ([x, y]) => {
+      const element = document
+        .querySelector('embedpdf-viewer')!
+        .shadowRoot!.elementFromPoint(x!, y!);
+      return element && getComputedStyle(element).cursor;
+    },
+    [x, y],
+  );
+
+/** Drag across the line of text at `y`, from `from` to `to`, once the page's text is there to select. */
 async function selectText(tab: Page, y: number, from: number, to: number): Promise<void> {
-  await tab.mouse.move(from, y);
+  // Over text the pointer is an I-beam. The viewer looks when it moves, so it keeps moving.
+  await expect
+    .poll(
+      async () => {
+        await tab.mouse.move(from - 1, y);
+        await tab.mouse.move(from, y);
+        return cursorAt(tab, from, y);
+      },
+      { message: 'the pointer over the text' },
+    )
+    .toBe('text');
   await tab.mouse.down();
   await tab.mouse.move((from + to) / 2, y, { steps: 5 });
   await tab.mouse.move(to, y, { steps: 5 });
@@ -375,8 +398,8 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
   it('opens the "More" menu of a phone as a sheet from the bottom, not beside its button', async () => {
     const tab = await open('/phone-bottom.html', 380);
     await click(tab, 'More');
-    // Wait out the slide up from below the viewer.
-    await tab.waitForTimeout(350);
+    // The slide up from below the viewer.
+    await settle(tab);
     expect(await menusOf(tab)).toEqual([]);
     const sheet = await tab.evaluate(() => {
       const root = document.querySelector('embedpdf-viewer')!.shadowRoot!;
@@ -514,7 +537,7 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
       return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
     });
     await tab.mouse.move(hovered.x, hovered.y);
-    await tab.waitForTimeout(250);
+    await settle(tab);
     const [hover] = await menusOf(tab);
     const hoverBackground = hover!.rows.find((each) => each.label === 'Two Page')!.background;
     expect(hoverBackground).not.toBe(row('Two Page').background);
@@ -622,7 +645,6 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
 
   it('sits below selected text, and opens its menus below it, away from the selection', async () => {
     const tab = await open('/selection.html');
-    await tab.waitForTimeout(1500);
     // The document's title, just under the main bar: room below it.
     await selectText(tab, 196, 310, 600);
     const text = await highlightOf(tab);
@@ -643,7 +665,6 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
   it("keeps clear of the selection's handles on a touch screen", async () => {
     const gapOver = async (touch: boolean) => {
       const tab = await open('/selection.html', 1280, touch);
-      await tab.waitForTimeout(1500);
       await selectText(tab, 196, 310, 600);
       const text = await highlightOf(tab);
       const bar = await selectionBarOf(tab);
@@ -657,7 +678,6 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
 
   it('sits above selected text without room below it, and opens its menus above it', async () => {
     const tab = await open('/selection.html');
-    await tab.waitForTimeout(1500);
     // "Are you a nonprofit…", at the bottom of the view: no room below it for the bar.
     await selectText(tab, 654, 505, 690);
     const text = await highlightOf(tab);
@@ -673,7 +693,6 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('menus', () => {
 
   it('sits below a selected annotation, and above one at the bottom of the view', async () => {
     const tab = await open('/selection.html');
-    await tab.waitForTimeout(1500);
     // Mid-page, with room above and below it.
     const middle = await selectSquareAt(tab, 150);
     const below = await selectionBarOf(tab);
