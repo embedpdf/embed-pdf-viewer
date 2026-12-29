@@ -114,8 +114,8 @@ bundler, so the app has one element class, the one the engine is registered on.
 ## A function an app may replace
 
 An app gives its viewer functions of its own: how a link opens (`openUri`), how a file is saved
-(`saveFile`), how a document at a URL downloads (`fetch`). A `printer` is the same with more than one
-function: where prints go. For a new one, ask in this order:
+(`saveFile`) or picked (`pickFile`), how a document at a URL downloads (`fetch`). A `printer` is the
+same with more than one function: where prints go. For a new one, ask in this order:
 
 1. **Does it change what a button does?** A command with the same id.
 2. **Does the browser do it by default?** An option of the viewer, which takes the browser's place,
@@ -142,7 +142,7 @@ For every function under 2 and 4:
 - The latest one given is called. A new one never restarts the viewer, and one written inline
   changes no setting (`createAppFunctionsFollower()`).
 - It replaces the default, which the app can import, to handle some cases and pass on the rest
-  (`openExternalUri()`, `saveFile()`, `browserPrinter()`).
+  (`openExternalUri()`, `saveFile()`, `pickFile()`, `browserPrinter()`).
 - What it is given is already checked, and says which document it comes from.
 - Giving it is enough. Neither it nor the viewer's own way needs a hook as well: a hook reads the
   viewer or listens to it.
@@ -152,11 +152,12 @@ For every function under 2 and 4:
 - What the app chose wins over what the PDF asks for by itself: an app that goes to a page as the
   document opens stays there, whatever page the PDF opens on.
 - One function that serves several features also gets a `kind`: a document id alone doesn't say
-  whether a file is the document or a picture of it. Each value is a noun for what the file is
-  (`'document'`, `'stamp-library'`), never a command's id, since a panel saves files without one. Its
-  type lists the names in use and takes any other string, so a new one breaks no app's build and a
-  plugin of an app's own can name its own. A new thing the viewer saves gets a name in
-  `SaveFileKind`, the docs' table and `save-file.test.ts`.
+  whether a file is the document or a picture of it. Each value is a noun for what the file is, or
+  is for (`'document'`, `'stamp-library'`), never a command's id, since a panel saves files without
+  one. Its type lists the names in use and takes any other string, so a new one breaks no app's build
+  and a plugin of an app's own can name its own. A new thing the viewer saves gets a name in
+  `SaveFileKind`, the docs' table and `save-file.test.ts`, and a new one it asks for in
+  `PickFileKind`, the docs' table and `pick-file.test.ts`.
 - It says that the user cancelled by rejecting with an `AbortError`, as the browser's own dialogs
   do. That is an outcome (`'cancelled'`; for a printer, the end of the print), never a failure to
   report.

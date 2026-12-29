@@ -205,9 +205,10 @@ module.exports = [
     },
   },
   {
-    // The ready-made viewer opens links and saves files through the kernel's platform, so an
-    // app's `openUri` and `saveFile` get every one (docs/conventions/viewer-doors.md). Its index
-    // only hands the browser's own ways on, for what an app's leaves to them.
+    // The ready-made viewer opens links, and saves and picks files, through the kernel's platform,
+    // so an app's `openUri`, `saveFile` and `pickFile` get every one
+    // (docs/conventions/viewer-doors.md). Its index only hands the browser's own ways on, for what
+    // an app's leaves to them.
     files: ['packages/viewer/chrome/src/**/*.{ts,tsx}'],
     ignores: ['packages/viewer/chrome/src/index.ts'],
     rules: {
@@ -216,10 +217,17 @@ module.exports = [
         {
           paths: ['@embedpdf/web', '@embedpdf/react/runtime'].map((name) => ({
             name,
-            importNames: ['openExternalUri', 'saveFile'],
+            importNames: ['openExternalUri', 'saveFile', 'pickFile', 'pickImageFile'],
             message:
-              'Use PlatformToken, so an app that gives its own `openUri` or `saveFile` gets it.',
+              'Use PlatformToken, so an app that gives its own `openUri`, `saveFile` or `pickFile` gets it.',
           })),
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'JSXAttribute[name.name="type"] > Literal[value="file"]',
+          message: 'Use PlatformToken, so an app that gives its own `pickFile` gets it.',
         },
       ],
     },

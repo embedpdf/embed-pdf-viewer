@@ -11,9 +11,9 @@
 // One line per feature: registration travels with the UI.
 export * from '@embedpdf/core';
 // What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
-// own ways to open a link, save a file and print, for what your `openUri`, `saveFile` or `printer`
-// leaves to it.
-export { browserPrinter, copyImage, openExternalUri, saveFile } from '@embedpdf/web';
+// own ways to open a link, save and pick a file, and print, for what your `openUri`, `saveFile`,
+// `pickFile` or `printer` leaves to it.
+export { browserPrinter, copyImage, openExternalUri, pickFile, saveFile } from '@embedpdf/web';
 // Download and print as commands.
 export { documentCommands } from './command-lists';
 // A theme written with setting names, as the style for the element around a viewer.

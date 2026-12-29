@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { installFilePickerProvider, pickFile, pickRequestedFile } from '../src/file-picker';
+import {
+  installFilePickerProvider,
+  pickFile,
+  pickImageFile,
+  pickRequestedFile,
+} from '../src/file-picker';
+import { browserPlatform } from '../src/platform';
 import { fakeElement } from './helpers/fake-element';
 
 /** A document whose file inputs "pick" `file` when clicked (or cancel, for `null`). */
@@ -40,6 +46,35 @@ describe('pickRequestedFile', () => {
     const inputs = fileDialog(null);
     await expect(pickRequestedFile({})).resolves.toBeNull();
     expect(inputs[0]!.accept).toBe('*/*');
+  });
+});
+
+describe('the dialog’s filter', () => {
+  it('is any file for pickFile(), and what `accept` says when it says something', async () => {
+    const inputs = fileDialog(null);
+    await pickFile();
+    await pickFile({ accept: null });
+    await pickFile({ accept: '.pdf,application/pdf' });
+    expect(inputs.map((input) => input.accept)).toEqual(['*/*', '*/*', '.pdf,application/pdf']);
+  });
+
+  it('comes from the request an app’s `pickFile` got, passed on as it is', async () => {
+    const file = { name: 'stamp.png' };
+    const inputs = fileDialog(file);
+    const request = { kind: 'stamp', accept: 'image/png', documentId: 'a', tool: null };
+    expect(await pickFile(request)).toBe(file);
+    expect(await browserPlatform().pickFile(request)).toBe(file);
+    expect(inputs.map((input) => input.accept)).toEqual(['image/png', 'image/png']);
+  });
+
+  it('is pictures and PDFs for pickImageFile(), unless `accept` says otherwise', async () => {
+    const inputs = fileDialog(null);
+    await pickImageFile();
+    await pickImageFile({ accept: 'image/png' });
+    expect(inputs.map((input) => input.accept)).toEqual([
+      'image/png,image/jpeg,application/pdf',
+      'image/png',
+    ]);
   });
 });
 

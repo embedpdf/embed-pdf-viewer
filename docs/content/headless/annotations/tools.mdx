@@ -309,32 +309,13 @@ says _where_ the annotation will land. You can use either, or both.
 
 ## Stamps and files
 
-The `stamp` and `attachment` tools ask for a file after the click.
-
-<Fw only={['react', 'vue', 'svelte']}>
-
-The file dialog comes from a small <Word of="hook" />: call it once, in a component that's always
-mounted, such as your toolbar:
-
-</Fw>
-<Fw only="angular">
-
-The file dialog comes from a provider feature: add `withFilePicker()` to `provideEmbedPdf()`, next
-to your other features:
-
-</Fw>
-
-<Snippet name="annotations/tools/file-picker" />
+The `stamp` and `attachment` tools ask for a file after the click. The browser's file dialog opens,
+and what the user picks goes where they clicked:
 
 <Example name="annotation/file-picker" />
 
 > **Try it:** click the page with **Stamp**, and pick a PNG or a JPEG. The paper clip next to the
 > hosting contract is a file the document already carries.
-
-To pick from your own library or a cloud drive instead, pass a function. It gets the tool and the
-spot, and returns the file, or `null` to cancel:
-
-<Snippet name="annotations/tools/file-picker-custom" />
 
 A stamp tool can also carry fixed bytes, so a click places it at once:
 
@@ -345,6 +326,31 @@ annotationPlugin({
 ```
 
 For libraries of stamps, see [Stamps](stamps).
+
+### Pick files your own way
+
+Give the viewer a `pickFile`, and it's asked for the file instead of the browser's dialog: to pick
+from your own library, from a cloud drive, or through a native app. `pickFile()` from `/runtime` is
+the viewer's own way, for the files you leave to it:
+
+<Snippet name="annotations/tools/pick-file" />
+
+It gets what the file is for, and returns a `File`, or `null` when the user picks none:
+
+| Field | What it is |
+| :-- | :-- |
+| `kind` | `'stamp'` for a tool that places a picture, `'attachment'` for one that attaches a file. The [ready-made viewer](/docs/viewer/documents#pick-files-your-own-way) asks for more kinds. |
+| `accept` | Which files make sense, written as in `<input accept>`, such as `'image/png,image/jpeg'`, or `null` for any |
+| `documentId` | The document the file goes into |
+| `tool` | The tool's `id`, and the `page` and `point` the user clicked |
+
+It runs as part of the click, so it may open a window or the browser's dialog, as long as it does
+that before it waits for anything. Rejecting with an `AbortError`, as `showOpenFilePicker()` does by
+itself, counts as picking none. The file goes to the spot the user clicked, also when they went to
+another document meanwhile. When they switched to another tool, it isn't placed.
+
+A new function is used from the next click on, and without one (or with `null`) files come from the
+browser's dialog again. A `pickFile` that returns `null`, `() => null`, turns the dialog off.
 
 ## Methods
 
@@ -362,7 +368,7 @@ What `useAnnotation()` gives you for tools and stamps: its `tools` and `stamps` 
 | `stamps.arm(stamp)`, `stamps.disarm()`  | Arms a stamp's bytes so the next click places them, as the `stamp` tool does after picking a file, or disarms them and goes back to the tool that was on before. For stamps from a library, use [Stamps](stamps). |
 | `stamps.isArmed()`                      | Whether a stamp is armed                                                                                                                                                                                 |
 | `stamps.place(stamp, { page, center })` | Places a stamp's bytes with its middle on `center`, without a click. Resolves `{ annotation }`.                                                                                                          |
-| `setFilePickerProvider(provider)`       | Sets the function that gives the `stamp` and `attachment` tools their file, and returns a function that removes it. In a component, use `useFilePickerProvider()`. [Stamps and files](#stamps-and-files) |
+| `setFilePickerProvider(provider)`       | Deprecated, and so is <Fw only={['react', 'vue', 'svelte']}>`useFilePickerProvider()`</Fw><Fw only="angular">`withFilePicker()`</Fw>: give the viewer a [`pickFile`](#pick-files-your-own-way). Goes in 4.0. |
 
 Every method that returns a promise also takes a `signal` in its options, to cancel it.
 

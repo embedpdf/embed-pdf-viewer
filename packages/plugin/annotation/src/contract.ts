@@ -1021,8 +1021,11 @@ export interface AnnotationCapability extends SettingsApi<AnnotationSettings> {
 
   // ── ports and checks ──
   /**
-   * Set the function that gives the `stamp` and `attachment` tools their
-   * file, `null` to make them do nothing. Returns a function that removes it.
+   * Set the function that gives this document's `stamp` and `attachment` tools
+   * their file, in place of the viewer's `pickFile`; `null` to make them do
+   * nothing. Returns a function that removes it.
+   * @deprecated Give the viewer a `pickFile`: it serves every document, gets
+   * its id, and which tool asks for what. Goes in 4.0.
    */
   setFilePickerProvider(provider: FilePickerProvider | null): Unsubscribe;
   /** Whether the user may see annotations (`doc.annotate.read`). */
@@ -1115,6 +1118,7 @@ export type StampPreviewProvider = (devicePixelWidth: number) => Promise<ArmedSt
  * the click landed on: enough to route per tool (asset library for stamps,
  * cloud drive for attachments) or position a picker near the click. Plain
  * data: the request crosses the plugin↔adapter boundary as a message.
+ * @deprecated The viewer's `pickFile` gets a `PickFileRequest`. Goes in 4.0.
  */
 export interface FilePromptRequest {
   toolId: string;
@@ -1129,15 +1133,15 @@ export interface FilePromptRequest {
 }
 
 /**
- * The one environment port behind every click-then-pick tool (the stamp
+ * One document's own way to get the file of a click-then-pick tool (the stamp
  * `'prompt'` source and the file-attachment tool, whose file is picked after
- * the spot): given a click, produce the file to place, `null` to cancel. The
- * plugin declares this contract but never implements it: a file dialog is a
- * DOM concern, so the framework adapter installs the implementation via
+ * the spot), in place of the viewer's: given a click, produce the file to
+ * place, `null` to cancel. Installed with
  * {@link AnnotationCapability.setFilePickerProvider}. The return shape is the
  * engine's file vocabulary: a stamp takes only `data`; an attachment embeds
  * the whole thing. A picked `File` carries its own name and type; a provider
  * returning raw bytes for an attachment must supply `name` itself.
+ * @deprecated Give the viewer a `pickFile`. Goes in 4.0.
  */
 export type FilePickerProvider = (
   request: FilePromptRequest,

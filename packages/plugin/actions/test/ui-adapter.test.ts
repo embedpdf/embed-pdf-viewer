@@ -60,6 +60,7 @@ function harness({
       return true;
     },
     saveFile: async () => ({ status: 'saved' }),
+    pickFile: async () => null,
     alert: (message, { title }) => void shown.push(`${who()} ${title ?? '-'}: ${message}`),
     isReplaced: () => viewer.replaced,
   };

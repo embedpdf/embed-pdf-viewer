@@ -10,9 +10,9 @@ import { bytesInput, probe, settle, viewerWith } from './counter-plugin';
 
 /**
  * The functions an app gives the `<Viewer>` in place of the viewer's own way (`openUri`,
- * `saveFile`, `alert`, `printer`, `fetch`): followed as props are, without a change at each render.
- * Links open and messages show with nothing else installed, and `useActionsUiAdapter()` puts one
- * document's own handlers before them.
+ * `saveFile`, `pickFile`, `alert`, `printer`, `fetch`): followed as props are, without a change at
+ * each render. Links open and messages show with nothing else installed, and `useActionsUiAdapter()`
+ * puts one document's own handlers before them.
  */
 
 enableAutoUnmount(afterEach);
@@ -45,12 +45,16 @@ const say = (kernel: Kernel, documentId: string, ...messages: string[]) =>
     realm: 'document',
   });
 
-describe('<Viewer openUri saveFile alert printer fetch>', () => {
+describe('<Viewer openUri saveFile pickFile alert printer fetch>', () => {
   it('calls the latest one, and a render that brings new ones changes nothing', async () => {
     const opened: string[] = [];
     const inline = (render: number) => ({
       openUri: (uri: string) => opened.push(`${render} ${uri}`),
       saveFile: (file: File) => opened.push(`${render} ${file.name}`),
+      pickFile: ({ kind }: { kind: string }) => {
+        opened.push(`${render} ${kind}`);
+        return null;
+      },
       alert: (message: string) => opened.push(`${render} ${message}`),
       printer: {
         stage: async () => {
@@ -69,9 +73,16 @@ describe('<Viewer openUri saveFile alert printer fetch>', () => {
     const platform = kernel.capability(PlatformToken);
     platform.openUri('https://example.com/');
     await platform.saveFile(new File([], 'a.pdf'), { kind: 'pages' });
+    await platform.pickFile({ kind: 'stamp' });
     platform.alert('Hello', { title: null });
     await kernel.getSettings().printer!.stage([], { name: 'a' });
-    expect(opened).toEqual(['100 https://example.com/', '100 a.pdf', '100 Hello', '100 print']);
+    expect(opened).toEqual([
+      '100 https://example.com/',
+      '100 a.pdf',
+      '100 stamp',
+      '100 Hello',
+      '100 print',
+    ]);
     const download = kernel.getSettings().fetch!;
     const { signal } = new AbortController();
     const file = await (await download('https://example.com/a.pdf', { signal })).arrayBuffer();
@@ -115,6 +126,28 @@ describe('<Viewer openUri saveFile alert printer fetch>', () => {
     expect(await kernel.documents.save()).toEqual({ status: 'saved' });
     expect(click).toHaveBeenCalledTimes(1);
     expect(saveFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for a file with the app’s pickFile, and with the file dialog without one', async () => {
+    const dialogs: string[] = [];
+    vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      dialogs.push((this as HTMLInputElement).accept);
+      this.dispatchEvent(new Event('cancel'));
+    });
+    const file = new File(['%PDF'], 'contract.pdf');
+    const pickFile = vi.fn(() => file);
+    const { kernel, wrapper } = await viewerWith([], () => null, undefined, { pickFile });
+    const platform = kernel.capability(PlatformToken);
+    expect(await platform.pickFile({ kind: 'document', accept: '.pdf' })).toBe(file);
+    expect(pickFile.mock.calls).toEqual([
+      [{ kind: 'document', accept: '.pdf', documentId: null, tool: null }],
+    ]);
+    expect(dialogs).toEqual([]);
+
+    await wrapper.setProps({ pickFile: null });
+    expect(await platform.pickFile({ kind: 'document', accept: '.pdf' })).toBeNull();
+    expect(dialogs).toEqual(['.pdf']);
+    expect(pickFile).toHaveBeenCalledTimes(1);
   });
 });
 

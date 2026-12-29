@@ -3,8 +3,8 @@
   (never on the server) and destroys it when it unmounts; the components inside
   read it through composables. `engine`, `plugins` and `initialDocuments` are
   read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `openUri`,
-  `saveFile`, `alert`, `printer`, `fetch`, `accent` and `page` are the viewer's
-  settings and follow the props.
+  `saveFile`, `pickFile`, `alert`, `printer`, `fetch`, `accent` and `page` are the
+  viewer's settings and follow the props.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, toRaw, watch } from 'vue';
@@ -27,6 +27,7 @@ import type {
   InitialDocument,
   Kernel,
   OpenUri,
+  PickFile,
   SaveFile,
   ViewerPageSettings,
   ViewerSettings,
@@ -99,6 +100,15 @@ const props = defineProps<{
    */
   saveFile?: SaveFile | null;
   /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. A new function at every render is fine: each time calls the latest one. `pickFile`
+   * is the viewer's own way, for the files you leave to it. Left out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
+  /**
    * How the viewer shows a message from the PDF: your own function, in place of the browser's
    * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
    * keep messages in a list: a second one can come while the first still shows. Only for what
@@ -159,6 +169,7 @@ const settingsOf = (): ViewerSettings =>
     ...followFunctions({
       openUri: props.openUri,
       saveFile: props.saveFile,
+      pickFile: props.pickFile,
       alert: props.alert,
       printer: toRaw(props.printer),
       fetch: props.fetch,

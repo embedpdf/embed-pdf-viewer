@@ -37,14 +37,13 @@ import type { AfterCreateSettings } from '../contract';
  * server). Evaluated at click time, so the user picks the spot first, then the
  * source:
  *   - `{ kind: 'bytes' }` — fixed bytes: a company rubber-stamp.
- *   - `{ kind: 'prompt' }` — ask the environment for bytes. The plugin does not
- *     know how (a file dialog is DOM); the file-picker port (`FilePickerProvider`),
- *     installed by the framework adapter, fulfils it. Resolve `null` there to cancel.
+ *   - `{ kind: 'prompt' }` — ask the user for a file: with the app's `pickFile`
+ *     when it gave the viewer one, else the browser's file dialog.
  */
 export type StampSourceSpec = { kind: 'bytes'; source: BinarySource } | PromptSourceSpec;
 
 /**
- * The ask-the-environment resolution, shared by every click-then-pick tool
+ * The ask-the-user resolution, shared by every click-then-pick tool
  * (a stamp's `'prompt'` source, the file-attachment tool). `accept` is the
  * file-dialog filter the picker request carries — a UX hint only, the engine
  * sniffs/validates the bytes for real. Unset = any file.
@@ -627,10 +626,9 @@ export const DEFAULT_TOOLS: AnnotationToolInput[] = [
     defaults: { color: '#ef4444' },
     selection: { kind: 'text-edit', operation: 'replace' },
   },
-  // stamp — click-to-place; 'prompt' asks the environment through the one
-  // file-picker port (the React adapter wires a file dialog by default; an
-  // embedder can pass fixed bytes instead). `accept` narrows the dialog to
-  // what the engine's stamp sniffer takes anyway.
+  // stamp — click-to-place; 'prompt' asks the user for a file (an embedder can
+  // give fixed bytes instead). `accept` narrows the dialog to what the
+  // engine's stamp sniffer takes anyway.
   {
     id: ARMED_STAMP_TOOL_ID,
     subtype: 'stamp',
@@ -666,10 +664,10 @@ export const DEFAULT_TOOLS: AnnotationToolInput[] = [
     ghost: true,
   },
   // file attachment — click-to-place with the spot-first-file-second rule:
-  // the click opens the installed file-picker port (a file dialog by
-  // default; `accept` unset = any file — attaching any format is the point);
-  // the picked file embeds at the clicked point. Like the note's, its ghost
-  // is the icon under the pointer, so the cursor is a plain plus.
+  // the click asks the user for a file (`accept` unset = any file — attaching
+  // any format is the point); the picked file embeds at the clicked point.
+  // Like the note's, its ghost is the icon under the pointer, so the cursor is
+  // a plain plus.
   {
     id: 'attachment',
     subtype: 'file-attachment',

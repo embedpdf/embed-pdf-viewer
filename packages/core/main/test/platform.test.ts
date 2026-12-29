@@ -1,9 +1,17 @@
-import type { Engine } from '@embedpdf/engine-core/runtime';
+import { toPageRef, type Engine } from '@embedpdf/engine-core/runtime';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createAppFunctionsFollower } from '../src/app-functions';
 import { createKernel } from '../src/kernel';
-import { PlatformToken, type HostPlatform, type OpenUri } from '../src/platform';
+import {
+  PlatformToken,
+  type HostPlatform,
+  type OpenUri,
+  type PickFile,
+  type PickFileKind,
+  type PickFileRequest,
+  type SaveFileKind,
+} from '../src/platform';
 import type { DeepPartial } from '../src/settings';
 import { createTestContext } from '../src/testing';
 import type { HostFetch, HostPrinter } from '../src/types';
@@ -15,11 +23,14 @@ import { bytesInput, immediateEngine } from './helpers';
  * one, the host's way otherwise, and always with an address the host has checked.
  */
 
+const CONTRACT = new File(['%PDF'], 'contract.pdf', { type: 'application/pdf' });
+
 /**
  * A host that opens only `https:` addresses, and completes a bare `www.` one, as a browser's does;
- * a file it saves and a message it shows are kept.
+ * a file it saves and a message it shows are kept. The user picks `CONTRACT` in its dialog.
  */
 function hostPlatform() {
+  const asked: PickFileRequest[] = [];
   const opened: string[] = [];
   const saved: File[] = [];
   const shown: string[] = [];
@@ -28,9 +39,13 @@ function hostPlatform() {
       uri.startsWith('www.') ? `https://${uri}` : uri.startsWith('https:') ? uri : null,
     openUri: (address) => void opened.push(address),
     saveFile: (file) => void saved.push(file),
+    pickFile: async (request) => {
+      asked.push(request);
+      return CONTRACT;
+    },
     alert: (message) => void shown.push(message),
   };
-  return { platform, opened, saved, shown };
+  return { platform, asked, opened, saved, shown };
 }
 
 function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediateEngine()) {
@@ -43,7 +58,7 @@ function boot(settings?: DeepPartial<ViewerSettings>, engine: Engine = immediate
     report,
     ...(settings ? { settings } : {}),
   });
-  return { kernel, report, opened: host.opened, saved: host.saved, shown: host.shown };
+  return { ...host, kernel, report };
 }
 
 describe('opening an address', () => {
@@ -291,6 +306,18 @@ describe('saving a file', () => {
     expect(kernel.capability(PlatformToken, 'a').isReplaced('saveFile')).toBe(true);
   });
 
+  it.each<SaveFileKind>(['stamp-library', 'signature'])(
+    'names no document for a file of kind %s, also when a document’s plugin saves it',
+    async (kind) => {
+      const saveFile = vi.fn();
+      const { kernel } = boot({ saveFile });
+      await kernel.documents.open(bytesInput('a'));
+
+      await kernel.capability(PlatformToken, 'a').saveFile(picture(), { kind });
+      expect(saveFile.mock.calls).toEqual([[expect.any(File), { kind, documentId: null }]]);
+    },
+  );
+
   it('calls the app’s function at once, so its dialog has the user’s click', () => {
     const saveFile = vi.fn();
     const { kernel } = boot({ saveFile });
@@ -321,6 +348,121 @@ describe('saving a file', () => {
     await expect(
       kernel.capability(PlatformToken).saveFile(picture(), { kind: 'snapshot' }),
     ).rejects.toMatchObject({ code: 'unsupported' });
+  });
+});
+
+describe('asking the user for a file', () => {
+  const stampTool = { id: 'stamp', page: toPageRef(3), point: { x: 10, y: 20 } };
+
+  it('is the host’s when the app gives no function of its own', async () => {
+    const { kernel, asked } = boot();
+    const platform = kernel.capability(PlatformToken);
+
+    expect(kernel.getSettings().pickFile).toBeNull();
+    expect(platform.isReplaced('pickFile')).toBe(false);
+    expect(await platform.pickFile({ kind: 'document', accept: '.pdf' })).toBe(CONTRACT);
+    expect(asked).toEqual([{ kind: 'document', accept: '.pdf', documentId: null, tool: null }]);
+  });
+
+  it('is the app’s when it gives one, with the document it goes into and the tool', async () => {
+    const pickFile = vi.fn<PickFile>(() => null);
+    const { kernel, asked } = boot({ pickFile });
+    await kernel.documents.open(bytesInput('a'));
+    await kernel.documents.open(bytesInput('b')); // the active one
+
+    const inA = kernel.capability(PlatformToken, 'a');
+    expect(await inA.pickFile({ kind: 'stamp', accept: 'image/png', tool: stampTool })).toBeNull();
+    await inA.pickFile({ kind: 'attachment' });
+    await kernel.capability(PlatformToken).pickFile({ kind: 'stamp-library' });
+
+    expect(pickFile.mock.calls).toEqual([
+      [{ kind: 'stamp', accept: 'image/png', documentId: 'a', tool: stampTool }],
+      [{ kind: 'attachment', accept: null, documentId: 'a', tool: null }],
+      // Asked for no document: none is named, not the active one.
+      [{ kind: 'stamp-library', accept: null, documentId: null, tool: null }],
+    ]);
+    expect(asked).toEqual([]);
+    expect(inA.isReplaced('pickFile')).toBe(true);
+  });
+
+  it.each<PickFileKind>(['document', 'stamp-library', 'signature'])(
+    'names no document for a file of kind %s, also when a document’s plugin asks',
+    async (kind) => {
+      const pickFile = vi.fn<PickFile>(() => null);
+      const { kernel } = boot({ pickFile });
+      await kernel.documents.open(bytesInput('a'));
+
+      await kernel.capability(PlatformToken, 'a').pickFile({ kind });
+      expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ kind, documentId: null }));
+    },
+  );
+
+  it('calls the app’s function at once, so its dialog has the user’s click', () => {
+    const pickFile = vi.fn<PickFile>(() => null);
+    const { kernel } = boot({ pickFile });
+    void kernel.capability(PlatformToken).pickFile({ kind: 'document' });
+    expect(pickFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a file, a promise of one, null, and nothing at all', async () => {
+    // `pnpm typecheck` refuses a function that returns nothing; plain JavaScript doesn't.
+    const nothing = (() => undefined) as unknown as PickFile;
+    const answers: [PickFile, File | null][] = [
+      [() => CONTRACT, CONTRACT],
+      [async () => CONTRACT, CONTRACT],
+      [() => null, null],
+      [nothing, null],
+    ];
+    for (const [pickFile, picked] of answers) {
+      const { kernel } = boot({ pickFile });
+      expect(await kernel.capability(PlatformToken).pickFile({ kind: 'stamp' })).toBe(picked);
+    }
+  });
+
+  it('is no file when the user cancelled, and rejects with what else went wrong', async () => {
+    const { kernel, report } = boot({
+      pickFile: () => Promise.reject(new DOMException('Closed.', 'AbortError')),
+    });
+    const picking = () => kernel.capability(PlatformToken).pickFile({ kind: 'attachment' });
+
+    expect(await picking()).toBeNull();
+    const failure = new Error('the drive is offline');
+    kernel.updateSettings({
+      pickFile: () => {
+        throw failure;
+      },
+    });
+    await expect(picking()).rejects.toMatchObject({ code: 'operation-failed', cause: failure });
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('follows the setting while the viewer runs, and goes back to the host’s', async () => {
+    const pickFile = vi.fn<PickFile>(() => null);
+    const { kernel, asked } = boot({ pickFile });
+    const platform = kernel.capability(PlatformToken);
+
+    await platform.pickFile({ kind: 'pages' });
+    kernel.updateSettings({ pickFile: null });
+    await platform.pickFile({ kind: 'pages' });
+    expect(pickFile).toHaveBeenCalledTimes(1);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('is refused by a host without a dialog, or without a platform; the app’s still works', async () => {
+    const { pickFile: _pickFile, ...without } = hostPlatform().platform;
+    for (const host of [without, undefined]) {
+      const kernel = createKernel({
+        engine: immediateEngine(),
+        plugins: [],
+        ...(host ? { platform: host } : {}),
+      });
+      const platform = kernel.capability(PlatformToken);
+      await expect(platform.pickFile({ kind: 'stamp' })).rejects.toMatchObject({
+        code: 'unsupported',
+      });
+      kernel.updateSettings({ pickFile: () => CONTRACT });
+      expect(await platform.pickFile({ kind: 'stamp' })).toBe(CONTRACT);
+    }
   });
 });
 
@@ -356,6 +498,16 @@ describe('how a URL downloads', () => {
   });
 });
 
+/** No function of the app's: the viewer does everything its own way. */
+const none = {
+  openUri: null,
+  saveFile: null,
+  pickFile: null,
+  alert: null,
+  printer: null,
+  fetch: null,
+};
+
 describe('functions that follow props', () => {
   it('are one function for as long as the viewer lives, which calls the latest one given', () => {
     const { kernel } = boot();
@@ -380,7 +532,6 @@ describe('functions that follow props', () => {
     const openUri: OpenUri = () => {};
 
     const given = follow({ openUri }).openUri;
-    const none = { openUri: null, saveFile: null, alert: null, printer: null, fetch: null };
     expect(follow({})).toEqual(none);
     expect(follow(none)).toEqual(none);
     expect(follow({ openUri: () => {} }).openUri).toBe(given);
@@ -418,7 +569,6 @@ describe('functions that follow props', () => {
   });
 
   it('are null in the viewer’s defaults', () => {
-    const none = { openUri: null, saveFile: null, alert: null, printer: null, fetch: null };
     expect(VIEWER_DEFAULTS).toMatchObject(none);
     expect(viewerSettingsOf({})).toMatchObject(none);
   });
@@ -517,6 +667,7 @@ describe('a plugin', () => {
     expect(platform.openUri('javascript:alert(1)')).toBe(false);
     expect(platform.isReplaced('openUri')).toBe(false);
     expect(() => platform.alert('Hello', { title: null })).not.toThrow();
+    expect(await platform.pickFile({ kind: 'stamp' })).toBeNull();
     const file = new File([], 'a.pdf');
     expect(await platform.saveFile(file, { kind: 'pages' })).toEqual({ status: 'saved' });
   });

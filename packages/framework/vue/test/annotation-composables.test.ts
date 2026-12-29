@@ -22,6 +22,7 @@ import type {
   ToolDefaults,
 } from '../src/annotation';
 import { resetDevWarnings } from '../src/dev';
+import { InteractionToken } from '../src/interaction';
 import { usePage } from '../src/runtime';
 import { eventually, mountLayer } from './annotation-fixture';
 import { probe, settle } from './counter-plugin';
@@ -124,6 +125,47 @@ describe('the annotation composables', () => {
       await settle();
       // Unmounted: nothing installs again, and what was installed was removed.
       expect(set).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
+  }, 30_000);
+
+  it('useFilePickerProvider goes before the viewer’s pickFile, and does nothing without a function', async () => {
+    const pickFile = vi.fn(() => null);
+    const own = vi.fn<FilePickerProvider>(async () => null);
+    const provider = shallowRef<FilePickerProvider | null | undefined>(own);
+    const Picker = probe(() => {
+      useFilePickerProvider(provider);
+    });
+    const { annotation, kernel, close } = await mountLayer(() => h(Picker), 0, 1, { pickFile });
+    try {
+      const { page } = annotation.list()[0]!;
+      const point = { x: 100, y: 120 };
+      kernel.capability(InteractionToken).activateTool('stamp');
+      const click = () => annotation.placeAt(page, point);
+
+      expect(click()).toBe(true);
+      expect(own).toHaveBeenCalledWith(expect.objectContaining({ toolId: 'stamp', page, point }));
+      provider.value = null;
+      await settle();
+      expect(click()).toBe(false);
+      expect(pickFile).not.toHaveBeenCalled();
+
+      // Without a function the tools ask the viewer, as they do without the composable.
+      provider.value = undefined;
+      await settle();
+      expect(click()).toBe(true);
+      expect(pickFile.mock.calls).toEqual([
+        [
+          {
+            kind: 'stamp',
+            accept: 'image/png,image/jpeg,application/pdf',
+            documentId: 'notes',
+            tool: { id: 'stamp', page, point },
+          },
+        ],
+      ]);
+      expect(own).toHaveBeenCalledTimes(1);
     } finally {
       await close();
     }

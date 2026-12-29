@@ -12,8 +12,7 @@
  * reads a component follows on their own are `{ current }`: `useAnnotationList()`,
  * `useAnnotationDefaults()`, `useAnnotationProperties()`, `useAnnotationAnchor()`, and the
  * comments' `useCommentThreads()` and `useCommentThread()`. `useRichTextEditor()` makes your
- * element a text box's editor (an attachment), and `useFilePickerProvider()` installs the file
- * dialog behind click-then-pick tools.
+ * element a text box's editor (an attachment).
  *
  * What isn't Svelte lives in `@embedpdf/web`, the same for every framework: the scene as SVG
  * elements, the chrome's paint and pixels, the text box editor, which drawing each annotation gets

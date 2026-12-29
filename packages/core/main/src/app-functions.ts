@@ -1,16 +1,18 @@
 /**
  * What an app gives its viewer in place of the viewer's own way: how it opens a link (`openUri`),
- * saves a file (`saveFile`), shows a document's messages (`alert`), prints (`printer`) and
- * downloads a document (`fetch`). They are settings of the viewer, so any framework's viewer takes
- * them as props and any code can change them (`kernel.updateSettings()`).
+ * saves a file (`saveFile`), asks the user for one (`pickFile`), shows a document's messages
+ * (`alert`), prints (`printer`) and downloads a document (`fetch`). They are settings of the viewer,
+ * so any framework's viewer takes them as props and any code can change them
+ * (`kernel.updateSettings()`).
  */
-import type { Alert, OpenUri, SaveFile } from './platform';
+import type { Alert, OpenUri, PickFile, SaveFile } from './platform';
 import type { HostFetch, HostPrinter } from './types';
 
 /** The app's functions as its props give them; one left out or null is the viewer's own way. */
 export interface AppFunctionsInput {
   readonly openUri?: OpenUri | null;
   readonly saveFile?: SaveFile | null;
+  readonly pickFile?: PickFile | null;
   readonly alert?: Alert | null;
   readonly printer?: HostPrinter | null;
   readonly fetch?: HostFetch | null;
@@ -28,6 +30,12 @@ export interface AppFunctions {
    * Its `kind` says which. Null for the host's way (a browser downloads it).
    */
   readonly saveFile: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: a document to open, or something to put into one,
+   * such as a picture or an attachment. Its `kind` says which. Null for the host's way (a browser's
+   * file dialog).
+   */
+  readonly pickFile: PickFile | null;
   /**
    * How the viewer shows a message of a document's: what its scripts say, and why its form refuses
    * a value. Not for what the viewer itself tells the user. Null for the host's way (a browser's
@@ -56,22 +64,26 @@ export function createAppFunctionsFollower(): (given: AppFunctionsInput) => AppF
   // The last function given, also after its prop went: a call that began with it still ends.
   let latestOpenUri: OpenUri;
   let latestSaveFile: SaveFile;
+  let latestPickFile: PickFile;
   let latestAlert: Alert;
   let latestFetch: HostFetch;
   // Each is called on its own, without a `this`: the browser's `fetch` refuses any other.
   const openUri: OpenUri = (uri, context) => latestOpenUri(uri, context);
   const saveFile: SaveFile = (file, context) => latestSaveFile(file, context);
+  const pickFile: PickFile = (request) => latestPickFile(request);
   const alert: Alert = (message, context) => latestAlert(message, context);
   const fetch: HostFetch = (url, init) => latestFetch(url, init);
   const followPrinter = createPrinterFollower();
   return (given) => {
     if (given.openUri) latestOpenUri = given.openUri;
     if (given.saveFile) latestSaveFile = given.saveFile;
+    if (given.pickFile) latestPickFile = given.pickFile;
     if (given.alert) latestAlert = given.alert;
     if (given.fetch) latestFetch = given.fetch;
     return {
       openUri: given.openUri ? openUri : null,
       saveFile: given.saveFile ? saveFile : null,
+      pickFile: given.pickFile ? pickFile : null,
       alert: given.alert ? alert : null,
       printer: given.printer ? followPrinter(given.printer) : null,
       fetch: given.fetch ? fetch : null,

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useInteraction, useInteractionState } from '@embedpdf/vue/interaction';
-import { useFilePickerProvider } from '@embedpdf/vue/annotation';
 
 const TOOLS = [
   { id: 'pointer', label: 'Select' },
@@ -8,8 +7,6 @@ const TOOLS = [
   { id: 'attachment', label: 'Attach a file' },
 ];
 
-// The toolbar is always mounted, so it gives the stamp and attachment tools their file dialog.
-useFilePickerProvider();
 const interaction = useInteraction();
 const { activeToolId } = useInteractionState();
 </script>

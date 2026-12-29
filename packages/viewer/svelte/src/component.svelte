@@ -8,9 +8,9 @@
 
   It renders the element and gives it the config before the element's deferred first mount, so the
   viewer starts once, with it. `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`,
-  `saveFile`, `alert`, `printer`, `fetch`, `sync` and `appState` follow their props: the element
-  changes them in place, comparing by value. Every other prop is read once: a later change is
-  ignored (development warns), and a `{#key}` block mounts a new viewer with it.
+  `saveFile`, `pickFile`, `alert`, `printer`, `fetch`, `sync` and `appState` follow their props: the
+  element changes them in place, comparing by value. Every other prop is read once: a later change
+  is ignored (development warns), and a `{#key}` block mounts a new viewer with it.
   `onready`, `ondocumentchange` and `onpanelresize` call the latest prop.
 
   Your components are its children, light DOM the browser shows in the viewer's slots while they
@@ -78,9 +78,9 @@
     ...(typeof document === 'undefined' ? {} : { config: started, ...liveConfigOf(config) }),
   });
 
-  // A spread's names reach the element in lower case, and `appstate`, `openuri` and `savefile` are
-  // no properties of it: these go to the element's own properties here, once there's a new one.
-  // The first ones start the viewer, in `config`.
+  // A spread's names reach the element in lower case, and `appstate`, `openuri`, `savefile` and
+  // `pickfile` are no properties of it: these go to the element's own properties here, once there's
+  // a new one. The first ones start the viewer, in `config`.
   $effect(() => {
     const appState = config.appState;
     if (element && element.appState !== appState) element.appState = appState;
@@ -92,6 +92,10 @@
   $effect(() => {
     const saveFile = config.saveFile;
     if (element && element.saveFile !== saveFile) element.saveFile = saveFile;
+  });
+  $effect(() => {
+    const pickFile = config.pickFile;
+    if (element && element.pickFile !== pickFile) element.pickFile = pickFile;
   });
 
   // Every other prop is read once: say so, once, when one changes after the viewer started.

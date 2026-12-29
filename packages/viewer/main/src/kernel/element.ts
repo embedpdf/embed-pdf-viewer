@@ -186,6 +186,7 @@ const PROPERTIES = [
   'readOnly',
   'openUri',
   'saveFile',
+  'pickFile',
   'alert',
   'printer',
   'fetch',
@@ -243,9 +244,9 @@ export class EmbedPdfViewerElement extends ElementBase {
   /** The ids of `src` documents still closing, which a new one must not take. */
   #closing = new Set<string>();
   /**
-   * The `openUri`, `saveFile`, `alert`, `printer` and `fetch` the viewer gets for the config's: one of
-   * each, which calls the latest one given, so one written again at every render is no change to
-   * the viewer.
+   * The `openUri`, `saveFile`, `pickFile`, `alert`, `printer` and `fetch` the viewer gets for the
+   * config's: one of each, which calls the latest one given, so one written again at every render is
+   * no change to the viewer.
    */
   #followFunctions = createAppFunctionsFollower();
   /**
@@ -341,6 +342,17 @@ export class EmbedPdfViewerElement extends ElementBase {
   }
   get saveFile(): ElementConfig['saveFile'] {
     return this.config.saveFile;
+  }
+
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. The next file is asked for with a new one.
+   */
+  set pickFile(pickFile: ElementConfig['pickFile']) {
+    this.#change({ pickFile });
+  }
+  get pickFile(): ElementConfig['pickFile'] {
+    return this.config.pickFile;
   }
 
   /**
@@ -620,6 +632,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       theme,
       openUri,
       saveFile,
+      pickFile,
       alert,
       printer,
       fetch,
@@ -636,7 +649,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       initialDocuments:
         documents &&
         initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
-      ...this.#followFunctions({ openUri, saveFile, alert, printer, fetch }),
+      ...this.#followFunctions({ openUri, saveFile, pickFile, alert, printer, fetch }),
       sync: this.#followSync(sync),
       theme,
       themeTarget: this.#wrapper,

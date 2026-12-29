@@ -11,9 +11,9 @@
 // Registration travels with the UI: the kernel's types, tokens and helpers come from here too.
 export * from '@embedpdf/core';
 // What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
-// own ways to open a link, save a file and print, for what your `openUri`, `saveFile` or `printer`
-// leaves to it.
-export { browserPrinter, copyImage, openExternalUri, saveFile } from '@embedpdf/web';
+// own ways to open a link, save and pick a file, and print, for what your `openUri`, `saveFile`,
+// `pickFile` or `printer` leaves to it.
+export { browserPrinter, copyImage, openExternalUri, pickFile, saveFile } from '@embedpdf/web';
 // Download and print as commands.
 export { documentCommands } from './command-lists';
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef } from 'vue';
 import { PDFViewer, clientSync } from '@embedpdf/viewer-vue';
-import type { HostPrinter, PanelResizeEvent } from '@embedpdf/viewer-vue';
+import type { HostPrinter, PanelResizeEvent, PickFileRequest } from '@embedpdf/viewer-vue';
 
 import type { LiveProps, LivePropsRecord } from './live-props';
 
@@ -37,6 +37,13 @@ const syncSaying = (said: string) =>
 const openUriSaying = (said: string) => (uri: string) => record.opened.push(`${said} ${uri}`);
 /** A `saveFile` that says the tag it was made with. */
 const saveFileSaying = (said: string) => (file: File) => record.saved.push(`${said} ${file.name}`);
+/** A `pickFile` that says the tag it was made with, and picks nothing. */
+const pickFileSaying =
+  (said: string) =>
+  ({ kind }: PickFileRequest) => {
+    record.saved.push(`${said} picks ${kind}`);
+    return null;
+  };
 /** An `alert` that says the tag it was made with. */
 const alertSaying = (said: string) => (message: string) =>
   record.saved.push(`${said} says ${message}`);
@@ -59,7 +66,8 @@ record.rerender = () => (renders.value += 1);
 <template>
   <!-- The handler goes in with the props, as `v-bind="config"` gives it: a new function, not one
        the template keeps. `:sync` is a new connection on every render: each document that opens
-       is connected by the latest, and so are `:open-uri`, `:save-file` and `:printer` new.
+       is connected by the latest, and so are `:open-uri`, `:save-file`, `:pick-file` and
+       `:printer` new.
        `:commands` is a new array on every render: read once, so its change is ignored, with a
        warning. -->
   <PDFViewer
@@ -68,6 +76,7 @@ record.rerender = () => (renders.value += 1);
     :sync="syncSaying(tag)"
     :open-uri="props.opensLinks ? openUriSaying(tag) : undefined"
     :save-file="props.saves ? saveFileSaying(tag) : undefined"
+    :pick-file="props.saves ? pickFileSaying(tag) : undefined"
     :alert="props.saves ? alertSaying(tag) : undefined"
     :printer="props.saves ? printerSaying(tag) : undefined"
     :commands="[{ id: 'acme:hello', label: 'Hello', run: () => {} }]"

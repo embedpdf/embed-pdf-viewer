@@ -45,17 +45,21 @@ export type {
   ViewerSync,
 } from '@embedpdf/react/runtime';
 
-// ── links, saving, messages and printing ─────────────────────────────────────
-// What the `openUri`, `saveFile`, `alert` and `printer` configs take, and the viewer's own way to do
-// each (a new tab, a download, the browser's print dialog), for what an app's own leaves to it. The
-// browser's `alert()` needs no import.
-export { browserPrinter, openExternalUri, saveFile } from '@embedpdf/react/runtime';
+// ── links, files, messages and printing ──────────────────────────────────────
+// What the `openUri`, `saveFile`, `pickFile`, `alert` and `printer` configs take, and the viewer's
+// own way to do each (a new tab, a download, the file dialog, the browser's print dialog), for what
+// an app's own leaves to it. The browser's `alert()` needs no import.
+export { browserPrinter, openExternalUri, pickFile, saveFile } from '@embedpdf/react/runtime';
 export type {
   Alert,
   AlertContext,
   AppContext,
   HostPrinter,
   OpenUri,
+  PickFile,
+  PickFileKind,
+  PickFileRequest,
+  PickFileTool,
   PrintSheet,
   SaveFile,
   SaveFileContext,

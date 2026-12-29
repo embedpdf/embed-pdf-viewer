@@ -11,9 +11,9 @@
 // One-line-per-feature: registration travels with the UI.
 export * from '@embedpdf/core';
 // What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
-// own ways to open a link, save a file and print, for what your `openUri`, `saveFile` or `printer`
-// leaves to it.
-export { browserPrinter, copyImage, openExternalUri, saveFile } from '@embedpdf/web';
+// own ways to open a link, save and pick a file, and print, for what your `openUri`, `saveFile`,
+// `pickFile` or `printer` leaves to it.
+export { browserPrinter, copyImage, openExternalUri, pickFile, saveFile } from '@embedpdf/web';
 // Download and print as commands.
 export { documentCommands } from './command-lists';
 // The page context every layer draws through; its conversions are shared with every framework.
@@ -64,6 +64,7 @@ import type {
   Kernel,
   LockedDocumentInfo,
   OpenUri,
+  PickFile,
   SaveFile,
   PageInfo,
   ViewerPageSettings,
@@ -470,6 +471,15 @@ export interface ViewerProps {
    */
   saveFile?: SaveFile | null;
   /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. Written inline it is fine: each time calls the latest one. `pickFile` is the
+   * viewer's own way, for the files you leave to it. Left out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
+  /**
    * How the viewer shows a message from the PDF: your own function, in place of the browser's
    * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
    * keep messages in a list: a second one can come while the first still shows. Only for what
@@ -546,6 +556,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     page,
     openUri,
     saveFile,
+    pickFile,
     alert,
     printer,
     fetch,
@@ -584,7 +595,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
       scope,
       sync: followSync(sync),
       annotationNamePrefix,
-      ...followFunctions({ openUri, saveFile, alert, printer, fetch }),
+      ...followFunctions({ openUri, saveFile, pickFile, alert, printer, fetch }),
       accent,
       page,
     });

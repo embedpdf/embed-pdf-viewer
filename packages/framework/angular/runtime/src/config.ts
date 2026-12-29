@@ -14,6 +14,7 @@ import type {
   InitialDocument,
   Kernel,
   OpenUri,
+  PickFile,
   SaveFile,
   ViewerPageSettings,
   ViewerSync,
@@ -87,6 +88,16 @@ export interface EmbedPdfConfig {
    * `inject(EpdfViewer).updateSettings({ saveFile })`. Left out or `null`: a download.
    */
   readonly saveFile?: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. It may use `inject()` before its first `await`. `pickFile` is the viewer's own way,
+   * for the files you leave to it. Change it later with
+   * `inject(EpdfViewer).updateSettings({ pickFile })`. Left out or `null`: the file dialog.
+   */
+  readonly pickFile?: PickFile | null;
   /**
    * How the viewer shows a message from the PDF: your own function, in place of the browser's
    * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so

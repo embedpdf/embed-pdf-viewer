@@ -130,6 +130,7 @@ describe('activate', () => {
       addressOf: (uri) => uri,
       openUri,
       saveFile: async () => ({ status: 'saved' }),
+      pickFile: async () => null,
       alert: () => {},
       isReplaced: () => true,
     };

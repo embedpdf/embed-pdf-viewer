@@ -1,7 +1,7 @@
 /**
  * The functions an app gives the viewer in place of the viewer's own way (`openUri`, `saveFile`,
- * `alert`, `printer`, `fetch`): each may use `inject()` when it's called, and changes with the
- * viewer's settings. Links open and messages show with nothing else installed, and
+ * `pickFile`, `alert`, `printer`, `fetch`): each may use `inject()` when it's called, and changes
+ * with the viewer's settings. Links open and messages show with nothing else installed, and
  * `withActionsUi()` puts the active document's own handlers before them.
  */
 import { inject, Injectable } from '@angular/core';
@@ -64,7 +64,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('provideEmbedPdf({ openUri, saveFile, alert, printer, fetch })', () => {
+describe('provideEmbedPdf({ openUri, saveFile, pickFile, alert, printer, fetch })', () => {
   it('calls each in an injection context', async () => {
     const fixture = await mount(
       viewerHost({
@@ -202,6 +202,46 @@ describe('provideEmbedPdf({ saveFile })', () => {
     fixture.debugElement.injector.get(EpdfViewer).updateSettings({ saveFile: null });
     await platform.saveFile(picture, { kind: 'pages' });
     expect([saveFile, click].map((way) => way.mock.calls.length)).toEqual([1, 1]);
+  });
+});
+
+describe('provideEmbedPdf({ pickFile })', () => {
+  const file = new File(['%PDF'], 'contract.pdf');
+
+  it('asks in an injection context, with what the file is for and whose', async () => {
+    const fixture = await mount(
+      viewerHost({
+        template: '',
+        config: {
+          pickFile: ({ kind, documentId }) => {
+            inject(Journal).lines.push(`${documentId}: ${kind}`);
+            return file;
+          },
+        },
+      }),
+    );
+    const kernel = kernelOf(fixture);
+    await kernel.documents.open(bytesInput('a'));
+
+    expect(await kernel.capability(PlatformToken, 'a').pickFile({ kind: 'attachment' })).toBe(file);
+    expect(await kernel.capability(PlatformToken).pickFile({ kind: 'document' })).toBe(file);
+    expect(TestBed.inject(Journal).lines).toEqual(['a: attachment', 'null: document']);
+  });
+
+  it('is the file dialog when it goes while the viewer runs', async () => {
+    const dialogs: string[] = [];
+    vi.spyOn(HTMLElement.prototype, 'click').mockImplementation(function (this: HTMLElement) {
+      dialogs.push((this as HTMLInputElement).accept);
+      this.dispatchEvent(new Event('cancel'));
+    });
+    const pickFile = vi.fn(() => file);
+    const fixture = await mount(viewerHost({ template: '', config: { pickFile } }));
+    const platform = kernelOf(fixture).capability(PlatformToken);
+    await platform.pickFile({ kind: 'document', accept: '.pdf' });
+    fixture.debugElement.injector.get(EpdfViewer).updateSettings({ pickFile: null });
+    expect(await platform.pickFile({ kind: 'document', accept: '.pdf' })).toBeNull();
+    expect(pickFile).toHaveBeenCalledTimes(1);
+    expect(dialogs).toEqual(['.pdf']);
   });
 });
 
