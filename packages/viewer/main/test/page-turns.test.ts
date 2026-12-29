@@ -137,19 +137,24 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('page by page', () => {
     );
     await frames(tab);
     await tab.mouse.move(550, 400);
+    // The page's time moves only when the test lets it, so a slow machine puts no pause of its own
+    // between two wheels. It stops a minute ahead: a clock can't be stopped at a time that passed.
+    await tab.clock.install();
+    await tab.clock.pauseAt(Date.now() + 60_000);
 
     await tab.mouse.wheel(0, 120);
     await expect.poll(() => pageIndex(tab)).toBe(1);
     // The same gesture's momentum turns nothing more.
+    await tab.clock.runFor(100);
     await tab.mouse.wheel(0, 120);
-    await frames(tab);
+    await tab.clock.runFor(100);
     expect(await pageIndex(tab)).toBe(1);
 
     // After a pause, a new gesture turns again, and back up the other way.
-    await tab.waitForTimeout(300);
+    await tab.clock.runFor(300);
     await tab.mouse.wheel(0, 120);
     await expect.poll(() => pageIndex(tab)).toBe(2);
-    await tab.waitForTimeout(300);
+    await tab.clock.runFor(300);
     await tab.mouse.wheel(0, -120);
     await expect.poll(() => pageIndex(tab)).toBe(1);
     await tab.close();

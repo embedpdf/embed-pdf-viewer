@@ -15,6 +15,7 @@ import {
   dist,
   frames,
   launchChromium,
+  selectText,
   serveViewer,
   waitForDocument,
   type ViewerHost,
@@ -128,14 +129,8 @@ describe('refused shortcuts', () => {
 
   it('says copying isn’t allowed on Ctrl/Cmd+C over text the user may not copy', async () => {
     const tab = await open('not-allowed');
-    // Wait for the first page's text, then drag across the title.
-    await tab.waitForTimeout(1500);
-    await tab.mouse.move(310, 196);
-    await tab.mouse.down();
-    await tab.mouse.move(450, 196, { steps: 5 });
-    await tab.mouse.move(600, 196, { steps: 5 });
-    await tab.mouse.up();
-    await frames(tab);
+    // The document's title.
+    await selectText(tab, 196, 310, 600);
     await tab.keyboard.press('ControlOrMeta+c');
     expect(await notice(tab)).toBe("Copying isn't allowed");
     expect((await pressed(tab)).prevented).toBe(true);

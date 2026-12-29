@@ -117,7 +117,7 @@ async function loadPdfFrame(
   try {
     await Promise.race([loaded, refusal.happened]);
     const view = frame.contentWindow;
-    if (!view) throw new Error('the print frame did not load');
+    if (!view || !holdsPdf(frame, url)) throw new Error('the print frame did not load the PDF');
     return { view, remove };
   } catch (error) {
     remove();
@@ -128,8 +128,24 @@ async function loadPdfFrame(
 }
 
 /**
- * Rejects when the page's Content-Security-Policy refuses a `blob:` frame. The frame itself doesn't
- * say: Firefox never loads it, and Chrome loads an error page, whose `print()` throws.
+ * Whether the loaded `frame` holds the PDF at `url`, and the page can print it. A browser says
+ * `load` for what it shows in place of a refused frame too: Chrome for an error page, whose `print`
+ * the page can't reach, and Safari for the empty page the frame began as. The PDF's document is at
+ * the PDF's address, except in Firefox, which shows the page its `print` but not its document.
+ */
+function holdsPdf(frame: HTMLIFrameElement, url: string): boolean {
+  try {
+    const shown = frame.contentDocument;
+    return typeof frame.contentWindow?.print === 'function' && (!shown || shown.URL === url);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rejects when the page's Content-Security-Policy refuses a `blob:` frame. Firefox never says `load`
+ * for a refused frame; Chrome and Safari do, before or after they tell of the refusal, so a frame
+ * that loaded still has to be looked at ({@link holdsPdf}).
  */
 function frameRefusal(): { happened: Promise<never>; stop(): void } {
   const listening = new AbortController();

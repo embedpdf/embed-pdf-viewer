@@ -172,6 +172,38 @@ export function frames(page: Shown): Promise<unknown> {
   );
 }
 
+/** The cursor the viewer shows at a point. */
+const cursorAt = (page: Page, x: number, y: number) =>
+  page.evaluate(
+    ([x, y]) => {
+      const element = document
+        .querySelector('embedpdf-viewer')!
+        .shadowRoot!.elementFromPoint(x!, y!);
+      return element && getComputedStyle(element).cursor;
+    },
+    [x, y],
+  );
+
+/** Drag across the line of text at `y`, from `from` to `to`, once the page's text is there to select. */
+export async function selectText(page: Page, y: number, from: number, to: number): Promise<void> {
+  // Over text the pointer is an I-beam. The viewer looks when it moves, so it keeps moving.
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.move(from - 1, y);
+        await page.mouse.move(from, y);
+        return cursorAt(page, from, y);
+      },
+      { message: 'the pointer over the text' },
+    )
+    .toBe('text');
+  await page.mouse.down();
+  await page.mouse.move((from + to) / 2, y, { steps: 5 });
+  await page.mouse.move(to, y, { steps: 5 });
+  await page.mouse.up();
+  await frames(page);
+}
+
 /**
  * How far apart a coasting scroll's wheels are, by their own time: a little over a frame, so each
  * one tells the Stage a speed.
