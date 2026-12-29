@@ -458,9 +458,8 @@ export function createStamps(
   /**
    * Click-to-place: resolve the active tool's source spec. Fixed `bytes` place
    * once read (read once per source, as the ghost shows them); a `'prompt'`
-   * source asks the user for a file, then places it — dropping the
-   * placement if it was cancelled, or if the tool or document changed while
-   * the picker was open (the intent expired).
+   * source asks the user for a file, then places it, unless the user picked
+   * none or switched to another tool meanwhile.
    */
   const requestStampAt = (
     pageObjectNumber: number,

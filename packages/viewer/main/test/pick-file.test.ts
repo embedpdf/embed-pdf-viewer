@@ -292,6 +292,86 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('pickFile', () => {
       expect(unhandled).toEqual([]);
     });
 
+    it('goes to the document that was clicked, also when another one shows by then', async () => {
+      for (const [tool, subtype] of [
+        ['stamp', 'stamp'],
+        ['attachment', 'file-attachment'],
+      ] as const) {
+        await open();
+        await giveLate();
+        await clickPageWith(tool);
+        await asked();
+        await tab.evaluate(() => window.element.viewer.documents.setActive('b'));
+        await frames(tab);
+        await arrive(tool);
+        await tab.waitForFunction(
+          () => window.element.viewer.forDocument('a').get('annotation').list().length === 1,
+        );
+        expect(await annotations('a')).toEqual([subtype]);
+        expect(await annotations('b')).toEqual([]);
+        expect(unhandled).toEqual([]);
+      }
+    });
+
+    it('is for nothing when its document was closed', async () => {
+      await giveLate();
+      await clickPageWith('stamp');
+      await asked();
+      await tab.evaluate(() => window.element.viewer.documents.close('a'));
+      await waitForDocuments(tab, 1);
+      await arrive('stamp');
+      await frames(tab);
+      expect(await annotations('b')).toEqual([]);
+      expect(unhandled).toEqual([]);
+    });
+
+    it('keeps the newest picture in the signature maker, and none after Clear', async () => {
+      const dialog = await openMaker();
+      const mark = (name: string) => dialog.getByRole('button', { name, exact: true }).first();
+      await giveLate();
+      await mark(uploadHint).click();
+      await asked();
+      const older = await tab.evaluateHandle(() => {
+        const { arrive } = window as any;
+        delete window.late;
+        return arrive;
+      });
+
+      // The user picks none the second time, and one the third.
+      await tab.evaluate(() => (window.late = Promise.resolve(null)));
+      await mark(uploadHint).click();
+      await asked();
+      await tab.evaluate(() => delete window.late);
+      await mark(uploadHint).click();
+      await mark('ada.png').waitFor();
+      await older.evaluate((give) => give('stamp'));
+      await frames(tab);
+      expect(await mark('ada.png').count()).toBe(1);
+
+      await dialog.locator('input').first().fill('Ada');
+      await giveLate();
+      await mark('ada.png').click();
+      await mark('Clear').click();
+      await arrive('stamp');
+      await frames(tab);
+      expect(await mark(uploadHint).count()).toBe(1);
+      expect(await mark('Save').isDisabled()).toBe(true);
+      expect(unhandled).toEqual([]);
+    });
+
+    it('takes a picture the user picked before they picked none', async () => {
+      const dialog = await openMaker();
+      const mark = (name: string) => dialog.getByRole('button', { name, exact: true }).first();
+      await giveLate();
+      await mark(uploadHint).click();
+      const older = await tab.evaluateHandle(() => (window as any).arrive);
+      await tab.evaluate(() => (window.late = Promise.resolve(null)));
+      await mark(uploadHint).click();
+      await frames(tab);
+      await older.evaluate((give) => give('signature'));
+      await mark('ada.png').waitFor();
+    });
+
     it('turns picking off with a function that answers null', async () => {
       await tab.evaluate(() => {
         (window.element as any).pickFile = (request: any) => {

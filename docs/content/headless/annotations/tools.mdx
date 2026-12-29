@@ -346,8 +346,8 @@ It gets what the file is for, and returns a `File`, or `null` when the user pick
 
 It runs as part of the click, so it may open a window or the browser's dialog, as long as it does
 that before it waits for anything. Rejecting with an `AbortError`, as `showOpenFilePicker()` does by
-itself, counts as picking none. When the user switches to another tool or document meanwhile, the
-file isn't placed.
+itself, counts as picking none. The file goes to the spot the user clicked, also when they went to
+another document meanwhile. When they switched to another tool, it isn't placed.
 
 A new function is used from the next click on, and without one (or with `null`) files come from the
 browser's dialog again. A `pickFile` that returns `null`, `() => null`, turns the dialog off.

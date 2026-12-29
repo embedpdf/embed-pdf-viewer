@@ -32,7 +32,11 @@ type Stroke = Array<{ x: number; y: number }>;
 
 const PAD = { width: 360, height: 120 };
 
-/** The Upload tab: a picture of the mark, or a PDF whose first page it is. */
+/**
+ * The Upload tab: a picture of the mark, or a PDF whose first page it is. A file that comes after a
+ * newer one is for nothing, and so is one that comes after this went: the user left the tab, cleared
+ * the mark or closed the maker.
+ */
 function UploadedMark({
   fileName,
   onPicked,
@@ -42,22 +46,26 @@ function UploadedMark({
 }) {
   const t = useT();
   const kernel = useKernel();
-  // A file that comes after the user left this tab, or closed the maker, is for nothing.
-  const open = useRef(false);
+  /** How often the user was asked for a file. */
+  const asks = useRef(0);
+  /** Which of those asks gave the newest file: one from before it comes too late. */
+  const newest = useRef(0);
+  const gone = useRef(false);
   useEffect(() => {
-    open.current = true;
+    gone.current = false;
     return () => {
-      open.current = false;
+      gone.current = true;
     };
   }, []);
-  // A mark belongs to the viewer and not to the document open beside it, so the platform is the
-  // viewer's: an app's `pickFile` gets no document id.
   const pick = () => {
+    const ask = ++asks.current;
     kernel
       .capability(PlatformToken)
       .pickFile({ kind: 'signature', accept: 'image/png,image/jpeg,application/pdf' })
       .then((file) => {
-        if (file && open.current) onPicked(file);
+        if (!file || gone.current || ask < newest.current) return;
+        newest.current = ask;
+        onPicked(file);
       })
       .catch((error: unknown) => {
         console.error('[embedpdf] picking a signature failed:', error);
@@ -90,6 +98,7 @@ function MarkPad({
   const [text, setText] = useState('');
   const [font, setFont] = useState(fonts[0]?.key ?? '');
   const [fileName, setFileName] = useState<string | null>(null);
+  const [clears, setClears] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
   // The typed name shows in the font the mark is written in: read when the Type tab opens on it.
@@ -186,6 +195,7 @@ function MarkPad({
               commitStrokes([]);
               setText('');
               setFileName(null);
+              setClears(clears + 1);
               onChange(null);
             }}
             className="text-fg-muted hover:text-fg text-xs"
@@ -247,7 +257,7 @@ function MarkPad({
           </label>
         </div>
       ) : (
-        <UploadedMark fileName={fileName} onPicked={takeFile} />
+        <UploadedMark key={clears} fileName={fileName} onPicked={takeFile} />
       )}
     </div>
   );

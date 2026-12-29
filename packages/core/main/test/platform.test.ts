@@ -8,7 +8,9 @@ import {
   type HostPlatform,
   type OpenUri,
   type PickFile,
+  type PickFileKind,
   type PickFileRequest,
+  type SaveFileKind,
 } from '../src/platform';
 import type { DeepPartial } from '../src/settings';
 import { createTestContext } from '../src/testing';
@@ -304,6 +306,18 @@ describe('saving a file', () => {
     expect(kernel.capability(PlatformToken, 'a').isReplaced('saveFile')).toBe(true);
   });
 
+  it.each<SaveFileKind>(['stamp-library', 'signature'])(
+    'names no document for a file of kind %s, also when a document’s plugin saves it',
+    async (kind) => {
+      const saveFile = vi.fn();
+      const { kernel } = boot({ saveFile });
+      await kernel.documents.open(bytesInput('a'));
+
+      await kernel.capability(PlatformToken, 'a').saveFile(picture(), { kind });
+      expect(saveFile.mock.calls).toEqual([[expect.any(File), { kind, documentId: null }]]);
+    },
+  );
+
   it('calls the app’s function at once, so its dialog has the user’s click', () => {
     const saveFile = vi.fn();
     const { kernel } = boot({ saveFile });
@@ -371,14 +385,17 @@ describe('asking the user for a file', () => {
     expect(inA.isReplaced('pickFile')).toBe(true);
   });
 
-  it('names no document for one to open, wherever it is asked from', async () => {
-    const pickFile = vi.fn<PickFile>(() => null);
-    const { kernel } = boot({ pickFile });
-    await kernel.documents.open(bytesInput('a'));
+  it.each<PickFileKind>(['document', 'stamp-library', 'signature'])(
+    'names no document for a file of kind %s, also when a document’s plugin asks',
+    async (kind) => {
+      const pickFile = vi.fn<PickFile>(() => null);
+      const { kernel } = boot({ pickFile });
+      await kernel.documents.open(bytesInput('a'));
 
-    await kernel.capability(PlatformToken, 'a').pickFile({ kind: 'document' });
-    expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ documentId: null }));
-  });
+      await kernel.capability(PlatformToken, 'a').pickFile({ kind });
+      expect(pickFile).toHaveBeenCalledWith(expect.objectContaining({ kind, documentId: null }));
+    },
+  );
 
   it('calls the app’s function at once, so its dialog has the user’s click', () => {
     const pickFile = vi.fn<PickFile>(() => null);

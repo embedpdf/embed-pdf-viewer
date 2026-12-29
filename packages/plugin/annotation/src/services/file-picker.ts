@@ -13,7 +13,7 @@ import type { ResolvedTool } from '../tools/definitions';
  * ({@link FilePickerProvider}) goes first; without one the viewer asks the
  * user (`PlatformToken`: the app's `pickFile`, else the browser's file dialog).
  */
-export function createFilePickerPort(ctx: Pick<AnnotationContext, 'doc' | 'get' | 'tryGet'>) {
+export function createFilePickerPort(ctx: Pick<AnnotationContext, 'get' | 'isOpen'>) {
   /** The document's own, while one is installed. A `null` provider turns the tools off. */
   let installed: { readonly provider: FilePickerProvider | null } | null = null;
 
@@ -42,11 +42,12 @@ export function createFilePickerPort(ctx: Pick<AnnotationContext, 'doc' | 'get' 
   };
 
   /**
-   * Ask for a click-then-pick tool's file, inside the click, with the shared
-   * expiry rule: the placement is dropped if the user picks none, or if the
-   * document or the active tool changed in the meantime (the intent expired
-   * with the click). While the tools are off, decline the click (let a
-   * lower-priority handler act) rather than swallow it.
+   * Ask for a click-then-pick tool's file, inside the click. The file goes to
+   * the spot that was clicked, also when the user went to another document
+   * meanwhile. It's dropped when the user picks none, closes the document, or
+   * switches to another tool, even if they switch back: the click was the
+   * tool's. While the tools are off, decline the click (let a lower-priority
+   * handler act) rather than swallow it.
    */
   const promptAt = (
     tool: ResolvedTool,
@@ -55,16 +56,18 @@ export function createFilePickerPort(ctx: Pick<AnnotationContext, 'doc' | 'get' 
     place: (picked: AttachmentFileSource) => void,
   ): boolean => {
     if (installed && !installed.provider) return false;
-    const docAtClick = ctx.doc;
-    ask(tool, toPageRef(pageObjectNumber), point).then(
-      (picked) => {
-        if (!picked) return; // cancelled
-        if (ctx.doc !== docAtClick) return; // document changed underneath
-        if (ctx.tryGet(InteractionToken)?.getActiveToolId() !== tool.id) return; // tool changed
-        place(picked);
-      },
-      (error) => console.error('[annotation] picking a file failed:', error),
-    );
+    let toolLeft = false;
+    const stopWatching = ctx.get(InteractionToken).onToolChanged(({ toolId }) => {
+      if (toolId !== tool.id) toolLeft = true;
+    });
+    ask(tool, toPageRef(pageObjectNumber), point)
+      .finally(stopWatching)
+      .then(
+        (picked) => {
+          if (picked && !toolLeft && ctx.isOpen()) place(picked);
+        },
+        (error) => console.error('[annotation] picking a file failed:', error),
+      );
     return true;
   };
 

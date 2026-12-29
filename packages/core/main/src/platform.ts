@@ -203,7 +203,7 @@ export interface PlatformCapability {
 /**
  * The platform, in every kernel. Resolved for a document (`kernel.capability(PlatformToken,
  * documentId)`, a document plugin's `ctx.get`, a `<DocumentScope>`), it names that document to
- * the app's functions.
+ * the app's functions, except for a file that belongs to none, such as a stamp library.
  */
 export const PlatformToken: CapabilityToken<PlatformCapability> = { name: 'platform' };
 
@@ -256,6 +256,9 @@ function pickerOf(host: HostPlatform | undefined, pickFile: PickFile | null): Pi
   );
 }
 
+/** What belongs to the viewer and not to a document, whichever document it is asked from. */
+const OF_NO_DOCUMENT: ReadonlySet<string> = new Set(['stamp-library', 'signature']);
+
 /**
  * The platform as one document sees it, or the viewer (`documentId: null`). `functions` reads the
  * app's functions at each call. Without a `host` no address may open.
@@ -272,6 +275,9 @@ export function createPlatform({
   documentId: string | null;
 }): PlatformCapability {
   const addressOf = (uri: string): string | null => host?.addressOf(uri) ?? null;
+  /** The document a file comes from or goes into. */
+  const documentOf = (kind: string): string | null =>
+    OF_NO_DOCUMENT.has(kind) ? null : documentId;
   /** Call what nobody waits for, and report it when it fails, now or later. */
   const callAndReport = (name: 'openUri' | 'alert', call: () => unknown): void => {
     const failed = (cause: unknown) =>
@@ -294,12 +300,12 @@ export function createPlatform({
       return true;
     },
     saveFile: async (file, { kind }) =>
-      handOver(saverOf(host, functions().saveFile), file, { documentId, kind }),
+      handOver(saverOf(host, functions().saveFile), file, { documentId: documentOf(kind), kind }),
     async pickFile({ kind, accept = null, tool = null }) {
       const pick = pickerOf(host, functions().pickFile);
       try {
         // A document to open doesn't go into the one that shows, from which the user opens it.
-        const goesInto = kind === 'document' ? null : documentId;
+        const goesInto = kind === 'document' ? null : documentOf(kind);
         return (await pick({ documentId: goesInto, kind, accept, tool })) ?? null;
       } catch (error) {
         const failure = toPluginError('platform', error);

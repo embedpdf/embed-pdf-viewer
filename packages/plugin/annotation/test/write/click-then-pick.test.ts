@@ -3,7 +3,7 @@
  * `attachment`. They ask the viewer, which knows the app's `pickFile` and the browser's dialog, and
  * tell it what the file is for, which tool asks and where the click was. A document's own provider
  * (`setFilePickerProvider`) goes first, and a `null` one turns the tools off. The file lands where
- * the click was, as long as the same tool is still active.
+ * the click was, unless the user switched to another tool meanwhile.
  */
 import type { PlatformCapability } from '@embedpdf/core';
 import { createTestContext } from '@embedpdf/core/testing';
@@ -96,17 +96,21 @@ describe('a tool that asks for its file after the click', () => {
     });
   });
 
-  it('drops a file that comes after another tool was picked', async () => {
+  it.each([
+    ['another tool was picked', ['ink'], 0],
+    ['another tool was picked, and this one again', ['ink', 'stamp'], 0],
+    ['this tool was picked again', ['stamp'], 1],
+  ])('places a file that comes after %s: %j, %i times', async (_when, picked, times) => {
     let answer!: (file: File) => void;
     const { clickPage, harness, interaction } = await withTool(
       'stamp',
       () => new Promise((resolve) => (answer = resolve)),
     );
     clickPage();
-    interaction.activateTool('ink');
+    for (const tool of picked) interaction.activateTool(tool);
     answer(pngOf(200, 100));
     await settled();
-    expect(harness.create).not.toHaveBeenCalled();
+    expect(harness.create).toHaveBeenCalledTimes(times);
   });
 
   it('says in the console when picking failed, and works again at the next click', async () => {

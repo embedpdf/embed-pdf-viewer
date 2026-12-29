@@ -84,8 +84,8 @@ export function createIcons(
    *   - note (text)  → place immediately (no payload)
    *   - attachment   → spot first, file second: the user is asked for it
    *                    inside the click gesture, and placement lands when it's
-   *                    picked (dropped on cancel, or if the tool/document
-   *                    changed while the picker was open).
+   *                    picked (dropped when the user picks none, or switches
+   *                    to another tool meanwhile).
    * Returns whether the click was consumed.
    */
   const placeAt = (
