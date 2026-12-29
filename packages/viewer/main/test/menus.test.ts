@@ -20,6 +20,7 @@ import {
   EVERY_FEATURE,
   frames,
   launchChromium,
+  selectText,
   serveViewer,
   settle,
   waitForDocument,
@@ -223,38 +224,6 @@ const click = async (tab: Page, label: string, scope = '') => {
   await tab.mouse.click((button!.left + button!.right) / 2, (button!.top + button!.bottom) / 2);
   await frames(tab);
 };
-
-/** The cursor the viewer shows at a point. */
-const cursorAt = (tab: Page, x: number, y: number) =>
-  tab.evaluate(
-    ([x, y]) => {
-      const element = document
-        .querySelector('embedpdf-viewer')!
-        .shadowRoot!.elementFromPoint(x!, y!);
-      return element && getComputedStyle(element).cursor;
-    },
-    [x, y],
-  );
-
-/** Drag across the line of text at `y`, from `from` to `to`, once the page's text is there to select. */
-async function selectText(tab: Page, y: number, from: number, to: number): Promise<void> {
-  // Over text the pointer is an I-beam. The viewer looks when it moves, so it keeps moving.
-  await expect
-    .poll(
-      async () => {
-        await tab.mouse.move(from - 1, y);
-        await tab.mouse.move(from, y);
-        return cursorAt(tab, from, y);
-      },
-      { message: 'the pointer over the text' },
-    )
-    .toBe('text');
-  await tab.mouse.down();
-  await tab.mouse.move((from + to) / 2, y, { steps: 5 });
-  await tab.mouse.move(to, y, { steps: 5 });
-  await tab.mouse.up();
-  await frames(tab);
-}
 
 /** The selected text's highlight on the screen, top to bottom. */
 const highlightOf = (tab: Page) =>
