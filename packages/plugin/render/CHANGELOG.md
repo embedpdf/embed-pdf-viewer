@@ -1,5 +1,11 @@
 # @embedpdf/plugin-render
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – The `snapshot:save` command saves the picture with the viewer's `saveFile`, and as a download without one. `createRenderCommands()` needs no `saveFile` any more; one you pass is still used.
+
 ## 3.10.0
 
 ## 3.9.0

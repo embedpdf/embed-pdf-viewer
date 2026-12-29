@@ -1,5 +1,39 @@
 # @embedpdf/plugin-actions
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – The actions of a PDF work without a UI adapter: a website opens in a new tab, a script's message shows in the browser's alert, a script can go to a page, and the document's opening actions run once its first page shows. Before, all of it waited for `useActionsUiAdapter()`, or `withActionsUi()` in Angular.
+  - **Opening page fixed.** A PDF that opens on a page of its own went there at the user's first click, away from what they were looking at. It goes there as the document opens, and stays put when your app or the user already moved the view.
+  - **To turn one off,** give the viewer an `openUri` or an `alert` that does nothing, `() => {}`, or register `actionsPlugin({ openSequence: 'off' })`. `setUiAdapter(null)` turns off the new tabs, the messages and a script's page moves for one document.
+  - **A message shows only when the user did something.** One from a script that runs by itself, as a document or a page opens or before it's saved or printed, doesn't reach the browser's alert or your `alert`. An `alert` in a UI adapter still gets it.
+  - **A script that runs by itself no longer counts as the user.** When a page shows, a pointer passes over a field or the document opens, a script can change a field. The calculations that follow could then submit the form or print, as if the user had asked. The same goes for the scripts of a field the cursor goes into or leaves because another script moved it, and for the document's start-up scripts.
+  - **`triggers: { document: false }`** leaves out the document's opening actions too.
+  - **A kernel you create yourself** opens websites and shows messages with `platform: browserPlatform()` from `@embedpdf/web`.
+
+  `setUiAdapter()` is deprecated in favor of the viewer's `openUri` and `alert`, and `setSubmitHandler()` in favor of the form plugin's `onSubmitted`. Both work until 4.0.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – A website that a button or a bookmark in a PDF opens goes to the `openUri` you give the viewer. An `openUri` in your own UI adapter still goes first, for its document; it is marked as deprecated in favor of the viewer's.
+  - Your handlers win over the viewer's own way, whichever was installed last. In the ready-made viewer, an `alert` you set with `setUiAdapter()` was gone after a switch to another tab and back.
+  - A handler your adapter leaves out keeps the viewer's own way, so `setUiAdapter({ alert })` no longer turns websites off.
+  - An adapter you install with `setUiAdapter()` gets only addresses that are safe to open: `http`, `https`, `mailto` and `tel`.
+  - An action with an address that may not open has the status `'blocked'` in its result, with a `blocked` diagnostic. It was `'executed'`.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – A PDF's did-save action runs once the document is really saved: after your `saveFile` stored it, and not when that failed or the user cancelled. Links and buttons in the PDF work while an upload is on its way. `documents.download()` still runs it when the bytes are read.
+
+- [#1324](https://github.com/embedpdf/embed-pdf-viewer/pull/1324) by [@bobsingor](https://github.com/bobsingor) – A PDF's scripts follow the `policy` setting, like its buttons and links. When a script prints, submits the form, shows a message or goes to a page, the rule for that decides. Before, a script the user started could print, go to a page or move the cursor when the rule said no, and one that ran by itself could never print.
+  - **A new rule, `alert`,** decides when a script's message shows. By default it shows when the user did something, and `onDiagnosticReported` reports one that is left out.
+  - **To hear of a print that is left out,** set its rule to `'report'`. `onScriptDiagnosticReported` no longer says it.
+  - **To let a PDF print itself and show messages as it opens,** as Acrobat does, register `actionsPlugin({ policy: { print: { lifecycle: 'allow' }, alert: { lifecycle: 'allow' } } })`.
+  - **A document's start-up scripts run as it opens,** once its first page shows. Before, they waited for the user's first click or value, so a field they fill in stayed empty until then. They run only with JavaScript on. One that fills in a field gives the document unsaved changes as it opens. To leave them out, set `policy: { javascript: { lifecycle: 'block' } }` or `openSequence: 'off'`: other scripts can still use the functions they define.
+  - **What a start-up script changes happens once.** Before, it happened again after a script that was stopped for running too long, and could overwrite what the user had filled in since.
+  - **`this.pageNum` is the page that shows.** Before, the script of a button, a link or a page always read the first page, so a "next page" button never got past the second one. A script finds the annotations of that page with `getAnnot()`, beside those of its own page. The page a button is on is `event.target.page`.
+  - **The result of an action lists what its script was stopped from doing,** as `onDiagnosticReported` reports it. The result of the opening says whether the start-up scripts ran.
+  - **`'allow'` works for every rule,** and is now the default where `'adapter'` was. `'adapter'` means the same and goes in 4.0.
+
+  A UI adapter still gets every request of a script and decides for itself.
+
 ## 3.10.0
 
 ## 3.9.0

@@ -1,5 +1,17 @@
 # @embedpdf/plugin-commands
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – The `saveFile` of a `StandardCommandsPlatform` is optional: without it, the commands save with the viewer's own `saveFile`.
+
+### Patch Changes
+
+- [#1331](https://github.com/embedpdf/embed-pdf-viewer/pull/1331) by [@bobsingor](https://github.com/bobsingor) – A document closed while another one is on screen, such as a tab in the background, no longer stays in memory. The commands kept its plugins, and all they held, until the whole viewer was destroyed, so an app that opens many documents in one session used more memory with each one. The same goes for a command removed after a button or a list showed it: it's let go, with everything its functions captured. A resolved command is still the same object while nothing about it changed, also for a document that isn't open.
+
+- [#1327](https://github.com/embedpdf/embed-pdf-viewer/pull/1327) by [@bobsingor](https://github.com/bobsingor) – A command run with an empty `documentId` no longer runs on the active document. An empty id is what a scope reads once its document has closed, so `execute('view:rotate-clockwise', { documentId: document.id })` could turn another document. Only a call that leaves the id out uses the document in scope, or the active one.
+
 ## 3.10.0
 
 ## 3.9.0

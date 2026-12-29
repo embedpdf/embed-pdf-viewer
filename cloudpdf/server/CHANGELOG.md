@@ -1,5 +1,13 @@
 # @cloudpdf/server
 
+## 3.11.0
+
+### Patch Changes
+
+- [#1313](https://github.com/embedpdf/embed-pdf-viewer/pull/1313) by [@bobsingor](https://github.com/bobsingor) – Reading a version's signatures no longer leaves that version open in the worker when the client disconnects while it opens. Before, each such request kept the version's memory and its open file until the worker stopped.
+
+- [#1314](https://github.com/embedpdf/embed-pdf-viewer/pull/1314) by [@bobsingor](https://github.com/bobsingor) – A layer whose last write failed or was aborted is now closed in the worker once nobody asks for it, like any other idle layer. Before, its open PDF, and the temporary file of an aborted signing, stayed until the whole document closed, and it didn't count toward the most layers a document keeps open. A layer whose close fails is tried again.
+
 ## 3.10.0
 
 ### Minor Changes

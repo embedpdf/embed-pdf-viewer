@@ -1,5 +1,7 @@
 # @embedpdf/engine-runtime-darwin-arm64
 
+## 3.11.0
+
 ## 3.10.0
 
 ## 3.9.0
