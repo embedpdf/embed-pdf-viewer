@@ -196,16 +196,26 @@ describe('browserPrinter and PDFs', () => {
     expect(browserPrinter().stagePdf).toBeUndefined();
   });
 
-  /** Stage `pdf`: the frame it loads in, and the staged print once the frame loaded. */
-  async function stagePdf(printer: ReturnType<typeof browserPrinter>, name: string) {
-    const staging = printer.stagePdf!(new Uint8Array([0x25, 0x50, 0x44, 0x46]), { name });
+  /**
+   * The browser loads the frame staged last, and says so: with the PDF in it, or with what the page
+   * then finds in it, a window and a document (null when they are out of the page's reach).
+   */
+  function loadFrame(holds?: { window: object; document: { URL: string } | null }) {
     const frames = document.body.querySelectorAll('iframe');
     const frame = frames[frames.length - 1]!;
-    frame.dispatchEvent(new Event('load'));
-    const staged = await staging;
     const print = vi.fn();
-    Object.assign(frame.contentWindow!, { print, focus: () => {} });
-    return { frame, staged, print };
+    const held = holds ?? { window: { print, focus: () => {} }, document: { URL: frame.src } };
+    Object.defineProperty(frame, 'contentWindow', { value: held.window });
+    Object.defineProperty(frame, 'contentDocument', { value: held.document });
+    frame.dispatchEvent(new Event('load'));
+    return { frame, print };
+  }
+
+  /** Stage a PDF: the frame it loads in, and the staged print once the frame loaded. */
+  async function stagePdf(printer: ReturnType<typeof browserPrinter>, name: string) {
+    const staging = printer.stagePdf!(new Uint8Array([0x25, 0x50, 0x44, 0x46]), { name });
+    const { frame, print } = loadFrame();
+    return { frame, staged: await staging, print };
   }
 
   it('prints a PDF from a frame of its own, and keeps the frame until the next PDF', async () => {
@@ -249,13 +259,52 @@ describe('browserPrinter and PDFs', () => {
     expect(revoked).toEqual(made);
   });
 
+  /** A window the page may not look into: what a browser gives for a frame of another origin. */
+  const outOfReach = (reachable: object = {}) =>
+    new Proxy(reachable, {
+      get(target, key) {
+        if (key in target) return Reflect.get(target, key);
+        throw new DOMException(`Blocked access to "${String(key)}"`, 'SecurityError');
+      },
+    });
+
+  it.each([
+    ['an error page, as in Chrome', { window: outOfReach(), document: null }],
+    [
+      'the empty page it began as, as in Safari',
+      { window: { print: () => {} }, document: { URL: 'about:blank' } },
+    ],
+  ])(
+    'a refused frame that loads %s rejects, before the browser tells of the refusal',
+    async (_shown, holds) => {
+      desktop(true);
+      const { made, revoked } = objectUrls('about:blank#pdf-');
+      const staging = browserPrinter().stagePdf!(new Uint8Array(4), { name: 'Contract' });
+      loadFrame(holds);
+      violation('frame-src', 'blob');
+      await expect(staging).rejects.toThrow('did not load the PDF');
+      expect(document.body.querySelector('iframe')).toBeNull();
+      expect(revoked).toEqual(made);
+    },
+  );
+
+  it('stages a PDF whose document the page may not read, only print, as in Firefox', async () => {
+    desktop(true);
+    objectUrls('about:blank#pdf-');
+    const staging = browserPrinter().stagePdf!(new Uint8Array(4), { name: 'Contract' });
+    const print = vi.fn();
+    loadFrame({ window: outOfReach({ print, focus: () => {} }), document: null });
+    await (await staging).print();
+    expect(print).toHaveBeenCalledTimes(1);
+  });
+
   it("the app's own violations don't stop a PDF from being staged", async () => {
     desktop(true);
     objectUrls('about:blank#pdf-');
     const staging = browserPrinter().stagePdf!(new Uint8Array(4), { name: 'Contract' });
     violation('img-src', 'blob');
     violation('frame-src', 'https://ads.example');
-    document.body.querySelector('iframe')!.dispatchEvent(new Event('load'));
+    loadFrame();
     await expect(staging).resolves.toBeDefined();
   });
 

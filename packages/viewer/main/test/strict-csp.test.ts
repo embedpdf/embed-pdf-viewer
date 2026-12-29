@@ -281,11 +281,11 @@ async function openViewer<Acted = undefined>(
   url: string,
   until: 'rendered' | 'violation' = 'rendered',
   act?: (page: Page) => Promise<Acted>,
-  options: BrowserContextOptions & { init?: () => void } = {},
+  options: BrowserContextOptions & { prepare?: (page: Page) => Promise<unknown> } = {},
 ) {
-  const { init, ...contextOptions } = options;
+  const { prepare, ...contextOptions } = options;
   const page = await browser.newPage(contextOptions);
-  if (init) await page.addInitScript(init);
+  await prepare?.(page);
   const violations: string[] = [];
   const errors: string[] = [];
   const failures: string[] = [];
@@ -473,8 +473,43 @@ describe('the viewer under the strict policy', () => {
 
   describe('printing', () => {
     const LETTER = { width: 816, height: 1056 };
-    const noPdfViewer = () =>
-      Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false });
+    const noPdfViewer = (page: Page) =>
+      page.addInitScript(() =>
+        Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false }),
+      );
+
+    /**
+     * Chrome tells a page of a refused frame twice, in either order: the violation, and the `load`
+     * of the error page it shows there. Here the page hears `last` only after the other one.
+     */
+    const hearLast = (page: Page, last: 'load' | 'securitypolicyviolation') =>
+      page.addInitScript((last) => {
+        const first = last === 'load' ? 'securitypolicyviolation' : 'load';
+        const ofFrame = (event: Event) =>
+          event instanceof SecurityPolicyViolationEvent
+            ? event.effectiveDirective === 'frame-src'
+            : event.target instanceof HTMLIFrameElement;
+        let heardFirst = false;
+        let tellHeld = () => {};
+        // The window hears a violation before the document does, but no `load`.
+        window.addEventListener('securitypolicyviolation', hear, true);
+        document.addEventListener('load', hear, true);
+        function hear(event: Event) {
+          if (heardFirst || !ofFrame(event)) return;
+          if (event.type === first) {
+            heardFirst = true;
+            setTimeout(() => tellHeld());
+            return;
+          }
+          event.stopImmediatePropagation();
+          const { target } = event;
+          const again =
+            event instanceof SecurityPolicyViolationEvent
+              ? new SecurityPolicyViolationEvent(event.type, event)
+              : new Event(event.type);
+          tellHeld = () => void target!.dispatchEvent(again);
+        }
+      }, last);
 
     async function hostPage(policy: Policy): Promise<Site> {
       const assets = pageAssets('/embedpdf/embedpdf.js');
@@ -506,7 +541,7 @@ describe('the viewer under the strict policy', () => {
         `${site.origin}/`,
         'rendered',
         async (page) => ({ quality: await preparePrint(page), frame: await printFrame(page) }),
-        { init: noPdfViewer },
+        { prepare: noPdfViewer },
       );
 
       expect([...result.violations, ...site.reports]).toEqual([]);
@@ -543,20 +578,34 @@ describe('the viewer under the strict policy', () => {
       expect(result.errors).toEqual([]);
     });
 
-    it("prints pictures when the policy refuses the PDF's frame", async () => {
-      const { 'frame-src': _, ...withoutFrames } = STRICT_POLICY;
-      const site = await hostPage(withoutFrames);
-      const result = await openViewer(browser, `${site.origin}/`, 'rendered', async (page) => ({
-        quality: await preparePrint(page),
-        frame: await printFrame(page),
-      }));
+    it.each([
+      ["before the frame's load", 'load'],
+      ["after the frame's load", 'securitypolicyviolation'],
+    ] as const)(
+      "prints pictures when the policy refuses the PDF's frame, told %s",
+      async (_when, last) => {
+        const { 'frame-src': _, ...withoutFrames } = STRICT_POLICY;
+        const site = await hostPage(withoutFrames);
+        const result = await openViewer(
+          browser,
+          `${site.origin}/`,
+          'rendered',
+          async (page) => {
+            const printed = { quality: await preparePrint(page), frame: await printFrame(page) };
+            // The browser reports the refusal in its own time.
+            await expect.poll(() => site.reports.length, { message: 'reports' }).toBeGreaterThan(0);
+            return printed;
+          },
+          { prepare: (page) => hearLast(page, last) },
+        );
 
-      expect(result.acted).toEqual({
-        quality: { kind: 'images', dpi: 300 },
-        frame: { scheme: '', sheets: [LETTER, LETTER] },
-      });
-      const reported = site.reports.map((report) => JSON.parse(report)['csp-report']);
-      expect(reported.map((report) => report['effective-directive'])).toEqual(['frame-src']);
-    });
+        expect(result.acted).toEqual({
+          quality: { kind: 'images', dpi: 300 },
+          frame: { scheme: '', sheets: [LETTER, LETTER] },
+        });
+        const reported = site.reports.map((report) => JSON.parse(report)['csp-report']);
+        expect(reported.map((report) => report['effective-directive'])).toEqual(['frame-src']);
+      },
+    );
   });
 });
