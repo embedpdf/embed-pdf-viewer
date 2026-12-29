@@ -29,6 +29,7 @@ import { attachNativeScroll } from './native-scroll';
 import { createStageGestureController } from './stage-gestures';
 import type { StageGestureHost, StageGestureSink, StageWheelSample } from './stage-gestures';
 import type { PageRef } from './page-ref';
+import { noteViewPress } from './view-press';
 
 interface SurfacePoint {
   x: number;
@@ -165,6 +166,7 @@ export function createStageSurface(
     clickCount = 1,
     gesture?: StageSurfaceSample['gesture'],
   ) => {
+    if (phase === 'down') noteViewPress(element);
     hub?.dispatchPointer(sampleOf(phase, event, clickCount, gesture));
   };
   const sink: StageGestureSink | null = hub

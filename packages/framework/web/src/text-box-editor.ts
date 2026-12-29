@@ -8,7 +8,9 @@
  * annotation plugin owns the text, the range routing and the write after a
  * pause. This module adds what makes the element a text box of the layer:
  * focus and `contentEditable` follow the plugin's `editing`, never the other
- * way, and a press inside the box stays inside it. A framework binding keeps
+ * way, and a press inside the box stays inside it. Which box is edited is one
+ * state for the document, so of several views that show the box, only the one
+ * the user pressed opens it (`view-press.ts`). A framework binding keeps
  * one {@link createTextBoxEditorFollower} per element and hands it what
  * changed. {@link freeTextBoxOf} is the layer's own editor element and
  * {@link ownTextBoxOf} one a renderer draws itself, both laid out at a legible
@@ -29,6 +31,7 @@ import {
   type RichTextEditorHost,
   type RichTextEditorRange,
 } from './rich-text-editor';
+import { isInPressedView } from './view-press';
 
 /** A text box as the annotation plugin lists it (`listTextItems`): the fields the editor reads. */
 export interface TextBoxEditorItem<Ref> {
@@ -68,6 +71,9 @@ export interface TextBoxEditor<Ref> {
   detach(): void;
 }
 
+/** The element each document's text box is typed in, by its annotation plugin: one of all its views. */
+const typedIn = new WeakMap<object, { readonly id: string; readonly element: HTMLElement }>();
+
 /**
  * Make `element` the editor of a text box. Typing shows at once and reaches
  * the engine in one write after a pause (or when the edit ends), not one
@@ -81,6 +87,8 @@ export function attachTextBoxEditor<Ref>(
   let binding: RichTextEditorBinding | null = null;
   // What the element shows: `null` until the first update states it.
   let shownEditing: boolean | null = null;
+  // Waiting to see whether another view opens the box.
+  let waiting: ReturnType<typeof setTimeout> | null = null;
 
   const host: RichTextEditorHost = {
     onInput: (document) => (item?.ref ? annotation.draftRichText(item.ref, document) : undefined),
@@ -102,12 +110,33 @@ export function attachTextBoxEditor<Ref>(
   const refocus = (event: FocusEvent) => {
     if (
       event.relatedTarget == null &&
+      isOpen() &&
       element.isConnected &&
       item &&
       annotation.getEditingId() === item.id
     ) {
       element.focus();
     }
+  };
+  const isOpen = () => typedIn.get(annotation)?.element === element;
+  /** Open the box for typing here, unless another view has it open. */
+  const open = () => {
+    waiting = null;
+    if (!item || typedIn.get(annotation)?.id === item.id) return;
+    typedIn.set(annotation, { id: item.id, element });
+    element.inert = false;
+    element.contentEditable = 'true';
+    element.focus();
+    // Enter at the top, where the baked appearance anchors the text, so
+    // baked → edit → baked never jumps.
+    element.scrollTop = 0;
+  };
+  /** Stop typing here, or waiting to. */
+  const close = () => {
+    if (waiting !== null) clearTimeout(waiting);
+    waiting = null;
+    if (isOpen()) typedIn.delete(annotation);
+    element.inert = false;
   };
   element.addEventListener('pointerdown', stopPress);
   element.addEventListener('blur', refocus);
@@ -133,15 +162,20 @@ export function attachTextBoxEditor<Ref>(
       const editing = next?.editing ?? false;
       if (editing === shownEditing) return;
       shownEditing = editing;
-      element.contentEditable = editing ? 'true' : 'false';
-      if (editing) {
-        element.focus();
-        // Enter at the top, where the baked appearance anchors the text, so
-        // baked → edit → baked never jumps.
-        element.scrollTop = 0;
-      }
+      close();
+      element.contentEditable = 'false';
+      if (!editing) return;
+      // While another view has the box open, a press on it here falls through
+      // to the page, as on any box nobody types in.
+      element.inert = true;
+      // The pressed view opens the box at once. With the last press elsewhere
+      // (code started the edit), the first view does, once every view had its
+      // turn to be the pressed one.
+      if (isInPressedView(element)) open();
+      else waiting = setTimeout(open);
     },
     detach() {
+      close();
       binding?.detach();
       binding = null;
       element.removeEventListener('pointerdown', stopPress);
