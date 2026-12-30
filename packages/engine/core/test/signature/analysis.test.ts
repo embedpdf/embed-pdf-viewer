@@ -1796,6 +1796,38 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
     ]);
   });
 
+  test('a form that could not be read does not hide what else the catalog changed', () => {
+    const judge = (old: string, next: string) =>
+      evaluateStep({
+        older: 1,
+        newer: 2,
+        changes: [
+          change(
+            1,
+            {
+              old: `<</AcroForm 10 0 R/Pages 2 0 R${old}/Type /Catalog>>`,
+              new: `<</AcroForm 40 0 R/Pages 2 0 R${next}/Type /Catalog>>`,
+            },
+            { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+          ),
+        ],
+        unwritten: [leftAlone(10, null), leftAlone(40, form)],
+        before: structure(),
+        after: structure({ acroForm: 40 }),
+      });
+    const perms = '/Perms <</DocMDP 32 0 R>>';
+    expect(judge(perms, perms).verdict).toBe('indeterminate');
+    for (const [old, next] of [
+      [perms, ''],
+      ['', perms],
+      [perms, perms.replace('32', '33')],
+    ]) {
+      const step = judge(old, next);
+      expect(step.verdict, `${old} -> ${next}`).toBe('forbidden');
+      expect(refused(step).map((f) => f.verdict)).toEqual(['incomplete', 'forbidden']);
+    }
+  });
+
   describe('a form whose object goes away under a catalog that still points at it', () => {
     const same = '<</AcroForm 10 0 R/Pages 2 0 R/Type /Catalog>>';
     const uses = { old: [edge(0, 'Root')], new: [edge(0, 'Root')] };
@@ -1856,6 +1888,51 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
       const shared = { ...font, usage: { old: [...font.usage.old, onPage], new: font.usage.new } };
       expect(judge(shared).verdict).toBe('forbidden');
     }
+  });
+
+  describe('default resources in an object of their own', () => {
+    const own = `<</DR 44 0 R${FIELDS}/SigFlags 3>>`;
+    const flags = own.replace('SigFlags 3', 'SigFlags 1');
+    const font = change(
+      45,
+      { old: null, new: '<</BaseFont /Courier>>' },
+      { new: [edge(44, 'Font/Helv')] },
+    );
+    const resources = (old: ObjectReferrer, next: ObjectReferrer, ...more: ObjectReferrer[]) =>
+      change(
+        44,
+        { old: '<</Font <</Helv 43 0 R>>>>', new: '<</Font <</Helv 45 0 R>>>>' },
+        { old: [old, ...more], new: [next, ...more] },
+      );
+    const inForm = (n: number) => edge(n, 'DR');
+    const inCatalogForm = edge(1, 'AcroForm/DR');
+
+    test.each<[string, Place, Place, ObjectChange[], ObjectReferrer, ObjectReferrer]>([
+      ['a form that moves', 10, 40, [catalog(10, 40, own)], inForm(10), inForm(40)],
+      [
+        'a form written where it was',
+        10,
+        10,
+        [change(10, { old: own, new: flags }, { old: [catalogEdge], new: [catalogEdge] })],
+        inForm(10),
+        inForm(10),
+      ],
+      ['a form in the catalog', 0, 0, [catalog(0, 0, flags, own)], inCatalogForm, inCatalogForm],
+    ])('may change with %s', (_, from, to, changes, old, next) => {
+      const judge = (...more: ObjectReferrer[]) =>
+        evaluateStep({
+          older: 1,
+          newer: 2,
+          changes: [...changes, resources(old, next, ...more), font],
+          unwritten: [leftAlone(10, own), leftAlone(40, own)],
+          before: structure({ acroForm: from }),
+          after: structure({ acroForm: to }),
+        });
+      expect(refused(judge())).toEqual([]);
+      expect(judge().verdict).toBe('permitted');
+      // A page that draws with the same dictionary changes with it.
+      expect(judge(edge(3, 'Resources')).verdict).toBe('forbidden');
+    });
   });
 
   test('the object that holds the form now is explained as the form, not where else it is used', () => {
@@ -3149,7 +3226,9 @@ describe('document timestamp revisions', () => {
       expect(evaluateStep(final, timestampStep({ ...options, action: '/A 8 0 R' })).verdict).toBe(
         'forbidden',
       );
-      expect(evaluateStep(final, timestampStep({})).verdict).toBe('forbidden');
+      // A copy is held to its original, and a declaration to its text, so which revision wrote
+      // them makes no difference.
+      expect(evaluateStep(final, timestampStep({})).verdict).toBe('permitted');
       const changed = timestampStep(options);
       changed.newer = 3;
       const page = changed.changes.find((c) => c.objectNumber === 3)!;
@@ -3161,14 +3240,53 @@ describe('document timestamp revisions', () => {
     }
   });
 
-  test("the timestamp's revision and the later one must hold the same list of fields", () => {
-    const final = { ...timestampStep({ resources, list: 50 }), newer: 3 };
-    expect(evaluateStep(final, timestampStep({ resources, list: 50 })).verdict).toBe('permitted');
-    for (const other of [{ list: 51 }, {}]) {
-      const stamp = timestampStep({ resources, ...other });
-      expect(evaluateStep(stamp).verdict).toBe('permitted');
-      expect(evaluateStep(final, stamp).verdict).toBe('forbidden');
-    }
+  describe.each([
+    ['copied resources', { resources }],
+    ['copied resources, the list an object of its own', { resources, list: 50 }],
+    ['an extension', { ext: extensions }],
+    ['an extension, the list an object of its own', { ext: extensions, list: 50 }],
+  ])('what changes after a timestamp with %s', (_, options) => {
+    const root = [edge(0, 'Root')];
+    /** The timestamp's revision and a later one, which gives the catalog `entry` and adds `more`. */
+    const later = (entry: string, more: ObjectChange[] = [], old = original) => {
+      const final = { ...timestampStep(options), newer: 3 };
+      const from = final.changes.find((c) => c.objectNumber === 1);
+      const now = (from?.raw.new ?? old).slice(0, -2) + entry + '>>';
+      final.changes = final.changes.filter((c) => c !== from);
+      final.changes.push(change(1, { old, new: now }, { old: root, new: root }), ...more);
+      return final;
+    };
+    const judge = (final: ReturnType<typeof later>) =>
+      evaluateStep(final, timestampStep(options)).verdict;
+    const store = change(91, { old: null, new: '<</Certs []>>' }, { new: [edge(1, 'DSS')] });
+
+    test('a new validation store and new metadata are permitted', () => {
+      expect(judge(later('/DSS 91 0 R', [store]))).toBe('permitted');
+      const metadata = change(
+        92,
+        { old: null, new: 'stream(4,abcd)<<>>' },
+        { new: [edge(1, 'Metadata')] },
+      );
+      expect(judge(later('/DSS 91 0 R/Metadata 92 0 R', [store, metadata]))).toBe('permitted');
+    });
+
+    test('anything else is judged as it is without a timestamp', () => {
+      expect(judge(later('/DSS 91 0 R/OpenAction 8 0 R', [store]))).toBe('forbidden');
+      const other = later('/DSS 91 0 R', [store]);
+      const page = other.changes.find((c) => c.objectNumber === 3)!;
+      page.value.new = parsePdfValue(page.raw.new!.replace(/Resources \d+/, 'Resources 77'));
+      expect(judge(other)).toBe('forbidden');
+    });
+
+    test.each([
+      ['field', 31, (text: string) => text.replace('/F 132', '/F 4')],
+      ['token', 32, (text: string) => text.replace('>>', '/Name (other)>>')],
+    ])('the timestamp says nothing once its %s changed', (_, objectNumber, write) => {
+      const final = later('/DSS 91 0 R', [store]);
+      const changed = final.changes.find((c) => c.objectNumber === objectNumber)!;
+      changed.value.new = parsePdfValue(write(changed.raw.new!));
+      expect(judge(final)).toBe('forbidden');
+    });
   });
 
   test('existing inline extension declarations remain permitted', () => {

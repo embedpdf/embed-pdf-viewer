@@ -1,6 +1,6 @@
 # A form that moves or changes after a signature, judged by Acrobat
 
-Thirty-two signed PDFs, every one opened and judged in Acrobat. `observations.json` holds Acrobat's
+Thirty-seven signed PDFs, every one opened and judged in Acrobat. `observations.json` holds Acrobat's
 verdict for every signature in every file, with how the file was made. It was compiled from
 Acrobat's own output and nothing in it was typed by hand.
 
@@ -33,17 +33,23 @@ and both fields are invalid.
 
 ## What the form itself may change
 
-The first four were also asked about with a form that moves to another object, and a font and `/DA`
-under a certification that allows form filling, with the same answers.
+A font, `/DA`, `/Q` and `/NeedAppearances false` were also asked about with a form that moves to
+another object, and a font and `/DA` under a certification that allows form filling, with the same
+answers.
 
 | A later revision                                             | The buyer's signature |
 | :----------------------------------------------------------- | :-------------------- |
 | Changes a font in the default resources (`/DR`)              | Valid                 |
+| The same, `/DR` an object of its own                         | Valid                 |
+| The same, and the page draws with that object too            | **Invalid**           |
 | Changes the default appearance (`/DA`)                       | **Invalid**           |
 | Adds a text alignment (`/Q`)                                 | **Invalid**           |
 | Adds `/NeedAppearances false`                                | **Invalid**           |
 | Takes `/NeedAppearances true` away                           | Valid                 |
 | Frees the object that holds the form                         | **Invalid**           |
+
+In `form-object+certified-p2+to-new-object-perms-gone.pdf` the form moves and says the same, and the
+catalog loses `/Perms`. The certification is invalid.
 
 Once a form says `/NeedAppearances true`, Acrobat no longer lists the signed field at all, so there is
 no file for that.

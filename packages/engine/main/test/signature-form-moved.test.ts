@@ -37,6 +37,7 @@ const catalogOf = (form: string) => `<< /Type /Catalog /Pages 2 0 R ${form} >>`;
 async function signedFile(
   place: 'an object' | 'the catalog',
   more: Objects = {},
+  certify?: { permission: 2 },
 ): Promise<Uint8Array> {
   const widget = (y: number) =>
     `/Type /Annot /Subtype /Widget /Rect [20 ${y} 120 ${y + 20}] /P 3 0 R /F 4`;
@@ -57,6 +58,7 @@ async function signedFile(
   try {
     const { signingId, expectedVersion } = await doc.signatures.prepare({
       field: { kind: 'fqn', name: 'approval' },
+      ...(certify && { certify }),
     });
     await doc.signatures.complete({ signingId, expectedVersion, cms: FAKE_CMS });
     return new Uint8Array(await doc.download());
@@ -140,6 +142,37 @@ describe('a signed form in an object, and what else a later revision does to it'
       judged(signed, pointingAt(7)),
     ]);
     expect(verdicts).toEqual(['indeterminate', 'indeterminate', 'indeterminate']);
+  });
+
+  test('a form too large to compare does not hide that the certification went away', async () => {
+    const large = SAME.replace(' >>', ` /Pad [${'/Abcdefgh '.repeat(200_000)}] >>`);
+    const signed = await signedFile('an object', { 4: large, 7: large }, { permission: 2 });
+    const perms = /\/Perms\s*(<<.*?>>|\d+ 0 R)/s.exec(Buffer.from(signed).toString('latin1'))![0];
+    expect(await judged(signed, { 1: catalogOf(`${perms} /AcroForm 7 0 R`) })).toBe(
+      'indeterminate',
+    );
+    expect(await judged(signed, pointingAt(7))).toBe('forbidden');
+  });
+
+  test('default resources in an object of their own change as they do inside the form', async () => {
+    const resources = (n: number) => `<< /Font << /Helv ${n} 0 R >> >>`;
+    const font = (name: string) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} >>`;
+    const form = SAME.replace(' >>', ' /DR 11 0 R >>');
+    const changed = { 11: resources(50), 50: font('Courier') };
+    const file = { 4: form, 7: form, 11: resources(12), 12: font('Helvetica') };
+    const page = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] /Resources 11 0 R >>`;
+    const signed = await signedFile('an object', file);
+    const drawnWith = await signedFile('an object', { ...file, 3: page });
+    const steps: Objects[] = [
+      pointingAt(7),
+      { ...pointingAt(40), 40: form },
+      { 4: form.replace('/SigFlags 3', '/SigFlags 1') },
+    ];
+    for (const step of steps) {
+      expect(await judged(signed, { ...step, ...changed })).toBe('permitted');
+      // The page draws with the same dictionary, so its content changes with it.
+      expect(await judged(drawnWith, { ...step, ...changed })).toBe('forbidden');
+    }
   });
 
   test('a font of its default resources changes with a move, whichever forms are written', async () => {

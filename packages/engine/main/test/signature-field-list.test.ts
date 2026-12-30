@@ -106,33 +106,82 @@ describe.each(places)('a form $form, its list of fields $list', (place) => {
   });
 });
 
+/** The objects that hold a timestamp's field and token, and what it brings along. */
+const [STAMP, TOKEN, BROUGHT] = [50, 51, 52];
+
 describe.each(places)(
   'a form $form, its list of fields $list, and a timestamp other software made',
   (place) => {
-    test('validation data after it keeps the earlier signature valid', async () => {
-      const signed = await next(fileOf(place), sign({ field: SIGNATURE }));
-      // Such a timestamp gives the page a copy of its resources, and writes nothing it leaves as it was.
-      const [stamp, token, resources] = [50, 51, 52];
-      const now = objectsOf(place);
-      const grown = objectsOf(place, ` ${stamp} 0 R`);
+    /** What such a timestamp writes next to its field, given the objects of its revision. */
+    const kinds: Record<string, (grown: Objects) => Objects> = {
+      'with a copy of the page’s resources': (grown) => ({
+        3: grown[3]!.replace('/Resources 8 0 R', `/Resources ${BROUGHT} 0 R`),
+        [BROUGHT]: grown[8]!,
+      }),
+      'with the extension it declares': (grown) => ({
+        1: grown[1]!.replace(/>>$/, `/Extensions ${BROUGHT} 0 R >>`),
+        3: grown[3]!,
+        [BROUGHT]: '<< /ESIC << /BaseVersion /1.7 /ExtensionLevel 1 >> >>',
+      }),
+    };
+    const validationData = (doc: DocumentHandle) =>
+      doc.signatures.addValidationInfo({ crls: [FAKE_CMS] });
+
+    /** `place` signed and then stamped. The file holds a store of validation data, or none. */
+    async function stamped(kind: string, store: boolean) {
+      const objects = (added = '') => {
+        const all = objectsOf(place, added);
+        return store ? all : { ...all, 1: all[1]!.replace('/DSS 9 0 R ', '') };
+      };
+      const signed = await next(pdf(objects()), sign({ field: SIGNATURE }));
+      const now = objects();
+      const grown = objects(` ${STAMP} 0 R`);
+      // It writes nothing it leaves as it was.
       const changed = [1, 4, LIST].filter((n) => grown[n] !== now[n]);
-      const stamped = appendWholeRevisionSignature(
+      const bytes = appendWholeRevisionSignature(
         signed,
-        token,
+        TOKEN,
         {
           ...Object.fromEntries(changed.map((n) => [n, grown[n]!])),
-          3: grown[3]!.replace('/Resources 8 0 R', `/Resources ${resources} 0 R`),
-          [resources]: grown[8]!,
-          [stamp]: `<< /Type /Annot /Subtype /Widget /FT /Sig /T (stamp) /F 132 /Rect [0 0 0 0] /P 3 0 R /V ${token} 0 R >>`,
+          ...kinds[kind]!(grown),
+          [STAMP]: `<< /Type /Annot /Subtype /Widget /FT /Sig /T (stamp) /F 132 /Rect [0 0 0 0] /P 3 0 R /V ${TOKEN} 0 R >>`,
         },
         'timestamp',
       );
-      expect(await judged(stamped)).toEqual(permitted);
-      const completed = await next(stamped, (doc) =>
-        doc.signatures.addValidationInfo({ crls: [FAKE_CMS] }),
-      );
-      expect(completed.length).toBeGreaterThan(stamped.length);
-      expect(await judged(completed)).toEqual(permitted);
+      expect(await judged(bytes)).toEqual(permitted);
+      return { bytes, page: { ...grown, ...kinds[kind]!(grown) }[3]! };
+    }
+
+    describe.each(Object.keys(kinds))('%s', (kind) => {
+      test.each([
+        ['the store the file has', true],
+        ['a new store', false],
+      ])('validation data in %s keeps the earlier signature valid', async (_, store) => {
+        const { bytes } = await stamped(kind, store);
+        const completed = await next(bytes, validationData);
+        expect(completed.length).toBeGreaterThan(bytes.length);
+        expect(await judged(completed)).toEqual(permitted);
+      });
+
+      test('another timestamp keeps it valid, before and after validation data', async () => {
+        const { bytes } = await stamped(kind, false);
+        const again = await next(bytes, sign({ kind: 'timestamp' }));
+        expect(await judged(again)).toEqual(permitted);
+        const completed = await next(
+          await next(bytes, validationData),
+          sign({ kind: 'timestamp' }),
+        );
+        expect(await judged(completed)).toEqual(permitted);
+      });
+
+      test('page resources that say something else are forbidden', async () => {
+        const { bytes, page } = await stamped(kind, false);
+        const other = append(bytes, {
+          3: page.replace(/\/Resources \d+ 0 R/, '/Resources 60 0 R'),
+          60: '<< /ProcSet [/PDF /Text] >>',
+        });
+        expect((await judged(other)).verdict).toBe('forbidden');
+      });
     });
   },
 );

@@ -493,6 +493,71 @@
           "statusText": "Document certification is valid, signed by EmbedPDF Test Buyer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
         }
       ]
+    },
+    {
+      "file": "form-object+own-resources-to-new-object-other-font.pdf",
+      "sha256": "acc292783438aa224fa5f3a91569c3db88a4bf2bb14034c78f7269b0cff9c81c",
+      "byteLength": 20308,
+      "made": "The form is an object, its default resources (/DR) an object of their own. The buyer signed. Then an update wrote the same form as a new object, and gave the default resources another font.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+own-resources-other-font.pdf",
+      "sha256": "b54eefd84d1080ad932987e62b9acbc060842ba0d0ed069d4b0dd8213947d529",
+      "byteLength": 20218,
+      "made": "The form is an object, its default resources (/DR) an object of their own. The buyer signed. Then an update changed /SigFlags of the form, and gave the default resources another font.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+own-resources-other-font.pdf",
+      "sha256": "faebd64d2aed7e890f9a91faac908acdca8ad830e4a0ebf852a68226bf210652",
+      "byteLength": 20281,
+      "made": "The form is in the catalog, its default resources (/DR) an object of their own. The buyer signed. Then an update changed /SigFlags of the form, and gave the default resources another font.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+page-resources-other-font.pdf",
+      "sha256": "bd80cce9e9441563d0958942e537241484a27c86d814464ffa79980ef8a6acb0",
+      "byteLength": 20185,
+      "made": "The form is an object. Its default resources (/DR) are the object the page has as its resources. The buyer signed. Then an update changed /SigFlags of the form, and gave that object another font.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+certified-p2+to-new-object-perms-gone.pdf",
+      "sha256": "7300ceb86f73d0e05452bd039e098bbfde3c1213da8d354a6822c05969fe18d0",
+      "byteLength": 20221,
+      "made": "The form is an object. The buyer certified the file for form filling. Then an update pointed the catalog at an object that holds the same form, and took /Perms out of the catalog.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Document certification is INVALID. The Document has been altered or corrupted since the Certification was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
     }
   ]
 }

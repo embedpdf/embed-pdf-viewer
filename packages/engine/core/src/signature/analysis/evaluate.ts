@@ -660,52 +660,31 @@ function isTimestampWidget(ctx: StepContext, field: number): boolean {
   );
 }
 
-/** Only carry over objects the timestamp itself introduced or updated. The store may
- * grow later and is checked independently in the full comparison. */
+/**
+ * Whether a timestamp made in an earlier revision is still what it was: its
+ * field and its token say the same. The page, the catalog and the form's list
+ * may change again after it, for validation data or another timestamp, and
+ * this comparison judges them as a whole.
+ */
 function retainedTimestamp(ctx: StepContext, stamp: StepContext, field: number): boolean {
   if (!stamp.timestampFields.has(field)) return false;
-  const { root, acroForm } = ctx.input.after;
-  if (
-    root !== stamp.input.after.root ||
-    acroForm !== stamp.input.after.acroForm ||
-    (root !== ctx.input.before.root && !stamp.movedCatalog)
-  )
-    return false;
   const widget = dictEntries(ctx.byNum.get(field)?.value.new ?? null);
-  if (widget?.P?.t !== 'ref' || widget.V?.t !== 'ref') return false;
-  const page = widget.P.num;
-  const objects = new Set([field, widget.V.num, page]);
-  // The catalog, the form and the form's list of fields: whichever of them
-  // either comparison wrote. A list that is an object of its own gains the
-  // field and leaves the form unwritten.
-  const lists = [...ctx.changes, ...stamp.changes].filter((c) =>
-    c.usage.new.some((e) => isFieldListUse(ctx.input.after, e)),
-  );
-  for (const n of [root, acroForm, ...lists.map((c) => c.objectNumber)]) {
-    if (n && (ctx.byNum.has(n) || stamp.byNum.has(n))) objects.add(n);
-  }
-  const extensions = dictEntries(ctx.byNum.get(root)?.value.new ?? null)?.Extensions;
-  const resources = dictEntries(ctx.byNum.get(page)?.value.new ?? null)?.Resources;
-  for (const ref of [extensions, resources]) {
-    if (ref?.t === 'ref' && ctx.byNum.has(ref.num)) objects.add(ref.num);
-  }
-  for (const n of objects) {
+  if (widget?.V?.t !== 'ref') return false;
+  return [field, widget.V.num].every((n) => {
     const current = ctx.byNum.get(n);
     const original = stamp.byNum.get(n);
-    if (
-      !current ||
-      !original ||
-      current.value.truncated ||
-      original.value.truncated ||
-      current.usageIncomplete ||
-      original.usageIncomplete ||
-      current.change !== original.change ||
-      current.generation.new !== original.generation.new ||
-      !pdfValueEquals(current.value.new, original.value.new)
-    )
-      return false;
-  }
-  return true;
+    return (
+      !!current &&
+      !!original &&
+      !current.value.truncated &&
+      !original.value.truncated &&
+      !current.usageIncomplete &&
+      !original.usageIncomplete &&
+      current.change === original.change &&
+      current.generation.new === original.generation.new &&
+      pdfValueEquals(current.value.new, original.value.new)
+    );
+  });
 }
 
 /** Compare the complete declaration, including optional type names. */
@@ -861,15 +840,17 @@ function ruleCatalog(ctx: StepContext): void {
     if (problem) {
       ctx.claimAll(c, 'acroform-housekeeping', false);
       reportForm(ctx, root, problem);
-      return;
-    }
-    for (const side of SIDES) {
-      ctx.claimSubtree(
-        side,
-        new Set([root]),
-        (label) => label.startsWith('AcroForm/DR/'),
-        'acroform-housekeeping',
-      );
+      // Only the form is unknown: the rest of the catalog can still be judged.
+      if (!problem.unread) return;
+    } else {
+      for (const side of SIDES) {
+        ctx.claimSubtree(
+          side,
+          new Set([root]),
+          (label) => label === 'AcroForm/DR' || label.startsWith('AcroForm/DR/'),
+          'acroform-housekeeping',
+        );
+      }
     }
   }
   const declaration = dictEntries(c.value.new)?.Extensions;
@@ -998,7 +979,12 @@ function ruleAcroForm(ctx: StepContext): void {
   for (const side of SIDES) {
     const { acroForm } = side === 'old' ? before : after;
     if (!acroForm) continue;
-    ctx.claimSubtree(side, new Set([acroForm]), (label) => label.startsWith('DR/'), rule);
+    ctx.claimSubtree(
+      side,
+      new Set([acroForm]),
+      (label) => label === 'DR' || label.startsWith('DR/'),
+      rule,
+    );
   }
 }
 
