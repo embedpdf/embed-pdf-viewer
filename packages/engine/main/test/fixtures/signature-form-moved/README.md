@@ -1,6 +1,6 @@
 # A form that moves after a signature, judged by Acrobat
 
-Eighteen signed PDFs, every one opened and judged in Acrobat. `observations.json` holds Acrobat's
+Twenty-two signed PDFs, every one opened and judged in Acrobat. `observations.json` holds Acrobat's
 verdict for every signature in every file, with how the file was made. It was compiled from
 Acrobat's own output and nothing in it was typed by hand.
 
@@ -12,7 +12,7 @@ Acrobat's own output and nothing in it was typed by hand.
 - Every file starts from the same page with a text field `note` and three signature fields:
   `buyer`, `seller` and `sender`.
 - The signatures are EmbedPDF's own, except the seller's in
-  `form-object+to-new-object-while-seller-signs.pdf`. The updates without a signature were written
+  the two `while-seller-signs` files. The updates without a signature were written
   by hand.
 
 A PDF keeps its form (`/AcroForm`) in the catalog, or in an object the catalog points at. What
@@ -25,6 +25,11 @@ the buyer's signature says when a later revision keeps the form somewhere else:
 | From the catalog to an object  | **Invalid**      | **Invalid**  | **Invalid**  |
 
 The seller's signature, made after the move, is valid in every one of them.
+
+In four files the list of fields is an object of its own as well. A form that moves to another
+object keeps the earlier signatures valid while its list gains a signature field. In
+`form-object+moved-and-signature-reused.pdf` the same step gives the buyer's signature to `seller`,
+and both fields are invalid.
 
 ## Where the engine is stricter
 

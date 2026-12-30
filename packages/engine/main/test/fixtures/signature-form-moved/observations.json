@@ -291,6 +291,78 @@
           "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
         }
       ]
+    },
+    {
+      "file": "form-object+moved+new-field-signed.pdf",
+      "sha256": "041709bd197c2759a256ec08262fff8c06fb1dd960ff494b4f7dd204cb5043d5",
+      "byteLength": 37163,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then an update wrote the same form as a new object. Then the seller signed in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+moved-and-list-grew-while-seller-signs.pdf",
+      "sha256": "f5359071d4da77c9a1b7b69a4f7bdadfed71c0fe7ca085d93124cf261891e5f0",
+      "byteLength": 36762,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then the seller signed a revision that also writes the same form as a new object and adds an empty signature field to the list.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+certified-p2+moved+new-field-signed.pdf",
+      "sha256": "8aaa8a267d691473a83b3f355ed86e85c2136ad305d27c423ba3a74629a5c184",
+      "byteLength": 37422,
+      "made": "The form is an object, its list of fields an object of its own. The sender certified the file for form filling. Then an update wrote the same form as a new object. Then the seller signed in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Sender. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+moved-and-signature-reused.pdf",
+      "sha256": "0220607298a360955eaa1e9c9e0c72969c99d3ed162f82057d99bb77376ced63",
+      "byteLength": 20166,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then an update wrote the same form as a new object and set the value of `seller` to the buyer's signature.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
     }
   ]
 }
