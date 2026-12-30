@@ -124,7 +124,7 @@ export function restrictionsOf(before: RevisionStructure): {
  * The objects the rules read that `changes` does not hold, for the transport
  * to read from the revisions' bytes and hand over as `StepInput.unwritten`.
  *
- * Compare the old annotation list, resources and catalog against their replacements
+ * Compare the old annotation list, resources, form and catalog against their replacements
  * even when the original object was left untouched.
  */
 export function unwrittenObjectsToRead(
@@ -135,6 +135,11 @@ export function unwrittenObjectsToRead(
   const out = new Set<number>();
   if (input.before.root !== input.after.root && !written.has(input.before.root)) {
     out.add(input.before.root);
+  }
+  if (input.before.acroForm !== input.after.acroForm) {
+    for (const { acroForm } of [input.before, input.after]) {
+      if (acroForm && !written.has(acroForm)) out.add(acroForm);
+    }
   }
   for (const c of input.changes) {
     if (!pages.has(c.objectNumber)) continue;
@@ -411,12 +416,22 @@ class StepContext {
    * anything hang off it.
    */
   claimStable(c: ObjectChange, rule: string, allow = true): void {
-    const oldKeys = new Set(c.usage.old.map(edgeKey));
-    const newKeys = new Set(c.usage.new.map(edgeKey));
+    const oldKeys = new Set(c.usage.old.map((e) => this.placeOf('old', e)));
+    const newKeys = new Set(c.usage.new.map((e) => this.placeOf('new', e)));
     for (const e of c.usage.old)
-      if (newKeys.has(edgeKey(e))) this.claimEdge(c, 'old', e, rule, allow);
+      if (newKeys.has(this.placeOf('old', e))) this.claimEdge(c, 'old', e, rule, allow);
     for (const e of c.usage.new)
-      if (oldKeys.has(edgeKey(e))) this.claimEdge(c, 'new', e, rule, allow);
+      if (oldKeys.has(this.placeOf('new', e))) this.claimEdge(c, 'new', e, rule, allow);
+  }
+
+  /**
+   * Where a reference is, for telling whether both revisions have it. The form
+   * is one place, whichever object holds it: a field keeps its position in a
+   * form that moved to another object.
+   */
+  private placeOf(side: Side, edge: ObjectReferrer): string {
+    const { acroForm } = side === 'old' ? this.input.before : this.input.after;
+    return acroForm && edge.parent === acroForm ? `form:${edge.label}` : edgeKey(edge);
   }
 
   isClaimed(c: ObjectChange, side: Side, edge: ObjectReferrer): boolean {
@@ -824,14 +839,10 @@ function ruleCatalog(ctx: StepContext): void {
     ctx.forbidden(c, 'catalog-housekeeping', `catalog keys changed: ${bad.join(', ')}`);
     return;
   }
-  // A direct /AcroForm dictionary changes with the catalog: judge it by the
-  // AcroForm rules, and let its default resources ride the catalog's edges.
-  if (changed.has('AcroForm') && !ctx.input.after.acroForm && !ctx.input.before.acroForm) {
-    const problem = acroFormProblem(
-      ctx,
-      dictEntries(c.value.old)?.AcroForm ?? null,
-      dictEntries(c.value.new)?.AcroForm ?? null,
-    );
+  // The form changes with the catalog when the catalog holds it, and when the
+  // catalog points at another one. Default resources ride the catalog's edges.
+  if (changed.has('AcroForm')) {
+    const problem = formProblem(ctx);
     if (problem) {
       ctx.forbidden(c, 'acroform-housekeeping', problem);
       return;
@@ -874,27 +885,75 @@ function ruleCatalog(ctx: StepContext): void {
   ctx.permitted(c, 'catalog-housekeeping');
 }
 
+/**
+ * The form on one side of a step, wherever that side keeps it: in the
+ * catalog, in an object the step wrote, or in one it left alone
+ * (`StepInput.unwritten`). Null when there is no form, undefined when it
+ * cannot be read.
+ */
+function formOn(ctx: StepContext, side: Side): PdfValue | null | undefined {
+  const { acroForm, root } = side === 'old' ? ctx.input.before : ctx.input.after;
+  if (!acroForm) return dictEntries(ctx.byNum.get(root)?.value[side] ?? null)?.AcroForm ?? null;
+  const written = ctx.byNum.get(acroForm);
+  if (written) return written.value[side] ?? undefined;
+  const kept = ctx.unwritten.get(acroForm);
+  return kept?.read === 'ok' ? (kept.value ?? undefined) : undefined;
+}
+
+/**
+ * What is wrong with the form after a step, compared with the form it
+ * replaces, or null when the change is housekeeping. A form may move from one
+ * object to another and is then held to what the old one said. One that moves
+ * between the catalog and an object is another form to Acrobat, whatever it says.
+ */
+function formProblem(ctx: StepContext): string | null {
+  const before = formOn(ctx, 'old');
+  const after = formOn(ctx, 'new');
+  if (before === undefined || after === undefined) {
+    return '/AcroForm could not be read on both sides of the change: what it held cannot be compared';
+  }
+  const problem = acroFormProblem(ctx, before, after);
+  if (problem || !before || !after) return problem;
+  const inObject = [ctx.input.before, ctx.input.after].map(({ acroForm }) => acroForm !== 0);
+  return inObject[0] === inObject[1]
+    ? null
+    : '/AcroForm moved between the catalog and an object of its own';
+}
+
 function ruleAcroForm(ctx: StepContext): void {
-  const acro = ctx.input.after.acroForm || ctx.input.before.acroForm;
-  if (!acro) return;
-  const c = ctx.byNum.get(acro);
-  if (!c || ctx.isIdentical(c)) return;
-  const problem = acroFormProblem(ctx, c.value.old, c.value.new);
-  if (problem) {
-    ctx.forbidden(c, 'acroform-housekeeping', problem);
+  const rule = 'acroform-housekeeping';
+  const { before, after } = ctx.input;
+  // Default resources (fonts for appearances) live under /DR.
+  const claimResources = (side: Side, form: number) =>
+    ctx.claimSubtree(side, new Set([form]), (label) => label.startsWith('DR/'), rule);
+
+  if (before.acroForm !== after.acroForm) {
+    // The form moved, and {@link ruleCatalog} judged it. The objects that held
+    // it and hold it now are explained as the form and as nothing else: another
+    // use of them is a change of its own.
+    const allow = formProblem(ctx) === null;
+    for (const side of SIDES) {
+      const { acroForm, root } = side === 'old' ? before : after;
+      const c = ctx.byNum.get(acroForm);
+      if (!acroForm || !c) continue;
+      for (const e of c.usage[side]) {
+        if (e.parent === root && e.label === 'AcroForm') ctx.claimEdge(c, side, e, rule, allow);
+      }
+      if (allow) claimResources(side, acroForm);
+    }
     return;
   }
-  ctx.claimAll(c, 'acroform-housekeeping');
-  ctx.permitted(c, 'acroform-housekeeping');
-  // Default resources (fonts for appearances) live under /DR.
-  for (const side of SIDES) {
-    ctx.claimSubtree(
-      side,
-      new Set([acro]),
-      (label) => label.startsWith('DR/'),
-      'acroform-housekeeping',
-    );
+
+  const c = ctx.byNum.get(after.acroForm);
+  if (!after.acroForm || !c || ctx.isIdentical(c)) return;
+  const problem = formProblem(ctx);
+  if (problem) {
+    ctx.forbidden(c, rule, problem);
+    return;
   }
+  ctx.claimAll(c, rule);
+  ctx.permitted(c, rule);
+  for (const side of SIDES) claimResources(side, after.acroForm);
 }
 
 /** What is wrong with an AcroForm dictionary change, or null when it is housekeeping. */

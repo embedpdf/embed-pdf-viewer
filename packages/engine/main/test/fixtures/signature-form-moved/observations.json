@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 1,
+  "observer": {
+    "application": "Adobe Acrobat Pro",
+    "build": "26.003.22210",
+    "os": "macOS",
+    "observedAt": "2026-12-30",
+    "method": "Acrobat JavaScript: signatureValidate(), signatureInfo(). The test root was trusted for signed and certified documents, the timestamp authority was not.",
+    "status": {
+      "4": "valid and trusted",
+      "3": "valid, signer not trusted",
+      "2": "invalid"
+    }
+  },
+  "cases": [
+    {
+      "file": "form-object+control-seller.pdf",
+      "sha256": "3fd7a6d655f8238a195d1e97ed78a7016a3ce617d7c94b8234b06314708c1e8f",
+      "byteLength": 36586,
+      "made": "The form is an object. The buyer signed, then the seller.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-new-object-same.pdf",
+      "sha256": "2fb0563c0dc73567486f9a3a1a303ed6be0c9096bacb0d133b1c9bab4cca54b2",
+      "byteLength": 20041,
+      "made": "The form is an object. The buyer signed. Then an update wrote the same form as a new object and pointed the catalog at it.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-new-object-same+seller.pdf",
+      "sha256": "9bf868c44fbcd8762d47862e43a67b7a300e9083925d2d857d92907a0e2d23b6",
+      "byteLength": 36902,
+      "made": "The form is an object. The buyer signed. Then an update wrote the same form as a new object and pointed the catalog at it. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-held-object-same+seller.pdf",
+      "sha256": "805038fd1bd336f61159b5a9d652a826f8db73ecc66fc57790eb4b4a6993b83b",
+      "byteLength": 36750,
+      "made": "The form is an object. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the same form. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-new-object-while-seller-signs.pdf",
+      "sha256": "56971d47cbb6e8ec117d197a4d06b427c18385144cc1a3ce21a27c9515b3662b",
+      "byteLength": 36379,
+      "made": "The form is an object. The buyer signed. Then the seller signed a revision that also writes the same form as a new object.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+certified-p2+to-new-object-same+seller.pdf",
+      "sha256": "39e5266cf0809681ca7aafed7ea3bf7260b4bfb17ee7d85f7584abde7f5256c4",
+      "byteLength": 54022,
+      "made": "The form is an object. The sender certified the file for form filling and the buyer signed. Then an update wrote the same form as a new object. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Sender. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-new-object-xfa.pdf",
+      "sha256": "1ed50ef1b0d179fb70db9e88fbfd77095fb29c329daf1816c0a47a6886436f78",
+      "byteLength": 20053,
+      "made": "The form is an object. The buyer signed. Then an update wrote the form as a new object, with /XFA added.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-held-object-xfa.pdf",
+      "sha256": "de2e7b26f3f722428b135fe933da373529f09c031e486c887440c4e5e386d513",
+      "byteLength": 19889,
+      "made": "The form is an object. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the form with /XFA added.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-held-object-lost.pdf",
+      "sha256": "94e498d5704d1e896d7ac179a116416671c007e3142d5da1e2a19c09f3af4d33",
+      "byteLength": 19889,
+      "made": "The form is an object. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the form without its text field.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-catalog-same.pdf",
+      "sha256": "989b611bbe534d4105451c961504db639002bd6e7c1406569f6d08858a624a13",
+      "byteLength": 19993,
+      "made": "The form is an object. The buyer signed. Then an update wrote the same form into the catalog.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-catalog-same+seller.pdf",
+      "sha256": "1d45027e15e0c5302f3c03adfa480f7bac7aa80d8a80be601dfaf8b14648fefb",
+      "byteLength": 36854,
+      "made": "The form is an object. The buyer signed. Then an update wrote the same form into the catalog. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-catalog-xfa.pdf",
+      "sha256": "67f5ad04c8e7acd3613f36eae0d59a01bde8fc34bf580887547657bcd0b65b33",
+      "byteLength": 20005,
+      "made": "The form is an object. The buyer signed. Then an update wrote the form into the catalog, with /XFA added.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-object+to-catalog-lost.pdf",
+      "sha256": "8823eeb7138f37fb013dd504dfef747de69f1d7f593a82b980c3644d6aed3050",
+      "byteLength": 19986,
+      "made": "The form is an object. The buyer signed. Then an update wrote the form into the catalog, without its text field.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+control-seller.pdf",
+      "sha256": "b049612aa40e57cdbbc94dc6431433132d33f8e6efcd619dd22beed3fd606383",
+      "byteLength": 36584,
+      "made": "The form is in the catalog. The buyer signed, then the seller.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+to-new-object-same.pdf",
+      "sha256": "ab0006b8934b6967dd148df508b5dc5db05d53318486bcd44974e144ff40a759",
+      "byteLength": 20039,
+      "made": "The form is in the catalog. The buyer signed. Then an update wrote the same form as a new object and pointed the catalog at it.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+to-held-object-same+seller.pdf",
+      "sha256": "afbb03d11980563b32a814f04f3e94c3046e7cbaae6fc8c9c8db8a64ffb19322",
+      "byteLength": 36748,
+      "made": "The form is in the catalog. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the same form. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+to-held-object-xfa.pdf",
+      "sha256": "e3c0f5e6f1744fd944ede0eb1b4643e8fd31d422e2f91eab61fcd8c66438647c",
+      "byteLength": 19887,
+      "made": "The form is in the catalog. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the form with /XFA added.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "form-catalog+to-held-object-lost.pdf",
+      "sha256": "d4242d8d124cf4b2b0e69657b0f0e26391dae340562b1b1bac8d486cea6ee9b2",
+      "byteLength": 19887,
+      "made": "The form is in the catalog. The buyer signed. Then an update pointed the catalog at another object of the signed file, which holds the form without its text field.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    }
+  ]
+}
