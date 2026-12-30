@@ -53,6 +53,7 @@ import type {
  * - The form's field list is judged the same way whether it is inside the form
  *   or an object of its own: it may gain new signature fields, at its end. A
  *   form that points at another list is refused.
+ * - An entry of a dictionary is compared under any name a file can give it.
  *
  * The number moves once per release, not once per change. When it is already
  * above the last release tag's, a change keeps it and adds to that version's

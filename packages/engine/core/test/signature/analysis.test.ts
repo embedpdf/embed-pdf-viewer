@@ -3,6 +3,7 @@ import {
   changedKeys,
   evaluateStep,
   parsePdfValue,
+  pdfValueEquals,
   restrictionsFor,
   restrictionsOf,
   stableStringify,
@@ -50,6 +51,26 @@ describe("parsePdfValue: the fork's shallow serialisation", () => {
     expect(
       [...changedKeys(parsePdfValue('<</A 1/B 2>>'), parsePdfValue('<</A 1/B 3/C 4>>'))].sort(),
     ).toEqual(['B', 'C']);
+  });
+
+  test.each(['__proto__', 'constructor', 'toString'])(
+    'a key named %s is a key like any other',
+    (key) => {
+      const v = parsePdfValue(`<</${key} 30 0 R>>`);
+      expect(stableStringify(v)).toBe(`<</${key} 30 0 R>>`);
+      const other = parsePdfValue(`<</${key} 31 0 R>>`);
+      expect(pdfValueEquals(v, other)).toBe(false);
+      expect([...changedKeys(v, other)]).toEqual([key]);
+      expect([...changedKeys(parsePdfValue('<<>>'), v)]).toEqual([key]);
+      expect([...changedKeys(v, null)]).toEqual([key]);
+    },
+  );
+
+  test('a key that spells out another entry is not that entry', () => {
+    const one = parsePdfValue('<</Fm0#2030#200#20R#2FFm1 31 0 R>>');
+    const two = parsePdfValue('<</Fm0 30 0 R/Fm1 31 0 R>>');
+    expect(pdfValueEquals(one, two)).toBe(false);
+    expect(parsePdfValue(stableStringify(one))).toEqual(one);
   });
 });
 
