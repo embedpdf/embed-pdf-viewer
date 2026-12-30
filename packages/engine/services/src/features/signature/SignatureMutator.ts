@@ -651,6 +651,9 @@ function assertNotLocked(signatures: readonly Signature[], fieldName: string): v
  * Refuse a signing that would sign a second field. A field can refer to an object the file
  * doesn't have; when the signature is written under that number, both fields hold it, and
  * Acrobat reads both as signed. `before` is what was signed when the candidate was opened.
+ *
+ * A field written directly in the form's list has no object number. Its name tells it apart:
+ * the engine reads the fields of one name as one field.
  */
 function assertSignsOnly(
   runtime: PdfRuntimeModule,
@@ -658,12 +661,13 @@ function assertSignsOnly(
   fieldObjectNumber: number,
   before: readonly Signature[],
 ): void {
-  const numberOf = (signature: Signature) => fieldObjectNumberOf({ ref: signature.field });
-  const expected = new Set([fieldObjectNumber, ...before.filter((s) => s.signed).map(numberOf)]);
+  const identityOf = (signature: Signature) =>
+    fieldObjectNumberOf({ ref: signature.field }) || signature.fieldName;
+  const expected = new Set([fieldObjectNumber, ...before.filter((s) => s.signed).map(identityOf)]);
   const after = withSignatureModel(runtime, candidate, (model) =>
     readSignaturesFromModel(runtime, model),
   );
-  const other = after.find((s) => s.signed && !expected.has(numberOf(s)));
+  const other = after.find((s) => s.signed && !expected.has(identityOf(s)));
   if (!other) return;
   throw new EngineError(
     EngineErrorCode.SignatureRefused,

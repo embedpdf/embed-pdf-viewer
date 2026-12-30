@@ -89,6 +89,44 @@ describe.each(['wasm', 'native'] as const)('one signing, one field (%s)', (prefe
     }
   });
 
+  describe('fields written directly in the list, which have no object of their own', () => {
+    const SIGNED = 7;
+    const direct = (name: string, objectNumber: number) =>
+      `<< /FT /Sig /T (${name}) ${value(objectNumber)} >>`;
+    /** `early` is signed. The next signature becomes object 8. */
+    const fileWith = (...fields: string[]) =>
+      pdf({
+        ...OBJECTS,
+        4: `<< /Fields [5 0 R 6 0 R ${direct('early', SIGNED)} ${fields.join(' ')}] >>`,
+        [SIGNED]:
+          '<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 20 10] /Contents <3003020101> >>',
+      });
+
+    test('one that the signature would sign too refuses the signing', async () => {
+      const doc = await open(fileWith(direct('late', SIGNED + 1)));
+      try {
+        await expect(doc.signatures.prepare(BUYER)).rejects.toMatchObject({
+          code: 'SignatureRefused',
+          message: expect.stringContaining('also sign the field "late"'),
+        });
+        const { signatures } = await doc.signatures.list();
+        expect(signatures.filter((s) => s.signed).map((s) => s.fieldName)).toEqual(['early']);
+      } finally {
+        await doc.close();
+      }
+    });
+
+    test('those that were signed before are no obstacle', async () => {
+      const doc = await open(fileWith(direct('again', SIGNED)));
+      try {
+        const prepared = await doc.signatures.prepare(BUYER);
+        expect(await doc.signatures.cancel(prepared.signingId)).toEqual({ status: 'cancelled' });
+      } finally {
+        await doc.close();
+      }
+    });
+  });
+
   test('a field that refers to some other object the file lacks is no obstacle', async () => {
     const doc = await open(pdf({ ...OBJECTS, 6: signatureField('initials', value(90)) }));
     try {
