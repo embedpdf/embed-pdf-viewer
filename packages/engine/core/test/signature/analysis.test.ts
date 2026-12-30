@@ -1288,6 +1288,324 @@ describe('evaluateStep: a new appearance on a signature field that is not signed
   });
 });
 
+describe('evaluateStep: a form that a revision keeps somewhere else', () => {
+  const FIELDS = '/Fields [20 0 R 30 0 R]';
+  const form = `<<${FIELDS}/SigFlags 3>>`;
+  const catalogEdge = edge(1, 'AcroForm');
+
+  /** Where a revision keeps its form: in the catalog (0), or in the object of this number. */
+  type Place = 0 | 10 | 40;
+  const inCatalog = (place: Place, value: string) => (place ? `${place} 0 R` : value);
+  const catalog = (from: Place, to: Place, next: string, old = form) =>
+    change(
+      1,
+      {
+        old: `<</AcroForm ${inCatalog(from, old)}/Pages 2 0 R/Type /Catalog>>`,
+        new: `<</AcroForm ${inCatalog(to, next)}/Pages 2 0 R/Type /Catalog>>`,
+      },
+      { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+    );
+  const leftAlone = (objectNumber: number, value: string | null): UnwrittenObject => ({
+    objectNumber,
+    value: value === null ? null : parsePdfValue(value),
+    read: value === null ? 'failed' : 'ok',
+  });
+  const refused = (step: ReturnType<typeof evaluateStep>) =>
+    step.findings.filter((f) => f.verdict !== 'permitted');
+
+  /** How the revision writes the form it points at, and what the step says of it. */
+  const moves: {
+    name: string;
+    from: Place;
+    to: Place;
+    step: (next: string) => { changes: ObjectChange[]; unwritten: UnwrittenObject[] };
+  }[] = [
+    {
+      name: 'from an object to the catalog',
+      from: 10,
+      to: 0,
+      step: () => ({ changes: [], unwritten: [leftAlone(10, form)] }),
+    },
+    {
+      name: 'from an object the step frees to the catalog',
+      from: 10,
+      to: 0,
+      step: () => ({
+        changes: [change(10, { old: form, new: null }, { old: [catalogEdge] })],
+        unwritten: [],
+      }),
+    },
+    ...([10, 0] as const).flatMap((from) => {
+      const old = from ? [leftAlone(from, form)] : [];
+      const place = from ? 'an object' : 'the catalog';
+      return [
+        {
+          name: `from ${place} to a new object`,
+          from,
+          to: 40 as const,
+          step: (next: string) => ({
+            changes: [change(40, { old: null, new: next }, { new: [catalogEdge] })],
+            unwritten: old,
+          }),
+        },
+        {
+          name: `from ${place} to an object the step left alone`,
+          from,
+          to: 40 as const,
+          step: (next: string) => ({ changes: [], unwritten: [...old, leftAlone(40, next)] }),
+        },
+        {
+          name: `from ${place} to an object written again unchanged`,
+          from,
+          to: 40 as const,
+          step: (next: string) => ({
+            changes: [change(40, { old: next, new: next }, { new: [catalogEdge] })],
+            unwritten: old,
+          }),
+        },
+        {
+          name: `from ${place} to an object that held almost the same form`,
+          from,
+          to: 40 as const,
+          step: (next: string) => ({
+            changes: [
+              change(
+                40,
+                { old: next.replace('SigFlags 3', 'SigFlags 1'), new: next },
+                { new: [catalogEdge] },
+              ),
+            ],
+            unwritten: old,
+          }),
+        },
+      ];
+    }),
+  ];
+
+  describe.each(moves)('$name', ({ from, to, step }) => {
+    const judge = (
+      next: string,
+      {
+        more = [],
+        fields = structure().fields,
+      }: {
+        more?: ObjectChange[];
+        fields?: RevisionStructure['fields'];
+      } = {},
+    ) => {
+      const { changes, unwritten } = step(next);
+      return evaluateStep({
+        older: 1,
+        newer: 2,
+        changes: [catalog(from, to, next), ...changes, ...more],
+        unwritten,
+        before: structure({ acroForm: from }),
+        after: structure({ acroForm: to, fields }),
+      });
+    };
+
+    // Acrobat takes a form that moves between the catalog and an object for another form.
+    const expected = from && to ? 'permitted' : 'forbidden';
+    const expectExpected = (result: ReturnType<typeof evaluateStep>) => {
+      expect(result.verdict).toBe(expected);
+      if (expected === 'permitted') expect(refused(result)).toEqual([]);
+      else
+        expect(refused(result)[0]).toMatchObject({
+          rule: 'acroform-housekeeping',
+          objectNumber: 1,
+          detail: '/AcroForm moved between the catalog and an object of its own',
+        });
+    };
+
+    test(`the same form is ${expected}, and so is one with other housekeeping`, () => {
+      for (const next of [form, `<<${FIELDS}/NeedAppearances false/SigFlags 3>>`]) {
+        expectExpected(judge(next));
+      }
+    });
+
+    test(`a form that gained a new signature field is ${expected}`, () => {
+      const uses = [edge(2, 'Kids/[0]'), edge(30, 'P')];
+      const result = judge('<</Fields [20 0 R 30 0 R 60 0 R]/SigFlags 3>>', {
+        fields: [
+          ...structure().fields,
+          { objectNumber: 60, name: 'sig1', kind: 'signature', widgets: [60] },
+        ],
+        more: [
+          change(
+            3,
+            {
+              old: '<</Annots [21 0 R 30 0 R]/Parent 2 0 R/Type /Page>>',
+              new: '<</Annots [21 0 R 30 0 R 60 0 R]/Parent 2 0 R/Type /Page>>',
+            },
+            { old: uses, new: [...uses, edge(60, 'P')] },
+          ),
+          change(
+            60,
+            { old: null, new: '<</FT /Sig/P 3 0 R/Subtype /Widget/T (sig1)>>' },
+            {
+              new: [
+                edge(3, 'Annots/[2]'),
+                to ? edge(to, 'Fields/[2]') : edge(1, 'AcroForm/Fields/[2]'),
+              ],
+            },
+          ),
+        ],
+      });
+      expectExpected(result);
+    });
+
+    test.each([
+      ['lost a field', '<</Fields [30 0 R]/SigFlags 3>>', /Fields is not append-only/],
+      ['has no fields', '<</SigFlags 3>>', /Fields is not append-only/],
+      ['gained a field of another kind', '<</Fields [20 0 R 30 0 R 22 0 R]/SigFlags 3>>', /gained/],
+      ['gained an XFA form', `<<${FIELDS}/SigFlags 3/XFA 8 0 R>>`, /keys changed: XFA/],
+      ['gained a calculation order', `<</CO [20 0 R]${FIELDS}/SigFlags 3>>`, /keys changed: CO/],
+    ])('a form that %s is forbidden', (_, next, detail) => {
+      const result = judge(next);
+      expect(result.verdict).toBe('forbidden');
+      expect(refused(result)[0]).toMatchObject({
+        rule: 'acroform-housekeeping',
+        verdict: 'forbidden',
+        objectNumber: 1,
+        detail: expect.stringMatching(detail),
+      });
+    });
+  });
+
+  describe('a field that changes while its form moves to another object', () => {
+    const judge = (position: number, before: Partial<RevisionStructure> = {}) =>
+      evaluateStep({
+        older: 1,
+        newer: 2,
+        changes: [
+          catalog(10, 40, form),
+          change(40, { old: null, new: form }, { new: [catalogEdge] }),
+          change(
+            20,
+            {
+              old: '<</FT /Tx/Kids [21 0 R]/T (name)>>',
+              new: '<</FT /Tx/Kids [21 0 R]/T (name)/V (Bob)>>',
+            },
+            {
+              old: [edge(10, 'Fields/[0]'), edge(21, 'Parent')],
+              new: [edge(40, `Fields/[${position}]`), edge(21, 'Parent')],
+            },
+          ),
+        ],
+        unwritten: [leftAlone(10, form)],
+        before: structure(before),
+        after: structure({ ...before, acroForm: 40 }),
+      });
+
+    test('it is filled in, as in a form that stays where it is', () => {
+      const result = judge(0);
+      expect(refused(result)).toEqual([]);
+      expect(result.verdict).toBe('permitted');
+    });
+
+    test('a lock on the field still holds', () => {
+      const result = judge(0, {
+        signatures: [signature(0, 30, { fieldMdp: { action: 'include', fields: ['name'] } })],
+      });
+      expect(result.verdict).toBe('forbidden');
+      expect(refused(result)).toContainEqual(expect.objectContaining({ objectNumber: 20 }));
+    });
+
+    test('a place in the form that it did not have is not explained', () => {
+      const result = judge(1);
+      expect(result.verdict).toBe('forbidden');
+      expect(refused(result).map((f) => [f.rule, f.edge])).toEqual([
+        ['unexplained', '10:Fields/[0]'],
+        ['unexplained', '40:Fields/[1]'],
+      ]);
+    });
+  });
+
+  test('a form that is gone is forbidden', () => {
+    const result = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [
+        change(
+          1,
+          {
+            old: '<</AcroForm 10 0 R/Pages 2 0 R/Type /Catalog>>',
+            new: '<</Pages 2 0 R/Type /Catalog>>',
+          },
+          { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+        ),
+      ],
+      unwritten: [leftAlone(10, form)],
+      before: structure(),
+      after: structure({ acroForm: 0, fields: [], signatures: [] }),
+    });
+    expect(result.verdict).toBe('forbidden');
+    expect(refused(result)[0]).toMatchObject({ rule: 'acroform-housekeeping', objectNumber: 1 });
+  });
+
+  test('the rules ask for the two forms, and for nothing a step wrote', () => {
+    const asked = (from: Place, to: Place, changes: ObjectChange[] = []) =>
+      unwrittenObjectsToRead({
+        changes: [catalog(from, to, form), ...changes],
+        before: structure({ acroForm: from }),
+        after: structure({ acroForm: to }),
+      });
+    expect(asked(10, 40)).toEqual([10, 40]);
+    expect(asked(10, 0)).toEqual([10]);
+    expect(asked(0, 40)).toEqual([40]);
+    expect(asked(10, 40, [change(40, { old: null, new: form }, { new: [catalogEdge] })])).toEqual([
+      10,
+    ]);
+    // A form that stays where it is needs no second reading.
+    expect(asked(10, 10)).toEqual([]);
+    expect(asked(0, 0)).toEqual([]);
+  });
+
+  test.each([
+    ['was not handed over', []],
+    ['could not be read', [leftAlone(10, null)]],
+  ])('a form that %s is not taken for the same one', (_, unwritten) => {
+    const result = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [catalog(10, 0, form)],
+      unwritten,
+      before: structure(),
+      after: structure({ acroForm: 0 }),
+    });
+    expect(result.verdict).toBe('forbidden');
+    expect(refused(result)[0]).toMatchObject({
+      objectNumber: 1,
+      detail: expect.stringMatching(/cannot be compared/),
+    });
+  });
+
+  test('the object that holds the form now is explained as the form, not where else it is used', () => {
+    // Object 40 was the page's content. The step makes it the form, with the right fields.
+    const content = edge(3, 'Contents');
+    const result = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [
+        catalog(10, 40, form),
+        change(
+          40,
+          { old: 'stream(3,aa)<</Length 3>>', new: form },
+          { old: [content], new: [content, catalogEdge] },
+        ),
+      ],
+      unwritten: [leftAlone(10, form)],
+      before: structure(),
+      after: structure({ acroForm: 40 }),
+    });
+    expect(result.verdict).toBe('forbidden');
+    expect(refused(result).map((f) => [f.rule, f.objectNumber, f.edge])).toEqual([
+      ['unexplained', 40, '3:Contents'],
+      ['unexplained', 40, '3:Contents'],
+    ]);
+  });
+});
+
 describe('evaluateStep: a signature field added by Acrobat', () => {
   /**
    * What Acrobat writes when it adds a document timestamp to a page whose /Annots was an array
