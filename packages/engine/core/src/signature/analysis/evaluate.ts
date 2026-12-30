@@ -2,7 +2,7 @@ import type { DocumentFieldLock, ModificationLevel } from '../types';
 import type { PdfValue } from './types';
 import { conclude } from './verdict';
 import { deriveProtection, levelAllows, lockCovers } from '../protection';
-import { changedKeys, dictEntries, pdfValueEquals, refsOf } from './pdf-value';
+import { changedKeys, dictEntries, pdfValueEquals, refsOf, stableStringify } from './pdf-value';
 import type {
   ChangeFinding,
   ObjectChange,
@@ -197,6 +197,7 @@ function inspectStep(
     ruleMetadata(ctx);
     ruleCatalog(ctx);
     ruleAcroForm(ctx);
+    ruleFieldList(ctx);
     ruleDss(ctx);
     ruleSignatureFieldAdded(ctx);
     ruleSignatureAdded(ctx);
@@ -907,31 +908,77 @@ function acroFormProblem(
   const bad = [...changed].filter((k) => !ACROFORM_KEYS.has(k));
   if (bad.length > 0) return `AcroForm keys changed: ${bad.join(', ')}`;
   if (changed.has('Fields')) {
-    const oldRefs = refsOf(dictEntries(oldValue)?.Fields);
-    const newRefs = refsOf(dictEntries(newValue)?.Fields);
-    if (oldRefs.length > newRefs.length || oldRefs.some((n, i) => newRefs[i] !== n)) {
-      const fields = dictEntries(newValue)?.Fields;
-      const previous = dictEntries(oldValue)?.Fields;
-      if (
-        ctx.movedCatalog &&
-        fields?.t === 'array' &&
-        previous?.t === 'array' &&
-        fields.items.length === previous.items.length + 1 &&
-        fields.items.every((item) => item.t === 'ref') &&
-        previous.items.every((item) => item.t === 'ref')
-      ) {
-        const retained = newRefs.filter((n) => !ctx.timestampFields.has(n));
-        if (retained.length === oldRefs.length && retained.every((n, i) => n === oldRefs[i]))
-          return null;
-      }
-      return '/AcroForm /Fields is not append-only';
-    }
-    const newSigFields = newSignatureFields(ctx);
-    const strangers = newRefs.slice(oldRefs.length).filter((n) => !newSigFields.has(n));
-    if (strangers.length > 0)
-      return `/AcroForm /Fields gained non-signature fields: ${strangers.join(', ')}`;
+    return fieldListProblem(
+      ctx,
+      dictEntries(oldValue)?.Fields ?? null,
+      dictEntries(newValue)?.Fields ?? null,
+    );
   }
   return null;
+}
+
+/**
+ * What is wrong with a change of the form's field list, or null when the list
+ * only gained new signature fields, at its end. The same for a list inside
+ * the form and for one that is an object of its own ({@link ruleFieldList}).
+ * Entries are compared as they are written: a list put inside another list
+ * names the same fields and is not the same list.
+ */
+function fieldListProblem(
+  ctx: StepContext,
+  before: PdfValue | null,
+  after: PdfValue | null,
+): string | null {
+  // A reference is no entry: it names the object that holds the list.
+  if (before?.t === 'ref' || after?.t === 'ref') return '/AcroForm /Fields is another list';
+  const old = before?.t === 'array' ? before.items : [];
+  const next = after?.t === 'array' ? after.items : [];
+  const startsWithOld = (items: PdfValue[]) =>
+    old.every((item, i) => i < items.length && pdfValueEquals(item, items[i]!));
+  if (!startsWithOld(next)) {
+    // Next to a copied catalog the timestamp's field may stand anywhere in the list.
+    const retained = next.filter((item) => item.t !== 'ref' || !ctx.timestampFields.has(item.num));
+    const onlyTimestamp = retained.length === old.length && next.length === old.length + 1;
+    if (ctx.movedCatalog && onlyTimestamp && startsWithOld(retained)) return null;
+    return '/AcroForm /Fields is not append-only';
+  }
+  const newSigFields = newSignatureFields(ctx);
+  const strangers = next
+    .slice(old.length)
+    .map((item) => (item.t === 'ref' ? item.num : stableStringify(item)))
+    .filter((item) => typeof item === 'string' || !newSigFields.has(item));
+  return strangers.length > 0
+    ? `/AcroForm /Fields gained non-signature fields: ${strangers.join(', ')}`
+    : null;
+}
+
+/**
+ * The form's field list as an object of its own (`/Fields 40 0 R`), in a form
+ * that is an object or sits in the catalog. A field added to it changes the
+ * list and leaves the form unwritten, so {@link ruleAcroForm} never sees it.
+ */
+function ruleFieldList(ctx: StepContext): void {
+  const rule = 'acroform-housekeeping';
+  const isFieldList = (side: Side, e: ObjectReferrer) => {
+    const { acroForm, root } = side === 'old' ? ctx.input.before : ctx.input.after;
+    return acroForm
+      ? e.parent === acroForm && e.label === 'Fields'
+      : e.parent === root && e.label === 'AcroForm/Fields';
+  };
+  for (const c of ctx.changes) {
+    if (c.kind !== 'array' || c.change !== 'modified' || ctx.isIdentical(c)) continue;
+    // An array something else reads as well is not only the form's list.
+    const onlyFieldList = SIDES.every(
+      (side) => c.usage[side].length > 0 && c.usage[side].every((e) => isFieldList(side, e)),
+    );
+    if (!onlyFieldList) continue;
+    const problem = fieldListProblem(ctx, c.value.old, c.value.new);
+    // A refused list still claims its uses, so the report names the cause once.
+    ctx.claimAll(c, rule, problem === null);
+    if (problem) ctx.forbidden(c, rule, problem);
+    else
+      ctx.permitted(c, rule, 'form /Fields, an object of its own, gained the new signature field');
+  }
 }
 
 /** The refs appended to an array-valued key when the old array is a prefix of the new one; null otherwise. */

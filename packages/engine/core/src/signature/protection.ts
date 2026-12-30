@@ -42,8 +42,12 @@ import type {
  * A lock covers the names of signature fields that are added later. An object a
  * comment points at is judged as part of the comment only when nothing else
  * uses it: a page is not its own comment's.
+ *
+ * Version 10 judges the form's field list the same way whether the list is
+ * inside the form or an object of its own: it may gain new signature fields,
+ * at its end. A form that points at another list is forbidden.
  */
-export const SIGNATURE_POLICY_VERSION = 9;
+export const SIGNATURE_POLICY_VERSION = 10;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted
