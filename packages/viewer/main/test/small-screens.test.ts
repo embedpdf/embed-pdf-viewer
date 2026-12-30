@@ -24,6 +24,7 @@ import {
   frames,
   launchChromium,
   serveViewer,
+  settle,
   waitForDocument,
   type ViewerHost,
 } from './helpers/viewer-host';
@@ -163,9 +164,6 @@ const clickBox = async (tab: Page, box: Box | null, what: string) => {
   await tab.mouse.click((box!.left + box!.right) / 2, (box!.top + box!.bottom) / 2);
   await frames(tab);
 };
-
-/** Wait out a slide or a fade. */
-const settle = (tab: Page) => tab.waitForTimeout(350);
 
 describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('small screens', () => {
   let host: ViewerHost;
@@ -319,41 +317,42 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))('small screens', () => {
 
   it('slides in with its layer still and the whole viewer dimmed behind it', async () => {
     const tab = await open('/share.html');
-    // Every frame of the slide: how far the sheet's layer is scrolled, and whether the dimming
-    // covers the whole layer.
-    const sliding = tab.evaluate(
-      () =>
-        new Promise<{ scrolled: number; uncovered: number; frames: number }>((resolve) => {
-          const root = document.querySelector('embedpdf-viewer')!.shadowRoot!;
-          const result = { scrolled: 0, uncovered: 0, frames: 0 };
-          const start = performance.now();
-          const sample = () => {
-            const layer = [...root.querySelectorAll<HTMLElement>('[data-epdf-layer]')].find(
-              (each) => each.matches(':popover-open') && each.querySelector('[data-epdf-sheet]'),
-            );
-            const scrim = layer?.querySelector(':scope > [aria-hidden="true"]');
-            if (layer && scrim) {
-              const outer = layer.getBoundingClientRect();
-              const inner = scrim.getBoundingClientRect();
-              result.frames += 1;
-              result.scrolled = Math.max(result.scrolled, layer.scrollTop);
-              result.uncovered = Math.max(
-                result.uncovered,
-                inner.top - outer.top,
-                outer.bottom - inner.bottom,
-              );
-            }
-            if (performance.now() - start < 600) requestAnimationFrame(sample);
-            else resolve(result);
-          };
-          requestAnimationFrame(sample);
-        }),
-    );
+    // Every frame since the sheet's layer opened: how far below its place the sheet still is, how
+    // far the layer is scrolled, and how much of the layer the dimming leaves uncovered.
+    const seen = await tab.evaluateHandle(() => {
+      const root = document.querySelector('embedpdf-viewer')!.shadowRoot!;
+      const slide: { below: number; scrolled: number; uncovered: number }[] = [];
+      const sample = () => {
+        const layer = [...root.querySelectorAll<HTMLElement>('[data-epdf-layer]')].find(
+          (each) => each.matches(':popover-open') && each.querySelector('[data-epdf-sheet]'),
+        );
+        const scrim = layer?.querySelector(':scope > [aria-hidden="true"]');
+        if (layer && scrim) {
+          const outer = layer.getBoundingClientRect();
+          const inner = scrim.getBoundingClientRect();
+          const sheet = layer.querySelector('[data-epdf-sheet]')!.getBoundingClientRect();
+          slide.push({
+            below: sheet.bottom - outer.bottom,
+            scrolled: layer.scrollTop,
+            uncovered: Math.max(inner.top - outer.top, outer.bottom - inner.bottom),
+          });
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      return slide;
+    });
     await clickBox(tab, await buttonOf(tab, 'Menu'), 'the Menu button');
-    const slide = await sliding;
-    expect(slide.frames).toBeGreaterThan(5);
-    expect(slide.scrolled).toBe(0);
-    expect(slide.uncovered).toBeLessThan(1);
+    await settle(tab);
+    // Then see the sheet at its place, too.
+    await frames(tab);
+    const slide = await seen.jsonValue();
+    expect(slide.filter(({ scrolled }) => scrolled !== 0)).toEqual([]);
+    expect(slide.filter(({ uncovered }) => uncovered >= 1)).toEqual([]);
+    // The slide was seen, from below the viewer to the sheet's place, in however many frames
+    // this machine drew it.
+    expect(slide[0]?.below).toBeGreaterThan(1);
+    expect(slide.at(-1)?.below).toBeLessThan(1);
     await tab.close();
   });
 
