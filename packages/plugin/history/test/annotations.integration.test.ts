@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createKernel, type Engine } from '@embedpdf/core';
+import { createKernel, type ChangeQueue, type Engine } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
 import type {
   Annotation,
@@ -124,6 +124,7 @@ const factsOf = (annotations: readonly Annotation[], loose = false): unknown =>
   );
 
 interface Booted {
+  readonly changes: ChangeQueue;
   readonly annotation: AnnotationHostCapability;
   readonly history: HistoryCapability;
   readonly gate: ReturnType<typeof gated>;
@@ -149,9 +150,21 @@ afterAll(async () => {
 /** `document`: the file to open; the one-page fixture when left out. */
 async function boot(document?: Uint8Array): Promise<Booted> {
   const gate = gated(engine);
+  const plugin = historyPlugin();
+  let changes!: ChangeQueue;
   const kernel = createKernel({
     engine: gate.engine,
-    plugins: [interactionPlugin(), annotationPlugin(), historyPlugin()],
+    plugins: [
+      interactionPlugin(),
+      annotationPlugin(),
+      {
+        ...plugin,
+        create(ctx) {
+          changes = ctx.changes;
+          return plugin.create(ctx);
+        },
+      },
+    ],
   });
   const bytes = document ?? new Uint8Array(await readFile(fixture));
   await kernel.documents.open({ kind: 'bytes', id: `history-${Math.random()}`, bytes });
@@ -169,6 +182,7 @@ async function boot(document?: Uint8Array): Promise<Booted> {
     expect(view()).toEqual(expected);
   };
   return {
+    changes,
     annotation,
     history,
     gate,
@@ -487,6 +501,67 @@ describe.each(ACTIONS)('$name', (action) => {
       await booted.destroy();
     }
   });
+});
+
+it('shows all parts of a merged free-text copy step through undo and redo', async () => {
+  const booted = await boot();
+  try {
+    const { annotation, history, changes, gate } = booted;
+    const { ref } = (
+      await annotation.create(PAGE, {
+        subtype: 'free-text',
+        box: box(100, 200, 160, 40),
+        contents: 'Original',
+      })
+    ).annotation;
+    history.clear();
+    const before = booted.view();
+    await changes.reserveObjectNumbers(6);
+    for (let part = 0; part < 2; part++) {
+      const held = changes.hold({ key: 'copy' }, { merge: 'copies' });
+      const ops = Array.from({ length: 3 }, (_, index) => ({
+        type: 'annotations.copy' as const,
+        refs: [ref],
+        objectNumbers: [changes.takeObjectNumber()!],
+        offset: { x: 0, y: (part * 3 + index + 1) * 50 },
+      }));
+      held.set(
+        ops,
+        ops.map(({ objectNumbers }) => ({
+          type: 'annotations.delete',
+          ref: { kind: 'objectNumber', page: ref.page, objectNumber: objectNumbers[0]! },
+        })),
+      );
+      await held.send()!.result;
+    }
+    const after = await booted.truth();
+    expect(booted.view()).toEqual(after);
+    gate.hold();
+    const undo = booted.step('undo');
+    expect(booted.view()).toEqual(before);
+    gate.release();
+    await undo;
+    expect(await booted.truth()).toEqual(before);
+    expect(history.canUndo()).toBe(false);
+
+    gate.hold();
+    const firstCopies: Annotation[] = [];
+    const stop = changes.onStaged(() => firstCopies.push(annotation.list()[1]!));
+    const redo = booted.step('redo');
+    stop();
+    const shown = annotation.list();
+    expect(shown).toHaveLength(7);
+    expect(firstCopies).toHaveLength(2);
+    expect(changes.listPending()).toHaveLength(2);
+    gate.release();
+    await redo;
+    expect(firstCopies[1]).toBe(firstCopies[0]);
+    expect(await booted.truth()).toEqual(after);
+    expect(booted.view()).toEqual(after);
+    expect(history.canRedo()).toBe(false);
+  } finally {
+    await booted.destroy();
+  }
 });
 
 /**

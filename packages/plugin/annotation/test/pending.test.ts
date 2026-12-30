@@ -12,6 +12,7 @@ import type {
   AnnotationFlags,
   AnnotationRef,
 } from '@embedpdf/engine-core/runtime';
+import * as engine from '@embedpdf/engine-core/runtime';
 import { EngineError, EngineErrorCode, toPageRef } from '@embedpdf/engine-core/runtime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -613,6 +614,94 @@ describe('a new record before the engine answered its create', () => {
     // The fake engine publishes its create again when it answers; stop looking here.
     answer();
     await created.catch(() => {});
+  });
+});
+
+describe('copy confirmations', () => {
+  const copies = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      type: 'annotations.copy' as const,
+      refs: [ref(30)],
+      objectNumbers: [100 + index],
+    }));
+
+  it('projects the confirmed records only after the burst and keeps selection and editing refs', async () => {
+    const harness = annotationHarness();
+    await harness.load([freeText('source')]);
+    const { capability, ctx } = harness;
+    capability.selection.select([ref(30)]);
+    const selection = vi.fn();
+    const editing = vi.fn();
+    capability.onSelectionChanged(selection);
+    capability.onEditingChanged(editing);
+    harness.copy.mockResolvedValue({ annotations: [freeText('source')], dropped: [] });
+    // Projecting a confirmed record asks for its update and delete rights.
+    const projected: number[] = [];
+    harness.allowsAnnotationMutation.mockClear();
+    capability.onCreated(() => projected.push(harness.allowsAnnotationMutation.mock.calls.length));
+    await ctx.changes.stage({ label: { key: 'copy' }, ops: copies(4) }).result;
+    expect(projected).toEqual([0, 0, 0, 0]);
+    expect(harness.allowsAnnotationMutation).toHaveBeenCalledTimes(8);
+    expect(selection).not.toHaveBeenCalled();
+    expect(editing).not.toHaveBeenCalled();
+    capability.selection.select([ref(101)]);
+    capability.text.begin(ref(101));
+    expect(selection).toHaveBeenCalledWith({ refs: [ref(101)], previousRefs: [ref(30)] });
+    expect(editing).toHaveBeenCalledWith({ ref: ref(101) });
+    harness.emit(remoteUpdate(freeText('theirs', { ref: ref(101) })));
+    expect(selection).toHaveBeenCalledTimes(1);
+    expect(editing).toHaveBeenCalledTimes(1);
+    await capability.delete(ref(101));
+    expect(selection).toHaveBeenLastCalledWith({ refs: [], previousRefs: [ref(101)] });
+    expect(editing).toHaveBeenLastCalledWith({ ref: null });
+  });
+
+  it('shows every confirmation to synchronous readers without replanning untouched copies', async () => {
+    const harness = annotationHarness();
+    await harness.load([freeText('source')]);
+    const { capability, ctx } = harness;
+    const plan = vi.spyOn(engine, 'planAnnotationCopies');
+    const ops = copies(29);
+    harness.copy.mockResolvedValue({ annotations: [freeText('written')], dropped: [] });
+    const views: (readonly engine.Annotation[])[] = [];
+    const confirmed: (engine.Annotation | null)[] = [];
+    capability.onCreated(({ annotation }) => {
+      views.push(capability.list());
+      confirmed.push(capability.get(annotation.ref));
+    });
+    const change = ctx.changes.stage({ label: { key: 'copy' }, ops });
+    const initial = capability.list();
+    await change.result;
+    expect.soft(plan).toHaveBeenCalledTimes(ops.length);
+    expect(confirmed).toEqual(capability.list().slice(1));
+    expect(views).toHaveLength(ops.length);
+    for (const [index, view] of views.entries()) {
+      expect(view).toHaveLength(ops.length + 1);
+      expect(view[index + 1]).toBe(confirmed[index]);
+      expect(view[index + 1]!.contents).toBe('written');
+      if (index + 2 < view.length) expect(view[index + 2]).toBe(initial[index + 2]);
+    }
+  });
+
+  it('drops refused copies and their dependents and keeps a remote edit to the source', async () => {
+    const harness = annotationHarness();
+    await harness.load([freeText('source')]);
+    const { capability, ctx } = harness;
+    const write = deferred<never>();
+    harness.copy.mockReturnValueOnce(write.promise);
+    const label = { key: 'copy' };
+    const parent = ctx.changes.stage({ label, ops: copies(1) });
+    const child = ctx.changes.stage({
+      label,
+      ops: [{ type: 'annotations.copy', refs: [ref(100)], objectNumbers: [101] }],
+    });
+    expect(capability.get(ref(101))?.contents).toBe('source');
+    harness.emit(remoteUpdate(freeText('remote')));
+    expect(capability.get(ref(101))?.contents).toBe('remote');
+    write.reject(new Error('refused'));
+    await expect(parent.result).rejects.toThrow('refused');
+    await expect(child.result).rejects.toMatchObject({ code: 'conflict' });
+    expect(capability.list()).toEqual([harness.read(freeText('remote'))]);
   });
 });
 

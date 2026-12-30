@@ -139,6 +139,7 @@ document-scoped plugins only.
 | `load(doc, signal)`              | Read the whole value: `{ value, cursor? }`. `cursor` is the newest server event the snapshot already contains (cloud engines); omit it otherwise.                                     |
 | `fold(value, event)`             | Apply one confirmed event. Pure, the same for every origin. Returns `value` itself when the event does not apply, or `reload(...)` when the event does not carry enough to apply.     |
 | `predict?(value, op)`            | Apply one op of this session's pending changes, as the engine will. Pure and absolute (see [Pending changes](#pending-changes)). Returns `value` itself for an op it doesn't concern. |
+| `predictAll?(value, ops)`        | Apply all visible ops in staging order in one pass. Takes precedence over `predict` and gives the same result as applying each op in turn.                                            |
 | `loadPages?(doc, pages, signal)` | Read some pages and return `(value) => value` merging them in. Needed when `fold` returns `reload({ pages })`.                                                                        |
 | `changed?(change)`               | Runs after every load (even one that changed nothing) and after every event that changed the value. The one place the plugin emits the events this data drives.                       |
 
@@ -285,7 +286,7 @@ interface MirrorChange<V> {
 | Member           | Behavior                                                                                                                                                  |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `get()`          | The value the engine confirmed.                                                                                                                           |
-| `view()`         | What the user sees: `get()` with this session's pending changes replayed on top through `predict`. `get()` when the spec has no `predict`.                |
+| `view()`         | What the user sees: `get()` with this session's pending changes replayed through `predict` or `predictAll`. With neither, it returns `get()`.             |
 | `getStatus()`    | `idle` until the first load starts, `loading` while it runs, then `ready`. Stays `ready` while a reload runs. `forbidden` or `error` after a failed load. |
 | `ensureLoaded()` | Load unless loaded or loading: shares a load in flight, resolves at once when loaded, tries again after a failed load. Rejects when the load fails.       |
 | `refresh()`      | Reload everything. Joins a running load; rejects when the load fails.                                                                                     |
@@ -424,8 +425,8 @@ ctx.changes.stage({
 ```
 
 - **Shown at once.** Before `stage` returns, every mirror's `view()` shows the
-  change: the mirror replays the pending changes over its value, op by op,
-  through its spec's `predict`.
+  change. The mirror replays the pending changes over its value through its
+  spec's `predict` or `predictAll`.
 - **Sent in order.** The queue sends a change after everything staged before
   it; the engine keeps that order. `stage` returns the `PendingChange`: its
   `opId` (what its events carry as `origin.tx.id`) and `result`, the engine's
@@ -473,6 +474,10 @@ the engine follows, next to the mirror's `fold` (the annotation plugin's
 - **Keep what an op doesn't touch.** Return the same object for every record
   an op leaves alone, so readers of the other records don't run again.
   `view()` is memoized on the value and the pending list.
+- **Share work within a replay.** A document mirror can use `predictAll` to
+  build an index once for many ops. Each op sees the result of the preceding
+  ops. Only objects created for this replay may be mutated. The confirmed
+  value and earlier views stay unchanged.
 - **Reads show the view.** What a plugin's reads hand out (`list`, `get`, its
   render items) comes from `view()`. `get()` stays the confirmed truth, for
   code that must not see a prediction.

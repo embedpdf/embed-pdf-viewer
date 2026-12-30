@@ -210,7 +210,7 @@ export function createTextFonts(
 
   // Resolve the box someone starts typing in.
   ctx.state.onChange(() => {
-    const next = store.model().editing;
+    const next = ctx.state.get().session.editing;
     if (next === editing) return;
     editing = next;
     cancelPause();

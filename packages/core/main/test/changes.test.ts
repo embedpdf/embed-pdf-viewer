@@ -1,4 +1,3 @@
-import { describe, expect, it, vi } from 'vitest';
 import {
   toPageRef,
   type Change,
@@ -7,6 +6,7 @@ import {
   type DocumentEvent,
   type PageRef,
 } from '@embedpdf/engine-core/runtime';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   reload,
@@ -123,6 +123,8 @@ const resultOf = (opId: string): ChangeResult => ({
 function harness(
   options: {
     fold?: (notes: Notes, event: DocumentEvent) => Notes | MirrorReload;
+    predict?: (notes: Notes, op: PredictedOp) => Notes;
+    predictAll?: (notes: Notes, ops: readonly PredictedOp[]) => Notes;
     pageReads?: boolean;
   } = {},
 ) {
@@ -163,7 +165,8 @@ function harness(
       return { value: await read.promise };
     },
     fold: options.fold ?? foldNotes,
-    predict: predictNotes,
+    predict: options.predict ?? predictNotes,
+    predictAll: options.predictAll,
     ...(options.pageReads
       ? {
           loadPages: async () => {
@@ -193,6 +196,117 @@ async function loaded(options?: Parameters<typeof harness>[0]) {
 }
 
 const own = (opId: string, index = 0, count = 1) => origin('local', { id: opId, index, count });
+
+describe('predicting a whole view', () => {
+  const predictAll = (notes: Notes, ops: readonly PredictedOp[]) => ops.reduce(predictNotes, notes);
+
+  it('replays the visible ops once in staging order and skips an already folded answer', async () => {
+    const predict = vi.fn(predictAll);
+    const { ctx, notes, calls } = await loaded({ predictAll: predict });
+    const ops = [write(1, 'one again'), write(1, 'first')];
+    const first = ctx.changes.stage({ label: { key: 'first' }, ops });
+    const last = write(2, 'last');
+    const held = ctx.changes.hold({ key: 'second' });
+    held.set([last]);
+    const shown = notes.view();
+    expect(shown).toEqual({ 1: 'first', 2: 'last' });
+    expect(notes.view()).toBe(shown);
+    expect(predict.mock.calls).toEqual([[notes.get(), [...ops, last]]]);
+
+    ctx.emitDocumentEvent(updated(1, 'confirmed', own(first.opId)));
+    const after = notes.view();
+    expect(after).toEqual({ 1: 'confirmed', 2: 'last' });
+    calls[0]!.answer.resolve(resultOf(first.opId));
+    await first.result;
+    expect(notes.view()).toBe(after);
+    expect(predict).toHaveBeenCalledTimes(2);
+
+    held.set([write(2, 'amended')]);
+    expect(notes.view()).toEqual({ 1: 'confirmed', 2: 'amended' });
+    held.cancel();
+    expect(notes.view()).toBe(notes.get());
+    expect(predict).toHaveBeenCalledTimes(3);
+  });
+
+  it('draws a pending change in place while its page reloads and folds later events over it', async () => {
+    const predict = vi.fn(predictAll);
+    const { ctx, notes, answer, pageLoads } = await loaded({
+      predictAll: predict,
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    const ops = [write(1, 'first'), write(2, 'second')];
+    const change = ctx.changes.stage({ label: { key: 'restore' }, ops });
+    answer(0, (opId) =>
+      Array.from(
+        { length: 4 },
+        (_, index) =>
+          ({
+            type: 'annotations.restored',
+            page,
+            origin: own(opId, index, 4),
+          }) as unknown as DocumentEvent,
+      ),
+    );
+    await change.result;
+    ctx.emitDocumentEvent(updated(2, 'theirs', origin('remote')));
+    expect(notes.view()).toEqual({ 1: 'first', 2: 'theirs' });
+    expect(predict).toHaveBeenCalledTimes(1);
+    pageLoads[0]!.resolve(() => ({ 1: 'confirmed', 2: 'second' }));
+    await tick();
+    // The remaining events arrived during the first read and run over its result together.
+    expect(predict).toHaveBeenCalledTimes(2);
+    expect(notes.view()).toEqual({ 1: 'first', 2: 'theirs' });
+    pageLoads[1]!.resolve(() => ({ 1: 'confirmed', 2: 'theirs' }));
+    await notes.settled();
+    expect(notes.view()).toEqual({ 1: 'confirmed', 2: 'theirs' });
+    expect(notes.view()).toBe(notes.get());
+  });
+
+  it('draws a change once, op by op too, however many of its events ask for a read', async () => {
+    const predict = vi.fn(predictNotes);
+    const { ctx, notes, answer } = await loaded({
+      predict,
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    const ops = [write(1, 'first'), write(2, 'second')];
+    const change = ctx.changes.stage({ label: { key: 'restore' }, ops });
+    answer(0, (opId) =>
+      Array.from(
+        { length: 4 },
+        (_, index) =>
+          ({
+            type: 'annotations.restored',
+            page,
+            origin: own(opId, index, 4),
+          }) as unknown as DocumentEvent,
+      ),
+    );
+    await change.result;
+    expect(notes.view()).toEqual({ 1: 'first', 2: 'second' });
+    expect(predict).toHaveBeenCalledTimes(ops.length);
+  });
+
+  it('reports a failed batch and shows the untouched confirmed value', async () => {
+    const failure = new Error('cannot predict');
+    const { ctx, notes } = await loaded({
+      predictAll: () => {
+        throw failure;
+      },
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      ctx.changes.stage({ label: { key: 'edit' }, ops: [write(1, 'changed')] });
+      expect(notes.view()).toBe(notes.get());
+      expect(errors).toHaveBeenCalledWith(expect.any(String), failure);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+});
 
 describe('a staged change', () => {
   it('shows at once, and is sent in staging order', async () => {
@@ -561,6 +675,21 @@ describe('when a change leaves the view', () => {
 });
 
 describe('a held change', () => {
+  it('shows and sends the latest amendment when the caller reuses the array', async () => {
+    const { ctx, notes, calls } = await loaded();
+    const typing = ctx.changes.hold({ key: 'note.type' });
+    const ops = [write(1, 'u')];
+    typing.set(ops);
+    expect(notes.view()[1]).toBe('u');
+
+    ops[0] = write(1, 'uno');
+    typing.set(ops);
+    const shown = notes.view()[1];
+    typing.send();
+    expect(calls[0]!.change).toEqual({ ops: [write(1, 'uno')] });
+    expect(shown).toBe('uno');
+  });
+
   it('shows each amendment, and is sent before the next change', async () => {
     const { ctx, notes, calls } = await loaded();
     const typing = ctx.changes.hold({ key: 'note.type' });
