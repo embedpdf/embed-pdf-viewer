@@ -358,6 +358,80 @@ describe('analysis: evidence must never fail open', () => {
   });
 });
 
+/**
+ * The page draws the form named in its content. A later change makes that name draw object 71 in
+ * place of 70, next to a change that is allowed on its own and touches the same page.
+ */
+describe('analysis: the name of a resource never hides a change of it', () => {
+  const drawingPage = (xobjects: string, annots: string) =>
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [${annots}] /Contents 5 0 R /Resources << /XObject << ${xobjects} >> >> >>`;
+  const contentStream = (content: string) =>
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`;
+  const drawing = (name: string, xobjects: string) =>
+    document({
+      3: drawingPage(xobjects, '30 0 R'),
+      5: contentStream(`q /${name} Do Q`),
+      10: acroForm([30]),
+      30: SIG_FIELD,
+      70: formStream('0 0 0 rg 10 5 20 10 re f'),
+      71: formStream('0 0 0 rg 10 5 140 10 re f'),
+    });
+  const comment = { 60: SQUARE, 61: formStream('1 0 0 RG 2 w 1 1 98 58 re S') };
+  const emptySignatureField = {
+    10: acroForm([30, 31]),
+    31: '<< /Type /Annot /Subtype /Widget /FT /Sig /T (sig2) /Rect [110 10 200 40] /P 3 0 R >>',
+  };
+
+  const cases = [
+    { title: 'Fm0', name: 'Fm0', before: '/Fm0 70 0 R', after: '/Fm0 71 0 R' },
+    {
+      title: '__proto__',
+      name: '__proto__',
+      before: '/__proto__ 70 0 R',
+      after: '/__proto__ 71 0 R',
+    },
+    {
+      title: 'constructor',
+      name: 'constructor',
+      before: '/constructor 70 0 R',
+      after: '/constructor 71 0 R',
+    },
+    {
+      title: 'a name that spells out another entry',
+      name: 'Fm0',
+      before: '/Fm0#2071#200#20R#2FFm1 70 0 R',
+      after: '/Fm0 71 0 R /Fm1 70 0 R',
+    },
+  ];
+
+  test.each(cases)('next to a comment: $title', async ({ name, before, after }) => {
+    const signed = await sign(drawing(name, before));
+    const commented = await analyze(
+      append(signed, { 3: drawingPage(before, '30 0 R 60 0 R'), ...comment }),
+    );
+    expect(commented.verdict).toBe('permitted');
+    const swapped = await analyze(
+      append(signed, { 3: drawingPage(after, '30 0 R 60 0 R'), ...comment }),
+    );
+    expect(swapped.verdict).toBe('forbidden');
+  });
+
+  test.each(cases)(
+    'next to a new signature field, certified for form filling: $title',
+    async ({ name, before, after }) => {
+      const signed = await sign(drawing(name, before), { permission: 2 });
+      const added = await analyze(
+        append(signed, { 3: drawingPage(before, '30 0 R 31 0 R'), ...emptySignatureField }),
+      );
+      expect(added.verdict).toBe('permitted');
+      const swapped = await analyze(
+        append(signed, { 3: drawingPage(after, '30 0 R 31 0 R'), ...emptySignatureField }),
+      );
+      expect(swapped.verdict).toBe('forbidden');
+    },
+  );
+});
+
 describe('analysis: legitimate changes must not fail closed', () => {
   test('adding revocation data after a document timestamp preserves the original signature', async () => {
     const signed = await sign(document({ 3: page([30]), 10: acroForm([30]), 30: SIG_FIELD }));

@@ -1,8 +1,8 @@
-import type { DocumentFieldLock, ModificationLevel } from '../types';
+import type { DocumentFieldLock, ModificationLevel, Signature } from '../types';
 import type { PdfValue } from './types';
 import { conclude } from './verdict';
 import { deriveProtection, levelAllows, lockCovers } from '../protection';
-import { changedKeys, dictEntries, pdfValueEquals, refsOf } from './pdf-value';
+import { changedKeys, dictEntries, pdfValueEquals, refsOf, stableStringify } from './pdf-value';
 import type {
   ChangeFinding,
   ObjectChange,
@@ -34,7 +34,14 @@ const TRAILER_KEYS = new Set([
   'Encrypt',
 ]);
 const CATALOG_KEYS = new Set(['Metadata', 'Extensions', 'Version', 'DSS', 'AcroForm', 'Perms']);
-const ACROFORM_KEYS = new Set(['DR', 'DA', 'Q', 'SigFlags', 'NeedAppearances', 'Fields']);
+/**
+ * What may change in the form itself: its default resources, its signature
+ * flags and, append-only, its list of fields. `/DA`, `/Q` and
+ * `/NeedAppearances` change how fields are drawn, and Acrobat reports the
+ * signature as invalid when one changes (fixture `signature-form-moved`);
+ * {@link acroFormProblem} has the one exception.
+ */
+const ACROFORM_KEYS = new Set(['DR', 'SigFlags', 'Fields']);
 /**
  * What a form field may change after a signature, by the level in force.
  * Every key here has a corpus case behind it (`signature-compat`); a key
@@ -124,7 +131,7 @@ export function restrictionsOf(before: RevisionStructure): {
  * The objects the rules read that `changes` does not hold, for the transport
  * to read from the revisions' bytes and hand over as `StepInput.unwritten`.
  *
- * Compare the old annotation list, resources and catalog against their replacements
+ * Compare the old annotation list, resources, form and catalog against their replacements
  * even when the original object was left untouched.
  */
 export function unwrittenObjectsToRead(
@@ -135,6 +142,11 @@ export function unwrittenObjectsToRead(
   const out = new Set<number>();
   if (input.before.root !== input.after.root && !written.has(input.before.root)) {
     out.add(input.before.root);
+  }
+  if (input.before.acroForm !== input.after.acroForm) {
+    for (const { acroForm } of [input.before, input.after]) {
+      if (acroForm && !written.has(acroForm)) out.add(acroForm);
+    }
   }
   for (const c of input.changes) {
     if (!pages.has(c.objectNumber)) continue;
@@ -197,6 +209,7 @@ function inspectStep(
     ruleMetadata(ctx);
     ruleCatalog(ctx);
     ruleAcroForm(ctx);
+    ruleFieldList(ctx);
     ruleDss(ctx);
     ruleSignatureFieldAdded(ctx);
     ruleSignatureAdded(ctx);
@@ -411,12 +424,22 @@ class StepContext {
    * anything hang off it.
    */
   claimStable(c: ObjectChange, rule: string, allow = true): void {
-    const oldKeys = new Set(c.usage.old.map(edgeKey));
-    const newKeys = new Set(c.usage.new.map(edgeKey));
+    const oldKeys = new Set(c.usage.old.map((e) => this.placeOf('old', e)));
+    const newKeys = new Set(c.usage.new.map((e) => this.placeOf('new', e)));
     for (const e of c.usage.old)
-      if (newKeys.has(edgeKey(e))) this.claimEdge(c, 'old', e, rule, allow);
+      if (newKeys.has(this.placeOf('old', e))) this.claimEdge(c, 'old', e, rule, allow);
     for (const e of c.usage.new)
-      if (oldKeys.has(edgeKey(e))) this.claimEdge(c, 'new', e, rule, allow);
+      if (oldKeys.has(this.placeOf('new', e))) this.claimEdge(c, 'new', e, rule, allow);
+  }
+
+  /**
+   * Where a reference is, for telling whether both revisions have it. The form
+   * is one place, whichever object holds it: a field keeps its position in a
+   * form that moved to another object.
+   */
+  private placeOf(side: Side, edge: ObjectReferrer): string {
+    const { acroForm } = side === 'old' ? this.input.before : this.input.after;
+    return acroForm && edge.parent === acroForm ? `form:${edge.label}` : edgeKey(edge);
   }
 
   isClaimed(c: ObjectChange, side: Side, edge: ObjectReferrer): boolean {
@@ -637,45 +660,31 @@ function isTimestampWidget(ctx: StepContext, field: number): boolean {
   );
 }
 
-/** Only carry over objects the timestamp itself introduced or updated. The store may
- * grow later and is checked independently in the full comparison. */
+/**
+ * Whether a timestamp made in an earlier revision is still what it was: its
+ * field and its token say the same. The page, the catalog and the form's list
+ * may change again after it, for validation data or another timestamp, and
+ * this comparison judges them as a whole.
+ */
 function retainedTimestamp(ctx: StepContext, stamp: StepContext, field: number): boolean {
   if (!stamp.timestampFields.has(field)) return false;
-  const { root, acroForm } = ctx.input.after;
-  if (
-    root !== stamp.input.after.root ||
-    acroForm !== stamp.input.after.acroForm ||
-    (root !== ctx.input.before.root && !stamp.movedCatalog)
-  )
-    return false;
   const widget = dictEntries(ctx.byNum.get(field)?.value.new ?? null);
-  if (widget?.P?.t !== 'ref' || widget.V?.t !== 'ref') return false;
-  const page = widget.P.num;
-  const objects = new Set([field, widget.V.num, page]);
-  if (ctx.byNum.has(root) || stamp.byNum.has(root)) objects.add(root);
-  if (acroForm) objects.add(acroForm);
-  const extensions = dictEntries(ctx.byNum.get(root)?.value.new ?? null)?.Extensions;
-  const resources = dictEntries(ctx.byNum.get(page)?.value.new ?? null)?.Resources;
-  for (const ref of [extensions, resources]) {
-    if (ref?.t === 'ref' && ctx.byNum.has(ref.num)) objects.add(ref.num);
-  }
-  for (const n of objects) {
+  if (widget?.V?.t !== 'ref') return false;
+  return [field, widget.V.num].every((n) => {
     const current = ctx.byNum.get(n);
     const original = stamp.byNum.get(n);
-    if (
-      !current ||
-      !original ||
-      current.value.truncated ||
-      original.value.truncated ||
-      current.usageIncomplete ||
-      original.usageIncomplete ||
-      current.change !== original.change ||
-      current.generation.new !== original.generation.new ||
-      !pdfValueEquals(current.value.new, original.value.new)
-    )
-      return false;
-  }
-  return true;
+    return (
+      !!current &&
+      !!original &&
+      !current.value.truncated &&
+      !original.value.truncated &&
+      !current.usageIncomplete &&
+      !original.usageIncomplete &&
+      current.change === original.change &&
+      current.generation.new === original.generation.new &&
+      pdfValueEquals(current.value.new, original.value.new)
+    );
+  });
 }
 
 /** Compare the complete declaration, including optional type names. */
@@ -824,25 +833,24 @@ function ruleCatalog(ctx: StepContext): void {
     ctx.forbidden(c, 'catalog-housekeeping', `catalog keys changed: ${bad.join(', ')}`);
     return;
   }
-  // A direct /AcroForm dictionary changes with the catalog: judge it by the
-  // AcroForm rules, and let its default resources ride the catalog's edges.
-  if (changed.has('AcroForm') && !ctx.input.after.acroForm && !ctx.input.before.acroForm) {
-    const problem = acroFormProblem(
-      ctx,
-      dictEntries(c.value.old)?.AcroForm ?? null,
-      dictEntries(c.value.new)?.AcroForm ?? null,
-    );
+  // The form changes with the catalog when the catalog holds it, and when the
+  // catalog points at another one. Default resources ride the catalog's edges.
+  if (changed.has('AcroForm')) {
+    const problem = formProblem(ctx);
     if (problem) {
-      ctx.forbidden(c, 'acroform-housekeeping', problem);
-      return;
-    }
-    for (const side of SIDES) {
-      ctx.claimSubtree(
-        side,
-        new Set([root]),
-        (label) => label.startsWith('AcroForm/DR/'),
-        'acroform-housekeeping',
-      );
+      ctx.claimAll(c, 'acroform-housekeeping', false);
+      reportForm(ctx, root, problem);
+      // Only the form is unknown: the rest of the catalog can still be judged.
+      if (!problem.unread) return;
+    } else {
+      for (const side of SIDES) {
+        ctx.claimSubtree(
+          side,
+          new Set([root]),
+          (label) => label === 'AcroForm/DR' || label.startsWith('AcroForm/DR/'),
+          'acroform-housekeeping',
+        );
+      }
     }
   }
   const declaration = dictEntries(c.value.new)?.Extensions;
@@ -874,25 +882,108 @@ function ruleCatalog(ctx: StepContext): void {
   ctx.permitted(c, 'catalog-housekeeping');
 }
 
-function ruleAcroForm(ctx: StepContext): void {
-  const acro = ctx.input.after.acroForm || ctx.input.before.acroForm;
-  if (!acro) return;
-  const c = ctx.byNum.get(acro);
-  if (!c || ctx.isIdentical(c)) return;
-  const problem = acroFormProblem(ctx, c.value.old, c.value.new);
-  if (problem) {
-    ctx.forbidden(c, 'acroform-housekeeping', problem);
-    return;
+/**
+ * The form on one side of a step, wherever that side keeps it: in the
+ * catalog, in an object the step wrote, or in one it left alone
+ * (`StepInput.unwritten`). Null when there is no form, undefined when it
+ * cannot be read.
+ */
+function formOn(ctx: StepContext, side: Side): PdfValue | null | undefined {
+  const { acroForm, root } = side === 'old' ? ctx.input.before : ctx.input.after;
+  if (!acroForm) {
+    // A reference here leads to no form: the catalog kept it, and the object went away.
+    const form = dictEntries(ctx.byNum.get(root)?.value[side] ?? null)?.AcroForm;
+    return form && form.t !== 'ref' ? form : null;
   }
-  ctx.claimAll(c, 'acroform-housekeeping');
-  ctx.permitted(c, 'acroform-housekeeping');
-  // Default resources (fonts for appearances) live under /DR.
+  const written = ctx.byNum.get(acroForm);
+  if (written) return written.value[side] ?? undefined;
+  const kept = ctx.unwritten.get(acroForm);
+  return kept?.read === 'ok' ? (kept.value ?? undefined) : undefined;
+}
+
+/** What is wrong with the form after a step. `unread` when all that is wrong is that a side of it could not be read. */
+interface FormProblem {
+  detail: string;
+  unread?: true;
+}
+
+/** Report it on `objectNumber`. What could not be read proves nothing, so that is `incomplete`. */
+function reportForm(ctx: StepContext, objectNumber: number, { detail, unread }: FormProblem): void {
+  const verdict = unread ? 'incomplete' : 'forbidden';
+  ctx.findings.push({ rule: 'acroform-housekeeping', verdict, objectNumber, detail });
+}
+
+/**
+ * What is wrong with the form after a step, compared with the form it
+ * replaces, or null when the change is housekeeping. A form may move from one
+ * object to another and is then held to what the old one said. One that moves
+ * between the catalog and an object is another form to Acrobat, whatever it says.
+ */
+function formProblem(ctx: StepContext): FormProblem | null {
+  const before = formOn(ctx, 'old');
+  const after = formOn(ctx, 'new');
+  if (before !== null && after === null) return { detail: '/AcroForm was removed' };
+  const read = before !== undefined && after !== undefined;
+  const detail = read ? acroFormProblem(ctx, before, after) : null;
+  if (detail) return { detail };
+  const inObject = [ctx.input.before, ctx.input.after].map(({ acroForm }) => acroForm !== 0);
+  if (before !== null && inObject[0] !== inObject[1]) {
+    return { detail: '/AcroForm moved between the catalog and an object of its own' };
+  }
+  if (read) return null;
+  return {
+    detail:
+      '/AcroForm could not be read on both sides of the change: what it held cannot be compared',
+    unread: true,
+  };
+}
+
+function ruleAcroForm(ctx: StepContext): void {
+  const rule = 'acroform-housekeeping';
+  const { before, after } = ctx.input;
+  const moved = before.acroForm !== after.acroForm;
+  const c = ctx.byNum.get(after.acroForm);
+  if (!moved && (!after.acroForm || !c || ctx.isIdentical(c))) return;
+
+  const problem = formProblem(ctx);
+  if (moved) {
+    // {@link ruleCatalog} reports a catalog that points at another form. One
+    // that says what it said has lost the form it points at, and the object
+    // that held the form is where that shows.
+    const catalog = ctx.byNum.get(after.root)?.value;
+    if (problem && !(catalog && changedKeys(catalog.old, catalog.new).has('AcroForm'))) {
+      const held = [before.acroForm, after.acroForm].find((n) => n && ctx.byNum.has(n));
+      reportForm(ctx, held ?? after.root, problem);
+    }
+    // The objects that held the form and hold it now are explained as the form
+    // and as nothing else: another use of them is a change of its own.
+    for (const side of SIDES) {
+      const { acroForm, root } = side === 'old' ? before : after;
+      const form = acroForm ? ctx.byNum.get(acroForm) : undefined;
+      for (const e of form?.usage[side] ?? []) {
+        if (e.parent === root && e.label === 'AcroForm') {
+          ctx.claimEdge(form!, side, e, rule, problem === null);
+        }
+      }
+    }
+  } else if (problem) {
+    reportForm(ctx, after.acroForm, problem);
+  } else {
+    ctx.claimAll(c!, rule);
+    ctx.permitted(c!, rule);
+  }
+
+  // Default resources (fonts for appearances) live under /DR. They may change
+  // with the form, whether or not the step wrote the object on either side.
+  if (problem && !problem.unread) return;
   for (const side of SIDES) {
+    const { acroForm } = side === 'old' ? before : after;
+    if (!acroForm) continue;
     ctx.claimSubtree(
       side,
-      new Set([acro]),
-      (label) => label.startsWith('DR/'),
-      'acroform-housekeeping',
+      new Set([acroForm]),
+      (label) => label === 'DR' || label.startsWith('DR/'),
+      rule,
     );
   }
 }
@@ -904,34 +995,89 @@ function acroFormProblem(
   newValue: PdfValue | null,
 ): string | null {
   const changed = changedKeys(oldValue, newValue);
+  // Appearances were drawn, so the form no longer asks for them.
+  const { NeedAppearances: asked } = dictEntries(oldValue) ?? {};
+  if (asked?.t === 'bool' && asked.v && !dictEntries(newValue)?.NeedAppearances) {
+    changed.delete('NeedAppearances');
+  }
   const bad = [...changed].filter((k) => !ACROFORM_KEYS.has(k));
   if (bad.length > 0) return `AcroForm keys changed: ${bad.join(', ')}`;
   if (changed.has('Fields')) {
-    const oldRefs = refsOf(dictEntries(oldValue)?.Fields);
-    const newRefs = refsOf(dictEntries(newValue)?.Fields);
-    if (oldRefs.length > newRefs.length || oldRefs.some((n, i) => newRefs[i] !== n)) {
-      const fields = dictEntries(newValue)?.Fields;
-      const previous = dictEntries(oldValue)?.Fields;
-      if (
-        ctx.movedCatalog &&
-        fields?.t === 'array' &&
-        previous?.t === 'array' &&
-        fields.items.length === previous.items.length + 1 &&
-        fields.items.every((item) => item.t === 'ref') &&
-        previous.items.every((item) => item.t === 'ref')
-      ) {
-        const retained = newRefs.filter((n) => !ctx.timestampFields.has(n));
-        if (retained.length === oldRefs.length && retained.every((n, i) => n === oldRefs[i]))
-          return null;
-      }
-      return '/AcroForm /Fields is not append-only';
-    }
-    const newSigFields = newSignatureFields(ctx);
-    const strangers = newRefs.slice(oldRefs.length).filter((n) => !newSigFields.has(n));
-    if (strangers.length > 0)
-      return `/AcroForm /Fields gained non-signature fields: ${strangers.join(', ')}`;
+    return fieldListProblem(
+      ctx,
+      dictEntries(oldValue)?.Fields ?? null,
+      dictEntries(newValue)?.Fields ?? null,
+    );
   }
   return null;
+}
+
+/**
+ * What is wrong with a change of the form's field list, or null when the list
+ * only gained new signature fields, at its end. The same for a list inside
+ * the form and for one that is an object of its own ({@link ruleFieldList}).
+ * Entries are compared as they are written: a list put inside another list
+ * names the same fields and is not the same list.
+ */
+function fieldListProblem(
+  ctx: StepContext,
+  before: PdfValue | null,
+  after: PdfValue | null,
+): string | null {
+  // A reference is no entry: it names the object that holds the list.
+  if (before?.t === 'ref' || after?.t === 'ref') return '/AcroForm /Fields is another list';
+  const old = before?.t === 'array' ? before.items : [];
+  const next = after?.t === 'array' ? after.items : [];
+  const startsWithOld = (items: PdfValue[]) =>
+    old.every((item, i) => i < items.length && pdfValueEquals(item, items[i]!));
+  if (!startsWithOld(next)) {
+    // Next to a copied catalog the timestamp's field may stand anywhere in the list.
+    const retained = next.filter((item) => item.t !== 'ref' || !ctx.timestampFields.has(item.num));
+    const onlyTimestamp = retained.length === old.length && next.length === old.length + 1;
+    if (ctx.movedCatalog && onlyTimestamp && startsWithOld(retained)) return null;
+    return '/AcroForm /Fields is not append-only';
+  }
+  const newSigFields = newSignatureFields(ctx);
+  const strangers = next
+    .slice(old.length)
+    .map((item) => (item.t === 'ref' ? item.num : stableStringify(item)))
+    .filter((item) => typeof item === 'string' || !newSigFields.has(item));
+  return strangers.length > 0
+    ? `/AcroForm /Fields gained non-signature fields: ${strangers.join(', ')}`
+    : null;
+}
+
+/** Is this reference the form's `/Fields`, in a form that is an object or sits in the catalog? */
+function isFieldListUse({ acroForm, root }: RevisionStructure, e: ObjectReferrer): boolean {
+  return acroForm
+    ? e.parent === acroForm && e.label === 'Fields'
+    : e.parent === root && e.label === 'AcroForm/Fields';
+}
+
+/**
+ * The form's field list as an object of its own (`/Fields 40 0 R`), in a form
+ * that is an object or sits in the catalog. A field added to it changes the
+ * list and leaves the form unwritten, so {@link ruleAcroForm} never sees it.
+ */
+function ruleFieldList(ctx: StepContext): void {
+  const rule = 'acroform-housekeeping';
+  const { before, after } = ctx.input;
+  for (const c of ctx.changes) {
+    if (c.kind !== 'array' || c.change !== 'modified' || ctx.isIdentical(c)) continue;
+    // An array something else reads as well is not only the form's list.
+    const onlyFieldList = SIDES.every(
+      (side) =>
+        c.usage[side].length > 0 &&
+        c.usage[side].every((e) => isFieldListUse(side === 'old' ? before : after, e)),
+    );
+    if (!onlyFieldList) continue;
+    const problem = fieldListProblem(ctx, c.value.old, c.value.new);
+    // A refused list still claims its uses, so the report names the cause once.
+    ctx.claimAll(c, rule, problem === null);
+    if (problem) ctx.forbidden(c, rule, problem);
+    else
+      ctx.permitted(c, rule, 'form /Fields, an object of its own, gained the new signature field');
+  }
 }
 
 /** The refs appended to an array-valued key when the old array is a prefix of the new one; null otherwise. */
@@ -1157,6 +1303,26 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
   }
 }
 
+/**
+ * Whether a signature a field gained in this step was made before the step. A
+ * signature signs a field that holds it in the revision it seals. Given to
+ * another field later, it says nothing about that field, and Acrobat reports
+ * the file as altered. Two fields that hold one signature inside the bytes it
+ * signs are both signed by it (fixtures `signature-reused`).
+ */
+function madeBeforeStep(ctx: StepContext, sig: Signature): boolean {
+  if (sig.revisionIndex !== null) return sig.revisionIndex <= ctx.input.older;
+  // A copy of a signature's dictionary seals no revision, and still names the
+  // bytes of the signature it was copied from.
+  const range = sig.byteRange;
+  return (
+    range !== null &&
+    ctx.input.before.signatures.some(
+      (earlier) => earlier.signed && earlier.byteRange?.every((n, i) => n === range[i]) === true,
+    )
+  );
+}
+
 function ruleSignatureAdded(ctx: StepContext): void {
   const rule = 'signature-added';
   const events = ctx.newlySigned();
@@ -1193,7 +1359,16 @@ function ruleSignatureAdded(ctx: StepContext): void {
         ? new Set([...signedFieldKeysFor(ctx.level), 'Lock'])
         : signedFieldKeysFor(ctx.level);
     const fc = ctx.byNum.get(fieldObjectNumber);
-    if (fc && fieldIsNew) {
+    if (madeBeforeStep(ctx, sig)) {
+      const detail = `field "${sig.fieldName}" was given a signature made in an earlier revision`;
+      if (fc) {
+        ctx.forbidden(fc, rule, detail);
+        ctx.claimStable(fc, rule, false);
+      } else {
+        // The field took the signature over from a parent the step changed.
+        ctx.findings.push({ rule, verdict: 'forbidden', objectNumber: fieldObjectNumber, detail });
+      }
+    } else if (fc && fieldIsNew) {
       ctx.permitted(fc, rule, `new field "${sig.fieldName}" signed`);
     } else if (fc && !ctx.isIdentical(fc)) {
       const changed = changedKeys(fc.value.old, fc.value.new);

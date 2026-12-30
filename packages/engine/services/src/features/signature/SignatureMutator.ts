@@ -32,6 +32,7 @@ import {
 } from './internal/candidateStore';
 import { DrawingIndex } from '../../document-session/DrawingIndex';
 import { bakeWidgetAppearance } from './internal/appearance';
+import { readSignaturesFromModel, withSignatureModel } from './internal/readSignatureModel';
 import { assertSealedSignature, type SealExpectation } from './internal/sealCheck';
 import { createSigningField } from './internal/signingField';
 import { disposeSignatureModel } from './internal/signatureModelCache';
@@ -50,6 +51,7 @@ import { formatPdfDate } from '../../shared/pdf-date';
 import { generateUuid } from '../../shared/uuid';
 import { filledAnyoneFields, groupLockFields, groupOfField } from '../forms/internal/fieldGroups';
 import { disposeFormModel } from '../forms/internal/formModelCache';
+import { fieldObjectNumberOf } from '../forms/internal/resolveFieldRef';
 import { withWideStringArray } from '../../runtime/memory/wideStringArray';
 import { DocumentSaver } from '../save/DocumentSaver';
 
@@ -249,6 +251,7 @@ export class SignatureMutator {
           'the engine refused to author the signature (the field is signed, read-only or locked, a certification is not allowed here, the seed value requires what is not implemented, or the request is inconsistent)',
         );
       }
+      assertSignsOnly(this.runtime, candidate.docPtr, fieldObjectNumber, signatures);
       const mark = signatureAppearanceBytes(input.appearance ?? null);
       if (mark && field?.widget) {
         // The candidate is a document of its own, so its drawings are found
@@ -641,6 +644,34 @@ function assertNotLocked(signatures: readonly Signature[], fieldName: string): v
     EngineErrorCode.SignatureRefused,
     `the signature in "${locker}" locked the field "${fieldName}", so it can't be signed`,
     { details: { lockedBy } },
+  );
+}
+
+/**
+ * Refuse a signing that would sign a second field. A field can refer to an object the file
+ * doesn't have; when the signature is written under that number, both fields hold it, and
+ * Acrobat reads both as signed. `before` is what was signed when the candidate was opened.
+ *
+ * A field written directly in the form's list has no object number. Its name tells it apart:
+ * the engine reads the fields of one name as one field.
+ */
+function assertSignsOnly(
+  runtime: PdfRuntimeModule,
+  candidate: Ptr,
+  fieldObjectNumber: number,
+  before: readonly Signature[],
+): void {
+  const identityOf = (signature: Signature) =>
+    fieldObjectNumberOf({ ref: signature.field }) || signature.fieldName;
+  const expected = new Set([fieldObjectNumber, ...before.filter((s) => s.signed).map(identityOf)]);
+  const after = withSignatureModel(runtime, candidate, (model) =>
+    readSignaturesFromModel(runtime, model),
+  );
+  const other = after.find((s) => s.signed && !expected.has(identityOf(s)));
+  if (!other) return;
+  throw new EngineError(
+    EngineErrorCode.SignatureRefused,
+    `the signature would also sign the field "${other.fieldName}", which refers to its object`,
   );
 }
 

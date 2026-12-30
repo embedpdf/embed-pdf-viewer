@@ -71,7 +71,8 @@ class Parser {
 
   private dictEntries(): Record<string, PdfValue> {
     this.expect('<<');
-    const entries: Record<string, PdfValue> = {};
+    // The file picks the names. On a plain object `__proto__` sets the prototype and adds no entry.
+    const entries: Record<string, PdfValue> = Object.create(null);
     for (;;) {
       this.skipSpaces();
       if (this.text.startsWith('>>', this.pos)) {
@@ -209,13 +210,14 @@ export function pdfValueEquals(a: PdfValue | null, b: PdfValue | null): boolean 
   return stableStringify(a) === stableStringify(b);
 }
 
+/** One text per value: names and strings are escaped, so none can spell out something else. */
 export function stableStringify(value: PdfValue | null): string {
   if (value === null) return 'null';
   switch (value.t) {
     case 'dict':
       return `<<${Object.keys(value.entries)
         .sort()
-        .map((k) => `/${k} ${stableStringify(value.entries[k])}`)
+        .map((k) => `/${encodeName(k)} ${stableStringify(value.entries[k])}`)
         .join('')}>>`;
     case 'stream':
       return `stream(${value.length},${value.sha256})${stableStringify({ t: 'dict', entries: value.dict })}`;

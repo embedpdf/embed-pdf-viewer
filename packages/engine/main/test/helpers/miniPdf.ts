@@ -13,7 +13,9 @@ export function bytesOf(text: string): Uint8Array {
 }
 
 export function latin1(bytes: Uint8Array | ArrayBuffer): string {
-  return Buffer.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).toString('latin1');
+  return Buffer.from(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).toString(
+    'latin1',
+  );
 }
 
 export function pdf(objects: Objects, trailerExtra = ''): Uint8Array {
@@ -27,13 +29,25 @@ export function pdf(objects: Objects, trailerExtra = ''): Uint8Array {
   const xref = text.length;
   text += `xref\n0 ${size}\n0000000000 65535 f \n`;
   for (let n = 1; n < size; n++) {
-    text += offsets[n] !== undefined ? `${String(offsets[n]).padStart(10, '0')} 00000 n \n` : '0000000000 00000 f \n';
+    text +=
+      offsets[n] !== undefined
+        ? `${String(offsets[n]).padStart(10, '0')} 00000 n \n`
+        : '0000000000 00000 f \n';
   }
   text += `trailer\n<< /Root 1 0 R /Size ${size}${trailerExtra ? ' ' + trailerExtra : ''} >>\nstartxref\n${xref}\n%%EOF\n`;
   return bytesOf(text);
 }
 
-export function append(base: Uint8Array, objects: Objects, trailerExtra = ''): Uint8Array {
+/**
+ * `freed` lists the objects the update marks free: they are gone from this revision on. Such an
+ * entry carries the generation a new object of that number would get, 1; PDFium skips one with 0.
+ */
+export function append(
+  base: Uint8Array,
+  objects: Objects,
+  trailerExtra = '',
+  freed: readonly number[] = [],
+): Uint8Array {
   let text = latin1(base);
   const prev = Number([...text.matchAll(/startxref\s+(\d+)/g)].at(-1)![1]);
   const oldSize = Number([...text.matchAll(/\/Size\s+(\d+)/g)].at(-1)![1]);
@@ -50,7 +64,7 @@ export function append(base: Uint8Array, objects: Objects, trailerExtra = ''): U
   // entries, never a hole. A table with holes below /Size is what Acrobat
   // calls corrupted once a revision follows a signature, and the analysis
   // reports it as such (`base-unverifiable`).
-  const numbers = new Set<number>(Object.keys(entries).map(Number));
+  const numbers = new Set<number>([...Object.keys(entries).map(Number), ...freed]);
   for (let n = oldSize; n < size; n++) numbers.add(n);
   const sorted = [...numbers].sort((a, b) => a - b);
   for (let i = 0; i < sorted.length; ) {
@@ -62,7 +76,7 @@ export function append(base: Uint8Array, objects: Objects, trailerExtra = ''): U
       text +=
         offset !== undefined
           ? `${String(offset).padStart(10, '0')} 00000 n \n`
-          : '0000000000 00000 f \n';
+          : `0000000000 0000${freed.includes(sorted[k]) ? 1 : 0} f \n`;
     }
     i = j + 1;
   }
@@ -73,7 +87,9 @@ export function append(base: Uint8Array, objects: Objects, trailerExtra = ''): U
 /** The last `n 0 obj ... endobj` body in `bytes`. */
 export function lastObjectBody(bytes: Uint8Array | ArrayBuffer, objectNumber: number): string {
   const text = latin1(bytes);
-  const matches = [...text.matchAll(new RegExp(`(?:^|[\\r\\n])${objectNumber} 0 obj\\s*([\\s\\S]*?)endobj`, 'g'))];
+  const matches = [
+    ...text.matchAll(new RegExp(`(?:^|[\\r\\n])${objectNumber} 0 obj\\s*([\\s\\S]*?)endobj`, 'g')),
+  ];
   if (matches.length === 0) throw new Error(`object ${objectNumber} not found`);
   return matches.at(-1)![1];
 }

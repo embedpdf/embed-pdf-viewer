@@ -42,8 +42,24 @@ import type {
  * A lock covers the names of signature fields that are added later. An object a
  * comment points at is judged as part of the comment only when nothing else
  * uses it: a page is not its own comment's.
+ *
+ * Version 10 adds the Acrobat observations in `fixtures/signature-reused`,
+ * `fixtures/signature-form-moved` and `fixtures/signature-field-list`:
+ *
+ * - A signature signs the fields that hold it in the revision it seals. A field
+ *   that is given it later isn't signed by it, and the file was altered.
+ * - A form that a revision keeps in another object is compared with the form it
+ *   replaces. One that moves between the catalog and an object is refused.
+ * - The form's field list is judged the same way whether it is inside the form
+ *   or an object of its own: it may gain new signature fields, at its end. A
+ *   form that points at another list is refused.
+ * - An entry of a dictionary is compared under any name a file can give it.
+ *
+ * The number moves once per release, not once per change. When it is already
+ * above the last release tag's, a change keeps it and adds to that version's
+ * note. See "Who raises one" in docs/conventions/api-evolution.md.
  */
-export const SIGNATURE_POLICY_VERSION = 9;
+export const SIGNATURE_POLICY_VERSION = 10;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted

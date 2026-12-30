@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 1,
+  "observer": {
+    "application": "Adobe Acrobat Pro",
+    "build": "26.003.22210",
+    "os": "macOS",
+    "observedAt": "2026-12-30",
+    "method": "Acrobat JavaScript: signatureValidate(), signatureInfo(). The test root was trusted for signed and certified documents, the timestamp authority was not.",
+    "status": {
+      "4": "valid and trusted",
+      "3": "valid, signer not trusted",
+      "2": "invalid"
+    }
+  },
+  "cases": [
+    {
+      "file": "list-inside-form-object+new-field-signed.pdf",
+      "sha256": "571a443f8729f228744b9c00d66bb31bdf04b45e6a57a9540eff4c8c0aadec7e",
+      "byteLength": 36937,
+      "made": "The form is an object with its list of fields inside. The buyer signed, then the seller in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+new-field-signed.pdf",
+      "sha256": "643f6017551c59d537a0682cf990677bf17ea4789e057a474d5147cc2a4a581d",
+      "byteLength": 36870,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed, then the seller in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+timestamp.pdf",
+      "sha256": "abec935d7ff5d4990954a415c221c06c16db26a873e2d93e914a7f6b4b65ffc3",
+      "byteLength": 36872,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then the document was timestamped in a new field.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+certified-p2+new-field-signed.pdf",
+      "sha256": "9eeaea5b84acf0eb32b1ca532519726d65f6a9aa25a969d7658e9bb21b65bbc5",
+      "byteLength": 37103,
+      "made": "The form is an object, its list of fields an object of its own. The sender certified the file for form filling. Then the seller signed in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Sender. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-catalog+new-field-signed.pdf",
+      "sha256": "0415dec521551e00bd49b33364b82844ebabbb732042af1615dab3c81964dfbf",
+      "byteLength": 36868,
+      "made": "The form is in the catalog, its list of fields an object of its own. The buyer signed, then the seller in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-catalog+timestamp.pdf",
+      "sha256": "9ea0a091d3ef366348bcb41c2c3da6655e186f2773be05866d39d43c96f70eb0",
+      "byteLength": 36870,
+      "made": "The form is in the catalog, its list of fields an object of its own. The buyer signed. Then the document was timestamped in a new field.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-catalog+certified-p2+new-field-signed.pdf",
+      "sha256": "da92080f172c9ea765fe9f63f64592f02f016bf7cc50a43cca7db4d9fbac87aa",
+      "byteLength": 37170,
+      "made": "The form is in the catalog, its list of fields an object of its own. The sender certified the file for form filling. Then the seller signed in a new field.",
+      "signatures": [
+        {
+          "field": "Signature1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Sender. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+lost.pdf",
+      "sha256": "de7875d29fe0af68c23e3b0072c1fa70ae3f44e02374df54839cf1f3295da670",
+      "byteLength": 19865,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then an update took the text field off the list.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+reordered.pdf",
+      "sha256": "11c353ab27370e2dea698ef7a99dfb6afd3b44ec2925d1286817760aa0770e90",
+      "byteLength": 19872,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then an update changed the order of the list.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+other-timestamp+validation-data.pdf",
+      "sha256": "106728ad416ecd40fca0ec95727b681c6af2cbb0b858bceaf30773d8bd734fbb",
+      "byteLength": 37845,
+      "made": "The form is an object, its list of fields an object of its own. The file holds an empty store of validation data. The buyer signed. Then a document timestamp, written by hand, gave the page a copy of its resources. Then EmbedPDF added validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+other-timestamp-with-store+validation-data.pdf",
+      "sha256": "c494b38300aab95effe35586f7e5cc54d787922a2f57e35105e8097fd56d5514",
+      "byteLength": 38402,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then a document timestamp, written by hand, added an empty store of validation data and declared its extension. Then EmbedPDF added validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-inside-form-object+other-timestamp-copied-resources+new-store.pdf",
+      "sha256": "97eeaa6520604ebb2becd12910135f4d0a3a3b52898844ab414207ba70cacd03",
+      "byteLength": 38394,
+      "made": "The form is an object, its list of fields inside it. The buyer signed. Then a document timestamp, written by hand, gave the page a copy of its resources. Then EmbedPDF added validation data, in a new store.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-inside-form-object+other-timestamp-extension+new-store.pdf",
+      "sha256": "f74a44c116cdee9e910932fa71af77b5af43987bb5ea327f38c19bb8c585dcea",
+      "byteLength": 38545,
+      "made": "The form is an object, its list of fields inside it. The buyer signed. Then a document timestamp, written by hand, declared its extension in the catalog. Then EmbedPDF added validation data, in a new store.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-object+other-timestamp-copied-resources+new-store.pdf",
+      "sha256": "ec47aac601b12afcb0311e207bf4ad0a72c51c38eb8a3df1f44dd710b1ae6fd4",
+      "byteLength": 38315,
+      "made": "The form is an object, its list of fields an object of its own. The buyer signed. Then a document timestamp, written by hand, gave the page a copy of its resources. Then EmbedPDF added validation data, in a new store.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-own-form-catalog+other-timestamp-extension+new-store.pdf",
+      "sha256": "3d654944b62754e376b69f312a91d9f2a3037c98037326dece7f9e23b8b45dae",
+      "byteLength": 38614,
+      "made": "The form is in the catalog, its list of fields an object of its own. The buyer signed. Then a document timestamp, written by hand, declared its extension in the catalog. Then EmbedPDF added validation data, in a new store.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-inside-form-object+other-timestamp-copied-resources+second-timestamp.pdf",
+      "sha256": "0cf8ae06a093339abaff5324c79e90f5b5d9c6b82b1fac7883cc2d0af62da563",
+      "byteLength": 54340,
+      "made": "The form is an object, its list of fields inside it. The buyer signed. Then a document timestamp, written by hand, gave the page a copy of its resources. Then EmbedPDF added a second document timestamp.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The document has not been modified since this signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-inside-form-object+other-timestamp-extension+comment.pdf",
+      "sha256": "59e8a2e4f9deac185e62cf3b7a4a3d9ee7f31ec86018fb94bebee14863147396",
+      "byteLength": 37648,
+      "made": "The form is an object, its list of fields inside it. The buyer signed. Then a document timestamp, written by hand, declared its extension in the catalog. Then an update, written by hand, added a square comment to the page.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 3,
+          "statusText": "Signature validity is UNKNOWN. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    },
+    {
+      "file": "list-inside-form-object+other-timestamp-copied-resources+other-resources.pdf",
+      "sha256": "7d70d38a927beae76ad1256c04c7e50506d1d8ff1f25178d1f4d4f9e881a3639",
+      "byteLength": 37446,
+      "made": "The form is an object, its list of fields inside it. The buyer signed. Then a document timestamp, written by hand, gave the page a copy of its resources. Then an update, written by hand, gave the page resources with another font.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "stamp",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity is unknown because it has not been included in your list of trusted certificates and none of its parent certificates are trusted certificates."
+        }
+      ]
+    }
+  ]
+}
