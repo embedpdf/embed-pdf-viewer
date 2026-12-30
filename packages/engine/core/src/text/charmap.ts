@@ -170,7 +170,9 @@ const LINE_BREAK_OR_NONCHARACTER = /[\r\p{Noncharacter_Code_Point}]/u;
  * The version of the rules {@link toPageText} reads page text by. Raise it
  * when they return different text for the same page: a server's engine
  * values for page text and search change with it, so cached answers are
- * read again.
+ * read again. The number moves once per release, not once per change: compare
+ * it with the last release tag. See "Who raises one" in
+ * docs/conventions/api-evolution.md.
  */
 export const PAGE_TEXT_VERSION = 1;
 
