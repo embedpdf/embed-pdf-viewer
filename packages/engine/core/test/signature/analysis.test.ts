@@ -1288,6 +1288,189 @@ describe('evaluateStep: a new appearance on a signature field that is not signed
   });
 });
 
+describe('evaluateStep: a signature a field was given after it was made', () => {
+  /** `signature(0, 30)` signs revision 1; field 31 is a signature field with no signature yet. */
+  const fields = [
+    { objectNumber: 20, name: 'name', kind: 'text' as const, widgets: [21] },
+    { objectNumber: 30, name: 'sig0', kind: 'signature' as const, widgets: [30] },
+    { objectNumber: 31, name: 'initials', kind: 'signature' as const, widgets: [31] },
+  ];
+  const signedBy = (extra: Partial<Signature>) =>
+    structure({
+      fields,
+      signatures: [signature(0, 30), signature(1, 31, { fieldName: 'initials', ...extra })],
+    });
+  const before = signedBy({
+    signed: false,
+    revisionIndex: null,
+    coverage: null,
+    byteRange: null,
+  });
+  const listed = [edge(10, 'Fields/[2]'), edge(3, 'Annots/[1]')];
+  const given = (value: number) =>
+    change(
+      31,
+      {
+        old: '<</FT /Sig/Subtype /Widget/T (initials)>>',
+        new: `<</FT /Sig/Subtype /Widget/T (initials)/V ${value} 0 R>>`,
+      },
+      { old: listed, new: listed },
+    );
+  const value = (objectNumber: number) =>
+    change(
+      objectNumber,
+      { old: null, new: '<</ByteRange [0 1 2 3]/Contents (x)/Filter /Adobe.PPKLite/Type /Sig>>' },
+      { new: [edge(31, 'V')] },
+    );
+  const refused = (step: ReturnType<typeof evaluateStep>) =>
+    step.findings.filter((f) => f.verdict === 'forbidden');
+
+  test('the signature of another field, given to an empty one, is forbidden with one cause', () => {
+    const step = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [given(40)],
+      before,
+      after: signedBy({ revisionIndex: 1 }),
+    });
+    expect(step.verdict).toBe('forbidden');
+    expect(refused(step)).toEqual([
+      {
+        rule: 'signature-added',
+        verdict: 'forbidden',
+        objectNumber: 31,
+        detail: 'field "initials" was given a signature made in an earlier revision',
+      },
+    ]);
+  });
+
+  test('it is forbidden over every later revision, and where a certification allows signing', () => {
+    for (const certified of [{}, { docMdp: 2 as const, catalogCertification: true }]) {
+      const level = (s: RevisionStructure) => ({
+        ...s,
+        signatures: [signature(0, 30, certified), ...s.signatures.slice(1)],
+      });
+      const step = evaluateStep({
+        older: 1,
+        newer: 4,
+        changes: [given(40)],
+        before: level(before),
+        after: level(signedBy({ revisionIndex: 1 })),
+      });
+      expect(refused(step).map((f) => f.rule)).toEqual(['signature-added']);
+    }
+  });
+
+  test('a new field that is given it is forbidden too', () => {
+    const step = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [
+        change(
+          31,
+          { old: null, new: '<</FT /Sig/P 3 0 R/Subtype /Widget/T (initials)/V 40 0 R>>' },
+          { new: listed },
+        ),
+      ],
+      before: structure({ fields: fields.slice(0, 2) }),
+      after: signedBy({ revisionIndex: 1 }),
+    });
+    expect(step.verdict).toBe('forbidden');
+    expect(refused(step).map((f) => f.rule)).toEqual(['signature-added']);
+  });
+
+  test("a copy of the signature's dictionary is told by the bytes it names", () => {
+    const step = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [given(41), value(41)],
+      before,
+      after: signedBy({ coverage: 'partial', revisionIndex: null }),
+    });
+    expect(refused(step).map((f) => [f.rule, f.objectNumber])).toEqual([['signature-added', 31]]);
+  });
+
+  test('a field that takes it over from its parent is forbidden, though nobody wrote the field', () => {
+    const step = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [],
+      before,
+      after: signedBy({ revisionIndex: 1 }),
+    });
+    expect(refused(step).map((f) => [f.rule, f.objectNumber])).toEqual([['signature-added', 31]]);
+  });
+
+  test('a signature made in the step is permitted, in one field or in several at once', () => {
+    const one = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [given(41), value(41)],
+      before,
+      after: signedBy({ revisionIndex: 2, byteRange: [0, 300, 400, 100] }),
+    });
+    expect(one.verdict).toBe('permitted');
+
+    const more = [
+      ...fields,
+      { objectNumber: 32, name: 'copy', kind: 'signature' as const, widgets: [32] },
+    ];
+    const sealed = {
+      revisionIndex: 2,
+      byteRange: [0, 300, 400, 100] as [number, number, number, number],
+    };
+    const open = { signed: false, revisionIndex: null, coverage: null, byteRange: null };
+    const both = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [
+        given(41),
+        change(
+          32,
+          {
+            old: '<</FT /Sig/Subtype /Widget/T (copy)>>',
+            new: '<</FT /Sig/Subtype /Widget/T (copy)/V 41 0 R>>',
+          },
+          { old: [edge(10, 'Fields/[3]')], new: [edge(10, 'Fields/[3]')] },
+        ),
+        change(
+          41,
+          {
+            old: null,
+            new: '<</ByteRange [0 1 2 3]/Contents (x)/Filter /Adobe.PPKLite/Type /Sig>>',
+          },
+          { new: [edge(31, 'V'), edge(32, 'V')] },
+        ),
+      ],
+      before: structure({
+        fields: more,
+        signatures: [signature(0, 30), signature(1, 31, open), signature(2, 32, open)],
+      }),
+      after: structure({
+        fields: more,
+        signatures: [signature(0, 30), signature(1, 31, sealed), signature(2, 32, sealed)],
+      }),
+    });
+    expect(refused(both)).toEqual([]);
+    expect(both.verdict).toBe('permitted');
+  });
+
+  test('a later signature that covers no whole revision keeps the earlier one', () => {
+    const step = evaluateStep({
+      older: 1,
+      newer: 2,
+      changes: [given(41), value(41)],
+      before,
+      after: signedBy({
+        coverage: 'partial',
+        revisionIndex: null,
+        byteRange: [0, 300, 400, 90],
+      }),
+    });
+    expect(step.verdict).toBe('permitted');
+  });
+});
+
 describe('evaluateStep: a signature field added by Acrobat', () => {
   /**
    * What Acrobat writes when it adds a document timestamp to a page whose /Annots was an array
