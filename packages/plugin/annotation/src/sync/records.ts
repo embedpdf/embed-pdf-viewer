@@ -5,11 +5,9 @@
  * redaction, an inserted page). Form fields' widgets aren't annotation
  * records: they come with the form, and so do their events.
  *
- * Two pure functions change the records, side by side here:
- *
- *   foldRecords      what the engine confirmed: `records.get()`
- *   predictRecords   what this session asked for and the engine hasn't
- *                    answered yet, op by op: `records.view()` shows it on top
+ * `foldRecords` applies confirmations to `records.get()`. The mirror shows
+ * pending ops in `records.view()` using the same rules as `predictRecords`,
+ * sharing the index it builds for consecutive copies.
  *
  * What happens when a change is confirmed (render preferences, record
  * events) is in sync/confirmed.ts.
@@ -331,6 +329,68 @@ const annotationsOn = (records: AnnotationRecords, page: number): Annotation[] =
     .map((key) => records.byKey[key]!.dto)
     .filter((dto) => dto.page.objectNumber === page);
 
+interface CopyPrediction {
+  readonly sources: readonly (Annotation | undefined)[];
+  readonly copies: readonly AnnotationRecord[];
+}
+
+/** Keep each prediction as long as the op and all its sources, including pending copies, match. */
+export function createRecordPredictor(plan = copiesOf) {
+  const predictions = new WeakMap<CopyOp, CopyPrediction>();
+  const copiesFor = (records: AnnotationRecords, op: CopyOp): readonly AnnotationRecord[] => {
+    const sourceOf = (ref: AnnotationRef) => records.byKey[annotationKey(ref)]?.dto;
+    const cached = predictions.get(op);
+    if (cached && op.refs.every((ref, index) => sourceOf(ref) === cached.sources[index])) {
+      return cached.copies;
+    }
+    const copies = copyRecordsOf(records, op, plan);
+    predictions.set(op, { sources: op.refs.map(sourceOf), copies });
+    return copies;
+  };
+  return (records: AnnotationRecords, ops: readonly PredictedOp[]) =>
+    predictAll(records, ops, copiesFor);
+}
+
+function copyRecordsOf(
+  records: AnnotationRecords,
+  op: CopyOp,
+  plan = copiesOf,
+): readonly AnnotationRecord[] {
+  return plan(records, op).flatMap(({ copy, of }) =>
+    copy ? [{ dto: copy, pictureVersion: 0, copyOf: of }] : [],
+  );
+}
+
+/** Only a replay's own additions are writable. A later op sees all earlier additions. */
+function predictAll(
+  records: AnnotationRecords,
+  ops: readonly PredictedOp[],
+  copiesFor: (records: AnnotationRecords, op: CopyOp) => readonly AnnotationRecord[],
+): AnnotationRecords {
+  let current = records;
+  let writable: { byKey: Record<string, AnnotationRecord>; order: string[] } | undefined;
+  for (const op of ops) {
+    if (op.type !== 'annotations.copy') {
+      const next = predictOne(current, op);
+      if (next !== current) writable = undefined;
+      current = next;
+      continue;
+    }
+    if (!op.objectNumbers || op.objectNumbers.every((number) => `obj:${number}` in current.byKey)) {
+      continue;
+    }
+    for (const record of copiesFor(current, op)) {
+      const key = annotationKey(record.dto.ref);
+      if (key in current.byKey) continue;
+      writable ??= { byKey: { ...current.byKey }, order: [...current.order] };
+      writable.byKey[key] = record;
+      writable.order.push(key);
+      current = writable;
+    }
+  }
+  return current;
+}
+
 /**
  * One op of this session's pending changes, applied to the records as the
  * engine will apply it; `records.view()` replays them, in staging order, over
@@ -341,6 +401,15 @@ const annotationsOn = (records: AnnotationRecords, page: number): Annotation[] =
  * had until the answer brings a new one.
  */
 export function predictRecords(records: AnnotationRecords, op: PredictedOp): AnnotationRecords {
+  return op.type === 'annotations.copy'
+    ? predictAll(records, [op], copyRecordsOf)
+    : predictOne(records, op);
+}
+
+function predictOne(
+  records: AnnotationRecords,
+  op: Exclude<PredictedOp, CopyOp>,
+): AnnotationRecords {
   switch (op.type) {
     case 'annotations.create': {
       // A create the engine names has no key to show it by until it answers.
@@ -388,22 +457,6 @@ export function predictRecords(records: AnnotationRecords, op: PredictedOp): Ann
           : op.position,
       );
       return order === records.order ? records : { ...records, order };
-    }
-    case 'annotations.copy': {
-      // Each copy shows under the object number it was given, after the
-      // annotations there are.
-      const made = copiesOf(records, op).flatMap(({ copy, of }) =>
-        copy && !(annotationKey(copy.ref) in records.byKey) ? [{ copy, of }] : [],
-      );
-      if (!made.length) return records;
-      const byKey = { ...records.byKey };
-      for (const { copy, of } of made) {
-        byKey[annotationKey(copy.ref)] = { dto: copy, pictureVersion: 0, copyOf: of };
-      }
-      return {
-        byKey,
-        order: [...records.order, ...made.map(({ copy }) => annotationKey(copy.ref))],
-      };
     }
     case 'annotations.restore': {
       const key = annotationKey(op.annotation.ref);
@@ -519,6 +572,7 @@ export function createRecordsMirror(
     },
     fold: foldRecords,
     predict: predictRecords,
+    predictAll: createRecordPredictor(),
     loadPages: async (doc, pages) => {
       // A page a delete took has nothing to read: its records just go.
       const present = new Set(ctx.document()?.pages.map((page) => page.ref.objectNumber));

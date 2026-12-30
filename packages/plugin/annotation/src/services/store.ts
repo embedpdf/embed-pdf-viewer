@@ -582,7 +582,10 @@ export function createStore(
   // The selection, draft and editing events, derived from each change of the
   // model's session (a record leaving the view changes the session too, via `forget`).
   let announced = model();
-  ctx.state.onChange(() => {
+  ctx.state.onChange((change) => {
+    // Render preferences can change on every event in a burst. The last
+    // announced model keeps the refs even after a selected record disappears.
+    if (change.previous.session === change.next.session) return;
     const next = model();
     const previous = announced;
     announced = next;

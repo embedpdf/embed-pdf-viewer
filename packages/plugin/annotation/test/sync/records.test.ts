@@ -2,9 +2,11 @@ import type { DocumentEvent } from '@embedpdf/core';
 import { reload } from '@embedpdf/core';
 import type { Annotation } from '@embedpdf/engine-core/runtime';
 import { annotationKey, formWidget, toPageRef } from '@embedpdf/engine-core/runtime';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
+  copiesOf,
+  createRecordPredictor,
   foldRecords,
   NO_RECORDS,
   predictRecords,
@@ -218,6 +220,86 @@ describe('a copy on its way', () => {
     offset: { x: 5, y: 5 },
     objectNumbers: [8, 9],
   } as const;
+
+  it('does not read the sources of copies already present', () => {
+    const source = vi.fn(() => square(1));
+    const records = recordsOf(square(1), square(2), square(8), square(9));
+    Object.defineProperty(records.byKey['obj:1'], 'dto', { get: source });
+    expect(predictRecords(records, copy)).toBe(records);
+    expect(source).not.toHaveBeenCalled();
+  });
+
+  it('builds one new index and order for hundreds of copy ops and reuses unchanged copies', () => {
+    const records = recordsOf(square(1), square(2));
+    const ops = Array.from({ length: 376 }, (_, index) => ({
+      ...copy,
+      page: toPageRef(20 + index),
+      refs: [square(1).ref],
+      objectNumbers: [1000 + index],
+    }));
+    const plan = vi.fn(copiesOf);
+    const predict = createRecordPredictor(plan);
+    const shown = predict(records, ops);
+    expect(shown.order).toEqual([
+      ...records.order,
+      ...ops.map((_, index) => `obj:${1000 + index}`),
+    ]);
+    expect(plan).toHaveBeenCalledTimes(ops.length);
+    expect(new Set(plan.mock.calls.map(([input]) => input.byKey))).toEqual(
+      new Set([records.byKey, shown.byKey]),
+    );
+    expect(new Set(plan.mock.calls.map(([input]) => input.order))).toEqual(
+      new Set([records.order, shown.order]),
+    );
+    const changed = applied(records, event({ type: 'annotations.created', annotation: square(3) }));
+    const again = predict(changed, ops);
+    expect(plan).toHaveBeenCalledTimes(ops.length);
+    for (const key of shown.order) expect(again.byKey[key]).toBe(shown.byKey[key]);
+    expect(records).toEqual(recordsOf(square(1), square(2)));
+    expect(changed.order).toEqual(['obj:1', 'obj:2', 'obj:3']);
+  });
+
+  it('matches sequential predictions through partial confirmation, changed sources and dependent copies', () => {
+    const plan = vi.fn(copiesOf);
+    const predict = createRecordPredictor(plan);
+    const dependent = { ...copy, refs: [square(8).ref], objectNumbers: [10] };
+    const ops = [copy, dependent];
+    const records = recordsOf(square(1), square(2));
+    const before = predict(records, ops);
+    expect(before).toEqual(ops.reduce(predictRecords, records));
+    expect(plan).toHaveBeenCalledTimes(2);
+
+    // The second target lands first. Its sibling and the copy of that sibling stay put.
+    const partial = applied(records, event({ type: 'annotations.created', annotation: square(9) }));
+    const during = predict(partial, ops);
+    expect(during).toEqual(ops.reduce(predictRecords, partial));
+    expect(during.byKey['obj:10']).toBe(before.byKey['obj:10']);
+    expect(plan).toHaveBeenCalledTimes(2);
+
+    const changed = applied(
+      partial,
+      event({
+        type: 'annotations.updated',
+        annotation: { ...square(1), box: { ...box, x: 60 } },
+        appearance: { changed: true },
+      }),
+    );
+    const moved = predict(changed, ops);
+    expect(moved).toEqual(ops.reduce(predictRecords, changed));
+    expect(moved.byKey['obj:10']!.dto).toMatchObject({ box: { x: 70 } });
+    expect(moved.byKey['obj:9']).toBe(partial.byKey['obj:9']);
+    expect(plan).toHaveBeenCalledTimes(4);
+
+    const confirmed = applied(
+      changed,
+      event({ type: 'annotations.created', annotation: square(8) }),
+    );
+    expect(predict(confirmed, ops)).toEqual(ops.reduce(predictRecords, confirmed));
+    expect(plan).toHaveBeenCalledTimes(5);
+    const mixed = [copy, { type: 'annotations.delete' as const, ref: square(8).ref }, dependent];
+    expect(predict(records, mixed)).toEqual(mixed.reduce(predictRecords, records));
+    expect(predict(recordsOf(square(2)), ops)).toEqual(recordsOf(square(2)));
+  });
 
   it('shows each copy under the number it was given, with the annotation it copies', () => {
     const shown = predictRecords(recordsOf(square(1), square(2)), copy);
