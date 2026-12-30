@@ -648,6 +648,21 @@ describe('when a change leaves the view', () => {
 });
 
 describe('a held change', () => {
+  it('shows and sends the latest amendment when the caller reuses the array', async () => {
+    const { ctx, notes, calls } = await loaded();
+    const typing = ctx.changes.hold({ key: 'note.type' });
+    const ops = [write(1, 'u')];
+    typing.set(ops);
+    expect(notes.view()[1]).toBe('u');
+
+    ops[0] = write(1, 'uno');
+    typing.set(ops);
+    const shown = notes.view()[1];
+    typing.send();
+    expect(calls[0]!.change).toEqual({ ops: [write(1, 'uno')] });
+    expect(shown).toBe('uno');
+  });
+
   it('shows each amendment, and is sent before the next change', async () => {
     const { ctx, notes, calls } = await loaded();
     const typing = ctx.changes.hold({ key: 'note.type' });
