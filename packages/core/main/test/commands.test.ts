@@ -2,12 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createDocumentCommands } from '../src/commands';
 import { createTestCommandContext } from '../src/testing';
-import { DocumentsToken } from '../src/types';
+import { DocumentsToken, type SaveOptions } from '../src/types';
 
-function standard() {
-  const platform = { saveFile: vi.fn() };
+function standard(platform?: Parameters<typeof createDocumentCommands>[0]) {
   const items = createDocumentCommands(platform);
-  return { items, command: (id: string) => items.find((item) => item.id === id)!, platform };
+  return { items, command: (id: string) => items.find((item) => item.id === id)! };
 }
 
 describe('createDocumentCommands', () => {
@@ -18,12 +17,10 @@ describe('createDocumentCommands', () => {
     ]);
   });
 
-  it('downloads the document as a file named after it', async () => {
-    const { command, platform } = standard();
-    const bytes = new Uint8Array([1, 2]);
+  it('saves the document in scope through the kernel', async () => {
+    const { command } = standard();
     const documents = {
-      download: vi.fn(async () => bytes),
-      get: () => ({ name: 'contract' }),
+      save: vi.fn(async () => ({ status: 'saved' })),
       canDownload: () => true,
       canPrint: () => false,
     };
@@ -36,10 +33,32 @@ describe('createDocumentCommands', () => {
     expect(command('document:download').notAllowedKey).toBe('commands.notAllowed.doc-download');
     expect(command('document:print').notAllowedKey).toBe('commands.notAllowed.doc-print');
     expect(command('document:download').enabled?.(context)).toBe(true);
-    expect(command('document:print').enabled?.({ ...context, documentId: null })).toBe(false);
+    expect(command('document:print').enabled?.(context)).toBe(false);
     await command('document:download').run?.(context);
-    expect(documents.download).toHaveBeenCalledWith('doc', { signal: undefined });
-    expect(platform.saveFile).toHaveBeenCalledWith(bytes, 'contract.pdf', 'application/pdf');
+    expect(documents.save).toHaveBeenCalledWith('doc', { signal: undefined });
+  });
+
+  it('has nothing to download or print without the documents', () => {
+    const context = createTestCommandContext(new Map(), { documentId: null });
+    for (const { enabled } of standard().items) expect(enabled?.(context)).toBe(false);
+  });
+
+  it('saves with the list’s own saveFile when it was made with one', async () => {
+    const saveFile = vi.fn();
+    const { command } = standard({ saveFile });
+    const file = new File([new Uint8Array([1, 2])], 'contract.pdf', { type: 'application/pdf' });
+    const documents = {
+      save: vi.fn(async (_id: string, options: SaveOptions) => {
+        await options.saveFile!(file, { documentId: 'doc', kind: 'document' });
+      }),
+    };
+    const context = createTestCommandContext(new Map([[DocumentsToken, documents]]));
+    await command('document:download').run?.(context);
+    expect(saveFile).toHaveBeenCalledWith(
+      new Uint8Array([1, 2]),
+      'contract.pdf',
+      'application/pdf',
+    );
   });
 
   it('prints the document in scope through the kernel', async () => {

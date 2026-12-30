@@ -5,7 +5,7 @@ import { EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage'
 import { EpdfRenderLayer, withRender } from '@embedpdf/angular/render';
 import { EpdfSelectionLayer, withSelection } from '@embedpdf/angular/selection';
 import { EpdfInteraction, withInteraction } from '@embedpdf/angular/interaction';
-import { EpdfAnnotationLayer, withAnnotation, withFilePicker } from '@embedpdf/angular/annotation';
+import { EpdfAnnotationLayer, withAnnotation } from '@embedpdf/angular/annotation';
 import { cloudEngine } from '@cloudpdf/engine';
 
 const approvals: OpenInput = { kind: 'grant', grant: 'shr_lu5Sb4r9PYjKrHS3qfNeUywM' };
@@ -71,8 +71,6 @@ export class Toolbar {
       withInteraction(),
       withSelection(),
       withAnnotation(),
-      // The browser's file dialog, for the stamp and attachment tools of every document.
-      withFilePicker(),
     ),
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -463,7 +463,14 @@ export function primaryCommandsOf(bar: BarSchema): ReadonlySet<string> {
 function StandIn({ commandId }: { commandId: string }) {
   const command = useCommand(commandId);
   if (!command.visible) return null;
-  return <CommandButton cmd={command} variant="icon" run={() => void command.run()} />;
+  return (
+    <CommandButton
+      cmd={command}
+      variant="icon"
+      // A failing command reports itself through the commands' onExecutionFailed.
+      run={() => void command.run().catch(() => {})}
+    />
+  );
 }
 
 // ── the assembled toolbar ────────────────────────────────────────────────────

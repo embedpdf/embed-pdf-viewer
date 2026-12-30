@@ -690,7 +690,8 @@ function MenuRow({
       command={command}
       choice={choice}
       onSelect={() => {
-        void command.run();
+        // A failing command reports itself through the commands' onExecutionFailed.
+        void command.run().catch(() => {});
         onRun?.();
       }}
     />

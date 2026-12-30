@@ -35,6 +35,7 @@ import type {
   FormRepairOptions,
   FormRepairResult,
   FormSnapshot,
+  FormSubmissionEntry,
   FormWidget,
   PageRef,
   WidgetAnnotation,
@@ -674,6 +675,22 @@ export interface FormValidationRejectedEvent {
   readonly field: FormField;
   readonly issues: readonly ScriptDiagnostic[];
 }
+/**
+ * The PDF asks to submit the form: the user clicked a submit button, or a script they started
+ * did. Nothing was sent; sending the answers is the app's.
+ */
+export interface FormSubmittedEvent {
+  /** The answers, by the field's full name, as the form had them when the user submitted. */
+  readonly entries: readonly Readonly<FormSubmissionEntry>[];
+  /**
+   * The address the PDF names, or null. Whoever made the PDF wrote it, and the viewer never opens
+   * it: check it before you send the answers there.
+   */
+  readonly url: string | null;
+  readonly method: 'post' | 'get';
+  /** The format the PDF asks for. The answers in `entries` are the same in each. */
+  readonly format: 'fdf' | 'html' | 'xfdf' | 'pdf';
+}
 /** Where UI attaches to one box of a field: its page and where the box stands on it (page space). */
 export interface FormWidgetAnchor {
   readonly page: PageRef;
@@ -1205,6 +1222,11 @@ export interface FormCapability extends SettingsApi<FormSettings> {
   readonly onFieldDeleted: EventHook<FormFieldDeletedEvent>;
   /** The form's own validation refused a value. */
   readonly onValidationRejected: EventHook<FormValidationRejectedEvent>;
+  /**
+   * The user submitted the form, with a button or a script in the PDF: its answers. Needs the
+   * actions plugin, whose `policy` says which submits get here (a click, by default).
+   */
+  readonly onSubmitted: EventHook<FormSubmittedEvent>;
   /** The whole form was read, as when it opens, after `refresh()` or a repair. */
   readonly onResynced: EventHook<FormResyncedEvent>;
   /** The cursor moved into a field, to another one, or out of the fields. */

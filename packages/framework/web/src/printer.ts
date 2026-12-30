@@ -46,14 +46,18 @@ export interface WebPrinter {
 /** The attribute that marks the sheets printed from the page itself. */
 const PRINT_ROOT = 'data-epdf-print';
 
+/**
+ * Removes the frame of the last printed PDF. The viewer prints a PDF after `print()` returned, and
+ * removing its frame cancels that, so the frame stays until the next PDF is staged. One for the
+ * page, not for each printer: an app may make a new printer at every render.
+ */
+let removePrinted: (() => void) | null = null;
+
 /** The browser's printer: it prints PDFs where the browser's own PDF viewer does. */
 export function browserPrinter(): WebPrinter {
   const printer: WebPrinter = { needsTap: printsOnlyFromATap(), stage: stageSheets };
   if (!printsPdfFiles()) return printer;
 
-  // The viewer prints a PDF after `print()` returned, and removing its frame cancels that: the
-  // frame of a printed PDF stays until the next PDF is staged.
-  let removePrinted: (() => void) | null = null;
   return {
     ...printer,
     async stagePdf(pdf, { name, signal }) {
@@ -113,7 +117,7 @@ async function loadPdfFrame(
   try {
     await Promise.race([loaded, refusal.happened]);
     const view = frame.contentWindow;
-    if (!view) throw new Error('the print frame did not load');
+    if (!view || !holdsPdf(frame, url)) throw new Error('the print frame did not load the PDF');
     return { view, remove };
   } catch (error) {
     remove();
@@ -124,8 +128,24 @@ async function loadPdfFrame(
 }
 
 /**
- * Rejects when the page's Content-Security-Policy refuses a `blob:` frame. The frame itself doesn't
- * say: Firefox never loads it, and Chrome loads an error page, whose `print()` throws.
+ * Whether the loaded `frame` holds the PDF at `url`, and the page can print it. A browser says
+ * `load` for what it shows in place of a refused frame too: Chrome for an error page, whose `print`
+ * the page can't reach, and Safari for the empty page the frame began as. The PDF's document is at
+ * the PDF's address, except in Firefox, which shows the page its `print` but not its document.
+ */
+function holdsPdf(frame: HTMLIFrameElement, url: string): boolean {
+  try {
+    const shown = frame.contentDocument;
+    return typeof frame.contentWindow?.print === 'function' && (!shown || shown.URL === url);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rejects when the page's Content-Security-Policy refuses a `blob:` frame. Firefox never says `load`
+ * for a refused frame; Chrome and Safari do, before or after they tell of the refusal, so a frame
+ * that loaded still has to be looked at ({@link holdsPdf}).
  */
 function frameRefusal(): { happened: Promise<never>; stop(): void } {
   const listening = new AbortController();

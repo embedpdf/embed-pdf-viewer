@@ -2,7 +2,6 @@
  * @embedpdf/angular/annotation: drawing, selecting, changing and saving annotations.
  *
  *   withAnnotation(options)                     the plugin, for provideEmbedPdf() (with withInteraction())
- *   withFilePicker(provider?)                   the file dialog behind the stamp and attachment tools
  *   inject(EpdfAnnotation)                      the API, the State table as signals, the events as
  *                                               streams, and `watch()`, `anchorOf()`, `tools.defaultsOf()`
  *   inject(EpdfComments)                        threads and replies: `threads()`, `threadOf(ref)`, `reply()`, …

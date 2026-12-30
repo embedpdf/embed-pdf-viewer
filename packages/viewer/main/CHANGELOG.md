@@ -1,5 +1,71 @@
 # @embedpdf/viewer
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – A new `alert` option shows a message of a script in a document your way, instead of in the browser's alert:
+
+  ```js
+  EmbedPDF.init({
+    target: '#viewer',
+    src: '/order-form.pdf',
+    alert: (message) => showDialog(message),
+  });
+  ```
+
+  It gets the message and `{ documentId, title }`. Set `alert` on the running `<embedpdf-viewer>` element to change it, or `null` to give messages back to the browser. Only a document's messages come here, and only when the user did something: a script that runs by itself, as the document opens or before it's saved, shows none.
+
+  The page a PDF opens on no longer moves a view your app already chose: `goToPage()` as a document opens stays. A document's form plugin has `onSubmitted`, with the answers when the user submits.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – A new `openUri` option opens the links in a document your way instead of in a new tab: every website, email address and phone number, from a link, a button or the outline.
+
+  ```js
+  EmbedPDF.init({
+    target: '#viewer',
+    src: '/contract.pdf',
+    openUri: (uri) => askFirst(uri),
+  });
+  ```
+
+  It gets the address, already checked, and `{ documentId }`, during the user's click, so it may open a window. Set `openUri` on the running `<embedpdf-viewer>` element to change it, or `null` to give links back to the browser. `openExternalUri()`, exported next to the viewer, is the viewer's own way, for the links you leave to it.
+
+  An `alert` you set for a document with `setUiAdapter()` stays when the user switches to another tab and back.
+
+- [#1329](https://github.com/embedpdf/embed-pdf-viewer/pull/1329) by [@bobsingor](https://github.com/bobsingor) – A new `pickFile` option asks the user for a file your way, instead of with the browser's file dialog: from a cloud drive, from your own library, or through a native app.
+
+  ```js
+  EmbedPDF.init({
+    target: '#viewer',
+    src: '/contract.pdf',
+    pickFile: (request) =>
+      request.kind === 'document' ? pickContract() : pickFile(request),
+  });
+  ```
+
+  It gets what the file is for (`kind`: a document to open, pages to insert, an attachment, a stamp, a stamp library or a signature), which files make sense, the document it goes into, and the spot on the page for a tool. It returns a `File`, or `null` when the user picks none. Files people drop on the viewer don't go through it.
+
+  Set `pickFile` on the running `<embedpdf-viewer>` element to change it, or `null` to go back to the browser's dialog. `pickFile()`, exported next to the viewer, is the viewer's own way, for what you leave to it.
+
+  In the signature maker, the area to upload a picture can be reached with the keyboard.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – A new `saveFile` option saves the viewer's files your way instead of as a browser download: to your server, to a folder, or through a native app.
+
+  ```js
+  EmbedPDF.init({
+    target: '#viewer',
+    src: '/contract.pdf',
+    saveFile: (file, { kind, documentId }) =>
+      kind === 'document' ? upload(documentId, file) : saveFile(file),
+  });
+  ```
+
+  It gets a `File`, the document it comes from, and what it is: only `kind` `'document'` is the document itself, and an attachment, a snapshot or extracted pages come from a document too. The viewer waits for the promise you return, and the document's changes stay unsaved until it resolves. `viewer.documents.save()` saves from code. A save that fails also makes its command fail, `document:download` and `snapshot:save` included, so `onExecutionFailed` of `viewer.commands` hears it.
+
+  A new `printer` option gets every print instead of the browser's print dialog, for an app with a print path of its own.
+
+  Set `saveFile` and `printer` on the running `<embedpdf-viewer>` element to change them, or `null` to give files and prints back to the browser. `saveFile()` and `browserPrinter()`, exported next to the viewer, are the viewer's own ways, for what you leave to them.
+
 ## 3.10.0
 
 ## 3.9.0

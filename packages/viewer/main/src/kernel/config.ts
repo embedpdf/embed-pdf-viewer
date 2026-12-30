@@ -59,8 +59,8 @@ export interface ViewerConfigBase<
   /** How a document at a URL downloads: your own `fetch`, to add headers or
    *  cookies. It gets the URL and an `init` with the document's cancel
    *  `signal`, to pass on, and runs again on **Try again**. Follows its prop:
-   *  the next download uses the new one. */
-  fetch?: HostFetch;
+   *  the next download uses the new one. Left out or `null`: the browser's. */
+  fetch?: HostFetch | null;
 }
 
 /**
@@ -96,6 +96,11 @@ export type LiveConfigKey =
   | 'features'
   | 'disable'
   | 'readOnly'
+  | 'openUri'
+  | 'saveFile'
+  | 'pickFile'
+  | 'alert'
+  | 'printer'
   | 'fetch'
   | 'sync'
   | 'appState';
@@ -107,6 +112,11 @@ const LIVE_CONFIG_KEYS: ReadonlySet<string> = new Set<LiveConfigKey>([
   'features',
   'disable',
   'readOnly',
+  'openUri',
+  'saveFile',
+  'pickFile',
+  'alert',
+  'printer',
   'fetch',
   'sync',
   'appState',
@@ -209,8 +219,8 @@ export type SourceOf = (src: ElementSrc) => ElementSrc;
  * A `src` as a document to open, under the id given: its tab appears at once, named after the
  * file. A URL downloads under the loading tab with the viewer's `fetch`, which stops when the tab
  * closes first; a file or bytes are read there; either fails as `invalid-input` when it isn't a
- * PDF. An open input opens as it is, once `after` settles: a document of the same id still
- * closing would refuse it, and only the engine knows which document it names.
+ * PDF. An open input opens as it is, once `after` settles: the document it replaces may have
+ * the same id, and only the engine knows which document it names.
  */
 export function documentFromSrc(
   src: ElementSrc,

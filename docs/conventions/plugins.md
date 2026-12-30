@@ -73,7 +73,7 @@ without `state` is stateless (`void`), and one without `settings` has
 | `state`    | `() => State`: the initial session state, built for every instance. Omit for a stateless plugin.                                                                                                                                     |
 | `settings` | `{ defaults, registered }`: the plugin's settings, what the app registered over the defaults. The kernel builds their store when it plans the plugin list; `ctx.settings()` reads it. See [Settings and state](#settings-and-state). |
 | `create`   | `(ctx) => { api, connect? }`: builds one instance.                                                                                                                                                                                   |
-| `inScope`  | Workspace plugins that take a document: `(api, documentId) => api`, the capability as seen from inside that document's scope, where calls that leave out the document use it. The kernel builds it once per document.                |
+| `inScope`  | Workspace plugins that take a document: `(api, documentId) => api`, the capability as seen from inside that document's scope, where calls that leave out the document use it, open or not. It keeps no state of its own.             |
 
 Configuration is an argument of the factory: its settings go into the
 definition (see [Settings and state](#settings-and-state)), and anything else
@@ -299,6 +299,12 @@ export function connectLink(ctx: PluginContext<void>): void {
 }
 ```
 
+- What reaches outside the viewer goes through `ctx.get(PlatformToken)`: a plugin
+  opens a website with `openUri(uri)`, which checks the address, names the
+  document, and calls the app's own `openUri` before the host's. A new function an
+  app may replace follows
+  [`viewer-doors.md`](./viewer-doors.md#a-function-an-app-may-replace).
+
 ## Dependencies
 
 | Member                                  | Behavior                                                                                                 |
@@ -309,8 +315,8 @@ export function connectLink(ctx: PluginContext<void>): void {
 | `ctx.tryForDocument(token, documentId)` | The same, or `null`.                                                                                     |
 
 - A plugin declares every token it resolves: required ones in `requires`,
-  optional ones in `optional`. Its own token and `DocumentsToken` need no
-  declaration. The host token of a plugin is the same object as its public
+  optional ones in `optional`. Its own token, `DocumentsToken` and
+  `PlatformToken` need no declaration. The host token of a plugin is the same object as its public
   token, so declaring either covers both.
 - In development (`NODE_ENV` is not `production`), resolving an undeclared
   token throws:
@@ -379,7 +385,8 @@ plugin).
 | `ctx.latest(key)`               | A newest-wins lane: `lane.run(async (run) => …, options)`. Starting a run aborts the previous one; a superseded run cannot publish (`run.commit(fn)` returns false) and rejects `operation-cancelled`.                                                                                                                                                                                                                                                                                |
 | `ctx.serialQueue(key?)`         | A per-key queue: operations run one at a time, in submission order, and a failure does not affect later operations. `queue.idle()` resolves once everything queued so far has finished. `queue(operation, { signal })` skips an operation whose signal fired before it started.                                                                                                                                                                                                       |
 | `ctx.onSettle(flush)`           | Run `flush` before the document's file is read, and before a document that tracks annotation records closes, and wait for it: send what the plugin holds back from the engine. Document plugins only. See [`state-and-sync.md`](./state-and-sync.md#held-back-writes).                                                                                                                                                                                                                |
-| `ctx.aroundDownload(wrap)`      | Run something of the document's own around every read of its file: `wrap(read)` returns the bytes `read()` gives, doing what comes before and after (the actions plugin's save actions). Document plugins only; the first registered is outermost.                                                                                                                                                                                                                                    |
+| `ctx.aroundDownload(wrap)`      | Run something of the document's own around every read of its file: `wrap(read, { saving })` returns the bytes `read()` gives, doing what comes before and after (the actions plugin's save actions). `saving` is true for `documents.save()`, where the app still has to store the file: what belongs after that goes in `ctx.afterSave`, never in the wrap, so a slow upload holds nothing up. Document plugins only; the first registered is outermost.                             |
+| `ctx.afterSave(run)`            | Run something of the document's own once `documents.save()` worked: the app stored the file, or the browser has it (the actions plugin's did-save action). Not after a save that failed or was cancelled. Document plugins only; the first registered runs last.                                                                                                                                                                                                                      |
 | `ctx.aroundPrint(wrap)`         | Run something of the document's own around every print dialog: `wrap(print)` calls `print()`, doing what comes before and after (the actions plugin's print actions). A print that starts inside the wrap (a document script's `print()`) is started, never awaited: awaiting it would wait for itself. Document plugins only; the first registered is outermost.                                                                                                                     |
 | `ctx.cancellable(signal, task)` | Run an engine call the caller can cancel: it is aborted when `signal` fires, and rejects `operation-cancelled`. Every async verb passes its `options.signal` through it.                                                                                                                                                                                                                                                                                                              |
 | `ctx.events.source<T>()`        | An event source, disposed at close.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -467,6 +474,10 @@ export const searchState = defineState(SearchToken, {
 - A controller reads `settings.get()` where it uses a setting, never a copy
   made in `create`, so a change applies at once. The Stage keeps its own
   per-view settings.
+- A setting may be a function only for something the plugin needs and no
+  browser has, such as a signing key. One that shows the app's own UI, or needs
+  a component's state, is an option of the viewer or an event
+  ([`viewer-doors.md`](./viewer-doors.md#a-function-an-app-may-replace)).
 - A controller names its context type in its parameter,
   `PluginContext<State, Settings>`, and the definition must match it: a
   definition that forgets `settings` while the controller reads them is a

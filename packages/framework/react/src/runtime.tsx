@@ -10,10 +10,11 @@
 
 // One-line-per-feature: registration travels with the UI.
 export * from '@embedpdf/core';
-// What a page with a viewer needs from the browser: handing bytes to the user as a download,
-// an image to the clipboard, and a font the engine draws with, for text you draw yourself.
-export { copyImage, saveFile } from '@embedpdf/web';
-// Download and print as commands, made with the browser's file download.
+// What a page with a viewer needs from the browser: an image to the clipboard, and the viewer's
+// own ways to open a link, save and pick a file, and print, for what your `openUri`, `saveFile`,
+// `pickFile` or `printer` leaves to it.
+export { browserPrinter, copyImage, openExternalUri, pickFile, saveFile } from '@embedpdf/web';
+// Download and print as commands.
 export { documentCommands } from './command-lists';
 // The page context every layer draws through; its conversions are shared with every framework.
 export { makePageContext } from '@embedpdf/web';
@@ -35,6 +36,7 @@ import {
 import {
   DocumentsToken,
   VIEWER_DEFAULTS,
+  createAppFunctionsFollower,
   createKernel,
   createSyncFollower,
   documentState,
@@ -45,6 +47,7 @@ import {
   viewerSettingsOf,
 } from '@embedpdf/core';
 import type {
+  Alert,
   AnyPlugin,
   CapabilityToken,
   DocumentInfo,
@@ -55,10 +58,14 @@ import type {
   EventHook,
   FailedDocumentInfo,
   HostFetch,
+  HostPrinter,
   Identity,
   InitialDocument,
   Kernel,
   LockedDocumentInfo,
+  OpenUri,
+  PickFile,
+  SaveFile,
   PageInfo,
   ViewerPageSettings,
   ViewerSettings,
@@ -68,7 +75,7 @@ import type {
 // PageContext seam stays stage-agnostic (it must also serve standalone PageView).
 import type { PageTransform } from '@embedpdf/core-geometry';
 import type { PageViewDemand } from '@embedpdf/plugin-render/contract';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import type { PageContext } from '@embedpdf/web';
 
 import { isDev } from './dev';
@@ -447,11 +454,53 @@ export interface ViewerProps {
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
   page?: Partial<ViewerPageSettings>;
   /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. Written inline it is fine: each link calls the
+   * latest one. `openExternalUri` is the viewer's own way, for the links you leave to it. Left
+   * out or `null`: a new tab.
+   */
+  openUri?: OpenUri | null;
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. Written inline it is fine: each save calls the
+   * latest one. `saveFile` is the viewer's
+   * own way, for the files you leave to it. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. Written inline it is fine: each time calls the latest one. `pickFile` is the
+   * viewer's own way, for the files you leave to it. Left out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. Written inline it is fine: each message calls the latest one. Left out or `null`:
+   * the browser's `alert()`.
+   */
+  alert?: Alert | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
+   * the latest one.
+   * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
+   * print dialog.
+   */
+  printer?: HostPrinter | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
-   * latest one.
+   * latest one. Left out or `null`: the browser's.
    */
-  fetch?: HostFetch;
+  fetch?: HostFetch | null;
   children?: React.ReactNode;
 }
 
@@ -505,7 +554,12 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
     annotationNamePrefix,
     accent,
     page,
-    fetch: ownFetch,
+    openUri,
+    saveFile,
+    pickFile,
+    alert,
+    printer,
+    fetch,
     children,
   }: ViewerProps,
   ref,
@@ -515,6 +569,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
   // that would silently drop every open document. Capture once, warn in dev.
   const initial = useRef({ engine, plugins, initialDocuments });
   const [followSync] = useState(createSyncFollower);
+  const [followFunctions] = useState(createAppFunctionsFollower);
   const latestSettings = useRef(VIEWER_DEFAULTS);
   const warned = useRef(false);
   if (isDev() && !warned.current) {
@@ -530,18 +585,17 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
 
   const [boot, setBoot] = useState<BootState>({ phase: 'booting', kernel: null });
   const onReadyRef = useRef(onReady);
-  const fetchRef = useRef(ownFetch);
   // A render can suspend or be discarded. Only publish its callbacks at commit, together
   // with the identity they belong to. This runs before boot and children's passive effects.
   const liveKernel = boot.phase === 'error' ? null : boot.kernel;
   useBrowserLayoutEffect(() => {
     onReadyRef.current = onReady;
-    fetchRef.current = ownFetch;
     latestSettings.current = viewerSettingsOf({
       identity,
       scope,
       sync: followSync(sync),
       annotationNamePrefix,
+      ...followFunctions({ openUri, saveFile, pickFile, alert, printer, fetch }),
       accent,
       page,
     });
@@ -573,11 +627,7 @@ export const Viewer = forwardRef<Kernel | null, ViewerProps>(function Viewer(
         clock: browserClock(),
         printer: browserPrinter(),
         measurer: browserTextMeasurer(),
-        fetch: (url, init) => {
-          // A plain call: the browser's own `fetch` refuses any other `this`.
-          const download = fetchRef.current ?? globalThis.fetch;
-          return download(url, init);
-        },
+        platform: browserPlatform(),
       });
     } catch (error) {
       setBoot({ phase: 'error', error }); // plan/graph errors surface, not throw mid-render

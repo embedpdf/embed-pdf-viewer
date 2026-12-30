@@ -3,7 +3,6 @@ import { ref } from 'vue';
 import { DocumentGate, Viewer } from '@embedpdf/vue/runtime';
 import type { OpenInput, PageContextValue } from '@embedpdf/vue/runtime';
 import { Stage, stagePlugin } from '@embedpdf/vue/stage';
-import type { RevealZoom } from '@embedpdf/vue/stage';
 import { RenderLayer, renderPlugin } from '@embedpdf/vue/render';
 import { localEngine } from '@embedpdf/engine';
 import SpotPicker from './SpotPicker.vue';
@@ -20,12 +19,16 @@ const welcome = async (): Promise<OpenInput> => {
 };
 
 const active = ref(0);
-const zoom = ref<RevealZoom>('fit-width');
 
 // Page coordinates become pixels only here, as the spot is drawn.
 function boxOn(page: PageContextValue, rect: (typeof SPOTS)[number]['rect']) {
   const box = page.transform.pageToViewRect(rect);
-  return { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` };
+  return {
+    left: `${box.x}px`,
+    top: `${box.y}px`,
+    width: `${box.width}px`,
+    height: `${box.height}px`,
+  };
 }
 </script>
 
@@ -33,7 +36,7 @@ function boxOn(page: PageContextValue, rect: (typeof SPOTS)[number]['rect']) {
   <Viewer :engine="engine" :plugins="plugins" :initial-documents="[{ source: welcome }]">
     <DocumentGate>
       <template #fallback><p class="loading">Loading…</p></template>
-      <SpotPicker v-model:active="active" v-model:zoom="zoom" />
+      <SpotPicker v-model:active="active" />
       <Stage class="stage">
         <template #page><RenderLayer /></template>
         <template #page-chrome="{ page }">

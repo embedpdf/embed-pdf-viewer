@@ -95,6 +95,7 @@ export function createFormController(ctx: FormContext) {
       onFieldUpdated: events.fieldUpdated.on,
       onFieldDeleted: events.fieldDeleted.on,
       onValidationRejected: events.validationRejected.on,
+      onSubmitted: events.submitted.on,
       onResynced: events.resynced.on,
       onDesignGroupChanged: events.designGroupChanged.on,
       onGroupsChanged: events.groupsChanged.on,
@@ -104,6 +105,6 @@ export function createFormController(ctx: FormContext) {
   return {
     api,
     connect: () =>
-      connectForm(ctx, api, createWidgetLender(ctx, services, design.copyOps), services.tools),
+      connectForm(ctx, api, createWidgetLender(ctx, services, design.copyOps), services),
   };
 }

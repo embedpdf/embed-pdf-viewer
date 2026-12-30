@@ -9,13 +9,7 @@ import {
 } from '@angular/core';
 import { EpdfDocumentGate, provideEmbedPdf } from '@embedpdf/angular/runtime';
 import type { OpenInput } from '@embedpdf/angular/runtime';
-import {
-  EpdfPageChrome,
-  EpdfPageTemplate,
-  EpdfStage,
-  withStage,
-  type RevealZoom,
-} from '@embedpdf/angular/stage';
+import { EpdfPageChrome, EpdfPageTemplate, EpdfStage, withStage } from '@embedpdf/angular/stage';
 import { EpdfRenderLayer, withRender } from '@embedpdf/angular/render';
 import { localEngine } from '@embedpdf/engine';
 
@@ -26,18 +20,12 @@ const welcome = async (): Promise<OpenInput> => {
 };
 // [!/doc-source]
 
-// Spots to jump to: a page index and a box in page coordinates (points from
-// the page's top-left), like a search hit or a comment would give you.
+// Three facts, each with the passage it comes from: a page index and a box in
+// page coordinates (points from the page's top-left).
 const SPOTS = [
-  { label: 'Top of page 2', page: 1, rect: { x: 72, y: 72, width: 468, height: 96 } },
-  { label: 'Middle of page 3', page: 2, rect: { x: 72, y: 340, width: 468, height: 120 } },
-  { label: 'Corner of page 4', page: 3, rect: { x: 330, y: 620, width: 210, height: 110 } },
-];
-
-const ZOOMS: { label: string; zoom: RevealZoom }[] = [
-  { label: 'Keep zoom', zoom: 'keep' },
-  { label: 'Fit width', zoom: 'fit-width' },
-  { label: 'Fit the box', zoom: 'fit' },
+  { label: "John Warnock's idea", page: 1, rect: { x: 40, y: 482, width: 262, height: 130 } },
+  { label: 'Launched in 1993', page: 2, rect: { x: 40, y: 307, width: 532, height: 67 } },
+  { label: 'Used everywhere', page: 3, rect: { x: 40, y: 630, width: 532, height: 91 } },
 ];
 
 @Component({
@@ -56,30 +44,16 @@ const ZOOMS: { label: string; zoom: RevealZoom }[] = [
   template: `
     <ng-container *epdfDocumentGate="let document; fallback: loading">
       <div class="toolbar">
-        <div class="spots">
-          @for (spot of spots; track spot.label) {
-            <button
-              type="button"
-              class="button"
-              [attr.aria-pressed]="$index === active()"
-              [disabled]="spot.page >= stage.pageCount()"
-              (click)="reveal(stage, $index, zoom())"
-            >
-              {{ spot.label }}
-            </button>
-          }
-        </div>
-        <div class="segmented" role="group" aria-label="Zoom">
-          @for (option of zooms; track option.label) {
-            <button
-              type="button"
-              [attr.aria-pressed]="option.zoom === zoom()"
-              (click)="zoom.set(option.zoom)"
-            >
-              {{ option.label }}
-            </button>
-          }
-        </div>
+        @for (spot of spots; track spot.label) {
+          <button
+            type="button"
+            class="button"
+            [attr.aria-pressed]="$index === active()"
+            (click)="reveal(stage, $index)"
+          >
+            {{ spot.label }}
+          </button>
+        }
       </div>
 
       <epdf-stage #stage="epdfStage" class="stage">
@@ -110,9 +84,7 @@ const ZOOMS: { label: string; zoom: RevealZoom }[] = [
 })
 export class App {
   protected readonly spots = SPOTS;
-  protected readonly zooms = ZOOMS;
   protected readonly active = signal(0);
-  protected readonly zoom = signal<RevealZoom>('fit-width');
   private readonly stage = viewChild(EpdfStage);
 
   constructor() {
@@ -120,20 +92,14 @@ export class App {
     effect(() => {
       const stage = this.stage();
       if (!stage || stage.pageCount() === 0) return;
-      untracked(() =>
-        stage.reveal(SPOTS[0].page, {
-          rect: SPOTS[0].rect,
-          zoom: 'fit-width',
-          align: { y: 0.35 },
-        }),
-      );
+      untracked(() => this.reveal(stage, 0));
     });
   }
 
-  protected reveal(stage: EpdfStage, index: number, zoom: RevealZoom) {
+  protected reveal(stage: EpdfStage, index: number) {
     const spot = SPOTS[index];
-    // The box lands about a third from the top, like a browser's find bar.
-    stage.reveal(spot.page, { rect: spot.rect, zoom, align: { y: 0.35 } });
+    // The box spans the view and lands in the middle of it.
+    stage.reveal(spot.page, { rect: spot.rect, zoom: 'fit-width', align: { y: 'center' } });
     this.active.set(index);
   }
 }

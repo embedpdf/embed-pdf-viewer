@@ -12,6 +12,13 @@ import {
   startableFile,
 } from '../src/worker-files';
 
+/** A page at `href`, with `origin` as its real one: what a browser's global `origin` answers. */
+function onPage(href: string, { origin = new URL(href).origin, baseURI = href } = {}): void {
+  vi.stubGlobal('location', { origin: new URL(href).origin, href });
+  vi.stubGlobal('origin', origin);
+  vi.stubGlobal('document', { baseURI });
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -24,27 +31,44 @@ describe('the bundled worker files', () => {
   });
 
   it('are not named on a page of another origin than the scripts', () => {
-    vi.stubGlobal('location', { origin: 'https://site.test', href: 'https://site.test/' });
+    onPage('https://site.test/');
     expect(findEngineWorkerFile()).toBeNull();
     expect(findEncoderWorkerFile()).toBeNull();
   });
 
-  it('are not named on a page with an opaque origin', () => {
-    vi.stubGlobal('location', { origin: 'null', href: 'data:text/html,' });
-    expect(findEngineWorkerFile()).toBeNull();
+  it.each([
+    ['a data: page', 'data:text/html,'],
+    // Its address is still the site's, and so is `location.origin`.
+    ["a page of the site's own in a sandboxed frame", 'https://site.test/viewer'],
+    ['a page opened from disk', 'file:///app/viewer.html'],
+  ])('are not named on %s, whose origin is opaque', (_, href) => {
+    onPage(href, { origin: 'null' });
+    for (const file of ['https://site.test/assets/worker.js', 'file:///app/worker.js']) {
+      expect(startableFile(() => new URL(file))).toBeNull();
+    }
+  });
+
+  it("are named in a frame written with srcdoc, which has its parent's origin and base", () => {
+    onPage('about:srcdoc', { origin: 'https://site.test', baseURI: 'https://site.test/docs/' });
+    const absolute = new URL('https://site.test/assets/embedpdf-worker.js');
+    const relative = { origin: '', toString: () => '/_next/static/media/embedpdf-worker.js' };
+    expect(startableFile(() => absolute)).toBe('https://site.test/assets/embedpdf-worker.js');
+    expect(startableFile(() => relative as unknown as URL)).toBe(
+      'https://site.test/_next/static/media/embedpdf-worker.js',
+    );
   });
 
   it('are named on the page origin when the bundler gave a URL relative to the page', () => {
     // Next.js's rewrite: a URL object whose text is a path and whose origin is ''.
     const relative = { origin: '', toString: () => '/_next/static/media/embedpdf-worker.0a1b.js' };
-    vi.stubGlobal('location', { origin: 'https://site.test', href: 'https://site.test/docs/' });
+    onPage('https://site.test/docs/');
     expect(startableFile(() => relative as unknown as URL)).toBe(
       'https://site.test/_next/static/media/embedpdf-worker.0a1b.js',
     );
   });
 
   it('are named when the bundler gave an absolute URL on the page origin', () => {
-    vi.stubGlobal('location', { origin: 'https://site.test', href: 'https://site.test/' });
+    onPage('https://site.test/');
     const file = new URL('https://site.test/assets/embedpdf-worker.js');
     expect(startableFile(() => file)).toBe('https://site.test/assets/embedpdf-worker.js');
   });

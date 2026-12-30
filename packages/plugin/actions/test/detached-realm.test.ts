@@ -84,7 +84,11 @@ describe('detached-realm script surfaces', () => {
       phase: 'user',
       realm: 'document',
     });
-    expect(focus.mock.calls).toEqual([['email'], ['missing']]);
+    // With what started the script: the focus it causes counts for that.
+    expect(focus.mock.calls).toEqual([
+      ['email', { origin: 'user' }, { mayMoveView: expect.any(Function) }],
+      ['missing', { origin: 'user' }, { mayMoveView: expect.any(Function) }],
+    ]);
     expect(diagnostics).toEqual([expect.objectContaining({ code: 'ui-effect-suppressed' })]);
   });
 

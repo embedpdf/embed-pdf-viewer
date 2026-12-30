@@ -1,7 +1,8 @@
 /**
- * The live props: `src`, `theme`, `locale`, `disable`, `readOnly` and `appState` change on a running viewer
- * without mounting a new one, a callback prop calls its latest function, and a changed prop of any
- * other key is ignored with one warning in development (`LiveProps.svelte`).
+ * The live props: `src`, `theme`, `locale`, `disable`, `readOnly`, `openUri`, `saveFile`,
+ * `pickFile`, `printer`, `alert` and `appState` change on a running viewer without mounting a new
+ * one, a callback prop calls its latest function, and a changed prop of any other key is ignored
+ * with one warning in development (`LiveProps.svelte`).
  * `live-props.test.ts` drives it.
  */
 import { EmbedPdfViewerElement } from '@embedpdf/viewer-svelte';
@@ -20,6 +21,10 @@ export interface LiveConfig {
   disable: string[];
   readOnly: boolean;
   appState: { approved: boolean };
+  /** Whether the page gives an `openUri`. */
+  opensLinks: boolean;
+  /** Whether the page gives a `saveFile`, a `pickFile`, a `printer` and an `alert`. */
+  saves: boolean;
 }
 
 export interface LivePropsRecord {
@@ -33,6 +38,14 @@ export interface LivePropsRecord {
   readonly resized: string[];
   /** What `sync` connected, as `<tag> <document id>`: the tag of the connection it came from. */
   readonly connected: string[];
+  /** What `openUri` got, as `<tag> <address>`: the tag of the function it came from. */
+  readonly opened: string[];
+  /**
+   * What `saveFile`, `pickFile`, `printer` and `alert` got, as `<tag> <file>`,
+   * `<tag> picks <kind>`, `<tag> print <name>` and `<tag> says <message>`: the tag of the
+   * function they came from.
+   */
+  readonly saved: string[];
   set(next: Partial<LiveConfig>): void;
   /** Give the viewer an `onpanelresize` that says `tag`. */
   setTag(tag: string): void;
@@ -46,6 +59,8 @@ const record = checkRecord<LivePropsRecord>({
   firstKernel: null,
   resized: [],
   connected: [],
+  opened: [],
+  saved: [],
   set: () => {},
   setTag: () => {},
   rerender: () => {},

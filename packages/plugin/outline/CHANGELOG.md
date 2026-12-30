@@ -1,5 +1,11 @@
 # @embedpdf/plugin-outline
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – A bookmark to a website goes to the `openUri` you give the viewer, also without the link plugin.
+
 ## 3.10.0
 
 ## 3.9.0

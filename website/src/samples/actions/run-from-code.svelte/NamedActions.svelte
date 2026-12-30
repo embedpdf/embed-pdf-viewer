@@ -1,7 +1,7 @@
-<!-- The viewer actions a PDF's buttons name, run from your own buttons. -->
+<!-- The viewer actions a PDF's buttons name, run from your own buttons. Print opens the print dialog. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { useActions, useActionsUiAdapter, type PdfNamedAction } from '@embedpdf/svelte/actions';
+  import { useActions, type PdfNamedAction } from '@embedpdf/svelte/actions';
   import { useStageState } from '@embedpdf/svelte/stage';
 
   const VERBS: ReadonlyArray<[PdfNamedAction, string]> = [
@@ -16,9 +16,6 @@
   const stageState = useStageState();
   let ran = $state<string | null>(null);
 
-  // Print goes to your UI adapter. This one says so, instead of opening the browser's print dialog.
-  useActionsUiAdapter({ print: () => (ran = 'Print: your print handler ran') });
-
   // On load, as if a "Last page" button in the PDF was clicked. Running it twice changes nothing.
   onMount(() => {
     void actions.executeNamed('LastPage').then(({ status }) => (ran = `LastPage: ${status}`));
@@ -26,7 +23,7 @@
 
   async function runNamed(name: PdfNamedAction) {
     const { status } = await actions.executeNamed(name);
-    if (name !== 'Print') ran = `${name}: ${status}`;
+    ran = `${name}: ${status}`;
   }
 </script>
 

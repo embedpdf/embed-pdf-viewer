@@ -9,6 +9,7 @@
  */
 import { useT } from '@embedpdf/react/i18n';
 import {
+  isPluginError,
   useDocumentId,
   useDocuments,
   usePageList,
@@ -125,6 +126,8 @@ function PrintForm({ onClose }: { onClose: () => void }) {
         },
         (error: unknown) => {
           if (signal.aborted) return;
+          // An app's printer may ask the user while it gets ready, and they cancelled.
+          if (isPluginError(error, 'operation-cancelled')) return onClose();
           console.warn('[embedpdf] preparing the printout failed', error);
           setJob({ kind: 'failed' });
         },

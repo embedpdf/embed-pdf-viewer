@@ -8,7 +8,7 @@ import {
   type DeepPartial,
   type SettingsApi,
 } from '../src/settings';
-import { VIEWER_DEFAULTS, viewerSettingsOf } from '../src/viewer-settings';
+import { VIEWER_DEFAULTS, viewerSettingsOf, type ViewerSettings } from '../src/viewer-settings';
 import type { AnyPlugin } from '../src/types';
 import { bytesInput, immediateEngine } from './helpers';
 
@@ -57,6 +57,28 @@ describe('merging', () => {
     });
     settings.updateSettings({ limit: null });
     expect(settings.getSettings().limit).toBeNull(); // null is a value, not a gap
+  });
+
+  it('takes an object with a function of its own whole, by its type', () => {
+    interface Settings {
+      readonly port: { readonly send: () => void; readonly label?: string } | null;
+      readonly look: { readonly color: string; readonly size: number };
+    }
+    const changes: DeepPartial<Settings>[] = [
+      { port: { send: () => {} } },
+      { port: null },
+      { look: { size: 2 } },
+      // @ts-expect-error a port without what it does
+      { port: { label: 'fast' } },
+    ];
+    expect(changes).toHaveLength(4);
+
+    const printers: DeepPartial<ViewerSettings>[] = [
+      { printer: { stage: () => Promise.reject(new Error('no paper')) } },
+      // @ts-expect-error a printer that can't print
+      { printer: { needsTap: true } },
+    ];
+    expect(printers).toHaveLength(2);
   });
 
   it('ignores undefined, at any depth', () => {
@@ -177,6 +199,12 @@ describe('viewerSettingsOf', () => {
       scope: ['annotations:read'],
       sync: null,
       annotationNamePrefix: null,
+      openUri: null,
+      saveFile: null,
+      pickFile: null,
+      alert: null,
+      printer: null,
+      fetch: null,
       accent: '#ff0000',
       page: { background: VIEWER_DEFAULTS.page.background, shadow: 'none' },
     });

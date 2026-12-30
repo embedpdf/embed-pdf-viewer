@@ -1,7 +1,5 @@
-<!-- The toolbar is always mounted, so it gives the stamp and attachment tools their file dialog. -->
 <script lang="ts">
   import { useInteraction, useInteractionState } from '@embedpdf/svelte/interaction';
-  import { useFilePickerProvider } from '@embedpdf/svelte/annotation';
 
   const TOOLS = [
     { id: 'pointer', label: 'Select' },
@@ -9,7 +7,6 @@
     { id: 'attachment', label: 'Attach a file' },
   ];
 
-  useFilePickerProvider();
   const interaction = useInteraction();
   const tools = useInteractionState();
 </script>

@@ -23,6 +23,7 @@ import type { FormCapability, FormSetValueResult } from '../contract';
 import { fieldByRef } from '../model';
 import { writeOfPlainValue } from '../read/fields';
 import type { FormContext, FormServices } from '../services';
+import { THE_USER } from '../services/scripting';
 import { failedFill, type Fills } from './fill';
 
 const setValueOp = (field: FormFieldRef, value: FormFieldValue): ChangeOp => ({
@@ -56,7 +57,7 @@ export function createValueWrites(
       {
         ops: [setValueOp(ref, value)],
         scripts: { kind: 'commit', field: ref, value },
-        origin: 'user',
+        startedBy: THE_USER,
       },
       options,
     );
@@ -105,7 +106,7 @@ export function createValueWrites(
         {
           ops: accepted.map((entry) => setValueOp(entry.ref, entry.value)),
           scripts: { kind: 'recalculate' },
-          origin: 'user',
+          startedBy: THE_USER,
         },
         options,
       );

@@ -612,6 +612,11 @@ export interface SignatureCapability extends SettingsApi<SignatureSettings> {
   setTarget(field: FormFieldRef | null): void;
   /** Ask your UI to show a signed field's details, as clicking it does. Fires `onInspectionRequested`. */
   requestInspection(field: FormFieldRef): void;
+  /**
+   * Bring a signature field into view, signed or not. Does nothing for one that shows nowhere:
+   * an invisible signature's or a document timestamp's.
+   */
+  reveal(field: SignatureFieldAddress): void;
 
   // ── checking ──
   /** Read the signatures again. */

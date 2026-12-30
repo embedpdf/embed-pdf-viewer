@@ -216,6 +216,43 @@ number and its fix, like Angular's own. [Errors](errors) lists them.
 Order doesn't matter, and a plugin that needs another says so when the app starts: the annotation
 plugin, for example, needs the interaction plugin.
 
+## Use your own functions
+
+Some of the work is the browser's: it opens a website in a new tab, saves a file as a download and
+shows the print dialog. To do one of these your own way, give <Fw only={['react', 'vue', 'svelte']}>`<Viewer>`</Fw><Fw only="angular">`provideEmbedPdf()`</Fw> a function for it, next to `engine`:
+
+<Engine local>
+
+| Option | What it does | In place of |
+| :-- | :-- | :-- |
+| [`openUri`](viewing/links#open-websites-your-own-way) | Opens a website the document links to | A new tab |
+| [`saveFile`](documents/saving#save-your-own-way) | Saves a file | A download |
+| [`pickFile`](annotations/tools#pick-files-your-own-way) | Asks the user for a file | The browser's file dialog |
+| [`alert`](documents/actions#show-messages-your-own-way) | Shows a message of a script in the document | The browser's alert |
+| [`printer`](documents/saving#print-your-own-way) | Prints: an object with a few functions | The browser's print dialog |
+| [`fetch`](documents/opening#files-that-need-a-sign-in) | Downloads a document at a URL | The browser's `fetch()` |
+
+</Engine>
+
+<Engine cloud>
+
+| Option | What it does | In place of |
+| :-- | :-- | :-- |
+| [`openUri`](viewing/links#open-websites-your-own-way) | Opens a website the document links to | A new tab |
+| [`saveFile`](documents/saving#save-your-own-way) | Saves a file | A download |
+| [`pickFile`](annotations/tools#pick-files-your-own-way) | Asks the user for a file | The browser's file dialog |
+| [`alert`](documents/actions#show-messages-your-own-way) | Shows a message of a script in the document | The browser's alert |
+| [`printer`](documents/saving#print-your-own-way) | Prints: an object with a few functions | The browser's print dialog |
+
+</Engine>
+
+One function serves every plugin and every open document. <Fw only={['react', 'vue', 'svelte']}>Give
+another one while the app runs, and that one is used from then on.</Fw><Fw only="angular">It runs in an injection context, so it can use your services, and
+`inject(EpdfViewer).updateSettings({ saveFile })` gives another one while the app runs.</Fw>
+
+To handle some cases yourself and leave the rest to the browser, call the viewer's own from
+`/runtime`: `openExternalUri()`, `saveFile()`, `pickFile()` and `browserPrinter()`.
+
 ## Server-side rendering
 
 The headless packages render nothing on the server that needs the engine: the engine only starts in

@@ -1,0 +1,15 @@
+{
+  "toolchain": "Next 16 (Turbopack)",
+  "workerSrc": "'self'",
+  "enforceTrustedTypes": false,
+  "native": true,
+  "dist": "out",
+  "variants": [
+    {
+      "name": "next-16-turbopack+dev",
+      "toolchain": "Next 16 dev server (Turbopack), installed from packs",
+      "native": true,
+      "dev": "matrix:dev"
+    }
+  ]
+}

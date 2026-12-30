@@ -4,6 +4,8 @@ import {
   toPageRef,
   type DocumentHandle,
   type Engine,
+  type HostPlatform,
+  type OpenUri,
   type PageLayout,
 } from '@embedpdf/core';
 import { createTestContext } from '@embedpdf/core/testing';
@@ -78,7 +80,7 @@ const ORIGIN = {
   serverSequence: null,
 };
 
-async function boot() {
+async function boot(host: { platform?: HostPlatform; openUri?: OpenUri } = {}) {
   const listeners = new Set<(event: unknown) => void>();
   const reads: number[] = [];
   let failing = false;
@@ -113,7 +115,12 @@ async function boot() {
     open: () => Promise.resolve(handle),
     destroy: () => Promise.resolve(),
   } as unknown as Engine;
-  const kernel = createKernel({ engine, plugins: [interactionPlugin(), linkPlugin()] });
+  const kernel = createKernel({
+    engine,
+    plugins: [interactionPlugin(), linkPlugin()],
+    ...(host.platform ? { platform: host.platform } : {}),
+    ...(host.openUri ? { settings: { openUri: host.openUri } } : {}),
+  });
   await kernel.start();
   await kernel.documents.open({ kind: 'bytes', id: 'd', bytes: new Uint8Array() });
   return {
@@ -341,6 +348,42 @@ describe('following a link', () => {
     stop();
     harness.link.activate({ kind: 'uri', uri: 'https://y' });
     expect(opened).toEqual(['https://x']);
+    await harness.kernel.destroy();
+  });
+
+  it('opens a website with the viewer’s openUri at once, without a framework’s opener', async () => {
+    const openUri = vi.fn();
+    const platform: HostPlatform = {
+      addressOf: (uri) => (/^https?:/i.test(uri) ? uri : null),
+      openUri: vi.fn(),
+      saveFile: vi.fn(),
+    };
+    const harness = await boot({ platform, openUri });
+
+    expect(harness.link.activate({ kind: 'uri', uri: 'https://x' })).toEqual({
+      status: 'uri',
+      uri: 'https://x',
+    });
+    // An address that must not open reaches nobody.
+    expect(harness.link.activate({ kind: 'uri', uri: 'javascript:alert(1)' }).status).toBe(
+      'reported',
+    );
+    // With a framework's opener there too, the app's function still goes first.
+    const opener = vi.fn(() => true);
+    const removeOpener = harness.link.registerUriOpener(opener);
+    harness.link.activate({ kind: 'uri', uri: 'https://z' });
+    removeOpener();
+    expect(opener).not.toHaveBeenCalled();
+    expect(openUri.mock.calls).toEqual([
+      ['https://x', { documentId: 'd' }],
+      ['https://z', { documentId: 'd' }],
+    ]);
+
+    // Without the setting, and without an opener, the address is the caller's again.
+    harness.kernel.updateSettings({ openUri: null });
+    expect(harness.link.activate({ kind: 'uri', uri: 'https://y' }).status).toBe('uri');
+    expect(openUri).toHaveBeenCalledTimes(2);
+    expect(platform.openUri).not.toHaveBeenCalled();
     await harness.kernel.destroy();
   });
 

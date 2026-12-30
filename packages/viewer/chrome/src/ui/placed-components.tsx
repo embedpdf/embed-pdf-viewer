@@ -167,7 +167,8 @@ function CommandOf({
     <CommandButton
       cmd={active ? { ...command, active } : command}
       variant="icon"
-      run={() => void command.run()}
+      // A failing command reports itself through the commands' onExecutionFailed.
+      run={() => void command.run().catch(() => {})}
     />
   );
 }
@@ -246,7 +247,8 @@ function CommandRow({
       command={shown}
       choice={shown.active ? 'checkbox' : 'none'}
       onSelect={() => {
-        void command.run();
+        // A failing command reports itself through the commands' onExecutionFailed.
+        void command.run().catch(() => {});
         item.select();
         onPicked();
       }}

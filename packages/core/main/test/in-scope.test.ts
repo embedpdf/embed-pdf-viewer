@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createCapabilityToken } from '../src/index';
 import { createKernel } from '../src/kernel';
 import { DocumentsToken, type AnyPlugin, type PluginContext } from '../src/types';
-import { bytesInput, immediateEngine, makeHandle, page, quietPrinter } from './helpers';
+import { bytesInput, immediateEngine, isFreed, makeHandle, page, quietPrinter } from './helpers';
 
 /**
  * Workspace plugins follow the document in scope: resolved for a document, a workspace
@@ -77,16 +77,28 @@ describe('a workspace plugin in a document scope', () => {
     await kernel.destroy();
   });
 
-  it('drops the view when the document closes, and builds a new one when it opens again', async () => {
+  it('keeps to its document before it opens, once it closes and when it opens again', async () => {
     const kernel = await twoDocuments();
-    const inA = kernel.capability(TargetToken, 'a');
-    await kernel.documents.close('a');
-    // A document the kernel doesn't know has no scope: the capability itself.
-    expect(kernel.capability(TargetToken, 'a')).toBe(kernel.capability(TargetToken));
-    await kernel.documents.open(bytesInput('a'));
-    const reopened = kernel.capability(TargetToken, 'a');
-    expect(reopened).not.toBe(inA);
-    expect(reopened.targetOf()).toBe('a');
+    const targetInScope = () => kernel.capability(TargetToken, 'c').targetOf();
+    expect(targetInScope()).toBe('c');
+    await kernel.documents.open(bytesInput('c'), { activate: false });
+    expect(targetInScope()).toBe('c');
+    await kernel.documents.close('c');
+    expect(targetInScope()).toBe('c');
+    expect(kernel.capability(TargetToken, 'c')).toBe(kernel.tryCapability(TargetToken, 'c'));
+    await kernel.documents.open(bytesInput('c'), { activate: false });
+    expect(targetInScope()).toBe('c');
+    expect(kernel.documents.getActiveId()).toBe('b');
+    await kernel.destroy();
+  });
+
+  it('goes once nobody holds it, whether its document is open, closed or never was', async () => {
+    const kernel = await twoDocuments();
+    await kernel.documents.close('b');
+    for (const id of ['a', 'b', 'never']) {
+      await isFreed(new WeakRef(kernel.capability(TargetToken, id)));
+      expect(kernel.capability(TargetToken, id).targetOf()).toBe(id);
+    }
     await kernel.destroy();
   });
 
@@ -127,6 +139,22 @@ describe('the documents capability in a document scope', () => {
   it('downloads the document in scope', async () => {
     const kernel = await twoDocuments();
     expect(await kernel.capability(DocumentsToken, 'a').download()).toEqual(new Uint8Array([0xa]));
+    expect(await kernel.documents.download()).toEqual(new Uint8Array([0xb]));
+    await kernel.destroy();
+  });
+
+  it('is empty and refuses once the document in scope closes, and never uses the active one', async () => {
+    const kernel = await twoDocuments();
+    await kernel.documents.close('a');
+    const inA = kernel.capability(DocumentsToken, 'a');
+    expect(inA.get()).toBeNull();
+    expect(inA.listPages()).toEqual([]);
+    expect(inA.canDownload()).toBe(false);
+    expect(inA.canPrint()).toBe(false);
+    for (const refused of [inA.download(), inA.save(), inA.print()]) {
+      await expect(refused).rejects.toMatchObject({ code: 'not-ready' });
+    }
+    expect(inA.list()).toHaveLength(1); // the registry itself still answers
     expect(await kernel.documents.download()).toEqual(new Uint8Array([0xb]));
     await kernel.destroy();
   });

@@ -25,15 +25,10 @@
  */
 import { panelCommandOf } from '@embedpdf/core-ui';
 import type { AnnotationRef, AnnotationToolInput } from '@embedpdf/react/annotation';
-import {
-  CommandsToken,
-  standardCommands,
-  type CommandDefinition,
-  type IconAccent,
-} from '@embedpdf/react/commands';
+import { CommandsToken, type CommandDefinition, type IconAccent } from '@embedpdf/react/commands';
 import { FormToken } from '@embedpdf/react/form';
 import { HistoryToken } from '@embedpdf/react/history';
-import { DocumentsToken } from '@embedpdf/react/runtime';
+import { DocumentsToken, PlatformToken } from '@embedpdf/react/runtime';
 import { StageToken, ZoomMode } from '@embedpdf/react/stage';
 import type { LayoutKind, SpreadMode } from '@embedpdf/react/stage';
 import { InteractionToken } from '@embedpdf/react/interaction';
@@ -48,7 +43,7 @@ import { SignatureToken } from '@embedpdf/react/signature';
 import { I18nToken } from '@embedpdf/react/i18n';
 import { RenderToken, SNAPSHOT_TOOL } from '@embedpdf/react/render';
 import type { PageRef } from '@embedpdf/react/runtime';
-import { copyImage, saveFile } from '@embedpdf/web';
+import { copyImage } from '@embedpdf/web';
 
 import type { Feature } from '../features';
 import { attachmentCommands } from './attachments';
@@ -114,11 +109,6 @@ const textSelection = (commandContext: Ctx) => commandContext.tryGet(SelectionTo
 const renderOf = (commandContext: Ctx) => commandContext.tryGet(RenderToken);
 /** The snapshot the snapshot tool holds: the snapshot strip's verbs show while there is one. */
 const snapshotOf = (commandContext: Ctx) => renderOf(commandContext)?.getSnapshot() ?? null;
-
-/** The standard download: the document with every change, saved under the document's name. */
-const standardDownload = standardCommands.find(
-  (command): command is CommandDefinition => 'id' in command && command.id === 'document:download',
-)!;
 
 /** A snapshot's file name: the document's name and the page's number, as a PNG (`Report p3.png`). */
 const snapshotFileName = (commandContext: Ctx, page: PageRef): string => {
@@ -576,15 +566,18 @@ export const defaultCommands: CommandDefinition[] = [
     categories: ['documents.download'],
     allowed: (commandContext) => commandContext.tryGet(DocumentsToken)?.canDownload() ?? true,
     notAllowedKey: 'commands.notAllowed.doc-download',
-    // The download runs the document's save actions itself (WillSave → read → DidSave)
-    // when the actions plugin is installed, so the WillSave changes are in the bytes.
-    run: (commandContext) => {
-      if (!commandContext.tryGet(DocumentsToken)) return;
-      Promise.resolve(standardDownload.run?.(commandContext)).catch((error: unknown) =>
-        console.warn('[embedpdf] download failed', error),
-      );
+    // With the app's `saveFile`, or as a download; the kernel runs the document's own save
+    // actions around it. A save that fails is a command that failed.
+    run: async (commandContext) => {
+      const { documentId, signal } = commandContext;
+      try {
+        await commandContext.tryGet(DocumentsToken)?.save(documentId ?? undefined, { signal });
+      } catch (error) {
+        console.warn('[embedpdf] download failed', error);
+        throw error;
+      }
     },
-    enabled: (commandContext) => commandContext.documentId != null,
+    enabled: (commandContext) => commandContext.tryGet(DocumentsToken)?.canDownload() ?? false,
   },
   {
     id: 'document:print',
@@ -596,7 +589,7 @@ export const defaultCommands: CommandDefinition[] = [
     notAllowedKey: 'commands.notAllowed.doc-print',
     // The dialog chooses the pages and prepares them; its Print button opens the browser's.
     modal: PRINT_DIALOG,
-    enabled: (commandContext) => commandContext.documentId != null,
+    enabled: (commandContext) => commandContext.tryGet(DocumentsToken)?.canPrint() ?? false,
   },
   // ── page settings (spread / scroll / rotate) ────────────────────────────
   spread('view:single-page', 'none', 'commands.spread.none', 'singlePage'),
@@ -1260,14 +1253,18 @@ export const defaultCommands: CommandDefinition[] = [
     icon: 'download',
     categories: ['snapshots'],
     visible: (commandContext) => snapshotOf(commandContext) != null,
-    run: (commandContext) => {
+    run: async (commandContext) => {
       const snapshot = snapshotOf(commandContext);
       if (!snapshot) return;
       const name = snapshotFileName(commandContext, snapshot.page);
-      snapshot.image
-        .then((image) => image.blob())
-        .then((blob) => saveFile(blob, name, 'image/png'))
-        .catch((error) => console.warn('[snippet-react] snapshot save failed', error));
+      try {
+        const blob = await (await snapshot.image).blob();
+        const file = new File([blob], name, { type: 'image/png' });
+        await commandContext.get(PlatformToken).saveFile(file, { kind: 'snapshot' });
+      } catch (error) {
+        console.warn('[embedpdf] snapshot save failed', error);
+        throw error;
+      }
     },
   },
   {

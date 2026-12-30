@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { saveFile, useDocuments, type PdfSaveMode } from '@embedpdf/svelte/runtime';
+  import { useDocuments, type PdfSaveMode } from '@embedpdf/svelte/runtime';
 
   const documents = useDocuments();
   let mode = $state<PdfSaveMode>('incremental');
@@ -22,10 +22,6 @@
       .catch(() => {}); // cancelled: the example went away
     return () => cancel.abort();
   });
-
-  async function download() {
-    saveFile(await documents.download(undefined, { mode }), 'welcome.pdf');
-  }
 </script>
 
 <div class="toolbar">
@@ -41,7 +37,12 @@
       Rewrite
     </button>
   </div>
-  <button type="button" class="download" disabled={!documents.canDownload()} onclick={download}>
+  <button
+    type="button"
+    class="download"
+    disabled={!documents.canDownload()}
+    onclick={() => documents.save(undefined, { mode })}
+  >
     Download
   </button>
   <output class="sizes">

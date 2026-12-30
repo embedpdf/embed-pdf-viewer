@@ -54,7 +54,7 @@ export class OutlineClient {
             this._options?.headers,
             mergeOnlyDefinedHeaders({
                 "X-Document-Password": documentPassword,
-                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.10",
+                "EmbedPDF-Version": requestOptions?.embedPdfVersion ?? "3.11",
             }),
             requestOptions?.headers,
         );

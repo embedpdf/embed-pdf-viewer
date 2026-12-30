@@ -8,13 +8,14 @@
  * `footer`, `tabs`, `empty`); the viewer's own components among them
  * (`<epdf-button>`, `<epdf-menu>`) are drawn by the viewer (./components).
  *
- * Nine keys follow their value while the viewer runs, from `.config`, their
+ * Ten keys follow their value while the viewer runs, from `.config`, their
  * own properties (`.src`, `.theme`, `.locale`, `.features`, `.disable`,
- * `.readOnly`, `.fetch`, `.sync`, `.appState`) or the attributes: `src` opens the
- * new document in place of the old one, `theme` swaps the token sheet and the
- * mode, `locale`, `features`, `disable` and `readOnly` reach their plugins, the
- * next download uses the new `fetch`, the next document that opens connects with
- * the new `sync`, and the commands read the new `appState`. A new `src` opens
+ * `.readOnly`, `.openUri`, `.fetch`, `.sync`, `.appState`) or the attributes:
+ * `src` opens the new document in place of the old one, `theme` swaps the token
+ * sheet and the mode, `locale`, `features`, `disable` and `readOnly` reach their
+ * plugins, the next link opens with the new `openUri`, the next download uses the
+ * new `fetch`, the next document that opens connects with the new `sync`, and
+ * the commands read the new `appState`. A new `src` opens
  * after the other changes made in the same task, in whichever order they were
  * made, so its document opens with the `sync` and the `fetch` set with it.
  * Changing any other key re-creates the viewer from scratch — documents and
@@ -31,7 +32,7 @@ import {
   type Viewer,
   type ViewerPluginsConfig,
 } from '@embedpdf/viewer-chrome';
-import { createSyncFollower, type HostFetch } from '@embedpdf/core';
+import { createAppFunctionsFollower, createSyncFollower } from '@embedpdf/core';
 import type { Engine, EngineFactory } from '@embedpdf/engine-core/runtime';
 import {
   changedConfigKeys,
@@ -183,6 +184,11 @@ const PROPERTIES = [
   'features',
   'disable',
   'readOnly',
+  'openUri',
+  'saveFile',
+  'pickFile',
+  'alert',
+  'printer',
   'fetch',
   'sync',
   'appState',
@@ -238,14 +244,11 @@ export class EmbedPdfViewerElement extends ElementBase {
   /** The ids of `src` documents still closing, which a new one must not take. */
   #closing = new Set<string>();
   /**
-   * How the viewer downloads a URL: the shown config's `fetch`, read at each download, so a new
-   * one needs no new viewer.
+   * The `openUri`, `saveFile`, `pickFile`, `alert`, `printer` and `fetch` the viewer gets for the
+   * config's: one of each, which calls the latest one given, so one written again at every render is
+   * no change to the viewer.
    */
-  #fetch: HostFetch = (url, init) => {
-    // A plain call: the browser's own `fetch` refuses any other `this`.
-    const download = this.#shown?.fetch ?? globalThis.fetch;
-    return download(url, init);
-  };
+  #followFunctions = createAppFunctionsFollower();
   /**
    * The `sync` the viewer gets for the config's: one connection per order, whose `connect` is
    * the latest one given, so a connection written again at every render is no change to the
@@ -317,6 +320,61 @@ export class EmbedPdfViewerElement extends ElementBase {
   }
   get readOnly(): ElementConfig['readOnly'] {
     return this.config.readOnly;
+  }
+
+  /**
+   * How a link in a document opens: your own function, in place of a new browser tab. The next
+   * link opens with a new one.
+   */
+  set openUri(openUri: ElementConfig['openUri']) {
+    this.#change({ openUri });
+  }
+  get openUri(): ElementConfig['openUri'] {
+    return this.config.openUri;
+  }
+
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. The next save
+   * uses a new one.
+   */
+  set saveFile(saveFile: ElementConfig['saveFile']) {
+    this.#change({ saveFile });
+  }
+  get saveFile(): ElementConfig['saveFile'] {
+    return this.config.saveFile;
+  }
+
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. The next file is asked for with a new one.
+   */
+  set pickFile(pickFile: ElementConfig['pickFile']) {
+    this.#change({ pickFile });
+  }
+  get pickFile(): ElementConfig['pickFile'] {
+    return this.config.pickFile;
+  }
+
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. The next message uses a new one.
+   */
+  set alert(alert: ElementConfig['alert']) {
+    this.#change({ alert });
+  }
+  get alert(): ElementConfig['alert'] {
+    return this.config.alert;
+  }
+
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. The next print uses
+   * a new one.
+   */
+  set printer(printer: ElementConfig['printer']) {
+    this.#change({ printer });
+  }
+  get printer(): ElementConfig['printer'] {
+    return this.config.printer;
   }
 
   /** How a document at a URL downloads: your own `fetch`. The next download uses a new one. */
@@ -406,14 +464,25 @@ export class EmbedPdfViewerElement extends ElementBase {
     }
     this.#shown = next;
     if (changed.includes('theme')) this.#adoptSheets(next.theme);
-    // `src` opens below, `#fetch` reads the new `fetch` at the next download, and a new
-    // connection of the same order is the same `sync` to the viewer.
-    const sync = this.#followSync(next.sync);
+    // `src` opens below. A new function of the app's in place of another, a new printer that can
+    // do the same, and a new connection of the same order, are the same ones to the viewer.
+    const followed = { ...this.#followFunctions(next), sync: this.#followSync(next.sync) };
     const shownAsItIs = (key: string) =>
-      key === 'src' || key === 'fetch' || (key === 'sync' && sync === this.#props!.sync);
+      key === 'src' ||
+      (key in followed &&
+        followed[key as keyof typeof followed] === this.#props![key as keyof typeof followed]);
     if (!changed.every(shownAsItIs)) {
       const { theme, locale, features, disable, readOnly, appState } = next;
-      this.#props = { ...this.#props!, theme, locale, features, disable, readOnly, sync, appState };
+      this.#props = {
+        ...this.#props!,
+        theme,
+        locale,
+        features,
+        disable,
+        readOnly,
+        ...followed,
+        appState,
+      };
       this.#root.render(createElement(FullViewer, this.#props));
     }
     if (changed.includes('src')) this.#showSrcSoon();
@@ -561,7 +630,12 @@ export class EmbedPdfViewerElement extends ElementBase {
       documents,
       engine: _engine,
       theme,
-      fetch: _fetch,
+      openUri,
+      saveFile,
+      pickFile,
+      alert,
+      printer,
+      fetch,
       sync,
       ...customization
     } = config;
@@ -575,7 +649,7 @@ export class EmbedPdfViewerElement extends ElementBase {
       initialDocuments:
         documents &&
         initialDocumentsOf(documents, sourceOf, (message) => console.warn(`[embedpdf] ${message}`)),
-      fetch: this.#fetch,
+      ...this.#followFunctions({ openUri, saveFile, pickFile, alert, printer, fetch }),
       sync: this.#followSync(sync),
       theme,
       themeTarget: this.#wrapper,

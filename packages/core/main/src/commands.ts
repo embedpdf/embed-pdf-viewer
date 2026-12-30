@@ -1,23 +1,32 @@
 /**
  * @embedpdf/core/commands — the commands of the documents capability:
- * download and print. Download hands the user a file, which is the browser's
- * part, so the list is made with it; each framework package has it ready as
- * `documentCommands`. Print goes through the kernel, which has the host's
- * printer. The i18n plugin has their labels.
+ * download and print. Both go through the kernel, which has the app's
+ * `saveFile` and `printer`, and the host's; each framework package has the
+ * list ready as `documentCommands`. The i18n plugin has their labels.
  */
 import type { CommandDefinition } from './command-types';
-import { DocumentsToken } from './types';
+import { DocumentsToken, type SaveOptions } from './types';
 
-/** What the document's commands need from the browser. */
+/** What the document's commands may do in a way of their own. */
 export interface DocumentCommandsPlatform {
-  /** Give the user the bytes as a file download, of the given content type. */
-  saveFile(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
+  /**
+   * Give the user the bytes as a file, of the given content type, in place of the viewer's
+   * `saveFile`. Left out, the document is saved as the viewer saves any file.
+   */
+  saveFile?(bytes: Uint8Array | Blob, fileName: string, contentType: string): void;
 }
 
-/** The document's commands: `document:download` and `document:print`, with the browser's part from `platform`. */
+/** The document's commands: `document:download` and `document:print`. */
 export function createDocumentCommands(
-  platform: DocumentCommandsPlatform,
+  platform: DocumentCommandsPlatform = {},
 ): readonly CommandDefinition[] {
+  /** The list's own way to save, for each save it does; none is the viewer's. */
+  const saving: Pick<SaveOptions, 'saveFile'> = platform.saveFile
+    ? {
+        saveFile: async (file) =>
+          platform.saveFile!(new Uint8Array(await file.arrayBuffer()), file.name, file.type),
+      }
+    : {};
   return [
     {
       id: 'document:download',
@@ -30,11 +39,12 @@ export function createDocumentCommands(
       notAllowedKey: 'commands.notAllowed.doc-download',
       run: async (context) => {
         const documents = context.get(DocumentsToken);
-        const id = context.documentId ?? undefined;
-        const bytes = await documents.download(id, { signal: context.signal });
-        platform.saveFile(bytes, fileNameOf(documents.get(id)?.name), 'application/pdf');
+        await documents.save(context.documentId ?? undefined, {
+          signal: context.signal,
+          ...saving,
+        });
       },
-      enabled: (context) => context.documentId !== null,
+      enabled: (context) => context.tryGet(DocumentsToken)?.canDownload() ?? false,
     },
     {
       id: 'document:print',
@@ -51,13 +61,7 @@ export function createDocumentCommands(
         const documents = context.get(DocumentsToken);
         await documents.print(context.documentId ?? undefined, { signal: context.signal });
       },
-      enabled: (context) => context.documentId !== null,
+      enabled: (context) => context.tryGet(DocumentsToken)?.canPrint() ?? false,
     },
   ];
-}
-
-/** The download's file name: the document's name, ending in `.pdf`. */
-function fileNameOf(name: string | undefined): string {
-  if (!name) return 'document.pdf';
-  return /\.pdf$/i.test(name) ? name : `${name}.pdf`;
 }

@@ -7,7 +7,7 @@ name: Bundler matrix
 # runs the same probe in each, and prints the truth table. The run fails
 # when a row does not build or boot, makes an off-origin request or violates
 # the policy; the one row that cannot boot says so in its matrix.json entry
-# (`failsByDesign`). Heavy (twelve production builds, a browser), so it runs
+# (`failsByDesign`). Heavy (fourteen production builds, a browser), so it runs
 # nightly and on demand, not on every push. Beside it, the docs' examples are
 # drawn in Firefox under the same policy (tooling/docs-samples).
 
@@ -41,9 +41,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Test the runner's own parts
         run: pnpm --filter @embedpdf/bundler-matrix test
-      # Only the WebAssembly runs in a browser, so this waits for no native build.
-      - name: Fetch engine runtime payload
-        run: pnpm --filter @embedpdf/engine-runtime fetch:payload wasm32
+      # The WebAssembly runs in the browser. The Next 16 rows need the native package in place
+      # too: Next's server build follows the engine to it (tooling/bundler-matrix/README.md).
+      - name: Fetch engine runtime payloads
+        run: pnpm --filter @embedpdf/engine-runtime fetch:payload wasm32 linux-x64
         env:
           EPDF_PAYLOAD_WAIT_MINUTES: '30'
       - name: Build the engine, the default stamps and the viewer

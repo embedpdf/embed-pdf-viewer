@@ -163,8 +163,9 @@ const normalized = computed(() => normalizeBar(props.bar));
 
 const resolve = (id: string): ResolvedCommand | null =>
   commands.resolveCommand(id, documentId.value ?? undefined);
+// A failing command reports itself through the commands' onExecutionFailed.
 const execute = (id: string): void =>
-  void commands.execute(id, { documentId: documentId.value ?? undefined });
+  void commands.execute(id, { documentId: documentId.value ?? undefined }).catch(() => {});
 
 // Command state is derived on read, so this runs again on every kernel change: labels, `active`
 // and `visible` (and with them the measurement layer) stay live. A toolbar is a few dozen items,

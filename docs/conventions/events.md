@@ -216,4 +216,5 @@ A subscriber that cares about the new content reads it through the getters.
 
 The kernel's own document lifecycle events live on the documents capability
 (`DocumentsToken`): `onOpened`, `onOpenFailed`, `onLocked`, `onClosed`,
-`onActiveChanged`, `onPagesChanged` and `onUnsavedChangesChanged`.
+`onIdChanged`, `onActiveChanged`, `onPagesChanged` and
+`onUnsavedChangesChanged`.

@@ -81,6 +81,6 @@ export function createStageController(ctx: PluginContext<StageModel>, config: St
 
   return {
     api,
-    connect: () => connectStage(ctx, api),
+    connect: () => connectStage(ctx, api, services.placement),
   };
 }

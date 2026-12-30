@@ -9,8 +9,8 @@
  * that awaits its engine call already sees its own write in the mirror.
  *
  * What the user sees is `view()`: the mirror's value with this session's
- * pending changes (changes.ts) replayed on top, op by op, through the spec's
- * `predict`. A change leaves the view once the mirror holds its answer: when
+ * pending changes (changes.ts) replayed on top through the spec's `predict`
+ * or `predictAll`. A change leaves the view once the mirror holds its answer: when
  * the last of its events folded (even before the answer itself arrives), or,
  * when a fold asked to read again, once that read (or a later full load)
  * lands. Until then such a change is drawn in the place of its event: the
@@ -109,9 +109,15 @@ export interface MirrorSpec<V> {
    * Apply one op of a change this session staged and the engine hasn't
    * answered, as the engine will: the same rules, and absolute, so an op the
    * value already holds changes nothing. Pure. Return `value` itself for an op
-   * it doesn't concern. Without it, `view()` is `get()`.
+   * it doesn't concern. Without either predictor, `view()` is `get()`.
    */
   predict?(value: V, op: PredictedOp): V;
+  /**
+   * Apply all visible ops in staging order in one pass. Takes precedence over
+   * `predict` and must produce the same value as applying each op in turn.
+   * The input and every previously returned value remain immutable.
+   */
+  predictAll?(value: V, ops: readonly PredictedOp[]): V;
   /**
    * Read some pages and return how to merge them into the value. Required
    * when `fold` asks for a page-scoped reload; without it such a request
@@ -133,7 +139,7 @@ export interface MirrorSpec<V> {
 export interface Mirror<V> {
   /** What the engine confirmed. */
   get(): V;
-  /** What the user sees: `get()` with this session's pending changes on top (`predict`). */
+  /** What the user sees: `get()` with this session's pending changes on top. */
   view(): V;
   /** `idle` until the first load starts; stays `ready` while a reload runs. */
   getStatus(): ResourceStatus;
@@ -176,6 +182,8 @@ interface MirrorCell<V> {
 /** A value that is drawn, which may itself be null or undefined. */
 interface Drawn<V> {
   readonly value: V;
+  /** The change drawn last, until another event folds or a read lands. */
+  readonly change?: QueuedChange;
 }
 
 /** The pages to read next, each once, and the changes kept until that read lands. */
@@ -250,12 +258,18 @@ export function showingWith(
 export function replay<V>(
   value: V,
   changes: readonly QueuedChange[],
-  predict: (value: V, op: PredictedOp) => V,
+  predict: MirrorSpec<V>['predict'],
   report: (error: unknown) => void,
+  predictAll?: MirrorSpec<V>['predictAll'],
 ): V {
   const ordered = [...changes].sort((left, right) => left.seq - right.seq);
   let next = value;
   try {
+    if (predictAll) {
+      const ops = ordered.flatMap((change) => change.shows);
+      return ops.length ? predictAll(value, ops) : value;
+    }
+    if (!predict) return value;
     for (const change of ordered) for (const op of change.shows) next = predict(next, op);
   } catch (error) {
     report(error);
@@ -313,6 +327,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
    */
   const kept = new Map<string, { change: QueuedChange; after: number }>();
   let keptVersion = 0;
+  const predicts = !!(spec.predict || spec.predictAll);
   const folded = createFoldedChanges(env.changes);
   /** What the view doesn't replay: the value holds it, or it is drawn in its place. */
   const held = { has: (opId: string) => folded.has(opId) || waiting.has(opId) };
@@ -320,7 +335,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
   /** The change of this session an event belongs to, also once it was answered and left the queue. */
   const changeOf = (event: DocumentEvent): QueuedChange | undefined => {
     const opId = changeIdOf(event);
-    if (opId === null || !spec.predict) return undefined;
+    if (opId === null || !predicts) return undefined;
     return env.changes.find(opId) ?? waiting.get(opId)?.change ?? kept.get(opId)?.change;
   };
 
@@ -341,9 +356,15 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     env.notify();
   };
 
-  /** `from` with what a waiting change shows. */
-  const drawOver = (from: V, change: QueuedChange): V =>
-    replay(from, [change], spec.predict!, env.report);
+  /** Several consecutive events can ask for reads for the same change. Draw it once. */
+  const drawOver = (previous: Drawn<V> | null, base: V, change: QueuedChange): Drawn<V> => {
+    if (previous?.change === change) return previous;
+    const from = previous ? previous.value : base;
+    return {
+      value: replay(from, [change], spec.predict, env.report, spec.predictAll),
+      change,
+    };
+  };
 
   /** An event folded over what is drawn. One that can't be folded there leaves it as it is. */
   const foldDrawn = (from: V, event: DocumentEvent): V => {
@@ -355,27 +376,40 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
     }
   };
 
-  let viewMemo: { from: V; version: number; kept: number; view: V } | null = null;
+  let viewMemo: {
+    from: V;
+    version: number;
+    kept: number;
+    shown: readonly Pick<QueuedChange, 'seq' | 'shows'>[];
+    view: V;
+  } | null = null;
   const view = (): V => {
     const value = cell.read().value;
-    if (!spec.predict) return value;
+    if (!predicts) return value;
     const from = drawn ? drawn.value : value;
     const version = env.changes.version();
-    if (
-      viewMemo &&
-      viewMemo.from === from &&
-      viewMemo.version === version &&
-      viewMemo.kept === keptVersion
-    ) {
-      return viewMemo.view;
+    const cached = viewMemo?.from === from ? viewMemo : null;
+    if (cached && cached.version === version && cached.kept === keptVersion) {
+      return cached.view;
     }
-    const next = replay(
-      from,
-      showingWith(env.changes, kept.values(), held),
-      spec.predict,
-      env.report,
-    );
-    viewMemo = { from, version, kept: keptVersion, view: next };
+    const changes = showingWith(env.changes, kept.values(), held);
+    // An answer can leave the queue after its last event already took it out
+    // of this view. A hold, in contrast, can replace its ops in the same entry.
+    if (
+      cached &&
+      cached.shown.length === changes.length &&
+      changes.every(
+        ({ seq, shows }, index) =>
+          cached.shown[index]!.seq === seq && cached.shown[index]!.shows === shows,
+      )
+    ) {
+      cached.version = version;
+      cached.kept = keptVersion;
+      return cached.view;
+    }
+    const next = replay(from, changes, spec.predict, env.report, spec.predictAll);
+    const shown = changes.map(({ seq, shows }) => ({ seq, shows }));
+    viewMemo = { from, version, kept: keptVersion, shown, view: next };
     return next;
   };
 
@@ -472,7 +506,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
         const change = readFor(result, event);
         if (!change) continue;
         waitingOn.add(change.opId);
-        nextDrawn = { value: drawOver(nextDrawn ? nextDrawn.value : next, change) };
+        nextDrawn = drawOver(nextDrawn, next, change);
         continue;
       }
       next = result;
@@ -502,12 +536,12 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
       if (spec.onDemand && !started) return;
       const change = readFor(result, event);
       if (!change) return;
-      drawn = { value: drawOver(drawn ? drawn.value : cell.read().value, change) };
+      drawn = drawOver(drawn, cell.read().value, change);
       keptVersion += 1;
       env.notify();
       return;
     }
-    if (spec.predict && folded.add(event)) keptVersion += 1;
+    if (predicts && folded.add(event)) keptVersion += 1;
     // What is drawn takes the event too, before anything is told the value changed.
     let redrawn = false;
     if (drawn) {

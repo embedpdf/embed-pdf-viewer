@@ -327,19 +327,23 @@ reading-progress bar, `useScrollMetrics()` gives you `scrollTop`, `scrollHeight`
 
 ## Jump to an exact spot
 
-Give `reveal()` a rectangle and it becomes your "go to this search result" call:
+Give `reveal()` a box on a page to bring that spot into view. Use it when something in your app
+points into the document, such as a comment in a sidebar or the source of a fact:
 
 ```ts
-stage.reveal(hit.page, {
-  rect: hit.bounds, // a box in page coordinates
-  zoom: 'fit-width', // zoom so the box spans the view, or 'keep'
-  align: { y: 0.35 }, // about a third from the top, like a browser's find bar
+stage.reveal(source.page, {
+  rect: source.rect, // a box in page coordinates
+  zoom: 'fit-width', // zoom so the box spans the view
+  align: { y: 'center' }, // the middle, or a fraction like 0.35
 });
 ```
 
-Search results, comments and bookmarks all come down to this one call.
+Here each button is a fact from the document, and goes to the passage it comes from:
 
 <Example name="stage/reveal" />
+
+`zoom: 'fit'` makes sure a tall box fits too. For something small, like the word a search found, use
+`zoom: 'keep'`: the view moves there and the reader's zoom stays as it is.
 
 ## Follow a destination
 
@@ -364,6 +368,10 @@ stage.goToDestination({ kind: 'xyz', page: pages[4].ref, x: 72, y: 100, zoom: 2 
 
 Any of `x`, `y` and `zoom` can be `null` or left out: the view keeps what it has on that axis.
 
+Here's a table of contents that uses four of them. Each button shows its `kind`:
+
+<Example name="stage/destination" />
+
 `getCurrentDestination()` goes the other way: where the view is now, as a destination. It names
 the page reaching past the top of the view and the spot `goToDestination()` would put at the
 top-left, with `zoom: null`, so going back keeps the reader's zoom. It's what a new
@@ -373,8 +381,6 @@ top-left, with `zoom: null`, so going back keeps the reader's zoom. It's what a 
 const here = stage.getCurrentDestination(); // { kind: 'xyz', page, x, y, zoom: null }, or null
 stage.goToDestination(here!); // the view doesn't move
 ```
-
-<Example name="stage/destination" />
 
 ## Make it feel right
 

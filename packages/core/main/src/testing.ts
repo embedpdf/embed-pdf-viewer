@@ -54,8 +54,16 @@ import { createSerialQueue, type SerialQueue } from './serial-queue';
 import { cancellable } from './cancellable';
 import type { CommandContext } from './command-types';
 import { findPage, pageOf } from './page-of';
-import { runWrapped, type DownloadWrap, type PrintWrap } from './context';
+import {
+  readWrapped,
+  runSaveFollowUps,
+  runWrapped,
+  type DownloadWrap,
+  type PrintWrap,
+  type SaveFollowUp,
+} from './context';
 import { fieldPermissionDenied, permissionDenied, sessionAllows } from './permissions';
+import { PlatformToken, type PlatformCapability } from './platform';
 import { createSettingsStore, type NoSettings, type SettingsDeclaration } from './settings';
 import { settle, type SettleFlush } from './settle';
 import { createStore } from './store';
@@ -99,8 +107,9 @@ export interface TestContextOptions<S, T extends object = NoSettings> {
   /** Their label sections (`DocumentMeta.pageLabels`); none when left out. */
   readonly pageLabels?: readonly PageLabelSection[];
   readonly documentId?: string;
-  /** Capabilities `get`/`tryGet` resolve, by token. `DocumentsToken` defaults to a
-   *  registry holding this one document. */
+  /** Capabilities `get`/`tryGet` resolve, by token. `DocumentsToken` defaults to a registry
+   *  holding this one document, and `PlatformToken` to a platform that takes the addresses a
+   *  browser opens and opens nothing. */
   readonly capabilities?: ReadonlyArray<readonly [CapabilityToken<unknown>, unknown]>;
   /** The document handle members the test exercises (`security`, `page`, `events`, …),
    *  or a real engine document; `null` for a workspace plugin with no document. */
@@ -131,6 +140,14 @@ export interface TestContext<S, T extends object = NoSettings> extends PluginCon
    * `aroundDownload` wrap, the first registered outermost.
    */
   download(read: () => Promise<Uint8Array>): Promise<Uint8Array>;
+  /**
+   * What `documents.save()` does after settling: `read` the file inside every `aroundDownload`
+   * wrap, give the bytes to `saveFile`, and when that worked run every `afterSave`.
+   */
+  save(
+    read: () => Promise<Uint8Array>,
+    saveFile: (bytes: Uint8Array) => Promise<void>,
+  ): Promise<void>;
   /**
    * What a print does around the print dialog: `print` inside every `aroundPrint` wrap, the
    * first registered outermost.
@@ -218,17 +235,32 @@ function testDocuments(metaOf: () => DocumentMeta): DocumentsCapability {
     swap: unsupported('swap'),
     download: unsupported('download'),
     downloadLayer: unsupported('downloadLayer'),
+    save: unsupported('save'),
     preparePrint: unsupported('preparePrint'),
     print: unsupported('print'),
     onOpened: never,
     onOpenFailed: never,
     onLocked: never,
     onClosed: never,
+    onIdChanged: never,
     onActiveChanged: never,
     onPagesChanged: never,
     onUnsavedChangesChanged: never,
   } satisfies DocumentsCapability;
 }
+
+/**
+ * A platform that takes the addresses a browser opens, as they are written, opens nothing, keeps no
+ * file, picks none and shows no message.
+ */
+const testPlatform: PlatformCapability = {
+  addressOf: (uri) => (/^(https?|mailto|tel):/i.test(uri) ? uri : null),
+  openUri: (uri) => testPlatform.addressOf(uri) !== null,
+  saveFile: async () => ({ status: 'saved' }),
+  pickFile: async () => null,
+  alert: () => {},
+  isReplaced: () => false,
+};
 
 /**
  * A command context over stand-in capabilities, for the tests of a plugin's
@@ -269,6 +301,8 @@ export function createTestContext<S = void, T extends object = NoSettings>(
   const lifetime = new AbortController();
   const settleFlushes = new Set<SettleFlush>();
   const downloadWraps: DownloadWrap[] = [];
+  const saveFollowUps: SaveFollowUp[] = [];
+  let handingOver = false;
   const printWraps: PrintWrap[] = [];
   const pages = (options.pages ?? []).map(layoutOf);
   const capabilities = new Map<CapabilityToken<unknown>, unknown>(options.capabilities ?? []);
@@ -373,6 +407,9 @@ export function createTestContext<S = void, T extends object = NoSettings>(
       testDocuments(() => meta),
     );
   }
+  if (!capabilities.has(PlatformToken as CapabilityToken<unknown>)) {
+    capabilities.set(PlatformToken as CapabilityToken<unknown>, testPlatform);
+  }
   const notFound = (ref: PageRef) =>
     new PluginError('not-found', id, `page ${ref.objectNumber} is not in this document`);
   const resolve = <T>(token: CapabilityToken<T>): T | null =>
@@ -460,6 +497,13 @@ export function createTestContext<S = void, T extends object = NoSettings>(
       cleanups.push(() => {
         const index = downloadWraps.indexOf(wrap);
         if (index >= 0) downloadWraps.splice(index, 1);
+      });
+    },
+    afterSave: (run) => {
+      saveFollowUps.push(run);
+      cleanups.push(() => {
+        const index = saveFollowUps.indexOf(run);
+        if (index >= 0) saveFollowUps.splice(index, 1);
       });
     },
     aroundPrint: (wrap) => {
@@ -550,7 +594,14 @@ export function createTestContext<S = void, T extends object = NoSettings>(
       bursts.last(event);
     },
     settle: (signal) => settle(settleFlushes, [signal, lifetime.signal], report),
-    download: (read) => runWrapped(downloadWraps, read),
+    // A read while the file is being saved is part of that save, as in the kernel.
+    download: (read) => readWrapped(downloadWraps, read, handingOver),
+    save: async (read, saveFile) => {
+      const bytes = await readWrapped(downloadWraps, read, true);
+      handingOver = true;
+      await saveFile(bytes).finally(() => (handingOver = false));
+      await runSaveFollowUps(saveFollowUps, lifetime.signal, report);
+    },
     print: (print) => runWrapped(printWraps, print),
     destroy: async () => {
       lifetime.abort();

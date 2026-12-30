@@ -10,7 +10,7 @@
   // Websites open only on a click, as the page's example registers it.
   const plugins = [
     actionsPlugin({
-      policy: { uri: { user: 'adapter', hover: 'block', lifecycle: 'block' } },
+      policy: { uri: { user: 'allow', hover: 'block', lifecycle: 'block' } },
     }),
   ];
 
@@ -22,11 +22,24 @@
   // [!/doc-source]
 </script>
 
-<Viewer {engine} {plugins} initialDocuments={[{ source: links }]}>
+<script lang="ts">
+  let log = $state<string[]>([]);
+  const note = (line: string) => {
+    log = [line, ...log].slice(0, 6);
+  };
+</script>
+
+<!-- Instead of opening a tab, `openUri` notes the website. -->
+<Viewer
+  {engine}
+  {plugins}
+  initialDocuments={[{ source: links }]}
+  openUri={(uri) => note(`Your openUri got ${uri}`)}
+>
   <DocumentGate>
     {#snippet fallback()}
       <p class="loading">Loading…</p>
     {/snippet}
-    <WebsiteRules />
+    <WebsiteRules {log} {note} />
   </DocumentGate>
 </Viewer>

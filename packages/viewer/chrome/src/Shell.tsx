@@ -26,8 +26,7 @@
  * doesn't exist without a document.
  */
 import { tabsOf } from '@embedpdf/core-ui';
-import { useActionsUiAdapter } from '@embedpdf/react/actions';
-import { AnnotationLayer, useFilePickerProvider } from '@embedpdf/react/annotation';
+import { AnnotationLayer } from '@embedpdf/react/annotation';
 import { useCommandShortcuts } from '@embedpdf/react/commands';
 import { FormLayer } from '@embedpdf/react/form';
 import { useT } from '@embedpdf/react/i18n';
@@ -195,15 +194,6 @@ export function Shell({ components }: { components?: PlacedComponents }) {
   // keeps its own.
   const root = useRef<HTMLDivElement>(null);
   useCommandShortcuts({ target: root, onRefused: refusals.onShortcutRefused });
-  // Click-then-pick tools (stamp, file attachment) → click a page → file dialog
-  // opens → the file lands where you clicked. One line: the default provider is
-  // the built-in file picker honouring each tool's `accept` filter (swap it for
-  // a custom picker, or pass null to disable). The plugin stays DOM-free.
-  useFilePickerProvider();
-  // The one UI port for the action engine and every script-produced effect:
-  // sanitized URI opens, Named `Print`, script alerts (boot/lifecycle nags
-  // suppressed by default), and script page navigation.
-  useActionsUiAdapter();
 
   // Regions render as named <slot> sockets with the built-ins as fallback —
   // light-DOM children of <embedpdf-viewer> replace them; in plain light DOM a

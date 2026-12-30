@@ -2,7 +2,9 @@
  * `<epdf-link-layer>`: the links on one page, as real anchors. A website link gets an `href`
  * (so middle-click, "copy link" and the status bar work), every link can be reached with Tab
  * and followed with Enter, and a click or a key follows it through the plugin's `activate()`,
- * so every way of following a link fires `activated$`.
+ * so every way of following a link fires `activated$`. When the app opens links itself
+ * (`provideEmbedPdf({ openUri })`), no anchor has an `href`, so every way of following one
+ * reaches the app's function.
  *
  * The layer steps aside while the active tool doesn't navigate links (an annotation tool owns
  * them then); while a tool can edit annotations, a link that belongs to another annotation
@@ -36,7 +38,7 @@ import {
   TemplateRef,
   untracked,
 } from '@angular/core';
-import type { CapabilityToken } from '@embedpdf/core';
+import { PlatformToken, type CapabilityToken } from '@embedpdf/core';
 import { StageToken, type StageCapability } from '@embedpdf/plugin-stage/contract';
 import { ActionsToken, createHoverPump } from '@embedpdf/plugin-actions/contract';
 import { InteractionToken as InteractionHostToken } from '@embedpdf/plugin-interaction/contract/host';
@@ -174,14 +176,23 @@ export class EpdfLinkLayer {
   private readonly links = this.link.select((link) => link.listLinks(this.page.ref), NO_LINKS);
   /** Whether the active tool follows links: the layer draws nothing otherwise. */
   private readonly engaged = this.link.select((link) => link.isNavigationEngaged(), false);
+  /** The config's own `openUri` opens links: no anchor has an `href` then. */
+  private readonly appOpensLinks = this.bindTo(PlatformToken).select(
+    (platform) => platform.isReplaced('openUri'),
+    false,
+  );
 
-  /** Each link's anchor: its box, its label, and a native `href` only for a website with nothing chained after it. */
+  /**
+   * Each link's anchor: its box, its label, and a native `href` only for a website the browser
+   * opens, with nothing chained after it.
+   */
   protected readonly items = computed((): readonly LinkAnchor<Link>[] => {
     const link = this.link.capability();
     if (!link || !this.engaged()) return [];
     const transform = this.page.transform();
+    const appOpensLinks = this.appOpensLinks();
     return navigableLinksOf(this.links(), this.editing()).map((item) =>
-      linkAnchorOf(item, transform, (each) => link.getLabel(each)),
+      linkAnchorOf(item, transform, (each) => link.getLabel(each), { appOpensLinks }),
     );
   });
 
@@ -192,7 +203,7 @@ export class EpdfLinkLayer {
   });
 
   constructor() {
-    registerWebsiteOpener(this.link.capability);
+    registerWebsiteOpener(this.link);
     // Read the page's links as soon as the page is shown.
     effect(() => {
       const link = this.link.capability();
@@ -204,8 +215,8 @@ export class EpdfLinkLayer {
   protected follow(event: MouseEvent, item: LinkAnchor<Link>): void {
     // A click with a modifier on a real href stays the browser's: a background tab, a window.
     if (item.href && isModifiedClick(event)) return;
-    // Every other click follows the link through the plugin, which opens a website through
-    // this package's opener.
+    // Every other click follows the link through the plugin, which opens a website the app's
+    // way or in a new tab.
     event.preventDefault();
     this.activate(item.link);
   }

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Viewer,
   DocumentGate,
-  saveFile,
   useDocument,
   useDocuments,
   usePageList,
@@ -110,11 +109,7 @@ function Controls() {
           </button>
         )}
         {documents.canDownload() && (
-          <button
-            type="button"
-            className="button"
-            onClick={async () => saveFile(await documents.download(), 'welcome.pdf')}
-          >
+          <button type="button" className="button" onClick={() => documents.save()}>
             Download
           </button>
         )}

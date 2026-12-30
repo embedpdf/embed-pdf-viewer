@@ -1,4 +1,11 @@
+import { PlatformToken } from './platform';
 import { DocumentsToken, type AnyPlugin, type CapabilityToken, type PluginScope } from './types';
+
+/**
+ * The capabilities every kernel provides itself, for the workspace and in every document's scope.
+ * A plugin may resolve them without declaring them, and declare them without a plugin for them.
+ */
+export const BUILT_IN_TOKENS: readonly CapabilityToken<unknown>[] = [DocumentsToken, PlatformToken];
 
 /**
  * The result of analysing a plugin list: a dependency-ordered list, plus lookups
@@ -27,9 +34,9 @@ export interface PluginPlan {
 export function planPlugins(plugins: readonly AnyPlugin[]): PluginPlan {
   const byId = new Map<string, AnyPlugin>();
   const providerByToken = new Map<CapabilityToken<unknown>, AnyPlugin>();
-  const scopeByToken = new Map<CapabilityToken<unknown>, PluginScope>([
-    [DocumentsToken, 'workspace'],
-  ]);
+  const scopeByToken = new Map<CapabilityToken<unknown>, PluginScope>(
+    BUILT_IN_TOKENS.map((token) => [token, 'workspace']),
+  );
 
   for (const plugin of plugins) {
     const prior = byId.get(plugin.id);
@@ -55,8 +62,8 @@ export function planPlugins(plugins: readonly AnyPlugin[]): PluginPlan {
 
   for (const plugin of plugins) {
     for (const required of plugin.requires ?? []) {
-      // every required token must be provided (the documents token is always available)
-      if (required !== DocumentsToken && !providerByToken.has(required)) {
+      // every required token must be provided, by the kernel or by a plugin
+      if (!BUILT_IN_TOKENS.includes(required) && !providerByToken.has(required)) {
         // The error carries its own fix: tokens author the remedy (hint), so a
         // forgotten dependency is a ten-second paste, not an investigation.
         throw new Error(

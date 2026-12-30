@@ -169,7 +169,8 @@ export const eventOf = (trigger: ActionTrigger): ActionTriggerEvent => {
 };
 
 /** The one origin mapping, derived by the dispatcher and never claimed by a
- *  caller: a feed cannot launder a hover into a user gesture. */
+ *  caller: a feed cannot launder a hover into a user gesture. A sibling plugin can only take
+ *  the user out of one, when a script caused it (the host lens's `dispatch`). */
 export const triggerOriginOf = (trigger: ActionTrigger): ActionOrigin => {
   switch (trigger.type) {
     case 'activate':
@@ -216,7 +217,7 @@ export interface ActionDiagnostic {
     | 'trigger-failed' // resolution threw — dispatch() never rejects
     | 'cascade-budget' // programmatic page-lifecycle rounds exceeded the cap
     | 'open-sequence-replayed' // a second document-open trigger arrived
-    | 'no-submit-sink' // no handler installed and the document has no home
+    | 'no-submit-sink' // nobody listens to the form's `onSubmitted`, no handler, no home
     | 'no-submit-resolver' // no form plugin registered a dataset resolver
     | 'submit-payload-unavailable' // older-runtime extraction: node stays inert
     | 'submit-entry-unsupported' // an explicitly included entry has no representable value
@@ -259,8 +260,12 @@ export interface ActionStepResult {
 export interface ActionTriggerResult {
   /** `'cancelled'`: the caller's signal fired before or while the trigger ran. */
   readonly status: 'executed' | 'partial' | 'inert' | 'refused' | 'cancelled';
+  /**
+   * One per tree that ran. The document's start-up scripts run together and have none: what
+   * became of them is in `status`, and why in `diagnostics`.
+   */
   readonly steps: ActionStepResult[];
-  /** Trigger-level diagnostics (disabled family, resolution failure);
+  /** Trigger-level diagnostics (disabled family, resolution failure, start-up scripts);
    *  per-node diagnostics live inside each step's `result`. */
   readonly diagnostics: ActionDiagnostic[];
 }
@@ -305,29 +310,55 @@ export interface ScriptFailedEvent {
 
 // ── policy ─────────────────────────────────────────────────────────────────
 
-/** The decision per type and origin. `allow` executes; `adapter` routes
- *  through the type's port (the UI adapter; for `submit-form`, the sink
- *  chain: embedder handler → the document's home → blocked); `report`
- *  records a blocked node without executing; `block` refuses. The `launch`,
- *  `goto-remote`, `goto-embedded` and media types are fixed `'never'` and
- *  not configurable. */
+/**
+ * What a rule decides. `'allow'` lets it happen: the viewer goes to the page, prints, shows the
+ * message, opens the website, or gives the form's `onSubmitted` the answers. `'report'` stops it
+ * and says so in `onDiagnosticReported`. `'block'` stops it quietly. `'adapter'` means the same
+ * as `'allow'` and goes in 4.0: write `'allow'`.
+ */
 export type ActionPolicyDecision = 'allow' | 'adapter' | 'report' | 'block';
 export type ActionPolicyRow = Readonly<Record<ActionOrigin, ActionPolicyDecision>>;
 
+/**
+ * The rules, one row per kind of thing a document can do, each with a decision per origin.
+ *
+ * What a document asks of the viewer (`goto`, `print`, `submit-form`, `alert`) follows its row
+ * whoever asks: an action of the document or one of its scripts. What a script changes in the
+ * document itself, such as a field it resets or hides, belongs to running the script and follows
+ * `javascript`, so a script's changes happen together or not at all.
+ *
+ * Starting a program, opening another file and playing media never happen, and a script never
+ * opens a website; no rule changes that.
+ */
 export interface ActionPolicy {
+  /**
+   * Going to a page or a destination, also from a script: `this.pageNum = n`, or a
+   * `field.setFocus()` on a field that isn't in view.
+   */
   readonly goto: ActionPolicyRow;
+  /** The next, previous, first and last page. */
   readonly named: ActionPolicyRow;
+  /** Showing or hiding form fields and annotations. */
   readonly hide: ActionPolicyRow;
   readonly 'reset-form': ActionPolicyRow;
+  /**
+   * Running a script of the document. `lifecycle` includes its start-up scripts: stopped, they
+   * change nothing and ask for nothing, and other scripts can still use the functions they
+   * define. The scripts that check, calculate and format form fields run whatever this says, or
+   * a form would show wrong totals; `javascript.enabled` turns those off with the rest.
+   */
   readonly javascript: ActionPolicyRow;
+  /** Opening a website. */
   readonly uri: ActionPolicyRow;
-  /** The Named `Print` verb, owned by policy and the UI adapter, never the
-   *  stage. (An Acrobat-compatible extension: ISO 32000-2 Table 215 defines
-   *  only the four page verbs; an unrecognized name "shall take no action".) */
+  /**
+   * Printing the document: the Named `Print` action and a script's `print()`. (ISO 32000-2
+   * Table 215 defines only the four page verbs; `Print` is how Acrobat extends them.)
+   */
   readonly print: ActionPolicyRow;
-  /** SubmitForm: `'adapter'` routes through the sink chain. Default: user
-   *  origin only; hover and lifecycle submits stay blocked. */
+  /** Submitting the form: the SubmitForm action and a script's `submitForm()`. */
   readonly 'submit-form': ActionPolicyRow;
+  /** Showing a script's message (`app.alert()`). */
+  readonly alert: ActionPolicyRow;
 }
 
 /** Who scripts think the user is: fields over the document's user, or a function that returns them. */
@@ -352,12 +383,12 @@ export interface ActionsSettings {
     readonly annotation: boolean;
   };
   /**
-   * When the document's opening actions run (the open destination, then the
-   * catalog /OpenAction, then the first page's /O). `'auto'` runs them once
-   * at the first sign of a person: a UI adapter installing, or a first
-   * click; the first page's /O then comes from the Stage's page report.
-   * `'headless'` runs them as the document opens, for an app without a
-   * Stage; `'off'` never runs them.
+   * When the document's opening actions run (the page it opens on, its
+   * start-up scripts, the catalog /OpenAction, then the first page's /O).
+   * `'auto'` runs them once, when the Stage first shows a page of the
+   * document; without a Stage, at the first click on an action. `'headless'`
+   * runs them as the document opens, for an app without a Stage. `'off'` never runs them. The page they ask
+   * for is left alone when your app or the user already chose one.
    */
   readonly openSequence: 'auto' | 'headless' | 'off';
   readonly javascript: {
@@ -376,11 +407,13 @@ export const ACTIONS_DEFAULTS: ActionsSettings = {
     hide: { user: 'allow', hover: 'allow', lifecycle: 'allow' },
     'reset-form': { user: 'allow', hover: 'allow', lifecycle: 'allow' },
     javascript: { user: 'allow', hover: 'allow', lifecycle: 'allow' },
-    // No tab opens by itself: only a real click reaches the adapter.
-    uri: { user: 'adapter', hover: 'report', lifecycle: 'report' },
-    print: { user: 'adapter', hover: 'block', lifecycle: 'block' },
-    // Form data leaves the viewer only on a click: handler, then the document's home.
-    'submit-form': { user: 'adapter', hover: 'block', lifecycle: 'block' },
+    // No tab opens by itself: only a real click opens one.
+    uri: { user: 'allow', hover: 'report', lifecycle: 'report' },
+    print: { user: 'allow', hover: 'block', lifecycle: 'block' },
+    // The app hears of a submit only on a click.
+    'submit-form': { user: 'allow', hover: 'block', lifecycle: 'block' },
+    // What a document says by itself is often a complaint about the PDF app.
+    alert: { user: 'allow', hover: 'allow', lifecycle: 'report' },
   },
   triggers: { document: true, page: true, annotation: true },
   openSequence: 'auto',
@@ -434,24 +467,46 @@ export type ActionExecutor = (
   actionContext: ActionContext,
 ) => Promise<ActionExecutorResult> | ActionExecutorResult;
 
-/** The origin and phase every script-produced UI request carries: the
- *  default adapter's visibility matrix keys on it; embedder adapters receive
- *  everything and decide for themselves. */
+/** The origin and phase every script-produced UI request carries. An adapter
+ *  receives every request and decides for itself; the policy decides for the
+ *  viewer's own way, where phase `'boot'` counts as `'lifecycle'`. */
 export interface ActionUiContext {
   readonly origin: ActionOrigin;
-  /** Script-model axis: `'boot'` = name-tree/document-open boot scripts. */
+  /** `'boot'`: the document's start-up scripts, whatever started them. */
   readonly phase: 'boot' | 'user';
 }
 
+/**
+ * The app's own handlers for one document, over the viewer's way.
+ * @deprecated Give the viewer an `openUri` and an `alert`. Goes in 4.0.
+ */
 export interface ActionUiAdapter {
-  /** A URI action to open; `isMap` is the /IsMap flag. */
-  openUri(uri: string, options: { isMap: boolean; origin: ActionOrigin }): void;
-  /** The Named `Print` verb and script `print()` requests (authority-gated
-   *  upstream: `doc.print` refusals never reach the adapter). */
-  print(uiContext?: ActionUiContext): void;
-  /** Script `app.alert`: the one alert port for every script origin. */
+  /**
+   * Opens the address of a URI action: only `http`, `https`, `mailto` and
+   * `tel` ones, complete (`www.acme.com` arrives as `https://www.acme.com`).
+   * Any other address opens nothing. `isMap` is the /IsMap flag.
+   * @deprecated Give the viewer an `openUri`: it opens every link of every
+   * document, also the ones that aren't an action. Goes in 4.0.
+   */
+  openUri?(uri: string, options: { isMap: boolean; origin: ActionOrigin }): void;
+  /**
+   * The Named `Print` verb and script `print()` requests, where the kernel
+   * has no printer. `doc.print` refusals never reach the adapter.
+   * @deprecated A viewer in a browser has a printer, so its print requests go
+   * to `documents.print()` and never here. Goes in 4.0.
+   */
+  print?(uiContext?: ActionUiContext): void;
+  /**
+   * Shows a script's message, also one nobody asked for, such as what a
+   * document says while it opens.
+   * @deprecated Give the viewer an `alert`: it gets every message the user
+   * should see, of every document. Goes in 4.0.
+   */
   alert?(message: string, options: ActionUiContext & { icon: number; title?: string }): void;
-  /** Script `this.pageNum = n` navigation requests: `n` is the zero-based page index. */
+  /**
+   * Script `this.pageNum = n` navigation requests: `n` is the zero-based page index.
+   * @deprecated The Stage goes to the page. Goes in 4.0.
+   */
   goToPage?(pageIndex: number, uiContext: ActionUiContext): void;
 }
 
@@ -495,7 +550,7 @@ export interface ActionSubmitRequest {
 }
 
 /**
- * The first sink of the chain: the embedder's application. Installing it is
+ * The app's own handler for submits. Installing it is
  * the consent (it receives nothing the embedder could not already compute
  * from `forms.list()` under `doc.forms.read`, so no submit scope gates it).
  * Contract: synchronous acceptance marks the node `executed` ("handed to the
@@ -573,9 +628,21 @@ export interface ActionsCapability extends SettingsApi<ActionsSettings> {
   dispatch(trigger: ActionTrigger, options?: OperationOptions): Promise<ActionTriggerResult>;
   /** The trigger's family is enabled (the `triggers` setting). */
   canDispatch(trigger: ActionTrigger): boolean;
-  /** Identity-safe port install: the returned disposer clears the slot only
-   *  while this adapter is still current; `null` force-clears. Installing an
-   *  adapter fires an armed document-open sequence. */
+  /**
+   * Install the app's handlers for this document. A handler wins over the
+   * function the app gave the viewer and over the viewer's own way; one left
+   * out goes on to them. With several adapters, the newest that has a handler
+   * runs it, and the returned function takes out this adapter alone.
+   *
+   * `null` takes out all of them and turns the viewer's own way off for this
+   * document: no new tab, no message, no script that goes to a page. A
+   * function the app gave the viewer still runs. The returned function turns
+   * it on again.
+   *
+   * Installing an adapter also starts the document's opening actions.
+   * @deprecated Give the viewer an `openUri` and an `alert`: they serve every
+   * document, and get the `documentId`. Goes in 4.0.
+   */
   setUiAdapter(adapter: ActionUiAdapter | null): Unsubscribe;
   /**
    * Run one embedder-owned document verb as one serialized queue operation:
@@ -606,10 +673,11 @@ export interface ActionsCapability extends SettingsApi<ActionsSettings> {
    */
   prepareClose(options?: OperationOptions): Promise<ActionTriggerResult>;
   /**
-   * The first sink of the submit chain (an identity-safe slot like the UI
-   * adapter, but installing it does not fire the document-open sequence).
-   * With no handler and no submit-capable document home, submits block with
-   * a `no-submit-sink` diagnostic.
+   * Take the values of every submit, before the document's own home. Without
+   * a handler, a listener of the form's `onSubmitted` or a home, a submit is
+   * `'blocked'` with a `no-submit-sink` diagnostic.
+   * @deprecated Listen to the form plugin's `onSubmitted`, which has the same
+   * values. Goes in 4.0.
    */
   setSubmitHandler(handler: ActionSubmitHandler | null): Unsubscribe;
   /**

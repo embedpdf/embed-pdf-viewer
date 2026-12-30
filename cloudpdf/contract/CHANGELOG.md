@@ -1,5 +1,7 @@
 # @cloudpdf/contract
 
+## 3.11.0
+
 ## 3.10.0
 
 ### Minor Changes

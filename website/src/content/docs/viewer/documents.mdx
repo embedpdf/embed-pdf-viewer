@@ -226,6 +226,70 @@ viewer.documents.close(document.id);
 
 `open()` resolves once the document is ready, and makes it the active one.
 
+## Open links your own way
+
+A link to a website in a document opens in a new browser tab. Give the viewer an `openUri` to open it
+yourself instead: ask first, go to a page of your app, or show the address somewhere else.
+
+```js
+{
+  openUri: (uri) => {
+    if (uri.startsWith('https://app.acme.com/')) showInApp(uri);
+    else openExternalUri(uri);
+  },
+}
+```
+
+`openExternalUri()` is the viewer's own way, a new tab. Import it from where the viewer comes from.
+
+Your function gets every website, email address and phone number the document opens, from a link, a
+button or the outline, and the document it comes from: `openUri: (uri, { documentId }) => …`. It runs
+as part of the user's click, so it may open a window. What the viewer wouldn't open never reaches it,
+and a script in the PDF can't open anything: see
+[A PDF you can't trust](concepts/security#a-pdf-you-cant-trust). While there is an `openUri`, a link
+has no address the browser could open by itself, so a middle click can't go past your app.
+
+`openUri` follows its prop: the next link opens with the new one, and `null` gives links back to the
+browser. An `openUri` that does nothing, `() => {}`, opens no website at all.
+
+## Show messages your own way
+
+A script in a PDF can show the user a message, such as "Please enter a date". It shows in the
+browser's alert. Give the viewer an `alert` to show it in your own dialog instead:
+
+```js
+{
+  alert: (message) => showDialog(message),
+}
+```
+
+Your function gets the message, the document it comes from, and the title the script gave it, or
+`null`: `alert: (message, { documentId, title }) => …`. Only a document's messages come here, never a
+message of the viewer itself, and only when the user did something, such as clicking a button or
+filling in a field.
+
+`alert` follows its prop: the next message goes to the new one, and `null` gives messages back to the
+browser. An `alert` that does nothing, `() => {}`, shows none.
+
+To show what a PDF says by itself too, such as a welcome as it opens, change the rule for messages:
+`plugins: { actions: { policy: { alert: { lifecycle: 'allow' } } } }`.
+
+## The page a document opens on
+
+A PDF can say which page it opens on, and the viewer goes there. When your app or the user already
+moved the view, it stays where it is. To open every document on its first page, turn the document's
+opening actions off:
+
+```js
+{
+  plugins: {
+    actions: { openSequence: 'off' },
+  },
+}
+```
+
+A script the document runs as it opens then doesn't run either.
+
 ## Download and print
 
 The document menu has **Download** and **Print**, and `Ctrl`/`Cmd`+`S` and `Ctrl`/`Cmd`+`P` work
@@ -250,9 +314,30 @@ call them from code. The command opens the dialog; `documents.print()` prints ev
 it:
 
 ```js
+await viewer.documents.save();
 viewer.commands.execute('document:print');
 await viewer.documents.print();
 ```
+
+An app with a print path of its own, such as a desktop app, gives the viewer a `printer`. Every
+print then goes to it instead of the browser's print dialog, from the **Print** button, your code or
+a script in the PDF. See [Print your own way](/docs/headless/documents/saving#print-your-own-way).
+
+### Let a PDF print itself
+
+Some PDFs ask to print as they open, such as a shipping label. The viewer prints only when the user
+asks for it, so nothing happens. To let those PDFs print, as Acrobat does:
+
+```js
+{
+  plugins: {
+    actions: { policy: { print: { lifecycle: 'allow' } } },
+  },
+}
+```
+
+[Change the rules](/docs/headless/documents/actions#change-the-rules) has the rule for everything
+else a PDF can do by itself.
 
 ## Take a snapshot
 
@@ -266,7 +351,9 @@ It takes part of a page as a picture, like Acrobat's snapshot tool. Drag a box o
 under it:
 
 - **Copy** puts the picture on the clipboard, to paste into a message, a document or a slide.
-  `Ctrl`/`Cmd`+`C` does the same. Once it's copied, the box goes, as selected text does.
+  `Ctrl`/`Cmd`+`C` does the same. Once it's copied, the box goes, as selected text does. Browsers
+  allow this only on a page over `https` or on `localhost`, and in a frame from another site only
+  with `<iframe src="…" allow="clipboard-write">`.
 - **Save image** downloads it as a PNG, named after the document and the page.
 
 `Escape` lets the box go, and so does switching to another tool. The picture is the box at twice
@@ -285,31 +372,108 @@ pictures, raise the [render plugin's](/docs/headless/viewing/render#take-a-snaps
 A PDF that doesn't allow copying doesn't allow snapshots either, as in Acrobat: **Take a Snapshot**
 isn't in the menu. From your own button, run `tool:snapshot`; it needs `snapshots: true` too.
 
-## Save to your server
+## Save your own way
 
-`viewer.documents.download()` gives you the PDF with every change, as bytes, without a download
-dialog. Make it a button of your own:
+A file the viewer saves is a browser download. Give the viewer a `saveFile` to save it yourself
+instead: to your server, to a folder, or through a native app.
 
 ```js
 {
-  commands: [
-    {
-      id: 'acme:save',
-      label: 'Save',
-      icon: 'save',
-      shortcut: 'Mod+S',
-      run: async ({ viewer, documentId }) => {
-        const bytes = await viewer.documents.download(documentId);
-        await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: bytes });
-      },
-    },
-  ],
-  layout: (layout) => layout.replace('document:download', 'acme:save'),
+  saveFile: async (file, { kind, documentId }) => {
+    if (kind !== 'document') return saveFile(file);
+    const response = await fetch(`/api/documents/${documentId}`, { method: 'PUT', body: file });
+    if (!response.ok) throw new Error(`The upload failed: ${response.status}`);
+  },
+  commands: [{ id: 'document:download', label: 'Save', icon: 'save' }],
 }
 ```
 
-`Mod+S` now saves to your server instead of downloading, because a command of yours wins over a
-built-in one with the same shortcut.
+**Download** and `Ctrl`/`Cmd`+`S` now save to your server, and the last line makes the button say so.
+`saveFile()` is the viewer's own way, a download. Import it from where the viewer comes from.
+
+Your function gets a `File`, with its name and type, what it is, and the document it comes from.
+**Look at `kind`, not only at `documentId`:** an attachment and a snapshot come from a document
+too, and storing one under the document's id would overwrite the document.
+
+| `kind` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'document'` | The document, with every change | its id |
+| `'pages'` | The selected pages, as a PDF | its id |
+| `'attachment'` | A file the document carries, from the attachments panel or its mark on a page | its id |
+| `'snapshot'` | A [snapshot](#take-a-snapshot), as a PNG | its id |
+| `'signed-revision'` | The document as it was when it was signed | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A saved signature, as a PDF | `null` |
+
+The viewer waits for the promise you return. Until it resolves, the document's changes are unsaved,
+and people can go on working. When it rejects, they stay unsaved, and the viewer shows nothing, so
+tell the user yourself: in your function, or with `onExecutionFailed` of `viewer.commands`. Reject with an `AbortError` when the user cancelled.
+
+`saveFile` follows its prop: the next file is saved with the new one, and `null` gives files back to
+the browser. For one save only, give it to the call:
+`viewer.documents.save(documentId, { saveFile })`. For the PDF as bytes, without saving it, there is
+`viewer.documents.download()`. More about both is on
+[Saving & downloading](/docs/headless/documents/saving#save-your-own-way).
+
+## Pick files your own way
+
+When the viewer needs a file, such as a picture for a stamp or a file to attach, the browser's file
+dialog opens. Give the viewer a `pickFile` to ask for it yourself instead: from your own library,
+from a cloud drive, or through a native app.
+
+```js
+{
+  pickFile: async (request) => {
+    if (request.kind !== 'stamp') return pickFile(request);
+    const logo = await showMyLogos();
+    return logo && new File([logo.bytes], logo.name);
+  },
+}
+```
+
+`pickFile()` is the viewer's own way, the browser's dialog. Import it from where the viewer comes
+from.
+
+Your function gets what the file is for and the document it goes into, and returns a `File`, or
+`null` when the user picks none:
+
+<Engine local>
+
+| `kind` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'document'` | A PDF to open | `null` |
+| `'pages'` | A PDF whose pages go into the document | its id |
+| `'attachment'` | Any file, to attach to the document or to a spot on a page | its id |
+| `'stamp'` | A picture or a PDF, for a tool that places one on a page | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A picture or a PDF of the user's signature | `null` |
+
+</Engine>
+
+<Engine cloud>
+
+| `kind` | The file | `documentId` |
+| :-- | :-- | :-- |
+| `'pages'` | A PDF whose pages go into the document | its id |
+| `'attachment'` | Any file, to attach to the document or to a spot on a page | its id |
+| `'stamp'` | A picture or a PDF, for a tool that places one on a page | its id |
+| `'stamp-library'` | A library of stamps, as a PDF | `null` |
+| `'signature'` | A picture or a PDF of the user's signature | `null` |
+
+</Engine>
+
+It also gets `accept`, the files that make sense, written as in `<input accept>`, or `null` for any.
+For a file that goes to a spot on a page, `tool` has the tool's `id`, and the `page` and `point` the
+user clicked.
+
+It runs as part of the user's click, so it may open a window or the browser's dialog, as long as it
+does that before it waits for anything. Rejecting with an `AbortError`, as `showOpenFilePicker()`
+does by itself, counts as picking none. Files people drop on the viewer never come here: they've
+picked those already.
+
+`pickFile` follows its prop: the next file is asked for with the new one, and `null` gives it back to
+the browser. A `pickFile` that returns `null`, `() => null`, turns the dialog off. To take the
+buttons away too, [turn the feature off](features/turning-off).
 
 <Engine local>
 
@@ -330,8 +494,9 @@ lose when the tab closes.
 ## Warn before changes are lost
 
 When someone closes a tab or leaves the page with unsaved changes, the viewer asks first. Unsaved
-means changed since it opened or since the last download: anything a download would carry, whether
-the user changed it or your code did, such as form values from `importValues()` or a form `reset()`.
+means changed since it opened or since the last save or download: anything the file would carry,
+whoever changed it. That can be the user, your code, such as form values from `importValues()` or a
+form `reset()`, or a script the PDF runs as it opens, such as one that fills in today's date.
 `viewer.documents.get().hasUnsavedChanges` tells you the same, and `onUnsavedChangesChanged` fires
 when it changes:
 

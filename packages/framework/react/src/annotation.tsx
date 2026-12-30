@@ -982,29 +982,24 @@ export function AnnotationLayer({ renderers, components }: AnnotationLayerProps 
 }
 
 /**
- * The default file-picker provider: the built-in file dialog (from
- * `@embedpdf/web`), honouring the tool's `accept` filter. This is the adapter
- * fulfilling the plugin's DOM-free port — the dialog lives in the framework
- * layer, never in the plugin.
+ * The browser's file dialog as a provider, honouring the tool's `accept` filter.
+ * @deprecated The `stamp` and `attachment` tools open the dialog by themselves. For a `pickFile` of
+ * your own that leaves some files to it, import `pickFile`. Goes in 4.0.
  */
 export const filePickerProvider: FilePickerProvider = pickRequestedFile;
 
 /**
- * Install the file-picker provider for the active document — the one port
- * behind every click-then-pick tool (a stamp `'prompt'` source, the file-
- * attachment tool). Call once at a document-scoped spot (not inside
- * `<AnnotationLayer>`, which is per page). Defaults to
- * {@link filePickerProvider}, so a bare `useFilePickerProvider()` makes all of
- * them work out of the box; pass a custom provider (asset library, cloud
- * drive — switch on `req.subtype` / `req.toolId`) or `null` to make
- * click-then-pick tools inert. Cleared on unmount.
+ * Give the `stamp` and `attachment` tools of the document in scope a file from your own function,
+ * for as long as the component is mounted, or `null` to turn them off. Call it once, in a component
+ * around the pages (not inside `<AnnotationLayer>`, which is per page). Without a function it does
+ * nothing: those tools open the file dialog by themselves.
+ * @deprecated Give `<Viewer>` a `pickFile`: it serves every document, and gets its id and the tool
+ * that asks. Goes in 4.0.
  */
-export function useFilePickerProvider(
-  provider: FilePickerProvider | null = filePickerProvider,
-): void {
+export function useFilePickerProvider(provider?: FilePickerProvider | null): void {
   const anno = useOptionalCapability(AnnotationToken);
   useEffect(() => {
-    if (!anno) return;
+    if (!anno || provider === undefined) return;
     // One port per document: a second caller silently replaces the first.
     return installFilePickerProvider(anno, provider, () =>
       devWarn(

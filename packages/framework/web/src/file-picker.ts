@@ -5,15 +5,19 @@
  *
  * A `File` is a `Blob`, which is a `BinarySource` everywhere in the stack, so the
  * caller can hand the result straight to the engine — this module stays a pure
- * DOM utility with no EmbedPDF types. It also holds the default provider for
- * the annotation plugin's file prompt ({@link pickRequestedFile}), and its
- * one install per document ({@link installFilePickerProvider}).
+ * DOM utility with no EmbedPDF types. It also holds the file dialog as a
+ * provider of the annotation plugin's ({@link pickRequestedFile}), and that
+ * provider's one install per document ({@link installFilePickerProvider}).
  */
 const IMAGE_ACCEPT = 'image/png,image/jpeg,application/pdf';
+const ANY_ACCEPT = '*/*';
 
 export interface PickFileOptions {
-  /** The dialog's `accept` filter. Defaults to PNG / JPEG / PDF. */
-  accept?: string;
+  /**
+   * Which files the dialog offers, as an `<input accept>` says it; `null` for any. Left out,
+   * `pickFile()` offers any file and `pickImageFile()` PNG, JPEG and PDF.
+   */
+  accept?: string | null;
   /** Allow multiple selection (returns the first file). Defaults to false. */
   multiple?: boolean;
 }
@@ -24,7 +28,7 @@ export function pickImageFile(options: PickFileOptions = {}): Promise<File | nul
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = accept;
+    input.accept = accept ?? ANY_ACCEPT;
     input.multiple = multiple;
     input.style.display = 'none';
 
@@ -48,16 +52,23 @@ export function pickImageFile(options: PickFileOptions = {}): Promise<File | nul
   });
 }
 
-/** The same dialog with no type filter — any file (attachments). */
+/**
+ * Ask the user for a file with the browser's file dialog, which offers any file unless `accept`
+ * says which; `null` when they pick none. This is what the viewer does when the app gives it no
+ * `pickFile` of its own, so an app's `pickFile` calls it, with the request it got, for the files it
+ * leaves to the browser. Call it while the user's click is handled, before anything is awaited.
+ */
 export const pickFile = (options: PickFileOptions = {}): Promise<File | null> =>
-  pickImageFile({ accept: '*/*', ...options });
+  pickImageFile({ ...options, accept: options.accept ?? null });
 
 /**
- * Hand bytes to the user as a browser download (a one-shot `<a download>`).
- * The DOM half of "download this attachment" — pair with the annotation
- * capability's `downloadAttachment` or the document `attachments.download`.
+ * Give the user a file as a browser download: a `File` under its own name, or bytes under the
+ * name given. This is what the viewer does when the app gives it no `saveFile` of its own, so an
+ * app's `saveFile` calls it for the files it leaves to the browser.
  */
-export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: string): void {
+export function saveFile(file: File): void;
+export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: string): void;
+export function saveFile(bytes: Uint8Array | Blob, name?: unknown, mimeType?: string): void {
   const blob =
     bytes instanceof Blob
       ? bytes
@@ -65,7 +76,9 @@ export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: stri
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = name;
+  // Given to a viewer as it is (`saveFile={saveFile}`), it's called with the file and what the
+  // file is: only text is a name.
+  anchor.download = typeof name === 'string' ? name : ((bytes as Partial<File>).name ?? '');
   anchor.style.display = 'none';
   document.body.appendChild(anchor);
   anchor.click();
@@ -74,15 +87,17 @@ export function saveFile(bytes: Uint8Array | Blob, name: string, mimeType?: stri
 }
 
 /**
- * The browser's default for a plugin's file prompt (the annotation plugin's
- * `FilePickerProvider`): the file dialog, honouring the request's `accept`
- * filter. A picked `File` carries its own name and type, so it goes straight
- * through as the engine's file source; a dismissed dialog answers `null`.
+ * The file dialog as an annotation plugin's `FilePickerProvider`, honouring the
+ * request's `accept` filter. A picked `File` carries its own name and type, so
+ * it goes straight through as the engine's file source; a dismissed dialog
+ * answers `null`.
+ * @deprecated The stamp and attachment tools open the dialog by themselves. To
+ * open it from your own code, call {@link pickFile}. Goes in 4.0.
  */
 export async function pickRequestedFile(request: {
   accept?: string | null;
 }): Promise<{ data: File } | null> {
-  const file = await pickFile({ accept: request.accept ?? '*/*' });
+  const file = await pickFile({ accept: request.accept });
   return file ? { data: file } : null;
 }
 

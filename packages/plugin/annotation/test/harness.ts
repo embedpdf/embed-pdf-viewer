@@ -9,7 +9,12 @@
  * hold or refuse. Its annotations are the file's values, as tests write them; it
  * hands them out in page space, as the engines do (`pageAnnotationOf`).
  */
-import { createEventHook, type DocumentEvent } from '@embedpdf/core';
+import {
+  createEventHook,
+  PlatformToken,
+  type DocumentEvent,
+  type PlatformCapability,
+} from '@embedpdf/core';
 import { createTestContext } from '@embedpdf/core/testing';
 import type {
   Annotation,
@@ -75,6 +80,8 @@ export interface AnnotationHarnessOptions {
   readonly selection?: object;
   /** The settings the app registers (`annotationPlugin(config)`). */
   readonly config?: AnnotationConfig;
+  /** How the viewer asks the user for a file (`PlatformToken`). By default the user picks none. */
+  readonly pickFile?: PlatformCapability['pickFile'];
   /** A fonts plugin to draw text boxes with (`FontsToken`). */
   readonly fonts?: object;
   /**
@@ -383,6 +390,7 @@ export function annotationHarness(options: AnnotationHarnessOptions = {}) {
       [RenderHostToken, render.api],
       ...(options.selection ? [[SelectionToken, options.selection] as const] : []),
       ...(options.fonts ? [[FontsToken, options.fonts] as const] : []),
+      ...(options.pickFile ? [[PlatformToken, { pickFile: options.pickFile }] as const] : []),
     ],
     pages,
     doc,

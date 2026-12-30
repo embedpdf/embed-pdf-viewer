@@ -1,5 +1,41 @@
 # @embedpdf/web
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1317](https://github.com/embedpdf/embed-pdf-viewer/pull/1317) by [@bobsingor](https://github.com/bobsingor) – `browserPlatform()` also shows a document's messages, in the browser's alert, for a kernel you create yourself: `createKernel({ platform: browserPlatform() })`.
+
+  `createDefaultActionsUiAdapter()` is deprecated and goes in 4.0: the viewer opens websites, shows messages and goes to pages by itself.
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – `browserPlatform()` is the browser's way to open a website, for a kernel you create yourself: `createKernel({ platform: browserPlatform() })`.
+
+- [#1329](https://github.com/embedpdf/embed-pdf-viewer/pull/1329) by [@bobsingor](https://github.com/bobsingor) – `browserPlatform()` also asks for files, with the browser's file dialog, for a kernel you create yourself: `createKernel({ platform: browserPlatform() })`.
+
+  `pickFile()` takes `accept: null` for any file. `pickRequestedFile()` is deprecated and goes in 4.0: the stamp and attachment tools open the dialog by themselves.
+
+- [#1309](https://github.com/embedpdf/embed-pdf-viewer/pull/1309) by [@bobsingor](https://github.com/bobsingor) – `saveFile(file)` downloads a `File` under its own name; `saveFile(bytes, name, type)` works as before. `browserPlatform()` saves files too, for a kernel you create yourself.
+
+  A new `browserPrinter()` frees the last PDF another one printed, so you can make one at every render.
+
+### Patch Changes
+
+- [#1302](https://github.com/embedpdf/embed-pdf-viewer/pull/1302) by [@bobsingor](https://github.com/bobsingor) – Your own `openUri` handler gets only addresses that are safe to open: `http`, `https`, `mailto` and `tel`, as when the viewer opens a link itself. A PDF can carry any address, and a handler that navigated the page to a `javascript:` one ran the PDF's script in your app. This goes for the handler you give `useActionsUiAdapter()`, or `withActionsUi()` in Angular.
+
+  One that starts with `www.` or `//` arrives with `https` in front, and one relative to the document, such as `/account`, doesn't arrive. If your handler opened addresses of your own, such as `acme:invoice/42`, read them from the actions plugin's `onExecuted` event (`executed$` in Angular): its `tree` has the address.
+
+- [#1303](https://github.com/embedpdf/embed-pdf-viewer/pull/1303) by [@bobsingor](https://github.com/bobsingor) – Copying the selected text works where the browser's Clipboard API is missing or refuses: on a page over plain `http://`, such as an intranet, and in a frame without the `clipboard-write` permission. The Copy button did nothing there. This goes for `copySelection()`, the `selection:copy` command and the viewer's own Copy button.
+
+  A picture has no such second way: `copyImage()` still rejects there.
+
+- [#1333](https://github.com/embedpdf/embed-pdf-viewer/pull/1333) by [@bobsingor](https://github.com/bobsingor) – Print pictures in every browser when the page's Content-Security-Policy refuses the PDF's print frame. Under a policy whose `frame-src` leaves out `blob:`, Safari printed an empty page instead, and Chrome, on a busy page, prepared the PDF it couldn't print and only then made the pictures. `browserPrinter()` now checks that the frame it loaded holds the PDF.
+
+- [#1323](https://github.com/embedpdf/embed-pdf-viewer/pull/1323) by [@bobsingor](https://github.com/bobsingor) – Typing in a form field or a comment that is out of view brings it back into view, as on any web page, whichever way the reader scrolled away from it. Before, only a field below or to the right of the view came back. For one above or to the left, the text went in unseen, and a website with the viewer in it scrolled up instead, away from the viewer.
+
+  The pages move to the caret, so a text area larger than the view shows the line you type on, also after a jump to its first or last line or a long text put in at once. The arrow keys, Home, End, Page Up and Page Down do the same. While the caret shows, the pages stay where they are.
+
+  Pasting in a comment brings its caret into view too. Before, Chrome and Safari left the comment where it was, in every direction.
+
 ## 3.10.0
 
 ### Patch Changes

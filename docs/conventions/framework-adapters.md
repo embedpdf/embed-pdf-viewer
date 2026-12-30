@@ -40,7 +40,8 @@ is its default, and a value that is the same changes nothing. They reach the
 kernel before the effects of the update that brought them, so a child that opens
 a document in an effect opens it with them. A prop that is a
 function is read when it is called, so one written inline is no change: each
-download calls the latest `fetch`, and `createSyncFollower()` keeps one `sync`
+link calls the latest `openUri` and each download the latest `fetch`
+(`createAppFunctionsFollower()`), and `createSyncFollower()` keeps one `sync`
 connection per order, whose `connect` is the latest one given. A document keeps
 the `connect` it read as it started to open, as it keeps its `identity` and
 `scope`: what the app gives while it opens is for the documents opened later. On
@@ -536,9 +537,14 @@ remember(stage.getViewpoint()))` runs on every kernel change; for a one-off
   methods, its State table as signals, its events as RxJS streams
   (`completed$`), and its settings. `pluginService()` builds that from the
   plugin's declarations. A service acts on the document of the injector that
-  created it: `[epdfDocumentScope]` (and a Stage with a `[document]`) provide
-  every service again, bound to their document; elsewhere a service follows
-  the active document.
+  created it: `[epdfDocumentScope]`, `<epdf-stage>` and `<epdf-page-view>`
+  provide every service again, bound to their document; elsewhere a service
+  follows the active document.
+- **The scope on a component's own element** reaches that component, as it does
+  its content. A component that provides `EPDF_DOCUMENT_SCOPE` itself takes the
+  attribute as an input instead, and `EpdfDocumentScope`'s selector leaves its
+  element out: on one element a directive's providers replace the component's,
+  so with both, the component and what's inside it end up on two documents.
 - **Components** are standalone and `OnPush`, with signal inputs and outputs,
   and touch the DOM only in the browser
   (`isPlatformBrowser(inject(PLATFORM_ID))`). The Stage is its own API, reached

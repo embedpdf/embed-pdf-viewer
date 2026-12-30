@@ -1,49 +1,34 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { useStage, useStageState, type RevealZoom } from '@embedpdf/svelte/stage';
-  import { SPOTS, ZOOMS } from './spots';
+  import { useStage } from '@embedpdf/svelte/stage';
+  import { SPOTS } from './spots';
 
-  let { active = $bindable(), zoom = $bindable() }: { active: number; zoom: RevealZoom } = $props();
+  let { active = $bindable() }: { active: number } = $props();
 
   const stage = useStage();
-  const pageCount = useStageState((state) => state.pageCount);
 
-  function reveal(index: number, revealZoom: RevealZoom) {
+  function reveal(index: number) {
     const spot = SPOTS[index];
-    // The box lands about a third from the top, like a browser's find bar.
-    stage.reveal(spot.page, { rect: spot.rect, zoom: revealZoom, align: { y: 0.35 } });
+    // The box spans the view and lands in the middle of it.
+    stage.reveal(spot.page, { rect: spot.rect, zoom: 'fit-width', align: { y: 'center' } });
     active = index;
   }
 
   // Open on the first spot.
   onMount(() => {
-    stage.reveal(SPOTS[0].page, { rect: SPOTS[0].rect, zoom: 'fit-width', align: { y: 0.35 } });
+    stage.reveal(SPOTS[0].page, { rect: SPOTS[0].rect, zoom: 'fit-width', align: { y: 'center' } });
   });
 </script>
 
 <div class="toolbar">
-  <div class="spots">
-    {#each SPOTS as spot, index (spot.label)}
-      <button
-        type="button"
-        class="button"
-        aria-pressed={index === active}
-        disabled={spot.page >= pageCount.current}
-        onclick={() => reveal(index, zoom)}
-      >
-        {spot.label}
-      </button>
-    {/each}
-  </div>
-  <div class="segmented" role="group" aria-label="Zoom">
-    {#each ZOOMS as option (option.label)}
-      <button
-        type="button"
-        aria-pressed={option.zoom === zoom}
-        onclick={() => (zoom = option.zoom)}
-      >
-        {option.label}
-      </button>
-    {/each}
-  </div>
+  {#each SPOTS as spot, index (spot.label)}
+    <button
+      type="button"
+      class="button"
+      aria-pressed={index === active}
+      onclick={() => reveal(index)}
+    >
+      {spot.label}
+    </button>
+  {/each}
 </div>

@@ -66,6 +66,25 @@ describe('cloud engine.destroy()', () => {
     expect(EngineError.is(reopen, EngineErrorCode.RuntimeUnavailable)).toBe(true);
   });
 
+  test('refuses an open that still waits for its head', async () => {
+    if (!fx) throw new Error('fixture not initialised');
+    const asked: string[] = [];
+    const engine = cloudEngine({
+      baseUrl: fx.baseUrl,
+      token: tenantToken(fx, TENANT_ID),
+      fetch: async (input, init) => {
+        asked.push(String(input));
+        const answer = await fetch(input, init);
+        await engine.destroy();
+        return answer;
+      },
+    });
+    await expect(engine.open({ kind: 'id', id: 'destroy-a' })).rejects.toMatchObject({
+      code: EngineErrorCode.RuntimeUnavailable,
+    });
+    expect(asked).toEqual([expect.stringMatching(/\/head$/)]);
+  });
+
   test('a document closed before destroy stays closed, once', async () => {
     if (!fx) throw new Error('fixture not initialised');
     const engine = cloudEngine({ baseUrl: fx.baseUrl, token: tenantToken(fx, TENANT_ID) });

@@ -12,6 +12,7 @@ import type { MountableFontProgram } from '@embedpdf/core-fonts';
 import { useFontMounts } from '@embedpdf/react/fonts';
 import { useSurface } from '@embedpdf/react/shell';
 import { useT } from '@embedpdf/react/i18n';
+import { PlatformToken, useKernel } from '@embedpdf/react/runtime';
 import { useStamp, type MarkSource } from '@embedpdf/react/stamp';
 import {
   INITIALS_MARK_NAME,
@@ -19,6 +20,7 @@ import {
   SIGNATURES_LIBRARY_KIND,
 } from '@embedpdf/react/signature';
 import { useSignatureSettings } from '../config-context';
+import { isPdfFile } from '../config/open-files';
 import { Dialog } from './dialog';
 import { Icon } from './icons';
 import { markFontProgram, markFontsOf, type MarkFont } from './signature-fonts';
@@ -29,6 +31,56 @@ const NO_PROGRAMS: readonly MountableFontProgram[] = [];
 type Stroke = Array<{ x: number; y: number }>;
 
 const PAD = { width: 360, height: 120 };
+
+/**
+ * The Upload tab: a picture of the mark, or a PDF whose first page it is. A file that comes after a
+ * newer one is for nothing, and so is one that comes after this went: the user left the tab, cleared
+ * the mark or closed the maker.
+ */
+function UploadedMark({
+  fileName,
+  onPicked,
+}: {
+  fileName: string | null;
+  onPicked: (file: File) => void;
+}) {
+  const t = useT();
+  const kernel = useKernel();
+  /** How often the user was asked for a file. */
+  const asks = useRef(0);
+  /** Which of those asks gave the newest file: one from before it comes too late. */
+  const newest = useRef(0);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
+  const pick = () => {
+    const ask = ++asks.current;
+    kernel
+      .capability(PlatformToken)
+      .pickFile({ kind: 'signature', accept: 'image/png,image/jpeg,application/pdf' })
+      .then((file) => {
+        if (!file || gone.current || ask < newest.current) return;
+        newest.current = ask;
+        onPicked(file);
+      })
+      .catch((error: unknown) => {
+        console.error('[embedpdf] picking a signature failed:', error);
+      });
+  };
+  return (
+    <button
+      type="button"
+      onClick={pick}
+      className="border-border-subtle text-fg-muted hover:bg-hover flex h-24 cursor-pointer items-center justify-center rounded-md border border-dashed text-sm"
+    >
+      {fileName ?? t('demo.makerUploadHint')}
+    </button>
+  );
+}
 
 /** One pad: draw / type / upload, producing a `MarkSource` or null. */
 function MarkPad({
@@ -46,6 +98,7 @@ function MarkPad({
   const [text, setText] = useState('');
   const [font, setFont] = useState(fonts[0]?.key ?? '');
   const [fileName, setFileName] = useState<string | null>(null);
+  const [clears, setClears] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef<Stroke | null>(null);
   // The typed name shows in the font the mark is written in: read when the Type tab opens on it.
@@ -109,10 +162,10 @@ function MarkPad({
         : null,
     );
   };
-  const pickFile = (file: File) => {
+  const takeFile = (file: File) => {
     setFileName(file.name);
     onChange(
-      file.type === 'application/pdf'
+      isPdfFile(file)
         ? { kind: 'pdf', source: file, pageIndex: 0 }
         : { kind: 'image', source: file },
     );
@@ -142,6 +195,7 @@ function MarkPad({
               commitStrokes([]);
               setText('');
               setFileName(null);
+              setClears(clears + 1);
               onChange(null);
             }}
             className="text-fg-muted hover:text-fg text-xs"
@@ -203,19 +257,7 @@ function MarkPad({
           </label>
         </div>
       ) : (
-        <label className="border-border-subtle text-fg-muted hover:bg-hover flex h-24 cursor-pointer items-center justify-center rounded-md border border-dashed text-sm">
-          {fileName ?? t('demo.makerUploadHint')}
-          <input
-            type="file"
-            accept="image/png,image/jpeg,application/pdf"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) pickFile(file);
-            }}
-          />
-        </label>
+        <UploadedMark key={clears} fileName={fileName} onPicked={takeFile} />
       )}
     </div>
   );

@@ -1,15 +1,17 @@
 /**
  * The viewer's own settings: what every document it opens gets unless the document says
- * otherwise (who the user is, what they may do, how its annotations sync), and what every
- * plugin's colors fall back to (the accent, the page). The kernel keeps one store of them
- * (`kernel.getSettings()`), so every framework adapter reads and changes the same values:
- * React's `<Viewer>` from its props.
+ * otherwise (who the user is, what they may do, how its annotations sync), the functions the app
+ * gives in place of the viewer's own way (how a link opens, a file saves or is picked, a document's
+ * message shows, a print prints), and what every plugin's colors fall back to (the accent, the
+ * page). The kernel keeps one store of them (`kernel.getSettings()`), so every framework adapter
+ * reads and changes the same values: React's `<Viewer>` from its props.
  *
  * The colors are the last step of the lookup `@embedpdf/web`'s `paint()` builds: a part's CSS
  * variable, the variables of what it follows, then its setting, and the viewer's accent last.
  */
 import type { Identity } from '@embedpdf/engine-core/runtime';
 
+import type { AppFunctions, AppFunctionsInput } from './app-functions';
 import type { ViewerSync } from './sync-connection';
 
 /** How each page looks before its picture arrives, and around it. */
@@ -20,7 +22,7 @@ export interface ViewerPageSettings {
   readonly shadow: string;
 }
 
-export interface ViewerSettings {
+export interface ViewerSettings extends AppFunctions {
   /**
    * Who the user is, for every document opened without an `identity` of its own: the author of
    * the annotations they make, and whom `:self` and `:group` permissions are checked against.
@@ -57,18 +59,24 @@ export const VIEWER_DEFAULTS: ViewerSettings = Object.freeze({
   scope: null,
   sync: null,
   annotationNamePrefix: null,
+  openUri: null,
+  saveFile: null,
+  pickFile: null,
+  alert: null,
+  printer: null,
+  fetch: null,
   accent: '#3858e9',
   page: Object.freeze({ background: '#ffffff', shadow: '0 6px 18px rgb(0 0 0 / 0.18)' }),
 });
 
 /**
- * An identity is one person, and a sync is one order with one way to connect: a new one
- * replaces the last instead of merging into it.
+ * An identity is one person, a sync is one order with one way to connect, and a printer is one
+ * printer: a new one replaces the last instead of merging into it.
  */
-export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync'] as const;
+export const VIEWER_WHOLE_SETTINGS = ['identity', 'sync', 'printer'] as const;
 
 /** The viewer settings a framework's viewer takes as its props or config; each one is optional. */
-export interface ViewerSettingsInput {
+export interface ViewerSettingsInput extends AppFunctionsInput {
   readonly identity?: Identity | null;
   readonly scope?: readonly string[] | null;
   readonly sync?: ViewerSync;
@@ -87,6 +95,12 @@ export function viewerSettingsOf({
   scope,
   sync,
   annotationNamePrefix,
+  openUri,
+  saveFile,
+  pickFile,
+  alert,
+  printer,
+  fetch,
   accent,
   page,
 }: ViewerSettingsInput): ViewerSettings {
@@ -95,6 +109,12 @@ export function viewerSettingsOf({
     scope: scope ?? null,
     sync: sync ?? null,
     annotationNamePrefix: annotationNamePrefix ?? null,
+    openUri: openUri ?? null,
+    saveFile: saveFile ?? null,
+    pickFile: pickFile ?? null,
+    alert: alert ?? null,
+    printer: printer ?? null,
+    fetch: fetch ?? null,
     accent: accent ?? VIEWER_DEFAULTS.accent,
     page: { ...VIEWER_DEFAULTS.page, ...page },
   };

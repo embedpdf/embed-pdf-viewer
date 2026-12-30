@@ -1,6 +1,7 @@
 import {
   memo,
   memoByKey,
+  PlatformToken,
   PluginError,
   toPluginError,
   type DocCapability,
@@ -203,8 +204,8 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
       return { status: 'dispatched', dispatch };
     }
     if (!item.target) return { status: 'none' };
-    // The link plugin opens websites through the framework; without it the
-    // caller is handed what it can't do itself.
+    // The link plugin opens a website the app's way or in a new tab. Without
+    // it only the app's way is left, and the caller is handed the rest.
     const link = ctx.tryGet(LinkToken);
     if (link) return link.activate(item.target);
     const resolution = resolveLinkTarget(item.target, (page) => ctx.getPage(page) !== null);
@@ -215,8 +216,13 @@ export function createOutlineController(ctx: PluginContext<OutlineModel>) {
         main.goToDestination(resolution.destination);
         return { status: 'revealed' };
       }
-      case 'uri':
+      case 'uri': {
+        const platform = ctx.get(PlatformToken);
+        if (platform.isReplaced('openUri') && !platform.openUri(resolution.uri)) {
+          return { status: 'reported', target: item.target };
+        }
         return { status: 'uri', uri: resolution.uri };
+      }
       case 'named':
         return { status: 'named', name: resolution.name };
       default:

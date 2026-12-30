@@ -13,14 +13,13 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 import type {
-  ActionContext,
   ActionDiagnostic,
   ActionDispatchResult,
   ActionExecutorResult,
   ActionNodeResult,
   ActionNodeStatus,
 } from '../contract';
-import type { AnnotationCommitEntry } from '../host-contract';
+import type { AnnotationCommitEntry, HostActionContext } from '../host-contract';
 import type { ActionsContext, ActionsServices } from '../services';
 import { DOCUMENT_TYPES, isPrintVerb } from '../services/policy';
 import { intentOfPayload } from '../submit/intent';
@@ -32,18 +31,18 @@ type RunningNodeResult = { -readonly [K in keyof ActionNodeResult]: ActionNodeRe
 
 export function createRunner(
   ctx: ActionsContext,
-  services: Pick<ActionsServices, 'policy' | 'ports' | 'events' | 'form'>,
+  services: Pick<ActionsServices, 'policy' | 'ports' | 'ui' | 'events' | 'form'>,
   { performSubmit }: ActionsSubmit,
   { firePrintThroughAdapter }: Pick<ActionsDocumentEvents, 'firePrintThroughAdapter'>,
 ) {
   const { decisionFor } = services.policy;
   const ports = services.ports.slots;
   const { reportDiagnostic } = services.events;
-  const { form } = services;
+  const { form, ui } = services;
 
   async function run(
     tree: PdfActionTree,
-    actionContext: ActionContext,
+    actionContext: HostActionContext,
     signal?: AbortSignal,
   ): Promise<ActionDispatchResult> {
     const diagnostics: ActionDiagnostic[] = [];
@@ -146,6 +145,7 @@ export function createRunner(
         }
         const result = await ports.formCommitSink(
           fieldRefs.map((ref) => ({ kind: 'setDisplay', ref, display })),
+          actionContext,
         );
         if (result.status === 'failed') {
           failedDetail = result.error ?? 'failed';
@@ -227,7 +227,7 @@ export function createRunner(
           return;
         }
         try {
-          settle(result, await executor(node, actionContext));
+          settle(result, await executor(node, actionContext, diagnoseNode));
         } catch (error) {
           settle(result, {
             status: 'failed',
@@ -277,19 +277,20 @@ export function createRunner(
           result,
           fire: async () => {
             if (node.type === 'uri') {
-              if (!ports.uiAdapter) {
-                result.status = 'no-executor';
-                diagnoseNode({
-                  code: 'no-adapter',
-                  message: `${node.type}: no UI adapter installed`,
-                });
-                return;
-              }
-              ports.uiAdapter.openUri(node.uri, {
+              const outcome = ui.openUri(node.uri, {
                 isMap: node.isMap,
                 origin: actionContext.origin,
               });
-              result.status = 'executed';
+              if (outcome === 'opened') {
+                result.status = 'executed';
+              } else if (outcome === 'refused') {
+                result.status = 'blocked';
+                result.detail = 'this address must not open';
+                diagnoseNode({ code: 'blocked', message: 'uri: this address must not open' });
+              } else {
+                result.status = 'no-executor';
+                diagnoseNode({ code: 'no-adapter', message: 'uri: nobody opens it' });
+              }
               return;
             }
             // The Print verb: /WP → the adapter (exactly once) → /DP, under
@@ -315,7 +316,7 @@ export function createRunner(
             return;
           }
           try {
-            settle(result, await executor(node, actionContext));
+            settle(result, await executor(node, actionContext, diagnoseNode));
           } catch (error) {
             settle(result, {
               status: 'failed',

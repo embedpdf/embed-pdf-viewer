@@ -145,10 +145,17 @@ export class EpdfPageView {
   /** The page: its `ref`, which follows it when pages move, or its index, from 0. */
   readonly page = input.required<PageRef | number>();
   /**
-   * Which document to show. Without it, the one the surrounding `[epdfDocumentScope]` names,
-   * else the active one.
+   * Which document to show. Without it, the one `[epdfDocumentScope]` names, on the page view or
+   * around it, else the active one.
    */
   readonly documentId = input<string | null | undefined>(undefined);
+  /**
+   * The same, written as the scope on any other element. `documentId` wins over it. It takes
+   * only an id, as the scope does anywhere else.
+   */
+  readonly epdfDocumentScope = input<string | undefined, string>(undefined, {
+    transform: (id) => id,
+  });
   /** The width of the page upright, in pixels: a page turned a quarter is that tall. */
   readonly width = input(240);
   /** Space reserved around the page for your own labels, in pixels per side; 0 for the others. */
@@ -166,9 +173,10 @@ export class EpdfPageView {
     (kernel) => kernel.documents.getActiveId(),
     () => null,
   );
-  /** The document shown: `[documentId]`, else the scope's, else the active one. */
+  /** The document shown: `[documentId]`, else the scope's on it or around it, else the active one. */
   private readonly docId = computed(
-    () => this.documentId() ?? this.parentScope?.id() ?? this.activeId(),
+    () =>
+      this.documentId() ?? this.epdfDocumentScope() ?? this.parentScope?.id() ?? this.activeId(),
   );
 
   /** For what's inside: services and layers talk to the document shown. */

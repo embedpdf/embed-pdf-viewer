@@ -90,6 +90,9 @@ button:
 
 <Snippet name="text/copy-button" />
 
+It also copies where the browser's Clipboard API is missing or refuses: on a page over plain
+`http://`, such as an intranet, and in a frame without the `clipboard-write` permission.
+
 `<SelectionClipboard>` makes Ctrl+C and the browser's Copy menu work. Mount it once per document view:
 
 <Snippet name="text/clipboard" />

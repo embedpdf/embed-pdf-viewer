@@ -1,5 +1,7 @@
 # @cloudpdf/viewer-svelte
 
+## 3.11.0
+
 ## 3.10.0
 
 ## 3.9.0

@@ -2,7 +2,8 @@
  * The queue's abort contract: a job aborted while it waits never reaches the
  * worker; a job aborted after it was sent rejects at once, the worker is told
  * to stop it, and its slot stays taken until the worker answers; a document
- * the worker opened anyway is closed before anything asked after it. Its ranking:
+ * the worker opened anyway is closed, and a signing it prepared cancelled,
+ * before anything asked after it. Its ranking:
  * a call's priority, then where its page is in the working sets as they are
  * when the next job is picked (the order itself: job-order.test.ts). And a
  * running read giving way to a job that clearly outranks it.
@@ -45,7 +46,14 @@ function fakeTransport() {
   /** The worker's answer to an open: the document is open there. */
   const opened = (jobId: number, docId: string) =>
     handler({ kind: 'resolve', jobId, result: { tag: 'open', docId } } as WorkerResponse);
-  return { transport, sent, answer, stopped, opened };
+  /** The worker's answer to a prepare: the signing is pending there. */
+  const prepared = (jobId: number, signingId: string) =>
+    handler({
+      kind: 'resolve',
+      jobId,
+      result: { tag: 'signatures.prepare', result: { signingId } },
+    } as WorkerResponse);
+  return { transport, sent, answer, stopped, opened, prepared };
 }
 
 const job = (docId: string) => ({
@@ -163,6 +171,70 @@ describe('WorkerQueue', () => {
 
     stopped(sent[0]!.jobId);
     expect(sent.slice(1).map((request) => request.kind)).toEqual(['abort', 'open.fatMem']);
+  });
+
+  test('cancels the signing of an aborted prepare, before a write asked after it', async () => {
+    const { transport, sent, answer, prepared } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    const request = (kind: string, effect: string) => ({
+      buildPack: (jobId: number) =>
+        wirePack({ kind, effect, jobId, docId: 'a' } as unknown as WorkerJobRequest),
+    });
+    const left = queue.enqueue(request('signatures.prepare', 'snapshot'));
+    left.abort('left');
+    await expect(left).rejects.toBeInstanceOf(AbortError);
+    const write = queue.enqueue(request('metadata.update', 'write'));
+
+    prepared(sent[0]!.jobId, 'signing');
+    expect(sent.slice(1)).toEqual([
+      { kind: 'abort', jobId: sent[0]!.jobId },
+      expect.objectContaining({ kind: 'signatures.cancel', docId: 'a', signingId: 'signing' }),
+    ]);
+    answer(sent[2]!.jobId);
+    expect(sent[3]).toEqual(expect.objectContaining({ kind: 'metadata.update' }));
+    answer(sent[3]!.jobId);
+    await write;
+  });
+
+  test('an abort right after the answer changes nothing: the caller has the document', async () => {
+    const { transport, sent, opened } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    const call = queue.acquire(open('a'), () => 'the document');
+    opened(sent[0]!.jobId, 'a');
+    call.abort('late');
+    await expect(call).resolves.toBe('the document');
+    expect(sent.map((request) => request.kind)).toEqual(['open.fatMem']);
+  });
+
+  test('nor does one while a promise of the document is on its way', async () => {
+    const { transport, sent, opened } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    let ready!: (document: string) => void;
+    const later = new Promise<string>((resolve) => (ready = resolve));
+    const call = queue.acquire(open('a'), () => later);
+    opened(sent[0]!.jobId, 'a');
+    call.abort('late');
+    ready('the document');
+    await expect(call).resolves.toBe('the document');
+    expect(sent.map((request) => request.kind)).toEqual(['open.fatMem']);
+  });
+
+  test('closes a document whose answer could not be taken, before an open asked after it', async () => {
+    const { transport, sent, answer, opened } = fakeTransport();
+    const queue = new WorkerQueue(transport);
+    const refusal = new Error('refused');
+    const refused = queue.acquire(open('a'), () => {
+      throw refusal;
+    });
+    void queue.enqueue(open('a')); // waits for the first open
+
+    opened(sent[0]!.jobId, 'a');
+    await expect(refused).rejects.toBe(refusal);
+    expect(sent.slice(1)).toEqual([
+      expect.objectContaining({ kind: 'close', effect: 'close', docId: 'a' }),
+    ]);
+    answer(sent[1]!.jobId);
+    expect(sent[2]).toEqual(expect.objectContaining({ kind: 'open.fatMem', docId: 'a' }));
   });
 
   test('tells the worker a message at once, past waiting jobs, without taking a slot', async () => {

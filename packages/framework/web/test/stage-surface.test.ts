@@ -14,6 +14,9 @@ function surfaceHarness(options: { hub?: boolean; source?: string } = {}) {
   const element = {
     clientWidth: 800,
     clientHeight: 600,
+    scrollTo({ left, top }: { left: number; top: number }) {
+      Object.assign(element, { scrollLeft: left, scrollTop: top });
+    },
     addEventListener: (type: string, fn: (event: unknown) => void) => elListeners.set(type, fn),
     removeEventListener: (type: string) => elListeners.delete(type),
     getBoundingClientRect: () => ({

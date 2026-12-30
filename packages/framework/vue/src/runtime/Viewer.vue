@@ -2,22 +2,33 @@
   <Viewer>: owns the kernel. It creates and starts the kernel when it mounts
   (never on the server) and destroys it when it unmounts; the components inside
   read it through composables. `engine`, `plugins` and `initialDocuments` are
-  read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `accent` and
-  `page` are the viewer's settings and follow the props, and each download calls
-  the latest `fetch`.
+  read once; `identity`, `scope`, `sync`, `annotationNamePrefix`, `openUri`,
+  `saveFile`, `pickFile`, `alert`, `printer`, `fetch`, `accent` and `page` are the
+  viewer's settings and follow the props.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, shallowRef, toRaw, watch } from 'vue';
-import { createKernel, createSyncFollower, isLocalEngine, viewerSettingsOf } from '@embedpdf/core';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import {
+  createAppFunctionsFollower,
+  createKernel,
+  createSyncFollower,
+  isLocalEngine,
+  viewerSettingsOf,
+} from '@embedpdf/core';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import type {
   AnyPlugin,
   Engine,
   EngineFactory,
   HostFetch,
+  HostPrinter,
+  Alert,
   Identity,
   InitialDocument,
   Kernel,
+  OpenUri,
+  PickFile,
+  SaveFile,
   ViewerPageSettings,
   ViewerSettings,
   ViewerSync,
@@ -72,11 +83,53 @@ const props = defineProps<{
   /** How pages look: `background` before the picture arrives, and the `shadow` under each page. */
   page?: Partial<ViewerPageSettings>;
   /**
+   * How a link in a document opens: your own function, in place of a new browser tab. It gets the
+   * address, already checked (a website, an email address or a phone number), and
+   * `{ documentId }`, during the user's click. A new function at every render is fine: each link
+   * calls the latest one. `openExternalUri` is the viewer's own way, for the links you leave to
+   * it. Left out or `null`: a new tab.
+   */
+  openUri?: OpenUri | null;
+  /**
+   * How the viewer saves a file: your own function, in place of a browser download. It gets the
+   * `File`, and `{ kind, documentId }`: only `'document'` is the document itself, an
+   * attachment or a snapshot comes from a document too. A promise is waited for; reject with an
+   * `AbortError` when the user cancelled. A new function at every render is fine: each
+   * save calls the latest one. `saveFile` is the viewer's
+   * own way, for the files you leave to it. Left out or `null`: a download.
+   */
+  saveFile?: SaveFile | null;
+  /**
+   * How the viewer asks the user for a file: your own function, in place of the browser's file
+   * dialog. It gets `{ kind, accept, documentId, tool }`: `kind` says what the file is for, such as
+   * `'document'` for one to open and `'stamp'` for a picture to place, and `tool` which tool asks
+   * and where the user clicked. Return the `File`, or `null` when the user picks none; a promise is
+   * waited for. A new function at every render is fine: each time calls the latest one. `pickFile`
+   * is the viewer's own way, for the files you leave to it. Left out or `null`: the file dialog.
+   */
+  pickFile?: PickFile | null;
+  /**
+   * How the viewer shows a message from the PDF: your own function, in place of the browser's
+   * `alert()`. It gets the message, and `{ title, documentId }`. The PDF doesn't wait for it, so
+   * keep messages in a list: a second one can come while the first still shows. Only for what
+   * the PDF says (a script in it, or why its form refuses a value), not for what the viewer tells the
+   * user. A new function at every render is fine: each message calls the latest one.
+   * Left out or `null`: the browser's `alert()`.
+   */
+  alert?: Alert | null;
+  /**
+   * Where prints go: your own printer, in place of the browser's print dialog. Each print uses
+   * the latest one.
+   * `browserPrinter()` is the viewer's own. Left out or `null`: the browser's
+   * print dialog.
+   */
+  printer?: HostPrinter | null;
+  /**
    * How a document at a URL downloads: your own `fetch`, to add headers or cookies. It gets the
    * URL and an `init` with the document's cancel `signal`, to pass on. Each download calls the
-   * latest one.
+   * latest one. Left out or `null`: the browser's.
    */
-  fetch?: HostFetch;
+  fetch?: HostFetch | null;
 }>();
 
 const emit = defineEmits<{
@@ -99,6 +152,8 @@ defineSlots<{
 
 // A new `sync` connection at each render: the setting keeps one, whose `connect` is the latest.
 const followSync = createSyncFollower();
+// The same for the app's functions: one of each, which calls the latest.
+const followFunctions = createAppFunctionsFollower();
 
 /**
  * The viewer's settings as the props give them: a prop left out is its
@@ -111,6 +166,14 @@ const settingsOf = (): ViewerSettings =>
     scope: toRaw(props.scope),
     sync: followSync(toRaw(props.sync)),
     annotationNamePrefix: props.annotationNamePrefix,
+    ...followFunctions({
+      openUri: props.openUri,
+      saveFile: props.saveFile,
+      pickFile: props.pickFile,
+      alert: props.alert,
+      printer: toRaw(props.printer),
+      fetch: props.fetch,
+    }),
     accent: props.accent,
     page: toRaw(props.page),
   });
@@ -181,11 +244,7 @@ onMounted(() => {
       clock: browserClock(),
       printer: browserPrinter(),
       measurer: browserTextMeasurer(),
-      fetch: (url, init) => {
-        // A plain call: the browser's own `fetch` refuses any other `this`.
-        const download = props.fetch ?? globalThis.fetch;
-        return download(url, init);
-      },
+      platform: browserPlatform(),
     });
   } catch (error) {
     // A plan or dependency error shows in the `error` slot.

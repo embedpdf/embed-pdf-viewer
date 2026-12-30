@@ -1,5 +1,9 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+
 import type { DocumentHandle, Engine, PageLayout } from '@embedpdf/engine-core/runtime';
 import { pageSpaceBoxesOf } from '@embedpdf/engine-core/runtime';
+import { expect, vi } from 'vitest';
 
 import type { HostPrinter } from '../src/types';
 
@@ -64,3 +68,13 @@ export const quietPrinter = (): HostPrinter => ({
   stage: async () => ({ print: async () => {}, destroy: () => {} }),
 });
 export const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** Wait until nothing holds the object any more. */
+export const isFreed = async (target: WeakRef<object>): Promise<void> => {
+  setFlagsFromString('--expose-gc');
+  const collectGarbage = runInNewContext('gc') as () => void;
+  await vi.waitFor(() => {
+    collectGarbage();
+    expect(target.deref() === undefined).toBe(true);
+  });
+};

@@ -1,8 +1,12 @@
 <!-- Edit the script and run it. Its alerts and its errors show below it. -->
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { useActions, useActionsEvent, useActionsUiAdapter } from '@embedpdf/vue/actions';
+import { useActions, useActionsEvent } from '@embedpdf/vue/actions';
 import type { ActionContext, PdfActionTree } from '@embedpdf/vue/actions';
+import type { OutputLine } from './output';
+
+defineProps<{ output: OutputLine[] }>();
+const emit = defineEmits<{ failed: [text: string] }>();
 
 // A JavaScript action, as a PDF carries it behind a button or a link.
 const script = (code: string): PdfActionTree => ({
@@ -20,16 +24,9 @@ const GREETING = "app.alert('Hello, ' + identity.name + ' from ' + identity.corp
 
 const actions = useActions();
 const code = ref(GREETING);
-const output = ref<Array<{ kind: 'alert' | 'error'; text: string }>>([]);
-const show = (kind: 'alert' | 'error', text: string) => {
-  output.value = [{ kind, text }, ...output.value].slice(0, 5);
-};
-
-// A script's alert goes to your UI adapter: here, a line below the script.
-useActionsUiAdapter({ alert: (message) => show('alert', message) });
 useActionsEvent(
   (capability) => capability.onScriptFailed,
-  ({ error }) => show('error', error.message),
+  ({ error }) => emit('failed', error.message),
 );
 
 // The greeting runs once on load.

@@ -1,5 +1,7 @@
 # @cloudpdf/viewer-angular
 
+## 3.11.0
+
 ## 3.10.0
 
 ### Patch Changes

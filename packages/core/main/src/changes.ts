@@ -557,8 +557,10 @@ export function createDocumentChanges(options: {
         get change() {
           return entry;
         },
-        set(ops, undo = []) {
+        set(next, undo = []) {
           if (!open()) return;
+          // Mirrors use the array's identity to tell amendments apart.
+          const ops = [...next];
           if (!entry) {
             entry = createEntry({
               label,

@@ -13,13 +13,19 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import {
+    createAppFunctionsFollower,
     createKernel,
     createSyncFollower,
     isLocalEngine,
     viewerSettingsOf,
   } from '@embedpdf/core';
   import type { Engine, EngineFactory, Kernel, ViewerSettings } from '@embedpdf/core';
-  import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+  import {
+    browserClock,
+    browserPlatform,
+    browserPrinter,
+    browserTextMeasurer,
+  } from '@embedpdf/web';
   import { KernelBinding, setKernelHolder } from './binding.svelte';
   import { isDev } from './dev';
   import type { ViewerProps } from './props';
@@ -35,7 +41,12 @@
     annotationNamePrefix,
     accent,
     page,
-    fetch: ownFetch,
+    openUri,
+    saveFile,
+    pickFile,
+    alert,
+    printer,
+    fetch,
     fallback,
     error: renderError,
     children,
@@ -56,6 +67,8 @@
   // A `sync` written inline is a new connection whenever what it reads changes: the setting
   // keeps one, whose `connect` is the latest one given.
   const followSync = createSyncFollower();
+  // The same for the app's functions: one of each, which calls the latest.
+  const followFunctions = createAppFunctionsFollower();
 
   // The viewer's settings as the props give them: a prop left out is its default.
   const settings = $derived<ViewerSettings>(
@@ -64,6 +77,7 @@
       scope,
       sync: followSync(sync),
       annotationNamePrefix,
+      ...followFunctions({ openUri, saveFile, pickFile, alert, printer, fetch }),
       accent,
       page,
     }),
@@ -85,12 +99,7 @@
           clock: browserClock(),
           printer: browserPrinter(),
           measurer: browserTextMeasurer(),
-          // Each download calls the latest prop.
-          fetch: (url, init) => {
-            // A plain call: the browser's own `fetch` refuses any other `this`.
-            const download = ownFetch ?? globalThis.fetch;
-            return download(url, init);
-          },
+          platform: browserPlatform(),
         });
       } catch (error) {
         // A plugin graph that can't be built shows `error`, not an exception mid-render.

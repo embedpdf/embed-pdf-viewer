@@ -3,6 +3,7 @@ import type {
   FormField,
   FormSnapshot,
   FormValueEntry,
+  PageRef,
   WidgetAnnotation,
 } from '@embedpdf/engine-core/runtime';
 
@@ -42,8 +43,15 @@ function displayOf(row: WidgetAnnotation | undefined): FormFieldDisplay {
   return row.print ? 'visible' : 'noPrint';
 }
 
-/** Build the VM's detached field view from the engine's lossless snapshot. */
-export function scriptFieldsFromSnapshot(snapshot: FormSnapshot): ScriptFieldInput[] {
+/**
+ * Build the VM's detached field view from the engine's lossless snapshot. `pages` are the
+ * document's, in order: they give each field its page numbers.
+ */
+export function scriptFieldsFromSnapshot(
+  snapshot: FormSnapshot,
+  pages?: readonly { readonly ref: PageRef }[],
+): ScriptFieldInput[] {
+  const pageIndexes = pages && new Map(pages.map(({ ref }, index) => [ref.objectNumber, index]));
   const rows = new Map(
     snapshot.widgets.map((row) => [
       row.ref.kind === 'objectNumber' ? row.ref.objectNumber : 0,
@@ -65,6 +73,13 @@ export function scriptFieldsFromSnapshot(snapshot: FormSnapshot): ScriptFieldInp
       : {}),
     ...(field.kind === 'checkbox' || field.kind === 'radio'
       ? { exportValues: field.widgets.map((widget) => widget.exportValue) }
+      : {}),
+    ...(pageIndexes
+      ? {
+          pages: field.widgets.map(({ page }) =>
+            page ? (pageIndexes.get(page.objectNumber) ?? -1) : -1,
+          ),
+        }
       : {}),
   }));
 }

@@ -4,7 +4,12 @@
  * for the reading position, and what a new item takes when the caller leaves
  * things out (the place in view, the selected text, the language's word).
  */
-import type { DocumentHandle, PageDestination } from '@embedpdf/core';
+import {
+  PlatformToken,
+  type DocumentHandle,
+  type PageDestination,
+  type PlatformCapability,
+} from '@embedpdf/core';
 import { createTestContext } from '@embedpdf/core/testing';
 import {
   actionTreeOf,
@@ -117,6 +122,25 @@ describe('activate', () => {
     expect(outline.activate(B)).toEqual({ status: 'revealed' });
     expect(stage.goToDestination).toHaveBeenCalledWith({ kind: 'fit', page: SECOND_PAGE });
     expect(outline.activate(C)).toEqual({ status: 'uri', uri: 'https://example.com/' });
+  });
+
+  it('opens a website the app’s way without the link plugin', async () => {
+    const openUri = vi.fn((uri: string) => uri.startsWith('https:'));
+    const platform: PlatformCapability = {
+      addressOf: (uri) => uri,
+      openUri,
+      saveFile: async () => ({ status: 'saved' }),
+      pickFile: async () => null,
+      alert: () => {},
+      isReplaced: () => true,
+    };
+    const { outline } = await harness([[PlatformToken, platform]]);
+    expect(outline.activate(C)).toEqual({ status: 'uri', uri: 'https://example.com/' });
+    expect(openUri).toHaveBeenCalledWith('https://example.com/');
+
+    // An address that must not open is reported, as the link plugin does.
+    openUri.mockReturnValue(false);
+    expect(outline.activate(C)).toEqual({ status: 'reported', target: ITEMS[2]!.target });
   });
 
   it('refuses a ref the outline does not have', async () => {

@@ -232,7 +232,6 @@ export class LocalEngine implements LocalEngineContract {
     options: OpenOptions,
     recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
-    const queue = this.queue;
     const password = options?.password ?? null;
     const docId = input.id ?? generateUuid();
     // Every open is its own session, as on the cloud engine.
@@ -250,7 +249,7 @@ export class LocalEngine implements LocalEngineContract {
     const signedDocumentPolicy = this.signedDocumentPolicy;
     const baseSha256 = input.baseSha256;
 
-    const submission = queue.enqueue<WorkerResultPayload>({
+    const spec: JobSpec = {
       recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
@@ -271,9 +270,8 @@ export class LocalEngine implements LocalEngineContract {
           },
           transfer,
         ),
-    });
-
-    return this.openResult(submission, sessionId, options);
+    };
+    return this.queue.acquire(spec, (payload) => this.handleOf(payload, sessionId, options));
   }
 
   private openBytes(
@@ -281,7 +279,6 @@ export class LocalEngine implements LocalEngineContract {
     options: OpenOptions,
     recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
-    const queue = this.queue;
     const password = options?.password ?? null;
     const buffer = toArrayBuffer(input.bytes);
     const docId = input.id ?? generateUuid();
@@ -289,7 +286,7 @@ export class LocalEngine implements LocalEngineContract {
     const sessionId = `local:${generateUuid()}`;
     const signedDocumentPolicy = this.signedDocumentPolicy;
 
-    const submission = queue.enqueue<WorkerResultPayload>({
+    const spec: JobSpec = {
       recovery,
       // open() is the one current producer that actually carries a buffer.
       // The buffer reference appears once in the payload and once in the
@@ -312,9 +309,8 @@ export class LocalEngine implements LocalEngineContract {
           },
           [buffer],
         ),
-    });
-
-    return this.openResult(submission, sessionId, options);
+    };
+    return this.queue.acquire(spec, (payload) => this.handleOf(payload, sessionId, options));
   }
 
   private openLayerBytes(
@@ -322,7 +318,6 @@ export class LocalEngine implements LocalEngineContract {
     options: OpenOptions,
     recovery?: JobSpec['recovery'],
   ): AbortablePromise<LocalDocumentHandle> {
-    const queue = this.queue;
     const password = options?.password ?? null;
     const docId = input.id ?? generateUuid();
     // Every open is its own session, as on the cloud engine.
@@ -339,7 +334,7 @@ export class LocalEngine implements LocalEngineContract {
     const signedDocumentPolicy = this.signedDocumentPolicy;
     const baseSha256 = input.baseSha256;
 
-    const submission = queue.enqueue<WorkerResultPayload>({
+    const spec: JobSpec = {
       recovery,
       buildPack: (jobId: JobId) =>
         wirePack(
@@ -360,56 +355,47 @@ export class LocalEngine implements LocalEngineContract {
           },
           transfer,
         ),
-    });
-
-    return this.openResult(submission, sessionId, options);
+    };
+    return this.queue.acquire(spec, (payload) => this.handleOf(payload, sessionId, options));
   }
 
-  private openResult(
-    submission: AbortablePromise<WorkerResultPayload>,
+  /** The handle of the document the worker opened. */
+  private handleOf(
+    payload: WorkerResultPayload,
     sessionId: string,
-    options?: OpenOptions,
-  ): AbortablePromise<LocalDocumentHandle> {
-    const queue = this.queue;
-    const imageEncoder = this.imageEncoder;
-    return AbortablePromise.run<LocalDocumentHandle>(async (signal) => {
-      const onAbort = () => submission.abort(signal.reason);
-      if (signal.aborted) onAbort();
-      else signal.addEventListener('abort', onAbort, { once: true });
-
-      const payload = await submission;
-      if (payload.tag !== 'open') {
-        throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
-      }
-      // Build the scope/identity/PDF-bits context for this handle. The
-      // PDF bits come straight from the open response's security probe
-      // (FPDF_GetDocPermissions decoded on the worker), so no extra
-      // round-trip is needed.
-      const guard = new ScopeGuard(
-        buildHandleScopeContext({
-          scope: options?.scope,
-          identity: options?.identity,
-          pdfPermissionsBits: payload.security.pdfPermissionsBits,
-          protection: payload.protection ?? null,
-          signedDocumentPolicy: this.signedDocumentPolicy,
-        }),
-      );
-      const handle = LocalDocumentHandle.open(
-        payload.docId,
-        queue,
-        imageEncoder,
-        payload.security,
-        guard,
-        sessionId,
-        this.renderPolicy,
-        payload.objectNumbers,
-        this.engineFontListeners,
-        options?.sync,
-        payload.hasPending,
-      );
-      if (payload.passwordRejected) handle.security.markPasswordRejected();
-      return handle;
-    });
+    options: OpenOptions,
+  ): LocalDocumentHandle {
+    if (payload.tag !== 'open') {
+      throw new EngineError(EngineErrorCode.WireFormat, `unexpected payload tag: ${payload.tag}`);
+    }
+    // Build the scope/identity/PDF-bits context for this handle. The
+    // PDF bits come straight from the open response's security probe
+    // (FPDF_GetDocPermissions decoded on the worker), so no extra
+    // round-trip is needed.
+    const guard = new ScopeGuard(
+      buildHandleScopeContext({
+        scope: options.scope,
+        identity: options.identity,
+        pdfPermissionsBits: payload.security.pdfPermissionsBits,
+        protection: payload.protection ?? null,
+        signedDocumentPolicy: this.signedDocumentPolicy,
+      }),
+    );
+    const handle = LocalDocumentHandle.open(
+      payload.docId,
+      this.queue,
+      this.imageEncoder,
+      payload.security,
+      guard,
+      sessionId,
+      this.renderPolicy,
+      payload.objectNumbers,
+      this.engineFontListeners,
+      options.sync,
+      payload.hasPending,
+    );
+    if (payload.passwordRejected) handle.security.markPasswordRejected();
+    return handle;
   }
 
   destroy(): AbortablePromise<void> {

@@ -5,11 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { flushSync } from 'svelte';
 import { waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Kernel } from '@embedpdf/core';
+import type { Kernel, PickFile } from '@embedpdf/core';
 import { createLocalEngine } from '@embedpdf/engine';
 // `whenSynced()` is a host call: the test waits for the first load with it.
 import { AnnotationToken as AnnotationHostToken } from '@embedpdf/plugin-annotation/contract/host';
-import { interactionPlugin } from '../../src/interaction';
+import { InteractionToken, interactionPlugin } from '../../src/interaction';
 import {
   annotationKey,
   annotationPlugin,
@@ -21,6 +21,7 @@ import {
   useFilePickerProvider,
   type Annotation,
   type AnnotationRef,
+  type FilePickerProvider,
 } from '../../src/annotation';
 import { resetDevWarnings } from '../../src/runtime/dev';
 import Probes from '../fixtures/Probes.svelte';
@@ -172,13 +173,59 @@ describe('the annotation readers', () => {
     }
   }, 30_000);
 
+  it('useFilePickerProvider() goes before the viewer’s pickFile, and does nothing without a function', async () => {
+    const own = vi.fn<FilePickerProvider>(async () => null);
+    const point = { x: 100, y: 120 };
+    const cases = [
+      { given: [own] as const, clicked: true, ownCalls: 1, viewerCalls: 0 },
+      { given: [null] as const, clicked: false, ownCalls: 0, viewerCalls: 0 },
+      { given: [] as const, clicked: true, ownCalls: 0, viewerCalls: 1 },
+    ];
+    for (const { given, clicked, ownCalls, viewerCalls } of cases) {
+      own.mockClear();
+      const pickFile = vi.fn<PickFile>(() => null);
+      const hook = probe(
+        () => useFilePickerProvider(...given),
+        () => null,
+      );
+      const local = await engine();
+      const { kernel, view } = await viewerWith(
+        [interactionPlugin(), annotationPlugin()],
+        Probes,
+        { probes: [hook] },
+        local,
+        { pickFile },
+      );
+      try {
+        const annotation = await openNotes(kernel);
+        const { page } = annotation.list()[0]!;
+        kernel.capability(InteractionToken).activateTool('stamp');
+        expect(annotation.placeAt(page, point)).toBe(clicked);
+        expect(own).toHaveBeenCalledTimes(ownCalls);
+        expect(pickFile).toHaveBeenCalledTimes(viewerCalls);
+        if (viewerCalls > 0) {
+          expect(pickFile).toHaveBeenCalledWith({
+            kind: 'stamp',
+            accept: 'image/png,image/jpeg,application/pdf',
+            documentId: 'notes',
+            tool: { id: 'stamp', page, point },
+          });
+        }
+      } finally {
+        view.unmount();
+        await kernel.destroy();
+        await local.destroy();
+      }
+    }
+  }, 60_000);
+
   it('useFilePickerProvider() installs once per document, and warns about a second component', async () => {
     resetDevWarnings();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const local = await engine();
     const install = () =>
       probe(
-        () => useFilePickerProvider(),
+        () => useFilePickerProvider(async () => null),
         () => null,
       );
     const control: { hide?: () => void } = {};

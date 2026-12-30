@@ -12,6 +12,7 @@ export { createLatestLane } from './lanes';
 export { guardHandle } from './guarded-handle';
 export { memo, memoByKey } from './memo';
 export { isPdf } from './pdf-header';
+export { sharedByKey } from './shared-by-key';
 export { reload } from './mirror';
 export type { Mirror, MirrorChange, MirrorReload, MirrorSpec } from './mirror';
 export type { PageMirror, PageMirrorChange, PageMirrorSpec } from './page-mirror';
@@ -42,6 +43,25 @@ export type { StateDeclaration } from './state';
 export type { CommandContext, CommandDefinition, CommandFamily, IconAccent } from './command-types';
 export { documentState, documentsState } from './documents-state';
 export type { DocumentsState } from './documents-state';
+export { createAppFunctionsFollower } from './app-functions';
+export type { AppFunctions, AppFunctionsInput } from './app-functions';
+export { PlatformToken } from './platform';
+export type {
+  Alert,
+  AlertContext,
+  AppContext,
+  HostPlatform,
+  OpenUri,
+  PickFile,
+  PickFileKind,
+  PickFileRequest,
+  PickFileTool,
+  PlatformCapability,
+  SaveFile,
+  SaveFileContext,
+  SaveFileKind,
+  SaveFileResult,
+} from './platform';
 export { clientSync, createSyncFollower, serverSync } from './sync-connection';
 export type {
   ClientSyncConnection,

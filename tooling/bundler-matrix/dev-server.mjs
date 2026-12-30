@@ -13,6 +13,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -22,7 +23,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = join(here, '..', '..');
 
 /** What the app's own tools leave behind: never part of the copy. */
-const NOT_COPIED = new Set(['node_modules', 'dist', '.angular', '.next', '.parcel-cache']);
+const NOT_COPIED = new Set(['node_modules', 'dist', '.angular', '.next', 'out', '.parcel-cache']);
 
 const readManifest = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
 
@@ -100,25 +101,57 @@ export function installedFromPacks(manifest, packs) {
   return installed;
 }
 
-/** Copies the app at `appDir` out of the workspace and installs it there from packs. */
-export function installFromPacks(appDir, packer) {
-  const folder = mkdtempSync(join(tmpdir(), `bundler-matrix-${basename(appDir)}-`));
-  cpSync(appDir, folder, {
-    recursive: true,
-    filter: (source) => !NOT_COPIED.has(basename(source)),
-  });
-  const manifest = readManifest(folder);
-  const packs = new Map();
-  for (const name of workspaceDependencies(manifest)) packer.pack(name, packs);
-  writeFileSync(
+/** From an app to the engine's runtime: each package is a dependency of the one before it. */
+const TO_RUNTIME = ['@embedpdf/bundler-probe', '@embedpdf/engine', '@embedpdf/engine-runtime'];
+
+/**
+ * Throws when the engine's runtime, as installed in the app at `folder`, doesn't find its native
+ * package `name`: npm reports nothing when an optional dependency does not install. The runtime
+ * is asked, as it is when it loads the package, so it doesn't matter where npm put either one.
+ */
+export function assertNativeInstalled(folder, name) {
+  const runtime = TO_RUNTIME.reduce(
+    (from, dependency) => createRequire(from).resolve(dependency),
     join(folder, 'package.json'),
-    JSON.stringify(installedFromPacks(manifest, packs), null, 2) + '\n',
   );
-  execFileSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], {
-    cwd: folder,
-    stdio: ['ignore', 'ignore', 'inherit'],
-  });
-  return { folder, dispose: () => rmSync(folder, { recursive: true, force: true }) };
+  try {
+    createRequire(runtime).resolve(name);
+  } catch (cause) {
+    throw new Error(`npm did not install ${name}`, { cause });
+  }
+}
+
+/**
+ * Copies the app at `appDir` out of the workspace and installs it there from packs. `native` is
+ * the engine's native package, for a row that needs it: its pack is installed too, where npm
+ * would otherwise take the published one or leave it out. The copy is gone when this throws.
+ */
+export function installFromPacks(appDir, packer, native = null) {
+  const folder = mkdtempSync(join(tmpdir(), `bundler-matrix-${basename(appDir)}-`));
+  const dispose = () => rmSync(folder, { recursive: true, force: true });
+  try {
+    cpSync(appDir, folder, {
+      recursive: true,
+      filter: (source) => !NOT_COPIED.has(basename(source)),
+    });
+    const manifest = readManifest(folder);
+    const packs = new Map();
+    for (const name of workspaceDependencies(manifest)) packer.pack(name, packs);
+    if (native) packer.pack(native, packs);
+    writeFileSync(
+      join(folder, 'package.json'),
+      JSON.stringify(installedFromPacks(manifest, packs), null, 2) + '\n',
+    );
+    execFileSync('npm', ['install', '--no-audit', '--no-fund', '--loglevel=error'], {
+      cwd: folder,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    if (native) assertNativeInstalled(folder, native);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+  return { folder, dispose };
 }
 
 function freePort() {
@@ -134,7 +167,8 @@ function freePort() {
 
 /**
  * Starts `npm run <script> -- --port <port>` in `folder` and waits until the server answers.
- * `stop()` ends the server and whatever it started.
+ * `stop()` ends the server and whatever it started, and resolves once all of it is gone: until
+ * then it can still write to `folder`.
  */
 export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {}) {
   const port = await freePort();
@@ -154,12 +188,22 @@ export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {
   child.stderr.on('data', (chunk) => log.push(String(chunk)));
   let exited = false;
   child.once('exit', () => (exited = true));
-  const stop = () => {
-    if (exited) return;
+  /** Signals the whole group. False when nothing of it is left; signal 0 only asks. */
+  const signal = (name) => {
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(-child.pid, name);
+      return true;
     } catch {
-      // Already gone.
+      return false;
+    }
+  };
+  const stop = async () => {
+    for (const name of ['SIGTERM', 'SIGKILL']) {
+      signal(name);
+      for (const end = Date.now() + 10_000; Date.now() < end; ) {
+        if (!signal(0)) return;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
     }
   };
 
@@ -167,7 +211,7 @@ export async function startDevServer(folder, script, { timeoutMs = 120_000 } = {
   for (;;) {
     if (exited) throw new Error(`the dev server stopped before it answered:\n${log.join('')}`);
     if (Date.now() > deadline) {
-      stop();
+      await stop();
       throw new Error(`the dev server did not answer within ${timeoutMs} ms:\n${log.join('')}`);
     }
     try {

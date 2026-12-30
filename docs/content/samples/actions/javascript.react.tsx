@@ -5,7 +5,6 @@ import {
   actionsPlugin,
   useActions,
   useActionsEvent,
-  useActionsUiAdapter,
   type ActionContext,
   type PdfActionTree,
 } from '@embedpdf/react/actions';
@@ -42,16 +41,19 @@ const click: ActionContext = {
 
 const GREETING = "app.alert('Hello, ' + identity.name + ' from ' + identity.corporation + '!');";
 
+interface OutputLine {
+  kind: 'alert' | 'error';
+  text: string;
+}
+interface ScriptConsoleProps {
+  output: OutputLine[];
+  show: (kind: OutputLine['kind'], text: string) => void;
+}
+
 // Edit the script and run it. Its alerts and its errors show below it.
-function ScriptConsole() {
+function ScriptConsole({ output, show }: ScriptConsoleProps) {
   const actions = useActions();
   const [code, setCode] = useState(GREETING);
-  const [output, setOutput] = useState<Array<{ kind: 'alert' | 'error'; text: string }>>([]);
-  const show = (kind: 'alert' | 'error', text: string) =>
-    setOutput((lines) => [{ kind, text }, ...lines].slice(0, 5));
-
-  // A script's alert goes to your UI adapter: here, a line below the script.
-  useActionsUiAdapter({ alert: (message) => show('alert', message) });
   useActionsEvent(
     (capability) => capability.onScriptFailed,
     ({ error }) => show('error', error.message),
@@ -102,10 +104,20 @@ function ScriptConsole() {
 }
 
 export default function App() {
+  const [output, setOutput] = useState<OutputLine[]>([]);
+  const show = (kind: OutputLine['kind'], text: string) =>
+    setOutput((lines) => [{ kind, text }, ...lines].slice(0, 5));
+
   return (
-    <Viewer engine={engine} plugins={plugins} initialDocuments={[{ source: links }]}>
+    <Viewer
+      engine={engine}
+      plugins={plugins}
+      initialDocuments={[{ source: links }]}
+      // Instead of the browser's alert, a line below the script.
+      alert={(message) => show('alert', message)}
+    >
       <DocumentGate fallback={<p className="loading">Loading…</p>}>
-        <ScriptConsole />
+        <ScriptConsole output={output} show={show} />
       </DocumentGate>
     </Viewer>
   );

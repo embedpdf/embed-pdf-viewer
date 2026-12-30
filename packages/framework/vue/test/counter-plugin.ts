@@ -140,6 +140,7 @@ export async function viewerWith(
   plugins: AnyPlugin[],
   content: () => VNodeChild,
   engine: Engine = counterEngine,
+  props: Record<string, unknown> = {},
 ) {
   let kernel: Kernel | null = null;
   const wrapper = mount(Viewer, {
@@ -149,6 +150,7 @@ export async function viewerWith(
       onReady: (ready: Kernel) => {
         kernel = ready;
       },
+      ...props,
     },
     slots: { default: () => h('div', { 'data-testid': 'mounted' }, [content()]) },
     attachTo: document.body,

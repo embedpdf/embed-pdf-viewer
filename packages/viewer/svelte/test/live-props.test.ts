@@ -3,8 +3,9 @@
  * viewer mounts, and `theme`, `locale`, `features`, `disable`,
  * `readOnly`, `appState` and `src` change the running viewer in place, the same viewer and kernel
  * throughout; `onpanelresize` calls the latest function given; a `sync` written inline connects
- * each document that opens with the latest connection; and a changed read-once prop is ignored
- * with one warning naming it.
+ * each document that opens with the latest connection, and an `openUri` written inline opens each
+ * link, and so do `saveFile`, `pickFile`, `printer` and `alert`; and a changed read-once prop is
+ * ignored with one warning naming it.
  */
 import type { Browser, Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -225,6 +226,71 @@ describe('<PDFViewer> live props', () => {
       () => (window.__viewerCheck as LivePropsRecord).connected,
     );
     expect(connected[3]!.split(' ')[0]).toBe('third');
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('opens links with the latest openUri, without mounting again', async () => {
+    const follow = (uri: string) =>
+      page.evaluate(
+        (address) =>
+          (window.__viewerCheck as LivePropsRecord).viewers[0]!.get('link').activate({
+            kind: 'uri',
+            uri: address,
+          }).status,
+        uri,
+      );
+    const opened = () => page.evaluate(() => (window.__viewerCheck as LivePropsRecord).opened);
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).set({ opensLinks: true }));
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).setTag('fourth'));
+    await page.waitForTimeout(100);
+    expect(await follow('https://example.test/a')).toBe('uri');
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).setTag('fifth'));
+    await page.waitForTimeout(100);
+    await follow('https://example.test/b');
+    // An address the browser wouldn't open reaches nobody.
+    expect(await follow('javascript:alert(1)')).toBe('reported');
+    expect(await opened()).toEqual([
+      'fourth https://example.test/a',
+      'fifth https://example.test/b',
+    ]);
+    expect(await sameViewer()).toBe(true);
+  });
+
+  it('saves, picks, prints and shows messages with the latest functions, without mounting again', async () => {
+    const useEach = () =>
+      page.evaluate(async () => {
+        const viewer = (window.__viewerCheck as LivePropsRecord).viewers[0]!;
+        const { documents } = viewer;
+        await documents.save();
+        await viewer.commands.execute('document:open');
+        await documents.print();
+        // As a script in the PDF does after a click; only a host's own code has this method typed.
+        (viewer as any).get('actions').surfaceScriptResult({
+          uiEffects: [{ type: 'alert', message: 'Hello', icon: 0 }],
+          diagnostics: [],
+          origin: 'user',
+          phase: 'user',
+          realm: 'document',
+        });
+      });
+    const setTag = (tag: string) =>
+      page.evaluate((next) => (window.__viewerCheck as LivePropsRecord).setTag(next), tag);
+    await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).set({ saves: true }));
+    for (const tag of ['sixth', 'seventh']) {
+      await setTag(tag);
+      await page.waitForTimeout(100);
+      await useEach();
+    }
+    expect(await page.evaluate(() => (window.__viewerCheck as LivePropsRecord).saved)).toEqual([
+      'sixth together.pdf',
+      'sixth picks document',
+      'sixth print together',
+      'sixth says Hello',
+      'seventh together.pdf',
+      'seventh picks document',
+      'seventh print together',
+      'seventh says Hello',
+    ]);
     expect(await sameViewer()).toBe(true);
   });
 

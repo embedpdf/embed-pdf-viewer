@@ -9,7 +9,7 @@
 <script setup lang="ts">
 import { computed, h, markRaw, watch } from 'vue';
 import type { FunctionalComponent } from 'vue';
-import { shallowEqual } from '@embedpdf/core';
+import { PlatformToken, shallowEqual } from '@embedpdf/core';
 import { ActionsToken, createHoverPump } from '@embedpdf/plugin-actions/contract';
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract/host';
 import { LinkToken } from '@embedpdf/plugin-link';
@@ -56,6 +56,11 @@ const items = useOptionalSelector(
   shallowEqual,
 );
 const engaged = useOptionalSelector(LinkHostToken, (lens) => lens.isNavigationEngaged(), false);
+const appOpensLinks = useOptionalSelector(
+  PlatformToken,
+  (platform) => platform.isReplaced('openUri'),
+  false,
+);
 // One owner per pixel: a link attached to an annotation belongs to it while the
 // active tool edits annotations, so its anchor stands down (select, move and
 // resize work). Links of their own navigate under any navigation tool.
@@ -80,7 +85,13 @@ const visible = computed(() =>
 );
 
 const layer = computed(
-  (): LinkLayerContext => ({ link, stage: stage.value, actions: actions.value, pump: pump.value }),
+  (): LinkLayerContext => ({
+    link,
+    stage: stage.value,
+    actions: actions.value,
+    pump: pump.value,
+    appOpensLinks: appOpensLinks.value,
+  }),
 );
 
 // `native` for the `#link` slot: one component per link, kept by its id, that

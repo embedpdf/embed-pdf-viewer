@@ -384,7 +384,7 @@ describe('an engine call', () => {
     const answer = AbortablePromise.resolveValue({
       tag: 'close',
     } as unknown as WorkerResultPayload);
-    const queue: JobQueue = { enqueue: () => answer as never };
+    const queue = { enqueue: () => answer as never } as unknown as JobQueue;
     const table = new LocalSyncTable(new EventHub());
     const noticing = noticingSyncChanges(queue, table);
     expect(noticing.enqueue({ buildPack: request })).toBe(answer);
@@ -394,7 +394,9 @@ describe('an engine call', () => {
   test('the sync hears an answer before the caller that asked for it', async () => {
     const order: string[] = [];
     const payload = { tag: 'close' } as unknown as WorkerResultPayload;
-    const queue: JobQueue = { enqueue: () => AbortablePromise.resolveValue(payload) as never };
+    const queue = {
+      enqueue: () => AbortablePromise.resolveValue(payload) as never,
+    } as unknown as JobQueue;
     const table = new LocalSyncTable(new EventHub());
     vi.spyOn(table, 'notice').mockImplementation(() => {
       order.push('sync');
@@ -407,7 +409,9 @@ describe('an engine call', () => {
 
   test('a refused call is refused once: the sync leaves no rejection of its own', async () => {
     const refusal = new Error('refused');
-    const queue: JobQueue = { enqueue: () => AbortablePromise.rejectReason(refusal) as never };
+    const queue = {
+      enqueue: () => AbortablePromise.rejectReason(refusal) as never,
+    } as unknown as JobQueue;
     const table = new LocalSyncTable(new EventHub());
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);

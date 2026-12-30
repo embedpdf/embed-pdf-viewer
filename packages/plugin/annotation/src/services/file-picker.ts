@@ -1,33 +1,53 @@
+import { PlatformToken } from '@embedpdf/core';
 import type { Point } from '@embedpdf/core-annotation';
-import { toPageRef, type AttachmentFileSource } from '@embedpdf/engine-core/runtime';
+import { toPageRef, type AttachmentFileSource, type PageRef } from '@embedpdf/engine-core/runtime';
 import { InteractionToken } from '@embedpdf/plugin-interaction/contract';
 
-import type { FilePickerProvider, FilePromptRequest } from '../contract';
+import type { FilePickerProvider } from '../contract';
 import type { AnnotationContext } from './context';
 import type { ResolvedTool } from '../tools/definitions';
 
 /**
- * The one file-picker port (a DOM file dialog, wired by the framework
- * adapter): every click-then-pick tool — a stamp `'prompt'` source, the file
- * attachment tool — resolves its bytes through this slot. See
- * {@link FilePickerProvider}.
+ * Where every click-then-pick tool gets its file: a stamp with a `'prompt'`
+ * source, and the file attachment tool. The document's own provider
+ * ({@link FilePickerProvider}) goes first; without one the viewer asks the
+ * user (`PlatformToken`: the app's `pickFile`, else the browser's file dialog).
  */
-export function createFilePickerPort(ctx: Pick<AnnotationContext, 'doc' | 'tryGet'>) {
-  let provider: FilePickerProvider | null = null;
+export function createFilePickerPort(ctx: Pick<AnnotationContext, 'get' | 'isOpen'>) {
+  /** The document's own, while one is installed. A `null` provider turns the tools off. */
+  let installed: { readonly provider: FilePickerProvider | null } | null = null;
 
-  const set = (next: FilePickerProvider | null) => {
-    provider = next;
+  const set = (provider: FilePickerProvider | null) => {
+    const own = { provider };
+    installed = own;
     return () => {
-      if (provider === next) provider = null;
+      if (installed === own) installed = null;
     };
   };
 
+  const ask = async (
+    tool: ResolvedTool,
+    page: PageRef,
+    point: Point,
+  ): Promise<AttachmentFileSource | null> => {
+    const accept = tool.source?.kind === 'prompt' ? tool.source.accept : undefined;
+    if (installed?.provider) {
+      return installed.provider({ toolId: tool.id, subtype: tool.subtype, accept, page, point });
+    }
+    const kind = tool.subtype === 'stamp' ? 'stamp' : 'attachment';
+    const file = await ctx
+      .get(PlatformToken)
+      .pickFile({ kind, accept, tool: { id: tool.id, page, point } });
+    return file && { data: file };
+  };
+
   /**
-   * Run the installed provider for a click-then-pick tool, with the shared
-   * expiry rule: the placement is dropped if the picker cancels, or if the
-   * document or the active tool changed while it was open (the intent
-   * expired with the click). No provider installed → decline the click (let a
-   * lower-priority handler act) rather than swallow it.
+   * Ask for a click-then-pick tool's file, inside the click. The file goes to
+   * the spot that was clicked, also when the user went to another document
+   * meanwhile. It's dropped when the user picks none, closes the document, or
+   * switches to another tool, even if they switch back: the click was the
+   * tool's. While the tools are off, decline the click (let a lower-priority
+   * handler act) rather than swallow it.
    */
   const promptAt = (
     tool: ResolvedTool,
@@ -35,26 +55,19 @@ export function createFilePickerPort(ctx: Pick<AnnotationContext, 'doc' | 'tryGe
     point: Point,
     place: (picked: AttachmentFileSource) => void,
   ): boolean => {
-    const current = provider;
-    if (!current) return false;
-    const spec = tool.source;
-    const request: FilePromptRequest = {
-      toolId: tool.id,
-      subtype: tool.subtype,
-      accept: spec?.kind === 'prompt' ? spec.accept : undefined,
-      page: toPageRef(pageObjectNumber),
-      point,
-    };
-    const docAtClick = ctx.doc;
-    current(request).then(
-      (picked) => {
-        if (!picked) return; // cancelled
-        if (ctx.doc !== docAtClick) return; // document changed underneath
-        if (ctx.tryGet(InteractionToken)?.getActiveToolId() !== tool.id) return; // tool changed
-        place(picked);
-      },
-      (error) => console.error('[annotation] file-picker provider failed:', error),
-    );
+    if (installed && !installed.provider) return false;
+    let toolLeft = false;
+    const stopWatching = ctx.get(InteractionToken).onToolChanged(({ toolId }) => {
+      if (toolId !== tool.id) toolLeft = true;
+    });
+    ask(tool, toPageRef(pageObjectNumber), point)
+      .finally(stopWatching)
+      .then(
+        (picked) => {
+          if (picked && !toolLeft && ctx.isOpen()) place(picked);
+        },
+        (error) => console.error('[annotation] picking a file failed:', error),
+      );
     return true;
   };
 

@@ -46,7 +46,8 @@ The 2.x code is the comment at the top. The 3.0 code below it does the same:
 - **The viewer is one element, `<embedpdf-viewer>`.** 2.x's framework packages put an
   `<embedpdf-container>` inside a `<div>` of their own. Now there's no `<div>`: your class and style
   go on the viewer itself.
-- **Six keys follow their prop:** `src`, `theme`, `locale`, `features`, `readOnly` and `fetch`.
+- **Some keys follow their prop:** `src`, `theme`, `locale`, `features`, `readOnly`, `appState`,
+  `openUri`, `saveFile`, `pickFile`, `alert`, `printer` and `fetch`.
   2.x's framework packages read the config once. Every other key is still read once: see
   [Change the config later](setup#change-the-config-later).
 - **Server-side rendering needs no wrapper.** Every framework package is safe to import on the
@@ -175,7 +176,7 @@ makes most:
 | `setActiveDocument(id)`, `closeDocument(id)` | `viewer.documents.setActive(id)`, `viewer.documents.close(id)` |
 | `onDocumentOpened(callback)` | `viewer.documents.onOpened(({ documentId }) => …)` |
 | `saveAsCopy()` | `viewer.documents.download()`: the PDF's bytes |
-| `download()` | `viewer.commands.execute('document:download')` |
+| `download()` | `viewer.documents.save()` |
 | `scrollToPage({ pageNumber: 5 })` | `viewer.get('stage').goToPage(4)`: pages count from 0 |
 | `setLocale('de')` | The `locale` prop |
 | `toggleMarqueeCapture()` | `viewer.commands.execute('tool:snapshot')` |

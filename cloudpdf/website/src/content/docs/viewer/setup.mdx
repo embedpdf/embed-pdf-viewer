@@ -86,6 +86,11 @@ Two keys can be attributes of the tag too: `locale` and `theme`.
 | `src` | One document: a URL, a `File`, or bytes | [Documents](documents) |
 | `documents` | Several documents, shown as tabs | [Documents](documents#several-documents) |
 | `fetch` | Your own `fetch` for documents at a URL, to add headers or cookies | [Documents](documents#files-that-need-a-sign-in) |
+| `openUri` | How a link in a document opens, in place of a new tab | [Documents](documents#open-links-your-own-way) |
+| `saveFile` | How the viewer saves a file, in place of a download | [Documents](documents#save-your-own-way) |
+| `pickFile` | How the viewer asks for a file, in place of the browser's file dialog | [Documents](documents#pick-files-your-own-way) |
+| `alert` | How a message of a script in a document shows, in place of the browser's alert | [Documents](documents#show-messages-your-own-way) |
+| `printer` | Where prints go, in place of the browser's print dialog | [Documents](documents#download-and-print) |
 | `layout` | Where every toolbar, button, menu and panel goes | [Layout](customize/layout) |
 | `size` | `'auto'` (default), or the layout of one size at every width: `'compact'`, `'medium'` or `'expanded'` | [Small screens](customize/small-screens#one-size-at-every-width) |
 | `touch` | `'auto'` (default), or `true` or `false`: a finger's 44 px buttons on any pointer, or on none | [Small screens](customize/small-screens#touch) |
@@ -116,6 +121,11 @@ Two keys can be attributes of the tag too: `locale` and `theme`.
 | :-- | :-- | :-- |
 | `src` | One document: `{ token }`, `{ id }` or `{ grant }` | [Documents](documents) |
 | `documents` | Several documents, shown as tabs | [Documents](documents#several-documents) |
+| `openUri` | How a link in a document opens, in place of a new tab | [Documents](documents#open-links-your-own-way) |
+| `saveFile` | How the viewer saves a file, in place of a download | [Documents](documents#save-your-own-way) |
+| `pickFile` | How the viewer asks for a file, in place of the browser's file dialog | [Documents](documents#pick-files-your-own-way) |
+| `alert` | How a message of a script in a document shows, in place of the browser's alert | [Documents](documents#show-messages-your-own-way) |
+| `printer` | Where prints go, in place of the browser's print dialog | [Documents](documents#download-and-print) |
 | `layout` | Where every toolbar, button, menu and panel goes | [Layout](customize/layout) |
 | `size` | `'auto'` (default), or the layout of one size at every width: `'compact'`, `'medium'` or `'expanded'` | [Small screens](customize/small-screens#one-size-at-every-width) |
 | `touch` | `'auto'` (default), or `true` or `false`: a finger's 44 px buttons on any pointer, or on none | [Small screens](customize/small-screens#touch) |
@@ -199,10 +209,11 @@ the `src` attribute: `element.src = { token }`.
 
 ## Change the config later
 
-Six keys follow their prop while the viewer runs: `src` opens the new document in place of the
+These keys follow their prop while the viewer runs: `src` opens the new document in place of the
 old one; `theme` and `locale` switch the look and the language; `features` and `readOnly` take tools
 away or bring them back; `appState` gives [your commands](customize/commands#your-apps-state) your
-app's state as it is now.
+app's state as it is now; `openUri` opens the next link, `saveFile` saves the next file, `pickFile`
+picks the next one, `alert` shows the next message, and `printer` prints the next print.
 
 <Engine local>
 

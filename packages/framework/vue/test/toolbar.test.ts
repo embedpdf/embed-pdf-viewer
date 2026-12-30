@@ -3,7 +3,7 @@ import type { VNodeChild } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
-import { commandsPlugin } from '../src/commands';
+import { CommandsToken, commandsPlugin } from '../src/commands';
 import type { ResolvedCommand } from '../src/commands';
 import { Toolbar, custom, group, item, useStripView } from '../src/toolbar';
 import type { BarSchema, StripView } from '../src/toolbar';
@@ -96,6 +96,23 @@ describe('<Toolbar>', () => {
 
     await live(wrapper, 'button.cmd')[0].trigger('click');
     expect(run.one).toHaveBeenCalled();
+  });
+
+  it('leaves a command that fails to onExecutionFailed, with no rejection of its own', async () => {
+    const { wrapper, kernel } = await mountToolbar({ command: commandSlot });
+    const failed = vi.fn();
+    kernel.capability(CommandsToken).onExecutionFailed(failed);
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      run.one.mockRejectedValueOnce(new Error('offline'));
+      await live(wrapper, 'button.cmd')[0].trigger('click');
+      await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+      await new Promise((done) => setTimeout(done));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 
   it('moves what does not fit into the "More" menu, whose rows run and close it', async () => {

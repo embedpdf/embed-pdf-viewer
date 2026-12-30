@@ -13,8 +13,9 @@ import {
   type AttachmentCapability,
 } from '@embedpdf/react/attachment';
 import type { CommandDefinition } from '@embedpdf/react/commands';
+import { PlatformToken } from '@embedpdf/react/runtime';
 import { ShellToken } from '@embedpdf/react/shell';
-import { pickFile, saveFile } from '@embedpdf/web';
+import { fileOf } from './file-of';
 
 type Ctx = Parameters<NonNullable<CommandDefinition['run']>>[0];
 
@@ -35,13 +36,14 @@ const attachmentOf = (commandContext: Ctx): AttachmentCapability | null =>
 const selectedOf = (commandContext: Ctx): AttachedFile | null =>
   attachmentOf(commandContext)?.getSelected()[0] ?? null;
 
-/** Save a file as the browser saves a download, under its cleaned name. */
-export async function saveAttachedFile(
-  attachment: AttachmentCapability,
-  file: AttachedFile,
-): Promise<void> {
+/** Save a file the document carries, under its cleaned name. */
+async function saveAttachedFile(commandContext: Ctx, file: AttachedFile | null): Promise<void> {
+  const attachment = attachmentOf(commandContext);
+  if (!attachment || !file) return;
   const { bytes, name, mimeType } = await attachment.download(file);
-  saveFile(bytes, name, mimeType ?? undefined);
+  await commandContext
+    .get(PlatformToken)
+    .saveFile(fileOf(bytes, name, mimeType), { kind: 'attachment' });
 }
 
 /** The one file attachment annotation selected on the pages, or null. */
@@ -81,7 +83,13 @@ export const attachmentCommands: CommandDefinition[] = [
       const attachment = attachmentOf(commandContext);
       if (!attachment) return;
       const given = (commandContext.args as AttachmentAddArgs | undefined)?.files;
-      const files = given ?? [await pickFile()].filter((file): file is File => file !== null);
+      // The user is asked before anything is awaited: a browser opens its dialog only inside the
+      // click that asked for it.
+      const files =
+        given ??
+        [await commandContext.get(PlatformToken).pickFile({ kind: 'attachment' })].filter(
+          (file): file is File => file !== null,
+        );
       if (files.length === 0) return;
       commandContext.tryGet(ShellToken)?.open(ATTACHMENTS_PANEL);
       await attachment.create(files.map((data) => ({ data })));
@@ -93,11 +101,7 @@ export const attachmentCommands: CommandDefinition[] = [
     icon: 'download',
     ...SAVES,
     enabled: (commandContext) => selectedOf(commandContext) !== null,
-    run: async (commandContext) => {
-      const attachment = attachmentOf(commandContext);
-      const file = selectedOf(commandContext);
-      if (attachment && file) await saveAttachedFile(attachment, file);
-    },
+    run: (commandContext) => saveAttachedFile(commandContext, selectedOf(commandContext)),
   },
   {
     id: 'attachment:go-to',
@@ -142,10 +146,7 @@ export const attachmentCommands: CommandDefinition[] = [
     icon: 'download',
     ...SAVES,
     visible: (commandContext) => selectedAnnotationFile(commandContext) !== null,
-    run: async (commandContext) => {
-      const attachment = attachmentOf(commandContext);
-      const file = selectedAnnotationFile(commandContext);
-      if (attachment && file) await saveAttachedFile(attachment, file);
-    },
+    run: (commandContext) =>
+      saveAttachedFile(commandContext, selectedAnnotationFile(commandContext)),
   },
 ];

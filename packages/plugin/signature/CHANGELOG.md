@@ -1,5 +1,11 @@
 # @embedpdf/plugin-signature
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1330](https://github.com/embedpdf/embed-pdf-viewer/pull/1330) by [@bobsingor](https://github.com/bobsingor) – `reveal(field)` scrolls to a signature field, signed or not, for a list of a document's signatures of your own.
+
 ## 3.10.0
 
 ## 3.9.0

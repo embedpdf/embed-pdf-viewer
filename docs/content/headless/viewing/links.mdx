@@ -13,12 +13,32 @@ Most PDFs have links: a table of contents that jumps to a chapter, a footnote to
 <Example name="links/basic" />
 
 - **A link to a page** goes there, to the exact spot and zoom the link names.
-- **A link to a website** opens in a new tab, after a safety check (see [Good to know](#good-to-know)).
+- **A link to a website** opens in a new tab, after a safety check (see
+  [Which links never run](#which-links-never-run)), or [your own way](#open-websites-your-own-way).
 - **A link with a PDF action**, such as a button that resets a form, runs the action when the
   [actions plugin](../documents/actions) is registered.
 
 The pointer turns into a hand over a link, and a link can be reached with the Tab key and followed
 with Enter.
+
+## Open websites your own way
+
+Give the viewer an `openUri`, and every website the document opens goes to it instead of a new tab:
+to ask first, to stay inside your app, or to show the address somewhere else. `openExternalUri()` is
+the viewer's own way, for the ones you leave to it:
+
+<Snippet name="viewing/open-uri" />
+
+<Example name="links/ask-first" />
+
+It gets the address and `{ documentId }`, the document it comes from, whatever the user followed: a
+link, a button or a bookmark in the PDF. It runs as part of the click, so it may open a window, and
+only [addresses the viewer would open itself](#which-links-never-run) reach it.
+
+While there is an `openUri`, a link carries no address the browser could open by itself, so a middle
+click or "Open link in new tab" can't go past your app. A new function is used from the next link on,
+and without one (or with `null`) links are the browser's again. An `openUri` that does nothing,
+`() => {}`, opens no website at all.
 
 ## Change how links look
 
@@ -100,6 +120,12 @@ A website link opens only with `http`, `https`, `mailto` or `tel`. An address wi
 to the document and opens nothing, so a link can never open a page of your own app. Links that
 would start a program or open another file on the user's computer are never followed, and a link's
 JavaScript runs only when the [actions plugin](../documents/actions) has JavaScript turned on.
+
+The same goes for your own [`openUri`](#open-websites-your-own-way): it only gets the addresses that
+would open, with the `https` in front. If your documents carry addresses only your app understands,
+such as `acme:invoice/42`, listen to <Fw only={['react', 'vue', 'svelte']}>`onActivated`</Fw><Fw only="angular">`activated$`</Fw>:
+its `target` has the address as the PDF wrote it. For a button in the PDF, the actions plugin's
+[<Fw only={['react', 'vue', 'svelte']}>`onExecuted`</Fw><Fw only="angular">`executed$`</Fw>](../documents/actions#events) has it.
 
 ### Links while editing annotations
 

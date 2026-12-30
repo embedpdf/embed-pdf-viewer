@@ -1,21 +1,31 @@
 /**
  * The stage's wiring to its surroundings, run once every dependency exists:
  * the refit on page-registry changes and the working set told to the engine
- * (every lens) and, for the default lens only, the page-state feed and the navigation executors of the actions
- * plugin. A thumbnail lens must never report page state or win the
- * last-wins executor registry and start navigating the sidebar.
+ * (every lens) and, for the default lens only, the page-state feed and the
+ * navigation of the actions plugin. A thumbnail lens must never report page
+ * state or win the last-wins executor registry and start navigating the sidebar.
  */
 import type { PluginContext } from '@embedpdf/core';
-import { ActionsToken, type ActionsHostCapability } from '@embedpdf/plugin-actions/contract/host';
+import {
+  ActionsToken,
+  type ActionExecutorResult,
+  type ActionsHostCapability,
+} from '@embedpdf/plugin-actions/contract/host';
 
+import type { GoToOptions } from './contract';
 import type { StageHostCapability } from './host-contract';
 import type { StageModel } from './model';
+import { navigateFor, type PlacementLatch } from './services/placement-latch';
 import { connectWorkingSet } from './working-set';
 
 /** The id of the main lens; additional lenses register under their own id. */
 export const DEFAULT_LENS_ID = 'stage';
 
-export function connectStage(ctx: PluginContext<StageModel>, stage: StageHostCapability): void {
+export function connectStage(
+  ctx: PluginContext<StageModel>,
+  stage: StageHostCapability,
+  placement: PlacementLatch,
+): void {
   // Rotate, move and delete change the registry revision, so the page geometry
   // under this lens changed: re-resolve the zoom intent and re-place. It
   // reacts to changes only, never to the initial value, so it cannot race the
@@ -30,7 +40,7 @@ export function connectStage(ctx: PluginContext<StageModel>, stage: StageHostCap
   const actions = ctx.tryGet(ActionsToken);
   if (!actions) return;
   feedPageState(ctx, stage, actions);
-  registerNavigationExecutors(ctx, stage, actions);
+  registerNavigation(ctx, stage, actions, placement);
 }
 
 /**
@@ -82,45 +92,62 @@ function feedPageState(
 }
 
 /**
- * The GoTo and Named page verbs for the action engine. The dispatcher runs
- * them as deferred navigation effects, after every document node of a tree
- * succeeded, never in the middle of a walk. They move the view by its own
- * `scrollBehavior` setting, as a link does. /N Print is not handled here: the
- * dispatcher owns it (policy and the UI adapter).
+ * The GoTo and Named page verbs and a script's `this.pageNum = n`, for the
+ * action engine. The dispatcher runs the verbs as deferred navigation effects,
+ * after every document node of a tree succeeded, never in the middle of a
+ * walk. They move the view by its own `scrollBehavior` setting, as a link
+ * does. /N Print is not handled here: the dispatcher owns it.
+ *
+ * Not everything may move it (`navigateFor`): what the document asks for as it
+ * opens says where the view starts, and counts only while neither the app nor
+ * the user chose a place.
  */
-function registerNavigationExecutors(
+function registerNavigation(
   ctx: PluginContext<StageModel>,
   stage: StageHostCapability,
   actions: ActionsHostCapability,
+  placement: PlacementLatch,
 ): void {
+  const settle = (navigated: boolean): ActionExecutorResult =>
+    navigated
+      ? { status: 'executed' }
+      : { status: 'inert', reason: 'the app or the user already chose a page' };
+
   ctx.cleanup(
-    actions.registerExecutor('goto', (node) => {
+    actions.registerExecutor('goto', (node, actionContext) => {
       if (node.type !== 'goto') return { status: 'inert', reason: 'not a goto node' };
-      if (!ctx.getPage(node.destination.page))
+      const { destination } = node;
+      if (!ctx.getPage(destination.page))
         return { status: 'failed', error: 'the destination page is not in this document' };
-      stage.goToDestination(node.destination);
-      return { status: 'executed' };
+      return settle(
+        navigateFor(placement, actionContext, (options) =>
+          stage.goToDestination(destination, options),
+        ),
+      );
     }),
   );
   ctx.cleanup(
-    actions.registerExecutor('named', (node) => {
+    actions.registerExecutor('named', (node, actionContext) => {
       if (node.type !== 'named') return { status: 'inert', reason: 'not a named node' };
+      const go = (navigate: (options?: GoToOptions) => void) =>
+        settle(navigateFor(placement, actionContext, navigate));
       switch (node.name) {
         case 'NextPage':
-          stage.nextPage();
-          return { status: 'executed' };
+          return go((options) => stage.nextPage(options));
         case 'PrevPage':
-          stage.previousPage();
-          return { status: 'executed' };
+          return go((options) => stage.previousPage(options));
         case 'FirstPage':
-          stage.goToFirstPage();
-          return { status: 'executed' };
+          return go((options) => stage.goToFirstPage(options));
         case 'LastPage':
-          stage.goToLastPage();
-          return { status: 'executed' };
+          return go((options) => stage.goToLastPage(options));
         default:
           return { status: 'inert', reason: `unknown named action '${node.name}'` };
       }
     }),
+  );
+  ctx.cleanup(
+    actions.registerPageNavigator((pageIndex, startedBy) =>
+      navigateFor(placement, startedBy, (options) => stage.goToPage(pageIndex, options)),
+    ),
   );
 }

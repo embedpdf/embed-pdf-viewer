@@ -1,4 +1,4 @@
-import { Viewer, DocumentGate, saveFile, useDocument, useDocuments } from '@embedpdf/react/runtime';
+import { Viewer, DocumentGate, useDocument, useDocuments } from '@embedpdf/react/runtime';
 import type { OpenInput } from '@embedpdf/react/runtime';
 import { Stage, stagePlugin } from '@embedpdf/react/stage';
 import { RenderLayer, renderPlugin } from '@embedpdf/react/render';
@@ -46,11 +46,7 @@ function SaveBar() {
       >
         Pen
       </button>
-      <button
-        type="button"
-        className="button"
-        onClick={async () => saveFile(await documents.download(), 'annotated.pdf')}
-      >
+      <button type="button" className="button" onClick={() => documents.save()}>
         Download the PDF
       </button>
       <span className="spacer" />
@@ -61,7 +57,11 @@ function SaveBar() {
 
 export default function App() {
   return (
-    <Viewer engine={engine} plugins={plugins} initialDocuments={[{ source: report }]}>
+    <Viewer
+      engine={engine}
+      plugins={plugins}
+      initialDocuments={[{ source: report, name: 'report.pdf' }]}
+    >
       <DocumentGate fallback={<p className="loading">Loading…</p>}>
         <SaveBar />
         <Stage className="stage">

@@ -9,13 +9,14 @@
  */
 import type { ChangeQueue } from './changes';
 import type { PluginClock } from './clock';
-import type { EventHook } from './event-hook';
+import type { EventHook, EventHookSource } from './event-hook';
 import type { HostTextMeasurer } from './measurer';
 import type { Mirror, MirrorSpec } from './mirror';
 import type { PageMirror, PageMirrorSpec } from './page-mirror';
 import type { SerialQueue } from './serial-queue';
 import type { NoSettings, Settings, SettingsDeclaration } from './settings';
 import type { PluginErrorInfo } from './errors';
+import type { SaveFile, SaveFileResult } from './platform';
 import type { ViewerSync } from './sync-connection';
 import type {
   DocumentHandle,
@@ -290,9 +291,9 @@ export interface DocumentMeta {
    */
   readonly renderPolicy: EngineRenderPolicy;
   /**
-   * Whether the document changed since it was opened or last downloaded. Only an engine whose
-   * changes live in this tab sets it (the local engine); the cloud engine stores every change
-   * as it's made.
+   * Whether the document changed since it was opened, or last downloaded or saved. Only an
+   * engine whose changes live in this tab sets it (the local engine); the cloud engine stores
+   * every change as it's made.
    */
   readonly hasUnsavedChanges: boolean;
   /**
@@ -505,7 +506,7 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
   // ── events ──
   /** Mint a capability event; disposed with the instance. Expose only `.on`. */
   readonly events: {
-    source<T>(): { readonly on: EventHook<T>; emit(event: T): void; destroy(): void };
+    source<T>(): EventHookSource<T>;
   };
   /** Subscribe for the instance lifetime; the unsubscribe is owned by the kernel. */
   listen<T>(source: Subscribable<T>, listener: (event: T) => void): void;
@@ -559,13 +560,28 @@ export interface PluginContext<State = unknown, PluginSettings extends object = 
    */
   onSettle(flush: (signal: AbortSignal) => Promise<void> | void): void;
   /**
-   * Run something of the document's own around every download of its file
-   * (`documents.download()`, `downloadLayer()`): `wrap` gets the read and returns its bytes,
-   * doing what comes before and after it. The actions plugin runs the document's save actions
-   * this way. The document has settled before `wrap` is called; the first registered wraps the
-   * others. Document-scoped plugins only; unregistered when the instance closes.
+   * Run something of the document's own around every read of its file
+   * (`documents.download()`, `downloadLayer()`, `save()`): `wrap` gets the read and returns its
+   * bytes, doing what comes before and after it. The actions plugin runs the document's save
+   * actions this way. `saving` is true for a save, where the file still has to be saved once it
+   * is read: what belongs after that goes in {@link afterSave}. The document has settled before
+   * `wrap` is called; the first registered wraps the others. Document-scoped plugins only;
+   * unregistered when the instance closes.
    */
-  aroundDownload(wrap: (read: () => Promise<Uint8Array>) => Promise<Uint8Array>): void;
+  aroundDownload(
+    wrap: (
+      read: () => Promise<Uint8Array>,
+      call: { readonly saving: boolean },
+    ) => Promise<Uint8Array>,
+  ): void;
+  /**
+   * Run something of the document's own after a save that worked (`documents.save()`): the app
+   * has stored the file, or the browser has it. `save()` waits for it, and `hasUnsavedChanges`
+   * stays true when it changes the document. The first registered runs last, as
+   * {@link aroundDownload}'s wraps end. Not called when the save failed or was cancelled, or once
+   * the document closed. Document-scoped plugins only; unregistered when the instance closes.
+   */
+  afterSave(run: () => Promise<void> | void): void;
   /**
    * Run something of the document's own around every print of it (`documents.print()`, a
    * prepared print's `print()`): `wrap` gets the print and resolves when it did, doing what
@@ -664,9 +680,10 @@ export interface PluginDefinition<
   >;
   /**
    * This capability as seen from inside a document's scope: calls that leave out the document
-   * use `documentId` instead of the active one. Workspace plugins only. The kernel builds the
-   * view once per document and hands it out whenever that document is named
-   * (`kernel.capability(token, documentId)`, `ctx.forDocument`, a `<DocumentScope>`).
+   * use `documentId` instead of the active one. Workspace plugins only. The kernel hands out
+   * the view whenever that document is named, open or not (`kernel.capability(token, documentId)`,
+   * `ctx.forDocument`, a `<DocumentScope>`): the same one while anyone holds it, so it keeps no
+   * state of its own.
    */
   readonly inScope?: NoInfer<(api: Capability, documentId: string) => Capability>;
 }
@@ -691,7 +708,7 @@ export interface DocumentInfo {
   /** How many pages it has; 0 until it's `ready`. */
   readonly pageCount: number;
   /**
-   * Whether it has changes that weren't downloaded yet. Always false on an engine that stores
+   * Whether it has changes that weren't downloaded or saved yet. Always false on an engine that stores
    * every change as it's made (the cloud engine).
    */
   readonly hasUnsavedChanges: boolean;
@@ -812,6 +829,15 @@ export interface DownloadOptions extends OperationOptions {
   readonly mode?: PdfSaveMode;
 }
 
+/** Options for `save()`. */
+export interface SaveOptions extends DownloadOptions {
+  /**
+   * Who saves the file this once, in place of the viewer's `saveFile`: for a dialog the user
+   * answered before the file was made, or a place only this save knows.
+   */
+  readonly saveFile?: SaveFile;
+}
+
 /**
  * How a print comes out.
  *
@@ -864,8 +890,8 @@ export interface PreparedPrint {
   /**
    * Open the print dialog. The document's own print actions run around it, when the actions
    * plugin is installed; when they, or anyone, change the document after it was prepared, it is
-   * prepared again first. Resolves when the printer has the job. When the printer refuses a
-   * PDF, the same pages print as pictures. Rejects `invalid-input` once disposed,
+   * prepared again first. Resolves when the printer has the job, or the user closed its dialog.
+   * When the printer refuses a PDF, the same pages print as pictures. Rejects `invalid-input` once disposed,
    * `operation-cancelled` when `signal` fires before the dialog opens.
    */
   print(options?: OperationOptions): Promise<void>;
@@ -885,7 +911,11 @@ export interface PrintSheet {
 
 /** What a printer got ready: `print()` opens the print dialog with it. */
 export interface StagedPrint {
-  /** Open the print dialog. Resolves once the printer has the job. */
+  /**
+   * Open the print dialog. Resolves once the printer has the job. Reject with an `AbortError` when
+   * the user closed the dialog: the print ends there. Any other rejection is a print that failed,
+   * and for a PDF the same pages are then staged again as pictures.
+   */
   print(): Promise<void>;
   /** Free what staging took. */
   destroy(): void;
@@ -949,6 +979,10 @@ export interface DocumentLockedEvent {
 export interface DocumentClosedEvent {
   readonly documentId: string;
 }
+export interface DocumentIdChangedEvent {
+  readonly documentId: string;
+  readonly previousDocumentId: string;
+}
 export interface DocumentActiveChangedEvent {
   readonly documentId: string | null;
   readonly previousDocumentId: string | null;
@@ -973,8 +1007,9 @@ export interface DocumentsCapability {
    * Open a document and make it the active one (unless `activate: false`). Its tab exists at
    * once; the promise resolves `{ document }` once it's ready, or locked with a password.
    * The document's own `scope` and `identity` replace the viewer's. Rejects with the reason it
-   * couldn't be opened (the tab then shows `error`), or `operation-cancelled` when it was closed
-   * or `signal` fired first.
+   * couldn't be opened (the tab then shows `error`), `conflict` when a document with its id is
+   * open, or `operation-cancelled` when it was closed or `signal` fired first. While a document
+   * with its id is still closing, it's `loading` until that close has finished.
    */
   open(source: OpenSource, options?: OpenDocumentOptions): Promise<OpenDocumentResult>;
   /**
@@ -985,12 +1020,13 @@ export interface DocumentsCapability {
   canOpenFiles(): boolean;
   /**
    * Open a failed document (`status: 'error'`) again, with the same source and options, in its
-   * own tab: it keeps its id and its place, and the active document stays the active one. A
-   * document from a grant that waited for its passphrase or the visitor's answers
-   * (`openRequest`) opens with `passphrase` or `identity`; a ready one the grant asks again
-   * (`openRequest`) goes on with them, as the same visitor. Resolves like `open()`. Rejects
-   * `invalid-input` for a document that didn't fail and isn't asked, or answers for one not from
-   * a grant; `permission-denied` while the grant still asks, and `openRequest` says what.
+   * own tab: it keeps its place, and its id unless that was temporary (`onIdChanged`), and the
+   * active document stays the active one. A document from a grant that waited for its
+   * passphrase or the visitor's answers (`openRequest`) opens with `passphrase` or `identity`; a
+   * ready one the grant asks again (`openRequest`) goes on with them, as the same visitor.
+   * Resolves like `open()`. Rejects `invalid-input` for a document that didn't fail and isn't
+   * asked, or answers for one not from a grant; `permission-denied` while the grant still asks,
+   * and `openRequest` says what.
    */
   retry(id: string, options?: RetryOptions): Promise<OpenDocumentResult>;
   /**
@@ -1008,7 +1044,7 @@ export interface DocumentsCapability {
    * Open several documents, as `initialDocuments` does: every tab appears at once, in array
    * order, and the one marked `active` (else the first) becomes the active one, decided now, so
    * a slow document never steals the focus. A failure shows in that document's `status`
-   * instead of rejecting. Returns the tabs' ids.
+   * instead of rejecting. Returns the tabs' ids; `onIdChanged` says when one changes.
    */
   openAll(documents: readonly InitialDocument[]): readonly string[];
   /**
@@ -1017,7 +1053,10 @@ export interface DocumentsCapability {
    * again; `invalid-input` for a document that isn't locked.
    */
   unlock(id: string, options: UnlockOptions): Promise<void>;
-  /** Close a document and free its memory; the next one becomes active. Closing one still opening cancels it. */
+  /**
+   * Close a document and free its memory; the next one becomes active. Closing one still
+   * opening cancels it. Its id can be opened again at once.
+   */
   close(id: string): Promise<void>;
   /** Close every document. */
   closeAll(): Promise<void>;
@@ -1047,8 +1086,9 @@ export interface DocumentsCapability {
    * The PDF with every change, as bytes. It first waits for changes still on their way (text
    * typed a moment ago, writes queued), and runs the document's own save actions around the
    * read when the actions plugin is installed. Afterwards `hasUnsavedChanges` is false, unless
-   * something changed meanwhile. Rejects `permission-denied` without `doc.download`,
-   * `not-ready` with no open document, `operation-cancelled` when `signal` fires.
+   * something changed meanwhile. During a `save()` of the document that waits for its end, as the
+   * read is part of it. Rejects `permission-denied` without `doc.download`, `not-ready` with no
+   * open document, `operation-cancelled` when `signal` fires.
    */
   download(id?: string, options?: DownloadOptions): Promise<Uint8Array>;
   /**
@@ -1058,7 +1098,27 @@ export interface DocumentsCapability {
    * layer or the engine keeps layers itself (the cloud engine), and as `download()` does.
    */
   downloadLayer(id?: string, options?: OperationOptions): Promise<Uint8Array>;
-  /** Whether the document (the one in scope without an id) may be downloaded: `doc.download`. */
+  /**
+   * Save the document: make the PDF with every change, as `download()` does, and give it to the
+   * viewer's `saveFile`, or to the browser as a download. This is what the `document:download`
+   * command does.
+   *
+   * Resolves `'saved'` once the file is stored: a browser's download can't say, so there it means
+   * that the browser has it. Then the document's own did-save action runs, and
+   * `hasUnsavedChanges` is false, unless something changed since the file was made. Resolves
+   * `'cancelled'` when `saveFile` rejects with an `AbortError`, and rejects when it fails: the
+   * changes are still unsaved then.
+   *
+   * One save of a document runs at a time, also when it closed and opened again meanwhile with the
+   * same id: a second one waits, and then saves the newest changes. So a `saveFile` never waits
+   * for a `save()` of the same document. It may read the document again (`download()`,
+   * `downloadLayer()`): a read during a save is part of it, wherever it's called, and what it
+   * read counts as saved once this save worked. `signal` stops a save until `saveFile` has the
+   * file; from then on it goes on, also when the document closes. Rejects as `download()` does,
+   * and `unsupported` when nobody saves files.
+   */
+  save(id?: string, options?: SaveOptions): Promise<SaveFileResult>;
+  /** Whether the document (the one in scope without an id) may be downloaded or saved: `doc.download`. */
   canDownload(id?: string): boolean;
   /**
    * Get a print of the document ready (the one in scope without an id): wait for changes still
@@ -1101,11 +1161,18 @@ export interface DocumentsCapability {
   readonly onLocked: EventHook<DocumentLockedEvent>;
   /** A document was closed, after its resources were released. */
   readonly onClosed: EventHook<DocumentClosedEvent>;
+  /**
+   * A document got its own id while it opens, in place of the temporary one its tab started
+   * with: its source is a function, or names no id. A retry of a failed document can do this
+   * too. Every method answers to the new id already, and the event comes before anything reads
+   * the documents again.
+   */
+  readonly onIdChanged: EventHook<DocumentIdChangedEvent>;
   /** Another document became the active one. */
   readonly onActiveChanged: EventHook<DocumentActiveChangedEvent>;
   /** Pages were added, removed, moved or rotated. */
   readonly onPagesChanged: EventHook<DocumentPagesChangedEvent>;
-  /** A document got its first unsaved change, or was downloaded. */
+  /** A document got its first unsaved change, or was downloaded or saved. */
   readonly onUnsavedChangesChanged: EventHook<DocumentUnsavedChangesChangedEvent>;
 }
 

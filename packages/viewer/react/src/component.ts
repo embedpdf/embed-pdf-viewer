@@ -37,11 +37,12 @@
  * browser: nothing here, or in the viewer it imports, touches the DOM when
  * imported.
  *
- * `src`, `theme`, `locale`, `features`, `disable`, `readOnly` and `fetch` follow
- * their props: the element changes them in place. `onReady`, `onDocumentChange` and
- * `onPanelResize` call the latest prop. Every other prop is read once, when the viewer starts; a later
- * change is ignored (development warns), and a new `key` mounts a new viewer
- * with it.
+ * `src`, `theme`, `locale`, `features`, `disable`, `readOnly`, `openUri`, `saveFile`,
+ * `pickFile`, `alert`, `printer`, `fetch`, `sync` and `appState` follow their props: the
+ * element changes them in place.
+ * `onReady`, `onDocumentChange` and `onPanelResize` call the latest prop. Every
+ * other prop is read once, when the viewer starts; a later change is ignored
+ * (development warns), and a new `key` mounts a new viewer with it.
  */
 // The headless runtime carries no engine: it gives the children the viewer's kernel.
 import { KernelProvider, type Kernel } from '@embedpdf/react/runtime';
@@ -113,6 +114,11 @@ const LIVE_PROPS: Readonly<Record<LiveConfigKey, true>> = {
   features: true,
   disable: true,
   readOnly: true,
+  openUri: true,
+  saveFile: true,
+  pickFile: true,
+  alert: true,
+  printer: true,
   fetch: true,
   sync: true,
   appState: true,
@@ -202,8 +208,9 @@ export function PDFViewer({
   }, []);
 
   // The live props, after every render: the element compares them by value, so an unchanged
-  // one (an inline `features={{ forms: false }}` too) changes nothing, and a `sync` written
-  // inline stays the same connection to the viewer.
+  // one (an inline `features={{ forms: false }}` too) changes nothing, and a `sync`, a
+  // `printer` or a function (`openUri`, `saveFile`, `pickFile`, `alert`, `fetch`) written inline
+  // stays the same one to the viewer.
   useBrowserLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -213,6 +220,11 @@ export function PDFViewer({
     element.features = config.features;
     element.disable = config.disable;
     element.readOnly = config.readOnly;
+    element.openUri = config.openUri;
+    element.saveFile = config.saveFile;
+    element.pickFile = config.pickFile;
+    element.alert = config.alert;
+    element.printer = config.printer;
     element.fetch = config.fetch;
     element.sync = config.sync;
     element.appState = config.appState;

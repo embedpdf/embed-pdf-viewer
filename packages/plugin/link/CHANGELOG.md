@@ -1,5 +1,11 @@
 # @embedpdf/plugin-link
 
+## 3.11.0
+
+### Minor Changes
+
+- [#1307](https://github.com/embedpdf/embed-pdf-viewer/pull/1307) by [@bobsingor](https://github.com/bobsingor) – A link to a website goes to the `openUri` you give the viewer, from a click, `activate()` or `activateAt()`, with the document the link is in.
+
 ## 3.10.0
 
 ## 3.9.0

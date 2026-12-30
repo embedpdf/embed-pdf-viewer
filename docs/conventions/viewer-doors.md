@@ -111,6 +111,68 @@ package line: `@cloudpdf/viewer` registers the cloud engine and is otherwise
 cloud's config. Its npm build leaves every `@embedpdf/*` package to the app's
 bundler, so the app has one element class, the one the engine is registered on.
 
+## A function an app may replace
+
+An app gives its viewer functions of its own: how a link opens (`openUri`), how a file is saved
+(`saveFile`) or picked (`pickFile`), how a document at a URL downloads (`fetch`). A `printer` is the
+same with more than one function: where prints go. For a new one, ask in this order:
+
+1. **Does it change what a button does?** A command with the same id.
+2. **Does the browser do it by default?** An option of the viewer, which takes the browser's place,
+   named by what it does. How many plugins need it doesn't matter: only the actions plugin shows a
+   PDF's messages, and the browser's `alert()` is still the default. A plugin reaches the option
+   through `PlatformToken`, never by itself.
+3. **Does the viewer only say that something happened, and go on without an answer?** An event of the
+   plugin it's about. A form's submit is one: no browser does anything with it, so there is nothing
+   to replace. An event never stops anything.
+4. **Does one plugin need something no browser has,** such as a signing key or a timestamp? A setting
+   of that plugin.
+
+A setting is never a function that shows the app's own UI, or that needs a component's state. An app
+makes its plugins once, outside its components, and a setting is the same for every document: with two
+documents open, a popup that gives its own function with `updateSettings()` also gets the other
+document's messages. An option of the viewer is a prop, so it follows the app's state, and it's told
+which document it's for.
+
+The options stand side by side on the viewer, not in an object of their own.
+
+For every function under 2 and 4:
+
+- Left out or `null`, it is the viewer's own way.
+- The latest one given is called. A new one never restarts the viewer, and one written inline
+  changes no setting (`createAppFunctionsFollower()`).
+- It replaces the default, which the app can import, to handle some cases and pass on the rest
+  (`openExternalUri()`, `saveFile()`, `pickFile()`, `browserPrinter()`).
+- What it is given is already checked, and says which document it comes from.
+- Giving it is enough. Neither it nor the viewer's own way needs a hook as well: a hook reads the
+  viewer or listens to it.
+- A default can be turned off, with a function that does nothing or a setting, and it's released
+  together with that. The docs say on the page of its feature what happens by itself, and how to stop
+  it.
+- What the app chose wins over what the PDF asks for by itself: an app that goes to a page as the
+  document opens stays there, whatever page the PDF opens on.
+- One function that serves several features also gets a `kind`: a document id alone doesn't say
+  whether a file is the document or a picture of it. Each value is a noun for what the file is, or
+  is for (`'document'`, `'stamp-library'`), never a command's id, since a panel saves files without
+  one. Its type lists the names in use and takes any other string, so a new one breaks no app's build
+  and a plugin of an app's own can name its own. A new thing the viewer saves gets a name in
+  `SaveFileKind`, the docs' table and `save-file.test.ts`, and a new one it asks for in
+  `PickFileKind`, the docs' table and `pick-file.test.ts`.
+- It says that the user cancelled by rejecting with an `AbortError`, as the browser's own dialogs
+  do. That is an outcome (`'cancelled'`; for a printer, the end of the print), never a failure to
+  report.
+- **Who wins:** what is installed for one document, then the app's option or setting, then the
+  browser's default. The default is the platform's (`browserPlatform()`), which the kernel gets when
+  it's made. A binding never installs one as if it were the app's own.
+
+These are older than this rule, and no example for a new one: `useActionsUiAdapter()` and
+`withActionsUi()`, `useFilePickerProvider()` and `withFilePicker()`, and the capabilities'
+`setUiAdapter()`, `setSubmitHandler()`, `setFilePickerProvider()` and `registerUriOpener()`. They stay
+until 4.0 for the functions apps pass to them. No default may depend on one.
+
+The option has the same name in `init()`, on the element, on every wrapper, on the headless
+`<Viewer>` and in `provideEmbedPdf()`.
+
 ## Checklist: adding a framework wrapper
 
 1. `packages/viewer/<framework>` — the name falls out of [`packages.md`](./packages.md)

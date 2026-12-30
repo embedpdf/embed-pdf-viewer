@@ -32,7 +32,8 @@ import {
   type FormFieldValue,
   type PdfActionTree,
 } from '@embedpdf/engine-core/runtime';
-import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
+
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import { ownFormatOf, standsInForKeystroke, type OwnFormatOutcome } from './own-format';
 import type { FormCommitResult } from '../contract';
@@ -61,8 +62,8 @@ export interface FillRequest {
   /** What the user did: shown at once. */
   readonly ops: readonly ChangeOp[];
   readonly scripts: FillScripts | null;
-  /** Who started it, for the alerts its scripts raise. */
-  readonly origin: ActionOrigin;
+  /** What its scripts ask for (a message, a submit) counts for whoever started it. */
+  readonly startedBy: StartedBy;
 }
 
 /** How a fill ended, once the engine answered. */
@@ -109,7 +110,12 @@ const sameValue = (left: FormField | null, right: FormField | null): boolean =>
 
 export function createFill(
   ctx: FormContext,
-  { fields, scripting, enqueue }: Pick<FormServices, 'fields' | 'scripting' | 'enqueue'>,
+  {
+    fields,
+    scripting,
+    cursor,
+    enqueue,
+  }: Pick<FormServices, 'fields' | 'scripting' | 'cursor' | 'enqueue'>,
 ) {
   const labelOf = (request: FillRequest, index: FieldIndex, ops: readonly ChangeOp[]) =>
     request.label ?? { key: 'form.fill', count: fieldsNamedBy(index, ops).length };
@@ -119,6 +125,7 @@ export function createFill(
     const before = fields.view();
     const shown = request.ops.reduce(predictFormOp, before);
     if (request.ops.length === 0) return { request, before, shown, hold: null };
+    cursor.hides(request.ops, request.startedBy);
     const hold = ctx.changes.hold(labelOf(request, before, request.ops));
     hold.set(request.ops, undoLookOf(before, request.ops));
     return { request, before, shown, hold };
@@ -149,6 +156,7 @@ export function createFill(
       hold?.cancel();
       return { script, changes: [], after: fields.view() };
     }
+    cursor.hides(ops, request.startedBy);
     if (!hold) {
       const label = labelOf(request, fields.view(), ops);
       const change = ctx.changes.stage({ label, ops, undo: undoLookOf(baseOf(begun), ops) });
@@ -182,17 +190,15 @@ export function createFill(
   };
 
   /** The calculations again, against what the form shows now: one change, outside the history. */
-  const recalculateNow = async (scripts: FormScripts, origin: ActionOrigin): Promise<void> => {
+  const recalculateNow = async (scripts: FormScripts, startedBy: StartedBy): Promise<void> => {
     const shown = fields.view().snapshot;
     if (!shown) return;
     const script = await scripts.recalculate(shown);
-    scripting.surface(script, origin);
+    scripting.surface(script, startedBy);
     if (script.status !== 'accepted' || script.effects.length === 0) return;
-    ctx.changes.stage({
-      label: RECALCULATE_LABEL,
-      ops: formEffectOps(script.effects),
-      history: false,
-    });
+    const ops = formEffectOps(script.effects);
+    cursor.hides(ops, startedBy);
+    ctx.changes.stage({ label: RECALCULATE_LABEL, ops, history: false });
   };
 
   /** Step 2: the scripts, against the view. */
@@ -250,7 +256,7 @@ export function createFill(
       uiEffects: [{ type: 'alert', message: own.message, icon: 0, phase: 'user' }],
       diagnostics: [own.diagnostic],
     };
-    scripting.surface(script, request.origin);
+    scripting.surface(script, request.startedBy);
     return { script, scripted: false, changes: [], after: fields.view() };
   };
 
@@ -287,7 +293,7 @@ export function createFill(
         const running = runScripts(scripts, begun, plan);
         if (!running) return send(begun, request.ops, null);
         const script = await running;
-        scripting.surface(script, request.origin);
+        scripting.surface(script, request.startedBy);
         const early = sentEarly(begun);
         if (script.status !== 'accepted') {
           hold?.cancel();
@@ -304,7 +310,7 @@ export function createFill(
         if (early && !stillShown(begun)) {
           // The form shows other values for the user's fields now (an undo, a later fill): what
           // the scripts made of the user's values is stale, and the calculations run again.
-          await recalculateNow(scripts, request.origin);
+          await recalculateNow(scripts, request.startedBy);
           return { script, changes: [hold!.change!], after: fields.view() };
         }
         const effects = formEffectOps(script.effects);
@@ -375,19 +381,24 @@ export function createFill(
       const message = toPluginError('form', error).message;
       scripting.surface(
         { uiEffects: [], diagnostics: [], error: scriptError(message) },
-        request.origin,
+        request.startedBy,
       );
     });
   };
 
   // A fill the engine refused leaves the view, and the fills after it were calculated with its
-  // values: the calculations run again against what is left.
+  // values: the calculations run again against what is left. The user didn't start these: the
+  // message, the submit or the page their fill caused came with the fill.
   let recalculating = false;
   const recalculate = (): Promise<void> =>
     enqueue(async () => {
       recalculating = false;
       const pipeline = scripting.controller();
-      if (pipeline) await pipeline.transaction((scripts) => recalculateNow(scripts, 'user'));
+      if (pipeline) {
+        await pipeline.transaction((scripts) =>
+          recalculateNow(scripts, { origin: 'lifecycle', view: 'stays' }),
+        );
+      }
     });
   ctx.changes.onSettled((settled) => {
     if (settled.status !== 'refused' || settled.change.undoOf !== null) return;

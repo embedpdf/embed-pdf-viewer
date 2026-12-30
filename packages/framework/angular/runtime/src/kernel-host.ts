@@ -29,6 +29,7 @@ import {
   createKernel,
   DocumentsToken,
   isLocalEngine,
+  PlatformToken,
   PluginError,
   shallowEqual,
   VIEWER_DEFAULTS,
@@ -37,22 +38,85 @@ import {
 } from '@embedpdf/core';
 import type {
   AnyPlugin,
+  AppFunctionsInput,
   CapabilityToken,
   DeepPartial,
   Engine,
   EventHook,
+  HostPrinter,
   Kernel,
   KernelStatus,
   SettingsApi,
   SettingsDeclaration,
   ViewerSettings,
 } from '@embedpdf/core';
-import { browserClock, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
+import { browserClock, browserPlatform, browserPrinter, browserTextMeasurer } from '@embedpdf/web';
 import { Observable } from 'rxjs';
 import type { EmbedPdfConfig, EmbedPdfKernelConfig, EpdfViewerStatus } from './config';
 import { onServerError } from './errors';
 import { SettingsBeforeStart } from './settings-before-start';
 import { EPDF_SETUP } from './tokens';
+
+/**
+ * The app's functions as a config or a change to the settings gives them. A change's type has
+ * every field optional, a printer's too; a printer is always given whole.
+ */
+type GivenFunctions = Omit<AppFunctionsInput, 'printer'> &
+  Pick<DeepPartial<ViewerSettings>, 'printer'>;
+
+/**
+ * Settings of the viewer with the app's functions (`openUri`, `saveFile`, `pickFile`, `alert`,
+ * `fetch`, and a `printer`'s methods) in `injector`'s context, so they may `inject()` its services.
+ * A function or printer given again gets the same one in return, and one that already runs there is
+ * left as it is: giving the viewer what it has changes no setting.
+ */
+function functionsInContext(injector: Injector) {
+  const inContext = new WeakMap<object, unknown>();
+  /** `given` as it runs in the context, made once by `make`. */
+  const wrapOnce = <Given extends object>(
+    given: Given | null | undefined,
+    make: (given: Given) => Given,
+  ) => {
+    if (!given) return given;
+    const known = inContext.get(given) as Given | undefined;
+    if (known) return known;
+    const wrapped = make(given);
+    inContext.set(given, wrapped);
+    inContext.set(wrapped, wrapped);
+    return wrapped;
+  };
+  const run = <Result>(call: () => Result): Result => runInInjectionContext(injector, call);
+  const wrap = <Args extends unknown[], Result>(
+    given: ((...args: Args) => Result) | null | undefined,
+  ) =>
+    wrapOnce(
+      given,
+      (call) =>
+        (...args: Args) =>
+          run(() => call(...args)),
+    );
+  const wrapPrinter = (given: HostPrinter | null | undefined) =>
+    wrapOnce(given, (printer) => ({
+      get needsTap() {
+        return printer.needsTap ?? false;
+      },
+      stage: (sheets, options) => run(() => printer.stage(sheets, options)),
+      ...(printer.stagePdf
+        ? { stagePdf: (pdf, options) => run(() => printer.stagePdf!(pdf, options)) }
+        : {}),
+    }));
+  return <Settings extends GivenFunctions>(settings: Settings): Settings => ({
+    ...settings,
+    ...('openUri' in settings ? { openUri: wrap(settings.openUri) } : {}),
+    ...('saveFile' in settings ? { saveFile: wrap(settings.saveFile) } : {}),
+    ...('pickFile' in settings ? { pickFile: wrap(settings.pickFile) } : {}),
+    ...('alert' in settings ? { alert: wrap(settings.alert) } : {}),
+    ...('printer' in settings
+      ? { printer: wrapPrinter(settings.printer as HostPrinter | null) }
+      : {}),
+    ...('fetch' in settings ? { fetch: wrap(settings.fetch) } : {}),
+  });
+}
 
 /**
  * The viewer's settings as the config gives them (a setting left out is its default), the same
@@ -116,9 +180,14 @@ export class EpdfKernelHost {
   private readonly statusState = signal<EpdfViewerStatus>('starting');
   private readonly errorState = signal<unknown>(null);
   private readonly listeners = new Set<() => void>();
+  /** Every way the app gives the viewer a function goes through this: the config and each update. */
+  private readonly functionsInContext = functionsInContext(this.injector);
+  private readonly registeredSettings = this.functionsInContext(
+    registeredViewerSettings(this.setup.config),
+  );
   private readonly viewerSettingsBeforeStart = new SettingsBeforeStart<ViewerSettings>({
     defaults: VIEWER_DEFAULTS,
-    registered: registeredViewerSettings(this.setup.config),
+    registered: this.registeredSettings,
     whole: VIEWER_WHOLE_SETTINGS,
   });
   private readonly pluginSettings = new Map<
@@ -213,9 +282,9 @@ export class EpdfKernelHost {
     });
   }
 
-  /** Whether a plugin of this viewer provides `token` (the documents are always there). */
+  /** Whether a plugin of this viewer provides `token` (the documents and the platform are always there). */
   provides(token: CapabilityToken<unknown>): boolean {
-    if (token === DocumentsToken) return true;
+    if (token === DocumentsToken || token === PlatformToken) return true;
     return this.given ? kernelProvides(this.given, token) : this.pluginFor(token) !== null;
   }
 
@@ -239,8 +308,9 @@ export class EpdfKernelHost {
 
   updateViewerSettings(change: DeepPartial<ViewerSettings>): void {
     const kernel = this.kernelState();
-    if (kernel) kernel.updateSettings(change);
-    else this.viewerSettingsBeforeStart.update(change);
+    const inContext = this.functionsInContext(change);
+    if (kernel) kernel.updateSettings(inContext);
+    else this.viewerSettingsBeforeStart.update(inContext);
   }
 
   resetViewerSettings(): void {
@@ -356,11 +426,11 @@ export class EpdfKernelHost {
       kernel = createKernel({
         engine,
         plugins: [...this.plugins],
-        settings: registeredViewerSettings(config),
+        settings: this.registeredSettings,
         clock: browserClock(),
         printer: browserPrinter(),
         measurer: browserTextMeasurer(),
-        fetch: config.fetch,
+        platform: browserPlatform(),
       });
     } catch (error) {
       if (owned) void engine.destroy();

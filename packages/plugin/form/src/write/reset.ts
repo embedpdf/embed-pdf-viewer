@@ -6,13 +6,14 @@
  */
 import type { OperationOptions } from '@embedpdf/core';
 import type { FormField, FormFieldRef, PdfActionTargetRef } from '@embedpdf/engine-core/runtime';
-import type { ActionOrigin } from '@embedpdf/plugin-actions/contract';
+import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
 import type { FormCommitResult } from '../contract';
 import { resolveFieldSelection } from '../field-selection';
 import type { FormHostCapability } from '../host-contract';
 import { fieldByRef, fieldsWithChangedValues } from '../model';
 import type { FormContext, FormServices } from '../services';
+import { THE_USER } from '../services/scripting';
 import type { FillOutcome, Fills } from './fill';
 
 /** A reset of no fields: what the executor reports as inert. */
@@ -44,15 +45,15 @@ export function createResetWrites(
     field.kind !== 'pushbutton' && field.kind !== 'signature' && rights.mayFill(field);
 
   /**
-   * Reset the selected fields, then recalculate, as one change. `origin` is carried through to
-   * the surfaced recalculation results, so a ResetForm run by a page or hover trigger never
-   * reports its alerts as a user action. `null` when it selects nothing; a refused reset throws:
-   * none of it was written.
+   * Reset the selected fields, then recalculate, as one change. What the calculations ask for
+   * counts for `startedBy`, so a ResetForm run by a page or hover trigger never reports its alerts
+   * as a user action. `null` when it selects nothing; a refused reset throws: none of it was
+   * written.
    */
   const resetSelection = async (
     targets: PdfActionTargetRef[] | null,
     exclude: boolean,
-    origin: ActionOrigin,
+    startedBy: StartedBy,
     options?: OperationOptions,
   ): Promise<FillOutcome | null> => {
     if (!fields.view().snapshot) await fields.settled();
@@ -71,7 +72,7 @@ export function createResetWrites(
         label: { key: 'form.reset', count: refs.length },
         ops: [{ type: 'forms.reset', fields: refs }],
         scripts: { kind: 'recalculate' },
-        origin,
+        startedBy,
       },
       options,
     );
@@ -84,7 +85,12 @@ export function createResetWrites(
       if (field) rights.assertMayFill(field, 'form.reset');
     }
     if (refs && refs.length === 0) return { fields: [] };
-    const outcome = await resetSelection(refs ? refs.map(targetOf) : null, false, 'user', options);
+    const outcome = await resetSelection(
+      refs ? refs.map(targetOf) : null,
+      false,
+      THE_USER,
+      options,
+    );
     // What changed is what holds another value after the reset and its recalculation.
     return { fields: outcome ? fieldsWithChangedValues(outcome.before, outcome.after) : [] };
   };
@@ -92,8 +98,8 @@ export function createResetWrites(
   return {
     api: {
       reset,
-      resetFormAction: async (targets, exclude, origin = 'user') => {
-        const outcome = await resetSelection(targets, exclude, origin);
+      resetFormAction: async (targets, exclude, actionContext) => {
+        const outcome = await resetSelection(targets, exclude, actionContext);
         if (!outcome) return NOTHING_RESET;
         // The action ran, even on fields already at their defaults.
         const { result } = outcome;
