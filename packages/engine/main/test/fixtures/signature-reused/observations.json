@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 1,
+  "observer": {
+    "application": "Adobe Acrobat Pro",
+    "build": "26.003.22210",
+    "os": "macOS",
+    "observedAt": "2026-12-30",
+    "method": "Acrobat JavaScript: signatureValidate(), signatureInfo(). The test root was trusted for signed and certified documents.",
+    "status": {
+      "4": "valid and trusted",
+      "2": "invalid"
+    }
+  },
+  "cases": [
+    {
+      "file": "buyer-signs-both+seller.pdf",
+      "sha256": "caabc59b030cd36ca2189df42cced6bfbf6f23a7677f5db04a69267f0af1a2ec",
+      "byteLength": 52384,
+      "made": "The buyer signed `buyer` and then `initials`, each with a signature of its own. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "reused-in-empty-field.pdf",
+      "sha256": "36519bae17d034c2c437ce5e2ddb4acb8fa530e4512ecdda13418ec5539c1a6f",
+      "byteLength": 18883,
+      "made": "The buyer signed `buyer`. Then an update without a signature set the value of `initials` to the buyer's signature.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "reused-in-empty-field+seller.pdf",
+      "sha256": "25aef87549218b8a64c6b0f63c1464209508558f9da9d78f129c95dc95d681ac",
+      "byteLength": 35743,
+      "made": "The buyer signed `buyer`. Then an update without a signature set the value of `initials` to the buyer's signature. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "reused-in-new-field+seller.pdf",
+      "sha256": "683f690cc222ca7d229be0b366f1cd1775aa02dafe8648ad0188471199bb60f1",
+      "byteLength": 36044,
+      "made": "The buyer signed `buyer`. Then an update without a signature added the signature field `witness` with the buyer's signature as its value. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "witness",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "copied-to-empty-field+seller.pdf",
+      "sha256": "7a05e12715a3ca2b826cf9b5d9a88e8c98e8e699c31585e018a3db20aef1aa13",
+      "byteLength": 52312,
+      "made": "The buyer signed `buyer`. Then an update without a signature copied the buyer's signature into a new object and set it as the value of `initials`. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 2,
+          "statusText": "Signature is INVALID. This signature is invalid because there are errors in the formatting or information contained in this signature. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+reused-in-empty-field+seller.pdf",
+      "sha256": "3e8144a8c6574fb25f99b73033b93ad1a7284ae7f6976f39e7d85e20e420f76c",
+      "byteLength": 52836,
+      "made": "The sender certified the form for form filling and the buyer signed `buyer`. Then an update without a signature set the value of `initials` to the buyer's signature. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by EmbedPDF Test Sender. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "sender+reused-in-empty-field+seller.pdf",
+      "sha256": "9ee751314788f61bd81bdbb84b9b93f47068e52ed24473e04864482c1c4d0f31",
+      "byteLength": 52598,
+      "made": "The sender approved the form and the buyer signed `buyer`. Then an update without a signature set the value of `initials` to the buyer's signature. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Sender. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "one-signature-in-two-fields+seller.pdf",
+      "sha256": "44fc54b78fe432a146b8f9921deada7ae468813e930d966caa263bed7a191246",
+      "byteLength": 35596,
+      "made": "The buyer made one signature and set it as the value of `buyer` and `initials` in the revision it signs. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "seller+one-signature-in-two-fields.pdf",
+      "sha256": "a3b2f3c8b534fd06ac0cc6c3ebe21b923de0bdc98035aa21ea1f3cd6c0d6b5a3",
+      "byteLength": 35601,
+      "made": "The seller signed. Then the buyer made one signature and set it as the value of `buyer` and `initials` in the revision it signs.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "initials",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "field-with-two-boxes+seller.pdf",
+      "sha256": "24f924173f37a0588a459d6917c3597225e595f9826bbfda10df215acc2f28e7",
+      "byteLength": 35743,
+      "made": "The buyer signed `buyer`, a field with two widgets. Then the seller signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Seller. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "buyer+range-too-short+sender.pdf",
+      "sha256": "2c6237ed2794bfd3626331a3bb14f56e0da13c506b1acca48d4312319c5ebc8c",
+      "byteLength": 52321,
+      "made": "The buyer signed `buyer`. Then the seller signed with a byte range that ends six bytes before the end of the file. Then the sender signed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Buyer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "seller",
+          "status": 2,
+          "statusText": "Signature is INVALID. This signature is invalid because there are errors in the formatting or information contained in this signature. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "sender",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by EmbedPDF Test Sender. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    }
+  ]
+}

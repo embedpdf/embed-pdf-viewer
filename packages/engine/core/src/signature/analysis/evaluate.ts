@@ -1,4 +1,4 @@
-import type { DocumentFieldLock, ModificationLevel } from '../types';
+import type { DocumentFieldLock, ModificationLevel, Signature } from '../types';
 import type { PdfValue } from './types';
 import { conclude } from './verdict';
 import { deriveProtection, levelAllows, lockCovers } from '../protection';
@@ -1157,6 +1157,26 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
   }
 }
 
+/**
+ * Whether a signature a field gained in this step was made before the step. A
+ * signature signs a field that holds it in the revision it seals. Given to
+ * another field later, it says nothing about that field, and Acrobat reports
+ * the file as altered. Two fields that hold one signature inside the bytes it
+ * signs are both signed by it (fixtures `signature-reused`).
+ */
+function madeBeforeStep(ctx: StepContext, sig: Signature): boolean {
+  if (sig.revisionIndex !== null) return sig.revisionIndex <= ctx.input.older;
+  // A copy of a signature's dictionary seals no revision, and still names the
+  // bytes of the signature it was copied from.
+  const range = sig.byteRange;
+  return (
+    range !== null &&
+    ctx.input.before.signatures.some(
+      (earlier) => earlier.signed && earlier.byteRange?.every((n, i) => n === range[i]) === true,
+    )
+  );
+}
+
 function ruleSignatureAdded(ctx: StepContext): void {
   const rule = 'signature-added';
   const events = ctx.newlySigned();
@@ -1193,7 +1213,16 @@ function ruleSignatureAdded(ctx: StepContext): void {
         ? new Set([...signedFieldKeysFor(ctx.level), 'Lock'])
         : signedFieldKeysFor(ctx.level);
     const fc = ctx.byNum.get(fieldObjectNumber);
-    if (fc && fieldIsNew) {
+    if (madeBeforeStep(ctx, sig)) {
+      const detail = `field "${sig.fieldName}" was given a signature made in an earlier revision`;
+      if (fc) {
+        ctx.forbidden(fc, rule, detail);
+        ctx.claimStable(fc, rule, false);
+      } else {
+        // The field took the signature over from a parent the step changed.
+        ctx.findings.push({ rule, verdict: 'forbidden', objectNumber: fieldObjectNumber, detail });
+      }
+    } else if (fc && fieldIsNew) {
       ctx.permitted(fc, rule, `new field "${sig.fieldName}" signed`);
     } else if (fc && !ctx.isIdentical(fc)) {
       const changed = changedKeys(fc.value.old, fc.value.new);

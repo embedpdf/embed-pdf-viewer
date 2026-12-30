@@ -42,8 +42,16 @@ import type {
  * A lock covers the names of signature fields that are added later. An object a
  * comment points at is judged as part of the comment only when nothing else
  * uses it: a page is not its own comment's.
+ *
+ * Version 10 adds the Acrobat observations in `fixtures/signature-reused`. A
+ * signature signs the fields that hold it in the revision it seals. A field
+ * that is given it later isn't signed by it, and the file was altered.
+ *
+ * The number moves once per release, not once per change. When it is already
+ * above the last release tag's, a change keeps it and adds to that version's
+ * note. See "Who raises one" in docs/conventions/api-evolution.md.
  */
-export const SIGNATURE_POLICY_VERSION = 9;
+export const SIGNATURE_POLICY_VERSION = 10;
 
 /**
  * How a validator reads an approval signature. ISO 32000 defines permitted

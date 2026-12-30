@@ -24,14 +24,16 @@ import type { TextRange } from '../text/TextRange';
  * (`map`), so match ranges found in folded space translate back to exact
  * original-text ranges — the property the whole anchor stage rests on.
  *
- * Pre-folded corpus artifacts store this fold's output; bump
- * `SEARCH_FOLD_VERSION` on any semantic change so stored corpora are
- * rebuilt instead of silently mismatching fresh needles.
+ * Pre-folded corpus artifacts store this fold's output; a release that
+ * changes what it gives has a higher `SEARCH_FOLD_VERSION`, so stored corpora
+ * are rebuilt instead of silently mismatching fresh needles.
  */
 
 /**
  * The fold's version: stamps persisted pre-folded corpora, and a server's
  * engine value for search changes with it, so cached searches run again.
+ * The number moves once per release, not once per change: compare it with the
+ * last release tag. See "Who raises one" in docs/conventions/api-evolution.md.
  */
 export const SEARCH_FOLD_VERSION = 2;
 
