@@ -229,6 +229,31 @@ describe('a copy on its way', () => {
     expect(source).not.toHaveBeenCalled();
   });
 
+  it('follows a copy op its caller changes and stages again: its sources, numbers and placement', () => {
+    const predict = createRecordPredictor();
+    const records = recordsOf(square(1), square(2));
+    const op = {
+      ...copy,
+      refs: [...copy.refs],
+      objectNumbers: [8, 9],
+      page: toPageRef(11),
+      offset: { x: 5, y: 5 },
+    };
+    const first = predict(records, [op]);
+    expect(first.order).toEqual(['obj:1', 'obj:2', 'obj:8', 'obj:9']);
+
+    op.objectNumbers[0] = 10;
+    expect(predict(records, [op]).order).toEqual(['obj:1', 'obj:2', 'obj:10', 'obj:9']);
+    op.offset.x = 25;
+    expect(predict(records, [op]).byKey['obj:10']!.dto).toMatchObject({ box: { x: 35 } });
+    op.page = toPageRef(12);
+    expect(predict(records, [op]).byKey['obj:10']!.dto.page).toEqual(op.page);
+    op.refs.pop();
+    op.objectNumbers.pop();
+    expect(predict(records, [op]).order).toEqual(['obj:1', 'obj:2', 'obj:10']);
+    expect(first.byKey['obj:8']!.dto).toMatchObject({ page: toPageRef(11), box: { x: 15 } });
+  });
+
   it('builds one new index and order for hundreds of copy ops and reuses unchanged copies', () => {
     const records = recordsOf(square(1), square(2));
     const ops = Array.from({ length: 376 }, (_, index) => ({

@@ -332,21 +332,35 @@ const annotationsOn = (records: AnnotationRecords, page: number): Annotation[] =
     .filter((dto) => dto.page.objectNumber === page);
 
 interface CopyPrediction {
-  readonly sources: readonly (Annotation | undefined)[];
+  /** What the copies were worked out from: the op's placement and numbers, and its sources. */
+  readonly inputs: readonly unknown[];
   readonly copies: readonly AnnotationRecord[];
 }
 
-/** Keep each prediction as long as the op and all its sources, including pending copies, match. */
+/**
+ * Keep each op's copies while everything they are worked out from stays the
+ * same. The op's own fields are compared too: a caller can change an op it
+ * staged and stage it again.
+ */
 export function createRecordPredictor(plan = copiesOf) {
   const predictions = new WeakMap<CopyOp, CopyPrediction>();
   const copiesFor = (records: AnnotationRecords, op: CopyOp): readonly AnnotationRecord[] => {
-    const sourceOf = (ref: AnnotationRef) => records.byKey[annotationKey(ref)]?.dto;
+    const inputs = [
+      op.page?.objectNumber,
+      op.offset?.x,
+      op.offset?.y,
+      ...(op.objectNumbers ?? []),
+      ...op.refs.map((ref) => records.byKey[annotationKey(ref)]?.dto),
+    ];
     const cached = predictions.get(op);
-    if (cached && op.refs.every((ref, index) => sourceOf(ref) === cached.sources[index])) {
+    if (
+      cached?.inputs.length === inputs.length &&
+      inputs.every((input, index) => input === cached.inputs[index])
+    ) {
       return cached.copies;
     }
     const copies = copyRecordsOf(records, op, plan);
-    predictions.set(op, { sources: op.refs.map(sourceOf), copies });
+    predictions.set(op, { inputs, copies });
     return copies;
   };
   return (records: AnnotationRecords, ops: readonly PredictedOp[]) =>
