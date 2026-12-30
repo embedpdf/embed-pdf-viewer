@@ -43,12 +43,16 @@ import type {
  * comment points at is judged as part of the comment only when nothing else
  * uses it: a page is not its own comment's.
  *
- * Version 10 adds the Acrobat observations in `fixtures/signature-reused` and
- * `fixtures/signature-form-moved`. A signature signs the fields that hold it in
- * the revision it seals. A field that is given it later isn't signed by it, and
- * the file was altered. A form that a revision keeps in another object is
- * compared with the form it replaces, and one that moves between the catalog
- * and an object is refused.
+ * Version 10 adds the Acrobat observations in `fixtures/signature-reused`,
+ * `fixtures/signature-form-moved` and `fixtures/signature-field-list`:
+ *
+ * - A signature signs the fields that hold it in the revision it seals. A field
+ *   that is given it later isn't signed by it, and the file was altered.
+ * - A form that a revision keeps in another object is compared with the form it
+ *   replaces. One that moves between the catalog and an object is refused.
+ * - The form's field list is judged the same way whether it is inside the form
+ *   or an object of its own: it may gain new signature fields, at its end. A
+ *   form that points at another list is refused.
  *
  * The number moves once per release, not once per change. When it is already
  * above the last release tag's, a change keeps it and adds to that version's

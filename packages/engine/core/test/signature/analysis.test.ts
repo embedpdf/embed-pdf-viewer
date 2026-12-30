@@ -1789,6 +1789,200 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
   });
 });
 
+describe("evaluateStep: the form's field list, inside the form or an object of its own", () => {
+  const LIST = 40;
+  const NEW = 60;
+  const before = '[20 0 R 30 0 R]';
+  const grown = `[20 0 R 30 0 R ${NEW} 0 R]`;
+
+  /** Where a file keeps its form (0: in the catalog) and the form's list of fields. */
+  const places = [
+    { form: 10, own: false, name: 'inside a form that is an object' },
+    { form: 10, own: true, name: 'an object of its own, in a form that is an object' },
+    { form: 0, own: false, name: 'inside a form in the catalog' },
+    { form: 0, own: true, name: 'an object of its own, in a form in the catalog' },
+  ];
+  type Place = (typeof places)[number];
+
+  /** The object that holds the form changes its `/Fields` from one value to another. */
+  const formChange = ({ form }: Place, old: string, next: string) =>
+    form
+      ? change(
+          form,
+          { old: `<</Fields ${old}>>`, new: `<</Fields ${next}>>` },
+          { old: [edge(1, 'AcroForm')], new: [edge(1, 'AcroForm')] },
+        )
+      : change(
+          1,
+          {
+            old: `<</AcroForm <</Fields ${old}>>/Pages 2 0 R/Type /Catalog>>`,
+            new: `<</AcroForm <</Fields ${next}>>/Pages 2 0 R/Type /Catalog>>`,
+          },
+          { old: [edge(0, 'Root')], new: [edge(0, 'Root')] },
+        );
+  const useOf = ({ form }: Place) => (form ? edge(form, 'Fields') : edge(1, 'AcroForm/Fields'));
+  /** The list changes where the file keeps it. */
+  const listChange = (place: Place, next: string, others: ObjectReferrer[] = []) => {
+    if (!place.own) return formChange(place, before, next);
+    const uses = [useOf(place), ...others];
+    return change(LIST, { old: before, new: next }, { old: uses, new: uses });
+  };
+
+  /** A new field that is its own widget, and the page that shows it. */
+  const added = (place: Place, dictionary = '/FT /Sig/P 3 0 R/Subtype /Widget/T (sig1)') => [
+    change(
+      3,
+      {
+        old: '<</Annots [21 0 R 30 0 R]/Parent 2 0 R/Type /Page>>',
+        new: `<</Annots [21 0 R 30 0 R ${NEW} 0 R]/Parent 2 0 R/Type /Page>>`,
+      },
+      {
+        old: [edge(2, 'Kids/[0]'), edge(30, 'P')],
+        new: [edge(2, 'Kids/[0]'), edge(30, 'P'), edge(NEW, 'P')],
+      },
+    ),
+    change(
+      NEW,
+      { old: null, new: `<<${dictionary}>>` },
+      {
+        new: [
+          edge(3, 'Annots/[2]'),
+          place.own ? edge(LIST, '[2]') : edge(useOf(place).parent, `${useOf(place).label}/[2]`),
+        ],
+      },
+    ),
+  ];
+
+  const fields = structure().fields;
+  const withField = (kind: 'signature' | 'text' = 'signature') => [
+    ...fields,
+    { objectNumber: NEW, name: 'sig1', kind, widgets: [NEW] },
+  ];
+  const judge = (
+    place: Place,
+    changes: ObjectChange[],
+    {
+      after = withField(),
+      first = {},
+    }: { after?: RevisionStructure['fields']; first?: Partial<Signature> } = {},
+  ) => {
+    const signatures = [signature(0, 30, first)];
+    return evaluateStep({
+      older: 1,
+      newer: 2,
+      changes,
+      before: structure({ acroForm: place.form, signatures }),
+      after: structure({ acroForm: place.form, fields: after, signatures }),
+    });
+  };
+  const refused = (step: ReturnType<typeof evaluateStep>) =>
+    step.findings.filter((f) => f.verdict !== 'permitted');
+
+  describe.each(places)('$name', (place) => {
+    const holder = place.own ? LIST : place.form || 1;
+
+    test('a new signature field at its end is permitted, after an approval and at P=2', () => {
+      for (const first of [{}, { docMdp: 2 as const, catalogCertification: true }]) {
+        const step = judge(place, [listChange(place, grown), ...added(place)], { first });
+        expect(refused(step)).toEqual([]);
+        expect(step.verdict).toBe('permitted');
+        expect(step.findings.some((f) => f.objectNumber === holder)).toBe(true);
+      }
+    });
+
+    test('it is forbidden after a certification that allows no changes', () => {
+      const step = judge(place, [listChange(place, grown), ...added(place)], {
+        first: { docMdp: 1, catalogCertification: true },
+      });
+      expect(step.verdict).toBe('forbidden');
+    });
+
+    test('it is forbidden when a signature locks the new field', () => {
+      const lock = { action: 'all' as const, fields: [] };
+      const step = judge(place, [listChange(place, grown), ...added(place)], {
+        first: { lock, fieldMdp: lock },
+      });
+      expect(step.verdict).toBe('forbidden');
+      expect(refused(step).map((f) => f.objectNumber)).toEqual([NEW]);
+    });
+
+    test.each([
+      ['drops a field', `[30 0 R ${NEW} 0 R]`],
+      ['puts the fields in another order', `[30 0 R 20 0 R ${NEW} 0 R]`],
+      ['puts the new field before the last one', `[20 0 R ${NEW} 0 R 30 0 R]`],
+      ['puts the new field in the place of another', `[20 0 R ${NEW} 0 R]`],
+      ['puts the fields in a list inside the list', `[[20 0 R 30 0 R] ${NEW} 0 R]`],
+      ['is empty', '[]'],
+    ])('a list that %s is forbidden', (_, next) => {
+      const step = judge(place, [listChange(place, next), ...added(place)]);
+      expect(step.verdict).toBe('forbidden');
+      expect(refused(step).filter((f) => f.objectNumber === holder)[0]).toMatchObject({
+        rule: 'acroform-housekeeping',
+        detail: '/AcroForm /Fields is not append-only',
+      });
+    });
+
+    test.each([
+      ['a field of another kind', grown, `${NEW}`],
+      ['a value that is no reference', `[20 0 R 30 0 R <</T (x)>>]`, '<</T (x)>>'],
+      ['an object it lists twice', '[20 0 R 30 0 R 30 0 R]', '30'],
+    ])('a list that gains %s is forbidden', (_, next, named) => {
+      const step = judge(place, [listChange(place, next)], { after: withField('text') });
+      expect(step.verdict).toBe('forbidden');
+      expect(refused(step).filter((f) => f.objectNumber === holder)[0]).toMatchObject({
+        rule: 'acroform-housekeeping',
+        detail: expect.stringContaining(`gained non-signature fields: ${named}`),
+      });
+    });
+  });
+
+  describe.each(places.filter((place) => place.own))('$name', (place) => {
+    test('a refused list is reported once', () => {
+      const step = judge(place, [listChange(place, '[30 0 R]')], { after: fields });
+      expect(refused(step)).toEqual([
+        {
+          rule: 'acroform-housekeeping',
+          verdict: 'forbidden',
+          objectNumber: LIST,
+          detail: '/AcroForm /Fields is not append-only',
+        },
+      ]);
+    });
+
+    test("an array something else also points at is not only the form's list", () => {
+      const step = judge(place, [
+        listChange(place, grown, [edge(1, 'Names/Extra')]),
+        ...added(place),
+      ]);
+      expect(step.verdict).toBe('forbidden');
+      expect(step.findings.some((f) => f.objectNumber === LIST && f.verdict === 'permitted')).toBe(
+        false,
+      );
+    });
+
+    test('a list that was not read in full is not judged', () => {
+      const unread = listChange(place, grown);
+      unread.value.truncated = true;
+      expect(judge(place, [unread, ...added(place)]).verdict).toBe('indeterminate');
+    });
+
+    test.each([
+      ['the list inside another list', `[${LIST} 0 R]`],
+      ['that list and the new field', `[${LIST} 0 R ${NEW} 0 R]`],
+      ['another list object', '41 0 R'],
+      ['a list inside the form', grown],
+    ])('a form whose /Fields becomes %s is forbidden', (_, next) => {
+      const step = judge(place, [formChange(place, `${LIST} 0 R`, next), ...added(place)]);
+      expect(step.verdict).toBe('forbidden');
+      expect(refused(step)[0]).toMatchObject({
+        rule: 'acroform-housekeeping',
+        objectNumber: place.form || 1,
+        detail: '/AcroForm /Fields is another list',
+      });
+    });
+  });
+});
+
 describe('evaluateStep: a signature field added by Acrobat', () => {
   /**
    * What Acrobat writes when it adds a document timestamp to a page whose /Annots was an array
