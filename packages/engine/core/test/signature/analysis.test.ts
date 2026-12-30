@@ -1600,8 +1600,8 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
         });
     };
 
-    test(`the same form is ${expected}, and so is one with other housekeeping`, () => {
-      for (const next of [form, `<<${FIELDS}/NeedAppearances false/SigFlags 3>>`]) {
+    test(`the same form is ${expected}, and so is one with other flags and resources`, () => {
+      for (const next of [form, `<<${FIELDS}/SigFlags 1>>`, `<</DR <<>>${FIELDS}/SigFlags 3>>`]) {
         expectExpected(judge(next));
       }
     });
@@ -1643,6 +1643,9 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
       ['gained a field of another kind', '<</Fields [20 0 R 30 0 R 22 0 R]/SigFlags 3>>', /gained/],
       ['gained an XFA form', `<<${FIELDS}/SigFlags 3/XFA 8 0 R>>`, /keys changed: XFA/],
       ['gained a calculation order', `<</CO [20 0 R]${FIELDS}/SigFlags 3>>`, /keys changed: CO/],
+      ['draws its text in another way', `<</DA (0 g)${FIELDS}/SigFlags 3>>`, /keys changed: DA/],
+      ['aligns its text in another way', `<<${FIELDS}/Q 1/SigFlags 3>>`, /keys changed: Q/],
+      ['asks for appearances', `<<${FIELDS}/NeedAppearances true/SigFlags 3>>`, /NeedAppearances/],
     ])('a form that %s is forbidden', (_, next, detail) => {
       const result = judge(next);
       expect(result.verdict).toBe('forbidden');
@@ -1747,20 +1750,91 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
   test.each([
     ['was not handed over', []],
     ['could not be read', [leftAlone(10, null)]],
-  ])('a form that %s is not taken for the same one', (_, unwritten) => {
-    const result = evaluateStep({
-      older: 1,
-      newer: 2,
-      changes: [catalog(10, 0, form)],
-      unwritten,
-      before: structure(),
-      after: structure({ acroForm: 0 }),
+  ])('a form that %s proves nothing, unless where it is kept does', (_, unwritten) => {
+    const judge = (to: Place) =>
+      evaluateStep({
+        older: 1,
+        newer: 2,
+        changes: [catalog(10, to, form)],
+        unwritten: [...unwritten, leftAlone(40, form)],
+        before: structure(),
+        after: structure({ acroForm: to }),
+      });
+    expect(judge(40).verdict).toBe('indeterminate');
+    expect(refused(judge(40))).toEqual([
+      {
+        rule: 'acroform-housekeeping',
+        verdict: 'incomplete',
+        objectNumber: 1,
+        detail: expect.stringMatching(/cannot be compared/),
+      },
+    ]);
+    expect(judge(0).verdict).toBe('forbidden');
+    expect(refused(judge(0))).toEqual([
+      expect.objectContaining({ detail: expect.stringMatching(/moved between the catalog/) }),
+    ]);
+  });
+
+  describe('a form whose object goes away under a catalog that still points at it', () => {
+    const same = '<</AcroForm 10 0 R/Pages 2 0 R/Type /Catalog>>';
+    const uses = { old: [edge(0, 'Root')], new: [edge(0, 'Root')] };
+    test.each([
+      ['left alone', []],
+      ['written again unchanged', [change(1, { old: same, new: same }, uses)]],
+      [
+        'written with another change',
+        [change(1, { old: same, new: same.replace('/Pages', '/Version /2.0/Pages') }, uses)],
+      ],
+    ])('is forbidden, the catalog %s', (_, catalogs) => {
+      const result = evaluateStep({
+        older: 1,
+        newer: 2,
+        changes: [change(10, { old: form, new: null }, { old: [catalogEdge] }), ...catalogs],
+        before: structure(),
+        after: structure({ acroForm: 0, fields: [], signatures: [] }),
+      });
+      expect(result.verdict).toBe('forbidden');
+      expect(refused(result)).toEqual([
+        {
+          rule: 'acroform-housekeeping',
+          verdict: 'forbidden',
+          objectNumber: 10,
+          detail: '/AcroForm was removed',
+        },
+      ]);
     });
-    expect(result.verdict).toBe('forbidden');
-    expect(refused(result)[0]).toMatchObject({
-      objectNumber: 1,
-      detail: expect.stringMatching(/cannot be compared/),
-    });
+  });
+
+  test("a font of the form's default resources may change with a move, whichever forms are written", () => {
+    const fonts = `<</DR <</Font <</Helv 43 0 R>>>>${FIELDS}/SigFlags 3>>`;
+    const flags = fonts.replace('SigFlags 3', 'SigFlags 1');
+    const font = change(
+      43,
+      { old: '<</BaseFont /Helvetica>>', new: '<</BaseFont /Courier>>' },
+      { old: [edge(10, 'DR/Font/Helv')], new: [edge(40, 'DR/Font/Helv')] },
+    );
+    const writtenOld = change(10, { old: fonts, new: flags }, { old: [catalogEdge] });
+    const writtenNew = change(40, { old: flags, new: fonts }, { new: [catalogEdge] });
+    for (const written of [[], [writtenOld], [writtenNew], [writtenOld, writtenNew]]) {
+      const numbers = written.map((c) => c.objectNumber);
+      const judge = (...more: ObjectChange[]) =>
+        evaluateStep({
+          older: 1,
+          newer: 2,
+          changes: [catalog(10, 40, fonts), ...written, ...more],
+          unwritten: [leftAlone(10, fonts), leftAlone(40, fonts)].filter(
+            ({ objectNumber }) => !numbers.includes(objectNumber),
+          ),
+          before: structure(),
+          after: structure({ acroForm: 40 }),
+        });
+      expect(refused(judge(font)), `written: ${numbers}`).toEqual([]);
+      expect(judge(font).verdict).toBe('permitted');
+      // A page that draws in it as well is another matter.
+      const onPage = edge(3, 'Resources/Font/F1');
+      const shared = { ...font, usage: { old: [...font.usage.old, onPage], new: font.usage.new } };
+      expect(judge(shared).verdict).toBe('forbidden');
+    }
   });
 
   test('the object that holds the form now is explained as the form, not where else it is used', () => {
@@ -1786,6 +1860,47 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
       ['unexplained', 40, '3:Contents'],
       ['unexplained', 40, '3:Contents'],
     ]);
+  });
+});
+
+describe('evaluateStep: a form that changes where it is', () => {
+  const FIELDS = '/Fields [20 0 R 30 0 R]';
+  const judge = (place: 'object' | 'catalog', old: string, next: string) => {
+    const inCatalog = (form: string) => `<</AcroForm ${form}/Pages 2 0 R/Type /Catalog>>`;
+    const root = [edge(0, 'Root')];
+    const inForm = [edge(1, 'AcroForm')];
+    const step =
+      place === 'object'
+        ? change(10, { old, new: next }, { old: inForm, new: inForm })
+        : change(1, { old: inCatalog(old), new: inCatalog(next) }, { old: root, new: root });
+    const revision = structure({ acroForm: place === 'object' ? 10 : 0 });
+    return evaluateStep({ older: 1, newer: 2, changes: [step], before: revision, after: revision })
+      .verdict;
+  };
+
+  test.each(['object', 'catalog'] as const)('in the %s', (place) => {
+    const form = (more: string) => `<<${FIELDS}${more}>>`;
+    const permitted: [string, string][] = [
+      ['/SigFlags 1', '/SigFlags 3'],
+      ['', '/DR <<>>'],
+      ['/NeedAppearances true', ''],
+    ];
+    for (const [old, next] of permitted) {
+      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('permitted');
+    }
+    const forbidden: [string, string][] = [
+      ['', '/DA (0 g)'],
+      ['/DA (0 g)', '/DA (1 g)'],
+      ['/DA (0 g)', ''],
+      ['', '/Q 0'],
+      ['', '/NeedAppearances true'],
+      ['', '/NeedAppearances false'],
+      ['/NeedAppearances true', '/NeedAppearances false'],
+      ['/NeedAppearances false', ''],
+    ];
+    for (const [old, next] of forbidden) {
+      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('forbidden');
+    }
   });
 });
 
@@ -2461,7 +2576,7 @@ describe('evaluateStep: a comment, and what it points at (fixtures `signature-la
         10,
         {
           old: '<</DR <</Font <</Helv 43 0 R>>>>>>',
-          new: '<</DR <</Font <</Helv 43 0 R>>>>/Q 0>>',
+          new: '<</DR <</Font <</Helv 43 0 R>>>>/SigFlags 3>>',
         },
         { old: [inAcroForm], new: [inAcroForm] },
       ),
@@ -2862,6 +2977,8 @@ describe('document timestamp revisions', () => {
       rect?: string;
       action?: string;
       certification?: boolean;
+      /** The object that is the form's list of fields. It gains the field, and the form is left alone. */
+      list?: number;
     } = {},
   ) {
     const { ext, relocation, missing } = options;
@@ -2876,6 +2993,21 @@ describe('document timestamp revisions', () => {
     const before = options.certification
       ? structure({ signatures: [signature(0, 30, { docMdp: 1, catalogCertification: true })] })
       : structure();
+    const inForm = () =>
+      change(
+        10,
+        {
+          old: '<</Fields [20 0 R 30 0 R]>>',
+          new: '<</Fields [' + (options.fields ?? '20 0 R 30 0 R 31 0 R') + ']>>',
+        },
+        { old: [edge(1, 'AcroForm')], new: [edge(root, 'AcroForm')] },
+      );
+    const ownList = (list: number) =>
+      change(
+        list,
+        { old: '[20 0 R 30 0 R]', new: '[20 0 R 30 0 R 31 0 R]' },
+        { old: [edge(10, 'Fields')], new: [edge(10, 'Fields')] },
+      );
     const changes = [
       change(
         3,
@@ -2888,14 +3020,7 @@ describe('document timestamp revisions', () => {
         },
         { old: [edge(2, 'Kids/[0]')], new: [edge(2, 'Kids/[0]'), edge(31, 'P')] },
       ),
-      change(
-        10,
-        {
-          old: '<</Fields [20 0 R 30 0 R]>>',
-          new: '<</Fields [' + (options.fields ?? '20 0 R 30 0 R 31 0 R') + ']>>',
-        },
-        { old: [edge(1, 'AcroForm')], new: [edge(root, 'AcroForm')] },
-      ),
+      options.list ? ownList(options.list) : inForm(),
       change(
         31,
         {
@@ -2978,6 +3103,9 @@ describe('document timestamp revisions', () => {
       { ext: extensions },
       { resources },
       { relocation: true, fields: '31 0 R 20 0 R 30 0 R' },
+      { ext: extensions, list: 50 },
+      { resources, list: 50 },
+      { relocation: true, list: 50 },
     ]) {
       const stamp = timestampStep(options);
       const final = timestampStep(options);
@@ -3009,6 +3137,16 @@ describe('document timestamp revisions', () => {
       const missing = timestampStep(options);
       missing.changes.find((c) => c.objectNumber === 32)!.value.truncated = true;
       expect(evaluateStep(final, missing).verdict).not.toBe('permitted');
+    }
+  });
+
+  test("the timestamp's revision and the later one must hold the same list of fields", () => {
+    const final = { ...timestampStep({ resources, list: 50 }), newer: 3 };
+    expect(evaluateStep(final, timestampStep({ resources, list: 50 })).verdict).toBe('permitted');
+    for (const other of [{ list: 51 }, {}]) {
+      const stamp = timestampStep({ resources, ...other });
+      expect(evaluateStep(stamp).verdict).toBe('permitted');
+      expect(evaluateStep(final, stamp).verdict).toBe('forbidden');
     }
   });
 

@@ -1,5 +1,5 @@
 /**
- * Files whose form moves after a signature, each one judged by Acrobat (`observations.json`,
+ * Files whose form moves or changes after a signature, each one judged by Acrobat (`observations.json`,
  * compiled from Acrobat's own output; see the fixtures' README).
  */
 import { createHash } from 'node:crypto';
@@ -29,8 +29,8 @@ const observations: { cases: Observation[] } = JSON.parse(
 );
 
 /** Files whose buyer Acrobat keeps valid and the engine doesn't: a form may not
- * lose a field, wherever it is kept. */
-const STRICTER = new Set(['form-object+to-held-object-lost.pdf']);
+ * lose a field, wherever it is kept, and its fonts only change along with it. */
+const STRICTER = new Set(['form-object+to-held-object-lost.pdf', 'form-object+other-font.pdf']);
 
 describe('a form that moves after a signature, as Acrobat judges it', () => {
   let engine: Engine;

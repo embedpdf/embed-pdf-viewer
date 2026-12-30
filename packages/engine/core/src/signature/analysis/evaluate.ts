@@ -34,7 +34,14 @@ const TRAILER_KEYS = new Set([
   'Encrypt',
 ]);
 const CATALOG_KEYS = new Set(['Metadata', 'Extensions', 'Version', 'DSS', 'AcroForm', 'Perms']);
-const ACROFORM_KEYS = new Set(['DR', 'DA', 'Q', 'SigFlags', 'NeedAppearances', 'Fields']);
+/**
+ * What may change in the form itself: its default resources, its signature
+ * flags and, append-only, its list of fields. `/DA`, `/Q` and
+ * `/NeedAppearances` change how fields are drawn, and Acrobat reports the
+ * signature as invalid when one changes (fixture `signature-form-moved`);
+ * {@link acroFormProblem} has the one exception.
+ */
+const ACROFORM_KEYS = new Set(['DR', 'SigFlags', 'Fields']);
 /**
  * What a form field may change after a signature, by the level in force.
  * Every key here has a corpus case behind it (`signature-compat`); a key
@@ -668,8 +675,15 @@ function retainedTimestamp(ctx: StepContext, stamp: StepContext, field: number):
   if (widget?.P?.t !== 'ref' || widget.V?.t !== 'ref') return false;
   const page = widget.P.num;
   const objects = new Set([field, widget.V.num, page]);
-  if (ctx.byNum.has(root) || stamp.byNum.has(root)) objects.add(root);
-  if (acroForm) objects.add(acroForm);
+  // The catalog, the form and the form's list of fields: whichever of them
+  // either comparison wrote. A list that is an object of its own gains the
+  // field and leaves the form unwritten.
+  const lists = [...ctx.changes, ...stamp.changes].filter((c) =>
+    c.usage.new.some((e) => isFieldListUse(ctx.input.after, e)),
+  );
+  for (const n of [root, acroForm, ...lists.map((c) => c.objectNumber)]) {
+    if (n && (ctx.byNum.has(n) || stamp.byNum.has(n))) objects.add(n);
+  }
   const extensions = dictEntries(ctx.byNum.get(root)?.value.new ?? null)?.Extensions;
   const resources = dictEntries(ctx.byNum.get(page)?.value.new ?? null)?.Resources;
   for (const ref of [extensions, resources]) {
@@ -845,7 +859,8 @@ function ruleCatalog(ctx: StepContext): void {
   if (changed.has('AcroForm')) {
     const problem = formProblem(ctx);
     if (problem) {
-      ctx.forbidden(c, 'acroform-housekeeping', problem);
+      ctx.claimAll(c, 'acroform-housekeeping', false);
+      reportForm(ctx, root, problem);
       return;
     }
     for (const side of SIDES) {
@@ -894,11 +909,27 @@ function ruleCatalog(ctx: StepContext): void {
  */
 function formOn(ctx: StepContext, side: Side): PdfValue | null | undefined {
   const { acroForm, root } = side === 'old' ? ctx.input.before : ctx.input.after;
-  if (!acroForm) return dictEntries(ctx.byNum.get(root)?.value[side] ?? null)?.AcroForm ?? null;
+  if (!acroForm) {
+    // A reference here leads to no form: the catalog kept it, and the object went away.
+    const form = dictEntries(ctx.byNum.get(root)?.value[side] ?? null)?.AcroForm;
+    return form && form.t !== 'ref' ? form : null;
+  }
   const written = ctx.byNum.get(acroForm);
   if (written) return written.value[side] ?? undefined;
   const kept = ctx.unwritten.get(acroForm);
   return kept?.read === 'ok' ? (kept.value ?? undefined) : undefined;
+}
+
+/** What is wrong with the form after a step. `unread` when all that is wrong is that a side of it could not be read. */
+interface FormProblem {
+  detail: string;
+  unread?: true;
+}
+
+/** Report it on `objectNumber`. What could not be read proves nothing, so that is `incomplete`. */
+function reportForm(ctx: StepContext, objectNumber: number, { detail, unread }: FormProblem): void {
+  const verdict = unread ? 'incomplete' : 'forbidden';
+  ctx.findings.push({ rule: 'acroform-housekeeping', verdict, objectNumber, detail });
 }
 
 /**
@@ -907,54 +938,68 @@ function formOn(ctx: StepContext, side: Side): PdfValue | null | undefined {
  * object to another and is then held to what the old one said. One that moves
  * between the catalog and an object is another form to Acrobat, whatever it says.
  */
-function formProblem(ctx: StepContext): string | null {
+function formProblem(ctx: StepContext): FormProblem | null {
   const before = formOn(ctx, 'old');
   const after = formOn(ctx, 'new');
-  if (before === undefined || after === undefined) {
-    return '/AcroForm could not be read on both sides of the change: what it held cannot be compared';
-  }
-  const problem = acroFormProblem(ctx, before, after);
-  if (problem || !before || !after) return problem;
+  if (before !== null && after === null) return { detail: '/AcroForm was removed' };
+  const read = before !== undefined && after !== undefined;
+  const detail = read ? acroFormProblem(ctx, before, after) : null;
+  if (detail) return { detail };
   const inObject = [ctx.input.before, ctx.input.after].map(({ acroForm }) => acroForm !== 0);
-  return inObject[0] === inObject[1]
-    ? null
-    : '/AcroForm moved between the catalog and an object of its own';
+  if (before !== null && inObject[0] !== inObject[1]) {
+    return { detail: '/AcroForm moved between the catalog and an object of its own' };
+  }
+  if (read) return null;
+  return {
+    detail:
+      '/AcroForm could not be read on both sides of the change: what it held cannot be compared',
+    unread: true,
+  };
 }
 
 function ruleAcroForm(ctx: StepContext): void {
   const rule = 'acroform-housekeeping';
   const { before, after } = ctx.input;
-  // Default resources (fonts for appearances) live under /DR.
-  const claimResources = (side: Side, form: number) =>
-    ctx.claimSubtree(side, new Set([form]), (label) => label.startsWith('DR/'), rule);
+  const moved = before.acroForm !== after.acroForm;
+  const c = ctx.byNum.get(after.acroForm);
+  if (!moved && (!after.acroForm || !c || ctx.isIdentical(c))) return;
 
-  if (before.acroForm !== after.acroForm) {
-    // The form moved, and {@link ruleCatalog} judged it. The objects that held
-    // it and hold it now are explained as the form and as nothing else: another
-    // use of them is a change of its own.
-    const allow = formProblem(ctx) === null;
+  const problem = formProblem(ctx);
+  if (moved) {
+    // {@link ruleCatalog} reports a catalog that points at another form. One
+    // that says what it said has lost the form it points at, and the object
+    // that held the form is where that shows.
+    const catalog = ctx.byNum.get(after.root)?.value;
+    if (problem && !(catalog && changedKeys(catalog.old, catalog.new).has('AcroForm'))) {
+      const held = [before.acroForm, after.acroForm].find((n) => n && ctx.byNum.has(n));
+      reportForm(ctx, held ?? after.root, problem);
+    }
+    // The objects that held the form and hold it now are explained as the form
+    // and as nothing else: another use of them is a change of its own.
     for (const side of SIDES) {
       const { acroForm, root } = side === 'old' ? before : after;
-      const c = ctx.byNum.get(acroForm);
-      if (!acroForm || !c) continue;
-      for (const e of c.usage[side]) {
-        if (e.parent === root && e.label === 'AcroForm') ctx.claimEdge(c, side, e, rule, allow);
+      const form = acroForm ? ctx.byNum.get(acroForm) : undefined;
+      for (const e of form?.usage[side] ?? []) {
+        if (e.parent === root && e.label === 'AcroForm') {
+          ctx.claimEdge(form!, side, e, rule, problem === null);
+        }
       }
-      if (allow) claimResources(side, acroForm);
     }
-    return;
+  } else if (problem) {
+    reportForm(ctx, after.acroForm, problem);
+  } else {
+    ctx.claimAll(c!, rule);
+    ctx.permitted(c!, rule);
   }
 
-  const c = ctx.byNum.get(after.acroForm);
-  if (!after.acroForm || !c || ctx.isIdentical(c)) return;
-  const problem = formProblem(ctx);
-  if (problem) {
-    ctx.forbidden(c, rule, problem);
-    return;
+  // Default resources (fonts for appearances) live under /DR. They may change
+  // with the form, whether or not the step wrote the object on either side.
+  if (problem && !problem.unread) return;
+  for (const side of SIDES) {
+    const { acroForm } = side === 'old' ? before : after;
+    if (!acroForm) continue;
+    ctx.claimSubtree(side, new Set([acroForm]), (label) => label.startsWith('DR/'), rule);
   }
-  ctx.claimAll(c, rule);
-  ctx.permitted(c, rule);
-  for (const side of SIDES) claimResources(side, after.acroForm);
 }
 
 /** What is wrong with an AcroForm dictionary change, or null when it is housekeeping. */
@@ -964,6 +1009,11 @@ function acroFormProblem(
   newValue: PdfValue | null,
 ): string | null {
   const changed = changedKeys(oldValue, newValue);
+  // Appearances were drawn, so the form no longer asks for them.
+  const { NeedAppearances: asked } = dictEntries(oldValue) ?? {};
+  if (asked?.t === 'bool' && asked.v && !dictEntries(newValue)?.NeedAppearances) {
+    changed.delete('NeedAppearances');
+  }
   const bad = [...changed].filter((k) => !ACROFORM_KEYS.has(k));
   if (bad.length > 0) return `AcroForm keys changed: ${bad.join(', ')}`;
   if (changed.has('Fields')) {
@@ -1011,6 +1061,13 @@ function fieldListProblem(
     : null;
 }
 
+/** Is this reference the form's `/Fields`, in a form that is an object or sits in the catalog? */
+function isFieldListUse({ acroForm, root }: RevisionStructure, e: ObjectReferrer): boolean {
+  return acroForm
+    ? e.parent === acroForm && e.label === 'Fields'
+    : e.parent === root && e.label === 'AcroForm/Fields';
+}
+
 /**
  * The form's field list as an object of its own (`/Fields 40 0 R`), in a form
  * that is an object or sits in the catalog. A field added to it changes the
@@ -1018,17 +1075,14 @@ function fieldListProblem(
  */
 function ruleFieldList(ctx: StepContext): void {
   const rule = 'acroform-housekeeping';
-  const isFieldList = (side: Side, e: ObjectReferrer) => {
-    const { acroForm, root } = side === 'old' ? ctx.input.before : ctx.input.after;
-    return acroForm
-      ? e.parent === acroForm && e.label === 'Fields'
-      : e.parent === root && e.label === 'AcroForm/Fields';
-  };
+  const { before, after } = ctx.input;
   for (const c of ctx.changes) {
     if (c.kind !== 'array' || c.change !== 'modified' || ctx.isIdentical(c)) continue;
     // An array something else reads as well is not only the form's list.
     const onlyFieldList = SIDES.every(
-      (side) => c.usage[side].length > 0 && c.usage[side].every((e) => isFieldList(side, e)),
+      (side) =>
+        c.usage[side].length > 0 &&
+        c.usage[side].every((e) => isFieldListUse(side === 'old' ? before : after, e)),
     );
     if (!onlyFieldList) continue;
     const problem = fieldListProblem(ctx, c.value.old, c.value.new);

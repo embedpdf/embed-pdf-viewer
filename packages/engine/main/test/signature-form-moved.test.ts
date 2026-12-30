@@ -30,8 +30,14 @@ afterAll(async () => {
 
 const catalogOf = (form: string) => `<< /Type /Catalog /Pages 2 0 R ${form} >>`;
 
-/** One page with a text field and a signature, in a form that is object 4 or in the catalog. */
-async function signedFile(place: 'an object' | 'the catalog'): Promise<Uint8Array> {
+/**
+ * One page with a text field and a signature, in a form that is object 4 or in the catalog.
+ * `more` replaces objects of the file, or adds them.
+ */
+async function signedFile(
+  place: 'an object' | 'the catalog',
+  more: Objects = {},
+): Promise<Uint8Array> {
   const widget = (y: number) =>
     `/Type /Annot /Subtype /Widget /Rect [20 ${y} 120 ${y + 20}] /P 3 0 R /F 4`;
   const bytes = pdf({
@@ -45,6 +51,7 @@ async function signedFile(place: 'an object' | 'the catalog'): Promise<Uint8Arra
     8: FIELD_LOST,
     9: XFA_GAINED,
     10: '<< /Length 4 >>\nstream\n<x/>\nendstream',
+    ...more,
   });
   const doc = await engine.open({ kind: 'bytes', id: `form-moved-${++opened}`, bytes });
   try {
@@ -58,9 +65,9 @@ async function signedFile(place: 'an object' | 'the catalog'): Promise<Uint8Arra
   }
 }
 
-/** The verdict on `objects`, one revision after the signature. */
-async function judged(signed: Uint8Array, objects: Objects) {
-  const bytes = append(signed, objects);
+/** The verdict on `objects`, and on the loss of those `freed`, one revision after the signature. */
+async function judged(signed: Uint8Array, objects: Objects, freed: readonly number[] = []) {
+  const bytes = append(signed, objects, '', freed);
   const doc = await engine.open({ kind: 'bytes', id: `form-moved-${++opened}`, bytes });
   try {
     return (await doc.signatures.analyze({ since: { signatureIndex: 0 } })).verdict;
@@ -109,5 +116,56 @@ describe.each(['an object', 'the catalog'] as const)('a signed form in %s', (pla
 
   test('a file without its form is forbidden', async () => {
     expect(await judged(signed, { 1: catalogOf('') })).toBe('forbidden');
+  });
+});
+
+describe('a signed form in an object, and what else a later revision does to it', () => {
+  const pointingAt = (n: number) => ({ 1: catalogOf(`/AcroForm ${n} 0 R`) });
+
+  test('the object goes away under a catalog that still points at it: forbidden', async () => {
+    const signed = await signedFile('an object');
+    expect(await judged(signed, {}, [4])).toBe('forbidden');
+    expect(await judged(signed, pointingAt(4), [4])).toBe('forbidden');
+    expect(await judged(signed, { 4: 'null' })).toBe('forbidden');
+    // Freeing an object nothing uses takes nothing away.
+    expect(await judged(signed, {}, [9])).toBe('unchanged');
+  });
+
+  test('a form too large to compare is no proof, where it was or in another object', async () => {
+    const large = SAME.replace(' >>', ` /Pad [${'/Abcdefgh '.repeat(200_000)}] >>`);
+    const signed = await signedFile('an object', { 4: large, 7: large });
+    const verdicts = await Promise.all([
+      judged(signed, { 4: large.replace('/SigFlags 3', '/SigFlags 1') }),
+      judged(signed, { ...pointingAt(40), 40: large }),
+      judged(signed, pointingAt(7)),
+    ]);
+    expect(verdicts).toEqual(['indeterminate', 'indeterminate', 'indeterminate']);
+  });
+
+  test('a font of its default resources changes with a move, whichever forms are written', async () => {
+    const font = (name: string) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} >>`;
+    const form = SAME.replace(' >>', ' /DR << /Font << /Helv 11 0 R >> >> >>');
+    const flags = form.replace('/SigFlags 3', '/SigFlags 1');
+    const signed = await signedFile('an object', { 4: form, 7: form, 11: font('Helvetica') });
+    const moves: Objects[] = [
+      pointingAt(7),
+      { ...pointingAt(7), 4: flags },
+      { ...pointingAt(40), 40: form },
+      { ...pointingAt(40), 40: form, 4: flags },
+    ];
+    for (const move of moves) {
+      expect(await judged(signed, { ...move, 11: font('Courier') })).toBe('permitted');
+    }
+  });
+
+  test.each([
+    ['default appearance', '/DA (/Helv 0 Tf 1 g)'],
+    ['text alignment', '/Q 1'],
+    ['request for appearances', '/NeedAppearances true'],
+  ])('another %s is forbidden, where the form was or in another object', async (_, entry) => {
+    const signed = await signedFile('an object');
+    const form = SAME.replace(' >>', ` ${entry} >>`);
+    expect(await judged(signed, { 4: form })).toBe('forbidden');
+    expect(await judged(signed, { ...pointingAt(40), 40: form })).toBe('forbidden');
   });
 });

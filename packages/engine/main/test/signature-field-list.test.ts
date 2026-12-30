@@ -6,7 +6,7 @@
 import type { DocumentHandle, Engine } from '@embedpdf/engine-core/runtime';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
-import { append, pdf } from './helpers/miniPdf';
+import { append, appendWholeRevisionSignature, pdf, type Objects } from './helpers/miniPdf';
 import { createLocalEngine } from '../src/index';
 
 /** Stands in for a signer's CMS: the local engine checks its place and size, not who signed. */
@@ -31,22 +31,30 @@ afterAll(async () => {
   await engine.destroy();
 });
 
-/** One page with a text field and an empty signature field. */
-function fileOf({ form, list }: (typeof places)[number]): Uint8Array {
+/**
+ * One page with a text field and an empty signature field, and a store for validation data.
+ * `added` is a field the list and the page hold as well.
+ */
+function objectsOf({ form, list }: (typeof places)[number], added = ''): Objects {
+  const fields = `[5 0 R 6 0 R${added}]`;
   const own = list === 'an object of its own';
-  const dictionary = `<< /Fields ${own ? `${LIST} 0 R` : '[5 0 R 6 0 R]'} >>`;
+  const dictionary = `<< /Fields ${own ? `${LIST} 0 R` : fields} >>`;
   const widget = (y: number) =>
     `/Type /Annot /Subtype /Widget /Rect [20 ${y} 120 ${y + 20}] /P 3 0 R /F 4`;
-  return pdf({
-    1: `<< /Type /Catalog /Pages 2 0 R /AcroForm ${form === 'an object' ? '4 0 R' : dictionary} >>`,
+  return {
+    1: `<< /Type /Catalog /Pages 2 0 R /DSS 9 0 R /AcroForm ${form === 'an object' ? '4 0 R' : dictionary} >>`,
     2: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [5 0 R 6 0 R] >>',
+    3: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 8 0 R /Annots ${fields} >>`,
     4: form === 'an object' ? dictionary : 'null',
     5: `<< /FT /Tx /T (note) ${widget(20)} >>`,
     6: `<< /FT /Sig /T (approval) ${widget(60)} >>`,
-    7: own ? '[5 0 R 6 0 R]' : 'null',
-  });
+    7: own ? fields : 'null',
+    8: '<< /ProcSet [/PDF] >>',
+    9: '<< /Type /DSS >>',
+  };
 }
+
+const fileOf = (place: (typeof places)[number]) => pdf(objectsOf(place));
 
 /** `bytes` with one more revision: what `body` does to the document, saved. */
 async function next(bytes: Uint8Array, body: (doc: DocumentHandle) => Promise<unknown>) {
@@ -97,6 +105,37 @@ describe.each(places)('a form $form, its list of fields $list', (place) => {
     expect(await judged(bytes)).toEqual(permitted);
   });
 });
+
+describe.each(places)(
+  'a form $form, its list of fields $list, and a timestamp other software made',
+  (place) => {
+    test('validation data after it keeps the earlier signature valid', async () => {
+      const signed = await next(fileOf(place), sign({ field: SIGNATURE }));
+      // Such a timestamp gives the page a copy of its resources, and writes nothing it leaves as it was.
+      const [stamp, token, resources] = [50, 51, 52];
+      const now = objectsOf(place);
+      const grown = objectsOf(place, ` ${stamp} 0 R`);
+      const changed = [1, 4, LIST].filter((n) => grown[n] !== now[n]);
+      const stamped = appendWholeRevisionSignature(
+        signed,
+        token,
+        {
+          ...Object.fromEntries(changed.map((n) => [n, grown[n]!])),
+          3: grown[3]!.replace('/Resources 8 0 R', `/Resources ${resources} 0 R`),
+          [resources]: grown[8]!,
+          [stamp]: `<< /Type /Annot /Subtype /Widget /FT /Sig /T (stamp) /F 132 /Rect [0 0 0 0] /P 3 0 R /V ${token} 0 R >>`,
+        },
+        'timestamp',
+      );
+      expect(await judged(stamped)).toEqual(permitted);
+      const completed = await next(stamped, (doc) =>
+        doc.signatures.addValidationInfo({ crls: [FAKE_CMS] }),
+      );
+      expect(completed.length).toBeGreaterThan(stamped.length);
+      expect(await judged(completed)).toEqual(permitted);
+    });
+  },
+);
 
 describe.each(places.filter(({ list }) => list === 'an object of its own'))(
   'a form $form, its list of fields changed by hand',
