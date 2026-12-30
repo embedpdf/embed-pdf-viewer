@@ -4,7 +4,7 @@
  *
  *   records.get()   what the engine confirmed
  *   records.view()  that, with this session's pending changes on top (the
- *                   mirror replays them: `predictRecords`)
+ *                   mirror replays them: `createRecordPredictor`)
  *   →  AnnotationView, each record drawn as the change on it says
  *   AnnotationView  +  session  →  Model
  *

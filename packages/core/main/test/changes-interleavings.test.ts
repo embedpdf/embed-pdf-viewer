@@ -16,6 +16,9 @@
  * read lands. The engine makes a read at some point after it was asked for:
  * before or after a later change.
  *
+ * Every run is made with a mirror that predicts op by op, and with one that
+ * predicts the whole list at once.
+ *
  * Every change of this session is predicted exactly, so after every step the
  * view is what the engine holds with the changes it hasn't answered applied
  * in order, whichever reads have landed: what was confirmed later shows over
@@ -146,7 +149,7 @@ interface Call {
 }
 
 /** `others`: another session changes records too, and nothing reads everything after the first load. */
-async function play(seed: number, steps: number, options: { others: boolean }) {
+async function play(seed: number, steps: number, options: { others: boolean; whole: boolean }) {
   const rng = random(seed);
   const START: Records = {
     11: { page: pageOf(11), title: 'a0' },
@@ -192,7 +195,9 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
     initial: () => ({}),
     load: async () => ({ value: await ask(null) }),
     fold,
-    predict: applyOp,
+    ...(options.whole
+      ? { predictAll: (value, ops) => ops.reduce(applyOp, value) }
+      : { predict: applyOp }),
     onChanged: () => react(),
     loadPages: async (_doc, pages) => {
       const numbers = pages.map((page) => page.objectNumber);
@@ -380,12 +385,15 @@ async function play(seed: number, steps: number, options: { others: boolean }) {
 }
 
 describe('the changes of this session, interleaved with the reads of a mirror', () => {
-  for (const others of [false, true]) {
+  const kinds = [false, true].flatMap((others) =>
+    [false, true].map((whole) => ({ others, whole })),
+  );
+  for (const { others, whole } of kinds) {
     for (const seed of Array.from({ length: 300 }, (_, index) => index + 1)) {
-      const kind = others ? 'another session writes too' : 'full loads and failed reads';
+      const kind = `${others ? 'another session writes too' : 'full loads and failed reads'}, predicted ${whole ? 'at once' : 'op by op'}`;
       it(`shows what was confirmed and made, in order, after every step (seed ${seed}, ${kind})`, async () => {
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const { mirror, truth, wrong, pending } = await play(seed, 120, { others });
+        const { mirror, truth, wrong, pending } = await play(seed, 120, { others, whole });
         errors.mockRestore();
         expect(wrong).toEqual([]);
         expect(pending).toBe(0);

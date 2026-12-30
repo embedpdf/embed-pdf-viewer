@@ -358,7 +358,7 @@ export function createMirror<V>(spec: MirrorSpec<V>, env: MirrorEnvironment): Mi
 
   /** Several consecutive events can ask for reads for the same change. Draw it once. */
   const drawOver = (previous: Drawn<V> | null, base: V, change: QueuedChange): Drawn<V> => {
-    if (spec.predictAll && previous?.change === change) return previous;
+    if (previous?.change === change) return previous;
     const from = previous ? previous.value : base;
     return {
       value: replay(from, [change], spec.predict, env.report, spec.predictAll),

@@ -5,9 +5,11 @@
  * redaction, an inserted page). Form fields' widgets aren't annotation
  * records: they come with the form, and so do their events.
  *
- * `foldRecords` applies confirmations to `records.get()`. The mirror shows
- * pending ops in `records.view()` using the same rules as `predictRecords`,
- * sharing the index it builds for consecutive copies.
+ * Two rules change the records, side by side here:
+ *
+ *   foldRecords   what the engine confirmed: `records.get()`
+ *   predictOp     what this session asked for and the engine hasn't answered
+ *                 yet: `records.view()` replays every such op on top
  *
  * What happens when a change is confirmed (render preferences, record
  * events) is in sync/confirmed.ts.
@@ -361,89 +363,114 @@ function copyRecordsOf(
   );
 }
 
-/** Only a replay's own additions are writable. A later op sees all earlier additions. */
+/**
+ * The records while ops are replayed over them. The first op that changes
+ * something copies the records given, once; it and every later op write into
+ * that copy. The records given are never written to.
+ */
+interface RecordsDraft {
+  /** The records as the ops so far left them. */
+  read(): AnnotationRecords;
+  /** The replay's own copy, to write to. */
+  write(): { byKey: Record<string, AnnotationRecord>; order: string[] };
+}
+
+function draftOf(given: AnnotationRecords): RecordsDraft {
+  let own: ReturnType<RecordsDraft['write']> | undefined;
+  return {
+    read: () => own ?? given,
+    write: () => (own ??= { byKey: { ...given.byKey }, order: [...given.order] }),
+  };
+}
+
+type CopiesFor = (records: AnnotationRecords, op: CopyOp) => readonly AnnotationRecord[];
+
+/** Every op in turn, each over what the ones before it left. Returns `records` itself when none changes them. */
 function predictAll(
   records: AnnotationRecords,
   ops: readonly PredictedOp[],
-  copiesFor: (records: AnnotationRecords, op: CopyOp) => readonly AnnotationRecord[],
+  copiesFor: CopiesFor,
 ): AnnotationRecords {
-  let current = records;
-  let writable: { byKey: Record<string, AnnotationRecord>; order: string[] } | undefined;
-  for (const op of ops) {
-    if (op.type !== 'annotations.copy') {
-      const next = predictOne(current, op);
-      if (next !== current) writable = undefined;
-      current = next;
-      continue;
-    }
-    if (!op.objectNumbers || op.objectNumbers.every((number) => `obj:${number}` in current.byKey)) {
-      continue;
-    }
-    for (const record of copiesFor(current, op)) {
-      const key = annotationKey(record.dto.ref);
-      if (key in current.byKey) continue;
-      writable ??= { byKey: { ...current.byKey }, order: [...current.order] };
-      writable.byKey[key] = record;
-      writable.order.push(key);
-      current = writable;
-    }
-  }
-  return current;
+  const draft = draftOf(records);
+  for (const op of ops) predictOp(draft, op, copiesFor);
+  return draft.read();
+}
+
+/** One op over the records: `predictAll` with that op alone. */
+export function predictRecords(records: AnnotationRecords, op: PredictedOp): AnnotationRecords {
+  return predictAll(records, [op], copyRecordsOf);
 }
 
 /**
  * One op of this session's pending changes, applied to the records as the
  * engine will apply it; `records.view()` replays them, in staging order, over
- * what the engine confirmed. Pure and absolute: an op whose answer the
- * records hold already changes nothing, and so does an op the engine would
- * refuse (its annotation gone, a patch it no longer takes). A record it
- * changes keeps its appearance version: the engine's raster is the one it
- * had until the answer brings a new one.
+ * what the engine confirmed. Absolute: an op whose answer the records hold
+ * already changes nothing, and so does an op the engine would refuse (its
+ * annotation gone, a patch it no longer takes). A record it changes keeps its
+ * appearance version: the engine's raster is the one it had until the answer
+ * brings a new one.
  */
-export function predictRecords(records: AnnotationRecords, op: PredictedOp): AnnotationRecords {
-  return op.type === 'annotations.copy'
-    ? predictAll(records, [op], copyRecordsOf)
-    : predictOne(records, op);
-}
-
-function predictOne(
-  records: AnnotationRecords,
-  op: Exclude<PredictedOp, CopyOp>,
-): AnnotationRecords {
+function predictOp(draft: RecordsDraft, op: PredictedOp, copiesFor: CopiesFor): void {
+  const records = draft.read();
+  /** A new record, after the ones there are. */
+  const append = (record: AnnotationRecord): void => {
+    const key = annotationKey(record.dto.ref);
+    if (key in draft.read().byKey) return;
+    const { byKey, order } = draft.write();
+    byKey[key] = record;
+    order.push(key);
+  };
   switch (op.type) {
     case 'annotations.create': {
       // A create the engine names has no key to show it by until it answers.
-      if (op.objectNumber === undefined) return records;
+      if (op.objectNumber === undefined) return;
       const ref: AnnotationRef = {
         kind: 'objectNumber',
         page: op.page,
         objectNumber: op.objectNumber,
       };
-      if (annotationKey(ref) in records.byKey) return records;
+      if (annotationKey(ref) in records.byKey) return;
+      let dto: Annotation;
       try {
-        return put(records, [annotationOfCreate(op.data, ref)], false);
+        dto = annotationOfCreate(op.data, ref);
       } catch {
-        return records;
+        return;
       }
+      append({ dto, pictureVersion: 0 });
+      return;
+    }
+    case 'annotations.copy': {
+      // Each copy shows under the object number it was given. None is worked
+      // out once the records hold them all.
+      if (!op.objectNumbers) return;
+      if (op.objectNumbers.every((number) => `obj:${number}` in records.byKey)) return;
+      copiesFor(records, op).forEach(append);
+      return;
     }
     case 'annotations.update': {
-      const stored = records.byKey[annotationKey(op.ref)];
-      if (!stored) return records;
+      const key = annotationKey(op.ref);
+      const stored = records.byKey[key];
+      if (!stored) return;
       let dto: Annotation;
       try {
         dto = annotationAfter(stored.dto, op.patch);
       } catch {
-        return records;
+        return;
       }
-      return put(records, [dto], false);
+      draft.write().byKey[key] = { dto, pictureVersion: stored.pictureVersion };
+      return;
     }
     case 'annotations.delete': {
       // What goes with it goes too: its replies and grouped parts, their popups.
       const page = annotationsOn(records, op.ref.page.objectNumber);
-      return drop(
-        records,
+      const gone = new Set(
         deletedWith(page, op.ref).map((annotation) => annotationKey(annotation.ref)),
       );
+      if (!gone.size) return;
+      const own = draft.write();
+      for (const key of gone) delete own.byKey[key];
+      own.order = own.order.filter((key) => !gone.has(key));
+      return;
     }
     case 'annotations.reorder': {
       const order = reorderedKeys(
@@ -456,25 +483,23 @@ function predictOne(
             : { after: annotationKey(op.position.after) }
           : op.position,
       );
-      return order === records.order ? records : { ...records, order };
+      if (order !== records.order) draft.write().order = [...order];
+      return;
     }
     case 'annotations.restore': {
       const key = annotationKey(op.annotation.ref);
-      if (key in records.byKey) return records;
+      if (key in records.byKey) return;
       // Back in its place among the page's annotations.
       const page = op.annotation.page.objectNumber;
       const onPage = records.order.filter(
         (each) => records.byKey[each]!.dto.page.objectNumber === page,
       );
       const before = onPage[op.index];
-      const at = before === undefined ? records.order.length : records.order.indexOf(before);
-      return {
-        byKey: { ...records.byKey, [key]: { dto: op.annotation, pictureVersion: 0 } },
-        order: [...records.order.slice(0, at), key, ...records.order.slice(at)],
-      };
+      const { byKey, order } = draft.write();
+      byKey[key] = { dto: op.annotation, pictureVersion: 0 };
+      order.splice(before === undefined ? order.length : order.indexOf(before), 0, key);
+      return;
     }
-    default:
-      return records;
   }
 }
 
@@ -571,7 +596,6 @@ export function createRecordsMirror(
       };
     },
     fold: foldRecords,
-    predict: predictRecords,
     predictAll: createRecordPredictor(),
     loadPages: async (doc, pages) => {
       // A page a delete took has nothing to read: its records just go.

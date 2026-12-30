@@ -123,6 +123,7 @@ const resultOf = (opId: string): ChangeResult => ({
 function harness(
   options: {
     fold?: (notes: Notes, event: DocumentEvent) => Notes | MirrorReload;
+    predict?: (notes: Notes, op: PredictedOp) => Notes;
     predictAll?: (notes: Notes, ops: readonly PredictedOp[]) => Notes;
     pageReads?: boolean;
   } = {},
@@ -164,7 +165,7 @@ function harness(
       return { value: await read.promise };
     },
     fold: options.fold ?? foldNotes,
-    predict: predictNotes,
+    predict: options.predict ?? predictNotes,
     predictAll: options.predictAll,
     ...(options.pageReads
       ? {
@@ -261,6 +262,32 @@ describe('predicting a whole view', () => {
     await notes.settled();
     expect(notes.view()).toEqual({ 1: 'confirmed', 2: 'theirs' });
     expect(notes.view()).toBe(notes.get());
+  });
+
+  it('draws a change once, op by op too, however many of its events ask for a read', async () => {
+    const predict = vi.fn(predictNotes);
+    const { ctx, notes, answer } = await loaded({
+      predict,
+      pageReads: true,
+      fold: (value, event) =>
+        event.type === 'annotations.restored' ? reload({ pages: [page] }) : foldNotes(value, event),
+    });
+    const ops = [write(1, 'first'), write(2, 'second')];
+    const change = ctx.changes.stage({ label: { key: 'restore' }, ops });
+    answer(0, (opId) =>
+      Array.from(
+        { length: 4 },
+        (_, index) =>
+          ({
+            type: 'annotations.restored',
+            page,
+            origin: own(opId, index, 4),
+          }) as unknown as DocumentEvent,
+      ),
+    );
+    await change.result;
+    expect(notes.view()).toEqual({ 1: 'first', 2: 'second' });
+    expect(predict).toHaveBeenCalledTimes(ops.length);
   });
 
   it('reports a failed batch and shows the untouched confirmed value', async () => {
