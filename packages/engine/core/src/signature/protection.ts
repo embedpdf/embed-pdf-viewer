@@ -58,8 +58,9 @@ import type {
  * and those in `fixtures/signature-validation-data`: validation data, and the
  * document information, metadata, catalog and form entries that may change
  * with it, are no change of the document. A window with nothing else is
- * `unchanged`. A field's drawing that changes is one, also when the field was
- * written again as it was.
+ * `unchanged`. A field's drawing that changes is one. An object written again
+ * as it was changes no verdict: not that of a change beside it, and it hides
+ * none.
  *
  * The number moves once per release, not once per change. When it is already
  * above the last release tag's, a change keeps it and adds to that version's

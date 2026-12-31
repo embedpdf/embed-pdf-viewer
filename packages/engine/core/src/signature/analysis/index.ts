@@ -9,7 +9,7 @@ export {
   refsOf,
 } from './pdf-value';
 export {
-  documentChanges,
+  changesDocument,
   evaluateStep,
   restrictionsOf,
   sameEffectiveValue,

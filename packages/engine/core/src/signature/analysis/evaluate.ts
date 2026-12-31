@@ -206,28 +206,29 @@ export function evaluateStep(input: StepInput, timestampStep?: StepInput): Revis
 }
 
 /**
- * The objects through which a step changes the document itself, whether or not
- * the change is allowed: none when its verdict is `unchanged`.
+ * Is a step known to change the document itself, allowed or not? Not when its
+ * verdict is `unchanged`, and not when all there is against that is something
+ * it could not read.
  */
-export function documentChanges(input: StepInput): ReadonlySet<number> {
-  return changedObjects(inspectStep(input).ctx);
+export function changesDocument(input: StepInput): boolean {
+  return isDocumentChanged(inspectStep(input).ctx);
 }
 
-function changedObjects(ctx: StepContext): Set<number> {
-  // A field the form gained counts also when its object was there before and
-  // only the form's list was written.
-  const out = newSignatureFields(ctx);
-  for (const f of ctx.findings) {
-    if (f.verdict !== 'permitted' || !NON_EFFECTIVE_RULES.has(f.rule)) out.add(f.objectNumber);
-  }
-  // Not every accepted object has a finding of its own: what hangs off a
-  // filled field or a comment has none. Who accepted it decides.
-  for (const c of ctx.changes) {
-    if (!ctx.isIdentical(c) && ctx.rulesFor(c).some((rule) => !NON_EFFECTIVE_RULES.has(rule))) {
-      out.add(c.objectNumber);
-    }
-  }
-  return out;
+function isDocumentChanged(ctx: StepContext): boolean {
+  const isEffective = (rule: string) => !NON_EFFECTIVE_RULES.has(rule);
+  return (
+    // A field the form gained counts also when its object was there before and
+    // only the form's list was written.
+    newSignatureFields(ctx).size > 0 ||
+    ctx.findings.some(
+      (f) => f.verdict === 'forbidden' || (f.verdict === 'permitted' && isEffective(f.rule)),
+    ) ||
+    // Not every accepted object has a finding of its own: what hangs off a
+    // filled field or a comment has none. Who accepted it decides.
+    ctx.changes.some(
+      (c) => !c.value.truncated && !ctx.isIdentical(c) && ctx.rulesFor(c).some(isEffective),
+    )
+  );
 }
 
 function inspectStep(
@@ -263,7 +264,7 @@ function inspectStep(
   }
   ruleUnexplained(ctx);
 
-  const verdict: StepVerdict = conclude(ctx.findings, changedObjects(ctx).size > 0);
+  const verdict: StepVerdict = conclude(ctx.findings, isDocumentChanged(ctx));
 
   return {
     ctx,

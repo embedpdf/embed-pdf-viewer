@@ -926,8 +926,8 @@ export type {
 } from './signature/analysis/types';
 export {
   changedKeys,
+  changesDocument,
   dictEntries,
-  documentChanges,
   evaluateStep,
   restrictionsFor,
   sameEffectiveValue,

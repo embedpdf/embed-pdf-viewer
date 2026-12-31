@@ -254,8 +254,8 @@ export interface ChangeAnalysis {
   later: {
     revisionCount: number;
     /**
-     * With `unchanged`: the objects through which a revision between `since` and `until` had
-     * changed the document, and that hold the sealed value again. Empty with any other verdict.
+     * With `unchanged`: the objects that hold the sealed value again, and held another one in a
+     * revision between `since` and `until` that changed the document. Empty with any other verdict.
      */
     undoneObjectNumbers: number[];
   };

@@ -19,8 +19,8 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 import {
   assessmentOf,
+  changesDocument,
   combine,
-  documentChanges,
   EdgeResolver,
   EngineError,
   EngineErrorCode,
@@ -69,7 +69,12 @@ const DIFF_NEW = 1;
 /** EPDF_DIFF_READ_OK / failed / absent. */
 const READ_BY_CODE: Record<number, ObjectReadStatus> = { 0: 'ok', 1: 'failed', 2: 'absent' };
 
-/** The objects an edge may be anchored at: the trailer, the structure of the revision, and every changed object. */
+/**
+ * The objects an edge may be anchored at: the trailer, the structure of the
+ * revision, and every object that changed. One written again as it was is no
+ * anchor: the walk goes on through it as through one nobody wrote, so what
+ * hangs off it reads the same either way.
+ */
 function anchorSet(s: RevisionStructure, changed: ReadonlySet<number>): Set<number> {
   const out = new Set<number>([0, s.root, s.pagesRoot, ...s.pages, ...changed]);
   if (s.acroForm) out.add(s.acroForm);
@@ -419,31 +424,33 @@ export class SignatureAnalyzer {
   }
 
   /**
-   * The objects that hold the sealed value and through which a revision in
-   * between had changed the document. A value may also be written again as it
-   * was, and one that is no change of the document, such as a date in its
-   * information, may come and go: that restores nothing. One revision in
-   * between is open at a time, and none when there is nothing to ask.
+   * The objects that hold the sealed value and held another one in a revision
+   * in between that changed the document. A value may also be written again as
+   * it was, and one that is no change of the document, such as a date in its
+   * information, may come and go: that restores nothing. The revision is
+   * asked, not the object: a form that lost its new field again holds its old
+   * list, and the field itself may still be there. One revision in between is
+   * open at a time, and none when there is nothing to ask.
    */
   private restoredObjects(target: Ptr, revisions: PdfRevision[], net: StepInput): number[] {
-    const rewritten = net.changes.filter(sameEffectiveValue).map((c) => c.objectNumber);
-    if (rewritten.length === 0 || net.newer - net.older <= 1) return [];
+    const rewritten = new Set(net.changes.filter(sameEffectiveValue).map((c) => c.objectNumber));
+    if (rewritten.size === 0 || net.newer - net.older <= 1) return [];
     const restored = new Set<number>();
     const stack = new CloseStack();
     try {
       const sealed = this.openPrefix(target, revisions, net.older, stack);
-      for (let r = net.older + 1; r < net.newer && restored.size < rewritten.length; r++) {
+      for (let r = net.older + 1; r < net.newer && restored.size < rewritten.size; r++) {
         const between = new CloseStack();
         try {
           const revision = this.openPrefix(target, revisions, r, between);
           const after = readStructure(this.runtime, revision);
-          const changed = documentChanges({
-            ...net,
-            newer: r,
-            after,
-            ...this.compare(sealed, revision, net.before, after),
-          });
-          for (const n of rewritten) if (changed.has(n)) restored.add(n);
+          const evidence = this.compare(sealed, revision, net.before, after);
+          const other = evidence.changes.filter(
+            (c) => rewritten.has(c.objectNumber) && !sameEffectiveValue(c),
+          );
+          if (other.length > 0 && changesDocument({ ...net, newer: r, after, ...evidence })) {
+            for (const c of other) restored.add(c.objectNumber);
+          }
         } finally {
           between.close();
         }
@@ -451,7 +458,7 @@ export class SignatureAnalyzer {
     } finally {
       stack.close();
     }
-    return rewritten.filter((n) => restored.has(n));
+    return [...rewritten].filter((n) => restored.has(n));
   }
 
   /**
@@ -678,7 +685,9 @@ export class SignatureAnalyzer {
     before: RevisionStructure,
     after: RevisionStructure,
   ): ObjectChange[] {
-    const changed = new Set(changes.map((c) => c.objectNumber));
+    const changed = new Set(
+      changes.filter((c) => !sameEffectiveValue(c)).map((c) => c.objectNumber),
+    );
     const resolvers = {
       old: new EdgeResolver(
         (n) => this.readReferrers(diff, DIFF_OLD, n),

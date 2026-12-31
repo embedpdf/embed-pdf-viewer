@@ -421,6 +421,71 @@
           "statusText": "Document certification is valid, signed by Validation Data Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
         }
       ]
+    },
+    {
+      "file": "shared-fonts+page-font.pdf",
+      "sha256": "7394a4bfbd7d8515a2db2d87a547263d331565c70764f07f331d65dd7f23ea1c",
+      "byteLength": 19030,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "shared-fonts+page-font-and-objects-again.pdf",
+      "sha256": "ae94092fcb9178de48a73e636f2bb3ae0132c05ca46ed67b2ad4f30f43cf357d",
+      "byteLength": 19275,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9. The list of fonts and the text field were written again as they were.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "shared-fonts+page-font-and-fill.pdf",
+      "sha256": "0858df94dc4118da62886bc8224243d9f8a5c10f59c07502cd15385b91762290",
+      "byteLength": 19480,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9, and the text field was filled in. The list of fonts was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "separate-objects+field-drawing-and-appearance-again.pdf",
+      "sha256": "55b0c0ce9b5d6539ecc475b1fb9041fb7955494e15a62cc3fde5d16ce66d39da",
+      "byteLength": 19849,
+      "made": "The buyer signed; the text field's appearance dictionary and a comment's popup are objects of their own. Then a larger drawing of the text field. Its appearance dictionary was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "separate-objects+comment-and-popup-again.pdf",
+      "sha256": "831c500120770140714a6cc056c83587429b078d690d3c52b815a556d6d4829c",
+      "byteLength": 19884,
+      "made": "The buyer signed; the text field's appearance dictionary and a comment's popup are objects of their own. Then another text in the comment. Its popup was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
     }
   ]
 }

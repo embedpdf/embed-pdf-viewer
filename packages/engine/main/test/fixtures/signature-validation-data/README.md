@@ -1,6 +1,6 @@
 # What follows the last signature, judged by Acrobat
 
-Thirty signed PDFs that each hold one or two later changes, every one opened and judged in
+Thirty-five signed PDFs that each hold one or two later changes, every one opened and judged in
 Acrobat. `observations.json` holds Acrobat's verdict for every signature in every file, with how the
 file was made. It was compiled from Acrobat's own output and nothing in it was typed by hand.
 
@@ -15,6 +15,9 @@ that the document has not been modified, or that it changed after it was signed.
 - Every file starts from the same page with a filled-in text field `note` and two signature fields,
   `buyer` and `seller`. The signatures and the timestamp are EmbedPDF's own, and the updates after
   them were written by hand.
+- The files with `shared-fonts` say a price on the page and keep one list of fonts for the page and
+  the form. Those with `separate-objects` keep the field's appearance dictionary and a comment's
+  popup in objects of their own.
 
 | After the signature                                         | Acrobat      | The engine    |
 | :---------------------------------------------------------- | :----------- | :------------ |
@@ -23,6 +26,7 @@ that the document has not been modified, or that it changed after it was signed.
 | Another font in the form's default resources                | Not modified | `'unchanged'` |
 | A filled-in field or a comment, also beside validation data | Changed      | `'permitted'` |
 | Another text on the page, also beside validation data       | **Invalid**  | `'forbidden'` |
+| Another font on the page, also beside a filled-in field     | **Invalid**  | `'forbidden'` |
 
 Acrobat's bar above the page follows the same line: it reads "Signed and all signatures are valid",
 and only after a filled-in field or a comment "but with unsigned changes after the last signature".

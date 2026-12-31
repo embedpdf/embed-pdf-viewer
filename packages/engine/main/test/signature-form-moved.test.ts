@@ -122,8 +122,8 @@ describe.each(['an object', 'the catalog'] as const)('a signed form in %s', (pla
 });
 
 describe('an object that holds the sealed value again', () => {
-  const later = async (...revisions: Objects[]) => {
-    const bytes = revisions.reduce((file, objects) => append(file, objects), signed);
+  const later = async (revisions: Objects[], file = signed) => {
+    const bytes = revisions.reduce((before, objects) => append(before, objects), file);
     const doc = await engine.open({ kind: 'bytes', id: `form-moved-${++opened}`, bytes });
     try {
       const { verdict, later } = await doc.signatures.analyze({ since: { signatureIndex: 0 } });
@@ -138,26 +138,42 @@ describe('an object that holds the sealed value again', () => {
   });
 
   test('is restored when a revision in between held another one', async () => {
-    expect(await later({ 4: FIELD_LOST }, { 4: SAME })).toEqual({
+    expect(await later([{ 4: FIELD_LOST }, { 4: SAME }])).toEqual({
       verdict: 'unchanged',
       revisionCount: 2,
       undoneObjectNumbers: [4],
     });
   });
 
-  test('is not when what came and went is no change of the document', async () => {
-    const otherFlag = { 4: SAME.replace('/SigFlags 3', '/SigFlags 1') };
-    expect(await later(otherFlag, { 4: SAME })).toEqual({
+  test.each<[string, Objects, number]>([
+    ['new', { 40: '<< /FT /Sig /T (late) >>' }, 40],
+    ['there before', {}, 11],
+  ])('is restored when a field that was %s came and went', async (_, field, n) => {
+    const signed = await signedFile('an object', { 11: '<< /FT /Sig /T (late) >>' });
+    const fieldGained = { 4: SAME.replace('6 0 R]', `6 0 R ${n} 0 R]`), ...field };
+    expect(await later([fieldGained, { 4: SAME }], signed)).toEqual({
       verdict: 'unchanged',
       revisionCount: 2,
-      undoneObjectNumbers: [],
+      undoneObjectNumbers: [4],
     });
+  });
+
+  test('is not when what came and went is no change of the document, or could not be read', async () => {
+    const withFlags = (flags: string) => ({ 4: SAME.replace('/SigFlags 3', flags) });
+    const tooLarge = `/SigFlags 1 /Pad [${'/Abcdefgh '.repeat(200_000)}]`;
+    for (const between of [withFlags('/SigFlags 1'), withFlags(tooLarge)]) {
+      expect(await later([between, { 4: SAME }])).toEqual({
+        verdict: 'unchanged',
+        revisionCount: 2,
+        undoneObjectNumbers: [],
+      });
+    }
   });
 
   test('is not when it was only written again, once or more', async () => {
     const again = { 4: SAME };
     for (const revisions of [[again], [again, again], [again, { 9: SAME }, again]]) {
-      expect(await later(...revisions)).toEqual({
+      expect(await later(revisions)).toEqual({
         verdict: 'unchanged',
         revisionCount: revisions.length,
         undoneObjectNumbers: [],
