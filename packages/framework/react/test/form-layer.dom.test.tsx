@@ -139,6 +139,21 @@ describe('<FormLayer> over fields made from code', () => {
           expect(form.getValue(toFieldRef('name'))).toEqual({ value: 'Ada Lovelace' }),
         );
 
+        // The cursor is in the box and nothing is typed: it follows its field, and text that was
+        // all selected (as Tab selects it) stays so, so typing replaces the new value.
+        fireEvent.focus(input);
+        input.select();
+        await act(() => form.setValue(toFieldRef('name'), { value: 'Grace' }));
+        await waitFor(() => expect(input.value).toBe('Grace'));
+        expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+        // What someone typed stays until the edit ends; Escape shows what the field holds by then.
+        fireEvent.change(input, { target: { value: 'Gra' } });
+        await act(() => form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' }));
+        expect(input.value).toBe('Gra');
+        fireEvent.keyDown(input, { key: 'Escape' });
+        fireEvent.blur(input);
+        await waitFor(() => expect(input.value).toBe('Ada Lovelace'));
+
         const checkbox = await waitFor(() => screen.getByRole('checkbox', { name: 'agree' }));
         fireEvent.click(checkbox);
         await waitFor(() => expect(form.getValue(toFieldRef('agree'))).toEqual({ checked: true }));

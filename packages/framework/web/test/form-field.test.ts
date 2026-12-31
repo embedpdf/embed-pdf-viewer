@@ -678,12 +678,132 @@ describe('createTextFieldEditor', () => {
     const listener = vi.fn();
     editor.subscribe(listener);
     editor.focus();
+    editor.input('Ada L');
     editor.setValue('Grace');
-    expect(editor.getState().draft).toBe('Ada');
+    expect(editor.getState().draft).toBe('Ada L');
     const state = editor.getState();
     editor.focus();
     expect(editor.getState()).toBe(state);
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('follows the field while the cursor is in the box and nobody typed', () => {
+    const { form, editor } = harness();
+    editor.focus();
+    // A calculation that was still running when Tab came in, a focus script, an undo.
+    editor.setValue('Grace');
+    expect(editor.getState()).toEqual({ focused: true, draft: 'Grace' });
+    editor.setValue('');
+    expect(editor.getState()).toEqual({ focused: true, draft: '' });
+    // From the first character on, what is typed stays; Escape shows the field's value by then.
+    editor.input('G');
+    editor.setValue('Ada');
+    expect(editor.getState().draft).toBe('G');
+    editor.keyDown('Escape', false);
+    editor.blur();
+    expect(editor.getState()).toEqual({ focused: false, draft: 'Ada' });
+    expect(form.commitDraftText).not.toHaveBeenCalled();
+    // The next visit starts without an edit again.
+    editor.focus();
+    editor.setValue('Grace');
+    expect(editor.getState().draft).toBe('Grace');
+  });
+
+  describe('the text the cursor is in, when a new value comes', () => {
+    /** A text box as a browser has it: setting another value puts the caret at its end. */
+    function textBox(value: string, start: number, end: number) {
+      let held = value;
+      const element = {
+        selectionStart: start,
+        selectionEnd: end,
+        get value() {
+          return held;
+        },
+        set value(next: string) {
+          if (next === held) return;
+          held = next;
+          element.selectionStart = element.selectionEnd = next.length;
+        },
+        select() {
+          element.selectionStart = 0;
+          element.selectionEnd = held.length;
+        },
+      };
+      return element;
+    }
+    const selection = (box: ReturnType<typeof textBox>) => [box.selectionStart, box.selectionEnd];
+
+    it('stays all selected, so typing replaces the new value too', () => {
+      const { editor } = harness();
+      const box = textBox('Ada', 0, 3);
+      editor.focus({ currentTarget: box });
+      editor.setValue('Grace');
+      expect(box.value).toBe('Grace');
+      expect(selection(box)).toEqual([0, 5]);
+    });
+
+    it('is all selected in a box that was empty', () => {
+      const form = { draftText: vi.fn(), commitDraftText: vi.fn(), discardDraftText: vi.fn() };
+      const editor = createTextFieldEditor(form, 'name', '');
+      const box = textBox('', 0, 0);
+      editor.focus({ currentTarget: box });
+      editor.setValue('36');
+      expect(selection(box)).toEqual([0, 2]);
+    });
+
+    it('leaves the caret where the browser puts it when only a part, or nothing, was selected', () => {
+      const { editor } = harness();
+      const box = textBox('Ada', 1, 1);
+      editor.focus({ currentTarget: box });
+      editor.setValue('Grace');
+      expect(box.value).toBe('Grace');
+      expect(selection(box)).toEqual([5, 5]);
+    });
+
+    it('is left alone once someone typed, and once the cursor left', () => {
+      const { editor } = harness();
+      const box = textBox('Ada', 0, 3);
+      editor.focus({ currentTarget: box });
+      box.value = 'G';
+      editor.input('G');
+      editor.setValue('Grace');
+      expect(box.value).toBe('G');
+      editor.keyDown('Escape', false);
+      editor.blur();
+      // At rest the framework draws the value.
+      editor.setValue('Alan');
+      expect(box.value).toBe('G');
+      expect(editor.getState().draft).toBe('Alan');
+    });
+  });
+
+  it('shows what the field ends up with to who came back while the commit was on its way', async () => {
+    let answer!: (result: { status: string }) => void;
+    const { editor } = harness(() => new Promise((resolve) => (answer = resolve)));
+    editor.focus();
+    editor.input('ada');
+    editor.blur();
+    editor.focus();
+    // The field never shows the typed text: its script made it another one.
+    editor.setValue('ADA');
+    expect(editor.getState().draft).toBe('ada');
+    answer({ status: 'applied' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(editor.getState()).toEqual({ focused: true, draft: 'ADA' });
+  });
+
+  it('keeps refused text for who comes back to correct it, until the field takes another value', async () => {
+    const { editor } = harness(async () => ({ status: 'rejected' }));
+    editor.focus();
+    editor.input('abc');
+    editor.blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    editor.focus();
+    // A render hands the box the value the field held all along.
+    editor.setValue('Ada');
+    expect(editor.getState().draft).toBe('abc');
+    editor.setValue('Grace');
+    expect(editor.getState().draft).toBe('Grace');
   });
 
   it('puts the value back when the engine refuses the commit', async () => {
