@@ -110,11 +110,29 @@ function signedFieldKeysFor(level: ModificationLevel): ReadonlySet<string> {
 
 /**
  * Rules whose permitted findings do not make a revision a change of the
- * document: an object written again with the sealed value, an object nobody
- * references, a cross-reference container, the trailer's own bookkeeping.
- * A window with nothing else is `unchanged` (Acrobat: "not modified").
+ * document. A window with nothing else is `unchanged` (Acrobat: "not
+ * modified", fixtures `signature-validation-data`):
+ *
+ * - how the file is written: an object written again with the sealed value,
+ *   an object nobody references, a cross-reference container, the trailer;
+ * - what signatures are checked with: the document security store;
+ * - what every writer keeps up to date beside it: the document information
+ *   and metadata, and the entries of the catalog and the form those rules
+ *   allow. Acrobat writes all four when it adds validation data.
+ *
+ * What a reader can see or fill in has a finding of its own, by another rule.
  */
-const NON_EFFECTIVE_RULES = new Set(['identical-rewrite', 'orphan', 'xref-container', 'trailer']);
+const NON_EFFECTIVE_RULES = new Set([
+  'identical-rewrite',
+  'orphan',
+  'xref-container',
+  'trailer',
+  'dss',
+  'info',
+  'metadata',
+  'catalog-housekeeping',
+  'acroform-housekeeping',
+]);
 
 /** The level a step runs at, and the locks it enforces: what the older revision's signatures established. */
 export function restrictionsOf(before: RevisionStructure): {
@@ -222,9 +240,12 @@ function inspectStep(
   }
   ruleUnexplained(ctx);
 
+  // A field the form gained is a change, also when its object was there before
+  // and only the form's list was written.
   const verdict: StepVerdict = conclude(
     ctx.findings,
-    ctx.findings.some((f) => f.verdict === 'permitted' && !NON_EFFECTIVE_RULES.has(f.rule)),
+    newSignatureFields(ctx).size > 0 ||
+      ctx.findings.some((f) => f.verdict === 'permitted' && !NON_EFFECTIVE_RULES.has(f.rule)),
   );
 
   return {

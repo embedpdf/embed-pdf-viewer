@@ -1,0 +1,36 @@
+# What follows the last signature, judged by Acrobat
+
+Twenty-five signed PDFs that each hold one or two later changes, every one opened and judged in
+Acrobat. `observations.json` holds Acrobat's verdict for every signature in every file, with how the
+file was made. It was compiled from Acrobat's own output and nothing in it was typed by hand.
+
+`packages/core/signature/test/acrobat-validation-data.test.ts` holds the engine to it. The other
+folders ask whether a signature is still valid. This one asks what Acrobat says of a valid one:
+that the document has not been modified, or that it changed after it was signed.
+
+- Acrobat Pro 26.003.22210 on macOS, Dec 31 2026, through Acrobat JavaScript:
+  `signatureValidate()` and `signatureInfo()`.
+- The test root was trusted for signed and certified documents, and issued the signer and the
+  timestamp authority.
+- Every file starts from the same page with a filled-in text field `note` and two signature fields,
+  `buyer` and `seller`. The signatures and the timestamp are EmbedPDF's own, and the updates after
+  them were written by hand.
+
+| After the signature                                         | Acrobat      | The engine    |
+| :---------------------------------------------------------- | :----------- | :------------ |
+| Validation data, with or without an extension               | Not modified | `'unchanged'` |
+| Document information or metadata, also another title        | Not modified | `'unchanged'` |
+| Another font in the form's default resources                | Not modified | `'unchanged'` |
+| A filled-in field or a comment, also beside validation data | Changed      | `'permitted'` |
+| Another text on the page, also beside validation data       | **Invalid**  | `'forbidden'` |
+
+Acrobat's bar above the page follows the same line: it reads "Signed and all signatures are valid",
+and only after a filled-in field or a comment "but with unsigned changes after the last signature".
+
+## Where the engine says something else
+
+- **After a certification that allows form filling**, Acrobat says of every later revision that the
+  changes are permitted, also of one that holds nothing but an object nobody refers to. The engine
+  says what changed, so validation data reads `'unchanged'` there as well.
+- **`signed+look-of-unsigned-field.pdf`** gives a signature field that nobody signed a look. Acrobat
+  says that nothing was modified. A reader sees the difference, so the engine says `'permitted'`.

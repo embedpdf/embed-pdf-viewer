@@ -44,6 +44,9 @@ export interface DocumentCoverage {
   /**
    * True only when the check confirms that nothing follows the last signature or timestamp.
    * Includes unsaved edits when checking the working copy. False if analysis failed.
+   *
+   * It speaks of the file's bytes, and data to check the last signature with can only follow it.
+   * Whether the document changed is `last.modifications.verdict`.
    */
   readonly complete: boolean;
 }

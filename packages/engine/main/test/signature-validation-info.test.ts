@@ -200,7 +200,8 @@ describe('validation data in files Acrobat and pyHanko wrote', () => {
       const info = await doc.signatures.getValidationInfo();
       expect([...info.crls[1]!]).toEqual([...NEW_LIST]);
       const analysis = await doc.signatures.analyze({ since: { signatureIndex: 0 } });
-      expect(analysis.verdict).toBe('permitted');
+      expect(analysis.verdict).toBe('unchanged');
+      expect(analysis.later).toEqual({ revisionCount: 2, undoneObjectNumbers: [] });
     });
   });
 });

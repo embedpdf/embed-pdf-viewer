@@ -524,7 +524,7 @@ describe('evaluateStep: the edge-claim law', () => {
     expect(del.verdict).toBe('forbidden');
   });
 
-  test('metadata, info, trailer housekeeping and DSS: permitted after a P=2 certification, forbidden after P=1', () => {
+  test('metadata, info, trailer housekeeping and DSS: no change after a P=2 certification, forbidden after P=1', () => {
     const fill = structure({
       signatures: [signature(0, 30, { docMdp: 2, catalogCertification: true })],
     });
@@ -572,7 +572,7 @@ describe('evaluateStep: the edge-claim law', () => {
     ];
     const step = evaluateStep({ older: 1, newer: 2, changes, before: fill, after: fill });
     expect(step.findings.filter((f) => f.verdict === 'forbidden')).toEqual([]);
-    expect(step.verdict).toBe('permitted');
+    expect(step.verdict).toBe('unchanged');
 
     // Acrobat reports a no-changes certification as altered for each of these alone
     // (fixtures signature-long-term), so none is housekeeping there. The trailer is the
@@ -1609,10 +1609,13 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
     };
 
     // Acrobat takes a form that moves between the catalog and an object for another form.
-    const expected = from && to ? 'permitted' : 'forbidden';
-    const expectExpected = (result: ReturnType<typeof evaluateStep>) => {
-      expect(result.verdict).toBe(expected);
-      if (expected === 'permitted') expect(refused(result)).toEqual([]);
+    const moves = Boolean(from && to);
+    const expectVerdict = (
+      result: ReturnType<typeof evaluateStep>,
+      allowed: 'unchanged' | 'permitted',
+    ) => {
+      expect(result.verdict).toBe(moves ? allowed : 'forbidden');
+      if (moves) expect(refused(result)).toEqual([]);
       else
         expect(refused(result)[0]).toMatchObject({
           rule: 'acroform-housekeeping',
@@ -1621,13 +1624,13 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
         });
     };
 
-    test(`the same form is ${expected}, and so is one with other flags and resources`, () => {
+    test(`the same form is ${moves ? 'unchanged' : 'forbidden'}, and so is one with other flags and resources`, () => {
       for (const next of [form, `<<${FIELDS}/SigFlags 1>>`, `<</DR <<>>${FIELDS}/SigFlags 3>>`]) {
-        expectExpected(judge(next));
+        expectVerdict(judge(next), 'unchanged');
       }
     });
 
-    test(`a form that gained a new signature field is ${expected}`, () => {
+    test(`a form that gained a new signature field is ${moves ? 'permitted' : 'forbidden'}`, () => {
       const uses = [edge(2, 'Kids/[0]'), edge(30, 'P')];
       const result = judge('<</Fields [20 0 R 30 0 R 60 0 R]/SigFlags 3>>', {
         fields: [
@@ -1655,7 +1658,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           ),
         ],
       });
-      expectExpected(result);
+      expectVerdict(result, 'permitted');
     });
 
     test.each([
@@ -1882,7 +1885,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           after: structure({ acroForm: 40 }),
         });
       expect(refused(judge(font)), `written: ${numbers}`).toEqual([]);
-      expect(judge(font).verdict).toBe('permitted');
+      expect(judge(font).verdict).toBe('unchanged');
       // A page that draws in it as well is another matter.
       const onPage = edge(3, 'Resources/Font/F1');
       const shared = { ...font, usage: { old: [...font.usage.old, onPage], new: font.usage.new } };
@@ -1929,7 +1932,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           after: structure({ acroForm: to }),
         });
       expect(refused(judge())).toEqual([]);
-      expect(judge().verdict).toBe('permitted');
+      expect(judge().verdict).toBe('unchanged');
       // A page that draws with the same dictionary changes with it.
       expect(judge(edge(3, 'Resources')).verdict).toBe('forbidden');
     });
@@ -1978,13 +1981,13 @@ describe('evaluateStep: a form that changes where it is', () => {
 
   test.each(['object', 'catalog'] as const)('in the %s', (place) => {
     const form = (more: string) => `<<${FIELDS}${more}>>`;
-    const permitted: [string, string][] = [
+    const housekeeping: [string, string][] = [
       ['/SigFlags 1', '/SigFlags 3'],
       ['', '/DR <<>>'],
       ['/NeedAppearances true', ''],
     ];
-    for (const [old, next] of permitted) {
-      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('permitted');
+    for (const [old, next] of housekeeping) {
+      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('unchanged');
     }
     const forbidden: [string, string][] = [
       ['', '/DA (0 g)'],

@@ -55,6 +55,11 @@ import type {
  *   form that points at another list is refused.
  * - An entry of a dictionary is compared under any name a file can give it.
  *
+ * and those in `fixtures/signature-validation-data`: validation data, and the
+ * document information, metadata, catalog and form entries that may change
+ * with it, are no change of the document. A window with nothing else is
+ * `unchanged`.
+ *
  * The number moves once per release, not once per change. When it is already
  * above the last release tag's, a change keeps it and adds to that version's
  * note. See "Who raises one" in docs/conventions/api-evolution.md.
