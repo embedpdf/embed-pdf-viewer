@@ -194,7 +194,7 @@ export interface SignatureVerdict {
     basis: 'persisted' | 'working-copy';
     /** Revisions appended after the one this signature sealed (present when there are any). */
     laterRevisions?: number;
-    /** With `unchanged`: something was changed after the signature, and a later revision restored it. */
+    /** With `unchanged`: the document was changed after the signature, and a later revision restored it. */
     undone?: boolean;
   };
   /** `invalid` only on positive evidence; `indeterminate` whenever a fact could not be established. */

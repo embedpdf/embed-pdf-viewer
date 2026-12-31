@@ -42,7 +42,13 @@ function verdictIn(statusText: string): ModificationsVerdict {
 const DIFFERENT: Record<string, ModificationsVerdict> = {
   'certified-p2+validation-data.pdf': 'unchanged',
   'signed+look-of-unsigned-field.pdf': 'permitted',
+  'signed+field-drawing.pdf': 'permitted',
+  'signed+field-drawing-and-field-again.pdf': 'permitted',
+  'signed+validation-data-and-field-drawing.pdf': 'permitted',
 };
+
+/** Where something in the document changed, and a later revision restored it. */
+const RESTORED = new Set(['signed+fill-and-back.pdf']);
 
 describe('what follows the last signature, as Acrobat judges it', () => {
   let engine: Engine;
@@ -72,10 +78,10 @@ describe('what follows the last signature, as Acrobat judges it', () => {
     const said = observed.signatures.find(({ field }) => field === last.signature.fieldName)!;
     const expected = DIFFERENT[observed.file] ?? verdictIn(said.statusText);
     expect(last.modifications.verdict, last.modifications.detail).toBe(expected);
-    // Something still follows the signature, whatever it is, and nothing was taken back.
+    // Something still follows the signature, whatever it is.
     expect(complete).toBe(false);
     expect(last.modifications.laterRevisions).toBeGreaterThan(0);
-    expect(last.modifications.undone).toBeUndefined();
+    expect(last.modifications.undone).toBe(RESTORED.has(observed.file) || undefined);
   });
 
   // The same data as Acrobat and pyHanko write it. They touch more than the store: Acrobat also

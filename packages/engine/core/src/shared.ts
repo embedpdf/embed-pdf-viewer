@@ -927,6 +927,7 @@ export type {
 export {
   changedKeys,
   dictEntries,
+  documentChanges,
   evaluateStep,
   restrictionsFor,
   sameEffectiveValue,

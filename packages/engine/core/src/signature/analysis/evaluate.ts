@@ -109,9 +109,9 @@ function signedFieldKeysFor(level: ModificationLevel): ReadonlySet<string> {
 }
 
 /**
- * Rules whose permitted findings do not make a revision a change of the
- * document. A window with nothing else is `unchanged` (Acrobat: "not
- * modified", fixtures `signature-validation-data`):
+ * Rules for what is no change of the document. A window in which they explain
+ * every changed object is `unchanged` (Acrobat: "not modified", fixtures
+ * `signature-validation-data`):
  *
  * - how the file is written: an object written again with the sealed value,
  *   an object nobody references, a cross-reference container, the trailer;
@@ -119,8 +119,6 @@ function signedFieldKeysFor(level: ModificationLevel): ReadonlySet<string> {
  * - what every writer keeps up to date beside it: the document information
  *   and metadata, and the entries of the catalog and the form those rules
  *   allow. Acrobat writes all four when it adds validation data.
- *
- * What a reader can see or fill in has a finding of its own, by another rule.
  */
 const NON_EFFECTIVE_RULES = new Set([
   'identical-rewrite',
@@ -207,6 +205,31 @@ export function evaluateStep(input: StepInput, timestampStep?: StepInput): Revis
   return inspectStep(input, earlier).analysis;
 }
 
+/**
+ * The objects through which a step changes the document itself, whether or not
+ * the change is allowed: none when its verdict is `unchanged`.
+ */
+export function documentChanges(input: StepInput): ReadonlySet<number> {
+  return changedObjects(inspectStep(input).ctx);
+}
+
+function changedObjects(ctx: StepContext): Set<number> {
+  // A field the form gained counts also when its object was there before and
+  // only the form's list was written.
+  const out = newSignatureFields(ctx);
+  for (const f of ctx.findings) {
+    if (f.verdict !== 'permitted' || !NON_EFFECTIVE_RULES.has(f.rule)) out.add(f.objectNumber);
+  }
+  // Not every accepted object has a finding of its own: what hangs off a
+  // filled field or a comment has none. Who accepted it decides.
+  for (const c of ctx.changes) {
+    if (!ctx.isIdentical(c) && ctx.rulesFor(c).some((rule) => !NON_EFFECTIVE_RULES.has(rule))) {
+      out.add(c.objectNumber);
+    }
+  }
+  return out;
+}
+
 function inspectStep(
   input: StepInput,
   earlier?: StepContext,
@@ -240,13 +263,7 @@ function inspectStep(
   }
   ruleUnexplained(ctx);
 
-  // A field the form gained is a change, also when its object was there before
-  // and only the form's list was written.
-  const verdict: StepVerdict = conclude(
-    ctx.findings,
-    newSignatureFields(ctx).size > 0 ||
-      ctx.findings.some((f) => f.verdict === 'permitted' && !NON_EFFECTIVE_RULES.has(f.rule)),
-  );
+  const verdict: StepVerdict = conclude(ctx.findings, changedObjects(ctx).size > 0);
 
   return {
     ctx,
@@ -465,6 +482,15 @@ class StepContext {
 
   isClaimed(c: ObjectChange, side: Side, edge: ObjectReferrer): boolean {
     return this.claims.has(`${c.objectNumber}:${side}:${edgeKey(edge)}`);
+  }
+
+  /** The rules that inspected a use of `c`, with a finding or without. */
+  rulesFor(c: ObjectChange): string[] {
+    return SIDES.flatMap((side) =>
+      c.usage[side].flatMap(
+        (e) => this.claims.get(`${c.objectNumber}:${side}:${edgeKey(e)}`)?.rule ?? [],
+      ),
+    );
   }
 
   /** The use was inspected by a rule that allowed it. */
@@ -1581,11 +1607,17 @@ function ruleFormFill(ctx: StepContext): void {
     const isButton = field.kind === 'pushbutton';
     /** `/MK` as filling in: a push button's image, and no other part of it. */
     const imageOnly = (c: ObjectChange) => isButton && imageOnlyMkChange(c);
-    const fc = ctx.byNum.get(num);
+    // A field or widget written again as it was is untouched: it says nothing
+    // about the drawing under it, and vouches for none.
+    const written = (n: number) => {
+      const c = ctx.byNum.get(n);
+      return c && !ctx.isIdentical(c) ? c : undefined;
+    };
+    const fc = written(num);
     const widgetChanges = field.widgets
       .filter((w) => w !== num)
-      .map((w) => ctx.byNum.get(w))
-      .filter(Boolean) as ObjectChange[];
+      .map(written)
+      .filter((c) => c !== undefined);
     // An appearance regenerated under an untouched field and widget (viewers
     // do this for NeedAppearances): the objects hanging off the field's or a
     // widget's /AP. Form filling at P=2 covers it (pyHanko agrees); what the
@@ -1598,6 +1630,7 @@ function ruleFormFill(ctx: StepContext): void {
       !fc && widgetChanges.length === 0
         ? ctx.changes.filter(
             (c) =>
+              !ctx.isIdentical(c) &&
               SIDES.some((side) =>
                 c.usage[side].some((e) => owners.has(e.parent) && isAppearance(e.label)),
               ) &&
@@ -1609,8 +1642,7 @@ function ruleFormFill(ctx: StepContext): void {
     if (!fc && widgetChanges.length === 0 && appearanceOnly.length === 0) continue;
     if (!ctx.allows('fill')) {
       for (const c of [fc, ...widgetChanges, ...appearanceOnly])
-        if (c && !ctx.isIdentical(c))
-          ctx.forbidden(c, rule, `form fill under level '${ctx.level}'`);
+        if (c) ctx.forbidden(c, rule, `form fill under level '${ctx.level}'`);
       continue;
     }
     if (appearanceOnly.length > 0) {
@@ -1621,7 +1653,7 @@ function ruleFormFill(ctx: StepContext): void {
       continue;
     }
     let ok = true;
-    if (fc && !ctx.isIdentical(fc)) {
+    if (fc) {
       const changed = changedKeys(fc.value.old, fc.value.new);
       const image = changed.has('MK') && imageOnly(fc);
       const bad = [...changed].filter((k) => !fieldKeys.has(k) && !(k === 'MK' && image));
@@ -1661,7 +1693,6 @@ function ruleFormFill(ctx: StepContext): void {
       }
     }
     for (const wc of widgetChanges) {
-      if (ctx.isIdentical(wc)) continue;
       const changed = changedKeys(wc.value.old, wc.value.new);
       const image = changed.has('MK') && imageOnly(wc);
       const bad = [...changed].filter((k) => !widgetKeys.has(k) && !(k === 'MK' && image));

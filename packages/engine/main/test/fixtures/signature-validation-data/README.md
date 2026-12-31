@@ -1,6 +1,6 @@
 # What follows the last signature, judged by Acrobat
 
-Twenty-five signed PDFs that each hold one or two later changes, every one opened and judged in
+Thirty signed PDFs that each hold one or two later changes, every one opened and judged in
 Acrobat. `observations.json` holds Acrobat's verdict for every signature in every file, with how the
 file was made. It was compiled from Acrobat's own output and nothing in it was typed by hand.
 
@@ -34,3 +34,7 @@ and only after a filled-in field or a comment "but with unsigned changes after t
   says what changed, so validation data reads `'unchanged'` there as well.
 - **`signed+look-of-unsigned-field.pdf`** gives a signature field that nobody signed a look. Acrobat
   says that nothing was modified. A reader sees the difference, so the engine says `'permitted'`.
+- **The three files with `field-drawing`** replace the stored drawing of the text field and keep its
+  value. Acrobat says that nothing was modified, and on its screen nothing is: it draws the field
+  from the value and shows "Agreed". EmbedPDF shows the stored drawing, "Refused" in two of them, so
+  the engine says `'permitted'`, whether or not the field was written again beside it.

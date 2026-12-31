@@ -145,6 +145,15 @@ describe('an object that holds the sealed value again', () => {
     });
   });
 
+  test('is not when what came and went is no change of the document', async () => {
+    const otherFlag = { 4: SAME.replace('/SigFlags 3', '/SigFlags 1') };
+    expect(await later(otherFlag, { 4: SAME })).toEqual({
+      verdict: 'unchanged',
+      revisionCount: 2,
+      undoneObjectNumbers: [],
+    });
+  });
+
   test('is not when it was only written again, once or more', async () => {
     const again = { 4: SAME };
     for (const revisions of [[again], [again, again], [again, { 9: SAME }, again]]) {

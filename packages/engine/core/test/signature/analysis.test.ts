@@ -1138,6 +1138,53 @@ describe('evaluateStep: appearance regeneration', () => {
     ).toBe('forbidden');
   });
 
+  describe('a drawing that changes on its own', () => {
+    const inForm = [edge(10, 'Fields/[0]')];
+    const onPage = [edge(3, 'Annots/[0]'), edge(20, 'Kids/[0]')];
+    const again = (n: number, raw: string, uses: ObjectReferrer[]) =>
+      change(n, { old: raw, new: raw }, { old: uses, new: uses });
+    const field = again(20, '<</FT /Tx/Kids [21 0 R]/T (name)/V (a)>>', inForm);
+    const widget = again(21, '<</AP <</N 23 0 R>>/Parent 20 0 R/Subtype /Widget>>', onPage);
+    const info = change(
+      7,
+      { old: '<</Title (a)>>', new: '<</Title (b)>>' },
+      { old: [edge(0, 'Info')], new: [edge(0, 'Info')] },
+    );
+    const drawing = (uses = [edge(21, 'AP/N')], next = 'stream(3,bb)<</Length 3>>') =>
+      change(23, { old: 'stream(3,aa)<</Length 3>>', new: next }, { old: uses, new: uses });
+    const same = drawing(undefined, 'stream(3,aa)<</Length 3>>');
+    const judge = (changes: ObjectChange[], before = structure()) =>
+      evaluateStep({ older: 1, newer: 2, changes, before, after: before }).verdict;
+    const besides: [string, ObjectChange[]][] = [
+      ['nothing', []],
+      ['its field and widget, written again as they were', [field, widget]],
+      ['its widget, written again as it was', [widget]],
+      ['the document information', [info]],
+      ['all of these', [field, widget, info]],
+    ];
+
+    test.each(besides)('beside %s: permitted, and unchanged when it is the same', (_, more) => {
+      expect(judge([drawing(), ...more])).toBe('permitted');
+      expect(judge([same, ...more])).toBe('unchanged');
+    });
+
+    test.each(besides)(
+      'of two fields at once, beside %s: forbidden, also when locked',
+      (_, more) => {
+        const uses = [edge(21, 'AP/N'), edge(40, 'AP/N')];
+        const fields = [
+          ...structure().fields,
+          { objectNumber: 40, name: 'other', kind: 'text' as const, widgets: [40] },
+        ];
+        const other = again(40, '<</AP <</N 23 0 R>>/FT /Tx/T (other)>>', [edge(10, 'Fields/[2]')]);
+        const lock = signature(0, 30, { fieldMdp: { action: 'include', fields: ['name'] } });
+        for (const before of [structure({ fields }), structure({ fields, signatures: [lock] })]) {
+          expect(judge([drawing(uses), other, ...more], before)).toBe('forbidden');
+        }
+      },
+    );
+  });
+
   test("an appearance stream shared between two fields is nobody's regeneration", () => {
     const two = structure({
       fields: [

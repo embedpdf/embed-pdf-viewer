@@ -20,6 +20,7 @@ import type {
 import {
   assessmentOf,
   combine,
+  documentChanges,
   EdgeResolver,
   EngineError,
   EngineErrorCode,
@@ -329,16 +330,10 @@ export class SignatureAnalyzer {
         later: {
           revisionCount: intermediate,
           // With any other verdict a change is still there. It also keeps the
-          // cost down: every revision in between is compared with the sealed one.
+          // cost down: every revision in between is judged against the sealed one.
           undoneObjectNumbers:
             current.verdict === 'unchanged'
-              ? this.restoredObjects(
-                  target,
-                  revisions,
-                  sinceRevision,
-                  untilRevision,
-                  changes.filter(sameEffectiveValue).map((c) => c.objectNumber),
-                )
+              ? this.restoredObjects(target, revisions, netInput)
               : [],
         },
         verdict: current.verdict,
@@ -424,33 +419,31 @@ export class SignatureAnalyzer {
   }
 
   /**
-   * Those of `rewritten`, objects that hold the sealed value in `until`,
-   * that held another one in a revision in between. A writer may also write
-   * an object again as it was, and that restores nothing. One revision in
+   * The objects that hold the sealed value and through which a revision in
+   * between had changed the document. A value may also be written again as it
+   * was, and one that is no change of the document, such as a date in its
+   * information, may come and go: that restores nothing. One revision in
    * between is open at a time, and none when there is nothing to ask.
    */
-  private restoredObjects(
-    target: Ptr,
-    revisions: PdfRevision[],
-    since: number,
-    until: number,
-    rewritten: number[],
-  ): number[] {
-    const { fn } = this.runtime;
+  private restoredObjects(target: Ptr, revisions: PdfRevision[], net: StepInput): number[] {
+    const rewritten = net.changes.filter(sameEffectiveValue).map((c) => c.objectNumber);
+    if (rewritten.length === 0 || net.newer - net.older <= 1) return [];
     const restored = new Set<number>();
-    if (rewritten.length === 0 || until - since <= 1) return [];
     const stack = new CloseStack();
     try {
-      const sealed = this.openPrefix(target, revisions, since, stack);
-      for (let r = since + 1; r < until && restored.size < rewritten.length; r++) {
+      const sealed = this.openPrefix(target, revisions, net.older, stack);
+      for (let r = net.older + 1; r < net.newer && restored.size < rewritten.length; r++) {
         const between = new CloseStack();
         try {
-          const diff = this.openDiff(sealed, this.openPrefix(target, revisions, r, between));
-          between.push(() => fn.EPDFObjectDiff_Close(diff));
-          const changed = this.readChanges(diff).filter((c) => !sameEffectiveValue(c));
-          for (const { objectNumber } of changed) {
-            if (rewritten.includes(objectNumber)) restored.add(objectNumber);
-          }
+          const revision = this.openPrefix(target, revisions, r, between);
+          const after = readStructure(this.runtime, revision);
+          const changed = documentChanges({
+            ...net,
+            newer: r,
+            after,
+            ...this.compare(sealed, revision, net.before, after),
+          });
+          for (const n of rewritten) if (changed.has(n)) restored.add(n);
         } finally {
           between.close();
         }
@@ -458,7 +451,7 @@ export class SignatureAnalyzer {
     } finally {
       stack.close();
     }
-    return rewritten.filter((objectNumber) => restored.has(objectNumber));
+    return rewritten.filter((n) => restored.has(n));
   }
 
   /**
@@ -570,10 +563,78 @@ export class SignatureAnalyzer {
     unwritten: UnwrittenObject[];
     health: { old: RevisionHealth; new: RevisionHealth };
   } {
-    const { fn } = this.runtime;
-    const diff = this.openDiff(older, newer);
+    const { fn, mem } = this.runtime;
+    const diff = fn.EPDFDoc_CompareRevisions(older, newer);
+    if (diff === NULL_PTR) {
+      throw new EngineError(
+        EngineErrorCode.MalformedPdf,
+        'the revisions do not share a byte history',
+      );
+    }
     try {
-      const changes = this.readChanges(diff);
+      const count = fn.EPDFObjectDiff_GetCount(diff);
+      const changes: ObjectChange[] = [];
+      withScratchN(
+        mem,
+        [4, 4, 4, 4, 4, 4],
+        ([numPtr, changePtr, kindPtr, oldGenPtr, newGenPtr, streamPtr]) => {
+          for (let i = 0; i < count; i++) {
+            for (const p of [numPtr, changePtr, kindPtr, oldGenPtr, newGenPtr, streamPtr])
+              mem.poke(p, 'i32', 0);
+            if (
+              !fn.EPDFObjectDiff_GetEntry(
+                diff,
+                i,
+                numPtr,
+                changePtr,
+                kindPtr,
+                oldGenPtr,
+                newGenPtr,
+                streamPtr,
+              )
+            ) {
+              throw new EngineError(EngineErrorCode.Unknown, `failed to read diff entry ${i}`);
+            }
+            const objectNumber = Number(mem.peek(numPtr, 'i32')) >>> 0;
+            const oldGen = Number(mem.peek(oldGenPtr, 'i32'));
+            const newGen = Number(mem.peek(newGenPtr, 'i32'));
+            const oldValue = this.readValue(diff, i, DIFF_OLD);
+            const newValue = this.readValue(diff, i, DIFF_NEW);
+            let truncated = oldValue.truncated || newValue.truncated;
+            let oldParsed = null;
+            let newParsed = null;
+            try {
+              oldParsed =
+                oldValue.text === null || oldValue.truncated ? null : parsePdfValue(oldValue.text);
+              newParsed =
+                newValue.text === null || newValue.truncated ? null : parsePdfValue(newValue.text);
+            } catch {
+              // A serialisation this engine cannot read carries no evidence.
+              truncated = true;
+            }
+            const change = CHANGE_BY_CODE[Number(mem.peek(changePtr, 'i32'))] ?? 'modified';
+            changes.push({
+              objectNumber,
+              change,
+              kind: KIND_BY_CODE[Number(mem.peek(kindPtr, 'i32'))] ?? 'scalar',
+              // The trailer carries no generation numbers: presence follows the change type.
+              present: { old: change !== 'added', new: change !== 'freed' },
+              generation: { old: oldGen < 0 ? null : oldGen, new: newGen < 0 ? null : newGen },
+              value: { old: oldParsed, new: newParsed, truncated },
+              raw: { old: oldValue.text, new: newValue.text },
+              // A live mapping whose bytes do not parse serialises as "null"
+              // but reads as failed: the evaluator treats that as missing
+              // evidence, never as a value equal to another failed read.
+              read: {
+                old: READ_BY_CODE[fn.EPDFObjectDiff_GetReadStatus(diff, i, DIFF_OLD)] ?? 'failed',
+                new: READ_BY_CODE[fn.EPDFObjectDiff_GetReadStatus(diff, i, DIFF_NEW)] ?? 'failed',
+              },
+              streamDataChanged: Number(mem.peek(streamPtr, 'i32')) !== 0,
+              usage: { old: [], new: [] },
+            });
+          }
+        },
+      );
       return {
         changes: this.withAnchoredUsage(diff, changes, before, after),
         // An object the newer revision did not write reads the same in both;
@@ -586,87 +647,6 @@ export class SignatureAnalyzer {
     } finally {
       fn.EPDFObjectDiff_Close(diff);
     }
-  }
-
-  /** The fork's diff between two revision documents. The caller closes it. */
-  private openDiff(older: Ptr, newer: Ptr): Ptr {
-    const diff = this.runtime.fn.EPDFDoc_CompareRevisions(older, newer);
-    if (diff === NULL_PTR) {
-      throw new EngineError(
-        EngineErrorCode.MalformedPdf,
-        'the revisions do not share a byte history',
-      );
-    }
-    return diff;
-  }
-
-  /** Pass one: every changed object with its values, not yet with its edges. */
-  private readChanges(diff: Ptr): ObjectChange[] {
-    const { fn, mem } = this.runtime;
-    const count = fn.EPDFObjectDiff_GetCount(diff);
-    const changes: ObjectChange[] = [];
-    withScratchN(
-      mem,
-      [4, 4, 4, 4, 4, 4],
-      ([numPtr, changePtr, kindPtr, oldGenPtr, newGenPtr, streamPtr]) => {
-        for (let i = 0; i < count; i++) {
-          for (const p of [numPtr, changePtr, kindPtr, oldGenPtr, newGenPtr, streamPtr])
-            mem.poke(p, 'i32', 0);
-          if (
-            !fn.EPDFObjectDiff_GetEntry(
-              diff,
-              i,
-              numPtr,
-              changePtr,
-              kindPtr,
-              oldGenPtr,
-              newGenPtr,
-              streamPtr,
-            )
-          ) {
-            throw new EngineError(EngineErrorCode.Unknown, `failed to read diff entry ${i}`);
-          }
-          const objectNumber = Number(mem.peek(numPtr, 'i32')) >>> 0;
-          const oldGen = Number(mem.peek(oldGenPtr, 'i32'));
-          const newGen = Number(mem.peek(newGenPtr, 'i32'));
-          const oldValue = this.readValue(diff, i, DIFF_OLD);
-          const newValue = this.readValue(diff, i, DIFF_NEW);
-          let truncated = oldValue.truncated || newValue.truncated;
-          let oldParsed = null;
-          let newParsed = null;
-          try {
-            oldParsed =
-              oldValue.text === null || oldValue.truncated ? null : parsePdfValue(oldValue.text);
-            newParsed =
-              newValue.text === null || newValue.truncated ? null : parsePdfValue(newValue.text);
-          } catch {
-            // A serialisation this engine cannot read carries no evidence.
-            truncated = true;
-          }
-          const change = CHANGE_BY_CODE[Number(mem.peek(changePtr, 'i32'))] ?? 'modified';
-          changes.push({
-            objectNumber,
-            change,
-            kind: KIND_BY_CODE[Number(mem.peek(kindPtr, 'i32'))] ?? 'scalar',
-            // The trailer carries no generation numbers: presence follows the change type.
-            present: { old: change !== 'added', new: change !== 'freed' },
-            generation: { old: oldGen < 0 ? null : oldGen, new: newGen < 0 ? null : newGen },
-            value: { old: oldParsed, new: newParsed, truncated },
-            raw: { old: oldValue.text, new: newValue.text },
-            // A live mapping whose bytes do not parse serialises as "null"
-            // but reads as failed: the evaluator treats that as missing
-            // evidence, never as a value equal to another failed read.
-            read: {
-              old: READ_BY_CODE[fn.EPDFObjectDiff_GetReadStatus(diff, i, DIFF_OLD)] ?? 'failed',
-              new: READ_BY_CODE[fn.EPDFObjectDiff_GetReadStatus(diff, i, DIFF_NEW)] ?? 'failed',
-            },
-            streamDataChanged: Number(mem.peek(streamPtr, 'i32')) !== 0,
-            usage: { old: [], new: [] },
-          });
-        }
-      },
-    );
-    return changes;
   }
 
   /** What the fork learned about one revision as a whole (see `RevisionHealth`). */
