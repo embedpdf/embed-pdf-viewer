@@ -154,6 +154,18 @@ describe('<FormLayer> over fields made from code', () => {
         fireEvent.blur(input);
         await waitFor(() => expect(input.value).toBe('Ada Lovelace'));
 
+        // Chrome fills in a person's details in the boxes the cursor isn't in with a `focus` and a
+        // `blur` that React doesn't hear, since it listens for `focusin` and `focusout`. The field
+        // takes the text all the same, and the box follows its field afterwards.
+        input.dispatchEvent(new FocusEvent('focus'));
+        fireEvent.change(input, { target: { value: 'Ada King' } });
+        input.dispatchEvent(new FocusEvent('blur'));
+        await waitFor(() =>
+          expect(form.getValue(toFieldRef('name'))).toEqual({ value: 'Ada King' }),
+        );
+        await act(() => form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' }));
+        await waitFor(() => expect(input.value).toBe('Ada Lovelace'));
+
         const checkbox = await waitFor(() => screen.getByRole('checkbox', { name: 'agree' }));
         fireEvent.click(checkbox);
         await waitFor(() => expect(form.getValue(toFieldRef('agree'))).toEqual({ checked: true }));

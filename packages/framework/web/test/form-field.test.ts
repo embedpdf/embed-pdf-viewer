@@ -637,7 +637,7 @@ describe('createTextFieldEditor', () => {
     expect(form.discardDraftText).not.toHaveBeenCalled();
   });
 
-  it('asks the form about a box someone typed in, also when the text is the field’s value again', () => {
+  it('asks the form about a box someone typed in, also when the text is the field’s value again', async () => {
     const { form, editor } = harness();
     editor.focus();
     editor.input('Ada L');
@@ -645,6 +645,7 @@ describe('createTextFieldEditor', () => {
     editor.blur();
     expect(form.commitDraftText).toHaveBeenCalledTimes(1);
     expect(form.discardDraftText).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     // The next visit, with nothing typed, gives nothing up that was not already settled.
     editor.setValue('Ada');
     editor.focus();
@@ -792,18 +793,122 @@ describe('createTextFieldEditor', () => {
     expect(editor.getState()).toEqual({ focused: true, draft: 'ADA' });
   });
 
-  it('keeps refused text for who comes back to correct it, until the field takes another value', async () => {
-    const { editor } = harness(async () => ({ status: 'rejected' }));
+  it('keeps refused text for who comes back to correct it, until the edit ends', async () => {
+    const { form, editor } = harness(async () => ({ status: 'rejected' }));
     editor.focus();
     editor.input('abc');
     editor.blur();
     await new Promise((resolve) => setTimeout(resolve, 0));
     editor.focus();
-    // A render hands the box the value the field held all along.
     editor.setValue('Ada');
-    expect(editor.getState().draft).toBe('abc');
     editor.setValue('Grace');
+    expect(editor.getState().draft).toBe('abc');
+    // Escape gives it up: the field's value shows, and is followed again.
+    editor.keyDown('Escape', false);
+    editor.blur();
+    expect(form.discardDraftText).toHaveBeenCalledTimes(1);
     expect(editor.getState().draft).toBe('Grace');
+    editor.focus();
+    editor.setValue('Alan');
+    expect(editor.getState().draft).toBe('Alan');
+  });
+
+  describe('the cursor back in the box before the form has answered', () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    /** Someone typed "xx" and left the box; the form's answer is still to come. */
+    function left() {
+      let answer!: (result: { status: string }) => void;
+      const { form, editor } = harness(() => new Promise((resolve) => (answer = resolve)));
+      editor.focus();
+      editor.input('xx');
+      editor.blur();
+      const answers = async (status: string) => {
+        answer({ status });
+        await settle();
+      };
+      return { form, editor, answers };
+    }
+    type Left = ReturnType<typeof left>;
+
+    // The form shows the text from the first step of its write and takes it back when it refuses
+    // it; a framework hands the box both when it renders, so in any order with the answer.
+    const orders: Record<string, (box: Left) => Promise<void>> = {
+      'the text shown and taken back, then the answer': async ({ editor, answers }) => {
+        editor.focus();
+        editor.setValue('xx');
+        editor.setValue('Ada');
+        await answers('rejected');
+      },
+      'the text shown, the answer, then taken back': async ({ editor, answers }) => {
+        editor.focus();
+        editor.setValue('xx');
+        await answers('rejected');
+        editor.setValue('Ada');
+      },
+      'the text shown before the cursor is back, then the answer last': async (box) => {
+        box.editor.setValue('xx');
+        box.editor.focus();
+        box.editor.setValue('Ada');
+        await box.answers('rejected');
+      },
+      'the text shown before the cursor is back, then taken back last': async (box) => {
+        box.editor.setValue('xx');
+        box.editor.focus();
+        await box.answers('rejected');
+        box.editor.setValue('Ada');
+      },
+      'the answer, with the text never shown': async ({ editor, answers }) => {
+        editor.focus();
+        await answers('rejected');
+        editor.setValue('Ada');
+      },
+    };
+    for (const [order, happens] of Object.entries(orders)) {
+      it(`keeps refused text: ${order}`, async () => {
+        const box = left();
+        await happens(box);
+        expect(box.editor.getState()).toEqual({ focused: true, draft: 'xx' });
+        // Left again, it is asked about again.
+        box.editor.blur();
+        expect(box.form.commitDraftText).toHaveBeenCalledTimes(2);
+        expect(box.form.discardDraftText).not.toHaveBeenCalled();
+      });
+    }
+
+    it('follows the field again once the form took the text', async () => {
+      const { editor, answers } = left();
+      editor.focus();
+      editor.setValue('xx');
+      await answers('applied');
+      expect(editor.getState()).toEqual({ focused: true, draft: 'xx' });
+      editor.setValue('Grace');
+      expect(editor.getState().draft).toBe('Grace');
+    });
+
+    it('leaves what is typed meanwhile alone, whatever the answer', async () => {
+      const { editor, answers } = left();
+      editor.focus();
+      editor.input('Al');
+      await answers('applied');
+      editor.setValue('xx');
+      expect(editor.getState()).toEqual({ focused: true, draft: 'Al' });
+    });
+  });
+
+  it('commits text that comes without the cursor at once, then follows the field', async () => {
+    const { form, editor } = harness();
+    // A browser fills in a person's details: no focus came before it, and no blur follows.
+    editor.input('Ada Lovelace');
+    expect(form.draftText).toHaveBeenCalledWith('name', 'Ada Lovelace');
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
+    editor.setValue('Ada Lovelace');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    editor.setValue('Grace');
+    expect(editor.getState()).toEqual({ focused: false, draft: 'Grace' });
+    // A visit with nothing typed writes nothing.
+    editor.focus();
+    editor.blur();
+    expect(form.commitDraftText).toHaveBeenCalledTimes(1);
   });
 
   it('puts the value back when the engine refuses the commit', async () => {
