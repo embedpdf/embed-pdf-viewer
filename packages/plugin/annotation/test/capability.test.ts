@@ -337,6 +337,31 @@ describe('transfers', () => {
     expect(harness.pending()).toEqual([]);
   });
 
+  it('delete is a step of the history, unless its caller says no', async () => {
+    const harness = annotationHarness();
+    await harness.load([square(20), square(21)]);
+    const staged: PendingChange[] = [];
+    harness.ctx.changes.onStaged((change) => staged.push(change));
+
+    await harness.capability.delete(ref(20));
+    await harness.capability.delete(ref(21), { history: false });
+    expect(staged.map(({ history }) => history)).toEqual([true, false]);
+  });
+
+  it('update is a step of the history, unless its caller says no', async () => {
+    const harness = annotationHarness();
+    await harness.load([square(20)]);
+    const staged: PendingChange[] = [];
+    harness.ctx.changes.onStaged((change) => staged.push(change));
+
+    harness.update.mockResolvedValue({ annotation: square(20, { locked: true }) });
+    await harness.capability.update(ref(20), { subtype: 'square', locked: true });
+    await harness.capability.update(ref(20), { subtype: 'square', locked: false }, undefined, {
+      history: false,
+    });
+    expect(staged.map(({ history }) => history)).toEqual([true, false]);
+  });
+
   it('import rejects with the engine’s refusal, and when it is cancelled', async () => {
     const harness = annotationHarness();
     await harness.load([]);

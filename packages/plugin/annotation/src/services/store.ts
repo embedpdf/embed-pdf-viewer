@@ -160,6 +160,8 @@ export interface ApplyOptions {
   readonly lent?: { readonly ops: readonly ChangeOp[]; readonly ids: readonly Id[] };
   /** What the change is called, when its ops alone don't say (`labelOf`). */
   readonly label?: ChangeLabel;
+  /** `false`: not a step of the history, as for what an app changes by itself. */
+  readonly history?: false;
 }
 
 /**
@@ -327,13 +329,19 @@ export function createStore(
     before: AnnotationRecords,
     lent: readonly ChangeOp[] = [],
     label?: ChangeLabel,
+    history?: false,
   ): PendingChange => {
     const all = [...ops, ...lent];
     const undo = [
       ...(lent.length ? (lending.lender()?.undoOf(lent) ?? []) : []),
       ...undoOf(before, ops),
     ];
-    const change = ctx.changes.stage({ label: label ?? labelOf(all), ops: all, undo });
+    const change = ctx.changes.stage({
+      label: label ?? labelOf(all),
+      ops: all,
+      undo,
+      ...(history === false ? { history } : {}),
+    });
     mine.add(change.opId);
     return change;
   };
@@ -537,6 +545,7 @@ export function createStore(
       shown,
       lent,
       options.label,
+      options.history,
     );
     selections.remember(change.opId, selected, options.select ? ids : selected);
     if (vector.length) ctx.state.update(withSession, ctx.state.get().session, vector);

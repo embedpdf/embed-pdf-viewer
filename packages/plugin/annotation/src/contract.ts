@@ -939,15 +939,21 @@ export interface AnnotationCapability extends SettingsApi<AnnotationSettings> {
    * points, a drawn kind's shape from a new `rect`). New bytes replace what
    * they are for. It shows at once; resolves `{ annotation }` with the
    * engine's record. Rejects `not-found` for an annotation that isn't here.
+   * `history: false` keeps it out of undo and redo, for what your app changes
+   * by itself.
    */
   update(
     ref: AnnotationRef,
     patch: AnnotationPatch,
     resources?: AnnotationResources,
-    options?: OperationOptions,
+    options?: OperationOptions & HistoryOptions,
   ): Promise<{ annotation: Annotation }>;
-  /** Delete an annotation, with its popup and its replies. Fires `onDeleted`. */
-  delete(ref: AnnotationRef, options?: OperationOptions): Promise<void>;
+  /**
+   * Delete an annotation, with its popup and its replies. Fires `onDeleted`.
+   * `history: false` keeps it out of undo and redo, for what your app removes
+   * by itself.
+   */
+  delete(ref: AnnotationRef, options?: OperationOptions & HistoryOptions): Promise<void>;
   /**
    * Change the drawing order on one page: the annotations go together, in
    * the order given, right after or before a neighbour annotation of the page
