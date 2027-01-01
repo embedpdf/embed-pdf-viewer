@@ -36,6 +36,9 @@ export function createTextEditing(
   { store, fonts, textFonts }: Pick<AnnotationServices, 'store' | 'fonts' | 'textFonts'>,
   chrome: Pick<ChromeReads, 'textBoxAt'>,
 ) {
+  // Pauses share one undo step until the edit ends, even if the same box is edited next.
+  let editSequence = 0;
+
   /** What is being typed: the record, the change it goes into, how it settles, and the pause before it is sent. */
   let typing: {
     readonly id: Id;
@@ -62,8 +65,10 @@ export function createTextEditing(
     if (typing && (typing.id !== id || !typing.hold.open)) void sendTyping();
     typing ??= {
       id,
-      // Every pause of typing into one text box is one step of the history.
-      hold: store.hold({ key: 'annotation.text' }, { merge: `annotation.text:${id}` }),
+      hold: store.hold(
+        { key: 'annotation.text' },
+        { merge: `annotation.text:${id}:${editSequence}` },
+      ),
       written: null,
       cancelPause: () => {},
     };
@@ -121,6 +126,7 @@ export function createTextEditing(
       store.commit({ type: 'beginTextEdit', id: annotationKey(ref) });
     },
     end: async (options: { signal?: AbortSignal } = {}) => {
+      editSequence++;
       const sent = sendTyping();
       if (ctx.state.get().textSelection) {
         ctx.state.update(setTextSelection, null);

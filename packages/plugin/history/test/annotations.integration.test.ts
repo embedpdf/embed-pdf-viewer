@@ -503,6 +503,32 @@ describe.each(ACTIONS)('$name', (action) => {
   });
 });
 
+it('undoes separate edits of the same text box one at a time', async () => {
+  const booted = await boot();
+  try {
+    const { annotation } = booted;
+    const { ref } = (
+      await annotation.create(PAGE, {
+        subtype: 'free-text',
+        box: box(100, 200, 160, 40),
+        contents: '',
+      })
+    ).annotation;
+    for (const contents of ['one', 'one two']) {
+      annotation.text.begin(ref);
+      annotation.draftContents(ref, contents);
+      await annotation.text.end();
+    }
+
+    await booted.step('undo');
+    expect(annotation.get(ref)?.contents).toBe('one');
+    await booted.step('redo');
+    expect(annotation.get(ref)?.contents).toBe('one two');
+  } finally {
+    await booted.destroy();
+  }
+});
+
 it('shows all parts of a merged free-text copy step through undo and redo', async () => {
   const booted = await boot();
   try {
