@@ -486,6 +486,48 @@
           "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
         }
       ]
+    },
+    {
+      "file": "signed+page-text-again.pdf",
+      "sha256": "f85dc6354e5fff754d50b3a3ab3a6a18bdf69896283e4089d6a23caa14da34ce",
+      "byteLength": 19753,
+      "made": "The buyer signed. Then the page's text was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+page-font-again.pdf",
+      "sha256": "7f3bc8b4bca3f84035459e29ca7a4c10a1bfeb5d42db75b19ba1018aab10a52b",
+      "byteLength": 19752,
+      "made": "The buyer signed. Then the page's font was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "certified-p1+page-again.pdf",
+      "sha256": "74ba94b14564761e0c331115285d3d97f814ebd30b8c893bf0927a1f77eeb46c",
+      "byteLength": 20068,
+      "made": "The buyer certified the document and allowed no changes (P=1). Then the page was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Document certification is INVALID. The Document has been altered or corrupted since the Certification was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
     }
   ]
 }

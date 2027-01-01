@@ -45,6 +45,8 @@ const DIFFERENT: Record<string, ModificationsVerdict> = {
   'signed+field-drawing.pdf': 'permitted',
   'signed+field-drawing-and-field-again.pdf': 'permitted',
   'signed+validation-data-and-field-drawing.pdf': 'permitted',
+  'signed+page-text-again.pdf': 'unchanged',
+  'signed+page-font-again.pdf': 'unchanged',
 };
 
 /** Where something in the document changed, and a later revision restored it. */

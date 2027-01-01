@@ -389,8 +389,12 @@ function edgeKey(e: ObjectReferrer): string {
 
 class StepContext {
   readonly findings: ChangeFinding[] = [];
+  /** The objects the step changed. One it wrote again as it was is in {@link unwritten} instead. */
   readonly byNum = new Map<number, ObjectChange>();
-  /** The objects the step left alone that the transport read for the rules. */
+  /**
+   * The objects the step left as they were, as far as the rules can read them: written again
+   * with the same value, or not written and read by the transport.
+   */
   readonly unwritten = new Map<number, UnwrittenObject>();
   readonly before: RoleIndex;
   readonly after: RoleIndex;
@@ -411,10 +415,16 @@ class StepContext {
     readonly locks: DocumentFieldLock[],
     earlier?: StepContext,
   ) {
-    for (const c of input.changes) this.byNum.set(c.objectNumber, c);
-    for (const kept of input.unwritten ?? []) {
-      // A step's own object is read from the step, never from here.
-      if (!this.byNum.has(kept.objectNumber)) this.unwritten.set(kept.objectNumber, kept);
+    for (const kept of input.unwritten ?? []) this.unwritten.set(kept.objectNumber, kept);
+    // A step's own object is read from the step, never from the transport.
+    for (const c of input.changes) {
+      const { objectNumber, value } = c;
+      if (this.isIdentical(c)) {
+        this.unwritten.set(objectNumber, { objectNumber, value: value.new, read: 'ok' });
+      } else {
+        this.unwritten.delete(objectNumber);
+        this.byNum.set(objectNumber, c);
+      }
     }
     this.before = indexRoles(input.before);
     this.after = indexRoles(input.after);
@@ -607,14 +617,18 @@ function ruleXrefContainer(ctx: StepContext): void {
 
 /**
  * An object written again with the value the sealed revision holds is not
- * a modification: Acrobat compares objects by value and reports such a
- * revision as "not modified" for every role tried - document information,
- * a custom catalog entry, a page, the signed signature's own widget, a text
- * field, an annotation, the encryption dictionary, reserialised with keys
- * reordered, under a certification, under a field lock (corpus v1/02-07,
- * 23, v2/47, v3/54-62, 70, 71, 77). Under P=1 nothing is established and
- * the rewrite stays forbidden. Claimed here so the object-kind rules skip
- * it; the verdict treats it as no effective change.
+ * a modification. Acrobat reports such a revision as "not modified" for
+ * document information, a custom catalog entry, a page, the signed
+ * signature's own widget, a text field, an annotation, the encryption
+ * dictionary, reserialised with keys reordered, under a certification, under
+ * a field lock (corpus v1/02-07, 23, v2/47, v3/54-62, 70, 71, 77). It refuses
+ * one for what a page draws with: its content, its fonts and its resources.
+ * The page shows what was signed, so the engine doesn't (fixtures
+ * `signature-validation-data`). After a certification that allows no changes
+ * Acrobat refuses every one, and so does the engine.
+ *
+ * Claimed here so the object-kind rules skip it; the verdict treats it as no
+ * effective change.
  */
 function ruleIdenticalRewrite(ctx: StepContext): void {
   for (const c of ctx.changes) {
@@ -627,7 +641,7 @@ function ruleIdenticalRewrite(ctx: StepContext): void {
       ctx.forbidden(
         c,
         'identical-rewrite',
-        `written again with the sealed value under level '${ctx.level}' (not established for this level)`,
+        `written again with the sealed value under level '${ctx.level}': Acrobat reports the certification as altered`,
       );
     }
   }
@@ -770,7 +784,7 @@ function addedDictionary(
   return edge.parent === parent && edge.label === label && !edge.via?.length ? c : null;
 }
 
-/** The original catalog stays unwritten. Its copy may only add validation data and the extension declaration. */
+/** The original catalog stays as it was. Its copy may only add validation data and the extension declaration. */
 function isTimestampCatalogCopy(ctx: StepContext): boolean {
   const { before, after } = ctx.input;
   if (
@@ -778,8 +792,7 @@ function isTimestampCatalogCopy(ctx: StepContext): boolean {
     !ctx.allows('fill') ||
     !ctx.timestampFields.size ||
     before.pagesRoot !== after.pagesRoot ||
-    before.acroForm !== after.acroForm ||
-    ctx.byNum.has(before.root)
+    before.acroForm !== after.acroForm
   )
     return false;
   const trailer = ctx.byNum.get(0);
@@ -869,7 +882,7 @@ function ruleMetadata(ctx: StepContext): void {
 function ruleCatalog(ctx: StepContext): void {
   const root = ctx.input.after.root;
   const c = ctx.byNum.get(root);
-  if (!c || ctx.isIdentical(c)) return;
+  if (!c) return;
   if (ctx.movedCatalog) {
     ctx.claimAll(c, 'catalog-housekeeping');
     ctx.permitted(c, 'catalog-housekeeping', 'catalog copied to add timestamp validation data');
@@ -991,7 +1004,7 @@ function ruleAcroForm(ctx: StepContext): void {
   const { before, after } = ctx.input;
   const moved = before.acroForm !== after.acroForm;
   const c = ctx.byNum.get(after.acroForm);
-  if (!moved && (!after.acroForm || !c || ctx.isIdentical(c))) return;
+  if (!moved && (!after.acroForm || !c)) return;
 
   const problem = formProblem(ctx);
   if (moved) {
@@ -1150,7 +1163,7 @@ function annotsHolders(ctx: StepContext): Map<number, number> {
   const pages = new Set([...ctx.before.pages, ...ctx.after.pages]);
   const out = new Map<number, number>();
   for (const c of ctx.changes) {
-    if (c.kind !== 'array' || c.value.truncated) continue;
+    if (c.kind !== 'array' || c.value.truncated || ctx.isIdentical(c)) continue;
     const uses = [...c.usage.old, ...c.usage.new];
     // Every use is one page's /Annots: nothing else points at the array.
     if (uses.length === 0 || !uses.every((e) => pages.has(e.parent) && e.label === 'Annots')) {
@@ -1239,7 +1252,7 @@ function ruleDss(ctx: StepContext): void {
 function copiedResources(ctx: StepContext, page: ObjectChange): ObjectChange | null {
   const old = dictEntries(page.value.old)?.Resources;
   const next = dictEntries(page.value.new)?.Resources;
-  if (old?.t !== 'ref' || next?.t !== 'ref' || ctx.byNum.has(old.num)) return null;
+  if (old?.t !== 'ref' || next?.t !== 'ref') return null;
   const kept = ctx.unwritten.get(old.num);
   const copy = addedDictionary(ctx, next.num, page.objectNumber, 'Resources');
   return kept?.read === 'ok' &&
@@ -1288,7 +1301,7 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
   const holders = annotsHolders(ctx);
   for (const p of ctx.after.pages) {
     const c = ctx.byNum.get(p);
-    if (!c || ctx.isIdentical(c)) continue;
+    if (!c) continue;
     const changed = changedKeys(c.value.old, c.value.new);
     if (!changed.has('Annots')) continue;
     const resources =
@@ -1327,7 +1340,7 @@ function ruleSignatureFieldAdded(ctx: StepContext): void {
   // itself is not written (fixtures `signature-long-term/grow-acrobat-lta+*`).
   for (const number of holders.keys()) {
     const c = ctx.byNum.get(number)!;
-    if (c.change !== 'modified' || ctx.isIdentical(c)) continue;
+    if (c.change !== 'modified') continue;
     const appended = appendedTo(refsOf(c.value.old), refsOf(c.value.new));
     if (appended && appended.length > 0 && appended.every((n) => newWidgets.has(n))) {
       ctx.claimAll(c, rule);
@@ -1418,7 +1431,7 @@ function ruleSignatureAdded(ctx: StepContext): void {
       }
     } else if (fc && fieldIsNew) {
       ctx.permitted(fc, rule, `new field "${sig.fieldName}" signed`);
-    } else if (fc && !ctx.isIdentical(fc)) {
+    } else if (fc) {
       const changed = changedKeys(fc.value.old, fc.value.new);
       const bad = [...changed].filter((k) => !allowedFieldKeys.has(k));
       // A condemned field still claims its stable edges: the report names
@@ -1440,7 +1453,7 @@ function ruleSignatureAdded(ctx: StepContext): void {
     for (const w of field?.widgets ?? []) {
       if (w === fieldObjectNumber || fieldIsNew) continue;
       const wc = ctx.byNum.get(w);
-      if (!wc || ctx.isIdentical(wc)) continue;
+      if (!wc) continue;
       const bad = [...changedKeys(wc.value.old, wc.value.new)].filter(
         (k) => !SIGNED_WIDGET_KEYS.has(k),
       );
@@ -1524,9 +1537,7 @@ function ruleUnsignedSignatureAppearance(ctx: StepContext): void {
     if (after.widgets.length !== field.widgets.length || after.widgets.some((w) => !parts.has(w))) {
       continue;
     }
-    const written = [...parts]
-      .map((n) => ctx.byNum.get(n))
-      .filter((c): c is ObjectChange => c !== undefined && !ctx.isIdentical(c));
+    const written = [...parts].map((n) => ctx.byNum.get(n)).filter((c) => c !== undefined);
     // A lock has already condemned what it covers.
     if (written.length === 0 || written.some((c) => ctx.locked.has(c.objectNumber))) continue;
     const beyondAppearance = (c: ObjectChange) =>
@@ -1610,14 +1621,10 @@ function ruleFormFill(ctx: StepContext): void {
     const imageOnly = (c: ObjectChange) => isButton && imageOnlyMkChange(c);
     // A field or widget written again as it was is untouched: it says nothing
     // about the drawing under it, and vouches for none.
-    const written = (n: number) => {
-      const c = ctx.byNum.get(n);
-      return c && !ctx.isIdentical(c) ? c : undefined;
-    };
-    const fc = written(num);
+    const fc = ctx.byNum.get(num);
     const widgetChanges = field.widgets
       .filter((w) => w !== num)
-      .map(written)
+      .map((w) => ctx.byNum.get(w))
       .filter((c) => c !== undefined);
     // An appearance regenerated under an untouched field and widget (viewers
     // do this for NeedAppearances): the objects hanging off the field's or a
@@ -1806,7 +1813,7 @@ function ruleAnnotation(ctx: StepContext): void {
   }
   for (const p of pages) {
     const c = ctx.byNum.get(p);
-    if (!c || ctx.isIdentical(c)) continue;
+    if (!c) continue;
     // A page whose /Annots a new signature field explains is already judged.
     if (
       ctx.findings.some(
@@ -1852,7 +1859,7 @@ function ruleAnnotation(ctx: StepContext): void {
   // `signature-long-term/acrobat-lta+acrobat-comment.pdf`).
   for (const number of holders.keys()) {
     const c = ctx.byNum.get(number)!;
-    if (c.change !== 'modified' || ctx.isIdentical(c)) continue;
+    if (c.change !== 'modified') continue;
     if (ctx.findings.some((f) => f.objectNumber === number && f.verdict === 'permitted')) continue;
     if (listChange(ctx, widgets, refsOf(c.value.old), refsOf(c.value.new)) === 'widget') {
       ctx.forbidden(c, rule, 'page /Annots added or removed a form widget');

@@ -303,7 +303,7 @@ describe('evaluateStep: the edge-claim law', () => {
     ).toBe(true);
   });
 
-  test('no changes is unchanged; under P=1 an identical rewrite is still forbidden (not established)', () => {
+  test('no changes is unchanged; under P=1 an identical rewrite is forbidden, as Acrobat says', () => {
     const before = structure({
       signatures: [signature(0, 30, { docMdp: 1, catalogCertification: true })],
     });
@@ -2596,6 +2596,27 @@ describe("evaluateStep: a page whose /Annots is an object of its own (Acrobat's 
       ]);
     });
 
+    test('the old list is written again as it was, and another page keeps it: permitted', () => {
+      const [entries, page] = ['[21 0 R 30 0 R]', edge(4, 'Annots')];
+      const again = change(
+        60,
+        { old: entries, new: entries },
+        { old: [edge(3, 'Annots'), page], new: [page] },
+      );
+      const pages = { pages: [3, 4] };
+      const judged = (changes: ObjectChange[], unwritten: UnwrittenObject[]) =>
+        evaluateStep({
+          older: 1,
+          newer: 2,
+          changes: [...replaced('[21 0 R 30 0 R 31 0 R]'), ...changes],
+          unwritten,
+          before: structure(pages),
+          after: { ...withField, ...pages },
+        }).verdict;
+      expect(judged([], [oldList(entries)])).toBe('permitted');
+      expect(judged([again], [])).toBe('permitted');
+    });
+
     test('the new list drops an old entry: forbidden', () => {
       const step = judge('[21 0 R 31 0 R]', [oldList('[21 0 R 30 0 R]')]);
       expect(step.verdict).toBe('forbidden');
@@ -3380,6 +3401,30 @@ describe('document timestamp revisions', () => {
     expect(inspect({ resources, certification: true })).toBe('forbidden');
     expect(inspect({ resources, ordinary: true })).toBe('forbidden');
   });
+
+  test.each([
+    ['page resources', 40, resources, { resources }, 'Resources', 3],
+    ['catalog', 1, original, { relocation: true }, 'Root', 0],
+  ] as const)(
+    'the original %s, written again next to its copy',
+    (_, objectNumber, value, options, label, parent) => {
+      const written = (now: string, read: 'ok' | 'failed' = 'ok') =>
+        inspect({
+          ...options,
+          extra: [
+            change(
+              objectNumber,
+              { old: value, new: now },
+              { old: [edge(parent, label)] },
+              { read: { old: 'ok', new: read } },
+            ),
+          ],
+        });
+      expect(written(value)).toBe('permitted');
+      expect(written(value.slice(0, -2) + '/Lang (en)>>')).toBe('forbidden');
+      expect(written(value, 'failed')).not.toBe('permitted');
+    },
+  );
 
   test('a replacement catalog preserves its entries and the order of all existing fields', () => {
     const relocation = { relocation: true, fields: '31 0 R 20 0 R 30 0 R' };

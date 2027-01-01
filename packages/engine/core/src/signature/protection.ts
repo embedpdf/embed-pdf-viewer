@@ -60,7 +60,8 @@ import type {
  * with it, are no change of the document. A window with nothing else is
  * `unchanged`. A field's drawing that changes is one. An object written again
  * as it was changes no verdict: not that of a change beside it, and it hides
- * none.
+ * none. Only a certification that allows no changes refuses it, as Acrobat
+ * does.
  *
  * The number moves once per release, not once per change. When it is already
  * above the last release tag's, a change keeps it and adds to that version's
