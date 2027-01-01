@@ -449,19 +449,18 @@ describe('validateValues(), with the document’s scripts on', () => {
     }
   });
 
-  it('rejects when a rule cannot run to its end, as a write of that value does', async () => {
+  it('rejects when a rule cannot run to its end: nobody said the value is good', async () => {
     const session = await boot(
       await formWith([{ name: 'stuck', actions: { validate: js('while (true) {}') }, value: 'x' }]),
     );
     try {
       const { form, sent } = session;
       await expect(form.validateValues()).rejects.toMatchObject({ code: 'operation-failed' });
-      await expect(form.setValue(ref('stuck'), { value: 'y' })).rejects.toMatchObject({
-        code: 'operation-failed',
-      });
-      // Neither wrote anything.
+      // The check wrote nothing.
       expect(sent).toEqual([]);
-      expect(form.exportValues()).toMatchObject({ stuck: 'x' });
+      // A rule that hangs never costs what the user types: only a rule's answer refuses it.
+      expect((await form.setValue(ref('stuck'), { value: 'y' })).status).toBe('applied');
+      expect(form.exportValues()).toMatchObject({ stuck: 'y' });
     } finally {
       session.destroy();
     }

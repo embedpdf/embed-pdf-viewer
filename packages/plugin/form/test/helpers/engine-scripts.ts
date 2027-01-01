@@ -44,7 +44,7 @@ export function engineScripts({
         scripted: true,
         uiEffects: result.uiEffects,
         diagnostics: result.diagnostics,
-        ...(result.error ? { error: result.error } : {}),
+        ...(result.status === 'failed' && result.error ? { error: result.error } : {}),
       };
     });
   return {

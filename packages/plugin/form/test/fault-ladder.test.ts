@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { DocumentMeta } from '@embedpdf/core';
 import {
+  DEFAULT_SCRIPT_BUDGET,
   PRELUDE_SOURCE,
   type AcroJsVmGlobal,
   type ScriptBudget,
@@ -101,9 +102,13 @@ class NodeSandbox implements ScriptSandbox {
   }
 }
 
-/** A sandbox whose every run reports a resource-budget fault. */
-class BudgetFaultSandbox extends NodeSandbox {
-  override run(source: string, input: ScriptInput): ScriptOutput {
+/** A sandbox where a script with `loop()` in it runs into its time limit. */
+class LimitedSandbox extends NodeSandbox {
+  /** The programs that were run, in order. */
+  readonly ran: string[] = [];
+  override run(source: string, input: ScriptInput, budget?: ScriptBudget): ScriptOutput {
+    this.ran.push(source);
+    if (!source.includes('loop()')) return super.run(source, input, budget);
     return {
       event: {
         rc: false,
@@ -116,7 +121,7 @@ class BudgetFaultSandbox extends NodeSandbox {
       annotEffects: [],
       uiEffects: [],
       diagnostics: [],
-      error: { kind: 'budget', message: 'synthetic budget fault' },
+      error: { kind: 'budget', message: 'out of time' },
     };
   }
 }
@@ -135,7 +140,12 @@ const documentMeta = (): DocumentMeta => ({
   pendingPages: new Map(),
 });
 
-function harness(snapshot: FormSnapshot, sandbox: ScriptSandbox = new NodeSandbox()) {
+function harness(
+  snapshot: FormSnapshot,
+  /** `null` for the sandbox the viewer runs. */
+  sandbox: ScriptSandbox | null = new NodeSandbox(),
+  { budget, nameTree }: { budget?: ScriptBudget; nameTree?: string } = {},
+) {
   const batches: ChangeOp[][] = [];
   const apply = vi.fn(async ({ ops }: { ops: ChangeOp[] }) => {
     batches.push(ops);
@@ -145,7 +155,12 @@ function harness(snapshot: FormSnapshot, sandbox: ScriptSandbox = new NodeSandbo
     id: 'form-doc',
     apply,
     forms: { list: async () => snapshot },
-    actions: { get: async () => ({ nameTreeScripts: [], openAction: null }) },
+    actions: {
+      get: async () => ({
+        nameTreeScripts: nameTree ? [{ name: 'open', action: action(nameTree) }] : [],
+        openAction: null,
+      }),
+    },
     security: {
       identity: { userId: 'alex', displayName: 'Alex Morgan', organization: 'EmbedPDF' },
     },
@@ -154,7 +169,8 @@ function harness(snapshot: FormSnapshot, sandbox: ScriptSandbox = new NodeSandbo
     now: () => Date.UTC(2026, 6, 15, 9, 30, 0),
     utcOffsetMinutes: () => 180,
     randomSeed: () => 7,
-    sandboxFactory: vi.fn(async () => sandbox),
+    ...(sandbox ? { sandboxFactory: vi.fn(async () => sandbox) } : {}),
+    ...(budget ? { budget } : {}),
   });
   const controller = engineScripts({
     doc,
@@ -217,7 +233,7 @@ describe('script fault ladder', () => {
     });
     expect(accepted.status).toBe('applied');
     expect(fx.batches[0]).toEqual([
-      { type: 'forms.setValue', field: ref(2), value: { value: '1,234.56' } },
+      { type: 'forms.setValue', field: ref(2), value: { value: '1234.56' } },
     ]);
   });
 
@@ -285,20 +301,157 @@ describe('script fault ladder', () => {
     expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'script-error' }));
   });
 
-  it('a resource-budget fault still fails the transaction', async () => {
+  /** `amount`, with a total of twice its value that a later script reads. */
+  const withTotal = (actions: FormField['actions'], total: FormField['actions'] = {}) => ({
+    formKind: 'acroform' as const,
+    needsAppearances: false,
+    widgets: [],
+    fields: [
+      text(2, 'amount', '', actions),
+      text(3, 'total', '0', {
+        calculate: action(`event.value = getField('amount').value * 2;`),
+        ...total,
+      }),
+      text(4, 'copy', '0', { calculate: action(`event.value = getField('amount').value;`) }),
+    ],
+    calculationOrder: [ref(3), ref(4)],
+  });
+
+  it.each(['keystroke', 'validate', 'format'] as const)(
+    'a %s script that hangs costs neither the typed value nor the totals',
+    async (script) => {
+      const fx = harness(withTotal({ [script]: action(`loop();`) }), new LimitedSandbox());
+
+      const result = await fx.controller.commit(ref(2), { value: '5' });
+
+      expect(result.status).toBe('applied');
+      expect(result.error).toBeUndefined();
+      expect(fx.batches[0]).toEqual([
+        { type: 'forms.setValue', field: ref(2), value: { value: '5' } },
+        { type: 'forms.setValue', field: ref(3), value: { value: '10' } },
+        { type: 'forms.setValue', field: ref(4), value: { value: '5' } },
+      ]);
+      expect(result.diagnostics).toEqual([
+        {
+          code: 'script-error',
+          message: expect.stringContaining(`script of 'amount' failed`),
+          field: ref(2),
+          script,
+        },
+      ]);
+    },
+  );
+
+  it('a total that hangs is left as it is, and the totals after it still add up', async () => {
+    const fx = harness(withTotal({}, { calculate: action(`loop();`) }), new LimitedSandbox());
+
+    const result = await fx.controller.commit(ref(2), { value: '5' });
+
+    expect(result.status).toBe('applied');
+    expect(fx.batches[0]).toEqual([
+      { type: 'forms.setValue', field: ref(2), value: { value: '5' } },
+      { type: 'forms.setValue', field: ref(4), value: { value: '5' } },
+    ]);
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({ code: 'script-error', field: ref(3), script: 'calculate' }),
+    ]);
+  });
+
+  it('a keystroke script that hung on the typing is not run again on the commit', async () => {
+    const sandbox = new LimitedSandbox();
+    const fx = harness(withTotal({ keystroke: action(`loop();`) }), sandbox);
+
+    await fx.controller.commit(ref(2), { value: '5' });
+
+    expect(sandbox.ran.filter((source) => source === 'loop();')).toHaveLength(1);
+  });
+
+  it('a field script whose action tree is cut off costs no value', async () => {
+    const cutOff: PdfActionTree = { ...action(`event.rc = false;`), incomplete: true };
+    const fx = harness(withTotal({ keystroke: cutOff }));
+
+    const result = await fx.controller.commit(ref(2), { value: '5' });
+
+    expect(result.status).toBe('applied');
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ code: 'script-error', field: ref(2), script: 'keystroke' }),
+    );
+  });
+
+  it('a value a script leaves as an object is written as its text', async () => {
+    const fx = harness(withTotal({ validate: action(`event.value = { sum: 5 };`) }));
+
+    const result = await fx.controller.commit(ref(2), { value: '5' });
+
+    expect(result.status).toBe('applied');
+    expect(fx.batches[0]![0]).toEqual({
+      type: 'forms.setValue',
+      field: ref(2),
+      value: { value: '[object Object]' },
+    });
+  });
+
+  it('more totals than any fixed count are all written', async () => {
+    const totals = Array.from({ length: 400 }, (_, index) =>
+      text(10 + index, `total${index}`, '0', {
+        calculate: action(`event.value = getField('amount').value + ${index};`),
+        format: action(`AFNumber_Format(2, 0, 0, 0, '', true);`),
+      }),
+    );
+    const fx = harness({
+      formKind: 'acroform',
+      needsAppearances: false,
+      widgets: [],
+      fields: [text(2, 'amount', ''), ...totals],
+      calculationOrder: totals.map((total) => total.ref),
+    });
+
+    const result = await fx.controller.commit(ref(2), { value: '5' });
+
+    expect(result).toMatchObject({ status: 'applied', diagnostics: [] });
+    expect(fx.batches[0]).toHaveLength(801);
+  });
+});
+
+describe('a script that never ends, in the real sandbox', () => {
+  it('leaves the value, the other totals and the document functions', async () => {
     const snapshot: FormSnapshot = {
       formKind: 'acroform',
       needsAppearances: false,
       widgets: [],
-      fields: [text(2, 'amount', '', { keystroke: action(`AFNumber_Keystroke(2, 0);`) })],
-      calculationOrder: [],
+      fields: [
+        text(2, 'amount', ''),
+        text(3, 'stuck', 'old', { calculate: action(`while (true) {}`) }),
+        text(4, 'total', '0', { calculate: action(`event.value = twice('amount');`) }),
+      ],
+      calculationOrder: [ref(3), ref(4)],
     };
-    const fx = harness(snapshot, new BudgetFaultSandbox());
+    const fx = harness(snapshot, null, {
+      budget: { ...DEFAULT_SCRIPT_BUDGET, maxExecutionMs: 200 },
+      nameTree: `
+        function twice(name) { return getField(name).value * 2; }
+        getField('stuck').value = 'set on open';
+      `,
+    });
 
-    const result = await fx.controller.commit(ref(2), { value: '5' });
+    const first = await fx.controller.commit(ref(2), { value: '5' });
+    expect(first.status).toBe('applied');
+    expect(fx.batches[0]).toEqual([
+      { type: 'forms.setValue', field: ref(2), value: { value: '5' } },
+      { type: 'forms.setValue', field: ref(3), value: { value: 'set on open' } },
+      { type: 'forms.setValue', field: ref(4), value: { value: '10' } },
+    ]);
+    expect(first.diagnostics).toEqual([
+      expect.objectContaining({ code: 'script-error', field: ref(3), script: 'calculate' }),
+    ]);
 
-    expect(result.status).toBe('failed');
-    expect(result.error).toMatchObject({ kind: 'budget' });
-    expect(fx.batches).toEqual([]);
+    // What the open script wrote is written once: the realm made after the hang has its
+    // functions, and doesn't write over what the form holds by then.
+    const second = await fx.controller.commit(ref(2), { value: '6' });
+    expect(second.status).toBe('applied');
+    expect(fx.batches[1]).toEqual([
+      { type: 'forms.setValue', field: ref(2), value: { value: '6' } },
+      { type: 'forms.setValue', field: ref(4), value: { value: '12' } },
+    ]);
   });
 });

@@ -55,7 +55,7 @@ describe('scriptFieldsFromSnapshot', () => {
     });
   });
 
-  it('keeps an absent text value as null', () => {
+  it('shows a field without a value as an empty text', () => {
     const field = {
       ref: { kind: 'objectNumber', objectNumber: 6 },
       name: 'text',
@@ -67,8 +67,8 @@ describe('scriptFieldsFromSnapshot', () => {
     } as FormField;
 
     expect(scriptFieldsFromSnapshot(snapshotWith(field))[0]).toMatchObject({
-      value: null,
-      defaultValue: null,
+      value: '',
+      defaultValue: '',
     });
   });
 

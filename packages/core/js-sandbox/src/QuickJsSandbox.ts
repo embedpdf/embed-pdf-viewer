@@ -3,9 +3,12 @@ import {
   PRELUDE_SOURCE,
   type ScriptBudget,
   type ScriptExecutionError,
+  type ScriptFieldChange,
+  type ScriptFieldInput,
   type ScriptInput,
   type ScriptOutput,
   type ScriptValue,
+  type ScriptVmInput,
 } from '@embedpdf/core-acrojs';
 import {
   newQuickJSWASMModuleFromVariant,
@@ -45,6 +48,19 @@ function isScriptValue(value: unknown): value is ScriptValue {
     (typeof value === 'number' && Number.isFinite(value)) ||
     (Array.isArray(value) && value.every((entry) => typeof entry === 'string'))
   );
+}
+
+function sameValue(left: ScriptValue, right: ScriptValue): boolean {
+  return Array.isArray(left) && Array.isArray(right)
+    ? left.length === right.length && left.every((entry, index) => entry === right[index])
+    : left === right;
+}
+
+/** A field the realm holds, and what of it may change between two runs, as last sent. */
+interface SentField {
+  readonly field: ScriptFieldInput;
+  value: ScriptValue;
+  display: ScriptFieldInput['display'];
 }
 
 /** Validate the untrusted VM boundary, where TypeScript types do not exist. */
@@ -131,6 +147,8 @@ export class QuickJsSandbox implements ScriptSandbox {
   private readonly context: QuickJSContext;
   private hasBooted = false;
   private isDisposed = false;
+  /** The form as the realm holds it, in the form's order. */
+  private sent: SentField[] = [];
 
   static create(module: QuickJSWASMModule, options: QuickJsSandboxOptions = {}): QuickJsSandbox {
     const runtime = module.newRuntime();
@@ -198,6 +216,29 @@ export class QuickJsSandbox implements ScriptSandbox {
     if (this.isDisposed) throw new Error('The script sandbox has been disposed');
   }
 
+  /**
+   * What the realm needs to have `fields`: the whole form the first time, then what changed in
+   * it. A form of other field objects than the last one's is sent whole.
+   */
+  private formFor(
+    fields: ScriptFieldInput[],
+  ): { fields: ScriptFieldInput[] } | { changedFields: ScriptFieldChange[] } {
+    const { sent } = this;
+    if (sent.length !== fields.length || sent.some(({ field }, at) => field !== fields[at])) {
+      this.sent = fields.map((field) => ({ field, value: field.value, display: field.display }));
+      return { fields };
+    }
+    const changedFields: ScriptFieldChange[] = [];
+    sent.forEach((last, index) => {
+      const { value, display } = last.field;
+      if (sameValue(last.value, value) && last.display === display) return;
+      last.value = value;
+      last.display = display;
+      changedFields.push({ index, value, display });
+    });
+    return { changedFields };
+  }
+
   private poison(): void {
     try {
       this.destroy();
@@ -225,8 +266,10 @@ export class QuickJsSandbox implements ScriptSandbox {
 
     let dumped: unknown;
     try {
+      const { fields, ...rest } = input;
+      const vmInput = { ...rest, ...this.formFor(fields) } satisfies ScriptVmInput;
       const call = `globalThis.${method}(${JSON.stringify(firstArgument)},${JSON.stringify(
-        input,
+        vmInput,
       )},${JSON.stringify({ maxEffects: budget.maxEffects })})`;
       const result = this.context.evalCode(call, 'embedpdf-acrojs-event.js', { type: 'global' });
       if (result.error) {

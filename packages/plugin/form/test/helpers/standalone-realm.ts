@@ -20,12 +20,11 @@ import type { DocumentMeta } from '@embedpdf/core';
 /**
  * The realm's default budget: production limits for memory, stack, effects
  * and output, but a generous wall-clock deadline. `DEFAULT_SCRIPT_BUDGET`'s
- * 50ms is a hostile-script containment limit measured on the wall clock and
- * shared by a whole K → F → C chain (`Date.now() + maxExecutionMs` in
+ * ends a hang on the wall clock (`Date.now() + maxExecutionMs` in
  * QuickJsSandbox); a shared CI runner, with turbo running sibling packages'
- * wasm suites alongside, starves a legitimate chain past it and the commit
- * spuriously reports 'failed'. Deadline semantics themselves are proven by
- * `@embedpdf/core-js-sandbox`'s suite; the suites here test AcroJS behavior.
+ * wasm suites alongside, can starve a legitimate script past it. Deadline
+ * semantics themselves are proven by `@embedpdf/core-js-sandbox`'s suite and
+ * `fault-ladder.test.ts`; the suites here test AcroJS behavior.
  */
 export const TEST_SCRIPT_BUDGET: Readonly<ScriptBudget> = Object.freeze({
   ...DEFAULT_SCRIPT_BUDGET,

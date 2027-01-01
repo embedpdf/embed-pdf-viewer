@@ -341,18 +341,33 @@ describe('AcroJS prelude', () => {
     ]);
   });
 
-  it('rejects an output that exceeds the effect budget', () => {
+  it('rejects an output that asks for more than the effect budget', () => {
     const vm = createVm();
     const out = plain(
       vm.__acrojsRun(
-        `getField('a').value = '1'; getField('b').value = '2';`,
-        input([field('a', '0'), field('b', '0')], { kind: 'name-tree-boot' }),
+        `app.alert('one'); app.alert('two'); getField('a').value = '1';`,
+        input([field('a', '0')], { kind: 'name-tree-boot' }),
         { maxEffects: 1 },
       ),
     );
 
     expect(out.error).toMatchObject({ kind: 'budget' });
+    expect(out.uiEffects).toEqual([]);
     expect(out.formEffects).toEqual([]);
+  });
+
+  it('may change every field of the form, however many it has', () => {
+    const vm = createVm();
+    const fields = Array.from({ length: 600 }, (_, index) => field(`f${index}`, 'old'));
+    const out = plain(
+      vm.__acrojsRun(
+        `for (var i = 0; i < this.numFields; i++) getField(this.getNthFieldName(i)).value = '';`,
+        input(fields, { kind: 'widget-activate' }),
+      ),
+    );
+
+    expect(out.error).toBeUndefined();
+    expect(out.formEffects).toHaveLength(600);
   });
 
   it('ships conservative defaults and the SHIPPED event matrix (phases 1-4)', () => {

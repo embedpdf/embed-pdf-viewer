@@ -66,10 +66,12 @@ export interface ScriptHostOptions {
  * (actions dispatch / form mutation) acquire this queue, never the reverse,
  * and commit sinks called inside the body never re-enter it.
  *
- * Fault ladder: a sandbox that reports itself disposed (interrupt/memory
- * faults) poisons the realm for the REST of the current transaction; the
- * next transaction rebuilds it lazily and re-runs the boot. Boot errors
- * degrade (diagnose, continue) — they never brick scripting.
+ * Fault ladder: a sandbox that a script left disposed (out of time or
+ * memory) is replaced before the next run, which starts with the name-tree
+ * functions back: the boot runs again for them, and only for them, since what
+ * it gave was handed out once. A boot that is what broke the sandbox isn't
+ * run again: every run after it would pay for it. Boot errors degrade
+ * (diagnose, continue) — they never brick scripting.
  */
 export interface ScriptHost {
   transaction<T>(body: (txn: ScriptTransaction) => Promise<T>): Promise<T>;
@@ -121,8 +123,14 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
   };
 
   let sandboxPromise: Promise<ScriptSandbox> | null = null;
+  /** Whether the realm there is has its name-tree functions, or goes without. */
   let booted = false;
+  /** What the boot gave, until a transaction asks for it. */
   let pendingBoot: ScriptOutput | null = null;
+  /** The boot ran for this document: run again, it gives nothing. */
+  let bootGiven = false;
+  /** The boot broke its sandbox: it isn't run again. */
+  let bootBroken = false;
   let bootSourcesCache: Promise<string[]> | null = null;
   let sequence = 0;
   let disposed = false;
@@ -148,12 +156,11 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     event: world.event,
   });
 
-  /** A resource fault poisons the realm: rebuild + re-boot lazily next time. */
+  /** A script broke the sandbox: the next run makes another, and boots it. */
   const noteFault = (sandbox: ScriptSandbox): void => {
     if (!sandbox.destroyed) return;
     sandboxPromise = null;
     booted = false;
-    pendingBoot = null;
   };
 
   const bootNow = async (
@@ -164,6 +171,7 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     // Degrade-never-brick: mark booted before running, exactly the
     // controller's law — a hostile boot script must not re-run per event.
     booted = true;
+    if (bootBroken) return null;
     const sandbox = await ensureSandbox();
     bootSourcesCache ??= options.bootSources();
     let sources: string[] = [];
@@ -192,8 +200,11 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
       inputFor({ ...world, event: { kind: 'name-tree-boot' } }),
       runBudget ?? budget,
     );
+    bootBroken = sandbox.destroyed;
     noteFault(sandbox);
-    return output;
+    const given = bootGiven ? null : output;
+    bootGiven = true;
+    return given;
   };
 
   const runNow = async (
@@ -202,8 +213,10 @@ export function createScriptHost(options: ScriptHostOptions): ScriptHost {
     runBudget?: ScriptBudget,
   ): Promise<ScriptOutput> => {
     if (!booted) {
-      // Defensive auto-boot; the output waits for the next explicit boot().
-      pendingBoot = await bootNow(world, runBudget);
+      // Defensive auto-boot; the output waits for the next explicit boot(). It has the realm's
+      // whole budget: what is left of this run's would end it for good.
+      const given = await bootNow(world);
+      pendingBoot ??= given;
     }
     const sandbox = await ensureSandbox();
     const output = sandbox.run(program, inputFor(world), runBudget ?? budget);
