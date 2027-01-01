@@ -629,11 +629,21 @@ export interface TextFieldEditorState {
 export interface TextFieldEditor {
   getState(): TextFieldEditorState;
   subscribe(listener: () => void): () => void;
-  /** The field's value as the form has it now. The draft follows it, except while focused. */
+  /**
+   * The field's value as the form has it now. The draft follows it, also while focused, until
+   * someone types.
+   */
   setValue(value: string): void;
-  /** The editor took focus. */
-  focus(): void;
-  /** Someone typed: the draft shows it, and the plugin keeps it so a download writes it. */
+  /**
+   * The editor took focus. Given its focus event, a value that arrives before anyone types
+   * leaves text that was all selected (as Tab selects it) all selected.
+   */
+  focus(event?: { readonly currentTarget: unknown }): void;
+  /**
+   * Someone typed: the draft shows it, and the plugin keeps it so a download writes it. Text
+   * that comes without focus, as a browser fills in a person's details, is committed at once:
+   * no blur follows it.
+   */
   input(text: string): void;
   /**
    * A key went down. True when the editor should blur now: Escape (which
@@ -644,6 +654,29 @@ export interface TextFieldEditor {
   blur(): void;
 }
 
+/** The text box an editor is bound to, as a new value is put in it. */
+type TextFieldElement = Pick<
+  HTMLInputElement,
+  'value' | 'selectionStart' | 'selectionEnd' | 'select'
+>;
+
+const textFieldElementOf = (target: unknown): TextFieldElement | null =>
+  typeof target === 'object' && target !== null && 'value' in target && 'select' in target
+    ? (target as TextFieldElement)
+    : null;
+
+/**
+ * Put a new text in the box the cursor is in. A browser drops the selection when a value is set,
+ * so text that was all selected is selected again: what is typed next replaces it, as it would
+ * have replaced the old one. An empty box counts as all selected: nothing tells how the cursor
+ * came into it, and typing must not add to a value that wasn't there yet.
+ */
+function replaceText(element: TextFieldElement, text: string): void {
+  const all = element.selectionStart === 0 && element.selectionEnd === element.value.length;
+  element.value = text;
+  if (all) element.select();
+}
+
 /**
  * The editing policy of one text field: typing drafts, blur or Enter
  * commits, Escape discards. A commit keeps the typed text until the field
@@ -652,12 +685,19 @@ export interface TextFieldEditor {
  * validation refuses stays typed, as in Acrobat; a write the engine refuses
  * puts the field's value back.
  *
- * A box someone typed in always asks the form when it is left. That its text
- * equals the field's value says nothing then: the form shows a text from the
- * first step of its write, so while a download or a signing is writing what
- * this box holds, the field's value reads as the typed text, and the form may
- * still refuse it. Only a box nobody typed in gives its edit up by being
- * left, and only while it shows its field's value.
+ * Having the cursor is not typing. Until someone types, the box shows what its
+ * field holds, whatever changed it: a calculation still running when Tab came
+ * in, the field's own focus script, an undo, another person. From the first
+ * character on, the text is theirs until the form takes it or they give it up.
+ *
+ * So whoever comes back to the box before the form has answered finds the
+ * typed text, and keeps it when the form refuses it. The field's value says
+ * nothing about the answer: the form shows a text from the first step of its
+ * write and takes it back when it refuses, and both can reach the box before
+ * the answer or after it. For the same reason a box that holds typed text
+ * always asks the form when it is left, also when the field's value reads the
+ * same: a download or a signing may be writing that very text. Only a box
+ * without typed text gives its edit up by being left.
  */
 export function createTextFieldEditor<Field>(
   form: TextFieldDrafts<Field>,
@@ -667,10 +707,12 @@ export function createTextFieldEditor<Field>(
   let state: TextFieldEditorState = { focused: false, draft: value };
   let fieldValue = value;
   let cancelled = false;
-  /** Whether someone typed in the box since it last asked the form about its text. */
-  let edited = false;
-  /** The text of the commit on its way, until the field shows it or the commit settles. */
-  let committing: string | null = null;
+  /** Whether the box holds text someone typed that the form hasn't taken: not asked yet, or refused. */
+  let typed = false;
+  /** The commit on its way, until the form answers, and whether the field has shown its text. */
+  let committing: { readonly text: string; shown: boolean } | null = null;
+  /** The element the cursor is in, when its focus event came with it. */
+  let element: TextFieldElement | null = null;
   const listeners = new Set<() => void>();
   const set = (patch: Partial<TextFieldEditorState>) => {
     const next = { ...state, ...patch };
@@ -678,16 +720,23 @@ export function createTextFieldEditor<Field>(
     state = next;
     listeners.forEach((listener) => listener());
   };
-  const commit = (typed: string) => {
-    committing = typed;
-    const settled = (keepTyped: boolean) => {
-      if (committing !== typed) return;
+  /** Show the field's value: the box holds no typed text from here on. */
+  const showField = () => {
+    typed = false;
+    if (element && element.value !== fieldValue) replaceText(element, fieldValue);
+    set({ draft: fieldValue });
+  };
+  const commit = (text: string) => {
+    const asked = (committing = { text, shown: false });
+    const answered = (refused: boolean) => {
+      // Text typed since, or the same text asked about again, gets an answer of its own.
+      if (committing !== asked) return;
       committing = null;
-      if (!state.focused) set({ draft: keepTyped ? typed : fieldValue });
+      if (typed && !refused) showField();
     };
     form.commitDraftText(field).then(
-      (result) => settled(result?.status === 'rejected'),
-      () => settled(false),
+      (result) => answered(result?.status === 'rejected'),
+      () => answered(false),
     );
   };
   return {
@@ -698,17 +747,30 @@ export function createTextFieldEditor<Field>(
     },
     setValue(next) {
       fieldValue = next;
-      // Never mid-edit: what's typed stays until the edit ends. A commit's text stays until the
-      // field shows it; from then on the field's value is what shows.
-      if (state.focused || (committing !== null && next !== committing)) return;
-      committing = null;
-      set({ draft: next });
+      if (typed) {
+        // With the cursor in the box, only the form's answer or the end of the edit replaces it.
+        if (state.focused) return;
+        // At rest it stays until the field has shown it; from then on the field's value shows.
+        if (next === state.draft) {
+          if (committing) committing.shown = true;
+          return;
+        }
+        if (committing && !committing.shown) return;
+      }
+      showField();
     },
-    focus: () => set({ focused: true }),
+    focus(event) {
+      element = textFieldElementOf(event?.currentTarget);
+      set({ focused: true });
+    },
     input(text) {
-      edited = true;
+      typed = true;
+      committing = null;
       set({ draft: text });
       form.draftText(field, text);
+      // A browser filling in the person's details writes in boxes the cursor isn't in. No blur
+      // follows, so the edit ends here.
+      if (!state.focused) commit(text);
     },
     keyDown(key, multiline) {
       if (key === 'Escape') {
@@ -719,17 +781,17 @@ export function createTextFieldEditor<Field>(
       return key === 'Enter' && !multiline;
     },
     blur() {
-      const typed = state.draft;
-      if (cancelled || (!edited && typed === fieldValue)) {
+      element = null;
+      if (cancelled || !typed) {
         cancelled = false;
-        edited = false;
+        typed = false;
+        committing = null;
         form.discardDraftText(field);
         set({ focused: false, draft: fieldValue });
         return;
       }
-      edited = false;
-      commit(typed);
-      set({ focused: false, draft: typed });
+      commit(state.draft);
+      set({ focused: false });
     },
   };
 }

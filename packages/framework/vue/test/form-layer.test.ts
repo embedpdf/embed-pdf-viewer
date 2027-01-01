@@ -154,6 +154,24 @@ describe('<FormLayer> over fields made from code', () => {
           ),
         ).toHaveLength(1);
 
+        // The cursor is in the box and nothing is typed: it follows its field, and text that was
+        // all selected (as Tab selects it) stays so, so typing replaces the new value.
+        input.dispatchEvent(new FocusEvent('focus'));
+        input.select();
+        await form.setValue(toFieldRef('name'), { value: 'Grace' });
+        await vi.waitFor(() => expect(input.value).toBe('Grace'));
+        await settle();
+        expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+        // What someone typed stays until the edit ends; Escape shows what the field holds by then.
+        input.value = 'Gra';
+        input.dispatchEvent(new Event('input'));
+        await form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
+        await settle();
+        expect(input.value).toBe('Gra');
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        input.dispatchEvent(new FocusEvent('blur'));
+        await vi.waitFor(() => expect(input.value).toBe('Ada Lovelace'));
+
         // The checkbox has no border of its own: the layer draws its edge in the setting's color.
         expect(checkbox.style.boxShadow).toContain('#ea580c');
         // The text box has its own border: no edge.

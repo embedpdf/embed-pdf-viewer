@@ -160,6 +160,29 @@ describe('<epdf-form-layer> over fields made from code', () => {
         expect(form.getValue(toFieldRef('name'))).toEqual({ value: 'Ada Lovelace' }),
       );
 
+      // The cursor is in the box and nothing is typed: it follows its field, and text that was
+      // all selected (as Tab selects it) stays so, so typing replaces the new value.
+      const shows = (text: string) =>
+        vi.waitFor(() => {
+          fixture.detectChanges();
+          expect(input.value).toBe(text);
+        });
+      await shows('Ada Lovelace');
+      input.dispatchEvent(new FocusEvent('focus'));
+      input.select();
+      await form.setValue(toFieldRef('name'), { value: 'Grace' });
+      await shows('Grace');
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+      // What someone typed stays until the edit ends; Escape shows what the field holds by then.
+      input.value = 'Gra';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
+      fixture.detectChanges();
+      expect(input.value).toBe('Gra');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      input.dispatchEvent(new FocusEvent('blur'));
+      await shows('Ada Lovelace');
+
       const checkbox = element(fixture).querySelector<HTMLElement>(
         '[role="checkbox"][aria-label="agree"]',
       )!;

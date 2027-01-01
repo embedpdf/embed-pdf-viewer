@@ -253,6 +253,22 @@ describe('<FormLayer> over fields made from code', () => {
           expect(form.getValue(toFieldRef('name'))).toEqual({ value: 'Ada Lovelace' }),
         );
 
+        // The cursor is in the box and nothing is typed: it follows its field, and text that was
+        // all selected (as Tab selects it) stays so, so typing replaces the new value.
+        await fireEvent.focus(input);
+        input.select();
+        await form.setValue(toFieldRef('name'), { value: 'Grace' });
+        await waitFor(() => expect(input.value).toBe('Grace'));
+        expect([input.selectionStart, input.selectionEnd]).toEqual([0, 5]);
+        // What someone typed stays until the edit ends; Escape shows what the field holds by then.
+        await fireEvent.input(input, { target: { value: 'Gra' } });
+        await form.setValue(toFieldRef('name'), { value: 'Ada Lovelace' });
+        flushSync();
+        expect(input.value).toBe('Gra');
+        await fireEvent.keyDown(input, { key: 'Escape' });
+        await fireEvent.blur(input);
+        await waitFor(() => expect(input.value).toBe('Ada Lovelace'));
+
         const host = kernel.capability(FormHostToken);
         const checkbox = await waitFor(() => view.getByRole('checkbox', { name: 'agree' }));
         // A click toggles, and once the value is written runs the widget's action (Acrobat's
