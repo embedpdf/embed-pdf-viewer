@@ -7,6 +7,9 @@ export function scriptError(message: string): ScriptExecutionError {
   return { kind: 'invalid-output', message };
 }
 
+export const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 export function utf8Length(value: string): number {
   let length = 0;
   for (let index = 0; index < value.length; index += 1) {

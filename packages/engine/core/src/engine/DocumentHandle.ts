@@ -173,6 +173,12 @@ export interface DocumentHandle {
    */
   apply(change: Change, options?: WriteOptions): AbortablePromise<ChangeResult>;
   /**
+   * The most ops one change may hold: `apply` refuses more with `PayloadTooLarge`, so a bigger
+   * job goes as several changes. Absent on an engine that takes any number, as the local engine
+   * does.
+   */
+  readonly maxChangeOps?: number;
+  /**
    * The same document, every call made through it carrying `facts`: whether
    * a person waits on it, and the view it serves (see {@link CallFacts}). Most
    * calls need none. The local engine ranks the jobs it runs by them; the

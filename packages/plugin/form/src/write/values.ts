@@ -74,7 +74,8 @@ export function createValueWrites(
   /**
    * Plain values for several fields, as one change with one recalculation. A value its field
    * can't take, or a field the session may not fill in, fails on its own; the rest go together,
-   * and fail together when the engine refuses them. `operation` is the verb a refusal names.
+   * and fail together when the engine refuses them (the ones in one part, when they are more
+   * than it takes in one change). `operation` is the verb a refusal names.
    */
   const fillPlain = async (
     entries: readonly { readonly ref: FormFieldRef; readonly value: FormFieldValue }[],
@@ -101,17 +102,24 @@ export function createValueWrites(
     }
     if (accepted.length === 0) return { applied: [], failed };
     throwIfCancelled(options);
+    const ops = accepted.map((entry) => setValueOp(entry.ref, entry.value));
     try {
-      const { result } = await fill(
+      const { result, refused } = await fill(
         {
-          ops: accepted.map((entry) => setValueOp(entry.ref, entry.value)),
+          ops,
           scripts: { kind: 'recalculate' },
           startedBy: THE_USER,
         },
         options,
       );
       if (result.status === 'failed') throw failedFill(result);
-      return { applied: accepted.map((entry) => entry.ref), failed };
+      const applied: FormFieldRef[] = [];
+      accepted.forEach(({ ref }, at) => {
+        const error = refused.get(ops[at]!);
+        if (error) failed.push({ ref, error: toPluginErrorInfo(error) });
+        else applied.push(ref);
+      });
+      return { applied, failed };
     } catch (error) {
       const info = toPluginErrorInfo(toPluginError('form', error));
       return {

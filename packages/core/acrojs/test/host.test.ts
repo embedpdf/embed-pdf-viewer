@@ -15,7 +15,7 @@ const output = (over: Partial<ScriptOutput> = {}): ScriptOutput => ({
 
 const world = (): ScriptWorldInput => ({ fields: [], event: { kind: 'widget-activate' } });
 
-function fakeSandboxFactory(options?: { dieOnRun?: number }) {
+function fakeSandboxFactory(options?: { dieOnRun?: number; dieOnBoot?: boolean }) {
   const calls: string[] = [];
   const inputs: ScriptInput[] = [];
   let built = 0;
@@ -31,6 +31,7 @@ function fakeSandboxFactory(options?: { dieOnRun?: number }) {
       boot: (sources, input) => {
         calls.push(`boot#${id}:${sources.length}`);
         inputs.push(input);
+        if (options?.dieOnBoot) disposed = true;
         return output({ diagnostics: [{ code: 'script-error', message: `boot#${id}` }] });
       },
       run: (source, input) => {
@@ -114,6 +115,33 @@ describe('createScriptHost', () => {
     await host.transaction((txn) => txn.run('after()', world()));
     expect(fake.builtCount()).toBe(2);
     expect(fake.calls).toEqual(['boot#1:1', 'run#1:boom()', 'boot#2:1', 'run#2:after()']);
+  });
+
+  it('gives what the boot gave once, though it boots each realm it makes', async () => {
+    const fake = fakeSandboxFactory({ dieOnRun: 1 });
+    const host = makeHost(fake);
+    const given = await host.transaction(async (txn) => {
+      // The boot waits for its caller while a run breaks the realm it ran in.
+      await txn.run('boom()', world());
+      await txn.run('after()', world());
+      return txn.boot(world());
+    });
+    expect(given?.diagnostics[0]?.message).toBe('boot#1');
+    expect(fake.calls).toEqual(['boot#1:1', 'run#1:boom()', 'boot#2:1', 'run#2:after()']);
+    expect(await host.transaction((txn) => txn.boot(world()))).toBeNull();
+  });
+
+  it("doesn't run a boot that broke its realm again, and runs scripts without it", async () => {
+    const fake = fakeSandboxFactory({ dieOnBoot: true });
+    const host = makeHost(fake);
+    const given = await host.transaction(async (txn) => {
+      const boot = await txn.boot(world());
+      await txn.run('a()', world());
+      await txn.run('b()', world());
+      return boot;
+    });
+    expect(given?.diagnostics[0]?.message).toBe('boot#1');
+    expect(fake.calls).toEqual(['boot#1:1', 'run#2:a()', 'run#2:b()']);
   });
 
   it('advances the deterministic environment per run', async () => {

@@ -16,6 +16,7 @@ function valueFromEntry(entry: FormValueEntry): ScriptValue {
     case 'array':
       return [...entry.values];
     case 'none':
+      return '';
     case 'unsupported':
       return null;
   }

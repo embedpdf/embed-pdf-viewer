@@ -68,9 +68,10 @@ export function createServices(ctx: FormContext): FormServices {
   const fields = createFieldsMirror(ctx, events);
   const design = createDesign(ctx, siblings);
   const formatted = createFormattedTexts(ctx, fields);
+  const rights = createFillRights(ctx, fields);
   return {
     fields,
-    rights: createFillRights(ctx, fields),
+    rights,
     groups: createGroups(ctx, fields, events),
     purposes: createPurposes(ctx),
     // Read once: a tool is registered with the hub and the annotation plugin when the document opens.
@@ -79,7 +80,7 @@ export function createServices(ctx: FormContext): FormServices {
     cursor: createCursor(ctx, fields, events),
     tabOrder: createTabOrder(ctx, fields),
     siblings,
-    scripting: createScriptingSeam(ctx, siblings),
+    scripting: createScriptingSeam(ctx, siblings, rights),
     design,
     formatted,
     pictures: createWidgetPictures(fields, siblings),

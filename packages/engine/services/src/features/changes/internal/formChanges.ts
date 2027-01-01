@@ -18,6 +18,7 @@ import {
   draftWritesScripts,
   fieldScriptOf,
   signatureAppearanceBytes,
+  travelsWithOwnFill,
   writesScripts,
   type ChangeItem,
   type FieldActionsPatch,
@@ -31,6 +32,7 @@ import {
   type FieldAssignment,
   type FormField,
   type FormImportDrop,
+  type FormEffect,
   type FormFieldFormat,
   type FormFieldPatch,
   type FormFieldRef,
@@ -147,7 +149,7 @@ export function setValue(ctx: ChangeContext, op: Op<'forms.setValue'>, opIndex: 
 /** `forms.setDisplay`: a script's visibility effect. */
 export function setDisplay(ctx: ChangeContext, op: Op<'forms.setDisplay'>): Done {
   const before = readField(ctx, op.field);
-  authorizeScriptOutput(ctx, before);
+  authorizeFill(ctx, before, 'setDisplay');
   return writeEffect(
     ctx,
     'forms.setDisplay',
@@ -159,7 +161,7 @@ export function setDisplay(ctx: ChangeContext, op: Op<'forms.setDisplay'>): Done
 /** `forms.setAppearanceText`: a script's formatted text, drawn without changing the value. */
 export function setAppearanceText(ctx: ChangeContext, op: Op<'forms.setAppearanceText'>): Done {
   const before = readField(ctx, op.field);
-  authorizeFill(ctx, before);
+  authorizeFill(ctx, before, 'setAppearanceText');
   return writeEffect(
     ctx,
     'forms.setAppearanceText',
@@ -1217,26 +1219,17 @@ function importRights(ctx: ChangeContext, op: FormImportOp): StepRights | undefi
 // ---------------------------------------------------------------------------
 
 /**
- * Check that the caller may fill in `target`: its group is theirs to fill;
- * or a script calculates it and the change also fills in a field of their
- * own, so the script's output travels with its input.
+ * Check that the caller may write `output` on `target`: its group is theirs
+ * to fill; or it is what a script gave it, in a change that also fills in a
+ * field of their own ({@link travelsWithOwnFill}).
  */
-function authorizeFill(ctx: ChangeContext, target: ReadField): void {
+function authorizeFill(
+  ctx: ChangeContext,
+  target: ReadField,
+  output: FormEffect['kind'] = 'setValue',
+): void {
   if (allowsFieldWrite(ctx.authority, target.field.assignment, 'fill')) return;
-  if (isCalculated(ctx, target) && ctx.fillsOwnField()) {
-    authorizeUnprotected(ctx.authority, 'doc.forms.fill');
-    return;
-  }
-  authorizeFieldWrite(ctx.authority, target.field.assignment, 'fill');
-}
-
-/**
- * Check a script's visibility output on `target` (`forms.setDisplay`): the
- * caller may fill the field in, or the change fills in a field of their own.
- */
-function authorizeScriptOutput(ctx: ChangeContext, target: ReadField): void {
-  if (allowsFieldWrite(ctx.authority, target.field.assignment, 'fill')) return;
-  if (ctx.fillsOwnField()) {
+  if (travelsWithOwnFill(output, isCalculated(ctx, target)) && ctx.fillsOwnField()) {
     authorizeUnprotected(ctx.authority, 'doc.forms.fill');
     return;
   }

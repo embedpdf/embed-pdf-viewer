@@ -169,6 +169,96 @@ describe('QuickJsSandbox', () => {
     expect(vm.destroyed).toBe(true);
   });
 
+  describe('the form between two runs', () => {
+    const fieldsOf = (values: Record<string, string>): ScriptInput['fields'] =>
+      Object.entries(values).map(([name, value]) => ({
+        ...input().fields[0]!,
+        ref: ref(name),
+        name,
+        value,
+      }));
+    /** Every field as a script sees it: `name=value/display`. */
+    const seen = `var all = [];
+      for (var i = 0; i < this.numFields; i++) {
+        var f = this.getField(this.getNthFieldName(i));
+        all.push(f.name + '=' + f.valueAsString + '/' + f.display);
+      }
+      event.value = all.join(' ');`;
+    const runOn = (vm: ScriptSandbox, fields: ScriptInput['fields'], source: string) =>
+      vm.run(source, {
+        ...input('widget-activate'),
+        fields,
+        event: { kind: 'widget-activate', target: fields[0]?.ref },
+      });
+
+    it('sees the values and the visibility its caller gives the same fields', async () => {
+      const vm = await sandbox();
+      const fields = fieldsOf({ a: '1', b: '2', c: '3' });
+      expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=2/0 c=3/0');
+      fields[1]!.value = '20';
+      fields[2]!.display = 'hidden';
+      expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=20/0 c=3/1');
+      fields[1]!.value = null;
+      fields[2]!.display = 'visible';
+      expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=/0 c=3/0');
+    });
+
+    it('sees a list its caller changed in place', async () => {
+      const vm = await sandbox();
+      const chosen = ['Small'];
+      const fields = fieldsOf({ size: '' });
+      Object.assign(fields[0]!, { kind: 'listbox', value: chosen });
+      const read = () => runOn(vm, fields, `event.value = getField('size').valueAsString;`);
+      expect(read().event.value).toBe('Small');
+      chosen[0] = 'Large';
+      expect(read().event.value).toBe('Large');
+      chosen[0] = 'Medium';
+      expect(read().event.value).toBe('Medium');
+    });
+
+    it('starts without what the last script wrote, until its caller takes it', async () => {
+      const vm = await sandbox();
+      const fields = fieldsOf({ a: '1', b: '2' });
+      const wrote = runOn(
+        vm,
+        fields,
+        `getField('a').value = 'mine'; getField('b').display = display.hidden;`,
+      );
+      expect(wrote.formEffects).toHaveLength(2);
+      expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=2/0');
+      runOn(vm, fields, `getField('a').value = 'mine'; throw new Error('no');`);
+      expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=2/0');
+      expect(runOn(vm, fields, ``).formEffects).toEqual([]);
+    });
+
+    it('takes another form, with fields added, gone and moved', async () => {
+      const vm = await sandbox();
+      runOn(vm, fieldsOf({ a: '1', b: '2' }), `kept = getField('b'); gone = getField('a');`);
+      const next = fieldsOf({ c: '3', b: '20' });
+      expect(runOn(vm, next, seen).event.value).toBe('c=3/0 b=20/0');
+      // A field a script keeps is that field of the form there is now.
+      expect(runOn(vm, next, `event.value = kept.valueAsString;`).event.value).toBe('20');
+      expect(runOn(vm, next, `kept.value = 'x'; gone.value = 'y';`).formEffects).toEqual([
+        { kind: 'setValue', ref: ref('b'), value: { value: 'x' } },
+      ]);
+    });
+
+    it("doesn't cost more for every script of a form with many fields", async () => {
+      const vm = await sandbox();
+      const fields = fieldsOf(
+        Object.fromEntries(Array.from({ length: 2000 }, (_, index) => [`f${index}`, '1'])),
+      );
+      runOn(vm, fields, '');
+      const startedAt = performance.now();
+      for (let index = 0; index < 200; index += 1) {
+        fields[index]!.value = '2';
+        expect(runOn(vm, fields, `event.value = getField('f${index}').value;`).event.value).toBe(2);
+      }
+      // Sending the whole form for each of them takes seconds.
+      expect(performance.now() - startedAt).toBeLessThan(1500);
+    });
+  });
+
   it('releases every QuickJS result handle across repeated runs', async () => {
     const vm = await sandbox();
     for (let index = 0; index < 200; index += 1) {

@@ -13,17 +13,17 @@ import type {
 } from '@embedpdf/engine-core/runtime';
 
 export interface Overlay {
+  /** The fields as the transaction found them, in the order of `fields`. */
   original: ScriptFieldInput[];
   fields: ScriptFieldInput[];
+  /** `fields` by {@link refKey}. */
+  byKey: ReadonlyMap<string, ScriptFieldInput>;
   resetKeys: Set<string>;
   appearances: Map<string, { ref: FormFieldRef; text: string }>;
 }
 
 export const refKey = (ref: FormFieldRef): string =>
   ref.kind === 'objectNumber' ? `obj:${ref.objectNumber}` : `fqn:${ref.name}`;
-
-export const sameRef = (left: FormFieldRef, right: FormFieldRef): boolean =>
-  refKey(left) === refKey(right);
 
 export const cloneValue = (value: ScriptValue): ScriptValue =>
   Array.isArray(value) ? [...value] : value;
@@ -43,18 +43,28 @@ export function cloneFields(fields: ScriptFieldInput[]): ScriptFieldInput[] {
   }));
 }
 
-export function fieldByRef<T extends { ref: FormFieldRef }>(
-  fields: T[],
-  ref: FormFieldRef,
-): T | undefined {
-  return fields.find((field) => sameRef(field.ref, ref));
+/** A working copy of `original`, with nothing changed yet. */
+export function overlayOf(original: ScriptFieldInput[]): Overlay {
+  const fields = cloneFields(original);
+  return {
+    original,
+    fields,
+    byKey: new Map(fields.map((field) => [refKey(field.ref), field])),
+    resetKeys: new Set(),
+    appearances: new Map(),
+  };
 }
 
-/** The field a ref names: by its own ref, or by full name for `toFieldRef(name)`. */
-export function snapshotField(snapshot: FormSnapshot, ref: FormFieldRef): FormField | undefined {
-  return snapshot.fields.find(
-    (field) => sameRef(field.ref, ref) || (ref.kind === 'fqn' && field.name === ref.name),
-  );
+/** Finds the field a ref names: by its own ref, or by full name for `toFieldRef(name)`. */
+export function fieldFinder(
+  snapshot: FormSnapshot,
+): (ref: FormFieldRef | null) => FormField | undefined {
+  const byKey = new Map(snapshot.fields.map((field) => [refKey(field.ref), field]));
+  const byName = new Map(snapshot.fields.map((field) => [field.name, field]));
+  return (ref) =>
+    ref === null
+      ? undefined
+      : (byKey.get(refKey(ref)) ?? (ref.kind === 'fqn' ? byName.get(ref.name) : undefined));
 }
 
 /** A written value as scripts see it: a toggle's export value (`'Off'` when clear). */
@@ -109,21 +119,32 @@ export function formValueFromScriptValue(field: ScriptFieldInput): FormFieldValu
   }
 }
 
-export function applyEffects(overlay: Overlay, effects: FormEffect[]): void {
+/** A script's write to one field, as {@link FormEffect} says it. */
+export type FieldEffect = Exclude<FormEffect, { kind: 'reset' }> | { kind: 'reset' };
+
+/**
+ * Take what a script did into the working copy, but for the writes `refused` refuses: the
+ * scripts after it then read what the form will hold, not what it can't take.
+ */
+export function applyEffects(
+  overlay: Overlay,
+  effects: FormEffect[],
+  refused: (ref: FormFieldRef, effect: FieldEffect) => boolean,
+): void {
   for (const effect of effects) {
     if (effect.kind === 'reset') {
       for (const ref of effect.refs) {
-        const field = fieldByRef(overlay.fields, ref);
-        if (!field) continue;
+        const field = overlay.byKey.get(refKey(ref));
+        if (!field || refused(ref, { kind: 'reset' })) continue;
         field.value = cloneValue(field.defaultValue);
         overlay.resetKeys.add(refKey(ref));
       }
       continue;
     }
 
-    const field = fieldByRef(overlay.fields, effect.ref);
-    if (!field) continue;
     const key = refKey(effect.ref);
+    const field = overlay.byKey.get(key);
+    if (!field || refused(effect.ref, effect)) continue;
     if (effect.kind === 'setValue') {
       field.value = scriptValueFromFormValue(field, effect.value);
       overlay.resetKeys.delete(key);
@@ -138,9 +159,8 @@ export function applyEffects(overlay: Overlay, effects: FormEffect[]): void {
 export function canonicalEffects(overlay: Overlay): FormEffect[] {
   const effects: FormEffect[] = [];
   const resets: FormFieldRef[] = [];
-  for (const field of overlay.fields) {
-    const original = fieldByRef(overlay.original, field.ref);
-    if (!original) continue;
+  for (const [index, field] of overlay.fields.entries()) {
+    const original = overlay.original[index]!;
     if (!sameValue(original.value, field.value)) {
       const key = refKey(field.ref);
       if (overlay.resetKeys.has(key) && sameValue(field.value, field.defaultValue)) {

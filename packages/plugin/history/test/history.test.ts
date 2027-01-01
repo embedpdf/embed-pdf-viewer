@@ -227,6 +227,21 @@ describe('typing merges', () => {
     );
   });
 
+  it('starts a new step when the engine refused the one it would join', async () => {
+    const { ctx, history, sent, act, settle } = setup();
+    act('annotation.move');
+    const type = (x: number) =>
+      ctx.changes.stage({ label: label('annotation.text'), ops: [move(10, x)], merge: 'text:10' });
+    type(1);
+    sent[0]!.answer();
+    sent[1]!.refuse(new EngineError(EngineErrorCode.Forbidden, 'not yours'));
+    await settle();
+    type(2);
+    history.undo();
+    // What was typed, and not the move before it.
+    expect(history.getUndoLabel()).toEqual(label('annotation.move'));
+  });
+
   it('starts a new step after another change, an undo, or another key', () => {
     const { ctx, history, act } = setup();
     const type = (key: string, x: number) => {

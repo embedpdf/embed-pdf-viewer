@@ -1,5 +1,6 @@
 import type {
   AnnotationRef,
+  FieldScriptEvent,
   FormEffect,
   FormFieldDisplay,
   FormFieldKind,
@@ -16,24 +17,35 @@ export interface ScriptFieldOption {
   value: string;
 }
 
-/** Detached field state supplied to one script transaction. */
+/**
+ * Detached field state supplied to one script transaction. Between its runs only `value` and
+ * `display` change on the object: a sandbox sends those, and not the rest of the field again.
+ */
 export interface ScriptFieldInput {
-  ref: FormFieldRef;
-  name: string;
-  kind: FormFieldKind;
+  readonly ref: FormFieldRef;
+  readonly name: string;
+  readonly kind: FormFieldKind;
   value: ScriptValue;
-  defaultValue: ScriptValue;
+  readonly defaultValue: ScriptValue;
   display: FormFieldDisplay;
-  readOnly: boolean;
-  required: boolean;
-  options?: ScriptFieldOption[];
+  readonly readOnly: boolean;
+  readonly required: boolean;
+  readonly options?: ScriptFieldOption[];
   /** A checkbox's or radio group's widget export values, in widget order (Acrobat `exportValues`). */
-  exportValues?: string[];
+  readonly exportValues?: string[];
   /**
    * The zero-based page of each of its widgets, in widget order, and `-1` for one on no page
    * (Acrobat `page`). Absent when the host doesn't say.
    */
-  pages?: number[];
+  readonly pages?: number[];
+}
+
+/** A field that holds another value, or shows otherwise, than in the realm's last run. */
+export interface ScriptFieldChange {
+  /** Its place in the form the realm was last given. */
+  index: number;
+  value: ScriptValue;
+  display: FormFieldDisplay;
 }
 
 export interface ScriptIdentity {
@@ -206,6 +218,14 @@ export interface ScriptInput {
   event: ScriptEventInput;
 }
 
+/**
+ * One run's input as the realm takes it: with the whole form, or with what changed in the form
+ * it was last given.
+ */
+export type ScriptVmInput =
+  | ScriptInput
+  | (Omit<ScriptInput, 'fields'> & { changedFields: ScriptFieldChange[] });
+
 export type ScriptUiEffect =
   | { type: 'alert'; message: string; icon: number; title?: string }
   | { type: 'print' }
@@ -227,7 +247,12 @@ export type ScriptUiEffect =
 export type ScriptDiagnosticCode =
   | 'blocked-network'
   | 'unsupported-api'
+  // A script gave a field a value it can't hold, such as an option its dropdown doesn't have.
+  // The field keeps the one it has.
   | 'invalid-field-value'
+  // A script wrote to a field the session may not fill in, or one a signature locked. Only that
+  // write is left out: what the user typed, and the rest the script did, is written.
+  | 'field-write-refused'
   // A script failed and was degraded to a warning. Boot errors must never
   // disable interactive filling, and a K/V/C/F exception must never destroy
   // the user's input (only an explicit `event.rc = false` rejects).
@@ -236,7 +261,15 @@ export type ScriptDiagnosticCode =
   // request without `doc.print` authority) — observable, never silent.
   | 'ui-effect-suppressed';
 
-export interface ScriptDiagnostic {
+/** What of the form a report is about. Absent when it is about none of its fields. */
+export interface ScriptOfField {
+  /** The field: the one whose script it is, or the one a script wrote to. */
+  field?: FormFieldRef;
+  /** Which of the field's own scripts, when it is about one of them. */
+  script?: FieldScriptEvent;
+}
+
+export interface ScriptDiagnostic extends ScriptOfField {
   code: ScriptDiagnosticCode;
   message: string;
 }
@@ -260,7 +293,11 @@ export interface ScriptSandbox {
 
 export type ScriptSandboxFactory = () => Promise<ScriptSandbox>;
 
-export interface ScriptExecutionError {
+/**
+ * Why a script didn't run to its end: it threw (`'exception'`), it ran into a limit
+ * (`'budget'`), or what it left can't be read (`'invalid-output'`).
+ */
+export interface ScriptExecutionError extends ScriptOfField {
   kind: 'exception' | 'budget' | 'invalid-output';
   message: string;
   stack?: string;
@@ -289,16 +326,25 @@ export interface ScriptOutput {
   error?: ScriptExecutionError;
 }
 
+/** What the document's scripts may use. They run while the page waits, so a limit ends a hang. */
 export interface ScriptBudget {
+  /**
+   * The longest one script may run, in milliseconds. All the scripts that one change to the
+   * form sets off may take twice that together.
+   */
   maxExecutionMs: number;
   maxMemoryBytes: number;
   maxStackBytes: number;
+  /**
+   * How much a script may ask of the viewer: messages, prints, submits. What it changes in
+   * fields and annotations doesn't count, since the document bounds that.
+   */
   maxEffects: number;
   maxOutputBytes: number;
 }
 
 export const DEFAULT_SCRIPT_BUDGET: Readonly<ScriptBudget> = Object.freeze({
-  maxExecutionMs: 50,
+  maxExecutionMs: 1000,
   maxMemoryBytes: 16 * 1024 * 1024,
   maxStackBytes: 512 * 1024,
   maxEffects: 256,
@@ -372,12 +418,12 @@ export interface AcroJsVmGlobal {
   ): DateParts | null;
   __acrojsBoot(
     sources: string[],
-    input: ScriptInput,
+    input: ScriptVmInput,
     budget?: Pick<ScriptBudget, 'maxEffects'>,
   ): ScriptOutput;
   __acrojsRun(
     source: string,
-    input: ScriptInput,
+    input: ScriptVmInput,
     budget?: Pick<ScriptBudget, 'maxEffects'>,
   ): ScriptOutput;
 }

@@ -107,6 +107,8 @@ export type StagedChange =
       readonly ops: readonly ChangeOp[];
       /** What undoing it looks like, as ops the views can predict. Drawing only; never sent. */
       readonly undo?: readonly PredictedOp[];
+      /** Consecutive changes with the same key are one step of the history (`HoldOptions.merge`). */
+      readonly merge?: string;
       /** `false`: not a step of the history, such as a recalculation another session caused. */
       readonly history?: false;
     }
@@ -146,8 +148,8 @@ export interface PendingChange {
   /** For an undo: the `opId` of the change it undoes. `null` for every other change. */
   readonly undoOf: string | null;
   /**
-   * A held change's `merge` key: consecutive changes with the same key are one step of the
-   * history (the pauses of one typing session). `null` for every other change.
+   * Its `merge` key, when it was staged or held with one: consecutive changes with the same key
+   * are one step of the history (the pauses of one typing session).
    */
   readonly merge: string | null;
   /**
@@ -530,6 +532,7 @@ export function createDocumentChanges(options: {
                 label: change.label,
                 ops: change.ops,
                 undoOf: null,
+                merge: change.merge,
                 shows: change.ops,
                 undo: change.undo ?? [],
                 history: change.history !== false,

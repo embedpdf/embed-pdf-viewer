@@ -1,6 +1,6 @@
 ---
 title: Actions & scripts
-description: "Decide what a PDF may do by itself: links, buttons, form calculations, JavaScript, opening websites and printing."
+description: 'Decide what a PDF may do by itself: links, buttons, form calculations, JavaScript, opening websites and printing.'
 ---
 
 # Actions & scripts
@@ -14,25 +14,25 @@ rules you choose.<Fw only={['react', 'vue', 'svelte']}> Register it:</Fw><Fw onl
 Websites then open in a new tab, a script's message shows in the browser's alert, and a document
 opens on the page its author chose. You can change each one, or turn it off:
 
-| What the viewer does               | Your own way                                             | Off                                       |
-| :--------------------------------- | :------------------------------------------------------- | :---------------------------------------- |
-| Opens a website in a new tab       | [`openUri`](../viewing/links#open-websites-your-own-way) | An `openUri` that does nothing            |
-| Shows a script's message           | [`alert`](#show-messages-your-own-way)                   | An `alert` that does nothing              |
-| Runs the document's opening actions | [Go to a page yourself](#when-opening-actions-run)       | The setting `openSequence: 'off'`         |
+| What the viewer does                | Your own way                                             | Off                               |
+| :---------------------------------- | :------------------------------------------------------- | :-------------------------------- |
+| Opens a website in a new tab        | [`openUri`](../viewing/links#open-websites-your-own-way) | An `openUri` that does nothing    |
+| Shows a script's message            | [`alert`](#show-messages-your-own-way)                   | An `alert` that does nothing      |
+| Runs the document's opening actions | [Go to a page yourself](#when-opening-actions-run)       | The setting `openSequence: 'off'` |
 
 ## What runs
 
-| Action                             | By default                                                        |
-| :--------------------------------- | :---------------------------------------------------------------- |
-| Go to a page or a destination      | Runs                                                              |
-| A viewer action, such as next page | Runs                                                              |
-| Show or hide a form field          | Runs                                                              |
-| Reset a form                       | Runs                                                              |
-| Open a website                     | Opens in a new tab, or your own way, when the user clicked; reported otherwise |
-| Print                              | Prints the document when the user clicked; never on its own       |
+| Action                             | By default                                                                                     |
+| :--------------------------------- | :--------------------------------------------------------------------------------------------- |
+| Go to a page or a destination      | Runs                                                                                           |
+| A viewer action, such as next page | Runs                                                                                           |
+| Show or hide a form field          | Runs                                                                                           |
+| Reset a form                       | Runs                                                                                           |
+| Open a website                     | Opens in a new tab, or your own way, when the user clicked; reported otherwise                 |
+| Print                              | Prints the document when the user clicked; never on its own                                    |
 | Show a message                     | Shows in the browser's alert, or your own way, when the user did something; reported otherwise |
-| Submit a form                      | Gives your app the answers when the user clicked; never on its own |
-| JavaScript                         | Off, until you turn it on                                         |
+| Submit a form                      | Gives your app the answers when the user clicked; never on its own                             |
+| JavaScript                         | Off, until you turn it on                                                                      |
 
 A script that asks for one of these gets the same answer as an action. You can
 [change the rules](#change-the-rules). Actions that start a program, open another file on the user's computer, play media or import data
@@ -107,25 +107,25 @@ actionsPlugin({
 });
 ```
 
-| Rule       | Means                                                    |
-| :--------- | :------------------------------------------------------- |
-| `'allow'`  | It happens                                               |
+| Rule       | Means                                                                                                                                         |
+| :--------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'allow'`  | It happens                                                                                                                                    |
 | `'report'` | It doesn't happen, and <Fw only={['react', 'vue', 'svelte']}>`onDiagnosticReported`</Fw><Fw only="angular">`diagnosticReported$`</Fw> says so |
-| `'block'`  | It doesn't happen                                        |
+| `'block'`  | It doesn't happen                                                                                                                             |
 
 What you leave out keeps its default:
 
-| Rule for      | Decides about                                                       | `user`    | `hover`    | `lifecycle` |
-| :------------ | :------------------------------------------------------------------ | :-------- | :--------- | :---------- |
-| `goto`        | Going to a page or a destination                                    | `'allow'` | `'allow'`  | `'allow'`   |
-| `named`       | The next, previous, first and last page                             | `'allow'` | `'allow'`  | `'allow'`   |
-| `uri`         | Opening a website                                                   | `'allow'` | `'report'` | `'report'`  |
-| `print`       | Printing the document                                               | `'allow'` | `'block'`  | `'block'`   |
-| `submit-form` | Giving your app the answers of a [form submit](#submit-a-form)      | `'allow'` | `'block'`  | `'block'`   |
-| `alert`       | Showing a script's [message](#show-messages-your-own-way)           | `'allow'` | `'allow'`  | `'report'`  |
-| `hide`        | Showing or hiding a form field or an annotation                     | `'allow'` | `'allow'`  | `'allow'`   |
-| `reset-form`  | Resetting a form                                                    | `'allow'` | `'allow'`  | `'allow'`   |
-| `javascript`  | Running a script, once [JavaScript is on](#turn-on-javascript)      | `'allow'` | `'allow'`  | `'allow'`   |
+| Rule for      | Decides about                                                  | `user`    | `hover`    | `lifecycle` |
+| :------------ | :------------------------------------------------------------- | :-------- | :--------- | :---------- |
+| `goto`        | Going to a page or a destination                               | `'allow'` | `'allow'`  | `'allow'`   |
+| `named`       | The next, previous, first and last page                        | `'allow'` | `'allow'`  | `'allow'`   |
+| `uri`         | Opening a website                                              | `'allow'` | `'report'` | `'report'`  |
+| `print`       | Printing the document                                          | `'allow'` | `'block'`  | `'block'`   |
+| `submit-form` | Giving your app the answers of a [form submit](#submit-a-form) | `'allow'` | `'block'`  | `'block'`   |
+| `alert`       | Showing a script's [message](#show-messages-your-own-way)      | `'allow'` | `'allow'`  | `'report'`  |
+| `hide`        | Showing or hiding a form field or an annotation                | `'allow'` | `'allow'`  | `'allow'`   |
+| `reset-form`  | Resetting a form                                               | `'allow'` | `'allow'`  | `'allow'`   |
+| `javascript`  | Running a script, once [JavaScript is on](#turn-on-javascript) | `'allow'` | `'allow'`  | `'allow'`   |
 
 **A script follows the same rules.** When it prints, submits the form, shows a message or goes to a
 page, the rule for that decides, as it does for a button. What a script changes in the document
@@ -169,21 +169,21 @@ await actions.executeNamed('NextPage');
 
 Everything `useActions()` gives you.
 
-| Method                                                       | What it does                                                                                                                                  |
-| :----------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
-| `executeNamed(name, context?)`                               | Runs a viewer action by its name, such as `'NextPage'`, as if the user clicked it. [Run an action from code](#run-an-action-from-code)         |
-| `execute(tree, context)`                                     | Runs actions you already have, such as a tree from `readActionTree()`, under the rules. Resolves `{ status, nodes, diagnostics }`: an action that fails is reported there, not thrown. |
-| `dispatch(trigger)`                                          | Reports that something happened, such as a click on a link or a page opening, and runs the actions behind it. The viewer does this for its own clicks and pages. Never rejects: problems come back in the result. |
-| `readActionTree(source)`                                      | Reads the actions behind a link or button, a form field, a page, the document or an outline item, without running them. Resolves `null` when there are none. |
-| `isScriptingEnabled()`                                       | Whether this document's JavaScript runs: it's turned on and the script engine started. [Turn on JavaScript](#turn-on-javascript)               |
-| `setUiAdapter(adapter)`                                      | Deprecated, and so is <Fw only={['react', 'vue', 'svelte']}>`useActionsUiAdapter()`</Fw><Fw only="angular">`withActionsUi()`</Fw>: give the viewer an [`openUri`](../viewing/links#open-websites-your-own-way) and an [`alert`](#show-messages-your-own-way). Goes in 4.0. |
-| `setSubmitHandler(handler)`                                  | Deprecated: listen to the form plugin's <Fw only={['react', 'vue', 'svelte']}>`onSubmitted`</Fw><Fw only="angular">`submitted$`</Fw>. Goes in 4.0. [Submit a form](../forms#submit-a-form) |
-| `registerExecutor(type, executor)`                           | Runs one kind of action, such as `'goto'`, with your own code in place of the built-in one. Returns a function that removes it.               |
-| `runDocumentVerb(verb, operation)`                           | Runs your own save (`'save'`) or print (`'print'`) between the document's before and after actions, and resolves with what `operation` returns. `download()` and `print()` do this by themselves. |
-| `prepareClose()`                                             | Runs the document's closing actions. Call it before `documents.close()`, which skips them.                                                    |
-| `getSettings()`, `updateSettings(changes)`, `resetSettings()` | Read the settings, change the rules while the app runs, and go back to what you registered. [Settings](#settings)                            |
-| `canExecute(tree, context)`, `canExecuteNamed(name)`         | Whether the rules would run these actions, or this viewer action. [Change the rules](#change-the-rules)                                        |
-| `canDispatch(trigger)`                                       | Whether that kind of trigger is turned on in the `triggers` setting. [Settings](#settings)                                                    |
+| Method                                                        | What it does                                                                                                                                                                                                                                                               |
+| :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `executeNamed(name, context?)`                                | Runs a viewer action by its name, such as `'NextPage'`, as if the user clicked it. [Run an action from code](#run-an-action-from-code)                                                                                                                                     |
+| `execute(tree, context)`                                      | Runs actions you already have, such as a tree from `readActionTree()`, under the rules. Resolves `{ status, nodes, diagnostics }`: an action that fails is reported there, not thrown.                                                                                     |
+| `dispatch(trigger)`                                           | Reports that something happened, such as a click on a link or a page opening, and runs the actions behind it. The viewer does this for its own clicks and pages. Never rejects: problems come back in the result.                                                          |
+| `readActionTree(source)`                                      | Reads the actions behind a link or button, a form field, a page, the document or an outline item, without running them. Resolves `null` when there are none.                                                                                                               |
+| `isScriptingEnabled()`                                        | Whether this document's JavaScript runs: it's turned on and the script engine started. [Turn on JavaScript](#turn-on-javascript)                                                                                                                                           |
+| `setUiAdapter(adapter)`                                       | Deprecated, and so is <Fw only={['react', 'vue', 'svelte']}>`useActionsUiAdapter()`</Fw><Fw only="angular">`withActionsUi()`</Fw>: give the viewer an [`openUri`](../viewing/links#open-websites-your-own-way) and an [`alert`](#show-messages-your-own-way). Goes in 4.0. |
+| `setSubmitHandler(handler)`                                   | Deprecated: listen to the form plugin's <Fw only={['react', 'vue', 'svelte']}>`onSubmitted`</Fw><Fw only="angular">`submitted$`</Fw>. Goes in 4.0. [Submit a form](../forms#submit-a-form)                                                                                 |
+| `registerExecutor(type, executor)`                            | Runs one kind of action, such as `'goto'`, with your own code in place of the built-in one. Returns a function that removes it.                                                                                                                                            |
+| `runDocumentVerb(verb, operation)`                            | Runs your own save (`'save'`) or print (`'print'`) between the document's before and after actions, and resolves with what `operation` returns. `download()` and `print()` do this by themselves.                                                                          |
+| `prepareClose()`                                              | Runs the document's closing actions. Call it before `documents.close()`, which skips them.                                                                                                                                                                                 |
+| `getSettings()`, `updateSettings(changes)`, `resetSettings()` | Read the settings, change the rules while the app runs, and go back to what you registered. [Settings](#settings)                                                                                                                                                          |
+| `canExecute(tree, context)`, `canExecuteNamed(name)`          | Whether the rules would run these actions, or this viewer action. [Change the rules](#change-the-rules)                                                                                                                                                                    |
+| `canDispatch(trigger)`                                        | Whether that kind of trigger is turned on in the `triggers` setting. [Settings](#settings)                                                                                                                                                                                 |
 
 `context` is `{ origin, source, event }`: why the actions run (`'user'`, `'hover'` or `'lifecycle'`, as
 in [Change the rules](#change-the-rules)), what started them, and which event it was. `executeNamed()`
@@ -196,26 +196,26 @@ Set them when you register the plugin, and change them while the app runs with
 `actions.updateSettings({ … })`; `actions.resetSettings()` goes back to what you registered, and
 `useActionsSettings()` gives you the current settings.
 
-| Setting               | What it does                                                   | Default           |
-| :-------------------- | :------------------------------------------------------------- | :---------------- |
-| `javascript.enabled`  | Run the document's JavaScript. A change applies to documents opened after it, since a document's script engine starts when it opens | `false` |
-| `javascript.identity` | Who scripts think the user is, on top of the document's user   | the document's user |
-| `policy`              | The rules above, per kind of action and per origin             | as in the table   |
-| `triggers`            | Run actions of the `document`, its `page`s, or `annotation`s   | all `true`        |
-| `openSequence`        | When the document's opening actions run: `'auto'` (once its first page shows), `'headless'` (as the document opens, for an app without a Stage), `'off'`. A change applies to documents whose opening actions haven't run yet. [When opening actions run](#when-opening-actions-run) | `'auto'` |
+| Setting               | What it does                                                                                                                                                                                                                                                                         | Default             |
+| :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------ |
+| `javascript.enabled`  | Run the document's JavaScript. A change applies to documents opened after it, since a document's script engine starts when it opens                                                                                                                                                  | `false`             |
+| `javascript.identity` | Who scripts think the user is, on top of the document's user                                                                                                                                                                                                                         | the document's user |
+| `policy`              | The rules above, per kind of action and per origin                                                                                                                                                                                                                                   | as in the table     |
+| `triggers`            | Run actions of the `document`, its `page`s, or `annotation`s                                                                                                                                                                                                                         | all `true`          |
+| `openSequence`        | When the document's opening actions run: `'auto'` (once its first page shows), `'headless'` (as the document opens, for an app without a Stage), `'off'`. A change applies to documents whose opening actions haven't run yet. [When opening actions run](#when-opening-actions-run) | `'auto'`            |
 
 ## Events
 
 <Snippet name="documents/action-diagnostics" />
 
-| Event                        | Fires when                                                                 | Carries                     |
-| :--------------------------- | :------------------------------------------------------------------------- | :-------------------------- |
-| `onExecuted`                 | Actions ran, whatever started them                                         | `tree`, `result`, `source`  |
-| `onDiagnosticReported`       | An action was blocked, reported or couldn't run                            | `code`, `action`, `source`  |
-| `onScriptFailed`             | A script threw an error                                                    | `error`, `source`           |
-| `onScriptDiagnosticReported` | A script was stopped from doing something, such as reaching the network, or used something the viewer doesn't support | `code`, `message` |
-| `onOpenSequenceCompleted`    | The document's opening actions ran                                         | `result`                    |
-| `onSettingsChanged`          | A setting changed                                                          | `settings`, `changedKeys`   |
+| Event                        | Fires when                                                                                                                                                                               | Carries                              |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------- |
+| `onExecuted`                 | Actions ran, whatever started them                                                                                                                                                       | `tree`, `result`, `source`           |
+| `onDiagnosticReported`       | An action was blocked, reported or couldn't run                                                                                                                                          | `code`, `action`, `source`           |
+| `onScriptFailed`             | A script threw an error                                                                                                                                                                  | `error`, `source`                    |
+| `onScriptDiagnosticReported` | A script was stopped from doing something, such as reaching the network, or used something the viewer doesn't support; or a field's script broke, or wrote to a field that can't take it | `code`, `message`, `field`, `script` |
+| `onOpenSequenceCompleted`    | The document's opening actions ran                                                                                                                                                       | `result`                             |
+| `onSettingsChanged`          | A setting changed                                                                                                                                                                        | `settings`, `changedKeys`            |
 
 ## Permissions
 

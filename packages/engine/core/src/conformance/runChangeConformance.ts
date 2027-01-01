@@ -74,6 +74,20 @@ export const NAMES_FIXTURE_PDF = pdfOf([
     'stream\n1 0 0 RG 0 0 60 60 re S\nendstream',
 ]);
 
+/**
+ * A text field with two widgets, and nothing that says which font draws it but the first
+ * widget's own default appearance: the second can't be drawn.
+ */
+const UNDRAWABLE_FIELD_PDF = pdfOf([
+  '<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R 6 0 R] >>',
+  '<< /FT /Tx /T (amount) /Kids [5 0 R 6 0 R] >>',
+  '<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [20 20 120 40] /F 4 /P 3 0 R ' +
+    '/DA (/Helv 12 Tf 0 g) >>',
+  '<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [20 60 120 80] /F 4 /P 3 0 R >>',
+]);
+
 /** A one-page PDF to draw into a signature field. */
 const SIGNATURE_ARTWORK_PDF = pdfOf([
   '<< /Type /Catalog /Pages 2 0 R >>',
@@ -1324,6 +1338,34 @@ export function runChangeConformance(
         appliedOfType(restored, 'forms.setDisplay');
         expect((await doc.forms.list()).widgets).toEqual(before);
       });
+    });
+
+    test('a field that can not be drawn takes a value and the text it shows, and gives both back', async () => {
+      await withDocument(async (doc) => {
+        const field = { kind: 'fqn', name: 'amount' } as const;
+        const valueOf = async () => {
+          const read = await doc.forms.get(field);
+          return read.kind === 'text' ? read.value : null;
+        };
+        const before = await valueOf();
+        const filled = await doc.apply({
+          ops: [
+            { type: 'forms.setValue', field, value: { value: '10' } },
+            { type: 'forms.setAppearanceText', field, text: '10.00' },
+          ],
+        });
+        appliedOfType(filled, 'forms.setValue');
+        appliedOfType(filled, 'forms.setAppearanceText');
+        expect(await valueOf()).toBe('10');
+        // The text alone: the widget it could draw has another look, which its undo takes back.
+        const shown = await doc.apply({
+          ops: [{ type: 'forms.setAppearanceText', field, text: 'ten' }],
+        });
+        expect(shown.meta.undoable).toBe(true);
+        appliedOfType(await doc.apply({ undoOf: shown.meta.opId }), 'forms.setAppearanceText');
+        appliedOfType(await doc.apply({ undoOf: filled.meta.opId }), 'forms.setValue');
+        expect(await valueOf()).toBe(before);
+      }, UNDRAWABLE_FIELD_PDF);
     });
 
     test('the undo of a popup delete is skipped when its note changed since: nothing is written', async () => {

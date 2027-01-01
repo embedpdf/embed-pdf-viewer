@@ -15,13 +15,19 @@ import {
   type FormScriptingController,
   type FormScripts,
 } from '../scripting/controller';
+import { refusalOf } from '../scripting/refusal';
 import type { FormContext } from './context';
+import type { FillRights } from './fill-rights';
 import type { FormSiblings } from './siblings';
 
 /** The user, or the app's code for them. */
 export const THE_USER: StartedBy = { origin: 'user' };
 
-export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
+export function createScriptingSeam(
+  ctx: FormContext,
+  siblings: FormSiblings,
+  rights: Pick<FillRights, 'mayFill'>,
+) {
   // The pipeline over the actions plugin's realm, made the first time one is there.
   let pipeline: FormScriptingController | null = null;
   const pipelineOf = (): FormScriptingController | null => {
@@ -32,6 +38,7 @@ export function createScriptingSeam(ctx: FormContext, siblings: FormSiblings) {
       document: () => ctx.document(),
       transaction: realm.transaction.bind(realm),
       budget: realm.budget,
+      refusal: (form, field, effect) => refusalOf(form, field, effect, rights.mayFill),
     });
     ctx.cleanup(() => made.destroy());
     pipeline = made;

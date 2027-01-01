@@ -421,6 +421,23 @@ describe('changes on the cloud engine', () => {
     }
   });
 
+  test('a change may hold as many ops as the document says, and not one more', async () => {
+    const doc = await openFresh();
+    try {
+      const { page } = await landmarks(doc);
+      const ops = (count: number): ChangeOp[] =>
+        Array.from({ length: count }, () => ({ type: 'pages.rotate', pages: [page], rotation: 0 }));
+      expect(doc.maxChangeOps).toBe(512);
+      const applied = await doc.apply({ ops: ops(doc.maxChangeOps!) });
+      expect(applied.items).toHaveLength(512);
+      await expect(doc.apply({ ops: ops(doc.maxChangeOps! + 1) })).rejects.toMatchObject({
+        code: 'PayloadTooLarge',
+      });
+    } finally {
+      await doc.close();
+    }
+  });
+
   test('gate C2: at +500 ms, ten actions in a burst, each undone, one request at a time, back to the start', async () => {
     const recording = recordingFetch(500);
     const doc = await openFresh(recording.fetchFn);

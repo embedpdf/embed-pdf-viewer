@@ -27,7 +27,9 @@ import {
   type ScriptWorldInput,
 } from '@embedpdf/core-acrojs';
 import type {
+  FieldScriptEvent,
   FormEffect,
+  FormField,
   FormFieldRef,
   FormFieldValue,
   FormSnapshot,
@@ -39,16 +41,16 @@ import { shownTextOf } from '../model';
 import {
   applyEffects,
   canonicalEffects,
-  cloneFields,
   cloneValue,
-  fieldByRef,
+  fieldFinder,
+  formValueFromScriptValue,
+  overlayOf,
   refKey,
-  sameRef,
+  sameValue,
   scriptValueFromFormValue,
-  snapshotField,
-  type Overlay,
+  type FieldEffect,
 } from './overlay';
-import { pageNumberFor, scriptError, utf8Length } from './results';
+import { messageOf, pageNumberFor, scriptError, utf8Length } from './results';
 
 /**
  * The controller never owns a realm. It rides a realm port — this document's
@@ -65,14 +67,25 @@ export interface FormScriptingControllerOptions {
   /** The transaction aggregate (output bytes, wall-clock across passes);
    *  the realm owner hands over the same budget its runs enforce. */
   budget?: ScriptBudget;
+  /**
+   * Why `field` of `form` can't take what a script writes to it, or `null` when it can. Such a
+   * write is left out and reported, and the rest of what the scripts did goes on without it: a
+   * change is written whole or not at all, and a script's author can't know who may fill in
+   * which field. Every write is taken when left out.
+   */
+  refusal?(form: FormSnapshot, field: FormField, effect: FieldEffect): WriteRefusal | null;
 }
+
+/** Why a field can't take a script's write, as the diagnostic that reports it says it. */
+export type WriteRefusal = Pick<ScriptDiagnostic, 'code' | 'message'>;
 
 /** What the form's scripts made of one write, before anything is written. */
 export interface FormScriptResult {
   /**
    * `accepted`: write `effects`. `rejected`: a keystroke or validate script refused the value,
-   * so only `bootEffects` are written. `failed`: the transaction broke (a budget, a script that
-   * couldn't run), so nothing is.
+   * so only `bootEffects` are written. `failed`: there is nothing to write (the field is gone or
+   * doesn't take such a value, or a widget's own action broke). A field's script that breaks
+   * fails nothing: the value is accepted without what that script would have made of it.
    */
   readonly status: 'accepted' | 'rejected' | 'failed';
   /** What the scripts changed in the form, in the order to write it (`formEffectOps`). */
@@ -81,6 +94,7 @@ export interface FormScriptResult {
   readonly bootEffects: FormEffect[];
   readonly uiEffects: FormUiEffect[];
   readonly diagnostics: ScriptDiagnostic[];
+  /** Why it failed; of an accepted value, the first field script that ran into a limit. */
   readonly error?: ScriptExecutionError;
 }
 
@@ -122,9 +136,21 @@ export interface FormScripts {
 /** What one script run gave, or why it gave nothing. */
 type Pass = { output?: ScriptOutput; error?: ScriptExecutionError };
 
+/** How many times one script's longest run a transaction's scripts may take together. */
+const LONGEST_RUNS = 2;
+
+/** What a broken script of a field is called, and what its field goes on with. */
+const BROKEN_SCRIPT: Readonly<Record<FieldScriptEvent, { name: string; kept: string }>> = {
+  keystroke: { name: 'Keystroke', kept: 'kept the typed value' },
+  validate: { name: 'Validate', kept: 'accepted the value' },
+  calculate: { name: 'Calculate', kept: 'field left unchanged' },
+  format: { name: 'Format', kept: 'kept the raw value' },
+};
+
 /**
- * The script runs of one field's transaction: each takes what is left of the transaction's time,
- * and what they asked of the UI and reported is gathered, against the transaction's output limit.
+ * The script runs of one field's transaction. Each has its own longest time, and all of them
+ * twice that, so a script that hangs leaves time for the others. What they asked of the UI and
+ * reported is gathered; a run that goes over one of the transaction's limits gives nothing.
  */
 function passesOf(txn: ScriptTransaction, budget: ScriptBudget) {
   const uiEffects: FormUiEffect[] = [];
@@ -136,37 +162,42 @@ function passesOf(txn: ScriptTransaction, budget: ScriptBudget) {
     output: ScriptOutput,
     phase: FormUiEffect['phase'],
   ): ScriptExecutionError | null => {
-    aggregateOutputSize += utf8Length(JSON.stringify(output));
+    diagnostics.push(...output.diagnostics);
+    const outputSize = utf8Length(JSON.stringify(output));
+    if (aggregateOutputSize + outputSize > budget.maxOutputBytes) {
+      return {
+        kind: 'budget',
+        message: `the scripts of one change gave more than ${budget.maxOutputBytes} bytes`,
+      };
+    }
+    if (uiEffects.length + output.uiEffects.length > budget.maxEffects) {
+      return {
+        kind: 'budget',
+        message: `the scripts of one change asked for more than ${budget.maxEffects} effects`,
+      };
+    }
+    aggregateOutputSize += outputSize;
     // Tag every UI request with who asked — embedders suppress boot-phase
     // nags (Adobe's version-check alert) but show user-phase validation.
     uiEffects.push(...output.uiEffects.map((effect) => ({ ...effect, phase })));
-    diagnostics.push(...output.diagnostics);
-    if (aggregateOutputSize > budget.maxOutputBytes) {
-      return {
-        kind: 'budget',
-        message: `Form script transaction output exceeded ${budget.maxOutputBytes} bytes`,
-      };
-    }
     return output.error ?? null;
   };
-  const remainingBudget = (): ScriptBudget | null => {
-    const remaining = budget.maxExecutionMs - executionMs;
-    return remaining <= 0 ? null : { ...budget, maxExecutionMs: remaining };
-  };
   const run = async (source: string, input: ScriptWorldInput): Promise<Pass> => {
-    const remaining = remainingBudget();
-    if (!remaining) {
-      return { error: { kind: 'budget', message: 'Form script transaction timed out' } };
+    const left = budget.maxExecutionMs * LONGEST_RUNS - executionMs;
+    if (left <= 0) {
+      return { error: { kind: 'budget', message: 'the scripts before it took all the time' } };
     }
+    const startedAt = Date.now();
     let output: ScriptOutput;
     try {
-      const startedAt = Date.now();
-      output = await txn.run(source, input, remaining);
-      executionMs += Date.now() - startedAt;
+      output = await txn.run(source, input, {
+        ...budget,
+        maxExecutionMs: Math.min(budget.maxExecutionMs, left),
+      });
     } catch (error) {
-      return {
-        error: scriptError(error instanceof Error ? error.message : String(error)),
-      };
+      return { error: scriptError(messageOf(error)) };
+    } finally {
+      executionMs += Date.now() - startedAt;
     }
     const error = consume(output, 'user');
     return error ? { error } : { output };
@@ -258,33 +289,25 @@ export class FormScriptingController {
     proposed?: FormFieldValue,
     activation?: PdfActionTree<unknown>,
   ): Promise<FormScriptResult> {
+    const find = fieldFinder(snapshot);
     // Recalculate's anchor resolves here (first live /CO field, else the
     // first field); a zero-field document is an honest no-op.
     const asked =
       refInput ??
-      snapshot.calculationOrder.find(
-        (candidate): candidate is FormFieldRef =>
-          candidate !== null && snapshotField(snapshot, candidate) !== undefined,
-      ) ??
+      snapshot.calculationOrder.find((candidate) => find(candidate) !== undefined) ??
       snapshot.fields[0]?.ref;
     if (!asked) {
       return { status: 'accepted', effects: [], bootEffects: [], uiEffects: [], diagnostics: [] };
     }
-    const target = snapshotField(snapshot, asked);
+    const target = find(asked);
     if (!target) {
       return this.failed([], [], scriptError(`Form field '${refKey(asked)}' no longer exists`));
     }
     // The scripts know the field by its own ref, whichever ref asked for it.
     const ref = target.ref;
 
-    const original = scriptFieldsFromSnapshot(snapshot, this.options.document()?.pages);
-    const overlay: Overlay = {
-      original,
-      fields: cloneFields(original),
-      resetKeys: new Set(),
-      appearances: new Map(),
-    };
-    const targetInput = fieldByRef(overlay.fields, ref);
+    const overlay = overlayOf(scriptFieldsFromSnapshot(snapshot, this.options.document()?.pages));
+    const targetInput = overlay.byKey.get(refKey(ref));
     if (!targetInput) {
       return this.failed([], [], scriptError(`Form field '${refKey(ref)}' has no script view`));
     }
@@ -295,11 +318,7 @@ export class FormScriptingController {
       try {
         proposedValue = scriptValueFromFormValue(targetInput, proposed);
       } catch (error) {
-        return this.failed(
-          [],
-          [],
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
+        return this.failed([], [], scriptError(messageOf(error)));
       }
     }
 
@@ -318,6 +337,19 @@ export class FormScriptingController {
       event,
     });
 
+    const refusals = new Set<string>();
+    /** Whether the form can't take a script's write to a field: reported, once for each reason. */
+    const refused = (fieldRef: FormFieldRef, effect: FieldEffect): boolean => {
+      const field = find(fieldRef);
+      const refusal = field && this.options.refusal?.(snapshot, field, effect);
+      if (!refusal) return false;
+      const key = `${refKey(field.ref)} ${refusal.message}`;
+      if (!refusals.has(key)) diagnostics.push({ ...refusal, field: field.ref });
+      refusals.add(key);
+      return true;
+    };
+    const take = (effects: FormEffect[]): void => applyEffects(overlay, effects, refused);
+
     {
       // Boot runs once per realm (host-owned latch) and can only ever
       // degrade, never brick — a failure surfaces a diagnostic and this
@@ -328,12 +360,12 @@ export class FormScriptingController {
       } catch (error) {
         diagnostics.push({
           code: 'script-error',
-          message: `Document boot script failed (continuing without it): ${error instanceof Error ? error.message : String(error)}`,
+          message: `Document boot script failed (continuing without it): ${messageOf(error)}`,
         });
       }
       if (boot) {
         const bootError = consume(boot, 'boot');
-        if (!bootError) applyEffects(overlay, boot.formEffects);
+        if (!bootError) take(boot.formEffects);
         else {
           diagnostics.push({
             code: 'script-error',
@@ -350,11 +382,7 @@ export class FormScriptingController {
       try {
         program = javaScriptProgramFromActionTree(activation);
       } catch (error) {
-        return this.failed(
-          uiEffects,
-          diagnostics,
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
+        return this.failed(uiEffects, diagnostics, scriptError(messageOf(error)));
       }
       if (program) {
         const activated = await run(
@@ -367,248 +395,179 @@ export class FormScriptingController {
           }),
         );
         if (activated.error) return this.failed(uiEffects, diagnostics, activated.error);
-        applyEffects(overlay, activated.output!.formEffects);
+        take(activated.output!.formEffects);
       }
+      return {
+        status: 'accepted',
+        effects: canonicalEffects(overlay),
+        bootEffects,
+        uiEffects,
+        diagnostics,
+      };
     }
 
-    if (!activation && hasProposedValue && target.actions?.keystroke && target.kind === 'text') {
-      let program: string;
+    let limitHit: ScriptExecutionError | undefined;
+    const overLimit = new Set<PdfActionTree<unknown>>();
+    /**
+     * Run one of a field's scripts. `null` when the field has none, and when it broke, which is
+     * reported: only `event.rc = false` refuses a value, so a broken script costs neither the
+     * value nor the scripts after it. One that ran into a limit isn't run again in this change.
+     */
+    const runFieldScript = async (
+      field: FormField,
+      script: FieldScriptEvent,
+      event: ScriptWorldInput['event'],
+    ): Promise<ScriptOutput | null> => {
+      const tree = field.actions?.[script];
+      if (!tree || overLimit.has(tree)) return null;
+      let broken: ScriptExecutionError;
       try {
-        program = javaScriptProgramFromActionTree(target.actions.keystroke);
+        const program = javaScriptProgramFromActionTree(tree);
+        if (!program) return null;
+        const pass = await run(program, world(overlay.fields, event));
+        if (pass.output) return pass.output;
+        broken = pass.error!;
       } catch (error) {
-        return this.failed(
-          uiEffects,
-          diagnostics,
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
+        broken = scriptError(messageOf(error));
       }
-      if (program) {
-        // Acrobat fires per-typing keystroke events plus one final commit
-        // event. This pipeline compresses typing into one paste-shaped
-        // replacement (Acrobat's own paste contract: the whole string rides
-        // `event.change`, willCommit=false) so transform/filter scripts run,
-        // then fires the Acrobat-faithful willCommit pass (the full value on
-        // `event.value`, empty `change`) so AF* and commit validators see
-        // what Adobe's library expects.
-        const oldValue = String(targetInput.value ?? '');
-        const typing = await run(
-          program,
-          world(overlay.fields, {
-            kind: 'field-keystroke',
-            target: ref,
-            source: ref,
-            value: oldValue,
-            change: String(proposedValue ?? ''),
-            selStart: 0,
-            selEnd: oldValue.length,
-            willCommit: false,
-          }),
-        );
-        if (typing.error && typing.error.kind !== 'exception') {
-          return this.failed(uiEffects, diagnostics, typing.error);
-        }
-        if (typing.error) {
-          // Fault ladder: an exception is not a rejection. Keep the typed
-          // value, surface a diagnostic, and let the transaction continue.
-          diagnostics.push({
-            code: 'script-error',
-            message: `Keystroke script failed (kept the typed value): ${typing.error.message}`,
-          });
-        } else {
-          if (!typing.output!.event.rc) {
-            return this.rejected(bootEffects, uiEffects, diagnostics);
-          }
-          applyEffects(overlay, typing.output!.formEffects);
-          const event = typing.output!.event;
-          const base = String(event.value ?? '');
-          proposedValue =
-            base.slice(0, event.selStart) +
-            event.change +
-            base.slice(Math.max(event.selStart, event.selEnd));
-        }
-        const commit = await run(
-          program,
-          world(overlay.fields, {
-            kind: 'field-keystroke',
-            target: ref,
-            source: ref,
-            value: proposedValue,
-            change: '',
-            selStart: 0,
-            selEnd: 0,
-            willCommit: true,
-          }),
-        );
-        if (commit.error && commit.error.kind !== 'exception') {
-          return this.failed(uiEffects, diagnostics, commit.error);
-        }
-        if (commit.error) {
-          diagnostics.push({
-            code: 'script-error',
-            message: `Keystroke commit script failed (kept the typed value): ${commit.error.message}`,
-          });
-        } else {
-          if (!commit.output!.event.rc) {
-            return this.rejected(bootEffects, uiEffects, diagnostics);
-          }
-          applyEffects(overlay, commit.output!.formEffects);
-          proposedValue = cloneValue(commit.output!.event.value);
-        }
+      const about = { field: field.ref, script };
+      if (broken.kind !== 'exception') {
+        overLimit.add(tree);
+        limitHit ??= { ...broken, ...about };
       }
-    }
-
-    if (!activation && hasProposedValue) {
-      targetInput.value = cloneValue(proposedValue);
-      overlay.resetKeys.delete(refKey(ref));
-    }
-
-    if (!activation && hasProposedValue && target.actions?.validate) {
-      let program: string;
-      try {
-        program = javaScriptProgramFromActionTree(target.actions.validate);
-      } catch (error) {
-        return this.failed(
-          uiEffects,
-          diagnostics,
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
-      }
-      if (program) {
-        const validation = await run(
-          program,
-          world(overlay.fields, {
-            kind: 'field-validate',
-            target: ref,
-            source: ref,
-            value: proposedValue,
-            willCommit: true,
-          }),
-        );
-        if (validation.error && validation.error.kind !== 'exception') {
-          return this.failed(uiEffects, diagnostics, validation.error);
-        }
-        if (validation.error) {
-          // Fault ladder: a broken validator must not reject the value.
-          diagnostics.push({
-            code: 'script-error',
-            message: `Validate script failed (accepted the value): ${validation.error.message}`,
-          });
-        } else {
-          if (!validation.output!.event.rc) {
-            return this.rejected(bootEffects, uiEffects, diagnostics);
-          }
-          targetInput.value = cloneValue(validation.output!.event.value);
-          applyEffects(overlay, validation.output!.formEffects);
-        }
-      }
-    }
-
-    const formatRefs: FormFieldRef[] = !activation && hasProposedValue ? [ref] : [];
-    for (const calculationRef of activation ? [] : snapshot.calculationOrder) {
-      if (!calculationRef) continue;
-      const calculated = snapshotField(snapshot, calculationRef);
-      const tree = calculated?.actions?.calculate;
-      if (!calculated || !tree) continue;
-      let program: string;
-      try {
-        program = javaScriptProgramFromActionTree(tree);
-      } catch (error) {
-        return this.failed(
-          uiEffects,
-          diagnostics,
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
-      }
-      const calculatedInput = fieldByRef(overlay.fields, calculationRef);
-      if (program && calculatedInput) {
-        const calculation = await run(
-          program,
-          world(overlay.fields, {
-            kind: 'field-calculate',
-            target: calculationRef,
-            ...(hasProposedValue ? { source: ref } : {}),
-            value: calculatedInput.value,
-          }),
-        );
-        if (calculation.error && calculation.error.kind !== 'exception') {
-          return this.failed(uiEffects, diagnostics, calculation.error);
-        }
-        if (calculation.error) {
-          // Fault ladder: this field's calculation is skipped; the /CO chain continues.
-          diagnostics.push({
-            code: 'script-error',
-            message: `Calculate script failed (field left unchanged): ${calculation.error.message}`,
-          });
-        } else {
-          applyEffects(overlay, calculation.output!.formEffects);
-        }
-      }
-      if (!formatRefs.some((candidate) => sameRef(candidate, calculationRef))) {
-        formatRefs.push(calculationRef);
-      }
-    }
-
-    for (const formatRef of formatRefs) {
-      const field = snapshotField(snapshot, formatRef);
-      const tree = field?.actions?.format;
-      const overlayField = fieldByRef(overlay.fields, formatRef);
-      if (!field || !tree || !overlayField) continue;
-      let program: string;
-      try {
-        program = javaScriptProgramFromActionTree(tree);
-      } catch (error) {
-        return this.failed(
-          uiEffects,
-          diagnostics,
-          scriptError(error instanceof Error ? error.message : String(error)),
-        );
-      }
-      if (!program) continue;
-      // A dropdown's format script is given what the dropdown shows, the chosen option's label,
-      // and its field keeps the value the option exports.
-      const shown =
-        field.kind === 'combobox' && typeof overlayField.value === 'string'
-          ? shownTextOf(overlayField.options ?? [], overlayField.value)
-          : overlayField.value;
-      const format = await run(
-        program,
-        world(overlay.fields, {
-          kind: 'field-format',
-          target: formatRef,
-          ...(hasProposedValue ? { source: ref } : {}),
-          value: shown,
-        }),
-      );
-      if (format.error && format.error.kind !== 'exception') {
-        return this.failed(uiEffects, diagnostics, format.error);
-      }
-      if (format.error) {
-        // Fault ladder: formatting is cosmetic — skip it, keep the raw value.
-        diagnostics.push({
-          code: 'script-error',
-          message: `Format script failed (kept the raw value): ${format.error.message}`,
-        });
-        continue;
-      }
-      applyEffects(overlay, format.output!.formEffects);
-    }
-
-    const effects = canonicalEffects(overlay);
-    if (effects.length + uiEffects.length > budget.maxEffects) {
-      return this.failed(uiEffects, diagnostics, {
-        kind: 'budget',
-        message: `Form script transaction exceeded ${budget.maxEffects} effects`,
+      const { name, kept } = BROKEN_SCRIPT[script];
+      diagnostics.push({
+        code: 'script-error',
+        message: `${name} script of '${field.name}' failed (${kept}): ${broken.message}`,
+        ...about,
       });
+      return null;
+    };
+    const changed = hasProposedValue ? { source: ref } : {};
+
+    if (hasProposedValue && target.kind === 'text') {
+      // Acrobat fires per-typing keystroke events plus one final commit
+      // event. This pipeline compresses typing into one paste-shaped
+      // replacement (Acrobat's own paste contract: the whole string rides
+      // `event.change`, willCommit=false) so transform/filter scripts run,
+      // then fires the Acrobat-faithful willCommit pass (the full value on
+      // `event.value`, empty `change`) so AF* and commit validators see
+      // what Adobe's library expects.
+      const oldValue = String(targetInput.value ?? '');
+      const typing = await runFieldScript(target, 'keystroke', {
+        kind: 'field-keystroke',
+        target: ref,
+        source: ref,
+        value: oldValue,
+        change: String(proposedValue ?? ''),
+        selStart: 0,
+        selEnd: oldValue.length,
+        willCommit: false,
+      });
+      if (typing) {
+        const { event, formEffects } = typing;
+        if (!event.rc) return this.rejected(bootEffects, uiEffects, diagnostics);
+        take(formEffects);
+        const base = String(event.value ?? '');
+        proposedValue =
+          base.slice(0, event.selStart) +
+          event.change +
+          base.slice(Math.max(event.selStart, event.selEnd));
+      }
+      const commit = await runFieldScript(target, 'keystroke', {
+        kind: 'field-keystroke',
+        target: ref,
+        source: ref,
+        value: proposedValue,
+        change: '',
+        selStart: 0,
+        selEnd: 0,
+        willCommit: true,
+      });
+      if (commit) {
+        if (!commit.event.rc) return this.rejected(bootEffects, uiEffects, diagnostics);
+        take(commit.formEffects);
+        proposedValue = cloneValue(commit.event.value);
+      }
     }
-    return { status: 'accepted', effects, bootEffects, uiEffects, diagnostics };
+
+    if (hasProposedValue) {
+      const hold = (value: ScriptValue): void => {
+        targetInput.value = cloneValue(value);
+        overlay.resetKeys.delete(refKey(ref));
+      };
+      hold(proposedValue);
+      const validation = await runFieldScript(target, 'validate', {
+        kind: 'field-validate',
+        target: ref,
+        source: ref,
+        value: proposedValue,
+        willCommit: true,
+      });
+      if (validation) {
+        if (!validation.event.rc) return this.rejected(bootEffects, uiEffects, diagnostics);
+        take(validation.formEffects);
+        // Matches Acrobat: the value lands after its validate script ran, whatever that did to
+        // the field itself, such as resetting the whole form.
+        const checked = validation.event.value;
+        const write = formValueFromScriptValue({ ...targetInput, value: checked });
+        const taken =
+          sameValue(checked, proposedValue) ||
+          (write !== null && !refused(ref, { kind: 'setValue', ref, value: write }));
+        hold(taken ? checked : proposedValue);
+      }
+    }
+
+    /** The fields whose text is written anew, each once. */
+    const shown = new Map<string, FormField>(hasProposedValue ? [[refKey(ref), target]] : []);
+    for (const calculationRef of snapshot.calculationOrder) {
+      const calculated = find(calculationRef);
+      const calculatedInput = calculated && overlay.byKey.get(refKey(calculated.ref));
+      if (!calculated?.actions?.calculate || !calculatedInput) continue;
+      const calculation = await runFieldScript(calculated, 'calculate', {
+        kind: 'field-calculate',
+        target: calculated.ref,
+        ...changed,
+        value: calculatedInput.value,
+      });
+      if (calculation) take(calculation.formEffects);
+      shown.set(refKey(calculated.ref), calculated);
+    }
+
+    for (const [key, field] of shown) {
+      const overlayField = overlay.byKey.get(key);
+      if (!overlayField) continue;
+      const format = await runFieldScript(field, 'format', {
+        kind: 'field-format',
+        target: field.ref,
+        ...changed,
+        // A dropdown's format script is given what the dropdown shows, the chosen option's
+        // label, and its field keeps the value the option exports.
+        value:
+          field.kind === 'combobox' && typeof overlayField.value === 'string'
+            ? shownTextOf(overlayField.options ?? [], overlayField.value)
+            : overlayField.value,
+      });
+      if (format) take(format.formEffects);
+    }
+
+    return {
+      status: 'accepted',
+      effects: canonicalEffects(overlay),
+      bootEffects,
+      uiEffects,
+      diagnostics,
+      ...(limitHit ? { error: limitHit } : {}),
+    };
   }
 
   /**
    * {@link FormScripts.check}: the field's keystroke script on its value as it stands (the
    * pass that commits a value, which Acrobat's own format checks answer in), then as typing the
-   * whole value would be (a rule may look only at what is typed), then its validate script. The
-   * first pass that refuses the value ends the check. A script that throws refuses nothing, as
-   * in a write. The document's open scripts are not the check's to claim: where they have not
+   * whole value would be (a rule may look only at what is typed), then its validate script, on
+   * what the first pass made of the value: a number format leaves `1,234` as `1234`. The first
+   * pass that refuses the value ends the check. A script that throws refuses nothing, as in a
+   * write. The document's open scripts are not the check's to claim: where they have not
    * run, the realm runs them before the first pass and keeps what they gave.
    */
   private async check(
@@ -621,14 +580,14 @@ export class FormScriptingController {
       message: null,
       error,
     });
-    const target = snapshotField(snapshot, asked);
+    const target = fieldFinder(snapshot)(asked);
     if (!target) return failed(scriptError(`Form field '${refKey(asked)}' no longer exists`));
     const ref = target.ref;
     const fields = scriptFieldsFromSnapshot(snapshot, this.options.document()?.pages);
-    const held = fieldByRef(fields, ref);
+    const held = fields.find((field) => refKey(field.ref) === refKey(ref));
     if (!held) return failed(scriptError(`Form field '${refKey(ref)}' has no script view`));
 
-    const passes: { tree: PdfActionTree<unknown>; event: ScriptWorldInput['event'] }[] = [];
+    const passes: { tree: PdfActionTree<unknown>; event: () => ScriptWorldInput['event'] }[] = [];
     const keystroke = target.kind === 'text' ? target.actions?.keystroke : undefined;
     if (keystroke) {
       const text = String(held.value ?? '');
@@ -636,23 +595,42 @@ export class FormScriptingController {
       passes.push(
         {
           tree: keystroke,
-          event: { ...typed, value: text, change: '', selStart: 0, selEnd: 0, willCommit: true },
+          event: () => ({
+            ...typed,
+            value: text,
+            change: '',
+            selStart: 0,
+            selEnd: 0,
+            willCommit: true,
+          }),
         },
         {
           tree: keystroke,
-          event: { ...typed, value: '', change: text, selStart: 0, selEnd: 0, willCommit: false },
+          event: () => ({
+            ...typed,
+            value: '',
+            change: text,
+            selStart: 0,
+            selEnd: 0,
+            willCommit: false,
+          }),
         },
       );
     }
+    // What the field would hold once the value is committed: what its validate script checks.
+    let committed = held.value;
     if (target.actions?.validate) {
       passes.push({
         tree: target.actions.validate,
-        event: {
-          kind: 'field-validate',
-          target: ref,
-          source: ref,
-          value: cloneValue(held.value),
-          willCommit: true,
+        event: () => {
+          held.value = cloneValue(committed);
+          return {
+            kind: 'field-validate',
+            target: ref,
+            source: ref,
+            value: cloneValue(committed),
+            willCommit: true,
+          };
         },
       });
     }
@@ -660,21 +638,21 @@ export class FormScriptingController {
     const pageNumber = pageNumberFor(this.options.document(), target);
     // Each field's check has the time one write has.
     const { run } = passesOf(txn, this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET);
-    for (const { tree, event } of passes) {
+    for (const pass of passes) {
       let program: string;
       try {
-        program = javaScriptProgramFromActionTree(tree);
+        program = javaScriptProgramFromActionTree(pass.tree);
       } catch (error) {
-        return failed(scriptError(error instanceof Error ? error.message : String(error)));
+        return failed(scriptError(messageOf(error)));
       }
       if (!program) continue;
-      const pass = await run(program, { fields, pageNumber, event });
-      if (pass.error && pass.error.kind !== 'exception') return failed(pass.error);
+      const event = pass.event();
+      const { output, error } = await run(program, { fields, pageNumber, event });
+      if (error && error.kind !== 'exception') return failed(error);
       // Fault ladder: a broken rule refuses nothing.
-      if (pass.error) continue;
-      if (!pass.output!.event.rc) {
-        return { status: 'rejected', message: alertOf(pass.output!) };
-      }
+      if (!output) continue;
+      if (!output.event.rc) return { status: 'rejected', message: alertOf(output) };
+      if (event.kind === 'field-keystroke' && event.willCommit) committed = output.event.value;
     }
     return { status: 'accepted', message: null };
   }

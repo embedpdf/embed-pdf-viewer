@@ -754,6 +754,12 @@ describe('a held change', () => {
     expect(typing.open).toBe(false);
     const other = ctx.changes.stage({ label: { key: 'note.edit' }, ops: [write(2, 'dos')] });
     expect(other.merge).toBeNull();
+    const more = ctx.changes.stage({
+      label: { key: 'note.type' },
+      ops: [write(1, 'dos')],
+      merge: 'note:1',
+    });
+    expect(more.merge).toBe('note:1');
   });
 });
 

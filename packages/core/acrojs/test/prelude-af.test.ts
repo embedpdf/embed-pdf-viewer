@@ -182,6 +182,250 @@ describe('AF number helpers', () => {
   });
 });
 
+/** What a script leaves in `total`, calculated from fields that hold these texts. */
+function calculateEvent(source: string, held: Record<string, ScriptFieldInput['value']>) {
+  const vm = createVm();
+  const fields = Object.entries(held).map(([name, value]) => field(name, '', { value }));
+  return plain(
+    vm.__acrojsRun(
+      source,
+      input([...fields, field('total', '')], {
+        kind: 'field-calculate',
+        target: ref('total'),
+        value: '',
+      }),
+    ),
+  );
+}
+
+describe('amounts as Acrobat writes them', () => {
+  const number = (decimals: number, sep: number, negative = 0, currency = '', prepend = true) =>
+    `AFNumber_Format(${decimals}, ${sep}, ${negative}, 0, ${JSON.stringify(currency)}, ${prepend});`;
+
+  it.each([
+    [0, '1,234,567.89', '-1,234.50'],
+    [1, '1234567.89', '-1234.50'],
+    [2, '1.234.567,89', '-1.234,50'],
+    [3, '1234567,89', '-1234,50'],
+    [4, "1'234'567.89", "-1'234.50"],
+  ])('writes thousands and decimals in separator style %i', (sep, large, negative) => {
+    expect(formatEvent(number(2, sep), '1234567.891').event.value).toBe(large);
+    expect(formatEvent(number(2, sep), '-1234.5').event.value).toBe(negative);
+  });
+
+  it.each([0, 1, 2, 3, 4])('shows nothing for an empty field in style %i', (sep) => {
+    expect(formatEvent(number(2, sep, 0, '$'), '').event.value).toBe('');
+    expect(formatEvent(number(2, sep, 0, '$'), 'abc').event.value).toBe('');
+  });
+
+  it('reads a decimal comma as a decimal comma, in every style', () => {
+    expect(formatEvent(number(2, 2), '1234,5').event.value).toBe('1.234,50');
+    expect(formatEvent(number(2, 3), '1234,5').event.value).toBe('1234,50');
+    expect(formatEvent(number(2, 0), '1234,5').event.value).toBe('1,234.50');
+    expect(formatEvent(number(2, 2), '1.234,50').event.value).toBe('1.234,50');
+  });
+
+  it('reads grouped thousands that were stored as they were typed', () => {
+    expect(formatEvent(number(2, 0), '1,234').event.value).toBe('1,234.00');
+    expect(formatEvent(number(2, 0), '1,234.50').event.value).toBe('1,234.50');
+    expect(formatEvent(number(2, 0), '1,234,567').event.value).toBe('1,234,567.00');
+    expect(formatEvent(number(2, 2), '1.234.567').event.value).toBe('1.234.567,00');
+  });
+
+  it('puts the minus or the brackets around the currency', () => {
+    expect(formatEvent(number(2, 0, 0, '$'), '-1234.5').event.value).toBe('-$1,234.50');
+    expect(formatEvent(number(2, 2, 0, ' €', false), '-1234.5').event.value).toBe('-1.234,50 €');
+    expect(formatEvent(number(2, 0, 2, '$'), '-1234.5').event.value).toBe('($1,234.50)');
+    expect(formatEvent(number(2, 2, 3, ' €', false), '-1234.5').event.value).toBe('(1.234,50 €)');
+    expect(formatEvent(number(2, 0, 2, '$'), '1234.5').event.value).toBe('$1,234.50');
+  });
+
+  it('keeps the minus of the style that Acrobat shows in red alone', () => {
+    expect(formatEvent(number(2, 0, 1, '$'), '-1234.5').event.value).toBe('-$1,234.50');
+  });
+
+  it('rounds halves up on the digits a number is written with', () => {
+    expect(formatEvent(number(2, 0), '1.005').event.value).toBe('1.01');
+    expect(formatEvent(number(0, 0), '2.5').event.value).toBe('3');
+    expect(formatEvent(number(2, 0), '-1.005').event.value).toBe('-1.01');
+    expect(formatEvent(number(2, 0), '0.0000001').event.value).toBe('0.00');
+    expect(formatEvent(number(2, 0), '1234567890123456789').event.value).toBe(
+      '1,234,567,890,123,456,768.00',
+    );
+  });
+
+  it('leaves text with digits that write no amount as it is', () => {
+    expect(formatEvent(number(2, 0), '555-1234').event.value).toBe('555-1234');
+  });
+
+  it('writes percentages with the same separators, and an empty one as zero', () => {
+    expect(formatEvent(`AFPercent_Format(2, 0);`, '12.345').event.value).toBe('1,234.50%');
+    expect(formatEvent(`AFPercent_Format(2, 1);`, '12.345').event.value).toBe('1234.50%');
+    expect(formatEvent(`AFPercent_Format(2, 2);`, '12.345').event.value).toBe('1.234,50%');
+    expect(formatEvent(`AFPercent_Format(2, 2);`, '0,125').event.value).toBe('12,50%');
+    expect(formatEvent(`AFPercent_Format(2, 0);`, '-0.125').event.value).toBe('-12.50%');
+    expect(formatEvent(`AFPercent_Format(0, 0);`, '0.145').event.value).toBe('15%');
+    expect(formatEvent(`AFPercent_Format(2, 0);`, '').event.value).toBe('0.00%');
+    expect(formatEvent(`AFPercent_Format(2, 3);`, '').event.value).toBe('0,00%');
+  });
+});
+
+describe('amounts as they are typed', () => {
+  const typed = (sep: number, value: string, currency = '') => {
+    const { event } = commitKeystroke(
+      `AFNumber_Keystroke(2, ${sep}, 0, 0, ${JSON.stringify(currency)}, true);`,
+      value,
+    );
+    return event.rc ? event.value : 'refused';
+  };
+
+  it.each([
+    [0, '1234.5', '1234.5'],
+    [0, '1,234.50', '1234.50'],
+    [0, '1,234', '1234'],
+    [0, '-1,234,567', '-1234567'],
+    [0, '1234,5', 'refused'],
+    [0, '12,34', 'refused'],
+    [1, '1,234.50', '1234.50'],
+    [2, '1234,5', '1234.5'],
+    [2, '1.234,50', '1234.50'],
+    [2, '1.234.567', '1234567'],
+    [2, '1234.5', '1234.5'],
+    [2, '1,234.50', 'refused'],
+    [2, ',5', '.5'],
+    [2, '5,', '5'],
+    [3, '1234,5', '1234.5'],
+    [3, '1234.5', '1234.5'],
+    [4, "1'234.50", '1234.50'],
+    [4, '1234,5', '1234.5'],
+    [2, 'abc', 'refused'],
+  ])('style %i holds %s as %s', (sep, text, held) => {
+    expect(typed(sep, text)).toBe(held);
+  });
+
+  it('holds an amount without the currency it was typed with', () => {
+    expect(typed(2, '€ 1.234,50', '€')).toBe('1234.50');
+  });
+
+  it('reads a number the field already holds as the same number', () => {
+    // A weight of 1.234 kg that is edited again shows with its point, whatever the style.
+    expect(typed(2, '1.234')).toBe('1.234');
+  });
+
+  it('holds a percentage as a plain number', () => {
+    expect(commitKeystroke(`AFPercent_Keystroke(2, 2);`, '12,5').event.value).toBe('12.5');
+  });
+});
+
+describe('sums', () => {
+  const sum = `AFSimple_Calculate('SUM', ['a', 'b']);`;
+
+  it.each([
+    ['1234,5', '1', '1235.5'],
+    ['1.234,50', '1', '1235.5'],
+    ['1,234.50', '1', '1235.5'],
+    ['1,234', '1', '1235'],
+    ["1'234.50", '1', '1235.5'],
+    ['$ 5', '€ 2', '7'],
+    ['abc', '2', '2'],
+    ['', '', '0'],
+  ])('adds %s and %s to %s', (a, b, total) => {
+    expect(calculateEvent(sum, { a, b }).formEffects).toEqual([
+      { kind: 'setValue', ref: ref('total'), value: { value: total } },
+    ]);
+  });
+
+  it('keeps six decimals, so tenths add up', () => {
+    const totalOf = (source: string, a: string, b: string) =>
+      calculateEvent(source, { a, b }).event.value;
+    expect(totalOf(sum, '0.1', '0.2')).toBe(0.3);
+    expect(totalOf(`AFSimple_Calculate('PRD', ['a', 'b']);`, '3', '19.99')).toBe(59.97);
+    expect(totalOf(`AFSimple_Calculate('AVG', ['a', 'b', 'b']);`, '1', '0')).toBe(0.333333);
+    expect(totalOf(sum, '9007199254740000', '1')).toBe(9007199254740001);
+  });
+});
+
+describe('what a script reads from a field', () => {
+  /** `typeof` and the value, as Acrobat reports them for the same text. */
+  const read = (value: ScriptFieldInput['value'], what = 'value') =>
+    calculateEvent(`var v = getField('a').${what}; event.value = typeof v + ' ' + String(v);`, {
+      a: value,
+    }).event.value;
+
+  it.each([
+    ['5', 'number 5'],
+    ['007', 'number 7'],
+    [' 5', 'number 5'],
+    ['+5', 'number 5'],
+    ['-007.50', 'number -7.5'],
+    ['.5', 'number 0.5'],
+    ['0612345678', 'number 612345678'],
+    ['5 ', 'string 5 '],
+    ['5.', 'string 5.'],
+    ['1e3', 'string 1e3'],
+    ['0x10', 'string 0x10'],
+    ['1,234.50', 'string 1,234.50'],
+    ['1234,5', 'string 1234,5'],
+    ['12/3', 'string 12/3'],
+    ['- 5', 'string - 5'],
+    ['Infinity', 'string Infinity'],
+    ['abc', 'string abc'],
+    ['true', 'boolean true'],
+    ['false', 'boolean false'],
+    ['TRUE', 'string TRUE'],
+    ['', 'string '],
+    [null, 'string '],
+  ])('%j as %s', (held, seen) => {
+    expect(read(held)).toBe(seen);
+  });
+
+  it('gives the text as it is through valueAsString', () => {
+    expect(read('007', 'valueAsString')).toBe('string 007');
+    expect(read(null, 'valueAsString')).toBe('string ');
+  });
+
+  it('adds two amounts instead of joining their texts', () => {
+    const { event } = calculateEvent(`event.value = getField('a').value + getField('b').value;`, {
+      a: '10',
+      b: '9',
+    });
+    expect(event.value).toBe(19);
+  });
+
+  it('gives the event its value as text, and an empty one as an empty string', () => {
+    expect(formatEvent(`event.value = typeof event.value;`, '5').event.value).toBe('string');
+    const vm = createVm();
+    const empty = plain(
+      vm.__acrojsRun(
+        `event.value = typeof event.value + '<' + event.value + '>';`,
+        input([field('price', '', { value: null })], {
+          kind: 'field-format',
+          target: ref('price'),
+          value: null,
+        }),
+      ),
+    );
+    expect(empty.event.value).toBe('string<>');
+  });
+
+  it('changes nothing when a script gives a field the number it holds', () => {
+    expect(calculateEvent(`getField('a').value = 5;`, { a: '5' }).formEffects).toEqual([]);
+    expect(calculateEvent(`getField('a').value = 6;`, { a: '5' }).formEffects).toEqual([
+      { kind: 'setValue', ref: ref('a'), value: { value: '6' } },
+    ]);
+  });
+
+  it.each([
+    ['{}', '[object Object]'],
+    ['NaN', 'NaN'],
+    ['function () {}', 'function () {}'],
+  ])('takes %s for an event value as its text', (value, text) => {
+    const output = calculateEvent(`event.value = ${value};`, { a: '' });
+    expect(output.error).toBeUndefined();
+    expect(output.event.value).toBe(text);
+  });
+});
+
 describe('AF special and range helpers', () => {
   it('AFSpecial_Format formats SSN and phone numbers from digits', () => {
     expect(formatEvent(`AFSpecial_Format(3);`, '123456789').event.value).toBe('123-45-6789');

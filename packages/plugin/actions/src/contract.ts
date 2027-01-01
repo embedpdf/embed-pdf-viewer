@@ -294,14 +294,20 @@ export interface ActionDiagnosticReportedEvent {
 
 /**
  * A script was stopped from doing something, such as reaching the network,
- * or used something the viewer doesn't support.
+ * or used something the viewer doesn't support; or a form field's script
+ * broke (`'script-error'`), or wrote to a field that can't take it
+ * (`'field-write-refused'`, `'invalid-field-value'`). `field` names the field
+ * then, and `script` which of its scripts broke. What the user filled in is
+ * written all the same.
  */
 export type ScriptDiagnosticReportedEvent = Readonly<ScriptDiagnostic>;
 
 /**
- * A script threw an error. `source` is what started it, or `null` for a
- * script no action started: a form field's keystroke, format, validate or
- * calculate script, or a stamp's template.
+ * A script threw an error, or ran into a limit. `source` is what started it,
+ * or `null` for a script no action started: a form field's keystroke, format,
+ * validate or calculate script (`error.field` and `error.script` say which),
+ * or a stamp's template. An error a field's script throws is a
+ * `'script-error'` diagnostic instead (`onScriptDiagnosticReported`).
  */
 export interface ScriptFailedEvent {
   readonly error: ScriptExecutionError;

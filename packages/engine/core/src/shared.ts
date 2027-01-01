@@ -817,6 +817,7 @@ export type {
 } from './forms/submission';
 export type { FormFieldDisplay, FormEffect } from './forms/effects';
 export { formEffectOps } from './forms/effects';
+export { travelsWithOwnFill } from './forms/script-output';
 export {
   isDatePattern,
   isTimePattern,

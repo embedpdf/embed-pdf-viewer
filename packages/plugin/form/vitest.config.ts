@@ -8,8 +8,8 @@ export default defineConfig({
     // engines (the action-buttons e2e boots five whole kernels) and run
     // scripts under a wall-clock QuickJS deadline (`Date.now() +
     // maxExecutionMs` in QuickJsSandbox). Parallel sibling forks starve the
-    // CPU enough that a legitimate script blows that deadline and a commit
-    // spuriously reports 'failed'; the standalone realm's TEST_SCRIPT_BUDGET
+    // CPU enough that a legitimate script blows that deadline and its result
+    // is left out; the standalone realm's TEST_SCRIPT_BUDGET
     // widens it for the same reason (sibling packages under turbo in CI).
     // Serial files cost a few seconds.
     fileParallelism: false,
