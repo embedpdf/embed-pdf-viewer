@@ -1,0 +1,533 @@
+{
+  "schemaVersion": 1,
+  "observer": {
+    "application": "Adobe Acrobat Pro",
+    "build": "26.003.22210",
+    "os": "macOS",
+    "observedAt": "2026-12-31",
+    "method": "Acrobat JavaScript: signatureValidate(), signatureInfo(). The test root was trusted for signed and certified documents.",
+    "status": {
+      "4": "valid and trusted",
+      "2": "invalid"
+    }
+  },
+  "cases": [
+    {
+      "file": "signed+validation-data.pdf",
+      "sha256": "13dcf14d2d493c569455710ff8dfdc7a650dc4a99e50242bd0f49a95aacb53f9",
+      "byteLength": 21828,
+      "made": "The buyer signed. Then validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-esic.pdf",
+      "sha256": "fd3a221d74f2b9a60aa2be1a44fbbcefd3e3120f188782ccc0d0364f4f2b4a4d",
+      "byteLength": 21893,
+      "made": "The buyer signed. Then validation data, and the ESIC extension in the catalog.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-adbe.pdf",
+      "sha256": "8f7b022c187210af1a42f8e4afdb50bbff2d28b97b9a43384198b5d39b095229",
+      "byteLength": 21893,
+      "made": "The buyer signed. Then validation data, and the ADBE extension in the catalog.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-and-dates.pdf",
+      "sha256": "d01f9df07637e2780040f6cfcc0f4958006f653d58707d20fcdb77b3c73165dc",
+      "byteLength": 22608,
+      "made": "The buyer signed. Then validation data, with new dates in the document information and the metadata.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-and-title.pdf",
+      "sha256": "c3cad8817196621552b1efe9c4a10f9f642b99142a03b557907bffddd47eb3f3",
+      "byteLength": 22606,
+      "made": "The buyer signed. Then validation data, with another title in the document information and the metadata.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+information.pdf",
+      "sha256": "72274d016e1835a9282bb309cc7f6dda7d952e160b0bc2cd53a34898cbf28217",
+      "byteLength": 19786,
+      "made": "The buyer signed. Then another title in the document information.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+metadata.pdf",
+      "sha256": "31792a9ba7b9fe68e426341abfb295b6024fc66c517339cd8f099c00c11a0ce2",
+      "byteLength": 20258,
+      "made": "The buyer signed. Then another title in the metadata.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+form-font.pdf",
+      "sha256": "93d87412f1501396c2194021b0bc18d2f768f3b97f291f52341d741ed53dffe7",
+      "byteLength": 19888,
+      "made": "The buyer signed. Then a font more in the form's default resources.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+fill.pdf",
+      "sha256": "345b7b0a067b82efa14f60caff41fae264f576460cd446cff0a9abeab10babaf",
+      "byteLength": 20046,
+      "made": "The buyer signed. Then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+comment.pdf",
+      "sha256": "f1da4d494d9f36288767bd471a6e70672a90fea334bee5e61c2a2bb13dcf6795",
+      "byteLength": 20005,
+      "made": "The buyer signed. Then a square comment.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-and-fill.pdf",
+      "sha256": "52f8b3a7a72a2fc4b4c88d83e5b914e4bc777c6794fa903d7d68bc4be23c9137",
+      "byteLength": 22238,
+      "made": "The buyer signed. Then validation data and a filled-in field, in one revision.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data+fill.pdf",
+      "sha256": "5d0e869a41cf2e1ea7deacd2b566ea8fd0297c496ff42197d36f9ed00636e755",
+      "byteLength": 22329,
+      "made": "The buyer signed. Then validation data, then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+fill+validation-data.pdf",
+      "sha256": "9502ea2d73fd2039660f71e4ea5e98a37c962ad20d085fcde262b916e510f0bf",
+      "byteLength": 22329,
+      "made": "The buyer signed. Then the text field was filled in, then validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+comment+validation-data.pdf",
+      "sha256": "8e36077a4cb0b3c7cca9daf81f302bd3b298169b021f6ae3aecb643f282d338a",
+      "byteLength": 22288,
+      "made": "The buyer signed. Then a square comment, then validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-and-page-text.pdf",
+      "sha256": "d9d6fe4c7e2d612e124604dca7382e971783edd87c0169b4f12070679b3e143e",
+      "byteLength": 21950,
+      "made": "The buyer signed. Then validation data and another text on the page, in one revision.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+field-drawing.pdf",
+      "sha256": "3bd6619fe82e635b37453af1b900b97018982f7c75bba6776ba69eff1f9eba15",
+      "byteLength": 19855,
+      "made": "The buyer signed. Then the stored drawing of the text field got another word. Its value stayed.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+field-drawing-and-field-again.pdf",
+      "sha256": "571e9bd2e9879834121fbe9692cd6b136c4ad9cfc0385f44e3ce24bd3c9a7b35",
+      "byteLength": 20036,
+      "made": "The buyer signed. Then the stored drawing of the text field got another word, and the field was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+validation-data-and-field-drawing.pdf",
+      "sha256": "8914ba4590944bb5cbcfb6a9b06d8c2d1ae32c1897882c870449645b0529f068",
+      "byteLength": 22232,
+      "made": "The buyer signed. Then validation data and a larger drawing of the text field, which was written again as it was, in one revision.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+information-and-back.pdf",
+      "sha256": "ee965a41cd0bf09480f6403e2c077cbe451fd11062f42e97cccfbd21ca173e76",
+      "byteLength": 20028,
+      "made": "The buyer signed. Then another title in the document information, then the first one again.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+fill-and-back.pdf",
+      "sha256": "ec07c158f5637344ae5b527d69764d350b27d4faaf55624d681393937d24b5ff",
+      "byteLength": 20318,
+      "made": "The buyer signed. Then the text field was filled in, then it got its first value again.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+look-of-unsigned-field.pdf",
+      "sha256": "c1e4e7bb0702b0609509999c6ad5f2deca322b1f2cdf9a7c44db07dda6714b6c",
+      "byteLength": 20007,
+      "made": "The buyer signed. Then the unsigned signature field got an appearance.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed-form-in-catalog+validation-data-and-dates.pdf",
+      "sha256": "b0c0dfde06732144a53132c36a788993f802917aeba3d3f8f0bd11da2c336e6d",
+      "byteLength": 22703,
+      "made": "The buyer signed; the form is inside the catalog. Then validation data, with new dates in the document information and the metadata.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed-form-in-catalog+form-font.pdf",
+      "sha256": "eb73ecacc59d9e2f78f91947d0a9eeefc22d28978c9cb7aeb7b24fcf9dce30d9",
+      "byteLength": 19944,
+      "made": "The buyer signed; the form is inside the catalog. Then a font more in the form's default resources.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed-form-in-catalog+validation-data+fill.pdf",
+      "sha256": "89a63a597b0a65fcf2837dfa02dd06a4b8e366fec9bf3a30157d2b0df78c17d3",
+      "byteLength": 22424,
+      "made": "The buyer signed; the form is inside the catalog. Then validation data, then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "timestamped+validation-data.pdf",
+      "sha256": "59a7cba6fa3a4a6f3e4f70b822fc68442282d25032ee9375280c9ac2c601b78b",
+      "byteLength": 40173,
+      "made": "The buyer signed, then validation data, then a document timestamp. Then validation data.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Timestamps. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "timestamped+validation-data-and-dates.pdf",
+      "sha256": "35854c15d6889153d9ae82e2bee5d0b51f99c811b73c77f22e8ab0e8313cbbfe",
+      "byteLength": 40953,
+      "made": "The buyer signed, then validation data, then a document timestamp. Then validation data, with new dates in the document information and the metadata.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Timestamps. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The document has not been modified since this signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "timestamped+fill.pdf",
+      "sha256": "2d5e9a06339a73846cf6ff9ba6e6dbae09ed21aef793d0111253de190fc3e77e",
+      "byteLength": 39539,
+      "made": "The buyer signed, then validation data, then a document timestamp. Then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Timestamps. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "timestamped+validation-data+fill.pdf",
+      "sha256": "c4341bff2140d7ffc02c1b5f46dccaa9aabe5968bd9c6fb86d191233775e3770",
+      "byteLength": 40674,
+      "made": "The buyer signed, then validation data, then a document timestamp. Then validation data, then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "Timestamp1",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Timestamps. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        },
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+validation-data.pdf",
+      "sha256": "46612287d26add2e5145f7884ac7313f2c358251ef0988ce54d59413c9f59eae",
+      "byteLength": 22104,
+      "made": "The buyer certified the document and allowed form filling (P=2). Then validation data.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by Validation Data Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "certified-p2+validation-data+fill.pdf",
+      "sha256": "8d51a84f6e4e0fbfbf5f66690bd756a91de17086e92adba932033db1051d5466",
+      "byteLength": 22605,
+      "made": "The buyer certified the document and allowed form filling (P=2). Then validation data, then the text field was filled in.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Document certification is valid, signed by Validation Data Signer. The changes that have been made to this document since it was certified are permitted by the Certifying party and do not invalidate the signature.The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "shared-fonts+page-font.pdf",
+      "sha256": "7394a4bfbd7d8515a2db2d87a547263d331565c70764f07f331d65dd7f23ea1c",
+      "byteLength": 19030,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "shared-fonts+page-font-and-objects-again.pdf",
+      "sha256": "ae94092fcb9178de48a73e636f2bb3ae0132c05ca46ed67b2ad4f30f43cf357d",
+      "byteLength": 19275,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9. The list of fonts and the text field were written again as they were.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "shared-fonts+page-font-and-fill.pdf",
+      "sha256": "0858df94dc4118da62886bc8224243d9f8a5c10f59c07502cd15385b91762290",
+      "byteLength": 19480,
+      "made": "The buyer signed; the page and the form share one list of fonts, an object of its own. Then the page's font draws the digit 1 as a 9, and the text field was filled in. The list of fonts was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "separate-objects+field-drawing-and-appearance-again.pdf",
+      "sha256": "55b0c0ce9b5d6539ecc475b1fb9041fb7955494e15a62cc3fde5d16ce66d39da",
+      "byteLength": 19849,
+      "made": "The buyer signed; the text field's appearance dictionary and a comment's popup are objects of their own. Then a larger drawing of the text field. Its appearance dictionary was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "separate-objects+comment-and-popup-again.pdf",
+      "sha256": "831c500120770140714a6cc056c83587429b078d690d3c52b815a556d6d4829c",
+      "byteLength": 19884,
+      "made": "The buyer signed; the text field's appearance dictionary and a comment's popup are objects of their own. Then another text in the comment. Its popup was written again as it was.",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 4,
+          "statusText": "Signature is VALID, signed by Validation Data Signer. The revision of the document that was covered by this signature has not been altered; however, there have been subsequent changes to the document. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+page-text-again.pdf",
+      "sha256": "f85dc6354e5fff754d50b3a3ab3a6a18bdf69896283e4089d6a23caa14da34ce",
+      "byteLength": 19753,
+      "made": "The buyer signed. Then the page's text was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "signed+page-font-again.pdf",
+      "sha256": "7f3bc8b4bca3f84035459e29ca7a4c10a1bfeb5d42db75b19ba1018aab10a52b",
+      "byteLength": 19752,
+      "made": "The buyer signed. Then the page's font was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Signature is INVALID. The document has been altered or corrupted since the Signature was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    },
+    {
+      "file": "certified-p1+page-again.pdf",
+      "sha256": "74ba94b14564761e0c331115285d3d97f814ebd30b8c893bf0927a1f77eeb46c",
+      "byteLength": 20068,
+      "made": "The buyer certified the document and allowed no changes (P=1). Then the page was written again as it was.",
+      "observedAt": "2027-01-01",
+      "signatures": [
+        {
+          "field": "buyer",
+          "status": 2,
+          "statusText": "Document certification is INVALID. The Document has been altered or corrupted since the Certification was applied. The signer's identity was valid when it was issued, but no revocation checks could be made to validate the identity at this time."
+        }
+      ]
+    }
+  ]
+}

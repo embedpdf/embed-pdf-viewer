@@ -253,7 +253,10 @@ export interface ChangeAnalysis {
   /** Facts about the revisions between `since` and `until`; never a verdict. */
   later: {
     revisionCount: number;
-    /** Objects rewritten after `since` that hold the sealed value again in `until`. */
+    /**
+     * With `unchanged`: the objects that hold the sealed value again, and held another one in a
+     * revision between `since` and `until` that changed the document. Empty with any other verdict.
+     */
     undoneObjectNumbers: number[];
   };
   /** Equals `current.verdict`: one field for every consumer that only needs the answer. */

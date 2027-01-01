@@ -1763,7 +1763,7 @@ console.log(analysis.verdict);
 
 | Verdict           | Meaning                                                                                         |
 | :---------------- | :---------------------------------------------------------------------------------------------- |
-| `'unchanged'`     | Nothing changed since the signature.                                                            |
+| `'unchanged'`     | Nothing in the document changed. Data to check signatures with may have been added.             |
 | `'permitted'`     | Something changed, and the signature allows it, such as a field filled in or another signature. |
 | `'forbidden'`     | A change the signature doesn't allow, such as a rotated page.                                   |
 | `'indeterminate'` | The engine can't tell: part of the file can't be read, or its structure is broken.              |

@@ -183,6 +183,10 @@ export interface SignatureVerdict {
    * What changed after the signature, and which bytes were judged: the loaded
    * file (`persisted`), or the session's unsaved edits snapshotted as one
    * more revision (`working-copy` — only when such edits existed).
+   *
+   * `unchanged` speaks of the document, not of the file. The file may have grown since:
+   * `laterRevisions` counts that. Data to check signatures with, and the file's own
+   * information, are no change of the document.
    */
   modifications: {
     verdict: ModificationsVerdict;
@@ -190,7 +194,7 @@ export interface SignatureVerdict {
     basis: 'persisted' | 'working-copy';
     /** Revisions appended after the one this signature sealed (present when there are any). */
     laterRevisions?: number;
-    /** Some object was changed after the signature and holds the sealed value again. */
+    /** With `unchanged`: the document was changed after the signature, and a later revision restored it. */
     undone?: boolean;
   };
   /** `invalid` only on positive evidence; `indeterminate` whenever a fact could not be established. */

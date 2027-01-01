@@ -50,8 +50,8 @@ const MARK = readFileSync(
 /**
  * The viewer over the signature fixture, signing with a key a throwaway certificate authority
  * issued to "Test signer". The app trusts that authority unless `?trust=none`. With
- * `?withdrawn` it opens {@link withdrawnFixture} instead, and trusts the authority that
- * signed that one. The fixture opts into the status bar unless `?defaults` is set.
+ * `?withdrawn` or `?checkable` it opens {@link withdrawnFixture} or {@link checkableFixture}
+ * instead, and trusts the authority that signed that one. The fixture opts into the status bar unless `?defaults` is set.
  */
 const page = `<!doctype html><html><head><meta charset="utf-8">
 <title>unsaved edits and signatures</title>
@@ -67,14 +67,14 @@ const page = `<!doctype html><html><head><meta charset="utf-8">
   const query = new URLSearchParams(location.search);
   const authority = await createTestCertificateAuthority();
   const signer = await authority.issueSigner({ commonName: 'Test signer' });
-  const withdrawn = query.has('withdrawn');
-  const trusted = withdrawn
-    ? new Uint8Array(await (await fetch('/authority.cer')).arrayBuffer())
+  const made = ['withdrawn', 'checkable'].find((name) => query.has(name));
+  const trusted = made
+    ? new Uint8Array(await (await fetch('/' + made + '.cer')).arrayBuffer())
     : authority.certificate;
   window.mark = { source: bytes('${MARK}') };
   window.element = EmbedPDF.init({
     target: '#viewer',
-    src: withdrawn ? '/withdrawn.pdf' : bytes('${SIGNATURE_FIELD}'),
+    src: made ? '/' + made + '.pdf' : bytes('${SIGNATURE_FIELD}'),
     theme: 'light',
     ...(query.has('defaults') ? {} : { features: { 'signatures.statusBar': true } }),
     ...(query.has('noPanel') ? { disable: ['panel:signatures'] } : {}),
@@ -130,6 +130,32 @@ async function withdrawnFixture(): Promise<{ pdf: Buffer; authority: Buffer }> {
     } finally {
       await doc.close();
     }
+  } finally {
+    await engine.destroy();
+  }
+}
+
+/**
+ * The fixture, signed, and then given the certificate it is checked with, twice: what an app
+ * that keeps signatures checkable for years adds to a file, and nothing else.
+ */
+async function checkableFixture(): Promise<{ pdf: Buffer; authority: Buffer }> {
+  const engine = createLocalEngine({ runtime: { prefer: 'wasm' } });
+  try {
+    const authority = await createTestCertificateAuthority();
+    const signer = await authority.issueSigner({ commonName: 'Test signer' });
+    let bytes = new Uint8Array(SIGNATURE_FIELD_BYTES);
+    for (const step of ['sign', authority.certificate, signer.certificate] as const) {
+      const doc = await engine.open({ kind: 'bytes', id: 'checkable', bytes }, { scope: ['*'] });
+      try {
+        if (step === 'sign') await signOnEngine(doc, { field: FIELD, key: signer });
+        else await doc.signatures!.addValidationInfo({ certificates: [step] });
+        bytes = new Uint8Array(await doc.download());
+      } finally {
+        await doc.close();
+      }
+    }
+    return { pdf: Buffer.from(bytes), authority: Buffer.from(authority.certificate) };
   } finally {
     await engine.destroy();
   }
@@ -358,10 +384,13 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
 
     beforeAll(async () => {
       const withdrawn = await withdrawnFixture();
+      const checkable = await checkableFixture();
       host = await serveViewer({
         '/unsaved-edits.html': page,
         '/withdrawn.pdf': withdrawn.pdf,
-        '/authority.cer': withdrawn.authority,
+        '/withdrawn.cer': withdrawn.authority,
+        '/checkable.pdf': checkable.pdf,
+        '/checkable.cer': checkable.authority,
       });
       browser = await launchChromium();
     });
@@ -562,6 +591,20 @@ describe.skipIf(!existsSync(join(dist, 'embedpdf.js')))(
       });
       expect(await headlines(tab)).toEqual(inBoth(SHOWN.invalid));
       expect(await viewerText(tab)).not.toContain(BREAK_NOTICE);
+      await tab.close();
+    });
+
+    it('data to check the signature with is no change of the document, and a comment after it is', async () => {
+      const tab = await open('?checkable');
+      await tab.evaluate(() => window.element.viewer.get('signature').validate());
+      expect(await factsOf(tab)).toMatchObject({ summary: 'valid', modifications: 'unchanged' });
+      expect(await headlines(tab)).toEqual(inBoth(SHOWN.valid));
+      expect(await bar(tab)).toEqual(LINE.valid);
+      expect(await viewerText(tab)).toContain('Changes sinceNone');
+
+      await addComment(tab);
+      expect(await factsOf(tab)).toMatchObject({ summary: 'valid', modifications: 'permitted' });
+      expect(await bar(tab)).toEqual(LINE.validChanged);
       await tab.close();
     });
 

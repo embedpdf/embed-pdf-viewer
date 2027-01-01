@@ -1603,7 +1603,7 @@ function runValidationInfoTests(
     }
   });
 
-  test('validation data: a signature made after it seals it in; added after one, it is permitted', async () => {
+  test('validation data: a signature made after it seals it in; added after one, it is no change', async () => {
     if (!supported()) return;
     const engine = engineOf();
     const doc = await openLocal(engine, opts, fx());
@@ -1633,7 +1633,7 @@ function runValidationInfoTests(
         until: 'working-copy',
         detail: 'full',
       });
-      expect(working.verdict).toBe('permitted');
+      expect(working.verdict).toBe('unchanged');
       const findings = working.steps.flatMap((step) => step.findings);
       expect(findings.filter((finding) => finding.verdict !== 'permitted')).toEqual([]);
       expect(findings.some((finding) => finding.rule === 'dss')).toBe(true);
@@ -1646,7 +1646,7 @@ function runValidationInfoTests(
       expect(snapshot.revisions).toHaveLength(3);
       expect(snapshot.signatures[0].coverage).toBe('whole-revision');
       expect((await reopened.signatures.analyze({ since: { signatureIndex: 0 } })).verdict).toBe(
-        'permitted',
+        'unchanged',
       );
       const fresh = await reopened.signatures.getValidationInfo();
       expect(hexes(fresh.certificates)).toEqual(hexes([CERT_A]));
@@ -1706,7 +1706,7 @@ function runValidationInfoTests(
         since: { signatureIndex: 0 },
         until: 'working-copy',
       });
-      expect(analysis.verdict).toBe('permitted');
+      expect(analysis.verdict).toBe('unchanged');
     } finally {
       await doc.close();
     }

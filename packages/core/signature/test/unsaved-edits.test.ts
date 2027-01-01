@@ -241,7 +241,7 @@ describe('unsaved edits and the loaded file', () => {
         persistedSummary: 'invalid',
         invalidationPredicted: false,
         shownSummary: 'invalid',
-        modifications: { verdict: 'permitted', basis: 'working-copy', undone: true },
+        modifications: { verdict: 'unchanged', basis: 'working-copy', undone: true },
       });
     });
   });

@@ -303,7 +303,7 @@ describe('evaluateStep: the edge-claim law', () => {
     ).toBe(true);
   });
 
-  test('no changes is unchanged; under P=1 an identical rewrite is still forbidden (not established)', () => {
+  test('no changes is unchanged; under P=1 an identical rewrite is forbidden, as Acrobat says', () => {
     const before = structure({
       signatures: [signature(0, 30, { docMdp: 1, catalogCertification: true })],
     });
@@ -524,7 +524,7 @@ describe('evaluateStep: the edge-claim law', () => {
     expect(del.verdict).toBe('forbidden');
   });
 
-  test('metadata, info, trailer housekeeping and DSS: permitted after a P=2 certification, forbidden after P=1', () => {
+  test('metadata, info, trailer housekeeping and DSS: no change after a P=2 certification, forbidden after P=1', () => {
     const fill = structure({
       signatures: [signature(0, 30, { docMdp: 2, catalogCertification: true })],
     });
@@ -572,7 +572,7 @@ describe('evaluateStep: the edge-claim law', () => {
     ];
     const step = evaluateStep({ older: 1, newer: 2, changes, before: fill, after: fill });
     expect(step.findings.filter((f) => f.verdict === 'forbidden')).toEqual([]);
-    expect(step.verdict).toBe('permitted');
+    expect(step.verdict).toBe('unchanged');
 
     // Acrobat reports a no-changes certification as altered for each of these alone
     // (fixtures signature-long-term), so none is housekeeping there. The trailer is the
@@ -1138,6 +1138,53 @@ describe('evaluateStep: appearance regeneration', () => {
     ).toBe('forbidden');
   });
 
+  describe('a drawing that changes on its own', () => {
+    const inForm = [edge(10, 'Fields/[0]')];
+    const onPage = [edge(3, 'Annots/[0]'), edge(20, 'Kids/[0]')];
+    const again = (n: number, raw: string, uses: ObjectReferrer[]) =>
+      change(n, { old: raw, new: raw }, { old: uses, new: uses });
+    const field = again(20, '<</FT /Tx/Kids [21 0 R]/T (name)/V (a)>>', inForm);
+    const widget = again(21, '<</AP <</N 23 0 R>>/Parent 20 0 R/Subtype /Widget>>', onPage);
+    const info = change(
+      7,
+      { old: '<</Title (a)>>', new: '<</Title (b)>>' },
+      { old: [edge(0, 'Info')], new: [edge(0, 'Info')] },
+    );
+    const drawing = (uses = [edge(21, 'AP/N')], next = 'stream(3,bb)<</Length 3>>') =>
+      change(23, { old: 'stream(3,aa)<</Length 3>>', new: next }, { old: uses, new: uses });
+    const same = drawing(undefined, 'stream(3,aa)<</Length 3>>');
+    const judge = (changes: ObjectChange[], before = structure()) =>
+      evaluateStep({ older: 1, newer: 2, changes, before, after: before }).verdict;
+    const besides: [string, ObjectChange[]][] = [
+      ['nothing', []],
+      ['its field and widget, written again as they were', [field, widget]],
+      ['its widget, written again as it was', [widget]],
+      ['the document information', [info]],
+      ['all of these', [field, widget, info]],
+    ];
+
+    test.each(besides)('beside %s: permitted, and unchanged when it is the same', (_, more) => {
+      expect(judge([drawing(), ...more])).toBe('permitted');
+      expect(judge([same, ...more])).toBe('unchanged');
+    });
+
+    test.each(besides)(
+      'of two fields at once, beside %s: forbidden, also when locked',
+      (_, more) => {
+        const uses = [edge(21, 'AP/N'), edge(40, 'AP/N')];
+        const fields = [
+          ...structure().fields,
+          { objectNumber: 40, name: 'other', kind: 'text' as const, widgets: [40] },
+        ];
+        const other = again(40, '<</AP <</N 23 0 R>>/FT /Tx/T (other)>>', [edge(10, 'Fields/[2]')]);
+        const lock = signature(0, 30, { fieldMdp: { action: 'include', fields: ['name'] } });
+        for (const before of [structure({ fields }), structure({ fields, signatures: [lock] })]) {
+          expect(judge([drawing(uses), other, ...more], before)).toBe('forbidden');
+        }
+      },
+    );
+  });
+
   test("an appearance stream shared between two fields is nobody's regeneration", () => {
     const two = structure({
       fields: [
@@ -1609,10 +1656,13 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
     };
 
     // Acrobat takes a form that moves between the catalog and an object for another form.
-    const expected = from && to ? 'permitted' : 'forbidden';
-    const expectExpected = (result: ReturnType<typeof evaluateStep>) => {
-      expect(result.verdict).toBe(expected);
-      if (expected === 'permitted') expect(refused(result)).toEqual([]);
+    const moves = Boolean(from && to);
+    const expectVerdict = (
+      result: ReturnType<typeof evaluateStep>,
+      allowed: 'unchanged' | 'permitted',
+    ) => {
+      expect(result.verdict).toBe(moves ? allowed : 'forbidden');
+      if (moves) expect(refused(result)).toEqual([]);
       else
         expect(refused(result)[0]).toMatchObject({
           rule: 'acroform-housekeeping',
@@ -1621,13 +1671,13 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
         });
     };
 
-    test(`the same form is ${expected}, and so is one with other flags and resources`, () => {
+    test(`the same form is ${moves ? 'unchanged' : 'forbidden'}, and so is one with other flags and resources`, () => {
       for (const next of [form, `<<${FIELDS}/SigFlags 1>>`, `<</DR <<>>${FIELDS}/SigFlags 3>>`]) {
-        expectExpected(judge(next));
+        expectVerdict(judge(next), 'unchanged');
       }
     });
 
-    test(`a form that gained a new signature field is ${expected}`, () => {
+    test(`a form that gained a new signature field is ${moves ? 'permitted' : 'forbidden'}`, () => {
       const uses = [edge(2, 'Kids/[0]'), edge(30, 'P')];
       const result = judge('<</Fields [20 0 R 30 0 R 60 0 R]/SigFlags 3>>', {
         fields: [
@@ -1655,7 +1705,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           ),
         ],
       });
-      expectExpected(result);
+      expectVerdict(result, 'permitted');
     });
 
     test.each([
@@ -1882,7 +1932,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           after: structure({ acroForm: 40 }),
         });
       expect(refused(judge(font)), `written: ${numbers}`).toEqual([]);
-      expect(judge(font).verdict).toBe('permitted');
+      expect(judge(font).verdict).toBe('unchanged');
       // A page that draws in it as well is another matter.
       const onPage = edge(3, 'Resources/Font/F1');
       const shared = { ...font, usage: { old: [...font.usage.old, onPage], new: font.usage.new } };
@@ -1929,7 +1979,7 @@ describe('evaluateStep: a form that a revision keeps somewhere else', () => {
           after: structure({ acroForm: to }),
         });
       expect(refused(judge())).toEqual([]);
-      expect(judge().verdict).toBe('permitted');
+      expect(judge().verdict).toBe('unchanged');
       // A page that draws with the same dictionary changes with it.
       expect(judge(edge(3, 'Resources')).verdict).toBe('forbidden');
     });
@@ -1978,13 +2028,13 @@ describe('evaluateStep: a form that changes where it is', () => {
 
   test.each(['object', 'catalog'] as const)('in the %s', (place) => {
     const form = (more: string) => `<<${FIELDS}${more}>>`;
-    const permitted: [string, string][] = [
+    const housekeeping: [string, string][] = [
       ['/SigFlags 1', '/SigFlags 3'],
       ['', '/DR <<>>'],
       ['/NeedAppearances true', ''],
     ];
-    for (const [old, next] of permitted) {
-      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('permitted');
+    for (const [old, next] of housekeeping) {
+      expect(judge(place, form(old), form(next)), `${old} -> ${next}`).toBe('unchanged');
     }
     const forbidden: [string, string][] = [
       ['', '/DA (0 g)'],
@@ -2544,6 +2594,27 @@ describe("evaluateStep: a page whose /Annots is an object of its own (Acrobat's 
           detail: expect.stringMatching(/another list object/),
         }),
       ]);
+    });
+
+    test('the old list is written again as it was, and another page keeps it: permitted', () => {
+      const [entries, page] = ['[21 0 R 30 0 R]', edge(4, 'Annots')];
+      const again = change(
+        60,
+        { old: entries, new: entries },
+        { old: [edge(3, 'Annots'), page], new: [page] },
+      );
+      const pages = { pages: [3, 4] };
+      const judged = (changes: ObjectChange[], unwritten: UnwrittenObject[]) =>
+        evaluateStep({
+          older: 1,
+          newer: 2,
+          changes: [...replaced('[21 0 R 30 0 R 31 0 R]'), ...changes],
+          unwritten,
+          before: structure(pages),
+          after: { ...withField, ...pages },
+        }).verdict;
+      expect(judged([], [oldList(entries)])).toBe('permitted');
+      expect(judged([again], [])).toBe('permitted');
     });
 
     test('the new list drops an old entry: forbidden', () => {
@@ -3330,6 +3401,30 @@ describe('document timestamp revisions', () => {
     expect(inspect({ resources, certification: true })).toBe('forbidden');
     expect(inspect({ resources, ordinary: true })).toBe('forbidden');
   });
+
+  test.each([
+    ['page resources', 40, resources, { resources }, 'Resources', 3],
+    ['catalog', 1, original, { relocation: true }, 'Root', 0],
+  ] as const)(
+    'the original %s, written again next to its copy',
+    (_, objectNumber, value, options, label, parent) => {
+      const written = (now: string, read: 'ok' | 'failed' = 'ok') =>
+        inspect({
+          ...options,
+          extra: [
+            change(
+              objectNumber,
+              { old: value, new: now },
+              { old: [edge(parent, label)] },
+              { read: { old: 'ok', new: read } },
+            ),
+          ],
+        });
+      expect(written(value)).toBe('permitted');
+      expect(written(value.slice(0, -2) + '/Lang (en)>>')).toBe('forbidden');
+      expect(written(value, 'failed')).not.toBe('permitted');
+    },
+  );
 
   test('a replacement catalog preserves its entries and the order of all existing fields', () => {
     const relocation = { relocation: true, fields: '31 0 R 20 0 R 30 0 R' };
