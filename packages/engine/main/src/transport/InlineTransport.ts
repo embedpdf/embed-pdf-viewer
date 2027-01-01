@@ -7,6 +7,7 @@ import {
 import { WorkerHost } from '@embedpdf/engine-services';
 
 import type { Transport } from './Transport';
+import { hostOptionsOf, type EngineHostSettings } from '../engine-options';
 import type { ResolvedWasmSource } from '../wasm-source';
 
 /**
@@ -19,8 +20,9 @@ import type { ResolvedWasmSource } from '../wasm-source';
 export async function createInlineTransport(
   options: CreatePdfRuntimeOptions = {},
   _defaultWasm?: () => Promise<ResolvedWasmSource>,
+  host?: EngineHostSettings,
 ): Promise<InlineTransport> {
-  return new InlineTransport(await createPdfRuntime(options));
+  return new InlineTransport(await createPdfRuntime(options), host);
 }
 
 /**
@@ -38,11 +40,11 @@ export class InlineTransport implements Transport {
   private readonly listeners = new Set<(msg: WorkerResponse) => void>();
   private destroyed = false;
 
-  constructor(runtime: PdfRuntimeModule) {
+  constructor(runtime: PdfRuntimeModule, host?: EngineHostSettings) {
     // Inline transport has no thread boundary, so the response pack's
     // `transfer` array is meaningless — we just forward the payload. The
     // host still produces a WirePack for API parity with the worker entries.
-    this.host = new WorkerHost(runtime, (pack) => this.deliver(pack.payload));
+    this.host = new WorkerHost(runtime, (pack) => this.deliver(pack.payload), hostOptionsOf(host));
   }
 
   send(pack: WirePack<WorkerRequest>): void {

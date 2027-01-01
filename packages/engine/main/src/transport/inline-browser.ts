@@ -14,6 +14,7 @@
 import { createPdfRuntime, type CreatePdfRuntimeOptions } from '@embedpdf/engine-runtime';
 
 import { InlineTransport } from './InlineTransport';
+import type { EngineHostSettings } from '../engine-options';
 import type { ResolvedWasmSource } from '../wasm-source';
 
 /**
@@ -27,11 +28,12 @@ declare const loadNodeBuild: () => Promise<typeof import('./InlineTransport')>;
 export async function createInlineTransport(
   options: CreatePdfRuntimeOptions = {},
   defaultWasm?: () => Promise<ResolvedWasmSource>,
+  host?: EngineHostSettings,
 ): Promise<InlineTransport> {
-  if (inNode()) return (await loadNodeBuild()).createInlineTransport(options);
+  if (inNode()) return (await loadNodeBuild()).createInlineTransport(options, undefined, host);
   const located =
     hasWasm(options) || !defaultWasm ? options : { ...options, ...(await defaultWasm()) };
-  return new InlineTransport(await createPdfRuntime(located));
+  return new InlineTransport(await createPdfRuntime(located), host);
 }
 
 /** Whether the options say where the wasm comes from. */
