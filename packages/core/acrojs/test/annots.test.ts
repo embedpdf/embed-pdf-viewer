@@ -279,6 +279,73 @@ describe('the annots plane', () => {
   });
 });
 
+describe('the annotations a script asks for', () => {
+  const byPage = [
+    [annotation('first', 21, { page: 0 })],
+    [],
+    [annotation('third', 23, { page: 2 }), annotation('also third', 24, { page: 2 })],
+  ];
+  /** Runs a script that asks for annotations, and answers what it asked for beside its output. */
+  const run = (source: string, answer: (page: number) => ScriptAnnotInput[] | null) => {
+    const asked: number[] = [];
+    const document = { id: 'doc-1', fileName: 'demo.pdf', pageCount: 3, pageNumber: 0 };
+    const output = plain(
+      createVm().__acrojsRun(
+        source,
+        { ...input([]), document, annots: undefined, annotPages: undefined },
+        undefined,
+        (page) => {
+          asked.push(page);
+          return answer(page);
+        },
+      ),
+    );
+    expect(output.error).toBeUndefined();
+    return { asked, output };
+  };
+  const all = (page: number) => byPage[page] ?? [];
+
+  it('are read a page at a time, as it first names the page', () => {
+    expect(run('var untouched = 1;', all).asked).toEqual([]);
+    const { asked, output } = run(
+      `this.getAnnot(2, 'third').hidden = true;
+       this.getAnnot(2, 'also third').opacity = 0.5;
+       if (this.getAnnot(2, 'third').hidden) this.getAnnots({ nPage: 0 })[0].contents = 'seen';`,
+      all,
+    );
+    expect(asked).toEqual([2, 0]);
+    expect(output.annotEffects.map(({ ref, patch }) => [ref, patch])).toEqual([
+      [byPage[2]![0]!.ref, { flags: { hidden: true } }],
+      [byPage[2]![1]!.ref, { opacity: 0.5 }],
+      [byPage[0]![0]!.ref, { contents: 'seen' }],
+    ]);
+    expect(output.diagnostics).toEqual([]);
+  });
+
+  it("are every page's when it names none, in the order of the document", () => {
+    const { asked, output } = run(
+      `this.getAnnots({ nPage: 2 });
+       event.value = this.getAnnots().map(function (annot) { return annot.name; }).join();`,
+      all,
+    );
+    expect(asked).toEqual([2, 0, 1]);
+    expect(output.event.value).toBe('first,third,also third');
+    expect(output.diagnostics).toEqual([]);
+  });
+
+  it('are null, with a diagnostic, for a page whose annotations cannot be read', () => {
+    const { output } = run(
+      `event.value = [this.getAnnots({ nPage: 0 }) === null, this.getAnnots().length].join();`,
+      (page) => (page === 0 ? null : all(page)),
+    );
+    expect(output.event.value).toBe('true,2');
+    expect(output.diagnostics.map(({ message }) => message)).toEqual([
+      expect.stringContaining('page 0'),
+      expect.stringContaining('whole-document'),
+    ]);
+  });
+});
+
 describe('parity pins (prelude twins of exported tables)', () => {
   it('the exported ANNOT_WRITABLE_KEYS matches the prelude enforcement per subtype', () => {
     const appearanceKeys = [

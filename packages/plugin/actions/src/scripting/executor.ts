@@ -44,7 +44,7 @@ interface External {
 
 export function createScripts(
   ctx: ActionsContext,
-  services: Pick<ActionsServices, 'ports' | 'queue' | 'form' | 'shownPage'>,
+  services: Pick<ActionsServices, 'ports' | 'queue' | 'form' | 'annotations' | 'shownPage'>,
   environment: ActionsScriptEnvironment,
   { scriptHost }: Pick<ActionsRealm, 'scriptHost'>,
   { performSubmit }: ActionsSubmit,

@@ -196,12 +196,17 @@ export interface ScriptInput {
   identity: ScriptIdentity;
   environment: ScriptEnvironment;
   fields: ScriptFieldInput[];
-  /** The prefetched annots plane. It covers only the pages in `annotPages`;
-   *  `getAnnots` reports a compatibility deviation for any other page. */
+  /**
+   * The annotations of a page, by zero-based index: a script's `getAnnot()` and `getAnnots()` ask
+   * for a page when they first name it. `null` for a page whose annotations can't be read, which
+   * the script gets as a diagnostic. Only a sandbox with `asksForAnnots` is given it.
+   */
+  annotsOnPage?: (pageIndex: number) => ScriptAnnotInput[] | null;
+  /** Annotations the run starts with, all those of the pages in `annotPages`. */
   annots?: ScriptAnnotInput[];
-  /** Zero-based page indexes the plane covers. */
+  /** Zero-based indexes of the pages `annots` covers. */
   annotPages?: number[];
-  /** True when annotPages spans the whole document (no scope diagnostic). */
+  /** True when `annotPages` spans the whole document (no scope diagnostic). */
   annotsCoverDocument?: boolean;
   event: ScriptEventInput;
 }
@@ -249,6 +254,11 @@ export interface ScriptDiagnostic {
 export interface ScriptSandbox {
   /** True after explicit disposal or a resource/runtime fault. */
   readonly destroyed: boolean;
+  /**
+   * True when the sandbox gives its scripts `input.annotsOnPage`. One without it is given the
+   * annotations of `annotPages` in `input.annots`, and its scripts find no others.
+   */
+  readonly asksForAnnots?: boolean;
   /** Evaluate document name-tree sources once. Top-level effects are returned
    *  so the orchestrator can include them in the first transaction. */
   boot(sources: string[], input: ScriptInput, budget?: ScriptBudget): ScriptOutput;
@@ -357,7 +367,10 @@ export const SCRIPT_EVENT_MATRIX = Object.freeze({
   submitForm: 'sink-chain',
 } as const);
 
-/** Functions installed into the isolated VM global by `PRELUDE_SOURCE`. */
+/**
+ * Functions installed into the isolated VM global by `PRELUDE_SOURCE`. `askAnnots` is
+ * `ScriptInput.annotsOnPage`, answering with objects of the VM's own.
+ */
 export interface AcroJsVmGlobal {
   /**
    * The date `text` says under `pattern`, as the date keystroke functions
@@ -374,10 +387,12 @@ export interface AcroJsVmGlobal {
     sources: string[],
     input: ScriptInput,
     budget?: Pick<ScriptBudget, 'maxEffects'>,
+    askAnnots?: (pageIndex: number) => ScriptAnnotInput[] | null,
   ): ScriptOutput;
   __acrojsRun(
     source: string,
     input: ScriptInput,
     budget?: Pick<ScriptBudget, 'maxEffects'>,
+    askAnnots?: (pageIndex: number) => ScriptAnnotInput[] | null,
   ): ScriptOutput;
 }
