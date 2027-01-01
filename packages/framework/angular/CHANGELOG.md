@@ -1,5 +1,12 @@
 # @embedpdf/angular
 
+## 3.12.0
+
+### Patch Changes
+
+- [#1341](https://github.com/embedpdf/embed-pdf-viewer/pull/1341) by [@bobsingor](https://github.com/bobsingor) – Keep the text of the text box the cursor is in all selected when its field takes a new value
+  before anyone types, so typing replaces that value.
+
 ## 3.11.0
 
 ### Minor Changes

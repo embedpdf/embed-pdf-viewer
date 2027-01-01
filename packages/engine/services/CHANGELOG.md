@@ -1,5 +1,18 @@
 # @embedpdf/engine-services
 
+## 3.12.0
+
+### Patch Changes
+
+- [#1336](https://github.com/embedpdf/embed-pdf-viewer/pull/1336) by [@bobsingor](https://github.com/bobsingor) – `signatures.prepare()` and `sign()` refuse a signing that would sign a second field too, with `SignatureRefused` and the name of that field.
+
+  A field in a file can refer to an object the file doesn't have. When the new signature was written as that object, the field that referred to it was signed as well.
+
+- [#1340](https://github.com/embedpdf/embed-pdf-viewer/pull/1340) by [@bobsingor](https://github.com/bobsingor) – An object that an app writes again as it was no longer changes what `analyze()` says about a signature.
+  - **Another font on the page.** When an update gave the page's text another font, and also wrote the list of fonts that the page shares with the form again as it was, the change was missed: it read `permitted` or `unchanged`. It reads `forbidden`, as it does without the list. A font decides which characters a reader sees.
+  - **A comment and its popup.** A comment that was edited, with its popup written again as it was, reads `permitted`. It read `forbidden`.
+  - **Changed, then restored.** `later.undoneObjectNumbers` lists only objects that hold the signed value again after an update that changed the document. It also listed objects that an app wrote again as they were, and `modifications.undone` was set for them. It is empty when something else is still changed.
+
 ## 3.11.0
 
 ## 3.10.0

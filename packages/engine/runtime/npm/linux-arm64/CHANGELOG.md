@@ -1,5 +1,7 @@
 # @embedpdf/engine-runtime-linux-arm64
 
+## 3.12.0
+
 ## 3.11.0
 
 ## 3.10.0
