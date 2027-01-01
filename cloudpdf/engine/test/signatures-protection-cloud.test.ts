@@ -6,7 +6,7 @@
  */
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { createTestSigner, sign } from '@embedpdf/core-signature';
 import {
   EngineError,
@@ -32,8 +32,12 @@ const fixture = (name: string) => resolve(fixtures, name);
 const TENANT_ID = 'cloud-protection-tenant';
 const CERTIFIED = 'cloud-protection-certified';
 const TO_CERTIFY = 'cloud-protection-to-certify';
+const TO_CERTIFY_OFFLINE = 'cloud-protection-to-certify-offline';
+const TO_CERTIFY_TOGETHER = 'cloud-protection-to-certify-together';
 const FIELD_LOCK = 'cloud-protection-field-lock';
 const UNSIGNED = 'cloud-protection-unsigned';
+
+const SIG = { kind: 'fqn', name: 'sig' } as const;
 
 /** A scope that grants everything a certification can take away, and reading. */
 const SCOPED = [
@@ -53,7 +57,9 @@ let fx: DbSeededFixture;
 beforeAll(async () => {
   fx = await buildDbSeededFixture({ secret: 'cloud-protection-secret' });
   await seedDocumentFromBytes(fx, TENANT_ID, CERTIFIED, fixture('signed_certified.pdf'), 1);
-  await seedDocumentFromBytes(fx, TENANT_ID, TO_CERTIFY, fixture('unsigned_sigfield.pdf'), 1);
+  for (const id of [TO_CERTIFY, TO_CERTIFY_OFFLINE, TO_CERTIFY_TOGETHER]) {
+    await seedDocumentFromBytes(fx, TENANT_ID, id, fixture('unsigned_sigfield.pdf'), 1);
+  }
   await seedDocumentFromBytes(fx, TENANT_ID, FIELD_LOCK, fixture('signed_fieldmdp.pdf'), 1);
   await seedDocumentFromBytes(fx, TENANT_ID, UNSIGNED, fixture('toggle_fields.pdf'), 1);
 });
@@ -64,12 +70,12 @@ afterAll(async () => {
 
 type Caller = 'doc *' | 'doc scoped' | 'tenant';
 
-async function open(docId: string, caller: Caller = 'doc *') {
+async function open(docId: string, caller: Caller = 'doc *', request?: typeof fetch) {
   const token =
     caller === 'tenant'
       ? tenantToken(fx, TENANT_ID)
       : docScopedToken(fx, TENANT_ID, docId, caller === 'doc scoped' ? SCOPED : ['*']);
-  const engine = cloudEngine({ baseUrl: fx.baseUrl, token });
+  const engine = cloudEngine({ baseUrl: fx.baseUrl, token, fetch: request });
   const doc = await engine.open({ kind: 'id', id: docId });
   return {
     doc,
@@ -147,7 +153,7 @@ describe('signature protection (cloud SDK, real runtime)', () => {
       expect(doc.security.allows('doc.forms.fill')).toBe(true);
       expect(await errorCode(doc.forms.setValue(field, { value: 'before' }))).toBe('ok');
       await sign(doc, {
-        field: { kind: 'fqn', name: 'sig' },
+        field: SIG,
         certify: { permission: 1 },
         key: signer,
       });
@@ -174,6 +180,45 @@ describe('signature protection (cloud SDK, real runtime)', () => {
       );
     } finally {
       await later.close();
+    }
+  });
+
+  test('a certification applies at once, though the new version can’t be read yet', async () => {
+    let offline = false;
+    const { doc, close } = await open(TO_CERTIFY_OFFLINE, 'doc *', async (input, init) => {
+      if (offline && init?.method === 'GET') throw new TypeError('offline');
+      const answer = await fetch(input, init);
+      if (String(input).endsWith('/complete')) offline = true;
+      return answer;
+    });
+    try {
+      const allowed: boolean[] = [];
+      doc.events.on('signatures.completed', () =>
+        allowed.push(doc.security.allows('doc.pages.assemble')),
+      );
+      const key = await createTestSigner({ commonName: 'Protection Signer' });
+      await sign(doc, { field: SIG, certify: { permission: 1 }, key });
+      expect(offline).toBe(true);
+      expect(allowed).toEqual([false]);
+      expect(doc.security.allows('doc.forms.fill')).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  test('a certification someone else made applies once it is announced', async () => {
+    const [signer, reader] = [await open(TO_CERTIFY_TOGETHER), await open(TO_CERTIFY_TOGETHER)];
+    try {
+      const { security, events } = reader.doc;
+      const allowed: boolean[] = [];
+      events.on('signatures.completed', () => allowed.push(security.allows('doc.forms.fill')));
+      expect(security.allows('doc.forms.fill')).toBe(true);
+      const key = await createTestSigner({ commonName: 'Protection Signer' });
+      await sign(signer.doc, { field: SIG, certify: { permission: 1 }, key });
+      await vi.waitFor(() => expect(allowed).toEqual([false]), { timeout: 5000 });
+    } finally {
+      await signer.close();
+      await reader.close();
     }
   });
 

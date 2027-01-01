@@ -100,8 +100,9 @@ import type { HttpClient } from '../transport/HttpClient';
 
 /**
  * Cloud-side document forms service. Mirrors the local wiring: each call
- * produces an `AbortablePromise` that propagates `signal.abort()` down to
- * `fetch` and validates the JSON response with the wire-stable Zod schema.
+ * produces an `AbortablePromise` that passes its signal down to the
+ * `HttpClient` and validates the JSON response with the wire-stable Zod
+ * schema.
  *
  * The form is its own read family: `list()` reads the immutable `form@`
  * leaf at the manifest's `formsVersion`. Mutation results carry the

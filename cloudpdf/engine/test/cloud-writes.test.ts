@@ -4,6 +4,7 @@ import {
   EngineError,
   EngineErrorCode,
   type ChangeAnswer,
+  type TokenSource,
 } from '@embedpdf/engine-core/runtime';
 import { resolveResourceIdForPath, wirePaths } from '@embedpdf/engine-core/wire';
 import { CloudObjectNumberPool } from '../src/document/CloudObjectNumberPool';
@@ -264,6 +265,7 @@ describe('the transport', () => {
         method: init?.method ?? 'GET',
       });
       const answer = respond(calls.length);
+      init?.signal?.throwIfAborted();
       if (answer instanceof Error) throw answer;
       return answer;
     }) as unknown as typeof globalThis.fetch;
@@ -339,6 +341,61 @@ describe('the transport', () => {
       reader.getJson('/v1/docs/d1/layers/default/manifest', (raw) => raw, signal()),
     ).rejects.toMatchObject({ code: EngineErrorCode.Network });
     expect(read.calls).toHaveLength(1);
+  });
+
+  describe('an aborted write', () => {
+    const write = (fetch: typeof globalThis.fetch, signal: AbortSignal, token?: TokenSource) =>
+      new HttpClient({ baseUrl: 'https://api.test', fetch, token }).postJson(
+        '/v1/docs/d1/layers/default/x',
+        {},
+        () => 'made',
+        signal,
+        { write: { opId: 'op-1' } },
+      );
+
+    test('is answered when its request is out already', async () => {
+      const caller = new AbortController();
+      const { fetch, calls } = recordingFetch(() => {
+        caller.abort('left');
+        return ok();
+      });
+      expect(await write(fetch, caller.signal)).toBe('made');
+      expect(calls).toHaveLength(1);
+    });
+
+    test('goes again after it was lost on the network: it may have been made', async () => {
+      const caller = new AbortController();
+      const { fetch, calls } = recordingFetch((call) => {
+        caller.abort('left');
+        return call === 1 ? new TypeError('fetch failed') : ok();
+      });
+      expect(await write(fetch, caller.signal)).toBe('made');
+      expect(calls).toHaveLength(2);
+    });
+
+    test('never goes out when the abort comes first', async () => {
+      const caller = new AbortController();
+      const { fetch, calls } = recordingFetch(() => ok());
+      const token = async () => {
+        caller.abort('left');
+        return 'token';
+      };
+      await expect(write(fetch, caller.signal, token)).rejects.toBeInstanceOf(AbortError);
+      expect(calls).toHaveLength(0);
+    });
+
+    test('is not sent again after the server refused it', async () => {
+      const caller = new AbortController();
+      const { fetch, calls } = recordingFetch(() => {
+        caller.abort('left');
+        return new Response(JSON.stringify({ error: { code: 'EngineBusy', message: 'busy' } }), {
+          status: 503,
+          headers: { 'retry-after': '0' },
+        });
+      });
+      await expect(write(fetch, caller.signal)).rejects.toBeInstanceOf(AbortError);
+      expect(calls).toHaveLength(1);
+    });
   });
 
   test('a write never goes to the CDN, though its path looks like a read it serves', async () => {

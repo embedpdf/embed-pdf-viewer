@@ -5,7 +5,6 @@ import {
   EngineError,
   EngineErrorCode,
   EventHub,
-  SessionEventPublisher,
   attachmentVerbs,
   isPluginId,
   outlineVerbs,
@@ -27,6 +26,7 @@ import {
   type DocumentOutlineService,
   type DocumentRedactionService,
   CONTINUOUS_RENDER_POLICY,
+  type DocumentProtection,
   type DocumentRenderService,
   type DocumentSecurityService,
   type MutationMeta,
@@ -66,6 +66,7 @@ import { CloudDocumentRedactionService } from './CloudDocumentRedactionService';
 import { CloudDocumentSearchService } from './CloudDocumentSearchService';
 import { CloudDocumentSecurityService } from './CloudDocumentSecurityService';
 import { CloudDocumentSignaturesService } from './CloudDocumentSignaturesService';
+import { CloudEventPublisher } from './CloudEventPublisher';
 import { CloudMetadataService } from './CloudMetadataService';
 import { CloudObjectNumberPool } from './CloudObjectNumberPool';
 import { CloudPageHandle } from './CloudPageHandle';
@@ -93,6 +94,13 @@ export interface ManifestAccessor {
   get(signal: AbortSignal): Promise<CloudManifest>;
   /** Force re-fetch of `/head` + `/manifest@docVersion=N`; replaces the cache. */
   refresh(signal: AbortSignal): Promise<CloudManifest>;
+  /**
+   * Replace the cache after a write that moved the manifest in ways no delta
+   * carries. The write is made by then, so nothing fails here: when the fetch
+   * does, the next read fetches it. `protection` is what the document's
+   * signatures forbid by the write's answer: it applies without the fetch.
+   */
+  renew(protection?: DocumentProtection): Promise<void>;
   /**
    * Absorb mutation-returned state/cache deltas when safe. `owns` names the
    * planes this mutation kind takes ownership of (the monotone-flip
@@ -148,7 +156,7 @@ export class CloudDocumentHandle implements DocumentHandle {
   private readonly pool: CloudObjectNumberPool;
   private readonly writes: CloudWrites;
   private readonly changes: CloudDocumentChanges;
-  private readonly publisher: SessionEventPublisher;
+  private readonly publisher: CloudEventPublisher;
   private readonly hub: EventHub;
   private readonly sessionId: string;
   private sseClient: SseClient | null = null;
@@ -282,7 +290,7 @@ export class CloudDocumentHandle implements DocumentHandle {
       on: (type, listener) => subscribeToType(subscribe, type, listener),
       lastServerSequence: () => hub.lastServerSequence(),
     };
-    this.publisher = new SessionEventPublisher(hub, sessionId);
+    this.publisher = new CloudEventPublisher(hub, sessionId);
     // A version this handle published itself numbers objects anew too.
     hub.subscribe((event) => {
       if (event.type === 'document.versioned') pool.versioned(event.version.sha256);
@@ -295,6 +303,11 @@ export class CloudDocumentHandle implements DocumentHandle {
     this.manifestAccessor = {
       get: (signal) => this.getManifest(signal),
       refresh: (signal) => this.refreshManifest(signal),
+      renew: async (protection) => {
+        if (protection) security.setProtection(protection);
+        this.manifestCache = null;
+        await this.startManifestFetch({ allowInitialHead: false }).catch(() => undefined);
+      },
       apply: (meta, owns) => {
         noticeFonts(meta);
         this.absorbMutation(meta, owns);
@@ -920,7 +933,9 @@ export class CloudDocumentHandle implements DocumentHandle {
         this.absorbMutation(event.meta, ['content', 'annotations', 'forms']);
         return;
       case 'signatures.completed':
-        // Arrives with `document.versioned`, which drops the manifest.
+        // What it forbids applies now, with no read. `document.versioned`,
+        // right after it, drops the manifest.
+        this.cloudSecurity.setProtection(event.protection);
         return;
       case 'signatures.cancelled':
         // Moves no pin a read uses, as an own cancel absorbs nothing.

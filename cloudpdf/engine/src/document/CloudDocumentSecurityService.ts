@@ -156,7 +156,8 @@ export class CloudDocumentSecurityService implements DocumentSecurityService {
 
   /**
    * Cloud-internal: what the document's signatures forbid, from the latest
-   * manifest (it changes only when a signature publishes a new version).
+   * manifest or the completion that came after it (it changes only when a
+   * signature publishes a new version).
    */
   setProtection(protection: DocumentProtection | null): void {
     this.protection = protection;
