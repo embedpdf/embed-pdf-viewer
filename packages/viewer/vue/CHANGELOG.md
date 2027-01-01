@@ -1,5 +1,7 @@
 # @embedpdf/viewer-vue
 
+## 3.12.0
+
 ## 3.11.0
 
 ### Minor Changes

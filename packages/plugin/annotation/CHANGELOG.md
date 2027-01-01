@@ -1,5 +1,13 @@
 # @embedpdf/plugin-annotation
 
+## 3.12.0
+
+### Patch Changes
+
+- [#1335](https://github.com/embedpdf/embed-pdf-viewer/pull/1335) by [@moyangmu](https://github.com/moyangmu) – Reduce the delay when undoing and redoing a step that created, copied, changed
+  or deleted hundreds of annotations, including when an `onCreated` listener
+  reads the annotation list after each creation.
+
 ## 3.11.0
 
 ### Minor Changes

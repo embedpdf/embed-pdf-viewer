@@ -1,5 +1,11 @@
 # @embedpdf/core
 
+## 3.12.0
+
+### Minor Changes
+
+- [#1335](https://github.com/embedpdf/embed-pdf-viewer/pull/1335) by [@moyangmu](https://github.com/moyangmu) – Add optional `MirrorSpec.predictAll(value, ops)` for single-pass pending-change prediction, and avoid replaying pending changes again when a mirror already shows their result.
+
 ## 3.11.0
 
 ### Minor Changes

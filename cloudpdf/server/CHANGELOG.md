@@ -1,5 +1,25 @@
 # @cloudpdf/server
 
+## 3.12.0
+
+### Patch Changes
+
+- [#1336](https://github.com/embedpdf/embed-pdf-viewer/pull/1336) by [@bobsingor](https://github.com/bobsingor) – The analysis of a signature judges more changes made after it the way Acrobat does: a signature given to another field, a form that moved or changed, and a new field in a list that is an object of its own (`SIGNATURE_POLICY_VERSION` 10). Cached analyses are computed again.
+  - A signature that a later change gives to another signature field is reported as altered.
+  - A form that a later change keeps somewhere else in the file is compared with the one it replaces, and a change of its default appearance, text alignment or `/NeedAppearances` is reported as an alteration.
+  - A changed entry of a dictionary counts as a change whatever its name is. With some unusual names it was missed.
+  - A document timestamp or another signature in a new field is permitted when the form's `/Fields` list is an object of its own. It was reported as an alteration.
+  - Validation data in a new store, another timestamp or a metadata change is permitted after a document timestamp that other software made with a copy of the page's resources or an extension. It was reported as an alteration.
+  - A signing that would sign a second field too, because that field already refers to the object the signature is written as, is refused with `SignatureRefused`.
+
+- [#1340](https://github.com/embedpdf/embed-pdf-viewer/pull/1340) by [@bobsingor](https://github.com/bobsingor) – The analysis of a signature reads `unchanged` when only data to check signatures with was added after it (`SIGNATURE_POLICY_VERSION` 10). It read `permitted`, as it does for a filled-in field. Cached analyses are computed again.
+
+  **Another font on the page.** When an update gave the page's text another font, and also wrote the list of fonts that the page shares with the form again as it was, the change was missed: the analysis read `permitted` or `unchanged`. It reads `forbidden`, as it does without the list. A font decides which characters a reader sees.
+
+  A field that got another drawing while the field itself was written again as it was is reported as changed. It could read `unchanged`, also for a field that a signature locks.
+
+  A signature stays `permitted` when a document timestamp copied the page's resources or the catalog, and an app then wrote the original again as it was. It read `forbidden`.
+
 ## 3.11.0
 
 ### Patch Changes
