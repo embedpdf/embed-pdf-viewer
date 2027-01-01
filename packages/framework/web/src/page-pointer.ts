@@ -9,6 +9,7 @@
  * ({@link PagePointerHub}), which `InteractionHostCapability` satisfies.
  */
 import type { PageRef } from './page-ref';
+import { noteViewPress } from './view-press';
 
 interface PointerPoint {
   x: number;
@@ -139,6 +140,8 @@ export function attachPagePointer(
     if (!idle()) return;
     owner = { id: event.pointerId, touch };
     ownerLeft = false;
+    // The page's layers are beside its pointer surface, in the same box.
+    noteViewPress(element.parentElement ?? element);
     hub.dispatchPointer(sample('down', event, clicks(Date.now(), event.clientX, event.clientY)));
   };
   // Hovering, with no press: cursor feedback only, from the element.
