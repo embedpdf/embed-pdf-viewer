@@ -86,7 +86,9 @@ export function recorded(history: History, change: RecordedChange, limit: number
     backward: change.undo,
   };
   const top = history.undo.at(-1);
-  if (top && change.merge !== null && history.merging === change.merge) {
+  // The step this key began may be gone (the engine refused it): what is on top is another one.
+  const goesOn = change.merge !== null && history.merging === change.merge;
+  if (top && goesOn && top.merge === change.merge) {
     return {
       undo: [...history.undo.slice(0, -1), { ...top, parts: [...top.parts, part] }],
       redo: [],

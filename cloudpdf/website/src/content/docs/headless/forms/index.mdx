@@ -89,6 +89,14 @@ await form.importValues({ 'billing.name': 'Ada Lovelace', 'billing.country': 'NL
 after them. Each field's own keystroke and validation scripts don't run, as when a script sets a
 field's `value` in Acrobat.
 
+<Engine cloud>
+
+The server takes at most 512 writes in one change, calculated totals included. A longer list goes
+as several changes, and is still one step to undo. When the server refuses one of them, its values
+are in `failed`, and the others are written.
+
+</Engine>
+
 <Example name="form/fill" />
 
 ## Image fields

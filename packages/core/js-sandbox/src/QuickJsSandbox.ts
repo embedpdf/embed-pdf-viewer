@@ -56,6 +56,9 @@ function sameValue(left: ScriptValue, right: ScriptValue): boolean {
     : left === right;
 }
 
+/** A value as it is now: a list its caller changes in place afterwards is another value. */
+const copyOf = (value: ScriptValue): ScriptValue => (Array.isArray(value) ? [...value] : value);
+
 /** A field the realm holds, and what of it may change between two runs, as last sent. */
 interface SentField {
   readonly field: ScriptFieldInput;
@@ -225,14 +228,18 @@ export class QuickJsSandbox implements ScriptSandbox {
   ): { fields: ScriptFieldInput[] } | { changedFields: ScriptFieldChange[] } {
     const { sent } = this;
     if (sent.length !== fields.length || sent.some(({ field }, at) => field !== fields[at])) {
-      this.sent = fields.map((field) => ({ field, value: field.value, display: field.display }));
+      this.sent = fields.map((field) => ({
+        field,
+        value: copyOf(field.value),
+        display: field.display,
+      }));
       return { fields };
     }
     const changedFields: ScriptFieldChange[] = [];
     sent.forEach((last, index) => {
       const { value, display } = last.field;
       if (sameValue(last.value, value) && last.display === display) return;
-      last.value = value;
+      last.value = copyOf(value);
       last.display = display;
       changedFields.push({ index, value, display });
     });

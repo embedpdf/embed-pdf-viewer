@@ -449,6 +449,44 @@ describe('validateValues(), with the document’s scripts on', () => {
     }
   });
 
+  it('gives a range what the number format makes of a value, as a write does', async () => {
+    const amount = (separators: number) => ({
+      keystroke: js(`AFNumber_Keystroke(2, ${separators}, 0, 0, "", true);`),
+      validate: js('AFRange_Validate(true, 0, true, 100);'),
+    });
+    const session = await boot(
+      await formWith([
+        { name: 'grouped', actions: amount(0) },
+        { name: 'european', actions: amount(2) },
+        { name: 'small', actions: amount(2) },
+      ]),
+    );
+    try {
+      const { form } = session;
+      await form.importValues({ grouped: '1,234', european: '1.234,50', small: '99,5' });
+      const tooMuch = expect.stringContaining('100');
+      const wrong = {
+        valid: false,
+        missing: [],
+        invalid: [
+          ['grouped', tooMuch],
+          ['european', tooMuch],
+        ],
+      };
+      expect(said(await form.validateValues())).toEqual(wrong);
+      expect(said(await form.validateConfirmed())).toEqual(wrong);
+      for (const [name, value] of [
+        ['grouped', '1,234'],
+        ['european', '1.234,50'],
+      ]) {
+        const typed = await form.setValue({ kind: 'fqn', name: name! }, { value: value! });
+        expect(typed.status).toBe('rejected');
+      }
+    } finally {
+      await session.destroy();
+    }
+  });
+
   it('rejects when a rule cannot run to its end: nobody said the value is good', async () => {
     const session = await boot(
       await formWith([{ name: 'stuck', actions: { validate: js('while (true) {}') }, value: 'x' }]),

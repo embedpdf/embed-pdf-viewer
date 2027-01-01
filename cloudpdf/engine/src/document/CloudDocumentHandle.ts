@@ -41,6 +41,7 @@ import {
   type WriteOptions,
 } from '@embedpdf/engine-core/runtime';
 import {
+  CHANGE_REQUEST_LIMITS,
   DEFAULT_LAYER_NAME,
   DocumentHeadSchema,
   DocumentManifestSchema,
@@ -444,6 +445,9 @@ export class CloudDocumentHandle implements DocumentHandle {
   with(_facts: CallFacts): DocumentHandle {
     return this;
   }
+
+  /** The most ops the server takes in one change. */
+  readonly maxChangeOps = CHANGE_REQUEST_LIMITS.ops;
 
   /** One change as one transaction, or the undo of one (see `DocumentHandle.apply`). */
   apply(change: Change, options?: WriteOptions): AbortablePromise<ChangeResult> {

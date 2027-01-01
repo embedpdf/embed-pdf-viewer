@@ -377,8 +377,8 @@ still resolves with its own result, and a change and its undo can travel in the 
 
 A request lost on the network goes again with the same `opId`s, so nothing is applied twice.
 
-A change holds at most 512 ops; more fails with `PayloadTooLarge`. Split a bigger job into
-several changes.
+A change holds at most 512 ops, which `doc.maxChangeOps` says too; more fails with
+`PayloadTooLarge`. Split a bigger job into several changes.
 
 </Engine>
 

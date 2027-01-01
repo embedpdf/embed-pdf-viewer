@@ -203,6 +203,19 @@ describe('QuickJsSandbox', () => {
       expect(runOn(vm, fields, seen).event.value).toBe('a=1/0 b=/0 c=3/0');
     });
 
+    it('sees a list its caller changed in place', async () => {
+      const vm = await sandbox();
+      const chosen = ['Small'];
+      const fields = fieldsOf({ size: '' });
+      Object.assign(fields[0]!, { kind: 'listbox', value: chosen });
+      const read = () => runOn(vm, fields, `event.value = getField('size').valueAsString;`);
+      expect(read().event.value).toBe('Small');
+      chosen[0] = 'Large';
+      expect(read().event.value).toBe('Large');
+      chosen[0] = 'Medium';
+      expect(read().event.value).toBe('Medium');
+    });
+
     it('starts without what the last script wrote, until its caller takes it', async () => {
       const vm = await sandbox();
       const fields = fieldsOf({ a: '1', b: '2' });

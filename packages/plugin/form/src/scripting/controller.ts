@@ -564,9 +564,10 @@ export class FormScriptingController {
   /**
    * {@link FormScripts.check}: the field's keystroke script on its value as it stands (the
    * pass that commits a value, which Acrobat's own format checks answer in), then as typing the
-   * whole value would be (a rule may look only at what is typed), then its validate script. The
-   * first pass that refuses the value ends the check. A script that throws refuses nothing, as
-   * in a write. The document's open scripts are not the check's to claim: where they have not
+   * whole value would be (a rule may look only at what is typed), then its validate script, on
+   * what the first pass made of the value: a number format leaves `1,234` as `1234`. The first
+   * pass that refuses the value ends the check. A script that throws refuses nothing, as in a
+   * write. The document's open scripts are not the check's to claim: where they have not
    * run, the realm runs them before the first pass and keeps what they gave.
    */
   private async check(
@@ -586,7 +587,7 @@ export class FormScriptingController {
     const held = fields.find((field) => refKey(field.ref) === refKey(ref));
     if (!held) return failed(scriptError(`Form field '${refKey(ref)}' has no script view`));
 
-    const passes: { tree: PdfActionTree<unknown>; event: ScriptWorldInput['event'] }[] = [];
+    const passes: { tree: PdfActionTree<unknown>; event: () => ScriptWorldInput['event'] }[] = [];
     const keystroke = target.kind === 'text' ? target.actions?.keystroke : undefined;
     if (keystroke) {
       const text = String(held.value ?? '');
@@ -594,23 +595,42 @@ export class FormScriptingController {
       passes.push(
         {
           tree: keystroke,
-          event: { ...typed, value: text, change: '', selStart: 0, selEnd: 0, willCommit: true },
+          event: () => ({
+            ...typed,
+            value: text,
+            change: '',
+            selStart: 0,
+            selEnd: 0,
+            willCommit: true,
+          }),
         },
         {
           tree: keystroke,
-          event: { ...typed, value: '', change: text, selStart: 0, selEnd: 0, willCommit: false },
+          event: () => ({
+            ...typed,
+            value: '',
+            change: text,
+            selStart: 0,
+            selEnd: 0,
+            willCommit: false,
+          }),
         },
       );
     }
+    // What the field would hold once the value is committed: what its validate script checks.
+    let committed = held.value;
     if (target.actions?.validate) {
       passes.push({
         tree: target.actions.validate,
-        event: {
-          kind: 'field-validate',
-          target: ref,
-          source: ref,
-          value: cloneValue(held.value),
-          willCommit: true,
+        event: () => {
+          held.value = cloneValue(committed);
+          return {
+            kind: 'field-validate',
+            target: ref,
+            source: ref,
+            value: cloneValue(committed),
+            willCommit: true,
+          };
         },
       });
     }
@@ -618,21 +638,21 @@ export class FormScriptingController {
     const pageNumber = pageNumberFor(this.options.document(), target);
     // Each field's check has the time one write has.
     const { run } = passesOf(txn, this.transactionBudget ?? DEFAULT_SCRIPT_BUDGET);
-    for (const { tree, event } of passes) {
+    for (const pass of passes) {
       let program: string;
       try {
-        program = javaScriptProgramFromActionTree(tree);
+        program = javaScriptProgramFromActionTree(pass.tree);
       } catch (error) {
         return failed(scriptError(messageOf(error)));
       }
       if (!program) continue;
-      const pass = await run(program, { fields, pageNumber, event });
-      if (pass.error && pass.error.kind !== 'exception') return failed(pass.error);
+      const event = pass.event();
+      const { output, error } = await run(program, { fields, pageNumber, event });
+      if (error && error.kind !== 'exception') return failed(error);
       // Fault ladder: a broken rule refuses nothing.
-      if (pass.error) continue;
-      if (!pass.output!.event.rc) {
-        return { status: 'rejected', message: alertOf(pass.output!) };
-      }
+      if (!output) continue;
+      if (!output.event.rc) return { status: 'rejected', message: alertOf(output) };
+      if (event.kind === 'field-keystroke' && event.willCommit) committed = output.event.value;
     }
     return { status: 'accepted', message: null };
   }

@@ -218,7 +218,8 @@ export class FormMutator {
 
   /**
    * Draw a text field's or dropdown's widgets with `text` (a format script's
-   * result) without changing its value.
+   * result) without changing its value. A widget that can't be drawn (its
+   * field has no default appearance) keeps its look, as in a value write.
    */
   setAppearanceText(
     ref: FormFieldRef,
@@ -255,10 +256,9 @@ export class FormMutator {
         ),
       ),
     );
-    if (changed === null) {
-      throw new EngineError(EngineErrorCode.Unknown, 'the appearance text could not be drawn');
-    }
-    return this.readBack(resolved.fieldObjectNumber, changed, true);
+    // Which widgets were drawn before one couldn't be isn't told: each counts as drawn.
+    const drawn = changed ?? field.widgets.map((widget) => widget.objectNumber);
+    return this.readBack(resolved.fieldObjectNumber, drawn, true);
   }
 
   /**

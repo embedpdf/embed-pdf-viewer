@@ -381,7 +381,7 @@ function addedWidget(
   );
 }
 
-/** The fields a change's ops write a value or a look to, each once, in op order. */
+/** The fields ops write a value or a look to, or put back as they were, each once, in op order. */
 export function fieldsNamedBy(index: FieldIndex, ops: readonly PredictedOp[]): FormField[] {
   const named = new Map<FieldKey, FormField>();
   const add = (field: FormField | null): void => {
@@ -401,6 +401,9 @@ export function fieldsNamedBy(index: FieldIndex, ops: readonly PredictedOp[]): F
           : resetTargets(index)) {
           add(field);
         }
+        break;
+      case 'forms.restore':
+        add(fieldByRef(index, op.field.ref));
         break;
       default:
         break;

@@ -9,7 +9,10 @@
  * A change is written whole or not at all. What the scripts ask for that the form can't take is
  * left out as they ask for it (scripting/refusal.ts). When the engine still refuses a change that
  * carries the scripts' ops beside the user's (another signer's signature locked a total a moment
- * ago), the user's are sent again on their own.
+ * ago), the user's are sent again on their own, but for the fields a newer edit wrote since.
+ *
+ * A fill of more ops than the engine takes in one change goes as several, sent together and one
+ * step to undo, each written whole or not at all.
  *
  * Fills take turns up to their send, not their answer: the next fill's scripts read this one in
  * the view while the engine answers it. A validation refusal cancels the change. A change the
@@ -32,6 +35,7 @@ import {
   EngineError,
   fieldValueOf,
   formEffectOps,
+  isKeptRefusal,
   type ChangeOp,
   type FormField,
   type FormFieldRef,
@@ -41,6 +45,7 @@ import {
 
 import type { StartedBy } from '@embedpdf/plugin-actions/contract/host';
 
+import { ownPartOf, partsOf, withoutWrittenOver } from './fill-ops';
 import { ownFormatOf, standsInForKeystroke, type OwnFormatOutcome } from './own-format';
 import type { FormCommitResult } from '../contract';
 import { fieldByKey, fieldByRef, fieldKeyOf, type FieldIndex } from '../model';
@@ -79,11 +84,18 @@ export interface FillOutcome {
   readonly before: FieldIndex;
   /** The form once the fill had all its ops, as the view showed it. */
   readonly after: FieldIndex;
+  /**
+   * The request's ops the engine refused, when it took others of them: a batch of more ops than
+   * one change holds is written in parts. Empty for every other fill.
+   */
+  readonly refused: ReadonlyMap<ChangeOp, PluginError>;
 }
 
 /** A fill shown, waiting for its turn. */
 interface Begun {
   readonly request: FillRequest;
+  /** The changes it goes as are one step of the history: their `merge` key. */
+  readonly step: string;
   /** The form before the user's ops showed. */
   readonly before: FieldIndex;
   /** The form as the user's ops showed it. */
@@ -96,17 +108,24 @@ interface Sent {
   readonly script: FormScriptResult | null;
   /** `false` when `script` is the plugin's own check of a format, and no script ran. */
   readonly scripted?: boolean;
-  /** The changes it was sent as: one, or two when the hold went before the scripts finished. */
+  /**
+   * The changes it was sent as: one, or more when the hold went before the scripts finished, or
+   * when it has more ops than the engine takes in one.
+   */
   readonly changes: readonly PendingChange[];
   readonly after: FieldIndex;
 }
 
 /** What a sent change that also carries the scripts' ops has of the user's. */
 interface Carried {
+  readonly begun: Begun;
+  /** The form the change was made over: what undoing it looks like is read off it. */
+  readonly base: FieldIndex;
+  /** The user's ops in it: what goes again when the engine refuses it. */
   readonly own: readonly ChangeOp[];
-  readonly undo: ReturnType<typeof undoLookOf>;
-  readonly startedBy: StartedBy;
-  /** Once the engine refused the change: the user's own ops, sent again; `null` when it had none. */
+  /** The changes sent after it, but for those the engine refused: the newer edits. */
+  readonly newer: Set<PendingChange>;
+  /** Once the engine refused it: the change that went in its place, `null` when nothing did. */
   instead?: PendingChange | null;
 }
 
@@ -114,17 +133,13 @@ interface Carried {
 const SCRIPTS_LABEL: ChangeLabel = { key: 'form.scripts' };
 /** The calculations again, outside the history: after a refused fill, or a stale one. */
 const RECALCULATE_LABEL: ChangeLabel = { key: 'form.recalculate' };
-/** What the engine says of an op it won't write, as opposed to an answer that never came. */
-const OP_REFUSALS: ReadonlySet<string> = new Set([
-  'Forbidden',
-  'ProtectedDocument',
-  'InvalidArg',
-  'NotFound',
-  'Unknown',
-]);
-const refusesAnOp = (error: PluginError): boolean => {
+/**
+ * Whether the engine said no to a change, as opposed to an answer that never came: without one
+ * the change may have been written, and sending its ops again could write over what came after.
+ */
+const isRefusal = (error: PluginError): boolean => {
   const { cause } = error as { cause?: unknown };
-  return EngineError.is(cause) && OP_REFUSALS.has(cause.code);
+  return EngineError.is(cause) && isKeptRefusal(cause.code);
 };
 
 /** The changes that, refused, leave calculations made with their values. */
@@ -140,11 +155,14 @@ export function createFill(
   ctx: FormContext,
   {
     fields,
+    rights,
     scripting,
     cursor,
     enqueue,
-  }: Pick<FormServices, 'fields' | 'scripting' | 'cursor' | 'enqueue'>,
+  }: Pick<FormServices, 'fields' | 'rights' | 'scripting' | 'cursor' | 'enqueue'>,
 ) {
+  let begunFills = 0;
+
   const labelOf = (request: FillRequest, index: FieldIndex, ops: readonly ChangeOp[]) =>
     request.label ?? { key: 'form.fill', count: fieldsNamedBy(index, ops).length };
 
@@ -152,11 +170,13 @@ export function createFill(
   const begin = (request: FillRequest): Begun => {
     const before = fields.view();
     const shown = request.ops.reduce(predictFormOp, before);
-    if (request.ops.length === 0) return { request, before, shown, hold: null };
+    begunFills += 1;
+    const step = `form.fill:${begunFills}`;
+    if (request.ops.length === 0) return { request, step, before, shown, hold: null };
     cursor.hides(request.ops, request.startedBy);
-    const hold = ctx.changes.hold(labelOf(request, before, request.ops));
+    const hold = ctx.changes.hold(labelOf(request, before, request.ops), { merge: step });
     hold.set(request.ops, undoLookOf(before, request.ops));
-    return { request, before, shown, hold };
+    return { request, step, before, shown, hold };
   };
 
   /**
@@ -177,31 +197,55 @@ export function createFill(
     );
   };
 
-  /** The changes sent that have the scripts' ops beside the user's. */
-  const carried = new WeakMap<PendingChange, Carried>();
+  /** `ops` as the changes the engine takes them in. */
+  const inParts = (index: FieldIndex, ops: readonly ChangeOp[], asked: readonly ChangeOp[] = []) =>
+    partsOf(index, ops, { max: ctx.doc.maxChangeOps, asked, mayFill: rights.mayFill });
 
-  /** Note which of a sent change's ops are the user's, when it has the scripts' too. */
-  const carries = (begun: Begun, change: PendingChange | null, ops: readonly ChangeOp[]): void => {
-    const { request } = begun;
-    if (!change || request.ops.length === 0) return;
-    const base = baseOf(begun);
-    const filled = new Set(fieldsNamedBy(base, request.ops).map(fieldKeyOf));
-    const own = ops.filter((op) => {
-      const named = fieldsNamedBy(base, [op]);
-      return named.length > 0 && named.every((field) => filled.has(fieldKeyOf(field)));
-    });
-    // Nothing of the user's that can be told apart, in a change that should have it: a refusal
-    // of the change is the user's to hear.
-    if (own.length === ops.length || (own.length === 0 && change === begun.hold?.change)) return;
-    carried.set(change, { own, undo: undoLookOf(base, own), startedBy: request.startedBy });
+  /** Stage ops nobody undoes: what the form works out for itself. */
+  const stageUnrecorded = (label: ChangeLabel, ops: readonly ChangeOp[]): void => {
+    for (const part of inParts(fields.view(), ops)) {
+      ctx.changes.stage({ label, ops: part, history: false });
+    }
   };
 
-  /** The engine refused what the scripts made: the user's own ops go in its place. */
-  const sendOwn = (change: PendingChange, part: Carried, error: PluginError): void => {
-    part.instead =
-      part.own.length > 0
-        ? ctx.changes.stage({ label: change.label, ops: part.own, undo: part.undo })
-        : null;
+  /** The changes sent that have the scripts' ops beside the user's. */
+  const carried = new WeakMap<PendingChange, Carried>();
+  /** Those the engine hasn't answered yet. */
+  const waiting = new Set<Carried>();
+
+  /** Note which of a sent change's ops are the user's, when it has the scripts' too. */
+  const carries = (
+    begun: Begun,
+    change: PendingChange,
+    ops: readonly ChangeOp[],
+    base: FieldIndex,
+  ): void => {
+    const own = ownPartOf(base, ops, begun.request.ops);
+    if (!own) return;
+    const part: Carried = { begun, base, own, newer: new Set() };
+    carried.set(change, part);
+    waiting.add(part);
+  };
+
+  /**
+   * The engine refused what the scripts made: the user's own ops go in its place. They go after
+   * the newer edits, whether those are answered or not, so what those wrote over stays out.
+   */
+  const sendOwn = (refused: PendingChange, part: Carried, error: PluginError): void => {
+    const { begun, base } = part;
+    // An open hold is sent before anything staged now.
+    const holds = ctx.changes.listPending().filter((change) => change.held);
+    const own = withoutWrittenOver(
+      fields.view(),
+      part.own,
+      [...part.newer, ...holds].flatMap((change) => change.shows),
+    );
+    part.instead = null;
+    if (own.length > 0) {
+      const undo = undoLookOf(base, own);
+      part.instead = ctx.changes.stage({ label: refused.label, ops: own, undo, merge: begun.step });
+      carries(begun, part.instead, own, base);
+    }
     scripting.surface(
       {
         uiEffects: [],
@@ -212,39 +256,41 @@ export function createFill(
           },
         ],
       },
-      part.startedBy,
+      begun.request.startedBy,
     );
   };
 
-  /** Step 3: the change with all its ops, sent. */
+  /** Step 3: the fill with all its ops, sent. */
   const send = (begun: Begun, ops: readonly ChangeOp[], script: FormScriptResult | null): Sent => {
-    const { request, hold } = begun;
+    const { request, step, hold } = begun;
     if (ops.length === 0) {
       hold?.cancel();
       return { script, changes: [], after: fields.view() };
     }
     cursor.hides(ops, request.startedBy);
-    if (!hold) {
-      const label = labelOf(request, fields.view(), ops);
-      const change = ctx.changes.stage({ label, ops, undo: undoLookOf(baseOf(begun), ops) });
-      return { script, changes: [change], after: fields.view() };
-    }
-    if (hold.open) {
-      hold.set(ops, undoLookOf(baseOf(begun), ops));
-      const change = hold.send();
-      carries(begun, change, ops);
-      return { script, changes: change ? [change] : [], after: fields.view() };
-    }
     // Something sent the hold with the user's ops while the scripts ran (another plugin's
-    // change, a download): the rest is a change of its own.
-    const sent = hold.change;
-    const rest = ops.filter((op) => !sent?.shows.some((shown) => sameOp(shown as ChangeOp, op)));
-    const changes = sent ? [sent] : [];
-    if (rest.length > 0) {
-      const label = labelOf(request, fields.view(), rest);
-      const change = ctx.changes.stage({ label, ops: rest, undo: undoLookOf(fields.view(), rest) });
-      carries(begun, change, rest);
+    // change, a download): the rest goes after it.
+    const early = sentEarly(begun) ? hold!.change! : null;
+    const rest = early
+      ? ops.filter((op) => !early.shows.some((shown) => sameOp(shown as ChangeOp, op)))
+      : ops;
+    const changes = early ? [early] : [];
+    if (rest.length === 0) return { script, changes, after: fields.view() };
+
+    let base = early ? fields.view() : baseOf(begun);
+    const label = labelOf(request, base, rest);
+    for (const part of inParts(base, rest, request.ops)) {
+      const undo = undoLookOf(base, part);
+      let change: PendingChange;
+      if (hold?.open) {
+        hold.set(part, undo);
+        change = hold.send()!;
+      } else {
+        change = ctx.changes.stage({ label, ops: part, undo, merge: step });
+      }
+      carries(begun, change, part, base);
       changes.push(change);
+      base = part.reduce(predictFormOp, base);
     }
     return { script, changes, after: fields.view() };
   };
@@ -256,7 +302,7 @@ export function createFill(
       return value ? [{ type: 'forms.setValue', field: field.ref, value }] : [];
     });
     if (ops.length === 0) return;
-    ctx.changes.stage({ label: labelOf(request, before, ops), ops, history: false });
+    stageUnrecorded(labelOf(request, before, ops), ops);
   };
 
   /** The calculations again, against what the form shows now: one change, outside the history. */
@@ -268,7 +314,7 @@ export function createFill(
     if (script.status !== 'accepted' || script.effects.length === 0) return;
     const ops = formEffectOps(script.effects);
     cursor.hides(ops, startedBy);
-    ctx.changes.stage({ label: RECALCULATE_LABEL, ops, history: false });
+    stageUnrecorded(RECALCULATE_LABEL, ops);
   };
 
   /** Step 2: the scripts, against the view. */
@@ -369,11 +415,7 @@ export function createFill(
           hold?.cancel();
           if (early) takeBack(begun);
           if (script.status === 'rejected' && script.bootEffects.length > 0) {
-            ctx.changes.stage({
-              label: SCRIPTS_LABEL,
-              ops: formEffectOps(script.bootEffects),
-              history: false,
-            });
+            stageUnrecorded(SCRIPTS_LABEL, formEffectOps(script.bootEffects));
           }
           return { script, changes: [], after: fields.view() };
         }
@@ -396,15 +438,32 @@ export function createFill(
     }
   };
 
+  /**
+   * Whether a change left something to undo, or the change that went in its place did. Rejects
+   * when the engine didn't write what it has of the user's.
+   */
+  const undoable = async (change: PendingChange): Promise<boolean> => {
+    try {
+      return (await change.result).meta.undoable;
+    } catch (error) {
+      const part = carried.get(change);
+      if (part?.instead) return undoable(part.instead);
+      if (part?.instead === null || part?.own.length === 0) return false;
+      throw toPluginError('form', error);
+    }
+  };
+
   /** What a sent fill did, once the engine answered. */
   const answered = async (begun: Begun, sent: Sent): Promise<FillOutcome> => {
     const { script } = sent;
+    const { ops } = begun.request;
     const scripted = sent.scripted ?? script !== null;
     const reported = {
       scripted,
       uiEffects: script?.uiEffects ?? [],
       diagnostics: script?.diagnostics ?? [],
     };
+    const refused = new Map<ChangeOp, PluginError>();
     const outcome = (status: FormCommitResult['status']): FillOutcome => ({
       result: {
         status,
@@ -413,26 +472,29 @@ export function createFill(
       },
       before: begun.before,
       after: sent.after,
+      refused,
     });
     if (script?.status === 'failed') return outcome('failed');
     if (script?.status === 'rejected') return outcome('rejected');
-    let undoable = false;
+
+    let applied = false;
+    let failure: PluginError | null = null;
     for (const change of sent.changes) {
       try {
-        undoable = (await change.result).meta.undoable || undoable;
+        applied = (await undoable(change)) || applied;
       } catch (error) {
-        const instead = carried.get(change)?.instead;
-        if (instead === undefined) throw toPluginError('form', error);
-        // The user's own ops went in its place: what the engine says of them is the answer.
-        if (instead) undoable = (await instead.result).meta.undoable || undoable;
+        failure ??= error as PluginError;
+        for (const op of ops) if (change.shows.includes(op)) refused.set(op, error as PluginError);
       }
     }
-    return outcome(undoable ? 'applied' : 'unchanged');
+    // A batch that was written in part says which of it wasn't; any other fill is refused.
+    if (failure && (refused.size === 0 || refused.size === ops.length)) throw failure;
+    return outcome(applied ? 'applied' : 'unchanged');
   };
 
   /**
    * Fill the form in: shown at once, sent when its turn comes; resolves once the engine
-   * answered. A change the engine refuses rejects.
+   * answered. A fill the engine refuses rejects; one it took a part of says what it refused.
    */
   const fill = async (request: FillRequest, options?: OperationOptions): Promise<FillOutcome> => {
     const begun = begin(request);
@@ -476,10 +538,16 @@ export function createFill(
         );
       }
     });
+  ctx.changes.onStaged((change) => {
+    for (const part of waiting) part.newer.add(change);
+  });
   ctx.changes.onSettled((settled) => {
-    if (settled.status !== 'refused' || settled.change.undoOf !== null) return;
     const part = carried.get(settled.change);
-    if (part && refusesAnOp(settled.error)) sendOwn(settled.change, part, settled.error);
+    if (part) waiting.delete(part);
+    if (settled.status !== 'refused') return;
+    for (const other of waiting) other.newer.delete(settled.change);
+    if (settled.change.undoOf !== null) return;
+    if (part && isRefusal(settled.error)) sendOwn(settled.change, part, settled.error);
     if (!FILLS.has(settled.change.label.key) || recalculating) return;
     const order = fields.view().snapshot?.calculationOrder ?? [];
     if (!scripting.controller() || !order.some((ref) => ref !== null)) return;
