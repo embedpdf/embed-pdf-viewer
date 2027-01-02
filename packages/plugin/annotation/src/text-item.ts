@@ -5,26 +5,26 @@
  * every web framework. The fonts are the text fonts' (the programs the engine
  * draws with), else the standard font the engine falls back to.
  */
-import { standardFontCss, standardFontOf } from '@embedpdf/core-fonts';
 import {
   type FontLookup,
   initialTextStyle,
   type Id,
   type Model,
   refOf,
-  richDocOf,
+  styleOf,
+  textOf,
   textBoxes,
   textBoxOf,
   type TextBox,
   textPlateInset,
   type ViewEnv,
 } from '@embedpdf/core-annotation';
+import { standardFontCss, standardFontOf } from '@embedpdf/core-fonts';
 import type { PageRef } from '@embedpdf/engine-core/runtime';
 
 import type { TextItem } from './contract';
 import type { TextFonts } from './read/text-fonts';
-import { stripBodyDefaults } from './rich-text';
-import { styleOf, textOf } from '@embedpdf/core-annotation';
+import { editorDocOf, stripBodyDefaults } from './rich-text';
 
 type Programs = TextItem['programs'];
 
@@ -65,7 +65,7 @@ function textItemOf(
   // Match the engine's text plate inset. Browser font metrics and line
   // heights belong to the shared editor binding.
   const sw = record ? styleOf(record.annotation).strokeWidth : 0;
-  const doc = record ? richDocOf(record.annotation, fonts?.lookup) : null;
+  const doc = record ? editorDocOf(record, fonts?.lookup) : null;
   const face = doc
     ? { family: doc.body.family, weight: doc.body.weight, italic: doc.body.italic }
     : { family: 'Helvetica', weight: 400, italic: false };
@@ -104,7 +104,7 @@ function textItemOf(
 /** The programs a box's text is drawn in: the body's, then those of each face a run names. */
 function programsOf(
   id: string,
-  doc: ReturnType<typeof richDocOf>,
+  doc: ReturnType<typeof editorDocOf>,
   body: { family: string; weight: number; italic: boolean },
   bodyPrograms: Programs,
   text: TextFonts,

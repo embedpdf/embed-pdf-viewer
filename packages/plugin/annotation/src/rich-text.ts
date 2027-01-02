@@ -88,6 +88,23 @@ export function fontForFace(face: Face, fonts?: FontLookup): string {
 
 // ---- Documents -----------------------------------------------------------------
 
+/** A font key implies its face before a run inherits any missing style from the body. */
+export function editorDocOf(record: ModelAnnotation, fonts?: FontLookup): RichTextDocument {
+  const doc = richDocOf(record.annotation, fonts);
+  if (!fonts) return doc;
+  const paragraphs = doc.paragraphs.map((paragraph) => ({
+    ...paragraph,
+    runs: paragraph.runs.map((run) => {
+      const style = run.style;
+      if (style?.family === undefined) return run;
+      const face = faceForFont(style.family, fonts);
+      if (face.weight === undefined && face.italic === undefined) return run;
+      return { ...run, style: { ...face, ...style } };
+    }),
+  }));
+  return { body: doc.body, paragraphs };
+}
+
 const hex = (css: string): string => css.trim().toUpperCase();
 
 /**

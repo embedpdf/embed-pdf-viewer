@@ -11,6 +11,7 @@
  * font's built-in program (`@embedpdf/core-fonts`).
  */
 import {
+  faceForFont,
   refOf,
   richDocOf,
   textOf,
@@ -23,8 +24,6 @@ import {
 import { standardFontCss, standardFontOf, standardFontOfProgramFamily } from '@embedpdf/core-fonts';
 import {
   STANDARD_FACES,
-  faceForFontName,
-  familyKey,
   standardFontForFace,
   type FontResolveRun,
   type ResolvedFontRun,
@@ -32,6 +31,7 @@ import {
 } from '@embedpdf/engine-core/runtime';
 import { FontsToken, type FontCss, type FontsCapability } from '@embedpdf/plugin-fonts/contract';
 
+import { editorDocOf } from '../rich-text';
 import type { AnnotationContext } from '../services/context';
 import type { AnnotationStore } from '../services/store';
 
@@ -45,8 +45,8 @@ export interface TextFace {
 /** How long typing pauses before a box with new characters is resolved again. */
 const RESOLVE_DELAY_MS = 250;
 
-const faceKey = (face: TextFace): string =>
-  `${familyKey(face.family)}|${face.weight}|${face.italic}`;
+// A registered key and a family can differ only in case.
+const faceKey = (face: TextFace): string => `${face.family}|${face.weight}|${face.italic}`;
 
 /** The key of a box's body in a resolved box's faces. */
 const BODY = 'body';
@@ -100,11 +100,14 @@ export function createTextFonts(
     epoch: 0,
   };
 
+  const engineFaceOf = (face: TextFace): TextFace => ({
+    ...face,
+    family: faceForFont(face.family, lookup).family,
+  });
+
   /** The body's face named by its font alone: then the box's font is the one drawn. */
   const bodyIsItsFont = (style: TextStyle, body: TextFace): boolean => {
-    const face = faceForFontName(style.fontFamily, (key) =>
-      lookup().find((font) => font.key === key),
-    );
+    const face = faceForFont(style.fontFamily, lookup);
     return (face.weight ?? 400) === body.weight && (face.italic ?? false) === body.italic;
   };
 
@@ -115,7 +118,7 @@ export function createTextFonts(
   const questionOf = (record: ModelAnnotation) => {
     const style = textOf(record.annotation);
     if (!style || record.annotation.subtype !== 'free-text') return null;
-    const doc = richDocOf(record.annotation, lookup);
+    const doc = editorDocOf(record, lookup);
     const body = doc.body;
     const faces: string[] = [BODY];
     const runs: FontResolveRun[] = [bodyRun(style, body, bodyIsItsFont(style, body))];
@@ -135,7 +138,7 @@ export function createTextFonts(
           italic: own.italic ?? body.italic,
         };
         faces.push(faceKey(face));
-        runs.push({ text: run.text, ...face });
+        runs.push({ text: run.text, ...engineFaceOf(face) });
       }
     }
     // The body run has no text of its own: it and the faces are the question, whatever is typed.
@@ -146,25 +149,25 @@ export function createTextFonts(
   /** Ask the engine what the box's text will be drawn in, and keep the answer. */
   const resolveBox = async (id: Id): Promise<void> => {
     const api = fonts();
-    const record = store.model().byId[id];
-    const question = api && record && questionOf(record);
-    if (!api || !record || !question) return;
-    const { body, runs, faces, text, key } = question;
-    // A box not written yet has no font of its own to count.
-    const ref = refOf(record) ?? undefined;
-    if (id === editing) asked = { id, codePoints: new Set(codePointsOf(text)) };
+    if (!api) return;
     resolving.get(id)?.abort();
     const request = new AbortController();
     resolving.set(id, request);
     try {
-      // The list names the programs' styles and the system families after them.
       await api.ensureLoaded();
+      if (request.signal.aborted) return;
+      const record = store.model().byId[id];
+      const question = record && questionOf(record);
+      if (!record || !question) return;
+      const { body, runs, faces, text, key } = question;
+      // A box not written yet has no font of its own to count.
+      const ref = refOf(record) ?? undefined;
+      if (id === editing) asked = { id, codePoints: new Set(codePointsOf(text)) };
       const answer = await api.resolve(
         { ...(ref ? { annotation: ref } : {}), runs },
         { signal: request.signal },
       );
       if (resolving.get(id) !== request) return;
-      resolving.delete(id);
       const byFace = new Map<string, ResolvedFontRun>();
       answer.runs.forEach((run, index) => {
         const face = faces[index]!;
@@ -177,6 +180,8 @@ export function createTextFonts(
       ctx.notify();
     } catch {
       // An engine that doesn't resolve, or an edit that moved on: the names' fonts stay.
+    } finally {
+      if (resolving.get(id) === request) resolving.delete(id);
     }
   };
 
@@ -235,7 +240,7 @@ export function createTextFonts(
       const api = fonts();
       if (!api) return standardFontCss(standardFontForFace(face));
       const run = id !== null ? answers.get(id)?.byFace.get(faceKey(face)) : undefined;
-      return run ? api.getRunCss(run) : api.getFaceCss(face);
+      return run ? api.getRunCss(run) : api.getFaceCss(engineFaceOf(face));
     },
     familyOfCss: (cssFamily) => {
       const face = fonts()?.getFaceOfCssFamily(cssFamily);
