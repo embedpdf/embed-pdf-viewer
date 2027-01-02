@@ -15,12 +15,12 @@ import {
   measurementOf,
   moveDistanceCaption,
 } from '../src/measurement';
+import { paintedNear } from '../src/painted';
+import { shapeOf } from '../src/record';
 import type { LineShape } from '../src/shapes/points';
 import type { Shape, Model, Message } from '../src/types';
 import { initialModel } from '../src/update';
 import { pageItems, chrome } from '../src/view';
-import { paintedNear } from '../src/painted';
-import { shapeOf } from '../src/record';
 const PAGE = toPageRef(1);
 const geom: LineShape = {
   kind: 'line',
@@ -288,33 +288,54 @@ describe('distance gestures and captions', () => {
     expect(paintedNear(distancePainted(layout, 1), { x: 40, y: 94 }, 1)).toBe(true);
   });
 
-  it('matches the fixture short-arrow cases without painting the inner shaft', () => {
-    const fixtureMeasure = {
+  it('lifts a wide inline caption without moving the arrows or breaking the shaft', () => {
+    const line: LineShape = {
+      ...geom,
+      linePoints: { start: { x: 0, y: 0 }, end: { x: 49.7457, y: 0 } },
+    };
+    const appearance = { ...measure, measure: null, leader: null, contents: '1 m' };
+    const narrow = distanceLayout(line, appearance, 1)!;
+    expect(narrow.arrowPlacement).toBe('inside');
+    expect(narrow.caption!.center.y).toBe(0);
+    expect(narrow.dimensionSegments).toHaveLength(2);
+
+    const wider = { ...appearance, contents: '1.00 m' };
+    const wide = distanceLayout(line, wider, 1)!;
+    expect(wide.arrowPlacement).toBe('inside');
+    expect(wide.caption!.center.y).toBe(-6.5);
+    expect(wide.dimensionSegments).toEqual([
+      { from: line.linePoints.start, to: line.linePoints.end },
+    ]);
+
+    const top = distanceLayout(line, { ...wider, captionPosition: 'top' }, 1)!;
+    expect(top.arrowPlacement).toBe('inside');
+    expect(top.caption!.center).toEqual(wide.caption!.center);
+  });
+
+  it('uses outside stubs only when the arrowheads cannot fit', () => {
+    const appearance = {
       ...measure,
-      measure: null,
-      contents: '1.75 m',
       leader: { length: -15, extension: 5 },
     };
     const short: LineShape = {
       ...geom,
-      linePoints: { start: { x: 0, y: 0 }, end: { x: 49.7457, y: 0 } },
+      linePoints: { start: { x: 0, y: 0 }, end: { x: 23, y: 0 } },
     };
-    const layout = distanceLayout(short, fixtureMeasure, 1)!;
+    const layout = distanceLayout(short, appearance, 1)!;
     expect(layout.arrowPlacement).toBe('outside');
     expect(layout.dimensionSegments).toEqual([
       { from: { x: -20, y: 15 }, to: { x: 0, y: 15 } },
-      { from: { x: 49.7457, y: 15 }, to: { x: 69.7457, y: 15 } },
+      { from: { x: 23, y: 15 }, to: { x: 43, y: 15 } },
     ]);
     expect(layout.caption!.center.y).toBe(26.5);
-    expect(paintedNear(distancePainted(layout, 1), { x: 24, y: 15 }, 1)).toBe(false);
+    expect(paintedNear(distancePainted(layout, 1), { x: 12, y: 15 }, 1)).toBe(false);
 
-    const longer: LineShape = {
+    const exact: LineShape = {
       ...short,
-      linePoints: { ...short.linePoints, end: { x: 56.9457, y: 0 } },
+      linePoints: { ...short.linePoints, end: { x: 24, y: 0 } },
     };
-    expect(
-      distanceLayout(longer, { ...fixtureMeasure, contents: '2.01 m' }, 1)!.arrowPlacement,
-    ).toBe('inside');
+    expect(distanceLayout(exact, appearance, 1)!.arrowPlacement).toBe('inside');
+    expect(distanceLayout(exact, appearance, 2)!.arrowPlacement).toBe('outside');
   });
 
   it('hit-tests the rotated caption rectangle rather than a circle around it', () => {
