@@ -12,7 +12,8 @@ SearchFindAllOptions [InterfaceDeclaration] (from packages/plugin/search/src/con
 SearchHit [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchHit{ readonly page: PageRef; readonly pageIndex: number; readonly start: number; readonly count: number; readonly segments: readonly TextSegment[]; readonly bounds?: Rect; readonly snippet?: SearchSnippet; }
 SearchHitFilter [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchHitFilter{ readonly page?: PageRef | number; }
 SearchLayer [VueComponent] (from packages/framework/vue/src/search/SearchLayer.vue): props { onHitClick?: (hit: SearchHit) => void; }
-SearchOptions [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; }
+SearchLimit [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchLimit{ matches?: number; pages?: number; }
+SearchOptions [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchOptions extends OperationOptions{ readonly from?: PageRef | number; readonly slice?: SearchLimit; }
 SearchProgress [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchProgress{ readonly pagesSearched: number; readonly pageCount: number; }
 SearchProgressChangedEvent [InterfaceDeclaration] (from packages/plugin/search/src/contract.ts): export interface SearchProgressChangedEvent extends SearchProgress{ readonly hitCount: number; }
 SearchQuery [InterfaceDeclaration] (from packages/engine/core/src/search/types.ts): export interface SearchQuery{ text: string; regex?: boolean; matchCase?: boolean; wholeWord?: boolean; matchDiacritics?: boolean; ignoreWhitespace?: boolean; }

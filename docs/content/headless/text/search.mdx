@@ -44,6 +44,22 @@ search.search({ text: 'invoice total', wholeWord: true, matchCase: false });
 
 A search starts from the page the reader is on, and `{ from: page.ref }` starts it elsewhere.
 
+Matches arrive a slice of pages at a time, and the engine decides how much a slice covers: a short
+document is one slice, so its matches all arrive together at the end. `slice` bounds it:
+
+```ts
+search.search({ text: 'invoice total' }, { slice: { pages: 8 } });
+```
+
+| `slice`   | A slice ends after                                  |
+| :-------- | :-------------------------------------------------- |
+| `pages`   | This many pages were searched                       |
+| `matches` | The page that brings it to this many matches or more |
+
+With `{ slice: { matches: 1 } }` the first match is there to show, or to move to with `goToHit(0)`,
+while the rest of the document is still being searched. Smaller slices ask the engine more often,
+so a whole search takes a little longer.
+
 ## A list of results
 
 `useSearchHits()` gives you every match found so far, each with a few words around it:
@@ -137,7 +153,7 @@ Everything `useSearch()` gives you.
 
 | Method                                     | What it does                                                                                                                                                                     |
 | :----------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search(query, { from? })`                 | Starts a search, replacing the one before, and highlights the matches as they're found. Resolves `{ status, hitCount }` when it's done, replaced or cancelled. An empty `text` clears. [Search options](#search-options) |
+| `search(query, { from?, slice? })`         | Starts a search, replacing the one before, and highlights the matches as they're found. Resolves `{ status, hitCount }` when it's done, replaced or cancelled. An empty `text` clears. [Search options](#search-options) |
 | `nextHit(reveal?)`, `previousHit(reveal?)` | Makes the next or previous match the active one and scrolls to it, wrapping at the ends. Returns the match, or `null` when there is none.                                          |
 | `goToHit(hit, reveal?)`                    | Makes one match the active one and scrolls to it: the match itself, or its place in the list. [Click a match on the page](#click-a-match-on-the-page)                            |
 | `revealActiveHit(reveal?)`                 | Scrolls back to the active match without changing it                                                                                                                             |
