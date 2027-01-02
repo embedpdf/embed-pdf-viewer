@@ -1,13 +1,14 @@
 /**
  * The outline panel: the document's outline (its bookmarks) as a tree. A row goes where its item
  * goes; the row of the item the main view is reading is marked, and comes into view as the
- * reader moves on. The filter in the panel's bar (`outline` in the layout, with add, expand all
+ * reader moves on. The tree lies right to left in a right-to-left viewer, and in any viewer when
+ * the titles read that way. The filter in the panel's bar (`outline` in the layout, with add, expand all
  * and collapse all) finds items by their title, in their place. A session that may change the
  * outline adds items (after the selected one, at the place in view, renaming them at once),
  * renames, drags and deletes them, and opens a row's menu for the rest.
  */
 import { useCommand } from '@embedpdf/react/commands';
-import { useT } from '@embedpdf/react/i18n';
+import { useI18nState, useT } from '@embedpdf/react/i18n';
 import {
   useOutline,
   useOutlineState,
@@ -19,7 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useOutlineFilter } from './outline-filter';
 import { OutlineRows } from './outline-rows';
-import { filteredRows, outlineKeyOf } from './outline-tree';
+import { filteredRows, outlineKeyOf, titlesReadRtl } from './outline-tree';
 import { useCloseOnPick } from './panel-frame';
 import { useTheme } from './theme';
 import { OUTLINE_RENAME } from '../config/outline';
@@ -67,6 +68,9 @@ export function OutlinePanel() {
     [shownRows],
   );
   const currentKey = shownKeyOf(current, shownKeys, items);
+  const viewerDirection = useI18nState((state) => state.direction);
+  // From every title, not only those shown, so folding or filtering never turns the tree around.
+  const rtlTitles = useMemo(() => titlesReadRtl(items), [items]);
 
   // A rename asked for by a command: the item it names, or the one an add selects.
   const renameRequest = useSurface(OUTLINE_RENAME);
@@ -118,6 +122,8 @@ export function OutlinePanel() {
         renamingKey={renamingKey}
         onRename={setRenamingKey}
         mode={mode}
+        direction={rtlTitles ? 'rtl' : viewerDirection}
+        viewerDirection={viewerDirection}
         onPicked={closeOnPick}
         label={t('panels.outline')}
       />
