@@ -158,7 +158,63 @@ function withPages(
 ): AnnotationRecords {
   const read = new Set(dtos.map((dto) => annotationKey(dto.ref)));
   const stale = keysOnPages(records, pages).filter((key) => !read.has(key));
-  return put(drop(records, stale), dtos, true);
+  const retained = drop(records, stale);
+  const merged = put(retained, dtos, true);
+
+  // A restored annotation takes its place among the other annotations of its
+  // page, as the engine returned them.
+  const byPage = new Map<number, string[]>();
+  let hasNew = false;
+  for (const dto of dtos) {
+    const key = annotationKey(dto.ref);
+    if (!(key in retained.byKey)) hasNew = true;
+    const page = dto.page.objectNumber;
+    const list = byPage.get(page);
+    if (list) list.push(key);
+    else byPage.set(page, [key]);
+  }
+  if (!hasNew) return merged;
+
+  const before = new Map<string, string[]>();
+  const after = new Map<string, string[]>();
+  const moved = new Set<string>();
+  const attach = (map: Map<string, string[]>, anchor: string, pending: string[]): void => {
+    const list = map.get(anchor) ?? [];
+    for (const key of pending) {
+      list.push(key);
+      moved.add(key);
+    }
+    map.set(anchor, list);
+  };
+  for (const list of byPage.values()) {
+    let pending: string[] = [];
+    let previous: string | undefined;
+    for (const key of list) {
+      if (!(key in retained.byKey)) {
+        pending.push(key);
+      } else {
+        if (pending.length) {
+          attach(before, key, pending);
+          pending = [];
+        }
+        previous = key;
+      }
+    }
+    if (pending.length && previous !== undefined) attach(after, previous, pending);
+  }
+  if (!moved.size) return merged;
+
+  const order: string[] = [];
+  const append = (keys: readonly string[] | undefined): void => {
+    if (keys) for (const key of keys) order.push(key);
+  };
+  for (const key of merged.order) {
+    if (moved.has(key)) continue;
+    append(before.get(key));
+    order.push(key);
+    append(after.get(key));
+  }
+  return { byKey: merged.byKey, order };
 }
 
 /** Apply one confirmed document event to the records. Pure, and the same for every origin. */
