@@ -53,6 +53,10 @@ const isBoundary = (g: { space?: boolean; empty?: boolean }): boolean => !!(g.sp
 const isEmpty = (g: { empty?: boolean }): boolean => !!g.empty;
 
 const CHAR_DISTANCE_FACTOR = 2.5;
+/** Minimum intra-run split threshold as a multiple of frame-local loose cell height (guards proportional fonts & narrow leading glyphs). */
+const INTRA_RUN_HEIGHT_FACTOR = 2.0;
+/** Floor for each sub-run's horizontal merge padding as a multiple of its frame-local height (combined floor = 1.5x height). */
+const MERGE_HEIGHT_FACTOR = 0.75;
 const FONT_SIZE_RATIO_THRESHOLD = 1.5;
 const VERTICAL_OVERLAP_THRESHOLD = 0.8;
 const LINE_OVERLAP_THRESHOLD = 0.5;
@@ -459,6 +463,7 @@ function textSegmentsForRange(
     let top = -Infinity;
     let charCountAcc = 0;
     let widthSum = 0;
+    let prevLeft = Infinity;
     let prevRight = -Infinity;
     let firstX = 0;
     let lastX = 0;
@@ -479,6 +484,7 @@ function textSegmentsForRange(
       top = -Infinity;
       charCountAcc = 0;
       widthSum = 0;
+      prevLeft = Infinity;
       prevRight = -Infinity;
     };
 
@@ -488,7 +494,10 @@ function textSegmentsForRange(
       const b = g.loose;
       if (charCountAcc > 0 && prevRight > -Infinity) {
         const avg = widthSum / charCountAcc;
-        if (avg > 0 && Math.abs(b.left - prevRight) > CHAR_DISTANCE_FACTOR * avg) flush();
+        const lineHeight = top - bottom;
+        const maxGap = Math.max(CHAR_DISTANCE_FACTOR * avg, INTRA_RUN_HEIGHT_FACTOR * lineHeight);
+        const gap = Math.max(0, b.left - prevRight, prevLeft - b.right);
+        if (maxGap > 0 && gap > maxGap) flush();
       }
       const centerX = (b.left + b.right) / 2;
       if (charCountAcc === 0) firstX = centerX;
@@ -499,6 +508,7 @@ function textSegmentsForRange(
       top = Math.max(top, b.top);
       charCountAcc++;
       widthSum += b.right - b.left;
+      prevLeft = b.left;
       prevRight = b.right;
     }
     flush();
@@ -593,8 +603,10 @@ function shouldMerge(a: SubRun, b: SubRun): boolean {
     if (ratio > FONT_SIZE_RATIO_THRESHOLD) return false;
   }
   if (verticalOverlap(a.rect, b.rect) < VERTICAL_OVERLAP_THRESHOLD) return false;
-  const aw = (a.rect.right - a.rect.left) / a.charCount;
-  const bw = (b.rect.right - b.rect.left) / b.charCount;
+  const ah = a.rect.top - a.rect.bottom;
+  const bh = b.rect.top - b.rect.bottom;
+  const aw = Math.max((a.rect.right - a.rect.left) / a.charCount, ah * MERGE_HEIGHT_FACTOR);
+  const bw = Math.max((b.rect.right - b.rect.left) / b.charCount, bh * MERGE_HEIGHT_FACTOR);
   const aL = a.rect.left - aw;
   const aR = a.rect.right + aw;
   const bL = b.rect.left - bw;

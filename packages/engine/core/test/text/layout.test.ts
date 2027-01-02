@@ -16,13 +16,13 @@ import type {
 
 const uprightGlyph = (
   x: number,
-  opts: { w?: number; bottom?: number; space?: true; empty?: true } = {},
+  opts: { w?: number; h?: number; bottom?: number; space?: true; empty?: true } = {},
 ): PageGeometryGlyph<PdfCoordinates> => ({
   loose: {
     left: x,
     right: x + (opts.w ?? 10),
     bottom: opts.bottom ?? 100,
-    top: (opts.bottom ?? 100) + 10,
+    top: (opts.bottom ?? 100) + (opts.h ?? 10),
   },
   ...(opts.space ? { space: true } : {}),
   ...(opts.empty ? { empty: true } : {}),
@@ -457,5 +457,91 @@ describe('canonical layout — segments', () => {
       { left: 40, bottom: 100, right: 50, top: 110 },
       { left: 0, bottom: 80, right: 20, top: 90 },
     ]);
+  });
+
+  test('justified proportional-font sentence gap inside one run stays one segment', () => {
+    // Proportional glyphs ~4.2pt wide with 12pt cell height and an 11.11pt justified gap.
+    const leftPart = [0, 1, 2, 3, 4].map((i) => uprightGlyph(315 + i * 4.2, { w: 4.2, h: 12 }));
+    const rightStart = 315 + 5 * 4.2 + 11.11;
+    const rightPart = [0, 1, 2].map((i) => uprightGlyph(rightStart + i * 4.2, { w: 4.2, h: 12 }));
+    const segs = rectsOf(snapshot(uprightRun(0, [...leftPart, ...rightPart], 1)), 0, 8);
+    expect(segs).toHaveLength(1);
+    expect(segs[0].left).toBeCloseTo(315, 4);
+    expect(segs[0].right).toBeCloseTo(rightStart + 3 * 4.2, 4);
+  });
+
+  test('narrow leading punctuation followed by word space stays one segment', () => {
+    const run = uprightRun(
+      0,
+      [
+        uprightGlyph(100, { w: 2.5, h: 12 }), // leading "."
+        uprightGlyph(111, { w: 6, h: 12 }), // 8.5pt gap after "."
+        uprightGlyph(117, { w: 5, h: 12 }),
+      ],
+      1,
+    );
+    expect(rectsOf(snapshot(run), 0, 3)).toEqual([
+      { left: 100, bottom: 100, right: 122, top: 112 },
+    ]);
+  });
+
+  test('cross-run justified spaces and narrow punctuation runs merge into one segment', () => {
+    const justifiedA = uprightRun(0, [
+      uprightGlyph(315, { w: 4.2, h: 12 }),
+      uprightGlyph(319.2, { w: 4.2, h: 12 }),
+    ]);
+    const justifiedB = uprightRun(2, [
+      uprightGlyph(334.51, { w: 4.2, h: 12 }), // 11.11pt gap across runs
+      uprightGlyph(338.71, { w: 4.2, h: 12 }),
+    ]);
+    expect(rectsOf(snapshot(justifiedA, justifiedB), 0, 4)).toHaveLength(1);
+
+    const heading = uprightRun(0, [
+      uprightGlyph(72, { w: 6, h: 12 }),
+      uprightGlyph(78, { w: 6, h: 12 }),
+    ]);
+    const dotAndBody = uprightRun(2, [
+      uprightGlyph(84, { w: 2.5, h: 12 }), // narrow "."
+      uprightGlyph(95, { w: 8, h: 12 }), // 8.5pt space
+      uprightGlyph(103, { w: 5, h: 12 }),
+    ]);
+    expect(rectsOf(snapshot(heading, dotAndBody), 0, 5)).toEqual([
+      { left: 72, bottom: 100, right: 108, top: 112 },
+    ]);
+  });
+
+  test('RTL glyph sequences with word spaces stay one segment', () => {
+    const rtlWithSpace = uprightRun(0, [
+      uprightGlyph(80, { w: 8, h: 10 }),
+      uprightGlyph(72, { w: 8, h: 10 }),
+      uprightGlyph(59, { w: 8, h: 10 }), // 5pt word space to the left of 72
+      uprightGlyph(51, { w: 8, h: 10 }),
+    ]);
+    const segments = createPdfTextLayout(snapshot(rtlWithSpace)).segments({ start: 0, count: 4 });
+    expect(segments).toHaveLength(1);
+    expect(segments[0].advance).toBe(-1);
+    expect(segments[0].rect).toEqual({ left: 51, bottom: 100, right: 88, top: 110 });
+  });
+
+  test('large intra-run and cross-run column gaps still split', () => {
+    // 35pt gap with 12pt height (> 2.0 * 12pt) inside one text object (e.g. table columns).
+    const tableRow = uprightRun(0, [
+      uprightGlyph(100, { w: 5, h: 12 }),
+      uprightGlyph(105, { w: 5, h: 12 }),
+      uprightGlyph(145, { w: 5, h: 12 }),
+      uprightGlyph(150, { w: 5, h: 12 }),
+    ]);
+    expect(rectsOf(snapshot(tableRow), 0, 4)).toHaveLength(2);
+
+    // 25pt gap with 12pt height (> 1.5 * 12pt) across two text objects.
+    const colA = uprightRun(0, [
+      uprightGlyph(100, { w: 5, h: 12 }),
+      uprightGlyph(105, { w: 5, h: 12 }),
+    ]);
+    const colB = uprightRun(2, [
+      uprightGlyph(135, { w: 5, h: 12 }),
+      uprightGlyph(140, { w: 5, h: 12 }),
+    ]);
+    expect(rectsOf(snapshot(colA, colB), 0, 4)).toHaveLength(2);
   });
 });
