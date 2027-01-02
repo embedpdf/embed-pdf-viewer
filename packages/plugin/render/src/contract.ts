@@ -61,6 +61,12 @@ export interface RenderSettings {
   readonly slowAfterMs: number;
   /** Diagnostic logging of tile scheduling and fetch outcomes (console `debug`). */
   readonly debug: boolean;
+  /**
+   * Budget of the raster cache both planes share, in bytes: an entry costs its
+   * encoded size (its pixel count when only a URL is known). Least recently
+   * used rasters go first once it is spent.
+   */
+  readonly cacheBytes: number;
   /** The `snapshot` tool: how big its pictures are, and how its box looks. */
   readonly snapshot: SnapshotSettings;
 }
@@ -107,6 +113,7 @@ export const RENDER_DEFAULTS: RenderSettings = {
   quality: null,
   slowAfterMs: 400,
   debug: false,
+  cacheBytes: 128 * 1024 * 1024,
   snapshot: { scale: 2, box: { fill: null, stroke: null } },
 };
 

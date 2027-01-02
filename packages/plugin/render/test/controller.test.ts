@@ -373,6 +373,28 @@ describe('the public door — exact sizes', () => {
     await fixture.kernel.destroy();
   });
 
+  it('cacheBytes bounds the raster store and updateSettings trims it live', async () => {
+    const fixture = await boot({ policy: LATTICE, config: { cacheBytes: 4 } }); // room for one 4-byte image
+    for (const pageObjectNumber of [11, 22]) {
+      const pending = fixture.render.renderPage(toPageRef(pageObjectNumber), { width: 640 });
+      fixture.tasks.at(-1)!.resolve(image(String(pageObjectNumber)));
+      await pending;
+    }
+    await fixture.render.renderPage(toPageRef(22), { width: 640 }); // still cached
+    const reloaded = fixture.render.renderPage(toPageRef(11), { width: 640 }); // evicted
+    expect(fixture.imageCalls.map((call) => call.pageObjectNumber)).toEqual([11, 22, 11]);
+
+    // Raising the budget lets both fit; lowering it evicts the oldest entry.
+    fixture.render.updateSettings({ cacheBytes: 8 });
+    fixture.tasks.at(-1)!.resolve(image('11'));
+    await reloaded;
+    fixture.render.updateSettings({ cacheBytes: 4 });
+    await fixture.render.renderPage(toPageRef(11), { width: 640 }); // still cached
+    void fixture.render.renderPage(toPageRef(22), { width: 640 }).catch(() => {}); // evicted
+    expect(fixture.imageCalls.map((call) => call.pageObjectNumber)).toEqual([11, 22, 11, 22]);
+    await fixture.kernel.destroy();
+  });
+
   it('renderThumbnail asks for the thumbnail; renderPages reports in input order with per-page failures', async () => {
     const fixture = await boot();
     void fixture.render.renderThumbnail(toPageRef(11)).catch(() => {});

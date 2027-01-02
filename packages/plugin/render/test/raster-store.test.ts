@@ -58,6 +58,18 @@ describe('RasterStore', () => {
     expect(store.peek('d')).toEqual(handle('d'));
   });
 
+  it('setMaxCost trims oldest consumer-free entries immediately', async () => {
+    const store = new RasterStore(3);
+    await store.acquire('a', ready('a'));
+    await store.acquire('b', ready('b'));
+    await store.acquire('c', ready('c'));
+    store.setMaxCost(1);
+    expect(store.size).toBe(1);
+    expect(store.peek('a')).toBeUndefined();
+    expect(store.peek('b')).toBeUndefined();
+    expect(store.peek('c')).toEqual(handle('c'));
+  });
+
   it('in-flight entries are never evicted, even over capacity', async () => {
     const store = new RasterStore(1);
     let resolveFetch!: (image: PageImageHandle) => void;

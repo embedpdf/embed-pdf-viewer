@@ -116,7 +116,7 @@ export function createRenderController(ctx: PluginContext<RenderState, RenderSet
     () => [settings.get()] as const,
     (current) => resolveRenderOptions(current),
   );
-  const store = new RasterStore();
+  const store = new RasterStore(settings.get().cacheBytes);
   const appearances = new AppearanceStore<AppearancePicture>();
   const recentAppearances = new RecentPictures<AppearancePicture>();
   const invalidated = ctx.events.source<RenderInvalidatedEvent>();
@@ -706,6 +706,7 @@ export function createRenderController(ctx: PluginContext<RenderState, RenderSet
 
   // A settings change reaches every view's plans at once: re-plan what they show.
   ctx.listen(settings.api.onSettingsChanged, () => {
+    store.setMaxCost(settings.get().cacheBytes);
     const shown = new Set<PageObjectNumber>();
     for (const view of views.values()) for (const page of view.pages.keys()) shown.add(page);
     for (const page of shown) replanPage(page);
